@@ -754,7 +754,8 @@ A full trunk run covers every merge up to its head. Its first job,
 queued or running `CI affected ...` runs at that head or an earlier one; a
 selective run cancels itself when a started scheduled or plain manual run
 (titled `CI`) has a head that contains its own. Titled dispatches of unknown
-scope never cancel a selective run.
+scope never cancel a selective run, and an untitled selective dispatch is titled
+`CI affected manual-dispatch`, so a bare `CI` title always means a full run.
 Ancestry comes from the compare API. A full run held by the concurrency group
 never cancels anything, and unreadable run history cancels nothing. On
 11 Nov a 164-job affected run and a manual full run tested the same head

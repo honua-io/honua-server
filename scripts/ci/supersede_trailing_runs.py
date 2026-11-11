@@ -43,7 +43,7 @@ def is_selective(run):
 
 
 def is_untitled_full_run(run):
-    """Scheduled and plain manual runs carry no dispatch nonce; titled dispatches may be selective."""
+    """Only a full run has the bare title; selective dispatches always carry the affected prefix."""
     return (run.get("display_title") or "").strip() == "CI"
 
 

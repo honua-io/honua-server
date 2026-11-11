@@ -65,7 +65,9 @@ class TrunkAffectedWorkflowTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("certified_selector", CERTIFIED_SELECTOR)
         selector = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(selector)
-        self.assertEqual(workflow("ci.yml")["run-name"], "CI ${{ inputs.merge_train_nonce }}")
+        self.assertEqual(workflow("ci.yml")["run-name"],
+                         "CI ${{ inputs.merge_train_nonce || (inputs.selective_base && !inputs.full_ci "
+                         "&& 'affected manual-dispatch') || '' }}")
         scripts = step_scripts(self.job)
         selective_title = 'run_title="affected ${COMPLETED_BASE:0:12}..${HEAD_SHA:0:12}"'
         self.assertIn(selective_title, scripts)
@@ -305,8 +307,12 @@ class RuntimeBaseTests(unittest.TestCase):
 FULL_HEAD, PRIOR_HEAD, NEWER_HEAD = "c" * 40, "b" * 40, "d" * 40
 
 
-def trunk_run(run_id, head, title, status="in_progress"):
-    return {"id": run_id, "head_sha": head, "display_title": title, "status": status}
+def trunk_run(run_id, head, title):
+    return {"id": run_id, "head_sha": head, "display_title": title, "status": "in_progress"}
+
+
+def with_status(run, status):
+    return {**run, "status": status}
 
 
 class SupersedeTrailingRunsTests(unittest.TestCase):
@@ -331,7 +337,7 @@ class SupersedeTrailingRunsTests(unittest.TestCase):
     def test_full_run_cancels_selective_runs_at_or_before_its_head_only(self):
         runs = [trunk_run(1, FULL_HEAD, "CI "),
                 trunk_run(2, FULL_HEAD, "CI affected aaaa..cccc"),
-                trunk_run(3, PRIOR_HEAD, "CI affected aaaa..bbbb", status="pending"),
+                with_status(trunk_run(3, PRIOR_HEAD, "CI affected aaaa..bbbb"), "pending"),
                 trunk_run(4, NEWER_HEAD, "CI affected cccc..dddd"),
                 trunk_run(5, PRIOR_HEAD, "CI ")]
         message, cancellations = self.decide(self.module.supersede_from_full_run, runs, 1, FULL_HEAD)
@@ -345,7 +351,7 @@ class SupersedeTrailingRunsTests(unittest.TestCase):
 
     def test_selective_run_cancels_itself_under_a_started_covering_full_run(self):
         for status in ("in_progress", "queued"):
-            runs = [trunk_run(9, NEWER_HEAD, "CI ", status=status),
+            runs = [with_status(trunk_run(9, NEWER_HEAD, "CI "), status),
                     trunk_run(2, FULL_HEAD, "CI affected aaaa..cccc")]
             message, cancellations = self.decide(
                 self.module.supersede_own_selective_run, runs, 2, FULL_HEAD)
@@ -353,7 +359,7 @@ class SupersedeTrailingRunsTests(unittest.TestCase):
             self.assertIn("covers this head", message)
 
     def test_selective_run_continues_without_a_started_covering_full_run(self):
-        cases = {"full run held by concurrency": [trunk_run(9, NEWER_HEAD, "CI ", status="pending")],
+        cases = {"full run held by concurrency": [with_status(trunk_run(9, NEWER_HEAD, "CI "), "pending")],
                  "full run at an older head": [trunk_run(9, PRIOR_HEAD, "CI ")],
                  "only other selective runs": [trunk_run(4, NEWER_HEAD, "CI affected cccc..dddd")],
                  "titled dispatch of unknown scope": [trunk_run(9, NEWER_HEAD, "CI train-42")]}
@@ -362,6 +368,11 @@ class SupersedeTrailingRunsTests(unittest.TestCase):
             _, cancellations = self.decide(
                 self.module.supersede_own_selective_run, runs + [own], 2, FULL_HEAD)
             self.assertEqual(cancellations, [], case)
+
+    def test_untitled_selective_dispatch_is_never_taken_for_a_full_run(self):
+        manual = trunk_run(9, NEWER_HEAD, "CI affected manual-dispatch")
+        self.assertTrue(self.module.is_selective(manual))
+        self.assertFalse(self.module.is_untitled_full_run(manual))
 
     def test_compare_status_decides_containment(self):
         responses = {"ahead": True, "identical": True, "behind": False, "diverged": False}

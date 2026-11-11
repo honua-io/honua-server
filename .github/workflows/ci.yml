@@ -1,5 +1,7 @@
 name: CI
-run-name: "CI ${{ inputs.merge_train_nonce }}"
+# An untitled selective dispatch still carries the "CI affected " prefix, so a
+# bare "CI" title always means a full run.
+run-name: "CI ${{ inputs.merge_train_nonce || (inputs.selective_base && !inputs.full_ci && 'affected manual-dispatch') || '' }}"
 
 on:
   schedule:
