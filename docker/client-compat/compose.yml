@@ -327,6 +327,7 @@ services:
       - compat
     volumes:
       - ../../tests:/workspace/tests:rw
+      - ../../scripts/ci/owned-server.py:/workspace/scripts/ci/owned-server.py:ro
       - ../../artifacts/client-interop/openlayers:/output
 
   cesium:

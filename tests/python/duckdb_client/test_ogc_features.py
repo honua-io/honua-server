@@ -274,7 +274,7 @@ def test_auth_02_api_key_admin_probe_succeeds(
         f"expected 2xx. Body: {response.text[:300]}. Scheme under test: "
         f"header {fx.ADMIN_API_KEY_HEADER} = HONUA_ADMIN_PASSWORD."
     )
-    services = response.json().get("data") or []
+    services = (response.json().get("data") or {}).get("items") or []
     assert isinstance(services, list) and services, "admin probe returned no services"
 
     # Same probe, driven entirely by DuckDB. A dedicated connection keeps the
