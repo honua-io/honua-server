@@ -721,3 +721,8 @@ See [Routing async web tool database lifetime](gate-model.md#routing-async-web-t
 ### Capability manifest endpoint fixture lifetime
 
 See [Capability manifest endpoint fixture lifetime](gate-model.md#capability-manifest-endpoint-fixture-lifetime).
+
+
+### GPServer durable runtime database lifetime
+
+See [GPServer durable runtime database lifetime](gate-model.md#gpserver-durable-runtime-database-lifetime).

@@ -774,3 +774,16 @@ isolated from each other and from the shared one.
 All cases and assertions remain in the Server Features Capabilities shard on selected PR runs
 and twice-daily full trunk runs. This changes no runner count, required check
 name, required aggregate dependency, workflow, or shard definition.
+
+
+### GPServer durable runtime database lifetime
+
+`GPServerDurableRuntimeTests` holds a `PostgresFixture` class fixture so the
+reference-counted PostgreSQL infrastructure is initialized once per class
+rather than once per case, and is released after the last case. Each case still
+builds its own no-Redis durable-job host with an isolated schema, its own job
+workers and execution store, and its own executor and provider substitutes, and
+clears the job substrate before running.
+All cases and assertions remain in the GeoServices GPServer Durable and Aliases shard on selected PR runs
+and twice-daily full trunk runs. This changes no runner count, required check
+name, required aggregate dependency, workflow, or shard definition.
