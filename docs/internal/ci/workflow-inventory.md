@@ -731,3 +731,8 @@ See [GPServer durable runtime database lifetime](gate-model.md#gpserver-durable-
 ### ImageServer raw pixel export database lifetime
 
 See [ImageServer raw pixel export database lifetime](gate-model.md#imageserver-raw-pixel-export-database-lifetime).
+
+
+### ImageServer mosaic integration database lifetime
+
+See [ImageServer mosaic integration database lifetime](gate-model.md#imageserver-mosaic-integration-database-lifetime).
