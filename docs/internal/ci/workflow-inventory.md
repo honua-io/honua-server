@@ -716,3 +716,8 @@ GitHub's specific clean-status response ends neutrally; other API errors fail.
 ### Routing async web tool database lifetime
 
 See [Routing async web tool database lifetime](gate-model.md#routing-async-web-tool-database-lifetime).
+
+
+### Capability manifest endpoint fixture lifetime
+
+See [Capability manifest endpoint fixture lifetime](gate-model.md#capability-manifest-endpoint-fixture-lifetime).
