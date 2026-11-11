@@ -79,6 +79,21 @@ class ClientInteropArtifactStagingTests(unittest.TestCase):
         self.assertIn(" 200 ", healthcheck)
         self.assertNotIn("HEAD /healthz/ready", healthcheck)
 
+    def test_compose_gdal_worker_shares_serving_host_system_database(self) -> None:
+        compose = (ROOT / "docker/client-compat/compose.yml").read_text(
+            encoding="utf-8"
+        )
+
+        def system_connection(service: str) -> str:
+            match = re.search(r"\n      ConnectionStrings__DefaultConnection: (.+)\n", service)
+            self.assertIsNotNone(match, "service has no ConnectionStrings__DefaultConnection")
+            return match.group(1)
+
+        honua = compose.split("\n  honua:\n", 1)[1].split("\n  gdal-worker:\n", 1)[0]
+        worker = compose.split("\n  gdal-worker:\n", 1)[1].split("\n  multidim-fixture:\n", 1)[0]
+        self.assertEqual(system_connection(honua), system_connection(worker))
+        self.assertIn("\n      honua:\n        condition: service_healthy\n", worker)
+
     def test_stages_envelopes_from_isolated_v4_artifact_directories(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             tmp_path = Path(directory)
