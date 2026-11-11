@@ -10,7 +10,7 @@ start=$(date +%s)
 dotnet restore src/Honua.Server/Honua.Server.csproj --runtime linux-x64 "${common[@]}" -v q > "artifacts/$label-aot-restore.log" 2>&1 || { echo "restore failed"; tail -20 "artifacts/$label-aot-restore.log"; exit 1; }
 dotnet publish src/Honua.Server/Honua.Server.csproj -c Release --runtime linux-x64 --no-restore --self-contained true \
   --output "$out" -p:PublishAot=true -p:DebugType=None -p:DebugSymbols=false -p:HonuaNobleRuntimePublish=true \
-  -p:StripSymbols=true -p:OptimizationPreference=Speed -p:IlcOptimizationPreference=Speed -p:IlcSingleThreaded=true \
+  -p:StripSymbols=true -p:OptimizationPreference=Speed -p:IlcOptimizationPreference=Speed \
   -p:TreatWarningsAsErrors=false "${common[@]}" ${EXTRA_PUBLISH_ARGS:-} \
   "-flp:logfile=artifacts/$label-aot.log;verbosity=minimal" -clp:ErrorsOnly > "artifacts/$label-aot.console" 2>&1
 rc=$?
