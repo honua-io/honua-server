@@ -726,3 +726,8 @@ See [Capability manifest endpoint fixture lifetime](gate-model.md#capability-man
 ### GPServer durable runtime database lifetime
 
 See [GPServer durable runtime database lifetime](gate-model.md#gpserver-durable-runtime-database-lifetime).
+
+
+### ImageServer raw pixel export database lifetime
+
+See [ImageServer raw pixel export database lifetime](gate-model.md#imageserver-raw-pixel-export-database-lifetime).
