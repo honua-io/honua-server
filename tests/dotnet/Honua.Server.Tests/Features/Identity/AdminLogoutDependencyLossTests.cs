@@ -56,16 +56,12 @@ public sealed class AdminLogoutDependencyLossTests
         using var client = fixture.CreateClient(allowAutoRedirect: false);
         client.BaseAddress = new Uri("https://localhost");
         client.DefaultRequestHeaders.Add("Cookie", $"{AdminAuthSessionStore.AuthSessionCookieName}={sessionId}");
-        if (!saml)
-        {
-            await SetCsrfHeaderAsync(client);
-        }
         var path = saml ? "/saml/slo" : "/api/v1/admin/auth/logout";
         var signedRequest = SamlTestAssertions.CreateSignedLogoutRequest(certificate, "admin");
         using var content = new FormUrlEncodedContent(new Dictionary<string, string> { ["SAMLRequest"] = signedRequest });
 
         sharedSessions.RevocationUnavailable = true;
-        using var failed = await client.PostAsync(path, saml ? content : null);
+        using var failed = await PostLogoutAsync(client, path, saml ? content : null);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, failed.StatusCode);
         Assert.Equal("true", Assert.Single(failed.Headers.GetValues("Honua-Retryable")));
         Assert.False(failed.Headers.TryGetValues("Set-Cookie", out var cookies) &&
@@ -78,11 +74,7 @@ public sealed class AdminLogoutDependencyLossTests
         sharedSessions.RevocationUnavailable = false;
         // The failed response must be honest: revocation has not yet happened.
         Assert.NotNull(await otherReplica.GetAuthenticatedSessionAsync(sessionId, CancellationToken.None));
-        if (!saml)
-        {
-            await SetCsrfHeaderAsync(client);
-        }
-        using var retried = await client.PostAsync(path, saml ? content : null);
+        using var retried = await PostLogoutAsync(client, path, saml ? content : null);
         Assert.Equal(HttpStatusCode.OK, retried.StatusCode);
         Assert.Contains(retried.Headers.GetValues("Set-Cookie"), cookie =>
             cookie.StartsWith(AdminAuthSessionStore.AuthSessionCookieName + "=", StringComparison.Ordinal));
@@ -112,6 +104,15 @@ public sealed class AdminLogoutDependencyLossTests
             => RevocationUnavailable
                 ? Task.FromException(new IOException("Dependency unavailable"))
                 : _inner.RevokeAsync(key, cancellationToken);
+    }
+
+    private static async Task<HttpResponseMessage> PostLogoutAsync(HttpClient client, string path, HttpContent? samlContent)
+    {
+        if (samlContent is null)
+        {
+            await SetCsrfHeaderAsync(client);
+        }
+        return await client.PostAsync(path, samlContent);
     }
 
     private static async Task SetCsrfHeaderAsync(HttpClient client)
