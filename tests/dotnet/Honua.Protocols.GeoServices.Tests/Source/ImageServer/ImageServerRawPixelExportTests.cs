@@ -7,8 +7,6 @@ using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
 using FluentAssertions;
-using Honua.Core.Features.Raster.Domain;
-using Honua.Protocols.GeoServices.ImageServer.Raster;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -23,8 +21,10 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer;
 /// </summary>
 [Collection("Database.GeoServicesRaster")]
 [Protocol(TestProtocols.ImageServer)]
-public sealed class ImageServerRawPixelExportTests
+public sealed class ImageServerRawPixelExportTests : IClassFixture<PostgresFixture>
 {
+    // The class fixture holds a reference on the shared PostgreSQL infrastructure so it outlives
+    // each case's own host and schema instead of being torn down and restarted between cases.
     // A 3-band U8 service over the issue's extent, one stored pixel per output pixel at 64 x 64.
     private const int Size = 64;
     private const int BandCount = 3;
@@ -540,71 +540,6 @@ public sealed class ImageServerRawPixelExportTests
         });
     }
 
-    [UnitTest]
-    public void LercEncoder_MixedMaskAndConstantBands_DecodesToStoredSamples()
-    {
-        // Band 1 varies with a NoData pixel; band 2 is constant (LERC2 stores it as zMin only);
-        // band 3 is entirely NoData.
-        var raster = new RasterResult
-        {
-            Data = [10, 20, 30, 40, 50, 7, 7, 7, 7, 7, 1, 2, 3, 4, 5],
-            ContentType = "application/octet-stream",
-            Width = 5,
-            Height = 1,
-            BandCount = 3,
-            PixelType = "8BUI",
-            BandValidityMasks = [[0xb8], [0xf8], [0x00]],
-        };
-
-        var bands = DecodeLerc(ImageServerPixelBlockEncoder.Encode(raster, ImageServerPixelBlockLayout.Lerc).Data, 5, 1);
-
-        bands.Should().HaveCount(3);
-        bands[0].Values.Should().Equal(10, 0, 30, 40, 50);
-        bands[0].Valid.Should().Equal(true, false, true, true, true);
-        bands[1].Values.Should().Equal(7, 7, 7, 7, 7);
-        bands[1].Valid.Should().OnlyContain(valid => valid);
-        bands[2].Valid.Should().OnlyContain(valid => !valid);
-    }
-
-    [UnitTest]
-    public void LercEncoder_FloatSamples_RoundTripBitExact()
-    {
-        var samples = new[] { -17.25f, 0f, 33.5f, 1e-7f, float.MaxValue, -3.75f };
-        var raster = new RasterResult
-        {
-            Data = samples.SelectMany(BitConverter.GetBytes).ToArray(),
-            ContentType = "application/octet-stream",
-            Width = 3,
-            Height = 2,
-            BandCount = 1,
-            PixelType = "32BF",
-        };
-
-        var blob = ImageServerPixelBlockEncoder.Encode(raster, ImageServerPixelBlockLayout.Lerc).Data;
-
-        BinaryPrimitives.ReadInt32LittleEndian(blob.AsSpan(34)).Should().Be(6, "dataType 6 is LERC2 float");
-        var decoded = DecodeLerc(blob, 3, 2, bytesPerSample: 4).Single();
-        decoded.RawSamples.Should().Equal(raster.Data);
-    }
-
-    [UnitTest]
-    public void BipEncoder_InterleavesBandsPerPixelAndKeepsAnyBandMask()
-    {
-        var raster = new RasterResult
-        {
-            Data = [1, 2, 3, 11, 12, 13],
-            ContentType = "application/octet-stream",
-            Width = 3,
-            Height = 1,
-            BandCount = 2,
-            PixelType = "8BUI",
-            BandValidityMasks = [[0x80], [0x20]],
-        };
-
-        ImageServerPixelBlockEncoder.Encode(raster, ImageServerPixelBlockLayout.Bip).Data
-            .Should().Equal(1, 11, 2, 12, 3, 13, 0xa0);
-    }
-
     private static byte Truth(int band, int column, int row)
     {
         if (column == NoDataColumn && row == NoDataRow)
@@ -693,11 +628,11 @@ public sealed class ImageServerRawPixelExportTests
         }
     }
 
-    private sealed record LercBand(double[] Values, bool[] Valid, byte[] RawSamples);
+    internal sealed record LercBand(double[] Values, bool[] Valid, byte[] RawSamples);
 
     // An independent reader of the LERC2 blob layout (header, Fletcher-32 checksum, run-length
     // mask, one-sweep samples), so the test fails if the wire framing drifts from the format.
-    private static List<LercBand> DecodeLerc(byte[] data, int width, int height, int bytesPerSample = 1)
+    internal static List<LercBand> DecodeLerc(byte[] data, int width, int height, int bytesPerSample = 1)
     {
         var bands = new List<LercBand>();
         var offset = 0;
