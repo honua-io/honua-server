@@ -28,10 +28,12 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.GPServer;
 
 /// <summary>
 /// Verifies the GPServer adapter against the real durable execution substrate.
+/// The class fixture keeps the reference-counted PostgreSQL infrastructure alive
+/// between cases; each case still owns its host, schema, workers, and job store.
 /// </summary>
 [Collection(WebAppFixtureJobSubstrateExtensions.JobSubstrateCollection)]
 [Protocol(TestProtocols.GPServer)]
-public sealed partial class GPServerDurableRuntimeTests
+public sealed partial class GPServerDurableRuntimeTests : IClassFixture<PostgresFixture>
 {
     private const string PointWkbBase64 = "AQEAAAAAAAAAAAAAAAAAAAAAAAAA";
     private const string ServiceId = WebAppFixture.TestServiceId;
