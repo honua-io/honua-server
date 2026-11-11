@@ -164,20 +164,18 @@ internal sealed class ApiKeyAuthenticationHandler(
             }
         }
 
-        var passwordValidation = await ValidateAdminPasswordAsync(providedApiKey, schemeName, dependencies, logger,
-            cancellationToken).ConfigureAwait(false);
+        var passwordValidation = await ValidateAdminPasswordAsync(
+            new AdminPasswordCheck(providedApiKey, schemeName, dependencies, logger), cancellationToken).ConfigureAwait(false);
         return storeUnavailable && passwordValidation.Rejection is ApiKeyRejection.AdminPasswordNotConfigured or ApiKeyRejection.InvalidKey
             ? new ApiKeyValidation(null, ApiKeyRejection.CredentialStoreUnavailable)
             : passwordValidation;
     }
 
     internal static async Task<ApiKeyValidation> ValidateAdminPasswordAsync(
-        string providedApiKey,
-        string schemeName,
-        ApiKeyAuthenticationDependencies dependencies,
-        ILogger logger,
+        AdminPasswordCheck check,
         CancellationToken cancellationToken)
     {
+        var (providedApiKey, schemeName, dependencies, logger) = check;
         // Get configured admin password
         string? configuredPassword;
         try
