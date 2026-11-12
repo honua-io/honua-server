@@ -2,7 +2,10 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Net.Security;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Security;
@@ -14,7 +17,11 @@ using Honua.Server.Features.Admin.Models;
 using Honua.TestKit;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -36,7 +43,10 @@ internal sealed class HumanApprovalHttpClient(HttpClient client, string actorId)
             })
             .ConfigureServices(services =>
             {
-                services.AddSingleton<IStartupFilter>(new IsolatedApprovalClientAddress());
+                services.AddSingleton<ApprovalTlsEndpoint>();
+                services.AddOptions<KestrelServerOptions>().Configure<ApprovalTlsEndpoint>((options, endpoint) =>
+                    options.ConfigureHttpsDefaults(https => https.ServerCertificate = endpoint.Certificate));
+                services.AddSingleton<IStartupFilter, IsolatedApprovalClientAddress>();
                 services.RemoveAll<IHttpClientFactory>();
                 services.AddHttpClient(AdminAuthEndpoints.AdminAuthHttpClient)
                     .ConfigurePrimaryHttpMessageHandler(provider.CreateMessageHandler);
@@ -46,8 +56,7 @@ internal sealed class HumanApprovalHttpClient(HttpClient client, string actorId)
         WebAppFixture fixture, AdminAuthEndpointsTests.StubHttpClientFactory provider, string subject = "human-approver", string? tenantId = null)
     {
         provider.IdTokenOverride = AdminAuthEndpointsTests.CreateIdTokenForSubject(subject, subject, ["admin"], tenantId);
-        var client = fixture.CreateClient();
-        client.BaseAddress = new Uri("https://localhost");
+        var client = CreateApprovalClient(fixture);
         try
         {
             using var authorize = await client.PostAsJsonAsync("/api/v1/admin/auth/providers/oidc/authorize-url", new { });
@@ -79,6 +88,38 @@ internal sealed class HumanApprovalHttpClient(HttpClient client, string actorId)
         {
             client.Dispose();
             throw;
+        }
+    }
+
+    private static HttpClient CreateApprovalClient(WebAppFixture fixture)
+    {
+        var template = fixture.CreateClient();
+        var server = fixture.Services.GetRequiredService<IServer>();
+        if (server is TestServer)
+        {
+            template.BaseAddress = new UriBuilder(template.BaseAddress!) { Scheme = "https", Port = -1 }.Uri;
+            return template;
+        }
+
+        using (template)
+        {
+            var endpoint = fixture.Services.GetRequiredService<ApprovalTlsEndpoint>();
+            var handler = new HttpClientHandler
+            {
+                AllowAutoRedirect = false,
+                ServerCertificateCustomValidationCallback = (_, certificate, _, errors) => certificate is not null
+                    && certificate.RawData.AsSpan().SequenceEqual(endpoint.Certificate.RawData)
+                    && (errors & ~SslPolicyErrors.RemoteCertificateChainErrors) == SslPolicyErrors.None,
+            };
+            var client = new HttpClient(handler)
+            {
+                BaseAddress = new Uri(server.Features.Get<IServerAddressesFeature>()!.Addresses
+                    .Single(address => address.StartsWith("https://", StringComparison.Ordinal))),
+                Timeout = template.Timeout,
+            };
+            foreach (var header in template.DefaultRequestHeaders)
+                client.DefaultRequestHeaders.TryAddWithoutValidation(header.Key, header.Value);
+            return client;
         }
     }
 
@@ -135,6 +176,16 @@ internal sealed class HumanApprovalHttpClient(HttpClient client, string actorId)
 
         public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => application =>
         {
+            var server = application.ApplicationServices.GetRequiredService<IServer>();
+            if (server is not TestServer)
+            {
+                var addresses = server.Features.Get<IServerAddressesFeature>()!.Addresses;
+                var httpAddresses = addresses.ToArray();
+                addresses.Clear();
+                addresses.Add("https://127.0.0.1:0");
+                foreach (var address in httpAddresses)
+                    addresses.Add(address);
+            }
             application.Use((HttpContext context, RequestDelegate continueRequest) =>
             {
                 context.Connection.RemoteIpAddress = _address;
@@ -142,6 +193,23 @@ internal sealed class HumanApprovalHttpClient(HttpClient client, string actorId)
             });
             next(application);
         };
+    }
+
+    private sealed class ApprovalTlsEndpoint : IDisposable
+    {
+        public X509Certificate2 Certificate { get; } = CreateCertificate();
+
+        private static X509Certificate2 CreateCertificate()
+        {
+            using var key = RSA.Create(2048);
+            var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            var names = new SubjectAlternativeNameBuilder();
+            names.AddIpAddress(IPAddress.Loopback);
+            request.CertificateExtensions.Add(names.Build());
+            return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
+        }
+
+        public void Dispose() => Certificate.Dispose();
     }
 
 }
