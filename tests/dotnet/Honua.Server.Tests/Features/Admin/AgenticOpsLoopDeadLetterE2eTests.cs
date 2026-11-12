@@ -85,6 +85,17 @@ public sealed class AgenticOpsLoopDeadLetterE2eTests(RedisFixture redis) : IAsyn
             });
 
         await _fixture.InitializeAsync();
+        // Diagnostic only: install the unchanged canonical fencing migration that
+        // the full CI migration suite installs before this fixture runs.
+        await _fixture.Postgres.RunUnderSchemaMutationLockAsync(async () =>
+        {
+            await using var script = typeof(Program).Assembly.GetManifestResourceStream(
+                "Honua.Server.Migrations.109_AddAlertDispatchClaimToken.sql")!;
+            using var reader = new StreamReader(script);
+            await using var connection = await _fixture.Postgres.GetConnectionAsync();
+            await using var command = new NpgsqlCommand(await reader.ReadToEndAsync(), connection);
+            await command.ExecuteNonQueryAsync();
+        });
         _dispatchHealth.Refresh = cancellationToken => _fixture
             .GetService<IAlertDispatchStore>()
             .GetBacklogAsync(cancellationToken);
