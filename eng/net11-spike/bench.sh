@@ -51,7 +51,7 @@ server_env() {
     ConnectionStrings__honua="Host=127.0.0.1;Port=$PGPORT;Database=honua_test;Username=test;Password=test" \
     HONUA_DEV_AUTH=true HONUA_DEV_AUTH_ALLOW_BYPASS=true HONUA_ADMIN_PASSWORD='BenchAdmin123!' \
     HONUA_REGISTER_TEST_INFRASTRUCTURE=true ASPNETCORE_FORWARDEDHEADERS_ENABLED=false \
-    Licensing__DevGrantEdition=Pro Cache__Enabled=false \
+    Licensing__DevGrantEdition=Pro Cache__Enabled=false RateLimiting__Enabled=false \
     Security__ConnectionEncryption__MasterKey='test-master-key-that-is-at-least-32-characters-long-for-security' \
     Security__ConnectionEncryption__Salt='dGVzdC1zYWx0LWZvci1lbmNyeXB0aW9uLXRlc3RpbmctcHVycG9zZXM=' \
     Database__QueryCache__EnableAutomaticCaching=false \
@@ -112,7 +112,7 @@ for s in "${!URL[@]}"; do
 done
 stop_server
 
-printf 'round\tbuild\tscenario\tcold_ms\tidle_rss_kb\trps\tp50_ms\tp99_ms\tok\terr\talloc_bytes_per_req\tgc_pause_ms\tgc_count\n' > "$OUT/results.tsv"
+printf 'round\tbuild\tscenario\tcold_ms\tidle_rss_kb\trps\tp50_ms\tp99_ms\tok\terr\talloc_bytes_per_req\tgc_pause_ms\tgc_count\tbytes_per_resp\tsanity\n' > "$OUT/results.tsv"
 for r in $(seq 1 "$ROUNDS"); do
   order=("${BUILDS[@]}"); if (( r % 2 == 0 )); then order=($(printf '%s\n' "${BUILDS[@]}" | tac)); fi
   for b in "${order[@]}"; do
@@ -134,7 +134,9 @@ ok = sum(v for k, v in codes.items() if k.startswith("2")); err = sum(codes.valu
 alloc = (float(a1) - float(a0)) / ok if ok else 0
 print("\t".join(map(str, [r, label, s, "", "", round(sm["requestsPerSec"], 1),
       round(lp.get("p50", 0) * 1000, 2), round(lp.get("p99", 0) * 1000, 2), ok, err,
-      round(alloc), round((float(p1) - float(p0)) * 1000, 1), int(float(g1) - float(g0))])))
+      round(alloc), round((float(p1) - float(p0)) * 1000, 1), int(float(g1) - float(g0)),
+      round(sm.get("sizePerRequest") or 0),
+      "OK" if ok and ok >= 0.99 * sum(codes.values()) and (sm.get("sizePerRequest") or 0) > 20000 else "BAD"])))
 PY
     done
     printf '%s\t%s\t%s\t\t%s\t\t\t\t\t\t\t\t\n' "$r" "$label" after_load "$(rss_kb "$SPID")" >> "$OUT/results.tsv"
