@@ -113,8 +113,9 @@ public sealed partial class McpConnectionDiscoveryIntegrationTests : IAsyncLifet
             geometryType = "POINT",
             srid = 4326
         });
-        published.StatusCode.Should().Be(HttpStatusCode.Created);
-        using var body = JsonDocument.Parse(await published.Content.ReadAsStringAsync());
+        var publishedJson = await published.Content.ReadAsStringAsync();
+        published.StatusCode.Should().Be(HttpStatusCode.Created, publishedJson);
+        using var body = JsonDocument.Parse(publishedJson);
         return body.RootElement.GetProperty("data").GetProperty("layerId").GetInt32();
     }
 
