@@ -282,17 +282,10 @@ internal sealed class WorkflowPackageService(
         WorkflowDefinition? scheduleDefinition = null;
         if (request.Target == WorkflowPublicationTarget.Schedule)
         {
-            // A Schedule publication's scheduler receipt is the compiled WorkflowDefinition
-            // written to the Redis-backed IWorkflowDefinitionStore: that record is what the cron
-            // scheduler enumerates. The publication row itself is durable when PostGIS is composed.
-            // On a host composed without it (a Redis-less install — see
-            // OrchestrationServiceCollectionExtensions.AddOrchestration, which registers nothing
-            // when IConnectionMultiplexer is absent) this method used to skip the write and still
-            // return a WorkflowPublication carrying a WorkflowDefinitionId and an Active status for
-            // a definition that was never persisted and that nothing would ever fire. That is a
-            // fabricated success — a skipped write cannot satisfy a write step. Refuse up front
-            // with the capability-unavailable receipt instead, the same contract geoprocessing
-            // submission and the proposal control plane use (honua-server#3585, honua-release#202).
+            // A Schedule publication's scheduler receipt is the compiled WorkflowDefinition in
+            // IWorkflowDefinitionStore: that record is what the cron scheduler enumerates. A service
+            // composed without the store refuses with the capability-unavailable receipt rather than
+            // report a publication that nothing would ever fire.
             if (workflowDefinitionStore is null)
             {
                 WorkflowPackageLog.SchedulePublicationRefusedWithoutDurableStore(

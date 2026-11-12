@@ -16,6 +16,7 @@ using Honua.TestKit.Constants;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Npgsql;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
@@ -71,7 +72,7 @@ public sealed class ControlPlaneEventHandlerDatabasePollingTests
         services.AddSingleton<IJobQueue>(_ => throw new InvalidOperationException("not resolved"));
         services.AddSingleton<INetworkTopologyRebuildStore>(_ => throw new InvalidOperationException("not resolved"));
         services.AddSingleton<IExecutionJobStore>(_ => throw new InvalidOperationException("not resolved"));
-        services.AddSingleton<WorkflowOrchestrationEngine>(_ => throw new InvalidOperationException("not resolved"));
+        services.AddSingleton<NpgsqlDataSource>(_ => throw new InvalidOperationException("not resolved"));
         services.AddJobWorker(configuration);
         services.AddNetworkTopologyRebuildJobs(configuration);
         services.AddHonuaImportExportAndTileOperations(configuration);

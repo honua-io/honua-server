@@ -92,7 +92,7 @@ internal static class PostgresSharedStateRegistration
     }
 
     // Registered once per store however often the shared state is added.
-    private static void AddRetentionSweep<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TStore>(
+    internal static void AddRetentionSweep<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TStore>(
         this IServiceCollection services)
         where TStore : class, IExpiredRowSweep
         => services.TryAddEnumerable(ServiceDescriptor.Singleton<IExpiredRowSweep, TStore>(

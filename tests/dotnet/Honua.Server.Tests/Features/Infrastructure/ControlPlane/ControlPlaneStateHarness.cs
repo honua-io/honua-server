@@ -7,6 +7,7 @@ using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Server.Features.Infrastructure.Coordination;
 using Honua.Server.Features.Infrastructure.Progress;
 using Honua.Server.Features.Operations;
+using Honua.Server.Features.Orchestration;
 using Honua.Server.Features.Protocols.Wfs20;
 using Honua.Server.Features.Infrastructure.SecurityState;
 using Honua.Server.Tests.Infrastructure;
@@ -93,6 +94,12 @@ internal sealed class ControlPlaneStateHarness : IAsyncDisposable
     public PostgresUniversalProgressStore CreateProgressStore() => new(_jobs.Database);
 
     public PostgresWfsStoredQueryStore CreateWfsStoredQueryStore() => new(_jobs.Database);
+
+    public PostgresWorkflowDefinitionStore CreateWorkflowDefinitionStore() => new(_jobs.Database, Leases);
+
+    public PostgresWorkflowRunStore CreateWorkflowRunStore() => new(_jobs.Database, Leases);
+
+    public PostgresSourceWatermarkStore CreateSourceWatermarkStore() => new(_jobs.Database);
 
     // Every stored column of the approval tables as text, so a leak through any field is seen.
     public async Task<StoredTextScan> ScanApprovalTablesForAsync(string text)

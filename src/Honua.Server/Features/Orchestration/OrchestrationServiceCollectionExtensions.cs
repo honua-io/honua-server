@@ -5,9 +5,10 @@ using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Migration.Watermark;
 using Honua.Core.Features.Orchestration.Abstractions;
+using Honua.Server.Startup;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using StackExchange.Redis;
+using Npgsql;
 
 namespace Honua.Server.Features.Orchestration;
 
@@ -19,29 +20,17 @@ internal static class OrchestrationServiceCollectionExtensions
 
         services.TryAddSingleton(TimeProvider.System);
 
-        // The orchestration engine requires durable stores. Without Redis-backed
-        // IWorkflowDefinitionStore/IWorkflowRunStore the engine cannot activate, so
-        // skip registering it. Admin cancel then resolves IWorkflowCancellationCoordinator
-        // to null and returns the documented 503 Service Unavailable instead of a 500
-        // from a DI activation failure.
-        if (!services.Any(d => d.ServiceType == typeof(IConnectionMultiplexer)))
-        {
-            return services;
-        }
-
-        services.TryAddSingleton<IWorkflowDefinitionStore>(sp =>
-            new RedisWorkflowDefinitionStore(sp.GetRequiredService<IConnectionMultiplexer>()));
-
-        services.TryAddSingleton<IWorkflowRunStore>(sp =>
-            new RedisWorkflowRunStore(sp.GetRequiredService<IConnectionMultiplexer>()));
-
+        // A host with no system database composes no pipeline stores (they resolve to null), so admin
+        // cancel answers 503 and a Schedule publication is refused rather than kept nowhere.
+        services.TryAddSingleton<PostgresWorkflowDefinitionStore>();
+        services.TryAddSingleton<PostgresWorkflowRunStore>();
+        services.TryAddSingleton<PostgresSourceWatermarkStore>();
         services.TryAddSingleton<WorkflowOrchestrationEngine>();
-        services.TryAddSingleton<IWorkflowCancellationCoordinator>(sp =>
-            sp.GetRequiredService<WorkflowOrchestrationEngine>());
-
-        // Durable per-pipeline+source high-water marks for incremental ("changed-since") extract.
-        services.TryAddSingleton<ISourceWatermarkStore>(sp =>
-            new RedisSourceWatermarkStore(sp.GetRequiredService<IConnectionMultiplexer>()));
+        services.AddWithSystemDatabase<IWorkflowDefinitionStore, PostgresWorkflowDefinitionStore>();
+        services.AddWithSystemDatabase<IWorkflowRunStore, PostgresWorkflowRunStore>();
+        services.AddWithSystemDatabase<ISourceWatermarkStore, PostgresSourceWatermarkStore>();
+        services.AddWithSystemDatabase<IWorkflowCancellationCoordinator, WorkflowOrchestrationEngine>();
+        services.AddRetentionSweep<PostgresWorkflowRunStore>();
 
         // Event/CDC trigger probes. The change-feed probe adapts the scoped IChangeTracker; the
         // object-store probe is a poll-based file-system baseline whose StoreId->root bindings come
@@ -54,6 +43,13 @@ internal static class OrchestrationServiceCollectionExtensions
 
         return services;
     }
+
+    private static void AddWithSystemDatabase<TService, TImplementation>(this IServiceCollection services)
+        where TService : class
+        where TImplementation : class, TService
+        => services.TryAddSingleton<TService>(provider => provider.GetService<NpgsqlDataSource>() is null
+            ? null!
+            : provider.GetRequiredService<TImplementation>());
 
     private static Dictionary<string, string> ReadObjectStoreRoots(IConfiguration? configuration)
     {
@@ -80,10 +76,8 @@ internal static class OrchestrationServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
 
-        // Background services depend on the same Redis-backed stores the engine needs.
-        // Only start them when AddOrchestration actually registered the engine — otherwise
-        // hosted-service activation would fail at startup in Redis-less deployments.
-        if (!services.Any(d => d.ServiceType == typeof(WorkflowOrchestrationEngine)))
+        // The pipeline stores live in the system database; a host without one runs no pipelines.
+        if (!services.HasSystemDataSource())
         {
             return services;
         }
