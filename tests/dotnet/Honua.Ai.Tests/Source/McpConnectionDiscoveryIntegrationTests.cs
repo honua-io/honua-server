@@ -34,12 +34,15 @@ public sealed partial class McpConnectionDiscoveryIntegrationTests : IAsyncLifet
         await fixture.InitializeAsync();
         var previousSecret = Environment.GetEnvironmentVariable(SecretVariable);
         var name = $"discovery{Guid.NewGuid():N}"[..17];
+        // Publishing migrates the connection's database; a private database keeps those DDL locks
+        // away from the host database the production job workers are using.
+        var connectionDatabase = await fixture.Postgres.CreateIsolatedDatabaseAsync(nameof(McpConnectionDiscoveryIntegrationTests));
         try
         {
-            Environment.SetEnvironmentVariable(SecretVariable, fixture.Postgres.ConnectionString);
+            Environment.SetEnvironmentVariable(SecretVariable, connectionDatabase);
             using var admin = fixture.CreateAdminClient();
             (await ListToolNamesAsync(admin, "full")).Should().Contain("honua_admin_connection_layers_list");
-            var data = await CreateDiscoveryDataAsync(fixture, admin, name);
+            var data = await CreateDiscoveryDataAsync(admin, connectionDatabase, name);
             foreach (var view in new[] { "configure", "setup", "full" })
                 (await ListToolNamesAsync(admin, view)).Should().Contain(
                     ["honua_admin_connections_list", "honua_admin_connection_tables_list"], view);
@@ -49,12 +52,13 @@ public sealed partial class McpConnectionDiscoveryIntegrationTests : IAsyncLifet
         finally
         {
             Environment.SetEnvironmentVariable(SecretVariable, previousSecret);
-            await fixture.Postgres.ApplyGlobalSeedSqlAsync($"DROP TABLE IF EXISTS public.{name}; DELETE FROM honua.services WHERE service_name = @name; DELETE FROM honua.data_connections WHERE name = @name;",
+            await fixture.Postgres.ApplyGlobalSeedSqlAsync($"DELETE FROM honua.services WHERE service_name = @name; DELETE FROM honua.data_connections WHERE name = @name;",
                 command => command.Parameters.AddWithValue("name", name));
+            await fixture.Postgres.DropDatabaseAsync(new NpgsqlConnectionStringBuilder(connectionDatabase).Database!);
         }
     }
 
-    private sealed record DiscoveryData(string ConnectionId, string Name, int StorageLayerId);
+    private sealed record DiscoveryData(string ConnectionId, string Name, int StorageLayerId, string ConnectionString);
     private sealed record DiscoveryContext(WebAppFixture Fixture, HttpClient Admin, DiscoveryData Data);
     private sealed record DiscoveryGrant(string Permission, HttpStatusCode Status);
     private sealed record DiscoveryAccess(DiscoveryContext Context, HttpClient Client, DiscoveryGrant Grant);
@@ -76,9 +80,9 @@ public sealed partial class McpConnectionDiscoveryIntegrationTests : IAsyncLifet
             builder.UseSetting("Security:RequestSecretReferences:AllowedEnvironmentVariables:0", SecretVariable);
         });
 
-    private static async Task<DiscoveryData> CreateDiscoveryDataAsync(WebAppFixture fixture, HttpClient admin, string name)
+    private static async Task<DiscoveryData> CreateDiscoveryDataAsync(HttpClient admin, string connectionDatabase, string name)
     {
-        var connection = new NpgsqlConnectionStringBuilder(fixture.Postgres.ConnectionString);
+        var connection = new NpgsqlConnectionStringBuilder(connectionDatabase);
         using var created = await admin.PostAsJsonAsync("/api/v1/admin/connections", new
         {
             name,
@@ -95,10 +99,15 @@ public sealed partial class McpConnectionDiscoveryIntegrationTests : IAsyncLifet
         created.StatusCode.Should().Be(HttpStatusCode.Created);
         using var createdBody = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
         var id = createdBody.RootElement.GetProperty("data").GetProperty("connectionId").GetString()!;
-        await fixture.Postgres.ApplyGlobalSeedSqlAsync(
-            $"CREATE TABLE public.{name} (id integer, geom geometry(Point,4326)); INSERT INTO public.{name} VALUES (1, ST_SetSRID(ST_MakePoint(1,2),4326)); ANALYZE public.{name};");
+        await using (var seed = new NpgsqlConnection(connectionDatabase))
+        {
+            await seed.OpenAsync();
+            await using var command = seed.CreateCommand();
+            command.CommandText = $"CREATE TABLE public.{name} (id integer, geom geometry(Point,4326)); INSERT INTO public.{name} VALUES (1, ST_SetSRID(ST_MakePoint(1,2),4326)); ANALYZE public.{name};";
+            await command.ExecuteNonQueryAsync();
+        }
         var storageLayerId = await PublishDiscoveryLayerAsync(admin, id, name);
-        return new DiscoveryData(id, name, storageLayerId);
+        return new DiscoveryData(id, name, storageLayerId, connectionDatabase);
     }
 
     private static async Task<int> PublishDiscoveryLayerAsync(HttpClient admin, string id, string name)
@@ -162,7 +171,7 @@ public sealed partial class McpConnectionDiscoveryIntegrationTests : IAsyncLifet
             case "honua_admin_connection_layers_list": AssertStorageLayerRow(payload, access.Context.Data); break;
             default: throw new InvalidOperationException();
         }
-        AssertNoConnectionSecrets(call, access.Context.Fixture);
+        AssertNoConnectionSecrets(call, access.Context.Data.ConnectionString);
     }
 
     private static void AssertConnectionRow(JsonElement payload, DiscoveryData data)
@@ -192,10 +201,10 @@ public sealed partial class McpConnectionDiscoveryIntegrationTests : IAsyncLifet
         payload.GetProperty("total").GetInt32().Should().BeGreaterThanOrEqualTo(1);
     }
 
-    private static void AssertNoConnectionSecrets(JsonElement call, WebAppFixture fixture)
+    private static void AssertNoConnectionSecrets(JsonElement call, string connectionString)
     {
-        var connection = new NpgsqlConnectionStringBuilder(fixture.Postgres.ConnectionString);
-        call.GetRawText().Should().NotContain(fixture.Postgres.ConnectionString)
+        var connection = new NpgsqlConnectionStringBuilder(connectionString);
+        call.GetRawText().Should().NotContain(connectionString)
             .And.NotContain(connection.Password!).And.NotContain("private-description-must-not-be-serialized")
             .And.NotContain(SecretVariable).And.NotContain("credentialReference").And.NotContain("connectionString")
             .And.NotContain("encryptedConnectionString").And.NotContain("username");
