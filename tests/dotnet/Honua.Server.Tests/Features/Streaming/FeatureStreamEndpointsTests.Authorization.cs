@@ -30,6 +30,7 @@ public sealed partial class FeatureStreamEndpointsTests
         await using var fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro).ConfigureWebHost(builder =>
         {
             builder.UseSetting("HONUA_DEV_AUTH", "false");
+            builder.UseSetting("MultiTenancy:Enabled", "true");
             builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);
         });
         await fixture.InitializeAsync();
