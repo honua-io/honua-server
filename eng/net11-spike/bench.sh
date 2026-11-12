@@ -14,6 +14,7 @@ SERVER_CPUS=48-55; LOAD_CPUS=56-61; PG_CPUS=40-47
 DURATION=${BENCH_DURATION:-20s}; WARMUP=${BENCH_WARMUP:-5s}; CONC=${BENCH_CONCURRENCY:-16}
 KEY='X-API-Key: bench'   # dev-auth bypass: any key is admin, and a credential bypasses the output cache
 BIN=$HOME/s-net11/bin; mkdir -p "$BIN"
+LOGS=$HOME/s-net11/logs; mkdir -p "$LOGS"
 
 log() { echo "$(date +%H:%M:%S) $*" >&2; }
 
@@ -26,8 +27,10 @@ else
 fi
 "$OHA" --version >&2 || { log "no load generator"; exit 2; }
 
+port_pids() { ss -ltnpH "sport = :$PORT" 2>/dev/null | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u; }
 cleanup() { [ -n "${SPID:-}" ] && kill "$SPID" 2>/dev/null; docker rm -f "$PG" >/dev/null 2>&1; }
 trap cleanup EXIT
+for p in $(port_pids); do log "stopping leftover listener pid $p on :$PORT"; kill "$p"; done; sleep 1
 
 docker rm -f "$PG" >/dev/null 2>&1
 docker run -d --rm --name "$PG" --cpuset-cpus "$PG_CPUS" -p "127.0.0.1:$PGPORT:5432" \
@@ -42,7 +45,7 @@ docker exec "$PG" psql -v ON_ERROR_STOP=1 -U test -d honua_test -qc \
   'CREATE EXTENSION IF NOT EXISTS postgis; CREATE EXTENSION IF NOT EXISTS postgis_raster; CREATE EXTENSION IF NOT EXISTS unaccent; CREATE EXTENSION IF NOT EXISTS pgcrypto;' || exit 3
 
 server_env() {
-  env -i PATH=/usr/bin:/bin HOME="$HOME" \
+  exec env -i PATH=/usr/bin:/bin HOME="$HOME" \
     ASPNETCORE_URLS="http://127.0.0.1:$PORT" ASPNETCORE_ENVIRONMENT=Test \
     ConnectionStrings__DefaultConnection="Host=127.0.0.1;Port=$PGPORT;Database=honua_test;Username=test;Password=test" \
     ConnectionStrings__honua="Host=127.0.0.1;Port=$PGPORT;Database=honua_test;Username=test;Password=test" \
@@ -60,7 +63,7 @@ server_env() {
 start_server() {
   local dir=$1 logf=$2 t0 t1 body
   t0=$(date +%s%N)
-  (cd "$dir" && server_env taskset -c "$SERVER_CPUS" ./Honua.Server) >"$logf" 2>&1 &
+  (cd "$dir" && server_env taskset -c "$SERVER_CPUS" ./Honua.Server) >"$logf" 2>&1 &   # function execs: $! is the server
   SPID=$!
   COLD_MS=
   for _ in $(seq 1 6000); do
@@ -71,7 +74,13 @@ start_server() {
   done
   return 1
 }
-stop_server() { kill "$SPID" 2>/dev/null; wait "$SPID" 2>/dev/null; SPID=; }
+stop_server() {
+  kill "$SPID" 2>/dev/null; wait "$SPID" 2>/dev/null; SPID=
+  for _ in $(seq 1 100); do [ -z "$(port_pids)" ] && break; sleep 0.1; done
+  local p; for p in $(port_pids); do kill "$p" 2>/dev/null; done; sleep 0.5
+  # keep only a tail of each server log; full logs are large
+  for f in "$LOGS"/*.log; do [ -f "$f" ] && tail -c 200000 "$f" > "$f.tail" && rm -f "$f"; done
+}
 rss_kb() { awk '/^VmRSS/{print $2}' "/proc/$1/status"; }
 metric() { # sum of a Prometheus metric family (all label sets)
   curl -s -H "$KEY" "http://127.0.0.1:$PORT/metrics" | awk -v m="$1" 'index($1, m"{")==1 || $1==m {s+=$2} END {printf "%.0f\n", s}'
@@ -80,7 +89,7 @@ metricf() { curl -s -H "$KEY" "http://127.0.0.1:$PORT/metrics" | awk -v m="$1" '
 
 # Migrate with the first build, then seed.
 first_dir=${BUILDS[0]#*=}
-start_server "$first_dir" "$OUT/migrate.log" || { log "migration boot failed"; exit 4; }
+start_server "$first_dir" "$LOGS/migrate.log" || { log "migration boot failed"; exit 4; }
 log "migrated in ${COLD_MS}ms"
 stop_server
 docker cp "$HERE/bench-seed.sql" "$PG:/tmp/bench-seed.sql"
@@ -88,7 +97,7 @@ docker exec "$PG" psql -v ON_ERROR_STOP=1 -U test -d honua_test -qf /tmp/bench-s
 docker exec "$PG" psql -U test -d honua_test -Atc "select count(*) from features where layer_id=1000" >&2
 
 # Discover scenario URLs once.
-start_server "$first_dir" "$OUT/discover.log" || exit 4
+start_server "$first_dir" "$LOGS/discover.log" || exit 4
 B="http://127.0.0.1:$PORT"
 curl -s -H "$KEY" "$B/metrics" | grep -E '^(dotnet_gc|process_runtime_dotnet_gc)' | cut -c1-120 | sort -u | head -30 > "$OUT/metric-names.txt"
 OGC_ID=$(curl -s "$B/ogc/features/collections?f=json" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((c["id"] for c in d.get("collections",[]) if "1000" in c["id"] or "cng" in c["id"]), d["collections"][0]["id"] if d.get("collections") else ""))' 2>/dev/null)
@@ -108,13 +117,13 @@ for r in $(seq 1 "$ROUNDS"); do
   order=("${BUILDS[@]}"); if (( r % 2 == 0 )); then order=($(printf '%s\n' "${BUILDS[@]}" | tac)); fi
   for b in "${order[@]}"; do
     label=${b%%=*}; dir=${b#*=}
-    start_server "$dir" "$OUT/server-$label-$r.log" || { log "boot failed $label r$r"; continue; }
+    start_server "$dir" "$LOGS/server-$label-$r.log" || { log "boot failed $label r$r"; continue; }
     cold=$COLD_MS; sleep 15; idle=$(rss_kb "$SPID")
     printf '%s\t%s\t%s\t%s\t%s\t\t\t\t\t\t\t\t\n' "$r" "$label" boot "$cold" "$idle" >> "$OUT/results.tsv"
     for s in gs_query ogc_items vt_tile; do
       taskset -c "$LOAD_CPUS" "$OHA" --no-tui -z "$WARMUP" -c "$CONC" -H "$KEY" "${URL[$s]}" >/dev/null 2>&1
       a0=$(metric dotnet_gc_heap_total_allocated_bytes_total); p0=$(metricf dotnet_gc_pause_time_seconds_total); g0=$(metric dotnet_gc_collections_total)
-      taskset -c "$LOAD_CPUS" "$OHA" --no-tui -j -z "$DURATION" -c "$CONC" -H "$KEY" "${URL[$s]}" > "$OUT/oha-$label-$r-$s.json" 2>/dev/null
+      taskset -c "$LOAD_CPUS" "$OHA" --no-tui --output-format json -z "$DURATION" -c "$CONC" -H "$KEY" "${URL[$s]}" > "$OUT/oha-$label-$r-$s.json" 2>/dev/null
       a1=$(metric dotnet_gc_heap_total_allocated_bytes_total); p1=$(metricf dotnet_gc_pause_time_seconds_total); g1=$(metric dotnet_gc_collections_total)
       python3 -I - "$OUT/oha-$label-$r-$s.json" "$r" "$label" "$s" "$a0" "$a1" "$p0" "$p1" "$g0" "$g1" >> "$OUT/results.tsv" <<'PY'
 import json, sys
