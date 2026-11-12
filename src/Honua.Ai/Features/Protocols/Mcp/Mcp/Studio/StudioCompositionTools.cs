@@ -42,7 +42,7 @@ internal sealed class AddStudioLayerTool : StudioCompositionToolBase, IMcpTool
     {
         Name = ToolName,
         Title = "Add Studio layer",
-        Description = "Add a layer to a map/app/dashboard draft. Set layer.sourceId to studioSourceId from honua_list_layers; layer.id is presentation identity. No portable sourceBindings or mapSpec export needed. Duplicate ids or other families fail invalid_argument.",
+        Description = "Add a layer to a map/app/dashboard draft. Set layer.sourceId to studioSourceId from honua_list_layers; layer.id is presentation identity. Needs no sourceBindings or mapSpec export. Duplicate ids or other families fail invalid_argument.",
         InputSchema = StudioMcpSchemas.AddLayerArgumentSchema,
         OutputSchema = McpToolOutputSchemas.StudioDraftOutputSchema,
         Annotations = McpToolAnnotationSets.Write("Add Studio layer", destructive: false, idempotent: false)
@@ -185,7 +185,7 @@ internal sealed class SetStudioLayerStyleTool : StudioCompositionToolBase, IMcpT
     {
         Name = ToolName,
         Title = "Set Studio layer style",
-        Description = "Set a composed layer's styleRef; omit or null to clear. styleBody stores inline style. Requires a map/app/dashboard draft. Unknown ids fail not_found; style references are not checked against a catalog.",
+        Description = "Set a composed layer's styleRef; omit or null to clear. styleBody stores inline style. Requires a map/app/dashboard draft. Unknown ids fail not_found; style references are not catalog-checked.",
         InputSchema = StudioMcpSchemas.SetLayerStyleArgumentSchema,
         OutputSchema = McpToolOutputSchemas.StudioDraftOutputSchema,
         // Re-pointing a style binding is non-destructive; re-applying the same
@@ -278,7 +278,7 @@ internal sealed class SetStudioLayerVisibilityTool : StudioCompositionToolBase, 
     {
         Name = ToolName,
         Title = "Set Studio layer visibility",
-        Description = "Persist a map/app/dashboard layer's visibility. Client-local toggles are overwritten by draft sync; this change survives. Unknown ids fail not_found.",
+        Description = "Persist a map/app/dashboard layer's visibility. Draft sync overwrites client-local toggles, not this. Unknown ids fail not_found.",
         InputSchema = StudioMcpSchemas.SetLayerVisibilityArgumentSchema,
         OutputSchema = McpToolOutputSchemas.StudioDraftOutputSchema,
         // Hiding a layer removes no composed state (the layer, its source and its style binding
