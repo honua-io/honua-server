@@ -341,6 +341,26 @@ public sealed class AgenticOpsLoopDeadLetterE2eTests(RedisFixture redis) : IAsyn
         await fixture.Postgres.RunUnderSchemaMutationLockAsync(async () =>
         {
             await using var connection = await fixture.Postgres.GetConnectionAsync();
+            await using var transaction = await connection.BeginTransactionAsync();
+            var claimToken = Guid.NewGuid();
+            await using var claimCommand = new NpgsqlCommand(
+                """
+                UPDATE honua.alert_dispatch
+                SET status = @processing_status,
+                    claim_token = @claim_token,
+                    updated_at = now()
+                WHERE event_id = ANY(@event_ids)
+                  AND status = @pending_status
+                """,
+                connection,
+                transaction);
+            claimCommand.Parameters.AddWithValue("processing_status", (short)AlertDispatchStatus.Processing);
+            claimCommand.Parameters.AddWithValue("pending_status", (short)AlertDispatchStatus.Pending);
+            claimCommand.Parameters.AddWithValue("claim_token", claimToken);
+            claimCommand.Parameters.AddWithValue("event_ids", eventIds.ToArray());
+            var claimed = await claimCommand.ExecuteNonQueryAsync();
+            claimed.Should().Be(eventIds.Count, "every seeded dispatch should acquire a fenced Processing claim");
+
             await using var command = new NpgsqlCommand(
                 """
                 UPDATE honua.alert_dispatch
@@ -349,16 +369,23 @@ public sealed class AgenticOpsLoopDeadLetterE2eTests(RedisFixture redis) : IAsyn
                     next_attempt_at = @now,
                     last_attempt_at = @now,
                     last_error = @last_error,
+                    claim_token = NULL,
                     updated_at = now()
                 WHERE event_id = ANY(@event_ids)
+                  AND status = @processing_status
+                  AND claim_token = @claim_token
                 """,
-                connection);
+                connection,
+                transaction);
+            command.Parameters.AddWithValue("processing_status", (short)AlertDispatchStatus.Processing);
+            command.Parameters.AddWithValue("claim_token", claimToken);
             command.Parameters.AddWithValue("status", (short)AlertDispatchStatus.DeadLetter);
             command.Parameters.AddWithValue("now", now);
             command.Parameters.AddWithValue("last_error", "seeded dead-letter storm for #2568");
             command.Parameters.AddWithValue("event_ids", eventIds.ToArray());
 
             updated = await command.ExecuteNonQueryAsync();
+            await transaction.CommitAsync();
         });
 
         updated.Should().Be(
