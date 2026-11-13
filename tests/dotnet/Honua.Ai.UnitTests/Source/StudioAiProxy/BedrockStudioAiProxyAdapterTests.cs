@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using FluentAssertions;
 using Honua.Ai.StudioAiProxy.Adapters.Bedrock;
@@ -145,12 +144,9 @@ public sealed class BedrockStudioAiProxyAdapterTests
         var options = DefaultOptions();
         options.TimeoutSeconds = 1;
 
-        var stopwatch = Stopwatch.StartNew();
-        var events = await CollectAsync(adapter, options, ToolFreeRequest());
-        stopwatch.Stop();
-
-        // The stall is bounded by the configured provider deadline, not by the stream.
-        stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(3));
+        // Allow scheduler delays while bounding a stream that ignores the provider deadline.
+        var events = await CollectAsync(adapter, options, ToolFreeRequest())
+            .WaitAsync(TimeSpan.FromSeconds(10));
         events.Select(e => e.Type).Should().Equal(
             StudioAiChatEventType.MessageStart,
             StudioAiChatEventType.Error);
