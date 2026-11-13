@@ -14,6 +14,7 @@ using FluentAssertions;
 using Honua.ControlPlane;
 using Honua.Server.Features.Admin;
 using Honua.Server.Features.Admin.Models;
+using Honua.Server.Features.Operations;
 using Honua.TestKit;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -51,6 +52,9 @@ internal sealed class HumanApprovalHttpClient(HttpClient client, string actorId)
                 services.RemoveAll<IHttpClientFactory>();
                 services.AddHttpClient(AdminAuthEndpoints.AdminAuthHttpClient)
                     .ConfigurePrimaryHttpMessageHandler(provider.CreateMessageHandler);
+                services.AddHttpClient(AdminApiOperationExecutor.HttpClientName)
+                    .ConfigurePrimaryHttpMessageHandler(serviceProvider =>
+                        CreatePinnedHandler(serviceProvider.GetRequiredService<ApprovalTlsEndpoint>()));
             });
 
     public static async Task<HumanApprovalHttpClient> AuthenticateAsync(
@@ -105,13 +109,7 @@ internal sealed class HumanApprovalHttpClient(HttpClient client, string actorId)
         using (template)
         {
             var endpoint = fixture.Services.GetRequiredService<ApprovalTlsEndpoint>();
-            var handler = new HttpClientHandler
-            {
-                AllowAutoRedirect = false,
-                ServerCertificateCustomValidationCallback = (_, certificate, _, errors) => certificate is not null
-                    && certificate.RawData.AsSpan().SequenceEqual(endpoint.Certificate.RawData)
-                    && (errors & ~SslPolicyErrors.RemoteCertificateChainErrors) == SslPolicyErrors.None,
-            };
+            var handler = CreatePinnedHandler(endpoint);
             var client = new HttpClient(handler)
             {
                 BaseAddress = new Uri(server.Features.Get<IServerAddressesFeature>()!.Addresses
@@ -123,6 +121,14 @@ internal sealed class HumanApprovalHttpClient(HttpClient client, string actorId)
             return client;
         }
     }
+
+    private static HttpClientHandler CreatePinnedHandler(ApprovalTlsEndpoint endpoint) => new()
+    {
+        AllowAutoRedirect = false,
+        ServerCertificateCustomValidationCallback = (_, certificate, _, errors) => certificate is not null
+            && certificate.RawData.AsSpan().SequenceEqual(endpoint.Certificate.RawData)
+            && (errors & ~SslPolicyErrors.RemoteCertificateChainErrors) == SslPolicyErrors.None,
+    };
 
     public async Task<OperationHumanApprovalReview> OpenReviewAsync(string proposalId)
     {
