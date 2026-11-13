@@ -25,6 +25,7 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
     private const string SourceTable = "source_places_6356";
     private const string ServiceName = "source6356";
     private const string TypeName = "source_places";
+    private const string PublicationId = "pub-source-places";
 
     private readonly WebAppFixture _fixture = new();
 
@@ -78,20 +79,20 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
             .SetGraph(BuildSourceTableGraph(schema!), schema: schema);
 
         var wfs20 = await ReadAsync(
-            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={TypeName}&OUTPUTFORMAT=application/json");
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={PublicationId}&OUTPUTFORMAT=application/json");
         wfs20.Should().Contain(Marker, wfs20);
 
         var wfs20Gml = await ReadAsync(
-            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={TypeName}");
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={PublicationId}");
         wfs20Gml.Should().Contain(Marker, wfs20Gml);
         wfs20Gml.Should().Contain("<gml:Point", wfs20Gml);
 
         var wfs11 = await ReadAsync(
-            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=1.1.0&TYPENAME={TypeName}");
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=1.1.0&TYPENAME={PublicationId}");
         wfs11.Should().Contain(Marker, wfs11);
 
         var propertyValue = await ReadAsync(
-            $"/wfs?SERVICE=WFS&REQUEST=GetPropertyValue&VERSION=2.0.0&TYPENAMES={TypeName}&VALUEREFERENCE=name");
+            $"/wfs?SERVICE=WFS&REQUEST=GetPropertyValue&VERSION=2.0.0&TYPENAMES={PublicationId}&VALUEREFERENCE=name");
         propertyValue.Should().Contain(Marker, propertyValue);
 
         var featureInfo = await ReadAsync(
@@ -172,7 +173,7 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
                 accessPolicy: new AccessPolicy { AllowAnonymous = true },
                 protocols: [MetadataV2ServiceProtocols.Wfs20, MetadataV2ServiceProtocols.Wms])
             .AddPublication(
-                "pub-source-places",
+                PublicationId,
                 serviceId,
                 resourceId,
                 layerIndex: 1,

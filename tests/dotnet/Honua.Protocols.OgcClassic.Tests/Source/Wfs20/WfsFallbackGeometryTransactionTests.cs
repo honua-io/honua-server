@@ -27,7 +27,8 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
 [Protocol(TestProtocols.Wfs20)]
 public sealed class WfsFallbackGeometryTransactionTests : IAsyncLifetime
 {
-    private const string TypeName = "native_rich_edits_wfs";
+    private const string ResourceName = "native_rich_edits_wfs";
+    private const string TypeName = "native-edit-publication";
     private readonly WebAppFixture _fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro)
         .ReplaceService<IMetadataV2GraphProvider>(BuildMetadataProvider());
 
@@ -73,12 +74,12 @@ public sealed class WfsFallbackGeometryTransactionTests : IAsyncLifetime
 
         // Stock QGIS 3.44 sends WFS 1.0 / GML 2, including an EPSG URN with XY coordinates.
         var inserted = await SendAsync(LegacyTransaction($$"""
-            <Insert><native_rich_edits_wfs xmlns="http://honua.io/wfs">
+            <Insert><{{TypeName}} xmlns="http://honua.io/wfs">
               <name>Lāhainā ' &amp; &lt; &gt; – 東京</name><rank>40</rank><score>42.125</score>
               <active>false</active><observed_at>2025-01-02T03:04:05.678Z</observed_at>
               <cert_owner>fallback-geometry-regression</cert_owner>
               <geometry>{{Point("-157.83330000000000837,21.35549999999999926")}}</geometry>
-            </native_rich_edits_wfs></Insert>
+            </{{TypeName}}></Insert>
             """), HttpStatusCode.OK);
         XNamespace ogc = "http://www.opengis.net/ogc";
         var fid = XDocument.Parse(inserted).Descendants(ogc + "FeatureId").Single().Attribute("fid")!.Value;
@@ -108,13 +109,13 @@ public sealed class WfsFallbackGeometryTransactionTests : IAsyncLifetime
             <wfs:Transaction service="WFS" version="2.0.0" xmlns:wfs="http://www.opengis.net/wfs/2.0"
                 xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:gml="http://www.opengis.net/gml/3.2"
                 xmlns:honua="http://honua.io/wfs">
-              <wfs:Replace><honua:native_rich_edits_wfs>
+              <wfs:Replace><honua:{{TypeName}}>
                 <honua:name>replaced-rich-feature</honua:name><honua:rank>42</honua:rank>
                 <honua:score>100.5</honua:score><honua:active>true</honua:active>
                 <honua:cert_owner>fallback-geometry-regression</honua:cert_owner>
                 <honua:geometry><gml:Point srsName="urn:ogc:def:crs:EPSG::4326">
                   <gml:pos>21.4 -157.8</gml:pos></gml:Point></honua:geometry>
-              </honua:native_rich_edits_wfs>
+              </honua:{{TypeName}}>
                 <fes:Filter><fes:ResourceId rid="{{fid}}" /></fes:Filter>
               </wfs:Replace>
             </wfs:Transaction>
@@ -140,13 +141,13 @@ public sealed class WfsFallbackGeometryTransactionTests : IAsyncLifetime
         var action = update
             ? Update($"{TypeName}.1", Property("name", "must-not-commit") + Property("missing_property", Point("-157.8,21.3")))
             : $$"""
-                <Insert><honua:native_rich_edits_wfs>
+                <Insert><honua:{{TypeName}}>
                   <honua:name>must-not-commit</honua:name><honua:rank>40</honua:rank>
                   <honua:score>1.5</honua:score><honua:active>false</honua:active>
                   <honua:cert_owner>fallback-geometry-regression</honua:cert_owner>
                   <honua:geometry>{{Point("-157.8,21.3")}}</honua:geometry>
                   <honua:missing_property>{{Point("-157.8,21.3")}}</honua:missing_property>
-                </honua:native_rich_edits_wfs></Insert>
+                </honua:{{TypeName}}></Insert>
                 """;
         var response = await SendAsync(LegacyTransaction(action), HttpStatusCode.BadRequest);
         response.Should().Contain("InvalidParameterValue");
@@ -192,12 +193,12 @@ public sealed class WfsFallbackGeometryTransactionTests : IAsyncLifetime
         var before = await ReadLayerStateAsync();
 
         var response = await SendAsync(LegacyTransaction($$"""
-            <Insert><honua:native_rich_edits_wfs>
+            <Insert><honua:{{TypeName}}>
               <honua:name>must-not-commit</honua:name><honua:rank>40</honua:rank>
               <honua:score>1.5</honua:score><honua:active>false</honua:active>
               <honua:cert_owner>fallback-geometry-regression</honua:cert_owner>
               <honua:geometry>{{Point("-157.8,21.3")}}</honua:geometry>
-            </honua:native_rich_edits_wfs></Insert>
+            </honua:{{TypeName}}></Insert>
             """), HttpStatusCode.BadRequest);
 
         response.Should().Contain("InvalidParameterValue")
@@ -276,7 +277,7 @@ public sealed class WfsFallbackGeometryTransactionTests : IAsyncLifetime
         var policy = new AccessPolicy { AllowAnonymous = true, AllowAnonymousWrite = true };
         builder.AddService("native-edit-service", "native_edits", accessPolicy: policy,
                 protocols: [MetadataV2ServiceProtocols.Wfs20])
-            .AddResource(TypeName, TypeName, fields:
+            .AddResource(ResourceName, ResourceName, fields:
             [
                 new() { Name = "objectid", Type = MetadataV2FieldType.Integer, Nullable = false },
                 new() { Name = "name", Type = MetadataV2FieldType.String, Nullable = true },
@@ -291,13 +292,13 @@ public sealed class WfsFallbackGeometryTransactionTests : IAsyncLifetime
                 GeometryType = MetadataV2GeometryType.Point,
                 SupportedCrs = [MetadataV2SpatialReference.Wgs84]
             })
-            .AddStorageBinding("native-edit-storage", TypeName, "features", storageLayerId: 0,
+            .AddStorageBinding("native-edit-storage", ResourceName, "features", storageLayerId: 0,
                 options: new Dictionary<string, JsonElement>
                 {
                     ["geometryColumn"] = JsonSerializer.SerializeToElement("geometry"),
                     ["attributesColumn"] = JsonSerializer.SerializeToElement("attributes")
                 })
-            .AddPublication("native-edit-publication", "native-edit-service", TypeName, layerIndex: 0,
+            .AddPublication(TypeName, "native-edit-service", ResourceName, layerIndex: 0,
                 storageBindingId: "native-edit-storage", publicationType: MetadataV2PublicationType.WfsFeatureType);
         return new TestMetadataV2GraphProvider(builder.Build());
     }

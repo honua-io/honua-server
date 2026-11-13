@@ -66,13 +66,13 @@ public sealed class WfsLegacyGeometryMetadataTests
             await AssertGeometryAsync("legacy_explicit", 5004, "Point", [-122.5, 37.5], "shape");
 
             var nullGeometry = await GetFeatureAsync(fixture, version, usePost, "legacy_point", 3);
-            nullGeometry.Descendants(Honua + "legacy_point").Should().ContainSingle();
+            nullGeometry.Descendants(Honua + PublicationId("legacy_point")).Should().ContainSingle();
             nullGeometry.Descendants(Honua + "geometry").Should().BeEmpty();
             nullGeometry.Descendants(Honua + "name").Single().Value.Should().Be("Third Feature");
 
             // Even when storage contains geometry, a nonspatial resource must not expose it.
             var nonspatial = await GetFeatureAsync(fixture, version, usePost, "legacy_table", 5005);
-            nonspatial.Descendants(Honua + "legacy_table").Should().ContainSingle();
+            nonspatial.Descendants(Honua + PublicationId("legacy_table")).Should().ContainSingle();
             nonspatial.Descendants(Honua + "geometry").Should().BeEmpty();
             nonspatial.Descendants(Gml + "Point").Should().BeEmpty();
             var tableSchema = await DescribeAsync(fixture, version, usePost, "legacy_table");
@@ -140,7 +140,7 @@ public sealed class WfsLegacyGeometryMetadataTests
                     $"{typeName} must advertise its geometry property");
 
                 var document = await GetFeatureAsync(fixture, version, usePost, typeName, id);
-                var feature = document.Descendants(Honua + typeName).Single();
+                var feature = document.Descendants(Honua + PublicationId(typeName)).Single();
                 var geometry = feature.Element(Honua + propertyName)?.Element(Gml + geometryType);
                 if (geometry is null)
                 {
@@ -183,7 +183,7 @@ public sealed class WfsLegacyGeometryMetadataTests
                 };
 
                 var document = await GetFeatureAsync(fixture, version, usePost, typeName, id);
-                var feature = document.Descendants(Honua + typeName).Single();
+                var feature = document.Descendants(Honua + PublicationId(typeName)).Single();
                 var aggregate = feature.Element(Honua + "geometry")?.Element(Gml + aggregateName);
                 if (aggregate is null)
                 {
@@ -266,6 +266,8 @@ public sealed class WfsLegacyGeometryMetadataTests
             => inner.QueryH3Async(layerId, query, h3Query, cancellationToken);
     }
 
+    private static string PublicationId(string resourceName) => $"publication-{resourceName}";
+
     private static async Task<XDocument> GetFeatureAsync(WebAppFixture fixture, string version,
         bool usePost, string typeName, int id, string? propertyName = null)
         => await ReadAsync(await GetFeatureResponseAsync(fixture, version, usePost, typeName, id, propertyName));
@@ -273,6 +275,7 @@ public sealed class WfsLegacyGeometryMetadataTests
     private static async Task<HttpResponseMessage> GetFeatureResponseAsync(WebAppFixture fixture,
         string version, bool usePost, string typeName, int id, string? propertyName = null)
     {
+        typeName = PublicationId(typeName);
         if (!usePost)
         {
             return await fixture.Client.GetAsync(
@@ -301,6 +304,7 @@ public sealed class WfsLegacyGeometryMetadataTests
     private static async Task<XDocument> DescribeAsync(WebAppFixture fixture, string version,
         bool usePost, string typeName)
     {
+        typeName = PublicationId(typeName);
         if (!usePost)
         {
             return await ReadAsync(await fixture.Client.GetAsync(
@@ -398,7 +402,7 @@ public sealed class WfsLegacyGeometryMetadataTests
                         ["geometryColumn"] = JsonSerializer.SerializeToElement("geometry"),
                         ["attributesColumn"] = JsonSerializer.SerializeToElement("attributes")
                     })
-                .AddPublication($"publication-{name}", "legacy-geometry-service", name,
+                .AddPublication(PublicationId(name), "legacy-geometry-service", name,
                     layerIndex: layerId,
                     storageBindingId: $"binding-{name}", serviceLocalId: name,
                     publicationType: MetadataV2PublicationType.WfsFeatureType);
