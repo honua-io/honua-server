@@ -112,6 +112,23 @@ public sealed class ImportLeaderLeaseTests(DatabaseFixtureAdapter database) : IC
         (await successor.TryAcquireLeadershipAsync()).Should().BeTrue();
     }
 
+    [IntegrationTest]
+    public async Task BatchLeadership_UsesSharedLeaseAndTakesOverAfterExpiry()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var legacy = GeoservicesNode(harness);
+        var batch = MigrationBatchLeadership.Create(harness.Leases, new StaticHostEnvironment("Production")).Election;
+        var successor = MigrationBatchLeadership.Create(harness.Leases, new StaticHostEnvironment("Production")).Election;
+        (await legacy.TryAcquireLeadershipAsync()).Should().BeTrue();
+        (await batch.TryAcquireLeadershipAsync()).Should().BeFalse();
+        await legacy.ReleaseLeadershipAsync();
+        (await batch.TryAcquireLeadershipAsync()).Should().BeTrue();
+        (await successor.TryAcquireLeadershipAsync()).Should().BeFalse();
+        await ExpireAsync(harness, "geoservices:import:leader");
+        (await successor.TryAcquireLeadershipAsync()).Should().BeTrue();
+        (await batch.HeartbeatAsync()).Should().BeFalse();
+    }
+
     private Task<ControlPlaneStateHarness> CreateHarnessAsync()
         => ControlPlaneStateHarness.CreateAsync(database, nameof(ImportLeaderLeaseTests));
 

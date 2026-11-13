@@ -91,6 +91,31 @@ public sealed class ImportEndpointDurableRunnerWithoutRedisTests(DatabaseFixture
         }
     }
 
+    [IntegrationTest]
+    public async Task BatchWorker_WithoutImportDispatcher_ResolvesAndStopsIndependently()
+    {
+        var fixture = new WebAppFixture()
+            .WithProductionJobSubstrate()
+            .ConfigureWebHost(WithoutRedisConnectionString)
+            .ConfigureServices(services =>
+            {
+                ImportWorkerTestServices.RemoveHostedImportWorkers(services);
+                services.Replace(ServiceDescriptor.Singleton<IDistributedImportJobManager>(_ =>
+                    throw new InvalidOperationException("The batch worker must not resolve the import dispatcher.")));
+            });
+        await fixture.InitializeAsync();
+        try
+        {
+            using var worker = ActivatorUtilities.CreateInstance<MigrationBatchBackgroundService>(fixture.Services);
+            await worker.StartAsync(CancellationToken.None);
+            await worker.StopAsync(CancellationToken.None);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
     // The empty value outranks a Redis address in the environment of the test process, and the host
     // reads the Aspire key only when this one is null. The Aspire key stays unset: any value under
     // it switches the host to its Aspire composition.

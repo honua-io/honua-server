@@ -67,10 +67,8 @@ internal static class ImportExportTileOperationsRegistration
             services.AddHostedService<GeoservicesImportBackgroundService>();
         }
 
-        // Footprint-driven batch import orchestration (#1253). The orchestrator
-        // composes the per-layer Geoservices import pipeline into an ordered,
-        // resumable batch run; the background service advances active batches
-        // under the shared import leader election.
+        services.AddSingleton(sp => MigrationBatchLeadership.Create(
+            sp.SharedLeaseStore(), sp.GetRequiredService<IHostEnvironment>()));
         services.AddScoped<IMigrationBatchOrchestrator, MigrationBatchOrchestrator>();
         if (hostPollingLoops)
         {

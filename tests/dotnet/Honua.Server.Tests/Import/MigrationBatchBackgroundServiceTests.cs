@@ -13,15 +13,6 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Import;
 
-/// <summary>
-/// Regression tests for <see cref="MigrationBatchBackgroundService"/>. The
-/// provider-specific <see cref="IMigrationBatchRunCatalog"/> and
-/// <see cref="IMigrationBatchOrchestrator"/> are registered only by the
-/// infrastructure composition root (the Postgres extension), which is skipped in
-/// the Test environment and by primary providers that own no batch-run schema.
-/// The hosted service is registered unconditionally, so it must no-op rather than
-/// throw an unregistered-service error on every tick (related to #1687).
-/// </summary>
 [Collection("Unit")]
 public sealed class MigrationBatchBackgroundServiceTests
 {
@@ -31,17 +22,69 @@ public sealed class MigrationBatchBackgroundServiceTests
         // No IMigrationBatchRunCatalog / IMigrationBatchOrchestrator registered,
         // mirroring a host where the infrastructure composition root was skipped.
         using var provider = new ServiceCollection().BuildServiceProvider();
-        var jobManager = Substitute.For<IDistributedImportJobManager>();
         var leaderElection = Substitute.For<IDistributedLeaderElection>();
         leaderElection.InstanceId.Returns("test-instance");
-        jobManager.LeaderElection.Returns(leaderElection);
 
         var service = new MigrationBatchBackgroundService(
             provider.GetRequiredService<IServiceScopeFactory>(),
-            jobManager,
+            new MigrationBatchLeadership(leaderElection),
             NullLogger<MigrationBatchBackgroundService>.Instance);
 
         await InvokeAdvanceActiveBatchesAsync(service);
+    }
+
+    [UnitTest]
+    public async Task BatchLeadership_WhileAdvancing_RenewsTheLease()
+    {
+        var heartbeat = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var election = Substitute.For<IDistributedLeaderElection>();
+        election.HeartbeatAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            heartbeat.TrySetResult();
+            return Task.FromResult(true);
+        });
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await new MigrationBatchLeadership(election).RunWhileLeaderAsync(
+            token => heartbeat.Task.WaitAsync(token), timeout.Token);
+        await election.Received().HeartbeatAsync(Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    public async Task BatchLeadership_WhenLeaseIsLost_CancelsAdvancement()
+    {
+        var election = Substitute.For<IDistributedLeaderElection>();
+        election.HeartbeatAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult(false));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var work = new MigrationBatchLeadership(election).RunWhileLeaderAsync(
+            token => Task.Delay(Timeout.InfiniteTimeSpan, token), timeout.Token);
+        await FluentActions.Awaiting(() => work).Should().ThrowAsync<OperationCanceledException>();
+        timeout.IsCancellationRequested.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task BatchLeadership_WhenRenewalFails_CancelsAdvancementAndSurfacesFailure()
+    {
+        var election = Substitute.For<IDistributedLeaderElection>();
+        election.HeartbeatAsync(Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<bool>(new InvalidOperationException("lease unavailable")));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var work = new MigrationBatchLeadership(election).RunWhileLeaderAsync(
+            token => Task.Delay(Timeout.InfiniteTimeSpan, token), timeout.Token);
+        await FluentActions.Awaiting(() => work).Should().ThrowAsync<InvalidOperationException>();
+        timeout.IsCancellationRequested.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task BatchLeadership_WhenLeaseProviderCancels_CancelsAdvancement()
+    {
+        var election = Substitute.For<IDistributedLeaderElection>();
+        election.HeartbeatAsync(Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<bool>(new OperationCanceledException("lease provider timeout")));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var work = new MigrationBatchLeadership(election).RunWhileLeaderAsync(
+            token => Task.Delay(Timeout.InfiniteTimeSpan, token), timeout.Token);
+        await FluentActions.Awaiting(() => work).Should().ThrowAsync<OperationCanceledException>();
+        timeout.IsCancellationRequested.Should().BeFalse();
     }
 
     private static async Task InvokeAdvanceActiveBatchesAsync(MigrationBatchBackgroundService service)

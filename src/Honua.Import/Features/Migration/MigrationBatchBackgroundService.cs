@@ -6,31 +6,26 @@ using Microsoft.Extensions.Hosting;
 
 namespace Honua.Migration;
 
-// Drives footprint-driven batch migration runs forward. On each tick the leader node loads the
-// active batches and advances each: it reconciles child import-job status, queues the next ready
-// child, rolls up batch progress and applies relationships once all children publish. Advancing
-// is idempotent and gated by the shared import leader election, so exactly one node advances a
-// batch at a time; a host without a lease store in a development profile leads on its own node.
 internal sealed partial class MigrationBatchBackgroundService : BackgroundService
 {
     private readonly IServiceScopeFactory _scopeFactory;
-    private readonly IDistributedImportJobManager _jobManager;
+    private readonly MigrationBatchLeadership _leadership;
     private readonly ILogger<MigrationBatchBackgroundService> _logger;
     private readonly TimeSpan _pollInterval = TimeSpan.FromSeconds(5);
 
     public MigrationBatchBackgroundService(
         IServiceScopeFactory scopeFactory,
-        IDistributedImportJobManager jobManager,
+        MigrationBatchLeadership leadership,
         ILogger<MigrationBatchBackgroundService> logger)
     {
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
-        _jobManager = jobManager ?? throw new ArgumentNullException(nameof(jobManager));
+        _leadership = leadership ?? throw new ArgumentNullException(nameof(leadership));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        Log.ServiceStarting(_logger, _jobManager.LeaderElection.InstanceId);
+        Log.ServiceStarting(_logger, _leadership.Election.InstanceId);
 
         try
         {
@@ -40,13 +35,13 @@ internal sealed partial class MigrationBatchBackgroundService : BackgroundServic
                 {
                     await Task.Delay(_pollInterval, stoppingToken).ConfigureAwait(false);
 
-                    var isLeader = await _jobManager.LeaderElection.TryAcquireLeadershipAsync(stoppingToken).ConfigureAwait(false);
+                    var isLeader = await _leadership.Election.TryAcquireLeadershipAsync(stoppingToken).ConfigureAwait(false);
                     if (!isLeader)
                     {
                         continue;
                     }
 
-                    await AdvanceActiveBatchesAsync(stoppingToken).ConfigureAwait(false);
+                    await _leadership.RunWhileLeaderAsync(AdvanceActiveBatchesAsync, stoppingToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
@@ -62,28 +57,16 @@ internal sealed partial class MigrationBatchBackgroundService : BackgroundServic
         }
         finally
         {
-            // Release leadership on every exit path for symmetry with
-            // ImportBackgroundServiceCoordinator. This service shares the import leader
-            // election instance, so releasing here removes the implicit dependency on the
-            // import worker coordinator releasing the lease and lets a successor take over
-            // without waiting for the lease to expire.
-            await _jobManager.LeaderElection.ReleaseLeadershipAsync(CancellationToken.None).ConfigureAwait(false);
+            await _leadership.Election.ReleaseLeadershipAsync(CancellationToken.None).ConfigureAwait(false);
         }
 
-        Log.ServiceStopped(_logger, _jobManager.LeaderElection.InstanceId);
+        Log.ServiceStopped(_logger, _leadership.Election.InstanceId);
     }
 
     private async Task AdvanceActiveBatchesAsync(CancellationToken cancellationToken)
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
 
-        // The batch run catalog and orchestrator are provider-specific services
-        // registered only by the infrastructure composition root (e.g. the Postgres
-        // extension). That root is skipped in the Test environment — where the
-        // published image boots so a fixture/harness can swap data providers — and
-        // by primary providers that own no batch-run schema. Resolve them optionally
-        // and no-op when absent so this hosted loop does not crash with an
-        // unregistered-service error every tick (mirrors #1687's startup guard).
         var catalog = scope.ServiceProvider.GetService<IMigrationBatchRunCatalog>();
         var orchestrator = scope.ServiceProvider.GetService<IMigrationBatchOrchestrator>();
         if (catalog is null || orchestrator is null)
