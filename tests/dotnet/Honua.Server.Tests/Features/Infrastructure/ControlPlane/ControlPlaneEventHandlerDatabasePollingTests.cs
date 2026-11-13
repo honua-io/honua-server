@@ -40,6 +40,7 @@ public sealed class ControlPlaneEventHandlerDatabasePollingTests
         Hosts<GeoServerImportBackgroundService>(services).Should().BeFalse();
         Hosts<ExportBackgroundService>(services).Should().BeFalse();
         Hosts<OpsHealthRollupSampler>(services).Should().BeFalse();
+        Hosts<WorkflowOrchestrationBackgroundService>(services).Should().BeFalse();
         Hosts<WorkflowEventTriggerBackgroundService>(services).Should().BeFalse();
     }
 
@@ -56,6 +57,7 @@ public sealed class ControlPlaneEventHandlerDatabasePollingTests
         Hosts<GeoServerImportBackgroundService>(services).Should().BeTrue();
         Hosts<ExportBackgroundService>(services).Should().BeTrue();
         Hosts<OpsHealthRollupSampler>(services).Should().BeTrue();
+        Hosts<WorkflowOrchestrationBackgroundService>(services).Should().BeTrue();
         Hosts<WorkflowEventTriggerBackgroundService>(services).Should().BeTrue();
     }
 

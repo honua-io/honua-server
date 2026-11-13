@@ -7,6 +7,7 @@ using Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Npgsql;
 
 namespace Honua.Server.Tests.Features.Orchestration;
 
@@ -56,6 +57,29 @@ public sealed class PostgresWorkflowRunStoreTests(DatabaseFixtureAdapter databas
 
         (await store.GetAsync(running.RunId)).Should().NotBeNull();
         (await store.TryCreateAsync(succeeded)).Should().BeTrue();
+    }
+
+    [IntegrationTest]
+    public async Task WriteAsync_WithoutExplicitTtl_UsesConfiguredWorkflowRunRetention()
+    {
+        await using var harness = await CreateHarnessAsync();
+        harness.Retention.WorkflowRuns = TimeSpan.FromDays(30);
+        var store = harness.CreateWorkflowRunStore();
+        var run = Run(WorkflowRunStatus.Succeeded) with { StepStates = [Step(WorkflowStepStatus.Succeeded)] };
+
+        await store.TryCreateAsync(run);
+        (await RemainingRetentionAsync()).Should().BeCloseTo(TimeSpan.FromDays(30), TimeSpan.FromSeconds(10));
+
+        harness.Retention.WorkflowRuns = TimeSpan.FromDays(14);
+        await store.SetAsync(run);
+        (await RemainingRetentionAsync()).Should().BeCloseTo(TimeSpan.FromDays(14), TimeSpan.FromSeconds(10));
+
+        await store.SetAsync(run, TimeSpan.FromHours(2));
+        (await RemainingRetentionAsync()).Should().BeCloseTo(TimeSpan.FromHours(2), TimeSpan.FromSeconds(10));
+
+        Task<TimeSpan> RemainingRetentionAsync() => harness.ScalarAsync<TimeSpan>(
+            $"SELECT expires_at - now() FROM {harness.Table("workflow_runs")} WHERE run_id = @run_id",
+            new NpgsqlParameter("run_id", run.RunId));
     }
 
     [IntegrationTest]

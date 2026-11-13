@@ -20,5 +20,8 @@ internal sealed class ControlPlaneRetentionOptions
     public TimeSpan OperationInstances { get; set; } = TimeSpan.FromDays(30);
 
     [Range(typeof(TimeSpan), ShortestRetention, LongestRetention)]
+    public TimeSpan WorkflowRuns { get; set; } = TimeSpan.FromDays(7);
+
+    [Range(typeof(TimeSpan), ShortestRetention, LongestRetention)]
     public TimeSpan WorkflowOperations { get; set; } = TimeSpan.FromDays(7);
 }

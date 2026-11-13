@@ -49,6 +49,29 @@ public sealed class PostgresWfsStoredQueryStoreTests(DatabaseFixtureAdapter data
     }
 
     [IntegrationTest]
+    public async Task Create_ConcurrentDistinctIdsAtCapacity_AdmitsOnlyOne()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var scope = Scope();
+        await harness.ExecuteAsync(
+            $$"""
+            INSERT INTO {{harness.Table("wfs_stored_queries")}} (scope, query_id, definition)
+            SELECT @scope, 'urn:fill:' || n, '{}'::json FROM generate_series(1, @count) AS n
+            """,
+            new NpgsqlParameter("scope", scope),
+            new NpgsqlParameter("count", IWfsStoredQueryStore.MaxPerScope - 1));
+
+        var outcomes = await Task.WhenAll(Enumerable.Range(0, 16).Select(index =>
+            harness.CreateWfsStoredQueryStore().TryCreateAsync(
+                Entry(scope, $"urn:concurrent:{index}", "concurrent"), CancellationToken.None)));
+
+        outcomes.Count(outcome => outcome == WfsStoredQueryCreateResult.Created).Should().Be(1);
+        outcomes.Count(outcome => outcome == WfsStoredQueryCreateResult.ScopeFull).Should().Be(15);
+        (await harness.CreateWfsStoredQueryStore().ListAsync(scope, CancellationToken.None))
+            .Should().HaveCount(IWfsStoredQueryStore.MaxPerScope);
+    }
+
+    [IntegrationTest]
     public async Task GetAndDelete_IdInAnotherCase_FindTheStoredQueryOnlyInItsScope()
     {
         await using var harness = await CreateHarnessAsync();
