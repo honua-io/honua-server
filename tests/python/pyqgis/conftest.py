@@ -308,8 +308,9 @@ def _get_qgis_version() -> str:
         return "unknown"
 
 
-def _discover_wfs_typename(base_url: str) -> str | None:
-    """Parse GetCapabilities to find the first WFS type name."""
+def _discover_wfs_typename(
+    base_url: str, expected_typename: str = "pub-test-service-feature-0"
+) -> str | None:
     caps_url = f"{base_url}/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetCapabilities"
     try:
         with urlopen(caps_url, timeout=30) as resp:  # noqa: S310
@@ -317,21 +318,15 @@ def _discover_wfs_typename(base_url: str) -> str | None:
     except Exception:
         return None
 
-    root = tree.getroot()
-    ns = {
-        "wfs": "http://www.opengis.net/wfs/2.0",
-        "ows": "http://www.opengis.net/ows/1.1",
-    }
-    for ft in root.findall(".//wfs:FeatureType", ns):
-        name_el = ft.find("wfs:Name", ns)
-        if name_el is not None and name_el.text:
-            return name_el.text.strip()
-    # Fallback: no namespace
-    for ft in root.iter():
-        if ft.tag.endswith("FeatureType"):
-            for child in ft:
-                if child.tag.endswith("Name") and child.text:
-                    return child.text.strip()
+    for feature_type in tree.getroot().iter():
+        if feature_type.tag.rsplit("}", 1)[-1] != "FeatureType":
+            continue
+        for child in feature_type:
+            if child.tag.rsplit("}", 1)[-1] != "Name" or not child.text:
+                continue
+            name = child.text.strip()
+            if name.rsplit(":", 1)[-1] == expected_typename:
+                return name
     return None
 
 
@@ -500,22 +495,11 @@ def cog_evidence(
 
 
 @pytest.fixture(scope="session")
-def wfs_typename(base_url: str) -> str:
-    """Discover and cache the first WFS type name from GetCapabilities.
-
-    Default behavior is to skip WFS-dependent tests when the endpoint cannot
-    be reached or returns no FeatureType entries — this lets dev environments
-    that have no WFS surface deployed still run the OAPIF subset of the
-    suite.
-
-    Set ``HONUA_PYQGIS_REQUIRE_WFS=1`` (used by nightly CI lanes that have a
-    real WFS endpoint deployed) to convert that skip into a hard failure.
-    The PR #702 reviewer (discussion r3037619223) correctly flagged that
-    silently skipping a broken WFS endpoint hides regressions in
-    certification runs, so any environment that promises WFS coverage must
-    set this flag to fail loudly when WFS goes dark.
-    """
-    name = _discover_wfs_typename(base_url)
+def wfs_typename(base_url: str, pyqgis_runtime: PyQgisCompatibilityRuntime) -> str:
+    service_part = PostGISFixture._metadata_id_part(pyqgis_runtime.service_id)
+    layer_part = PostGISFixture._metadata_id_part(pyqgis_runtime.collection_id)
+    expected_typename = f"pub-{service_part}-feature-{layer_part}"
+    name = _discover_wfs_typename(base_url, expected_typename)
     if name is not None:
         return name
     caps_url = (
@@ -528,8 +512,8 @@ def wfs_typename(base_url: str) -> str:
         "on",
     }
     base_message = (
-        f"WFS GetCapabilities at {caps_url} returned no FeatureType entries "
-        "(endpoint missing, unreachable, or empty)."
+        f"WFS GetCapabilities at {caps_url} did not advertise {expected_typename} "
+        "(endpoint missing, unreachable, or fixture publication absent)."
     )
     if require_wfs:
         pytest.fail(
