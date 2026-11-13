@@ -10,6 +10,8 @@ using Honua.Server.Features.Operations;
 using Honua.Server.Features.Orchestration;
 using Honua.Server.Features.Protocols.Wfs20;
 using Honua.Server.Features.Infrastructure.SecurityState;
+using Honua.Server.Features.Infrastructure.McpSessions;
+using Honua.Server.Features.Studio.Drafts;
 using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
 using Microsoft.AspNetCore.DataProtection;
@@ -28,6 +30,7 @@ internal sealed class ControlPlaneStateHarness : IAsyncDisposable
         "Honua.Server.Migrations.148_CreateControlPlaneState.sql",
         "Honua.Server.Migrations.149_CreateSecurityState.sql",
         "Honua.Server.Migrations.150_CreateOAuthClientsAndOperationProgress.sql",
+        "Honua.Server.Migrations.154_CreatePackageDraftsAndMcpSessions.sql",
         "Honua.Server.Migrations.155_CreateStoredQueriesAndPipelineState.sql"
     ];
 
@@ -100,6 +103,9 @@ internal sealed class ControlPlaneStateHarness : IAsyncDisposable
     public PostgresWorkflowRunStore CreateWorkflowRunStore() => new(_jobs.Database, Leases);
 
     public PostgresSourceWatermarkStore CreateSourceWatermarkStore() => new(_jobs.Database);
+    public PostgresPackageDraftBacking CreatePackageDraftBacking() => new(_jobs.Database);
+
+    public PostgresMcpSessionStore CreateMcpSessionStore() => new(_jobs.Database);
 
     // Every stored column of the approval tables as text, so a leak through any field is seen.
     public async Task<StoredTextScan> ScanApprovalTablesForAsync(string text)
