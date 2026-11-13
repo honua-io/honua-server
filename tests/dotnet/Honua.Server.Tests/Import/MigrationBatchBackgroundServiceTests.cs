@@ -87,6 +87,34 @@ public sealed class MigrationBatchBackgroundServiceTests
         timeout.IsCancellationRequested.Should().BeFalse();
     }
 
+    [UnitTest]
+    public async Task BatchLeadership_WhenAdvancementCompletes_DoesNotCancelInFlightRenewal()
+    {
+        var renewalStarted = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishRenewal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var election = Substitute.For<IDistributedLeaderElection>();
+        election.HeartbeatAsync(Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            var token = call.Arg<CancellationToken>();
+            renewalStarted.TrySetResult(token);
+            return await finishRenewal.Task.WaitAsync(token);
+        });
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var work = new MigrationBatchLeadership(election).RunWhileLeaderAsync(
+            token => renewalStarted.Task.WaitAsync(token), timeout.Token);
+        var renewalToken = await renewalStarted.Task.WaitAsync(timeout.Token);
+        try
+        {
+            await Task.WhenAny(work, Task.Delay(TimeSpan.FromMilliseconds(250), timeout.Token));
+            renewalToken.IsCancellationRequested.Should().BeFalse("batch completion must not interrupt shared leadership renewal");
+        }
+        finally
+        {
+            finishRenewal.TrySetResult(true);
+            await work;
+        }
+    }
+
     private static async Task InvokeAdvanceActiveBatchesAsync(MigrationBatchBackgroundService service)
     {
         var method = typeof(MigrationBatchBackgroundService).GetMethod(

@@ -26,7 +26,7 @@ internal sealed class MigrationBatchLeadership(IDistributedLeaderElection electi
     {
         using var work = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         using var renewal = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var heartbeat = RenewAsync(work, renewal.Token);
+        var heartbeat = RenewAsync(work, renewal.Token, cancellationToken);
         try
         {
             await advance(work.Token).ConfigureAwait(false);
@@ -44,14 +44,18 @@ internal sealed class MigrationBatchLeadership(IDistributedLeaderElection electi
         }
     }
 
-    private async Task RenewAsync(CancellationTokenSource work, CancellationToken cancellationToken)
+    private async Task RenewAsync(
+        CancellationTokenSource work,
+        CancellationToken renewalToken,
+        CancellationToken stoppingToken)
     {
         try
         {
             while (true)
             {
-                await Task.Delay(TimeSpan.FromSeconds(10), cancellationToken).ConfigureAwait(false);
-                if (!await Election.HeartbeatAsync(cancellationToken).ConfigureAwait(false))
+                await Task.Delay(TimeSpan.FromSeconds(10), renewalToken).ConfigureAwait(false);
+                // Finishing a batch stops future ticks without interrupting shared lease renewal.
+                if (!await Election.HeartbeatAsync(stoppingToken).ConfigureAwait(false))
                 {
                     await work.CancelAsync().ConfigureAwait(false);
                     return;
@@ -59,7 +63,7 @@ internal sealed class MigrationBatchLeadership(IDistributedLeaderElection electi
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException &&
-            !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
+            !(ex is OperationCanceledException && renewalToken.IsCancellationRequested))
         {
             await work.CancelAsync().ConfigureAwait(false);
             throw;
