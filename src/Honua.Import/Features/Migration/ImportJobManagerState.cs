@@ -16,7 +16,10 @@ namespace Honua.Migration;
 
 // The cluster-wide stores an import job manager coordinates through. A host with no system database
 // has no lease store.
-internal sealed record ImportCoordinationStores(IConnectionMultiplexer? Redis = null, ILeaseStore? Leases = null);
+internal sealed record ImportCoordinationStores(
+    IConnectionMultiplexer? Redis = null,
+    ILeaseStore? Leases = null,
+    IDistributedLeaderElection? LeaderElection = null);
 
 internal sealed record ImportJobManagerContext(
     IUniversalProgressStore UniversalProgressStore,
@@ -48,7 +51,7 @@ internal sealed class ImportJobManagerState<TRequest, TProgress>
 
         var redis = context.Stores.Redis;
         JobQueue = new RedisJobQueue(redis, context.Logger, keys.Queue, allowFallback: !RequiresStrictDistributedMode);
-        LeaderElection = CreateLeaderElection(context.Stores.Leases, keys.Leader);
+        LeaderElection = context.Stores.LeaderElection ?? CreateLeaderElection(context.Stores.Leases, keys.Leader);
         ProgressStore = new DistributedProgressStoreAdapter<TProgress>(context.UniversalProgressStore);
         RequestStore = new RedisProgressStore<TRequest>(
             context.DistributedCache,

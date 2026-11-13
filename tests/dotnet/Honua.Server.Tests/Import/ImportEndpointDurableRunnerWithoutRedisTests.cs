@@ -11,15 +11,19 @@ using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Migration.Abstractions;
+using Honua.Migration;
 using Honua.Server.Features.Import;
 using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
+using Honua.TestKit.Helpers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Honua.Server.Tests.Import;
 
@@ -83,6 +87,32 @@ public sealed class ImportEndpointDurableRunnerWithoutRedisTests(DatabaseFixture
             job.Status.Should().Be(ExecutionJobStatus.Succeeded, job.ErrorMessage);
 
             (await DurableImportTestData.CountImportedRowsAsync(fixture, tableName)).Should().Be(FeatureCount);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+            await database.DataSource.ClearJobSubstrateAsync();
+        }
+    }
+
+    [IntegrationTest]
+    public async Task BatchAndImportWorkers_WhileCoexisting_ShareLeadership()
+    {
+        await database.DataSource.ClearJobSubstrateAsync();
+        var fixture = new WebAppFixture()
+            .WithProductionJobSubstrate()
+            .ConfigureWebHost(WithoutRedisConnectionString)
+            .ConfigureServices(ImportWorkerTestServices.RemoveHostedImportWorkers);
+        try
+        {
+            await fixture.InitializeAsync();
+            var manager = fixture.Services.GetRequiredService<IDistributedImportJobManager>();
+            var batch = fixture.Services.GetRequiredService<MigrationBatchLeadership>();
+            manager.LeaderElection.Should().BeSameAs(batch.Election);
+            (await manager.LeaderElection.TryAcquireLeadershipAsync()).Should().BeTrue();
+            (await batch.Election.TryAcquireLeadershipAsync()).Should().BeTrue();
+            (await manager.LeaderElection.HeartbeatAsync()).Should().BeTrue();
+            await batch.Election.ReleaseLeadershipAsync();
         }
         finally
         {

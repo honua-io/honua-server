@@ -58,7 +58,10 @@ internal static class ImportExportTileOperationsRegistration
                 sp.GetService<IDistributedCache>(),
                 sp.GetRequiredService<ILogger<RedisImportJobManager>>(),
                 sp.GetRequiredService<IHostEnvironment>(),
-                new ImportCoordinationStores(sp.GetService<IConnectionMultiplexer>(), sp.SharedLeaseStore())));
+                new ImportCoordinationStores(
+                    sp.GetService<IConnectionMultiplexer>(),
+                    sp.SharedLeaseStore(),
+                    sp.GetRequiredService<MigrationBatchLeadership>().Election)));
         // Event-handler Lambdas (pool cap 2, frozen between invocations) do not poll.
         // The API Lambda still does. honua-server#6515.
         var hostPollingLoops = ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(configuration);
