@@ -45,6 +45,10 @@ public sealed class HumanApprovalHttpClientTests
                     .Features.Get<IServerAddressesFeature>()!.Addresses;
                 addresses.Should().Contain(approver.Client.BaseAddress.GetLeftPart(UriPartial.Authority));
                 fixture.Client.BaseAddress!.Scheme.Should().Be("http");
+                using var ordinaryClient = fixture.CreateClient();
+                using var ordinarySession = await ordinaryClient.GetAsync("/api/v1/admin/auth/session");
+                ordinarySession.StatusCode.Should().Be(HttpStatusCode.OK,
+                    "adding the approval TLS listener must preserve existing HTTP fixture clients");
             }
 
             var csrf = approver.Client.DefaultRequestHeaders.GetValues("X-Honua-CSRF").Single();

@@ -38,6 +38,7 @@ internal sealed class HumanApprovalHttpClient(HttpClient client, string actorId)
         AdminAuthEndpointsTests.ConfigureGenericOidcFixture(fixture, provider)
             .ConfigureWebHost(builder =>
             {
+                builder.UseSetting("Security:DisableHttpsRedirection", "true");
                 if (string.IsNullOrWhiteSpace(builder.GetSetting("Public:BaseUrl")))
                     builder.UseSetting("Public:BaseUrl", "http://localhost");
             })
