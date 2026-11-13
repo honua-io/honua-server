@@ -92,7 +92,7 @@ public sealed class AssetTaskCoreMigrationTests : IAsyncLifetime
     [Operation(Operations.TestInfrastructure)]
     public async Task WorkTasks_InspectionWithoutAsset_IsRejected()
     {
-        var state = await SqlStateAsync(InsertTaskSql("inspection", "unassigned", assignee: "NULL", profile: "NULL", asset: "NULL"));
+        var state = await SqlStateAsync(InsertTaskSql("inspection", "unassigned", ("NULL", "NULL", "NULL")));
 
         state.Should().Be(CheckViolation);
     }
@@ -101,7 +101,7 @@ public sealed class AssetTaskCoreMigrationTests : IAsyncLifetime
     [Operation(Operations.TestInfrastructure)]
     public async Task WorkTasks_AssignedWithoutAssignee_IsRejected()
     {
-        var state = await SqlStateAsync(InsertTaskSql("repair", "assigned", assignee: "NULL", profile: "NULL", asset: "NULL"));
+        var state = await SqlStateAsync(InsertTaskSql("repair", "assigned", ("NULL", "NULL", "NULL")));
 
         state.Should().Be(CheckViolation);
     }
@@ -110,7 +110,7 @@ public sealed class AssetTaskCoreMigrationTests : IAsyncLifetime
     [Operation(Operations.TestInfrastructure)]
     public async Task WorkTasks_UnknownStatus_IsRejected()
     {
-        var state = await SqlStateAsync(InsertTaskSql("repair", "reopened", assignee: "NULL", profile: "NULL", asset: "NULL"));
+        var state = await SqlStateAsync(InsertTaskSql("repair", "reopened", ("NULL", "NULL", "NULL")));
 
         state.Should().Be(CheckViolation);
     }
@@ -160,7 +160,7 @@ public sealed class AssetTaskCoreMigrationTests : IAsyncLifetime
     public async Task WorkTasks_ProfileFromAnotherService_IsRejected()
     {
         await ExecuteAsync(Qualify(ProfileInsertSql("@profile")));
-        var insert = InsertTaskSql("inspection", "assigned", "'crew'", "@profile", "'SIGN-001'")
+        var insert = InsertTaskSql("inspection", "assigned", ("'crew'", "@profile", "'SIGN-001'"))
             .Replace("'county-signs'", "'county-roads'", StringComparison.Ordinal);
 
         (await SqlStateAsync(insert)).Should().Be("23503");
@@ -189,7 +189,7 @@ public sealed class AssetTaskCoreMigrationTests : IAsyncLifetime
     public async Task ServiceRecord_UnlinkedTaskAcceptsOnlyUnlinkedEvidence()
     {
         await ExecuteAsync(Qualify(ProfileInsertSql("@profile")));
-        await ExecuteAsync(Qualify(InsertTaskSql("repair", "unassigned", "NULL", "NULL", "NULL")));
+        await ExecuteAsync(Qualify(InsertTaskSql("repair", "unassigned", ("NULL", "NULL", "NULL"))));
 
         (await SqlStateAsync(CompletionInsertSql("asset_service_records", "@profile", "'SIGN-001'")))
             .Should().Be(CheckViolation);
@@ -240,7 +240,7 @@ public sealed class AssetTaskCoreMigrationTests : IAsyncLifetime
     private async Task SeedProfileAndTaskAsync()
     {
         await ExecuteAsync(Qualify(ProfileInsertSql("@profile")));
-        await ExecuteAsync(Qualify(InsertTaskSql("inspection", "assigned", assignee: "'crew'", profile: "@profile", asset: "'SIGN-001'")));
+        await ExecuteAsync(Qualify(InsertTaskSql("inspection", "assigned", ("'crew'", "@profile", "'SIGN-001'"))));
     }
 
     private static string ProfileInsertSql(string profileId) => $$"""
@@ -250,11 +250,11 @@ public sealed class AssetTaskCoreMigrationTests : IAsyncLifetime
             '["Very poor","Poor","Fair","Good","Very good"]', 'active', 1, 'planner', now(), 'planner', now())
         """;
 
-    private static string InsertTaskSql(string type, string status, string assignee, string profile, string asset) => $$"""
+    private static string InsertTaskSql(string type, string status, (string Assignee, string Profile, string Asset) binding) => $$"""
         INSERT INTO {s}.work_tasks (task_id, service_id, task_type, status, version, profile_id, asset_id, geometry,
             geometry_source, title, assignee, form_id, form_version, created_by, created_at, updated_at)
-        VALUES (@task, 'county-signs', '{{type}}', '{{status}}', 1, {{profile}}, {{asset}},
-            ST_SetSRID(ST_MakePoint(-156.47, 20.89), 4326), 'asset', 'Inspect sign', {{assignee}},
+        VALUES (@task, 'county-signs', '{{type}}', '{{status}}', 1, {{binding.Profile}}, {{binding.Asset}},
+            ST_SetSRID(ST_MakePoint(-156.47, 20.89), 4326), 'asset', 'Inspect sign', {{binding.Assignee}},
             'sign-inspection', 1, 'planner', now(), now())
         """;
 
