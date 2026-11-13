@@ -11,7 +11,7 @@ namespace Honua.Server.Tests.Features.Assets;
 
 [Protocol(TestProtocols.TestQuality)]
 [Collection("Database")]
-public sealed class AssetTaskCoreMigrationTests : IAsyncLifetime
+public sealed partial class AssetTaskCoreMigrationTests : IAsyncLifetime
 {
     private const string MigrationName = "153_CreateAssetTaskCore.sql";
     private const string RestrictViolation = "23001";

@@ -221,8 +221,10 @@ DECLARE
     task_profile UUID;
     task_asset TEXT;
 BEGIN
-    SELECT profile_id, asset_id INTO task_profile, task_asset
-        FROM $HonuaSchema$.work_tasks WHERE task_id = NEW.task_id FOR SHARE;
+    -- A new row version makes an older repeatable-read relinker fail serialization.
+    -- The public version remains the version of the task command.
+    UPDATE $HonuaSchema$.work_tasks SET version = version WHERE task_id = NEW.task_id
+        RETURNING profile_id, asset_id INTO task_profile, task_asset;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'Completion task does not exist' USING ERRCODE = 'foreign_key_violation';
     END IF;
