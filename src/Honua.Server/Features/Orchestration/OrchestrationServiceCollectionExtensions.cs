@@ -82,8 +82,6 @@ internal static class OrchestrationServiceCollectionExtensions
             return services;
         }
 
-        services.AddHostedService<WorkflowOrchestrationBackgroundService>();
-
         // Cron scheduler tick: a single shared singleton instance so the in-memory compiled-cron
         // cache survives across ticks whether the in-process timer or the scheduled-tick dispatcher
         // drives it. The IScheduledTickHandler is registered in BOTH trigger modes so EventBridge
@@ -102,6 +100,7 @@ internal static class OrchestrationServiceCollectionExtensions
         // The scheduled-tick handler above still runs the cron tick when EventBridge asks.
         if (ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(configuration))
         {
+            services.AddHostedService<WorkflowOrchestrationBackgroundService>();
             services.AddHostedService<WorkflowEventTriggerBackgroundService>();
         }
 

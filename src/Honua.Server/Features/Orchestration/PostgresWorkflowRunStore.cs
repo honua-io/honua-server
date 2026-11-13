@@ -6,6 +6,7 @@ using Honua.ControlPlane;
 using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Core.Features.Orchestration.Abstractions;
 using Honua.Core.Features.Orchestration.Domain;
+using Microsoft.Extensions.Options;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -13,14 +14,13 @@ namespace Honua.Server.Features.Orchestration;
 
 // A run stays active until it and every step are terminal, because a cancelled run can still own
 // child jobs that reconcile must cancel. Only a run that is no longer active expires.
-internal sealed class PostgresWorkflowRunStore(JobStoreDatabase database, ILeaseStore leases)
+internal sealed class PostgresWorkflowRunStore(JobStoreDatabase database, ILeaseStore leases, IOptions<ControlPlaneRetentionOptions> retention)
     : IWorkflowRunStore, IExpiredRowSweep
 {
     private const string LeaseKeyPrefix = "workflow-run:";
     private const string Live = "(active OR expires_at > now())";
     private const string Columns = "(run_id, workflow_id, active, created_at, expires_at, record)";
     private const string Values = "(@run_id, @workflow_id, @active, @created_at, now() + @retention, @record)";
-    private static readonly TimeSpan DefaultRetention = TimeSpan.FromDays(7);
 
     private readonly string _runs = database.Table("workflow_runs");
 
@@ -130,7 +130,7 @@ internal sealed class PostgresWorkflowRunStore(JobStoreDatabase database, ILease
                 command.Parameters.Add(new NpgsqlParameter("workflow_id", NpgsqlDbType.Text) { Value = write.Run.WorkflowId });
                 command.Parameters.Add(new NpgsqlParameter("active", NpgsqlDbType.Boolean) { Value = !IsReconcileComplete(write.Run) });
                 command.Parameters.Add(new NpgsqlParameter("created_at", NpgsqlDbType.TimestampTz) { Value = write.Run.CreatedAt.ToUniversalTime() });
-                command.Parameters.Add(new NpgsqlParameter("retention", NpgsqlDbType.Interval) { Value = write.Ttl ?? DefaultRetention });
+                command.Parameters.Add(new NpgsqlParameter("retention", NpgsqlDbType.Interval) { Value = write.Ttl ?? retention.Value.WorkflowRuns });
                 command.Parameters.Add(new NpgsqlParameter("record", NpgsqlDbType.Json)
                 {
                     Value = JsonSerializer.Serialize(write.Run, OrchestrationJsonContext.Default.WorkflowRun)

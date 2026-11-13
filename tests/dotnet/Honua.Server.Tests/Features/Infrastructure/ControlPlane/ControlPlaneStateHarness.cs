@@ -100,7 +100,7 @@ internal sealed class ControlPlaneStateHarness : IAsyncDisposable
 
     public PostgresWorkflowDefinitionStore CreateWorkflowDefinitionStore() => new(_jobs.Database, Leases);
 
-    public PostgresWorkflowRunStore CreateWorkflowRunStore() => new(_jobs.Database, Leases);
+    public PostgresWorkflowRunStore CreateWorkflowRunStore() => new(_jobs.Database, Leases, Options.Create(Retention));
 
     public PostgresSourceWatermarkStore CreateSourceWatermarkStore() => new(_jobs.Database);
     public PostgresPackageDraftBacking CreatePackageDraftBacking() => new(_jobs.Database);

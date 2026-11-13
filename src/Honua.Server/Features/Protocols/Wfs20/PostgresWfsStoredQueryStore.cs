@@ -12,10 +12,6 @@ internal sealed class PostgresWfsStoredQueryStore(JobStoreDatabase database) : I
 {
     private readonly string _queries = database.Table("wfs_stored_queries");
 
-    // The scope count and the insert are one statement, so a full scope refuses the insert and a
-    // second create of an id (in any case) conflicts on the unique index. An id that already exists
-    // is reported as a duplicate even when the scope is full. Two concurrent creates of different
-    // ids in a scope one short of full can both pass the count; the cap bounds growth, not exactly.
     private readonly string _create = $"""
         WITH scope_size AS (
             SELECT count(*) AS stored FROM {database.Table("wfs_stored_queries")} WHERE scope = @scope),
@@ -66,20 +62,12 @@ internal sealed class PostgresWfsStoredQueryStore(JobStoreDatabase database) : I
         => database.ExecuteAsync(
             async (connection, _, token) =>
             {
-                await using var command = new NpgsqlCommand(_create, connection);
-                AddKey(command, entry.Key);
-                command.Parameters.Add(new NpgsqlParameter("definition", NpgsqlDbType.Json) { Value = entry.Definition });
-                command.Parameters.Add(new NpgsqlParameter("max_per_scope", NpgsqlDbType.Bigint) { Value = IWfsStoredQueryStore.MaxPerScope });
-                await using var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
-                await reader.ReadAsync(token).ConfigureAwait(false);
-                if (reader.GetInt64(0) == 1)
-                {
-                    return WfsStoredQueryCreateResult.Created;
-                }
-
-                return reader.GetBoolean(2) || reader.GetInt64(1) < IWfsStoredQueryStore.MaxPerScope
-                    ? WfsStoredQueryCreateResult.DuplicateId
-                    : WfsStoredQueryCreateResult.ScopeFull;
+                await using var transaction = await connection.BeginTransactionAsync(
+                    System.Data.IsolationLevel.ReadCommitted, token).ConfigureAwait(false);
+                await LockScopeAsync(transaction, entry.Key.Scope, token).ConfigureAwait(false);
+                var result = await InsertAsync(transaction, entry, token).ConfigureAwait(false);
+                await transaction.CommitAsync(token).ConfigureAwait(false);
+                return result;
             },
             StatementRepeat.NotAfterSend,
             cancellationToken);
@@ -96,6 +84,38 @@ internal sealed class PostgresWfsStoredQueryStore(JobStoreDatabase database) : I
             },
             StatementRepeat.NotAfterSend,
             cancellationToken);
+
+    private async Task LockScopeAsync(NpgsqlTransaction transaction, string scope, CancellationToken cancellationToken)
+    {
+        // The count statement needs a fresh snapshot after the preceding creator commits.
+        await using var command = new NpgsqlCommand(
+            "SELECT pg_advisory_xact_lock(hashtextextended(@scope_lock, 0))",
+            transaction.Connection!, transaction);
+        command.Parameters.Add(new NpgsqlParameter("scope_lock", NpgsqlDbType.Text)
+        {
+            Value = $"wfs-stored-query:{_queries}:{scope}"
+        });
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<WfsStoredQueryCreateResult> InsertAsync(
+        NpgsqlTransaction transaction, WfsStoredQueryEntry entry, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(_create, transaction.Connection!, transaction);
+        AddKey(command, entry.Key);
+        command.Parameters.Add(new NpgsqlParameter("definition", NpgsqlDbType.Json) { Value = entry.Definition });
+        command.Parameters.Add(new NpgsqlParameter("max_per_scope", NpgsqlDbType.Bigint) { Value = IWfsStoredQueryStore.MaxPerScope });
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        if (reader.GetInt64(0) == 1)
+        {
+            return WfsStoredQueryCreateResult.Created;
+        }
+
+        return reader.GetBoolean(2) || reader.GetInt64(1) < IWfsStoredQueryStore.MaxPerScope
+            ? WfsStoredQueryCreateResult.DuplicateId
+            : WfsStoredQueryCreateResult.ScopeFull;
+    }
 
     private static void AddKey(NpgsqlCommand command, WfsStoredQueryKey key)
     {
