@@ -242,7 +242,10 @@ public static class MigrationSafetyClassifier
 
         foreach (var (ruleName, pattern) in PotentiallyBreakingPatterns)
         {
-            if (pattern.IsMatch(normalized))
+            var executable = ruleName == "truncate-table"
+                ? MigrationTriggerEvents.ExcludeDeclarations(normalized)
+                : normalized;
+            if (pattern.IsMatch(executable))
             {
                 matchedRules.Add(ruleName);
             }

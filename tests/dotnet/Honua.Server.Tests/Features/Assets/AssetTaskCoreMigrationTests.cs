@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Migrations;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Npgsql;
@@ -34,6 +35,17 @@ public sealed class AssetTaskCoreMigrationTests : IAsyncLifetime
     {
         await ExecuteAsync($"DROP SCHEMA IF EXISTS \"{_schema}\" CASCADE");
         await _postgres.DisposeAsync();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Migration_WithTruncateGuards_IsExpandForTheCorrectedReader()
+    {
+        var sql = await File.ReadAllTextAsync(MigrationPath());
+        var declaration = MigrationReaderCompatibility.Declare(MigrationName, sql);
+
+        declaration.Classification.Should().Be(MigrationReaderCompatibilityClassification.Expand);
+        MigrationReaderCompatibility.Verify(declaration, MigrationName, 145).Accepted.Should().BeTrue();
     }
 
     [IntegrationTest]

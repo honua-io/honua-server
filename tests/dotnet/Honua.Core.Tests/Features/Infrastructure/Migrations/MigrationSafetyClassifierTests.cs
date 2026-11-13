@@ -8,6 +8,37 @@ namespace Honua.Core.Tests.Features.Infrastructure.Migrations;
 [Trait("Tier", "Fast")]
 public sealed class MigrationSafetyClassifierTests
 {
+    [Theory]
+    [InlineData("CREATE TRIGGER guard BEFORE TRUNCATE ON honua.evidence FOR EACH STATEMENT EXECUTE FUNCTION reject();")]
+    [InlineData("CREATE OR REPLACE TRIGGER guard AFTER INSERT OR TRUNCATE OR DELETE ON honua.evidence EXECUTE FUNCTION reject();")]
+    [InlineData("CREATE TRIGGER \"evidence guard\" BEFORE UPDATE OF \"display name\", status OR TRUNCATE ON honua.evidence EXECUTE FUNCTION reject();")]
+    [InlineData("CREATE TRIGGER guard BEFORE /* event */ TRUNCATE ON honua.evidence EXECUTE FUNCTION reject();")]
+    [InlineData("DO $$ BEGIN CREATE TRIGGER guard BEFORE TRUNCATE ON honua.evidence EXECUTE FUNCTION reject(); END $$;")]
+    [InlineData("DO $$ BEGIN EXECUTE 'CREATE TRIGGER guard BEFORE TRUNCATE ON honua.evidence EXECUTE FUNCTION reject()'; END $$;")]
+    public void DetectBreakingRules_TruncateTriggerEvent_IsExpand(string sql)
+    {
+        MigrationSafetyClassifier.DetectBreakingRules(sql).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("TRUNCATE TABLE honua.evidence RESTART IDENTITY CASCADE;")]
+    [InlineData("CREATE TRIGGER guard BEFORE TRUNCATE ON honua.evidence EXECUTE FUNCTION reject(); TRUNCATE honua.evidence;")]
+    [InlineData("TRUNCATE honua.evidence; CREATE TRIGGER guard BEFORE TRUNCATE ON honua.evidence EXECUTE FUNCTION reject();")]
+    [InlineData("CREATE FUNCTION reject() RETURNS trigger AS $$ BEGIN TRUNCATE honua.evidence; RETURN NULL; END $$ LANGUAGE plpgsql; CREATE TRIGGER guard BEFORE TRUNCATE ON honua.evidence EXECUTE FUNCTION reject();")]
+    [InlineData("DO $$ BEGIN EXECUTE 'CREATE TRIGGER guard BEFORE TRUNCATE ON honua.evidence EXECUTE FUNCTION reject(); TRUNCATE honua.evidence'; END $$;")]
+    public void DetectBreakingRules_TruncateBesideTriggerDeclaration_IsContract(string sql)
+    {
+        MigrationSafetyClassifier.DetectBreakingRules(sql).Should().Contain("truncate-table");
+    }
+
+    [Fact]
+    public void DetectBreakingRules_TriggerDeclaration_DoesNotHideOtherDestructiveRules()
+    {
+        const string sql = "CREATE TRIGGER guard BEFORE TRUNCATE ON honua.evidence EXECUTE FUNCTION reject(); DROP TABLE honua.evidence;";
+
+        MigrationSafetyClassifier.DetectBreakingRules(sql).Should().ContainSingle().Which.Should().Be("drop-table");
+    }
+
     [Fact]
     public void DetectBreakingRules_DoesNotTreatDbUpVariableAsDollarQuotedBody()
     {
