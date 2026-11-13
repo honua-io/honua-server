@@ -3,6 +3,7 @@
 
 using System.Net;
 using FluentAssertions;
+using Honua.Server.Features.Operations;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -44,6 +45,12 @@ public sealed class HumanApprovalHttpClientTests
                 var addresses = fixture.Services.GetRequiredService<IServer>()
                     .Features.Get<IServerAddressesFeature>()!.Addresses;
                 addresses.Should().Contain(approver.Client.BaseAddress.GetLeftPart(UriPartial.Authority));
+                using var loopback = fixture.Services.GetRequiredService<IHttpClientFactory>()
+                    .CreateClient(AdminApiOperationExecutor.HttpClientName);
+                using var replaySession = await loopback.GetAsync(new Uri(approver.Client.BaseAddress,
+                    "/api/v1/admin/auth/session"));
+                replaySession.StatusCode.Should().Be(HttpStatusCode.OK,
+                    "operation replay must trust the fixture HTTPS endpoint");
                 fixture.Client.BaseAddress!.Scheme.Should().Be("http");
                 using var ordinaryClient = fixture.CreateClient();
                 using var ordinarySession = await ordinaryClient.GetAsync("/api/v1/admin/auth/session");
