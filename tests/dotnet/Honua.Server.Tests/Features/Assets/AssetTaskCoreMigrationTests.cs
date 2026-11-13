@@ -143,6 +143,88 @@ public sealed class AssetTaskCoreMigrationTests : IAsyncLifetime
         state.Should().Be(UniqueViolation);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task WorkTasks_ProfileFromAnotherService_IsRejected()
+    {
+        await ExecuteAsync(Qualify(ProfileInsertSql("@profile")));
+        var insert = InsertTaskSql("inspection", "assigned", "'crew'", "@profile", "'SIGN-001'")
+            .Replace("'county-signs'", "'county-roads'", StringComparison.Ordinal);
+
+        (await SqlStateAsync(insert)).Should().Be("23503");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task CompletionRecords_MustMatchTaskAssetIncludingNulls()
+    {
+        await SeedProfileAndTaskAsync();
+        await ExecuteAsync(Qualify(ProfileInsertSql("'11111111-1111-1111-1111-111111111111'"))
+            .Replace("'county-signs'", "'county-roads'", StringComparison.Ordinal));
+        foreach (var table in new[] { "asset_inspections", "asset_service_records" })
+        {
+            (await SqlStateAsync(CompletionInsertSql(table, "@profile", "'SIGN-002'"))).Should().Be(CheckViolation);
+            (await SqlStateAsync(CompletionInsertSql(table, "'11111111-1111-1111-1111-111111111111'", "'SIGN-001'")))
+                .Should().Be(CheckViolation);
+        }
+        (await SqlStateAsync(CompletionInsertSql("asset_service_records", "NULL", "NULL"))).Should().Be(CheckViolation);
+        (await SqlStateAsync("UPDATE {s}.work_tasks SET asset_id = 'SIGN-002'")).Should().Be(CheckViolation);
+        (await SqlStateAsync("UPDATE {s}.work_tasks SET service_id = 'county-roads'")).Should().Be(CheckViolation);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ServiceRecord_UnlinkedTaskAcceptsOnlyUnlinkedEvidence()
+    {
+        await ExecuteAsync(Qualify(ProfileInsertSql("@profile")));
+        await ExecuteAsync(Qualify(InsertTaskSql("repair", "unassigned", "NULL", "NULL", "NULL")));
+
+        (await SqlStateAsync(CompletionInsertSql("asset_service_records", "@profile", "'SIGN-001'")))
+            .Should().Be(CheckViolation);
+        await ExecuteAsync(Qualify(CompletionInsertSql("asset_service_records", "NULL", "NULL")));
+        (await ScalarAsync<long>("SELECT count(*) FROM {s}.asset_service_records")).Should().Be(1);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task AllEvidenceTables_UpdateDeleteAndTruncatePreserveRowsAfterReapplication()
+    {
+        await SeedProfileAndTaskAsync();
+        await ExecuteAsync(Qualify("""
+            INSERT INTO {s}.work_task_history (event_id, task_id, command_id, action, new_version, new_status,
+                actor, recorded_at, changed_fields)
+            VALUES (gen_random_uuid(), @task, gen_random_uuid(), 'create', 1, 'assigned', 'planner', now(), '{}');
+            INSERT INTO {s}.asset_command_receipts (service_id, command_id, subject_kind, subject_id, action, actor,
+                request_sha256, status_code, response, recorded_at)
+            VALUES ('county-signs', gen_random_uuid(), 'work_task', @task, 'create', 'planner', repeat('a', 64), 201, '{}', now())
+            """));
+        await ExecuteAsync(Qualify(CompletionInsertSql("asset_inspections", "@profile", "'SIGN-001'")));
+        await ExecuteAsync(Qualify(CompletionInsertSql("asset_service_records", "@profile", "'SIGN-001'")));
+        await ApplyMigrationAsync();
+
+        foreach (var table in new[] { "work_task_history", "asset_command_receipts", "asset_inspections", "asset_service_records" })
+        {
+            var original = await ScalarAsync<string>($"SELECT row_to_json(t)::text FROM {{s}}.{table} t");
+            (await SqlStateAsync($"UPDATE {{s}}.{table} SET recorded_at = now() + interval '1 day'")).Should().Be(RestrictViolation);
+            (await SqlStateAsync($"DELETE FROM {{s}}.{table}")).Should().Be(RestrictViolation);
+            (await SqlStateAsync($"TRUNCATE {{s}}.{table}")).Should().Be(RestrictViolation);
+            (await ScalarAsync<string>($"SELECT row_to_json(t)::text FROM {{s}}.{table} t")).Should().Be(original);
+        }
+    }
+
+    private static string CompletionInsertSql(string table, string profile, string asset) => table == "asset_inspections"
+        ? $$"""
+            INSERT INTO {s}.asset_inspections (inspection_id, task_id, profile_id, asset_id, form_id, form_version,
+                answers, attachments, inspector, observed_at, recorded_at)
+            VALUES (gen_random_uuid(), @task, {{profile}}, {{asset}}, 'inspection', 1, '{}', '[]', 'crew', now(), now())
+            """
+        : $$"""
+            INSERT INTO {s}.asset_service_records (service_record_id, task_id, profile_id, asset_id, location,
+                service_type, form_id, form_version, answers, attachments, actor, observed_at, recorded_at)
+            VALUES (gen_random_uuid(), @task, {{profile}}, {{asset}}, ST_SetSRID(ST_MakePoint(-156.47, 20.89), 4326),
+                'repair', 'service', 1, '{}', '[]', 'crew', now(), now())
+            """;
+
     private async Task SeedProfileAndTaskAsync()
     {
         await ExecuteAsync(Qualify(ProfileInsertSql("@profile")));

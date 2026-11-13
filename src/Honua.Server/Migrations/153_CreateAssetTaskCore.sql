@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS $HonuaSchema$.asset_profiles (
     created_at               TIMESTAMPTZ NOT NULL,
     updated_by               TEXT NOT NULL,
     updated_at               TIMESTAMPTZ NOT NULL,
-    CONSTRAINT asset_profiles_one_per_layer UNIQUE (service_id, layer_id)
+    CONSTRAINT asset_profiles_one_per_layer UNIQUE (service_id, layer_id),
+    CONSTRAINT asset_profiles_service_identity UNIQUE (profile_id, service_id)
 );
 
 CREATE TABLE IF NOT EXISTS $HonuaSchema$.asset_summaries (
@@ -49,7 +50,7 @@ CREATE TABLE IF NOT EXISTS $HonuaSchema$.work_tasks (
     status                   TEXT NOT NULL CHECK (status IN
                                  ('unassigned', 'assigned', 'in_progress', 'completed', 'cancelled')),
     version                  BIGINT NOT NULL CHECK (version > 0),
-    profile_id               UUID REFERENCES $HonuaSchema$.asset_profiles (profile_id),
+    profile_id               UUID,
     asset_id                 TEXT,
     programme_id             UUID,
     cycle_key                TEXT,
@@ -69,6 +70,8 @@ CREATE TABLE IF NOT EXISTS $HonuaSchema$.work_tasks (
     completed_at             TIMESTAMPTZ,
     cancelled_at             TIMESTAMPTZ,
     cancel_reason            TEXT,
+    CONSTRAINT work_tasks_profile_service FOREIGN KEY (profile_id, service_id)
+        REFERENCES $HonuaSchema$.asset_profiles (profile_id, service_id),
     CONSTRAINT work_tasks_asset_reference CHECK ((profile_id IS NULL) = (asset_id IS NULL)),
     CONSTRAINT work_tasks_inspection_needs_asset CHECK (task_type <> 'inspection' OR asset_id IS NOT NULL),
     CONSTRAINT work_tasks_assigned_has_assignee CHECK (status NOT IN ('assigned', 'in_progress') OR assignee IS NOT NULL),
@@ -184,3 +187,64 @@ CREATE OR REPLACE TRIGGER trg_asset_inspections_append_only
 CREATE OR REPLACE TRIGGER trg_asset_service_records_append_only
     BEFORE UPDATE OR DELETE ON $HonuaSchema$.asset_service_records
     FOR EACH ROW EXECUTE FUNCTION $HonuaSchema$.reject_append_only_mutation();
+
+-- Task commands transition state but never reassign the task's service or asset identity.
+-- Keeping that identity immutable also keeps append-only completion evidence valid after insertion.
+CREATE OR REPLACE FUNCTION $HonuaSchema$.reject_task_identity_mutation()
+RETURNS trigger AS $$
+BEGIN
+    IF ROW(NEW.service_id, NEW.profile_id, NEW.asset_id)
+        IS DISTINCT FROM ROW(OLD.service_id, OLD.profile_id, OLD.asset_id) THEN
+        RAISE EXCEPTION 'Task service and asset identity are immutable' USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE TRIGGER trg_work_tasks_identity
+    BEFORE UPDATE ON $HonuaSchema$.work_tasks
+    FOR EACH ROW EXECUTE FUNCTION $HonuaSchema$.reject_task_identity_mutation();
+
+-- NULL is a meaningful identity for unlinked service work, so a nullable composite FK alone
+-- would not enforce this rule. The task FK still enforces existence and prevents deletion.
+CREATE OR REPLACE FUNCTION $HonuaSchema$.check_completion_task_asset()
+RETURNS trigger AS $$
+DECLARE
+    task_profile UUID;
+    task_asset TEXT;
+BEGIN
+    SELECT profile_id, asset_id INTO task_profile, task_asset
+        FROM $HonuaSchema$.work_tasks WHERE task_id = NEW.task_id FOR KEY SHARE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Completion task does not exist' USING ERRCODE = 'foreign_key_violation';
+    END IF;
+    IF ROW(NEW.profile_id, NEW.asset_id) IS DISTINCT FROM ROW(task_profile, task_asset) THEN
+        RAISE EXCEPTION 'Completion asset must match its task' USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE TRIGGER trg_asset_inspections_task_asset
+    BEFORE INSERT ON $HonuaSchema$.asset_inspections
+    FOR EACH ROW EXECUTE FUNCTION $HonuaSchema$.check_completion_task_asset();
+
+CREATE OR REPLACE TRIGGER trg_asset_service_records_task_asset
+    BEFORE INSERT ON $HonuaSchema$.asset_service_records
+    FOR EACH ROW EXECUTE FUNCTION $HonuaSchema$.check_completion_task_asset();
+
+CREATE OR REPLACE TRIGGER trg_work_task_history_no_truncate
+    BEFORE TRUNCATE ON $HonuaSchema$.work_task_history
+    FOR EACH STATEMENT EXECUTE FUNCTION $HonuaSchema$.reject_append_only_mutation();
+
+CREATE OR REPLACE TRIGGER trg_asset_command_receipts_no_truncate
+    BEFORE TRUNCATE ON $HonuaSchema$.asset_command_receipts
+    FOR EACH STATEMENT EXECUTE FUNCTION $HonuaSchema$.reject_append_only_mutation();
+
+CREATE OR REPLACE TRIGGER trg_asset_inspections_no_truncate
+    BEFORE TRUNCATE ON $HonuaSchema$.asset_inspections
+    FOR EACH STATEMENT EXECUTE FUNCTION $HonuaSchema$.reject_append_only_mutation();
+
+CREATE OR REPLACE TRIGGER trg_asset_service_records_no_truncate
+    BEFORE TRUNCATE ON $HonuaSchema$.asset_service_records
+    FOR EACH STATEMENT EXECUTE FUNCTION $HonuaSchema$.reject_append_only_mutation();
