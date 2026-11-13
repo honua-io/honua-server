@@ -293,6 +293,14 @@ public static class MigrationSafetyClassifier
         {
             var current = sql[i];
 
+            // Quoted identifiers preserve their boundaries: comment markers and quote
+            // characters inside them are identifier text, not executable SQL syntax.
+            if (current == '"')
+            {
+                AppendQuotedIdentifier(sql, result, ref i);
+                continue;
+            }
+
             // Line comment: -- to end of line.
             if (current == '-' && i + 1 < length && sql[i + 1] == '-')
             {
@@ -398,6 +406,28 @@ public static class MigrationSafetyClassifier
         {
             result.Append(' ');
             result.Append(dynamicSql);
+        }
+    }
+
+    private static void AppendQuotedIdentifier(string sql, StringBuilder result, ref int index)
+    {
+        result.Append(sql[index++]);
+        while (index < sql.Length)
+        {
+            var current = sql[index++];
+            result.Append(current);
+            if (current != '"')
+            {
+                continue;
+            }
+
+            if (index < sql.Length && sql[index] == '"')
+            {
+                result.Append(sql[index++]);
+                continue;
+            }
+
+            break;
         }
     }
 

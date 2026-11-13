@@ -34,6 +34,9 @@ public sealed class MigrationSafetyClassifierTests
     [Theory]
     [InlineData("CREATE TABLE \"CREATE TRIGGER \" (id int); TRUNCATE honua.evidence; CREATE TABLE \" BEFORE TRUNCATE ON\" (id int);")]
     [InlineData("CREATE TABLE \"prefix\"\"CREATE TRIGGER \" (id int); TRUNCATE honua.evidence; CREATE TABLE \" BEFORE TRUNCATE ON\" (id int);")]
+    [InlineData("CREATE TABLE \"/*\" (id int);\n-- */\nCREATE TABLE \"CREATE TRIGGER \" (id int); TRUNCATE honua.evidence; CREATE TABLE \" BEFORE INSERT ON\" (id int);")]
+    [InlineData("CREATE TABLE \"--\" (id int); CREATE TABLE \"CREATE TRIGGER \" (id int);\nTRUNCATE honua.evidence; CREATE TABLE \" BEFORE INSERT ON\" (id int);")]
+    [InlineData("CREATE TABLE \"'\" (id int); CREATE TABLE \"CREATE TRIGGER \" (id int); TRUNCATE honua.evidence; CREATE TABLE \" BEFORE INSERT ON\" (id int); -- '")]
     public void DetectBreakingRules_TriggerTextInsideQuotedIdentifiers_DoesNotHideTruncate(string sql)
     {
         MigrationSafetyClassifier.DetectBreakingRules(sql).Should().Contain("truncate-table");

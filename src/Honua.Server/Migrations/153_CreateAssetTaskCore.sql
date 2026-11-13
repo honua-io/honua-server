@@ -188,14 +188,22 @@ CREATE OR REPLACE TRIGGER trg_asset_service_records_append_only
     BEFORE UPDATE OR DELETE ON $HonuaSchema$.asset_service_records
     FOR EACH ROW EXECUTE FUNCTION $HonuaSchema$.reject_append_only_mutation();
 
--- Task commands transition state but never reassign the task's service or asset identity.
--- Keeping that identity immutable also keeps append-only completion evidence valid after insertion.
+-- Service scope is immutable. Asset relinks are versioned mutations until completion
+-- evidence pins the identity; the command layer enforces authorization.
 CREATE OR REPLACE FUNCTION $HonuaSchema$.reject_task_identity_mutation()
 RETURNS trigger AS $$
 BEGIN
-    IF ROW(NEW.service_id, NEW.profile_id, NEW.asset_id)
-        IS DISTINCT FROM ROW(OLD.service_id, OLD.profile_id, OLD.asset_id) THEN
-        RAISE EXCEPTION 'Task service and asset identity are immutable' USING ERRCODE = 'check_violation';
+    IF NEW.service_id IS DISTINCT FROM OLD.service_id THEN
+        RAISE EXCEPTION 'Task service is immutable' USING ERRCODE = 'check_violation';
+    END IF;
+    IF ROW(NEW.profile_id, NEW.asset_id) IS DISTINCT FROM ROW(OLD.profile_id, OLD.asset_id) THEN
+        IF NEW.version <> OLD.version + 1
+            OR OLD.status = 'completed'
+            OR EXISTS (SELECT 1 FROM $HonuaSchema$.asset_inspections WHERE task_id = OLD.task_id)
+            OR EXISTS (SELECT 1 FROM $HonuaSchema$.asset_service_records WHERE task_id = OLD.task_id) THEN
+            RAISE EXCEPTION 'Task asset relink requires a new version and no completion evidence'
+                USING ERRCODE = 'check_violation';
+        END IF;
     END IF;
     RETURN NEW;
 END;
@@ -214,7 +222,7 @@ DECLARE
     task_asset TEXT;
 BEGIN
     SELECT profile_id, asset_id INTO task_profile, task_asset
-        FROM $HonuaSchema$.work_tasks WHERE task_id = NEW.task_id FOR KEY SHARE;
+        FROM $HonuaSchema$.work_tasks WHERE task_id = NEW.task_id FOR SHARE;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'Completion task does not exist' USING ERRCODE = 'foreign_key_violation';
     END IF;
