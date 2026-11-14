@@ -18,6 +18,7 @@ internal static class OrchestrationServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
 
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<ISourceWatermarkStore, PostgresSourceWatermarkStore>();
 
         // The orchestration engine requires durable stores. Without Redis-backed
         // IWorkflowDefinitionStore/IWorkflowRunStore the engine cannot activate, so
@@ -38,10 +39,6 @@ internal static class OrchestrationServiceCollectionExtensions
         services.TryAddSingleton<WorkflowOrchestrationEngine>();
         services.TryAddSingleton<IWorkflowCancellationCoordinator>(sp =>
             sp.GetRequiredService<WorkflowOrchestrationEngine>());
-
-        // Durable per-pipeline+source high-water marks for incremental ("changed-since") extract.
-        services.TryAddSingleton<ISourceWatermarkStore>(sp =>
-            new RedisSourceWatermarkStore(sp.GetRequiredService<IConnectionMultiplexer>()));
 
         // Event/CDC trigger probes. The change-feed probe adapts the scoped IChangeTracker; the
         // object-store probe is a poll-based file-system baseline whose StoreId->root bindings come
