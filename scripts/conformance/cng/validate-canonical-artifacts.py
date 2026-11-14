@@ -18,6 +18,7 @@ from derived_zarr import has_derived_binding, observe_array
 from derived_fsspec import observe_fsspec
 from producer_run import DISPATCH_ENV, producer_run
 from flatgeobuf_readback import read_flatgeobuf
+from requirements_context import CertificationInputs, admit, bind_receipts
 
 CLIENTS = {
     "GeoPandas": "1.1.4",
@@ -1568,26 +1569,6 @@ def _append_unexecuted_cells(observations: list[dict], args: argparse.Namespace)
     return observations
 
 
-def _bind_producer_run(observations: list[dict], run: dict | None) -> None:
-    """Record the nightly producer run in every executed receipt identity.
-
-    honua-release's convergence ledger accepts a nightly pass/fail cell only when
-    `evidence_receipt.identity.producer_run` equals the run it dispatched. The
-    identity must be bound before the receipt is hashed into `evidence_digest`, so
-    this runs on the receipt objects themselves, never on a digest already taken.
-    Today every CNG observation carries `evidence_receipt = None` (receipt v2 is
-    honua-server#3753), so this records nothing per cell until that lands.
-    """
-    if run is None:
-        return
-    for observation in observations:
-        receipt = observation.get("evidence_receipt")
-        if isinstance(receipt, dict):
-            if not isinstance(receipt.get("identity"), dict):
-                raise ValueError(f"{_cell_name(observation)}: receipt has no identity object")
-            receipt["identity"]["producer_run"] = dict(run)
-
-
 def _cell_name(observation: dict) -> str:
     """Names one certification cell exactly. Surfaces alone are ambiguous: the Zarr
     surface holds both third-party store reads and Honua's subset transcode."""
@@ -1639,6 +1620,8 @@ def main() -> int:
     # Nightly orchestrator correlation id (honua-release nightly-certification).
     # Empty means not nightly-dispatched: no producer_run is emitted at all.
     parser.add_argument("--nightly-dispatch-id", default=os.environ.get(DISPATCH_ENV, ""))
+    parser.add_argument("--requirements-context", type=Path)
+    parser.add_argument("--producer-source-sha", default=os.environ.get("GITHUB_SHA", ""))
     args = parser.parse_args()
     # Fail closed before any cell runs: a malformed id, a non-dispatch event, or a
     # foreign repository/workflow ref must never be stamped onto evidence.
@@ -1646,6 +1629,18 @@ def main() -> int:
         args.producer_run = producer_run(args.nightly_dispatch_id)
     except ValueError as error:
         parser.error(str(error))
+    context = None
+    if args.requirements_context or args.nightly_dispatch_id:
+        try:
+            inputs = CertificationInputs(
+                source_sha=args.source_sha, producer_sha=args.producer_source_sha,
+                image_digest=args.image_digest, cut_at=args.candidate_cut_at,
+                dispatch_id=args.nightly_dispatch_id)
+            context, args.producer_run = admit(args.requirements_context, inputs, GOVERNED_ASSIGNMENTS)
+            if args.fixture_revision != 'docker/cng/seed.sql@' + args.source_sha:
+                raise ValueError('CNG fixture revision differs from the admitted candidate source')
+        except ValueError as error:
+            parser.error(str(error))
     args.evidence_digest = _digest_evidence(args.artifacts, args.native_results)
     # The generator's receipt for Honua's own COG/Zarr reads. Loaded before any cell
     # runs so a lane that skipped the generator fails loudly rather than quietly
@@ -1669,7 +1664,8 @@ def main() -> int:
     _collect(observations, validate_stac, args.base_url, args)
     _collect(observations, validate_javascript, args.artifacts, args)
     observations = _append_unexecuted_cells(_normalize_observations(observations, args), args)
-    _bind_producer_run(observations, args.producer_run)
+    if context is not None:
+        bind_receipts(observations, context, args.evidence_digest)
     fragment = {
         "schema": "honua.protocol-certification-fragment/v1",
         "producer": "honua-server-cng",

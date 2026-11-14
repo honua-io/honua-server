@@ -1364,3 +1364,26 @@ Live after-change readiness diagnostics and elapsed time await a new failure;
 no lifecycle rerun or runtime savings are claimed from unit validation.
 
 Both manual rollback and MCP lifecycle startup share the service-state allowlist and credential/error formatting; each caller retains its command context and timeouts.
+
+### CNG governed certification context
+
+Nightly-dispatched CNG certification requires the bounded producer-context envelope
+and an exact dispatch/run identity. Admission runs before tool installation and
+rejects missing, stale, unknown, duplicate or source-incompatible requirements.
+Maturity, required tier and catalog revision come from governed context; client,
+fixture and facet expectations must match the source-owned producer assignments.
+The candidate and producer source must match because the seed fixture and offline
+generator are source-bound.
+
+Only executed pass/fail observations receive v2 receipts. Each receipt binds the
+actual measured version, result and failure reason, candidate identity, governed
+revision, producer source, exact run/attempt and input artifact digest. Executed
+cells absent from context fail without publishing a fragment. Skipped and
+unexecuted cells retain their reasons and gain no receipts. Scheduled diagnostic
+runs keep their existing grading. Consumers retain their normal fail-closed checks;
+this migration does not promote a Preview cell or relax a required tier.
+
+PR-time job and runner counts are unchanged: the existing scoped validator
+self-test also covers changes to shared certification helpers. No heavyweight
+producer moves between PR and trunk. Live nightly receipt evidence and elapsed
+time remain pending until the matching orchestrator context sender is deployed.

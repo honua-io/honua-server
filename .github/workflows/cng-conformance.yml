@@ -16,12 +16,14 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - 'scripts/conformance/cng/**'
+      - 'scripts/certification/**'
       - '.github/workflows/cng-conformance.yml'
       - '.github/workflows/cng-candidate.yml'
   push:
     branches: [trunk]
     paths:
       - 'scripts/conformance/cng/**'
+      - 'scripts/certification/**'
       - '.github/workflows/cng-conformance.yml'
       - '.github/workflows/cng-candidate.yml'
   workflow_dispatch:
@@ -41,6 +43,10 @@ on:
         type: string
       candidate_cut_at:
         description: Exact candidate cut timestamp
+        required: false
+        type: string
+      requirements_context:
+        description: Bounded governed producer context; required for nightly certification
         required: false
         type: string
       nightly_dispatch_id:
@@ -65,6 +71,9 @@ on:
         type: string
       candidate_cut_at:
         required: true
+        type: string
+      requirements_context:
+        required: false
         type: string
       nightly_dispatch_id:
         required: false
@@ -134,6 +143,14 @@ jobs:
 
       - name: Refuse a malformed nightly dispatch before any work
         run: python3 scripts/conformance/cng/producer_run.py
+
+      - name: Admit governed requirements before installing tools
+        env:
+          REQUIREMENTS_CONTEXT: ${{ inputs.requirements_context || '' }}
+          SOURCE_SHA: ${{ inputs.source_sha || '' }}
+          SERVER_IMAGE: ${{ inputs.server_image || '' }}
+          CUT_AT: ${{ inputs.candidate_cut_at || '' }}
+        run: python3 scripts/conformance/cng/requirements_context.py
 
       - name: Check out the exact candidate source for offline Honua consumers
         if: inputs.server_image != ''
@@ -339,6 +356,10 @@ jobs:
             source_sha="$harness_sha"
             candidate_cut_at="$(git show -s --format=%cI HEAD)"
           fi
+          context_args=()
+          if [[ -n "$HONUA_NIGHTLY_DISPATCH_ID" ]]; then
+            context_args=(--requirements-context "$RUNNER_TEMP/cng-requirements-context.json" --producer-source-sha "$harness_sha")
+          fi
           client_exit=0
           python3 ./scripts/conformance/cng/validate-canonical-artifacts.py \
             --artifacts cng-results/artifacts \
@@ -351,7 +372,7 @@ jobs:
             --fixture-revision "docker/cng/seed.sql@$harness_sha" \
             --evidence-uri "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --base-url "http://localhost:8094" \
-            --nightly-dispatch-id "$HONUA_NIGHTLY_DISPATCH_ID" || client_exit=$?
+            --nightly-dispatch-id "$HONUA_NIGHTLY_DISPATCH_ID" "${context_args[@]}" || client_exit=$?
 
           docker compose "${compose_args[@]}" logs --no-color honua-server \
             > cng-results/honua-server.log 2>&1 || true

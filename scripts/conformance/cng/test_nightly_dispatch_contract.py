@@ -141,8 +141,8 @@ class ProducerRunTests(unittest.TestCase):
 
 class ValidatorProducerRunTests(unittest.TestCase):
     def setUp(self):
-        self.assertTrue(hasattr(VALIDATOR, "_bind_producer_run"),
-                        "validator does not bind producer_run into receipts")
+        self.assertTrue(hasattr(VALIDATOR, "bind_receipts"),
+                        "validator does not bind producer_run into hashed receipts")
 
     def run_validator(self, env: dict[str, str], *extra: str) -> tuple[int, dict | None]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -163,6 +163,15 @@ class ValidatorProducerRunTests(unittest.TestCase):
                 "--base-url", "http://localhost:1",
                 *extra,
             ]
+            if "--nightly-dispatch-id" in extra or env.get("HONUA_NIGHTLY_DISPATCH_ID"):
+                from test_requirements_context import envelope, ENV, SHA
+                context = root / "requirements.json"
+                context.write_text(json.dumps(envelope()))
+                argv += ["--requirements-context", str(context), "--producer-source-sha", SHA]
+                argv[argv.index("--fixture-revision") + 1] = "docker/cng/seed.sql@" + SHA
+                argv[argv.index("--candidate-cut-at") + 1] = "2026-11-14T00:00:00Z"
+                env = {**ENV, **env}
+                # Keep the test's run identity and its original digest unchanged.
             # No cell executes: the contract under test is the fragment identity.
             with unittest.mock.patch.object(sys, "argv", argv), \
                     unittest.mock.patch.dict("os.environ", env, clear=True), \
@@ -197,22 +206,13 @@ class ValidatorProducerRunTests(unittest.TestCase):
                 self.assertNotEqual(0, code)
                 self.assertIsNone(fragment)
 
-    def test_executed_receipt_identity_carries_producer_run(self):
-        receipt = {"schema": "honua.certification-evidence-receipt/v2",
-                   "identity": {"capability_key": "cng.cog.read"}}
-        rows = [
-            {"surface": "cog", "operation": "read", "canonical_client": "Rasterio",
-             "result": "pass", "evidence_receipt": receipt},
-            {"surface": "zarr", "operation": "read", "canonical_client": "zarr",
-             "result": "skip", "evidence_receipt": None},
-        ]
-        VALIDATOR._bind_producer_run(rows, dict(EXPECTED_RUN))
-        self.assertEqual(EXPECTED_RUN, receipt["identity"]["producer_run"])
-        self.assertIsNone(rows[1]["evidence_receipt"])
-        VALIDATOR._bind_producer_run(rows, None)  # not dispatched: nothing to bind
-        with self.assertRaises(ValueError):
-            VALIDATOR._bind_producer_run(
-                [{**rows[0], "evidence_receipt": {"identity": None}}], dict(EXPECTED_RUN))
+    def test_nightly_without_governed_context_is_rejected(self):
+        from requirements_context import CertificationInputs, admit
+        with self.assertRaisesRegex(ValueError, 'both requirements context'):
+            inputs = CertificationInputs(
+                source_sha="a" * 40, producer_sha="a" * 40, image_digest="sha256:" + "b" * 64,
+                cut_at="2026-11-14T00:00:00Z", dispatch_id=DISPATCH)
+            admit(None, inputs, VALIDATOR.GOVERNED_ASSIGNMENTS)
 
 
 if __name__ == "__main__":
