@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Data.Common;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -30,7 +31,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
-using StackExchange.Redis;
 
 namespace Honua.Server.Tests.Features.AnalysisContent;
 
@@ -284,14 +284,12 @@ public sealed class AnalysisContentServiceTests
     [Operation(Operations.JobStatus)]
     public async Task GetJobLogsAsync_WhenLogStoreUnavailable_ThrowsStoreUnavailable()
     {
-        // A Redis-backed log store outage must surface as the documented retryable 503
-        // (AnalysisContentStoreUnavailableException), not a generic 500.
         var jobService = Substitute.For<IGeoprocessingJobService>();
         jobService.GetJobAsync("job-logs", Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
             .Returns(CreateFailedJob("job-logs", "validation failed"));
         var logStore = Substitute.For<IExecutionLogStore>();
         logStore.TailAsync("job-logs", Arg.Any<int>(), Arg.Any<CancellationToken>())
-            .Throws(new RedisConnectionException(ConnectionFailureType.SocketFailure, "redis unavailable"));
+            .Throws(new TransientDatabaseException());
         var sut = CreateService(jobService: jobService, logStores: [logStore]);
 
         await Assert.ThrowsAsync<AnalysisContentStoreUnavailableException>(
@@ -322,11 +320,39 @@ public sealed class AnalysisContentServiceTests
     {
         var jobService = Substitute.For<IGeoprocessingJobService>();
         jobService.GetJobAsync("job-failure", Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
-            .Throws(new RedisConnectionException(ConnectionFailureType.SocketFailure, "redis unavailable"));
+            .Throws(new TransientDatabaseException());
         var sut = CreateService(jobService: jobService);
 
         await Assert.ThrowsAsync<AnalysisContentStoreUnavailableException>(
             () => sut.GetJobFailureAsync("job-failure", Principal(), CancellationToken.None));
+    }
+
+    [UnitTest]
+    [Operation(Operations.JobStatus)]
+    public async Task GetJobFailureAsync_WhenJobStoreTimesOut_ThrowsStoreUnavailable()
+    {
+        var jobService = Substitute.For<IGeoprocessingJobService>();
+        jobService.GetJobAsync("job-failure", Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+            .Throws(new TimeoutException());
+        var sut = CreateService(jobService: jobService);
+
+        await Assert.ThrowsAsync<AnalysisContentStoreUnavailableException>(
+            () => sut.GetJobFailureAsync("job-failure", Principal(), CancellationToken.None));
+    }
+
+    [UnitTest]
+    [Operation(Operations.JobStatus)]
+    public async Task GetJobFailureAsync_WhenDatabaseErrorIsNotTransient_PropagatesError()
+    {
+        var jobService = Substitute.For<IGeoprocessingJobService>();
+        var error = new NonTransientDatabaseException();
+        jobService.GetJobAsync("job-failure", Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+            .Throws(error);
+        var sut = CreateService(jobService: jobService);
+
+        var actual = await Assert.ThrowsAsync<NonTransientDatabaseException>(
+            () => sut.GetJobFailureAsync("job-failure", Principal(), CancellationToken.None));
+        actual.Should().BeSameAs(error);
     }
 
     [UnitTest]
@@ -951,5 +977,14 @@ public sealed class AnalysisContentServiceTests
                 ContentHash = $"hash-{version}",
                 CreatedAt = DateTimeOffset.UtcNow
             };
+    }
+
+    private sealed class TransientDatabaseException : DbException
+    {
+        public override bool IsTransient => true;
+    }
+
+    private sealed class NonTransientDatabaseException : DbException
+    {
     }
 }
