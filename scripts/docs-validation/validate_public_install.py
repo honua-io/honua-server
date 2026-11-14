@@ -19,6 +19,8 @@ from pathlib import Path
 
 from install_artifacts import ROOT, MANIFEST, check, image_to_pull
 
+PUBLICATION_COMMAND_ARGUMENTS = 2
+
 spec = importlib.util.spec_from_file_location(
     "fences", Path(__file__).with_name("extract-fenced-commands.py"))
 fences = importlib.util.module_from_spec(spec)
@@ -69,7 +71,7 @@ def verify_features(features: list[dict]) -> None:
 
 def publication_filename(blocks: dict[str, str]) -> str:
     command = shlex.split(blocks["query"])
-    if len(command) != 2 or command[0] != "python":
+    if len(command) != PUBLICATION_COMMAND_ARGUMENTS or command[0] != "python":
         raise ValueError("Review the documented publication command")
     name = command[1]
     if not re.fullmatch(r"[a-zA-Z0-9_-]+\.py", name) or name == "quickstart.py":

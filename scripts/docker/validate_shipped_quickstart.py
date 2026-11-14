@@ -21,6 +21,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docs-validation"))
 from validate_public_install import public_blocks, publication_filename, publish_sample, wait_ready
 
 REQUIRED = {"compose.yaml", "compose.executor.yaml", "compose.console.yaml", "quickstart.py", "images.json"}
+CONSOLE_MAX_FILES = 20000
+MINIMUM_CREDENTIAL_LENGTH = 32
+HTTP_OK = 200
 PACKAGE_MAX_ENTRIES = 21000
 PACKAGE_MAX_BYTES = (1 << 30) + 64 * 1024 * 1024
 CONSOLE_WEB_IMAGE = re.compile(r"docker\.io/nginxinc/nginx-unprivileged(?::[a-zA-Z0-9._-]+)?@sha256:[a-f0-9]{64}\Z")
@@ -69,7 +72,7 @@ def check_console_package(lock: dict, directory: Path) -> None:
     count = bundle.get("files")
     files = {path.relative_to(directory / "console").as_posix()
              for path in (directory / "console").rglob("*") if path.is_file()}
-    if type(count) is not int or not 0 < count <= 20000 or count != len(files):
+    if type(count) is not int or not 0 < count <= CONSOLE_MAX_FILES or count != len(files):
         raise ValueError("Console bundle file count differs from its release lock")
     if not {"index.html", "config.json"} <= files or not any(name.startswith("_framework/") for name in files):
         raise ValueError("Console bundle lacks its application entrypoints")
@@ -125,7 +128,7 @@ class Installation:
         credentials = {path.name: path.read_text().strip() for path in (self.directory / "secrets").iterdir()
                        if path.is_file() and path.suffix != ".pfx"}
         if not {key.lower() for key in ALL_SECRET_KEYS} <= credentials.keys() or any(
-                len(value) < 32 for value in credentials.values()):
+                len(value) < MINIMUM_CREDENTIAL_LENGTH for value in credentials.values()):
             raise ValueError("Generated credential files are missing or invalid")
         return credentials
 
@@ -168,16 +171,16 @@ def check_console_endpoint(directory: Path) -> None:
         context = ssl.create_default_context(cafile=str(certificate))
         with urllib.request.urlopen("https://localhost:18083/console/", context=context, timeout=15) as response:
             page = response.read().decode("utf-8")
-            if response.status != 200 or not re.search(r'<base\s+href=[\'"]/console/[\'"]', page):
+            if response.status != HTTP_OK or not re.search(r'<base\s+href=[\'"]/console/[\'"]', page):
                 raise ValueError("Installed Console did not serve its application entrypoint")
         with urllib.request.urlopen("https://localhost:18083/console/config.json", context=context,
                                     timeout=15) as response:
             configuration = json.load(response)
-            if response.status != 200 or not isinstance(configuration, dict) or configuration.get("apiBaseUrl") != "/":
+            if response.status != HTTP_OK or not isinstance(configuration, dict) or configuration.get("apiBaseUrl") != "/":
                 raise ValueError("Installed Console does not use the same-origin API")
         return
     with urllib.request.urlopen("http://localhost:18083/version.json", timeout=15) as response:
-        if response.status != 200 or not isinstance(json.load(response), dict):
+        if response.status != HTTP_OK or not isinstance(json.load(response), dict):
             raise ValueError("Installed Console did not expose its version document")
 
 
@@ -225,6 +228,35 @@ def proof_inputs(path: Path, archive: Path) -> dict:
                                           "publishedArchiveSha256", "publishedRunId", "packageKind")}
 
 
+def run_installations(archive: Path, blocks: dict[str, str], receipt: dict) -> None:
+    previous = None
+    for number in (1, 2):
+        receipt["activeStage"] = f"installation-{number}"
+        with tempfile.TemporaryDirectory(prefix="honua-package-") as work:
+            directory = Path(work)
+            lock = unpack(archive, directory)
+            installation = Installation(directory)
+            try:
+                if number == 1:
+                    check_empty(installation, ("image", "container", "volume"))
+                else:
+                    check_empty(installation, ("container", "volume"))
+                result = exercise(installation, blocks)
+                revision = installation.run(["docker", "image", "inspect", lock["server"], "--format",
+                                             '{{index .Config.Labels "org.opencontainers.image.revision"}}']).strip()
+                if revision != receipt["serverSourceSha"]:
+                    raise ValueError("Installed serving image does not match the selected candidate source")
+                current = installation.credentials()
+                if previous is not None:
+                    check_fresh_credentials(previous, current)
+                    receipt["freshSecondInstallCredentials"] = True
+                previous = current
+                receipt["installations"].append(result)
+                receipt["version"] = lock["version"]
+            finally:
+                installation.down()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", type=Path, required=True)
@@ -242,37 +274,14 @@ def main() -> int:
         stage = "validate-document"
         blocks = public_blocks(args.document)
         publication_filename(blocks)
-        previous = None
-        for number in (1, 2):
-            stage = f"installation-{number}"
-            with tempfile.TemporaryDirectory(prefix="honua-package-") as work:
-                directory = Path(work)
-                lock = unpack(args.archive, directory)
-                installation = Installation(directory)
-                try:
-                    if number == 1:
-                        check_empty(installation, ("image", "container", "volume"))
-                    else:
-                        check_empty(installation, ("container", "volume"))
-                    result = exercise(installation, blocks)
-                    revision = installation.run(["docker", "image", "inspect", lock["server"], "--format",
-                                                 '{{index .Config.Labels "org.opencontainers.image.revision"}}']).strip()
-                    if revision != receipt["serverSourceSha"]:
-                        raise ValueError("Installed serving image does not match the selected candidate source")
-                    current = installation.credentials()
-                    if previous is not None:
-                        check_fresh_credentials(previous, current)
-                        receipt["freshSecondInstallCredentials"] = True
-                    previous = current
-                    receipt["installations"].append(result)
-                    receipt["version"] = lock["version"]
-                finally:
-                    installation.down()
+        run_installations(args.archive, blocks, receipt)
         receipt.update(passed=True, cleanup=True)
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+        stage = receipt.get("activeStage", stage)
         receipt.update(failedStage=stage, errorType=type(error).__name__)
         print("Archived quickstart proof failed at " + stage + "; command output withheld")
     finally:
+        receipt.pop("activeStage", None)
         args.receipt.write_text(json.dumps(receipt, indent=2) + "\n")
     return 0 if receipt["passed"] else 1
 
