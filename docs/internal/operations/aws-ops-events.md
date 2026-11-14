@@ -53,3 +53,5 @@ and the poison body in the DLQ after five visibility periods. The script checks
 the DLQ without deleting its message. MAIN also verifies the finding through the
 normal Ops interface and records the result before the release freeze. No test
 stack is created by this script.
+
+For watchdog stages with the same event timestamp, causal stage order breaks ties: observation, probe, diagnosis, action, human escalation, then recovery. Severity breaks ties within a stage; delivery order cannot replace a recovery with an earlier stage.

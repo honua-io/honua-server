@@ -46,6 +46,16 @@ internal static class OpsWatchdogEventMapper
         };
     }
 
+    internal static int StageOrder(OpsFinding finding) => finding.Title switch
+    {
+        "Watchdog incident: recovered" => 6,
+        "Watchdog incident: needs_person" => 5,
+        var title when title.StartsWith("Watchdog incident: action:", StringComparison.Ordinal) => 4,
+        var title when title.StartsWith("Watchdog incident: diagnosed:", StringComparison.Ordinal) => 3,
+        "Watchdog incident: probe_blocked" or "Watchdog incident: probe_unexpected" => 2,
+        _ => 0,
+    };
+
     private static OpsFindingSeverity? Severity(string severity) => severity switch
     {
         "Info" => OpsFindingSeverity.Info,

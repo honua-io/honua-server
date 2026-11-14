@@ -76,7 +76,9 @@ internal static class OpsExternalEventMapper
         findings.AddRange(mapped.Where(f => StateFamily(f) is not null)
             .GroupBy(f => (Family: StateFamily(f), f.Subject.TargetId,
                 IncidentId: f.Rule == "watchdog-incident" ? f.Subject.OperationId : null))
-            .Select(g => g.OrderByDescending(f => f.DetectedAt).ThenBy(f => f.Id, StringComparer.Ordinal).First()));
+            .Select(g => g.OrderByDescending(f => f.DetectedAt)
+                .ThenByDescending(OpsWatchdogEventMapper.StageOrder)
+                .ThenByDescending(f => f.Severity).ThenBy(f => f.Id, StringComparer.Ordinal).First()));
         var crashes = findings.Where(f => f.Rule is "ecs-task-stopped" or "ecs-task-oom")
             .Where(f => f.DetectedAt >= now - TimeSpan.FromMinutes(15) && f.DetectedAt <= now)
             .Where(f => !string.IsNullOrWhiteSpace(f.Subject.OperationId))

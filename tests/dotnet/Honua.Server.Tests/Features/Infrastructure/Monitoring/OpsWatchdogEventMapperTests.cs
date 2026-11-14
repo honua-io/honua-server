@@ -91,6 +91,35 @@ public sealed class OpsWatchdogEventMapperTests
             .Which.Severity.Should().Be(OpsFindingSeverity.Critical);
     }
 
+    [UnitTheory]
+    [InlineData("diagnosed:server_unhealthy", "action:unknown", "Critical")]
+    [InlineData("diagnosed:server_unhealthy", "action:rate_limited", "Critical")]
+    [InlineData("action:unknown", "recovered", "Info")]
+    [InlineData("needs_person", "recovered", "Info")]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_EqualTimestampStages_PreservesCausalOrder(
+        string earlierStage, string laterStage, string laterSeverity)
+    {
+        using var earlierDocument = Envelope(earlierStage, "Warning");
+        using var laterDocument = Envelope(laterStage, laterSeverity);
+        foreach (var suffix in new[] { "a", "b" })
+        {
+            var earlier = OpsExternalEventMapper.Parse(earlierDocument.RootElement.GetRawText()
+                .Replace("watchdog-event-1", $"earlier-{suffix}", StringComparison.Ordinal));
+            var later = OpsExternalEventMapper.Parse(laterDocument.RootElement.GetRawText()
+                .Replace("watchdog-event-1", $"later-{suffix}", StringComparison.Ordinal));
+
+            AssertLatestStage([earlier, later], laterStage);
+            AssertLatestStage([later, earlier], laterStage);
+        }
+    }
+
+    private static void AssertLatestStage(IReadOnlyList<OpsExternalEvent> events, string stage)
+    {
+        var findings = OpsExternalEventMapper.MapRecent(events, events[0].OccurredAt.AddMinutes(1));
+        findings.Should().ContainSingle().Which.Title.Should().Be($"Watchdog incident: {stage}");
+    }
+
     private static JsonDocument Envelope(string stage, string severity) => JsonDocument.Parse($$$$$"""
         {"version":"0","id":"watchdog-event-1","source":"honua.watchdog","detail-type":"Honua watchdog incident",
          "time":"2026-11-14T03:00:00Z","region":"us-east-1",
