@@ -746,6 +746,7 @@ Honua.Cloud.Aws.Features.Cdn.CloudFrontCdnServiceCollectionExtensions.AddCloudFr
     builder.Services, builder.Configuration);
 builder.Services.AddHostedService<Honua.ControlPlane.ReleaseChangeCdnInvalidation>();
 #endif
+builder.Services.AddHostedService<Honua.ControlPlane.ReleaseImageHistoryRecorder>();
 
 // Configure file upload security limits
 builder.Services.Configure<FileUploadSecurityOptions>(
