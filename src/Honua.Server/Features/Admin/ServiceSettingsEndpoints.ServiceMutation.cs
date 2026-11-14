@@ -18,32 +18,25 @@ internal static partial class ServiceSettingsEndpoints
         || exception is InvalidOperationException
         && exception.Message.Contains("etag mismatch", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// Loads the canonical Metadata v2 graph, applies <paramref name="mutate"/> to every
-    /// service whose <c>Metadata.Name</c> matches <paramref name="serviceName"/>
-    /// (case-insensitively), and persists the result. Multiple service entries can share
-    /// a name when the same logical service is exposed under different protocols (e.g.
-    /// FeatureServer / MapServer / Stac all named "test"), and the v1 admin endpoint
-    /// updated all of them in one row because protocol toggles lived on a single
-    /// per-service settings record. Retries on optimistic-concurrency etag mismatch.
-    /// </summary>
+    private sealed record ServiceMutation(
+        IMetadataV2GraphStore Store, string ServiceName, Func<MetadataV2Service, MetadataV2Service> Apply);
+
+    // Update every protocol entry sharing a service name; unpinned writes retry concurrency conflicts.
     private static async Task MutateServicesByNameAsync(
-        IMetadataV2GraphStore graphStore,
-        string serviceName,
-        Func<MetadataV2Service, MetadataV2Service> mutate,
+        ServiceMutation mutation,
         CancellationToken cancellationToken,
         string? expectedMetadataEtag = null)
     {
         for (var attempt = 1; ; attempt++)
         {
-            var snapshot = await graphStore.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+            var snapshot = await mutation.Store.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
             if (expectedMetadataEtag is not null &&
                 !string.Equals(expectedMetadataEtag, snapshot.Etag, StringComparison.Ordinal))
             {
                 throw new MetadataV2GraphConcurrencyException("Access policy metadata changed.", expectedMetadataEtag, snapshot.Etag);
             }
 
-            var updated = MutateServiceGraph(snapshot.Graph, serviceName, mutate);
+            var updated = MutateServiceGraph(snapshot.Graph, mutation.ServiceName, mutation.Apply);
             if (updated is null)
             {
                 return;
@@ -51,7 +44,7 @@ internal static partial class ServiceSettingsEndpoints
 
             try
             {
-                _ = await graphStore.SaveAsync(updated, snapshot.Etag, cancellationToken).ConfigureAwait(false);
+                _ = await mutation.Store.SaveAsync(updated, snapshot.Etag, cancellationToken).ConfigureAwait(false);
                 return;
             }
             catch (Exception ex) when (expectedMetadataEtag is not null && IsEtagMismatch(ex))

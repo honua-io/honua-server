@@ -71,11 +71,21 @@ public sealed partial class ServiceSettingsEndpointsTests
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
         _fixture.GetCurrentV2GraphSnapshot().Should().BeEquivalentTo(before);
     }
-    [IntegrationTheory]
-    [InlineData(true)]
-    [InlineData(false)]
+    [IntegrationTest]
     [Endpoint("PUT /api/v1/admin/services/{serviceName}/access-policy")]
-    public async Task UpdateAccessPolicy_ConcurrentSaveConflict_RetriesOnlyUnpinnedWrites(bool pinned)
+    public async Task UpdateAccessPolicy_ConcurrentSaveConflict_RejectsPinnedWrite()
+    {
+        await AssertConcurrentSaveConflictAsync(_fixture.GetCurrentV2GraphSnapshot().Etag);
+    }
+
+    [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/services/{serviceName}/access-policy")]
+    public async Task UpdateAccessPolicy_ConcurrentSaveConflict_RetriesUnpinnedWrite()
+    {
+        await AssertConcurrentSaveConflictAsync(null);
+    }
+
+    private async Task AssertConcurrentSaveConflictAsync(string? expectedEtag)
     {
         var before = _fixture.GetCurrentV2GraphSnapshot();
         var current = before;
@@ -95,7 +105,22 @@ public sealed partial class ServiceSettingsEndpointsTests
                 current = new MetadataV2GraphSnapshot(call.ArgAt<MetadataV2Graph>(0), "saved", DateTimeOffset.UtcNow);
                 return Task.FromResult(current);
             });
-        await using var app = new WebAppFixture()
+        await using var app = CreateConcurrentAccessApp(store);
+        await app.InitializeAsync();
+        using var client = app.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
+
+        var response = await client.PutAsJsonAsync("/api/v1/admin/services/test/access-policy",
+            new { expectedMetadataEtag = expectedEtag, allowAnonymous = false });
+
+        response.StatusCode.Should().Be(expectedEtag is not null ? HttpStatusCode.Conflict : HttpStatusCode.OK);
+        saves.Should().Be(expectedEtag is not null ? 1 : 2);
+        if (expectedEtag is not null)
+        {
+            current.Graph.Should().BeEquivalentTo(before.Graph with { Revision = before.Graph.Revision + 1 });
+        }
+    }
+    private static WebAppFixture CreateConcurrentAccessApp(IMetadataV2GraphStore store) =>
+        new WebAppFixture()
             .UseSeed("tests/seed/server.yaml")
             .ConfigureWebHost(builder =>
             {
@@ -108,17 +133,5 @@ public sealed partial class ServiceSettingsEndpointsTests
                 services.RemoveAll<IMetadataV2GraphStore>();
                 services.AddSingleton(store);
             });
-        await app.InitializeAsync();
-        using var client = app.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
 
-        var response = await client.PutAsJsonAsync("/api/v1/admin/services/test/access-policy",
-            new { expectedMetadataEtag = pinned ? before.Etag : null, allowAnonymous = false });
-
-        response.StatusCode.Should().Be(pinned ? HttpStatusCode.Conflict : HttpStatusCode.OK);
-        saves.Should().Be(pinned ? 1 : 2);
-        if (pinned)
-        {
-            current.Graph.Should().BeEquivalentTo(before.Graph with { Revision = before.Graph.Revision + 1 });
-        }
-    }
 }

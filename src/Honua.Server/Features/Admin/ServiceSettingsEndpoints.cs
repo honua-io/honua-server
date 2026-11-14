@@ -191,9 +191,8 @@ internal static partial class ServiceSettingsEndpoints
             }
 
             await MutateServicesByNameAsync(
-                graphStore,
-                serviceName,
-                svc => svc with { Protocols = normalizedProtocols },
+                new ServiceMutation(graphStore, serviceName,
+                    svc => svc with { Protocols = normalizedProtocols }),
                 context.RequestAborted).ConfigureAwait(false);
             await InvalidateServiceCatalogCacheAsync(context, graphProvider, serviceName, logger).ConfigureAwait(false);
 
@@ -258,9 +257,7 @@ internal static partial class ServiceSettingsEndpoints
             }
 
             await MutateServicesByNameAsync(
-                graphStore,
-                serviceName,
-                svc =>
+                new ServiceMutation(graphStore, serviceName, svc =>
                 {
                     var existing = svc.AccessPolicy ?? new AccessPolicy();
                     return svc with
@@ -273,7 +270,7 @@ internal static partial class ServiceSettingsEndpoints
                             AllowedWriteRoles = request.AllowedWriteRoles ?? existing.AllowedWriteRoles,
                         },
                     };
-                },
+                }),
                 context.RequestAborted, request.ExpectedMetadataEtag).ConfigureAwait(false);
             await InvalidateServiceCatalogCacheAsync(context, graphProvider, serviceName, logger).ConfigureAwait(false);
 
