@@ -228,42 +228,35 @@ def proof_inputs(path: Path, archive: Path) -> dict:
                                           "publishedArchiveSha256", "publishedRunId", "packageKind")}
 
 
-def run_installations(archive: Path, blocks: dict[str, str], receipt: dict) -> None:
-    previous = None
-    for number in (1, 2):
-        receipt["activeStage"] = f"installation-{number}"
-        with tempfile.TemporaryDirectory(prefix="honua-package-") as work:
-            directory = Path(work)
-            lock = unpack(archive, directory)
-            installation = Installation(directory)
-            try:
-                if number == 1:
-                    check_empty(installation, ("image", "container", "volume"))
-                else:
-                    check_empty(installation, ("container", "volume"))
-                result = exercise(installation, blocks)
-                revision = installation.run(["docker", "image", "inspect", lock["server"], "--format",
-                                             '{{index .Config.Labels "org.opencontainers.image.revision"}}']).strip()
-                if revision != receipt["serverSourceSha"]:
-                    raise ValueError("Installed serving image does not match the selected candidate source")
-                current = installation.credentials()
-                if previous is not None:
-                    check_fresh_credentials(previous, current)
-                    receipt["freshSecondInstallCredentials"] = True
-                previous = current
-                receipt["installations"].append(result)
-                receipt["version"] = lock["version"]
-            finally:
-                installation.down()
+def run_installation(archive: Path, blocks: dict[str, str], server_source: str, first: bool) -> tuple:
+    with tempfile.TemporaryDirectory(prefix="honua-package-") as work:
+        directory = Path(work)
+        lock = unpack(archive, directory)
+        installation = Installation(directory)
+        try:
+            resources = ("image", "container", "volume") if first else ("container", "volume")
+            check_empty(installation, resources)
+            result = exercise(installation, blocks)
+            revision = installation.run(["docker", "image", "inspect", lock["server"], "--format",
+                                         '{{index .Config.Labels "org.opencontainers.image.revision"}}']).strip()
+            if revision != server_source:
+                raise ValueError("Installed serving image does not match the selected candidate source")
+            return result, installation.credentials(), lock["version"]
+        finally:
+            installation.down()
 
 
-def main() -> int:
+def arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", type=Path, required=True)
     parser.add_argument("--document", type=Path, required=True)
     parser.add_argument("--receipt", type=Path, required=True)
     parser.add_argument("--input", type=Path, required=True)
-    args = parser.parse_args()
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = arguments()
     receipt = {"scope": "archived-bootstrap-and-data-plane", "passed": False, "customerJourneyComplete": False,
                "authenticatedConsoleStudio": "pending-package-and-identity-journey",
                "installations": []}
@@ -274,14 +267,21 @@ def main() -> int:
         stage = "validate-document"
         blocks = public_blocks(args.document)
         publication_filename(blocks)
-        run_installations(args.archive, blocks, receipt)
+        previous = None
+        for number in (1, 2):
+            stage = f"installation-{number}"
+            result, current, version = run_installation(args.archive, blocks, receipt["serverSourceSha"], number == 1)
+            if previous is not None:
+                check_fresh_credentials(previous, current)
+                receipt["freshSecondInstallCredentials"] = True
+            previous = current
+            receipt["installations"].append(result)
+            receipt["version"] = version
         receipt.update(passed=True, cleanup=True)
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
-        stage = receipt.get("activeStage", stage)
         receipt.update(failedStage=stage, errorType=type(error).__name__)
         print("Archived quickstart proof failed at " + stage + "; command output withheld")
     finally:
-        receipt.pop("activeStage", None)
         args.receipt.write_text(json.dumps(receipt, indent=2) + "\n")
     return 0 if receipt["passed"] else 1
 
