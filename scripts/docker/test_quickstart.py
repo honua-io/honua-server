@@ -26,12 +26,16 @@ class QuickstartTests(unittest.TestCase):
 
             self.assertEqual('900', services['honua']['environment'].get('LayerPublishing__MaterializationTimeoutSeconds'))
 
-    def test_issue_5419_no_redis_keeps_storage_initialization_dependency(self):
-        override = (ROOT / "docker/compose/docker-compose.no-redis.yml").read_text()
-        depends_on = override.split("depends_on: !override", 1)[1].split("environment:", 1)[0]
-
-        self.assertIn("storage-init:", depends_on)
-        self.assertIn("condition: service_completed_successfully", depends_on)
+    def test_default_stack_uses_postgres_and_initializes_storage_without_a_cache_service(self):
+        with tempfile.NamedTemporaryFile() as env_file:
+            services = self.render(env_file.name, POSTGRES_PASSWORD=os.urandom(32).hex(),
+                                   MINIO_ROOT_PASSWORD=os.urandom(32).hex())
+        self.assertNotIn("redis", services)
+        honua = services["honua"]
+        self.assertNotIn("ConnectionStrings__Redis", honua["environment"])
+        self.assertEqual(honua["depends_on"]["postgres"]["condition"], "service_healthy")
+        self.assertEqual(honua["depends_on"]["storage-init"]["condition"], "service_completed_successfully")
+        self.assertTrue(services["storage-init"]["image"].startswith("alpine:"))
 
     def test_demo_callers_initialize_before_compose_and_use_container_credentials(self):
         for name in ("stac-ops", "mobile-offline"):
