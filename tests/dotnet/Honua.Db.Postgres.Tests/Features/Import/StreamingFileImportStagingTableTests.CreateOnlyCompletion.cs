@@ -10,6 +10,39 @@ namespace Honua.Db.Postgres.Tests.Features.Import;
 
 public sealed partial class StreamingFileImportStagingTableTests
 {
+    [IntegrationTheory]
+    [InlineData("success")]
+    [InlineData("receipt-failure")]
+    public async Task ImportFileAsync_CreateOnly_PreservesImportedStagingNamedSibling(string outcome)
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("create_only_sibling");
+        try
+        {
+            await EnsureImportFunctionsAsync();
+            await SeedOverwriteGuardTargetAsync(schema);
+            await MarkImporterOwnedAsync(schema, OverwriteGuardPhysicalTable);
+            var identity = await ReadRelationIdAsync(schema, OverwriteGuardPhysicalTable);
+            var before = await ReadOverwriteGuardRowsAsync(schema);
+            await using var connection = await fixture.DataSource.OpenConnectionAsync();
+            await using var rename = new NpgsqlCommand(
+                $"ALTER TABLE \"{schema}\".\"{OverwriteGuardPhysicalTable}\" RENAME TO \"{OverwriteGuardPhysicalTable}__staging\"", connection);
+            await rename.ExecuteNonQueryAsync();
+
+            var result = await ImportCreateOnlyAsync(schema, commitParticipant: outcome == "receipt-failure"
+                ? (_, _) => throw new IOException("receipt persistence failed") : null);
+
+            result.Success.Should().Be(outcome == "success");
+            (await ReadRelationIdAsync(schema, OverwriteGuardPhysicalTable + "__staging")).Should().Be(identity);
+            rename.CommandText = $"ALTER TABLE \"{schema}\".\"{OverwriteGuardPhysicalTable}__staging\" RENAME TO \"preserved_sibling\"";
+            await rename.ExecuteNonQueryAsync();
+            (await ReadOverwriteGuardRowsAsync(schema, "preserved_sibling")).Should().Equal(before);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
     [IntegrationTest]
     public async Task ImportFileAsync_CreateOnlyFeatureLimit_DiscardsDatasetWithoutReceipt()
     {

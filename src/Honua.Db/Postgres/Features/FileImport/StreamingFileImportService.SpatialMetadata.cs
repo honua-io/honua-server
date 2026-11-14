@@ -78,7 +78,9 @@ internal sealed partial class StreamingFileImportService
             throw new InvalidDataException(
                 "This import must commit its receipt with the rows. The target is not an importer-owned table.");
         }
-        var loadTable = mode is ImportLoadMode.Replace or ImportLoadMode.CreateOnly || stagedAppend
+        var loadTable = mode == ImportLoadMode.CreateOnly
+            ? await CreateFreshStagingAsync(transaction, (schema, request.TargetSrid!.Value), cancellationToken)
+            : mode == ImportLoadMode.Replace || stagedAppend
             ? await CreateStagingTableAsync(connection, schema, table, request.TargetSrid!.Value, cancellationToken, transaction)
             : table;
         await transaction.CommitSafelyAsync(cancellationToken);

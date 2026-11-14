@@ -256,7 +256,7 @@ internal sealed partial class StreamingFileImportService
                 {
                     if (replacementBlocked || totalImported == 0)
                     {
-                        await DropStagingTableAsync(connection, targetSchema, allowedTableName, CancellationToken.None);
+                        await DiscardStagingAsync(connection, (targetSchema, loadTableName), CancellationToken.None);
                     }
                     else
                     {
@@ -284,7 +284,7 @@ internal sealed partial class StreamingFileImportService
                 {
                     if (totalImported == 0)
                     {
-                        await DropStagingTableAsync(connection, targetSchema, allowedTableName, CancellationToken.None);
+                        await DiscardStagingAsync(connection, (targetSchema, loadTableName), CancellationToken.None);
                     }
                     else
                     {
@@ -465,7 +465,7 @@ internal sealed partial class StreamingFileImportService
             {
                 try
                 {
-                    await DropStagingTableAsync(connection, targetSchema, allowedTableName, CancellationToken.None);
+                    await DiscardStagingAsync(connection, (targetSchema, loadTableName), CancellationToken.None);
                 }
                 // codeql[cs/catch-of-all-exceptions]: cleanup failure must not mask the original replace error, which is rethrown below
                 catch (Exception cleanupEx)
