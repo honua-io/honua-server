@@ -81,7 +81,7 @@ internal sealed partial class HonuaFeatureService
             throw AttachmentError(StatusCode.InvalidArgument, "An attachment identifier and idempotency key are required.");
         }
         var target = await ResolveAttachmentParentAsync(request.Parent, context).ConfigureAwait(false);
-        await EnsureAttachmentEditAccessAsync(target.Layer, context, AuthorizationOperation.Delete).ConfigureAwait(false);
+        await EnsureAttachmentEditAccessAsync(target, context, AuthorizationOperation.Delete).ConfigureAwait(false);
         await AttachmentService<IAttachmentMutationStore>(context).DeleteAsync(new AttachmentDeleteRequest
         {
             OwnerId = AttachmentOwner(context), ServiceId = request.Parent.ServiceId,
@@ -93,6 +93,10 @@ internal sealed partial class HonuaFeatureService
 
     private static async Task<Proto.AttachmentDescriptor> DescribeAttachmentAsync(Attachment attachment, ServerCallContext context)
     {
+        if (attachment.NativeMetadata is { } receipt)
+        {
+            return MapAttachment(attachment, receipt);
+        }
         var metadata = await AttachmentService<IAttachmentNativeMetadataStore>(context).GetNativeMetadataAsync(
             new AttachmentNativeMetadataQuery(attachment.LayerId, attachment.FeatureId, [attachment.Id]),
             context.CancellationToken).ConfigureAwait(false);

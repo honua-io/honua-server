@@ -5,6 +5,8 @@ using Grpc.Core;
 using Honua.Core.Features.Attachments.Abstractions;
 using Honua.Core.Features.Attachments.Domain;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.AttributeRules;
+using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Infrastructure.Authentication;
@@ -75,9 +77,10 @@ internal sealed partial class HonuaFeatureService
         return result.Features[0].Id;
     }
 
-    private static async Task EnsureAttachmentEditAccessAsync(
-        GrpcLayerContext layer, ServerCallContext context, AuthorizationOperation operation)
+    private async Task EnsureAttachmentEditAccessAsync(
+        AttachmentTarget target, ServerCallContext context, AuthorizationOperation operation)
     {
+        var layer = target.Layer;
         var decision = await ServiceDataEditorAuthorization.EvaluateResourceDataEditorAsync(
             context.GetHttpContext(), layer.Resource, layer.Service, operation, context.CancellationToken).ConfigureAwait(false);
         ThrowIfAccessDenied(decision);
@@ -85,6 +88,20 @@ internal sealed partial class HonuaFeatureService
             layer.Resource.Editing is { CanModify: false } || layer.Resource.Editing?.SupportsAttachments != true)
         {
             throw AttachmentError(StatusCode.FailedPrecondition, "Attachment editing is not enabled for this layer.");
+        }
+        if (layer.Resource.OwnerEditPolicy is { Enabled: true } policy)
+        {
+            var reader = await ResolveReaderAsync(layer, FeatureProviderReadOperation.Query,
+                context.GetHttpContext().RequestServices, context.CancellationToken).ConfigureAwait(false);
+            var ownerDecision = await OwnerEditPolicyFieldAccess.AuthorizeAsync(
+                reader, layer.StorageLayerId, target.FeatureId, policy,
+                operation == AuthorizationOperation.Delete ? AttributeRuleEditEvent.Delete : AttributeRuleEditEvent.Update,
+                ServiceDataEditorAuthorization.ResolveEditPrincipal(context.GetHttpContext()),
+                context.CancellationToken).ConfigureAwait(false);
+            if (!ownerDecision.IsAllowed)
+            {
+                throw AttachmentError(StatusCode.PermissionDenied, "Attachment edit not permitted.");
+            }
         }
     }
 
@@ -106,7 +123,6 @@ internal sealed partial class HonuaFeatureService
             throw AttachmentError(StatusCode.FailedPrecondition, "The upload layer binding has changed.");
         }
         await EnsureReadAccessAsync(context, layer.Service, layer.Resource).ConfigureAwait(false);
-        await EnsureAttachmentEditAccessAsync(layer, context, AuthorizationOperation.Update).ConfigureAwait(false);
         var queryContext = await CreateQueryContextAsync(new Proto.QueryFeaturesRequest
         {
             ServiceId = session.Request.ServiceId, LayerId = publishedId, ResultRecordCountLong = 2
@@ -116,6 +132,8 @@ internal sealed partial class HonuaFeatureService
             ObjectIds = [session.Request.FeatureId], PublicIdAttributeName = null,
             ReturnPublicObjectIds = false, ExcludeAttributes = true
         }, context).ConfigureAwait(false);
+        await EnsureAttachmentEditAccessAsync(new AttachmentTarget(layer, session.Request.FeatureId),
+            context, AuthorizationOperation.Update).ConfigureAwait(false);
         return session;
     }
 

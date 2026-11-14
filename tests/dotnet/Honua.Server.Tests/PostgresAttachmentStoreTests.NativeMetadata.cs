@@ -54,6 +54,12 @@ public partial class PostgresAttachmentStoreTests
         var updated = Assert.Single(await _attachmentStore.GetNativeMetadataAsync(query)).Value;
         Assert.Equal(metadata.GlobalId, updated.GlobalId);
         Assert.Equal(["new,value"], updated.Keywords);
+        var replay = await NewUploadSessionStore().CommitAsync(key, "ignored-object");
+        Assert.Equivalent(attachment, replay);
+        Assert.Equal(request.Keywords, replay.NativeMetadata!.Keywords);
+        Assert.Equal(request.Sha256, replay.NativeMetadata.Sha256);
+        await _fixture.ExecuteAsync($"DELETE FROM \"{_schemaName}\".attachments WHERE id = {attachment.Id};");
+        Assert.Equivalent(attachment, await NewUploadSessionStore().CommitAsync(key, "ignored-after-delete"));
     }
 
     [Fact]

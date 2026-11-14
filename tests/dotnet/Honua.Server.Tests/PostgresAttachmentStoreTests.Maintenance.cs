@@ -37,7 +37,7 @@ public partial class PostgresAttachmentStoreTests
         var missing = await Assert.ThrowsAsync<AttachmentUploadException>(() => store.GetAsync(expired));
         Assert.Equal(AttachmentUploadFailure.NotFound, missing.Failure);
         Assert.Equal(AttachmentUploadState.Committed, (await store.GetAsync(replacement)).State);
-        Assert.Equal(current, await _attachmentStore.GetAsync(TestLayerId, TestFeatureId, current.Id));
+        Assert.Equal(current with { NativeMetadata = null }, await _attachmentStore.GetAsync(TestLayerId, TestFeatureId, current.Id));
         Assert.False(await _fileStorage.ExistsAsync(original.StoragePath));
         Assert.True(await _fileStorage.ExistsAsync(current.StoragePath));
         await AssertMaintenanceQueuesEmptyAsync(expired.SessionId);

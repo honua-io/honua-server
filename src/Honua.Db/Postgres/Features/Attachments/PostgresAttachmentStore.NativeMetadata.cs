@@ -11,7 +11,7 @@ internal sealed partial class PostgresAttachmentStore
 {
     private string NativeMetadataTable => SchemaSearchPath.QualifyTable("attachment_native_metadata", _canonicalSchema);
 
-    internal async Task RecordNativeMetadataAsync(AttachmentPublicationTransaction database, Attachment attachment, AttachmentUploadRequest request)
+    internal async Task<AttachmentNativeMetadata> RecordNativeMetadataAsync(AttachmentPublicationTransaction database, Attachment attachment, AttachmentUploadRequest request)
     {
         var (connection, transaction, cancellationToken) = database;
         var tables = await ResolveTablesAsync(connection, transaction, false, cancellationToken).ConfigureAwait(false);
@@ -23,6 +23,7 @@ internal sealed partial class PostgresAttachmentStore
                 SET layer_id = EXCLUDED.layer_id, feature_id = EXCLUDED.feature_id,
                     storage_path = EXCLUDED.storage_path, keywords = EXCLUDED.keywords,
                     content_sha256 = EXCLUDED.content_sha256
+            RETURNING global_id
             """, connection, transaction);
         command.Parameters.AddWithValue("authority", tables.Attachments);
         command.Parameters.AddWithValue("id", attachment.Id);
@@ -31,7 +32,8 @@ internal sealed partial class PostgresAttachmentStore
         command.Parameters.AddWithValue("path", attachment.StoragePath);
         command.Parameters.AddWithValue("keywords", request.Keywords);
         command.Parameters.AddWithValue("digest", request.Sha256);
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        var globalId = (Guid)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
+        return new AttachmentNativeMetadata(globalId, request.Keywords, request.Sha256);
     }
 
     public async Task<IReadOnlyDictionary<long, AttachmentNativeMetadata>> GetNativeMetadataAsync(

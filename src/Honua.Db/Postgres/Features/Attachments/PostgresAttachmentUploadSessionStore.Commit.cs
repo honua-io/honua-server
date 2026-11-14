@@ -38,7 +38,11 @@ internal sealed partial class PostgresAttachmentUploadSessionStore
         var attachment = Attachment.CreateForUpload(0, request.FeatureId, request.LayerId, request.Filename,
             request.ContentType, request.ExpectedSize, preparedStoragePath, string.Join(',', request.Keywords));
         var published = await publisher.PublishUploadAsync(new AttachmentPublicationTransaction(connection, transaction, cancellationToken), attachment, request.ReplaceAttachmentId).ConfigureAwait(false);
-        await publisher.RecordNativeMetadataAsync(new AttachmentPublicationTransaction(connection, transaction, cancellationToken), published, request).ConfigureAwait(false);
+        published = published with
+        {
+            NativeMetadata = await publisher.RecordNativeMetadataAsync(
+                new AttachmentPublicationTransaction(connection, transaction, cancellationToken), published, request).ConfigureAwait(false)
+        };
         await SaveCommitReceiptAsync(database, key, published).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         return published;
@@ -50,11 +54,16 @@ internal sealed partial class PostgresAttachmentUploadSessionStore
             UPDATE {_sessions} SET state = 'committed', committed_attachment = jsonb_build_object(
                 'id', @id::bigint, 'feature', @feature::bigint, 'layer', @layer::integer,
                 'filename', @filename::text, 'type', @type::text, 'size', @size::bigint,
-                'created', @created::timestamptz, 'path', @path::text, 'keywords', @keywords::text)
+                'created', @created::timestamptz, 'path', @path::text, 'keywords', @keywords::text,
+                'global_id', @global::uuid, 'native_keywords', @nativeKeywords::text[], 'digest', @digest::text)
             WHERE session_id = @session AND owner_id = @owner;
             DELETE FROM {_chunks} WHERE session_id = @session;
             """);
         BindKey(command, key);
+        var metadata = attachment.NativeMetadata ?? throw new InvalidOperationException("Native upload metadata is unavailable.");
+        command.Parameters.AddWithValue("global", metadata.GlobalId);
+        command.Parameters.AddWithValue("nativeKeywords", metadata.Keywords);
+        command.Parameters.AddWithValue("digest", Convert.ToHexString(metadata.Sha256));
         command.Parameters.AddWithValue("id", attachment.Id);
         command.Parameters.AddWithValue("feature", attachment.FeatureId);
         command.Parameters.AddWithValue("layer", attachment.LayerId);
@@ -73,7 +82,10 @@ internal sealed partial class PostgresAttachmentUploadSessionStore
             SELECT (committed_attachment->>'id')::bigint, (committed_attachment->>'feature')::bigint,
                 (committed_attachment->>'layer')::integer, committed_attachment->>'filename',
                 committed_attachment->>'type', (committed_attachment->>'size')::bigint,
-                (committed_attachment->>'created')::timestamptz, committed_attachment->>'path', committed_attachment->>'keywords'
+                (committed_attachment->>'created')::timestamptz, committed_attachment->>'path', committed_attachment->>'keywords',
+                (committed_attachment->>'global_id')::uuid,
+                ARRAY(SELECT jsonb_array_elements_text(committed_attachment->'native_keywords')),
+                committed_attachment->>'digest'
             FROM {_sessions} WHERE session_id = @session AND owner_id = @owner
             """);
         BindKey(command, key);
@@ -82,6 +94,11 @@ internal sealed partial class PostgresAttachmentUploadSessionStore
         {
             throw Failure(AttachmentUploadFailure.NotFound, "Upload receipt was not found.");
         }
-        return PostgresAttachmentStore.ReadAttachment(reader);
+        var attachment = PostgresAttachmentStore.ReadAttachment(reader);
+        return reader.IsDBNull(9) ? attachment : attachment with
+        {
+            NativeMetadata = new AttachmentNativeMetadata(reader.GetGuid(9),
+                reader.GetFieldValue<string[]>(10), Convert.FromHexString(reader.GetString(11)))
+        };
     }
 }

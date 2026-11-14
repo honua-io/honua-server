@@ -23,7 +23,7 @@ public partial class PostgresAttachmentStoreTests
         }
         var results = await Task.WhenAll(store.CommitAsync(key, Publish), NewUploadSessionStore().CommitAsync(key, Publish));
         Assert.Equal(1, calls);
-        Assert.Equal(results[0], results[1]);
+        Assert.Equivalent(results[0], results[1]);
     }
 
     [Fact]
@@ -39,7 +39,7 @@ public partial class PostgresAttachmentStoreTests
         await store.CopyContentAsync(key, content);
         Assert.Equal("abcdef"u8.ToArray(), content.ToArray());
         var published = await store.CommitAsync(key, (session, _) => Task.FromResult(AttachmentUploadObjectKey.ForSession(session.SessionId)));
-        Assert.Equal(published, Assert.Single(await _attachmentStore.ListAsync(TestLayerId, TestFeatureId)));
+        Assert.Equal(published with { NativeMetadata = null }, Assert.Single(await _attachmentStore.ListAsync(TestLayerId, TestFeatureId)));
     }
 
     [Fact]

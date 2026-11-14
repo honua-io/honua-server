@@ -47,6 +47,7 @@ internal sealed partial class HonuaFeatureService
         Proto.UploadAttachmentChunkRequest request, ServerCallContext context)
     {
         var session = await ResolveAttachmentSessionAsync(request.SessionId, context).ConfigureAwait(false);
+        ValidateAttachmentMimeType(session.Request.ContentType, context);
         return new Proto.UploadAttachmentChunkResponse
         {
             Session = ToAttachmentSession(await AppendAttachmentChunkAsync(session, request, context).ConfigureAwait(false))
@@ -57,6 +58,10 @@ internal sealed partial class HonuaFeatureService
         Proto.CommitAttachmentUploadRequest request, ServerCallContext context)
     {
         var session = await ResolveAttachmentSessionAsync(request.SessionId, context).ConfigureAwait(false);
+        if (session.State == AttachmentUploadState.Uploading)
+        {
+            ValidateAttachmentMimeType(session.Request.ContentType, context);
+        }
         var attachment = await AttachmentService<IAttachmentUploadPublisher>(context).PublishAsync(session, context.CancellationToken).ConfigureAwait(false);
         return new Proto.CommitAttachmentUploadResponse { Attachment = await DescribeAttachmentAsync(attachment, context).ConfigureAwait(false) };
     }
@@ -74,7 +79,7 @@ internal sealed partial class HonuaFeatureService
     {
         ValidateAttachmentUpload(upload, context);
         var target = await ResolveAttachmentParentAsync(upload!.Parent, context).ConfigureAwait(false);
-        await EnsureAttachmentEditAccessAsync(target.Layer, context, AuthorizationOperation.Update).ConfigureAwait(false);
+        await EnsureAttachmentEditAccessAsync(target, context, AuthorizationOperation.Update).ConfigureAwait(false);
         return await AttachmentService<IAttachmentUploadSessionStore>(context).BeginAsync(new AttachmentUploadRequest
         {
             OwnerId = AttachmentOwner(context), ServiceId = upload.Parent.ServiceId,
@@ -99,9 +104,23 @@ internal sealed partial class HonuaFeatureService
         {
             throw AttachmentError(StatusCode.InvalidArgument, "Valid attachment metadata and an idempotency key are required.");
         }
+        ValidateAttachmentMimeType(upload.ContentType, context);
         if (upload.SizeBytes > Math.Min(limits.MaxUploadSizeBytes, limits.Attachments.MaxAttachmentSize))
         {
             throw AttachmentError(StatusCode.ResourceExhausted, "The attachment exceeds the configured upload limit.");
+        }
+    }
+
+    private static void ValidateAttachmentMimeType(string contentType, ServerCallContext context)
+    {
+        var limits = context.GetHttpContext().RequestServices.GetService<IOptions<LimitsOptions>>()?.Value ?? new LimitsOptions();
+        var mediaType = contentType.Split(';', 2)[0].Trim();
+        var allowed = limits.Attachments.AllowedMimeTypes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (mediaType.Length == 0 || !allowed.Any(value => value.EndsWith("/*", StringComparison.Ordinal)
+            ? mediaType.StartsWith(value[..^1], StringComparison.OrdinalIgnoreCase)
+            : mediaType.Equals(value, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw AttachmentError(StatusCode.InvalidArgument, "The attachment content type is not allowed.");
         }
     }
 

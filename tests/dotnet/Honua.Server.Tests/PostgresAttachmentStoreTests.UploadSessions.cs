@@ -23,10 +23,10 @@ public partial class PostgresAttachmentStoreTests
         });
         var restarted = NewUploadSessionStore();
         var results = await Task.WhenAll(store.CommitAsync(key, "prepared-object"), restarted.CommitAsync(key, "prepared-object"));
-        Assert.Equal(results[0], results[1]);
+        Assert.Equivalent(results[0], results[1]);
         Assert.Single(await _attachmentStore.ListAsync(TestLayerId, TestFeatureId));
         await restarted.AbortAsync(key);
-        Assert.Equal(results[0], await restarted.CommitAsync(key, "ignored-retry-object"));
+        Assert.Equivalent(results[0], await restarted.CommitAsync(key, "ignored-retry-object"));
         Assert.NotNull(await _attachmentStore.GetAsync(TestLayerId, TestFeatureId, results[0].Id));
     }
 
@@ -61,7 +61,7 @@ public partial class PostgresAttachmentStoreTests
         Assert.Equal(AttachmentUploadState.Uploading, (await store.GetAsync(key)).State);
         await _fixture.ExecuteAsync($"ALTER TABLE \"{_schemaName}\".attachment_upload_sessions DROP CONSTRAINT reject_commits;");
         var committed = await store.CommitAsync(key, "prepared-object");
-        Assert.Equal(committed, Assert.Single(await _attachmentStore.ListAsync(TestLayerId, TestFeatureId)));
+        Assert.Equal(committed with { NativeMetadata = null }, Assert.Single(await _attachmentStore.ListAsync(TestLayerId, TestFeatureId)));
     }
 
     [Fact]
@@ -77,8 +77,8 @@ public partial class PostgresAttachmentStoreTests
         var replacement = await store.CommitAsync(replacementKey, "replacement-object");
         Assert.Equal(original.Id, replacement.Id);
         Assert.Equal("replacement-object", replacement.StoragePath);
-        Assert.Equal(replacement, Assert.Single(await _attachmentStore.ListAsync(TestLayerId, TestFeatureId)));
-        Assert.Equal(original, await store.CommitAsync(firstKey, "ignored-object"));
+        Assert.Equal(replacement with { NativeMetadata = null }, Assert.Single(await _attachmentStore.ListAsync(TestLayerId, TestFeatureId)));
+        Assert.Equivalent(original, await store.CommitAsync(firstKey, "ignored-object"));
         await using var connection = await _fixture.DataSource.OpenConnectionAsync();
         await using var cleanup = new Npgsql.NpgsqlCommand($"SELECT count(*) FROM \"{_schemaName}\".import_attachment_cleanup WHERE storage_path = 'original-object'", connection);
         Assert.Equal(1L, await cleanup.ExecuteScalarAsync());
