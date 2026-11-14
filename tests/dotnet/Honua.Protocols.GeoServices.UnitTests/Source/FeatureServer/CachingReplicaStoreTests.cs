@@ -246,8 +246,8 @@ public sealed partial class CachingReplicaStoreTests
 
         public Task<ReplicaRecord?> GetAsync(string replicaId, CancellationToken cancellationToken = default)
         {
-            _records.TryGetValue(replicaId, out var record);
-            return Task.FromResult<ReplicaRecord?>(record);
+            return Task.FromResult<ReplicaRecord?>(
+                _records.TryGetValue(replicaId, out var record) ? record : null);
         }
 
         public Task<IReadOnlyList<ReplicaRecord>> ListByServiceAsync(string serviceId, CancellationToken cancellationToken = default)
