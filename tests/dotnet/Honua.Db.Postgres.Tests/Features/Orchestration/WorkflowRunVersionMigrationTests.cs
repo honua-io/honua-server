@@ -93,12 +93,13 @@ public sealed class WorkflowRunVersionMigrationTests(PostgresFixture fixture)
         await using var connection = await fixture.DataSource.OpenConnectionAsync();
         await using var command = new NpgsqlCommand($"""
             INSERT INTO "{schema}".workflow_runs (run_id, workflow_id, active, created_at, expires_at, record)
-            VALUES (@id, 'workflow', true, '2026-11-14T00:00:00Z', '2026-11-21T00:00:00Z', '{"state":"running"}')
+            VALUES (@id, 'workflow', true, '2026-11-14T00:00:00Z', '2026-11-21T00:00:00Z', @record::jsonb)
             ON CONFLICT (run_id) DO UPDATE SET
                 workflow_id = EXCLUDED.workflow_id, active = EXCLUDED.active,
                 created_at = EXCLUDED.created_at, expires_at = EXCLUDED.expires_at, record = EXCLUDED.record
             """, connection);
         command.Parameters.AddWithValue("id", runId);
+        command.Parameters.AddWithValue("record", "{\"state\":\"running\"}");
         (await command.ExecuteNonQueryAsync()).Should().Be(1);
     }
 }
