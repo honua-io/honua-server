@@ -89,18 +89,22 @@ public sealed class OpsExternalEventTests
         parse.Should().Throw<JsonException>();
     }
 
-    [UnitTheory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [UnitTest]
     [Operation(Operations.TestInfrastructure)]
-    public async Task DuplicateDelivery_PersistsOneEventAndAcknowledgesBothReceipts(bool watchdog)
+    public Task DuplicateDelivery_BatchEvent_PersistsOneEventAndAcknowledgesBothReceipts() =>
+        AssertDuplicateDeliveryAsync(Envelope("aws.batch", "Batch Job State Change", "{\"status\":\"FAILED\"}"));
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public Task DuplicateDelivery_WatchdogEvent_PersistsOneEventAndAcknowledgesBothReceipts() =>
+        AssertDuplicateDeliveryAsync(OpsWatchdogEventTests.Envelope("needs_person", "Critical"));
+
+    private static async Task AssertDuplicateDeliveryAsync(string body)
     {
         var store = new MemoryStore();
         var queue = new FakeQueue();
         await using var services = new ServiceCollection().AddSingleton<IOpsExternalEventStore>(store).BuildServiceProvider();
         using var service = CreateService(queue, services);
-        var body = watchdog ? OpsWatchdogEventTests.Envelope("needs_person", "Critical")
-            : Envelope("aws.batch", "Batch Job State Change", "{\"status\":\"FAILED\"}");
         await service.ProcessAsync(new OpsEventQueueMessage("first", body), CancellationToken.None);
         await service.ProcessAsync(new OpsEventQueueMessage("second", body), CancellationToken.None);
         store.Events.Should().HaveCount(1);
