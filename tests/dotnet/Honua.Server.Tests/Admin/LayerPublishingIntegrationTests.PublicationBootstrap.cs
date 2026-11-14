@@ -20,12 +20,14 @@ namespace Honua.Server.Tests.Admin;
 
 public sealed partial class LayerPublishingIntegrationTests
 {
-    [IntegrationFact]
+    [IntegrationTheory]
+    [InlineData(0)]
+    [InlineData(1)]
     [Operation(Operations.ContractTesting)]
-    public async Task PublicationRevision_FirstSnapshotCreatedBeforeSave_RejectsWithoutPublishing()
+    public async Task PublicationRevision_FirstSnapshotCreatedBeforeSave_RejectsWithoutPublishing(long revision)
     {
         await UseServerFeatureStoreConnectionAsync();
-        var bootstrap = new MetadataV2GraphSnapshot(new MetadataV2Graph(), "bootstrap", DateTimeOffset.UtcNow);
+        var bootstrap = new MetadataV2GraphSnapshot(new MetadataV2Graph { Revision = revision }, "bootstrap", DateTimeOffset.UtcNow);
         var changed = new MetadataV2GraphSnapshot(bootstrap.Graph with { Revision = 1 }, "concurrent", DateTimeOffset.UtcNow);
         var store = Substitute.For<IMetadataV2GraphStore, IMetadataV2GraphWriteBaseReader>();
         var concurrentWrite = false;
@@ -43,7 +45,7 @@ public sealed partial class LayerPublishingIntegrationTests
             _publishingFixture.SetGraph(call.ArgAt<MetadataV2Graph>(0));
             return Task.FromResult(new MetadataV2GraphSnapshot(call.ArgAt<MetadataV2Graph>(0), "overwritten", DateTimeOffset.UtcNow));
         });
-        var publish = () => PublishRevisionPinnedAsync(RevisionPinnedPublication(0), store);
+        var publish = () => PublishRevisionPinnedAsync(RevisionPinnedPublication(revision), store);
 
         (await publish.Should().ThrowAsync<LayerPublishingException>()).Which.ErrorKind.Should().Be(LayerPublishingErrorKind.Conflict);
         concurrentWrite.Should().BeTrue();
