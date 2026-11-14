@@ -106,6 +106,11 @@ internal sealed class GrpcExceptionInterceptor(ILogger<GrpcExceptionInterceptor>
         {
             return MapAttachmentUploadException(upload);
         }
+        return MapCoreException(exception, context);
+    }
+
+    private RpcException MapCoreException(Exception exception, ServerCallContext context)
+    {
         var mapping = ExceptionMapper.Map(exception);
         var grpcStatusCode = MapStatusCode(mapping.StatusCode, exception, context.CancellationToken);
 
