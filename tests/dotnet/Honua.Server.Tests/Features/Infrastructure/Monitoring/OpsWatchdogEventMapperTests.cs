@@ -1,0 +1,62 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Text.Json;
+using FluentAssertions;
+using Honua.Core.Features.Observability.Domain;
+using Honua.Infrastructure.Monitoring;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
+
+namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
+
+[Protocol(TestProtocols.TestQuality)]
+public sealed class OpsWatchdogEventMapperTests
+{
+    [UnitTheory]
+    [InlineData("needs_person", "Critical", OpsFindingSeverity.Critical)]
+    [InlineData("action:unknown", "Warning", OpsFindingSeverity.Warning)]
+    [InlineData("recovered", "Info", OpsFindingSeverity.Info)]
+    [Operation(Operations.TestInfrastructure)]
+    public void Map_Incident_PreservesChronologyIdentityAndMessage(string stage, string severity, OpsFindingSeverity expected)
+    {
+        using var document = Envelope(stage, severity);
+
+        var finding = OpsWatchdogEventMapper.Map(document.RootElement);
+
+        finding.Should().NotBeNull();
+        finding!.Rule.Should().Be("watchdog-incident");
+        finding.Severity.Should().Be(expected);
+        finding.Subject.TargetId.Should().Be("arn:aws:ecs:us-east-1:123456789012:service/cluster/server");
+        finding.Subject.OperationId.Should().Be("18425bb2-1777-4560-b17f-5e24dcb4d176");
+        finding.DetectedAt.Should().Be(DateTimeOffset.Parse("2026-11-14T03:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
+        finding.Explanation.Should().Contain("Recovery observed after 360 seconds");
+        finding.EvidenceRefs.Should().Contain("aws-event:watchdog-event-1");
+        finding.RecommendedAction.Should().BeNull();
+    }
+
+    [UnitTheory]
+    [InlineData("\"schemaVersion\":1", "\"schemaVersion\":2")]
+    [InlineData("Honua watchdog incident", "Unknown event")]
+    [InlineData("honua.watchdog", "unknown.source")]
+    [InlineData("18425bb2-1777-4560-b17f-5e24dcb4d176", "")]
+    [InlineData("\"severity\":\"Info\"", "\"severity\":\"unknown\"")]
+    [Operation(Operations.TestInfrastructure)]
+    public void Map_UnsupportedOrIncompleteIncident_DoesNotInventFinding(string original, string replacement)
+    {
+        using var originalDocument = Envelope("recovered", "Info");
+        using var document = JsonDocument.Parse(originalDocument.RootElement.GetRawText().Replace(original, replacement, StringComparison.Ordinal));
+
+        OpsWatchdogEventMapper.Map(document.RootElement).Should().BeNull();
+    }
+
+    private static JsonDocument Envelope(string stage, string severity) => JsonDocument.Parse($$"""
+        {"version":"0","id":"watchdog-event-1","source":"honua.watchdog","detail-type":"Honua watchdog incident",
+         "time":"2026-11-14T03:00:00Z","region":"us-east-1",
+         "resources":["arn:aws:ecs:us-east-1:123456789012:service/cluster/server"],
+         "detail":{"schemaVersion":1,"stackName":"example","incidentId":"18425bb2-1777-4560-b17f-5e24dcb4d176",
+         "stage":"{{stage}}","severity":"{{severity}}","diagnosis":"server_unhealthy","action":"restart",
+         "message":"Recovery observed after 360 seconds; requested restart preceded recovery.","availability":"Standard",
+         "recovery":{"durationSeconds":360,"lastAction":{"type":"restart","at":1794624840,"outcome":"requested"}}}}
+        """);
+}
