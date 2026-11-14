@@ -14,7 +14,7 @@ using Xunit;
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
 
 [global::Xunit.Trait("Tier", "Fast")]
-public sealed class CachingReplicaStoreTests
+public sealed partial class CachingReplicaStoreTests
 {
     [Fact]
     public async Task SetAsync_WhenRepositorySucceedsAndCacheWriteFails_DoesNotThrow()
