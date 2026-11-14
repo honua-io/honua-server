@@ -35,7 +35,7 @@ public sealed partial class GrpcFeatureServiceTests
         }, context);
         response.Session.MaxChunkBytes.Should().Be(1024 * 1024);
         await store.Received(1).BeginAsync(Arg.Is<AttachmentUploadRequest>(value =>
-            value.ServiceId == "test" && value.PublishedLayerId == 7 && value.LayerId == 42 && value.FeatureId == 900),
+            value.ServiceId == "test" && value.PublishedLayerId == 7 && value.LayerId == 42 && value.FeatureId == 900 && value.Operation == "chunked"),
             Arg.Any<CancellationToken>());
         await _featureReader.Received(1).QueryAsync(42, Arg.Is<FeatureQuery>(value =>
             value.PublicIdAttributeName == "objectid" && !value.ReturnPublicObjectIds &&
@@ -54,7 +54,7 @@ public sealed partial class GrpcFeatureServiceTests
             .Returns(call => Task.FromResult(NewAttachmentSession(new AttachmentUploadRequest
             {
                 OwnerId = call.Arg<AttachmentUploadChunk>().Key.OwnerId, ServiceId = "test", LayerId = 42,
-                PublishedLayerId = 7, FeatureId = 900, Operation = "create", IdempotencyKey = "test-upload",
+                PublishedLayerId = 7, FeatureId = 900, Operation = "unary", IdempotencyKey = "test-upload",
                 Filename = "photo.txt", ContentType = "text/plain", ExpectedSize = 4,
                 Sha256 = SHA256.HashData("test"u8), MaxChunkBytes = 1024 * 1024, Lifetime = TimeSpan.FromHours(24)
             }) with { NextOffsetBytes = 4 }));
@@ -74,9 +74,11 @@ public sealed partial class GrpcFeatureServiceTests
         {
             Upload = ValidAttachmentUpload(), Content = ByteString.CopyFromUtf8("test")
         }, context);
+        await store.Received(1).BeginAsync(Arg.Is<AttachmentUploadRequest>(value => value.Operation == "unary"),
+            Arg.Any<CancellationToken>());
         response.Attachment.AttachmentId.Should().Be(23);
         response.Attachment.Name.Should().Be("photo.txt");
-        await publisher.Received(1).PublishAsync(Arg.Is<AttachmentUploadSession>(value => value.NextOffsetBytes == 4),
+        await publisher.Received(1).PublishAsync(Arg.Is<AttachmentUploadSession>(value => value.NextOffsetBytes == 4 && value.Request.Operation == "unary"),
             Arg.Any<CancellationToken>());
     }
 
@@ -89,7 +91,7 @@ public sealed partial class GrpcFeatureServiceTests
         var request = new AttachmentUploadRequest
         {
             OwnerId = "owner", ServiceId = "test", LayerId = 99, PublishedLayerId = 7, FeatureId = 900,
-            Operation = "create", IdempotencyKey = "test-upload", Filename = "photo.txt", ContentType = "text/plain",
+            Operation = "chunked", IdempotencyKey = "test-upload", Filename = "photo.txt", ContentType = "text/plain",
             ExpectedSize = 4, Sha256 = SHA256.HashData("test"u8), MaxChunkBytes = 1024 * 1024, Lifetime = TimeSpan.FromHours(24)
         };
         var session = NewAttachmentSession(request);

@@ -20,7 +20,7 @@ internal sealed partial class HonuaFeatureService
 
     public override async Task<Proto.BeginAttachmentUploadResponse> BeginAttachmentUpload(
         Proto.BeginAttachmentUploadRequest request, ServerCallContext context)
-        => new() { Session = ToAttachmentSession(await BeginAttachmentSessionAsync(request.Upload, context).ConfigureAwait(false)) };
+        => new() { Session = ToAttachmentSession(await BeginAttachmentSessionAsync(request.Upload, "chunked", context).ConfigureAwait(false)) };
 
     public override async Task<Proto.UploadAttachmentResponse> UploadAttachment(
         Proto.UploadAttachmentRequest request, ServerCallContext context)
@@ -31,7 +31,7 @@ internal sealed partial class HonuaFeatureService
         {
             throw AttachmentError(StatusCode.InvalidArgument, "The unary upload exceeds its limit or does not match its metadata.");
         }
-        var session = await BeginAttachmentSessionAsync(request.Upload, context).ConfigureAwait(false);
+        var session = await BeginAttachmentSessionAsync(request.Upload, "unary", context).ConfigureAwait(false);
         if (session.State == AttachmentUploadState.Uploading && request.Content.Length > 0)
         {
             session = await AppendAttachmentChunkAsync(session, new Proto.UploadAttachmentChunkRequest
@@ -70,7 +70,7 @@ internal sealed partial class HonuaFeatureService
         return new Proto.AbortAttachmentUploadResponse();
     }
 
-    private async Task<AttachmentUploadSession> BeginAttachmentSessionAsync(Proto.AttachmentUpload? upload, ServerCallContext context)
+    private async Task<AttachmentUploadSession> BeginAttachmentSessionAsync(Proto.AttachmentUpload? upload, string operation, ServerCallContext context)
     {
         ValidateAttachmentUpload(upload, context);
         var target = await ResolveAttachmentParentAsync(upload!.Parent, context).ConfigureAwait(false);
@@ -79,7 +79,7 @@ internal sealed partial class HonuaFeatureService
         {
             OwnerId = AttachmentOwner(context), ServiceId = upload.Parent.ServiceId,
             LayerId = target.Layer.StorageLayerId, PublishedLayerId = upload.Parent.LayerId, FeatureId = target.FeatureId,
-            Operation = upload.HasReplaceAttachmentId ? "replace" : "create", IdempotencyKey = upload.IdempotencyKey,
+            Operation = operation, IdempotencyKey = upload.IdempotencyKey,
             Filename = upload.Name, ContentType = upload.ContentType, Keywords = upload.Keywords.ToArray(),
             ExpectedSize = upload.SizeBytes, Sha256 = upload.Sha256.ToByteArray(),
             ReplaceAttachmentId = upload.HasReplaceAttachmentId ? upload.ReplaceAttachmentId : null,
