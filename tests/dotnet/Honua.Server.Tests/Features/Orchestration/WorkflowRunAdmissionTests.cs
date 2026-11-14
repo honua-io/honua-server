@@ -203,14 +203,20 @@ public sealed class WorkflowRunAdmissionTests
         (await store.ListByWorkflowAsync(definition.WorkflowId)).Should().ContainSingle();
     }
 
-    [IntegrationTest]
-    public async Task CreateRunAsync_DirectDefinitionChangedPlan_CreatesNewOccurrence()
+    [IntegrationTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CreateRunAsync_ChangedCompiledPlan_CreatesNewOccurrence(bool hasPackageHash)
     {
         await using var host = CreateHost();
         await host.InitializeAsync();
         var store = host.GetService<IWorkflowRunStore>();
         var engine = Engine(store);
-        var definition = Definition() with { Metadata = new Dictionary<string, string>() };
+        var definition = Definition();
+        if (!hasPackageHash)
+        {
+            definition = definition with { Metadata = new Dictionary<string, string>() };
+        }
         var created = await engine.CreateRunAsync(definition, WorkflowTriggerKind.Cron, Requester, Occurrence(FireTime));
         var replayed = await engine.CreateRunAsync(definition, WorkflowTriggerKind.Cron, Requester, Occurrence(FireTime));
         var step = definition.Steps[0];
