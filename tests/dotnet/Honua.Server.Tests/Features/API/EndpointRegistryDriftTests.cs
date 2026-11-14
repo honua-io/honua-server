@@ -400,9 +400,12 @@ public sealed class EndpointRegistryDriftTests : IAsyncLifetime
         IEnumerable<string> targetEndpointKeys,
         string? sourcePath = null)
     {
-        var targets = targetEndpointKeys
+        var pending = targetEndpointKeys
             .Select(NormalizeEndpointKey)
-            .ToArray();
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(EndpointSourceMatcher.TryCreate)
+            .OfType<EndpointSourceMatcher>()
+            .ToList();
         var endpoints = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var sourceFiles = sourcePath is null
             ? FindIntegrationTestSourceRoots()
@@ -411,17 +414,20 @@ public sealed class EndpointRegistryDriftTests : IAsyncLifetime
 
         foreach (var block in EnumerateIntegrationTestMethodBodies(sourceFiles))
         {
-            foreach (var endpoint in targets)
+            var verbInvocations = new Dictionary<string, bool>(StringComparer.Ordinal);
+            pending.RemoveAll(matcher =>
             {
-                if (endpoints.Contains(endpoint))
+                var exercised = matcher.IsExercisedBy(block.Body, verbInvocations);
+                if (exercised)
                 {
-                    continue;
+                    endpoints.Add(matcher.EndpointKey);
                 }
 
-                if (EndpointIsExercisedByMethodBody(endpoint, block.Body))
-                {
-                    endpoints.Add(endpoint);
-                }
+                return exercised;
+            });
+            if (pending.Count == 0)
+            {
+                break;
             }
         }
 
@@ -474,24 +480,64 @@ public sealed class EndpointRegistryDriftTests : IAsyncLifetime
         }
     }
 
-    private static bool EndpointIsExercisedByMethodBody(string endpointKey, string methodBody)
+    private const RegexOptions SourceMatchOptions =
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled;
+
+    private static readonly Dictionary<string, Regex[]> _verbInvocationPatterns =
+        new[] { "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD" }
+            .ToDictionary(method => method, BuildVerbInvocationPatterns, StringComparer.Ordinal);
+
+    private sealed class EndpointSourceMatcher
     {
-        var separatorIndex = endpointKey.IndexOf(' ');
-        if (separatorIndex < 1 || separatorIndex == endpointKey.Length - 1)
+        private readonly string _method;
+        private readonly Regex _path;
+
+        private EndpointSourceMatcher(string endpointKey, string method, Regex path)
         {
-            return false;
+            EndpointKey = endpointKey;
+            _method = method;
+            _path = path;
         }
 
-        var method = endpointKey[..separatorIndex];
-        var path = endpointKey[(separatorIndex + 1)..];
+        public string EndpointKey { get; }
 
-        return HasHttpVerbInvocation(methodBody, method) &&
-            Regex.IsMatch(methodBody, BuildSourcePathRegex(path), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        public static EndpointSourceMatcher? TryCreate(string endpointKey)
+        {
+            var separatorIndex = endpointKey.IndexOf(' ');
+            if (separatorIndex < 1 || separatorIndex == endpointKey.Length - 1)
+            {
+                return null;
+            }
+
+            var path = new Regex(BuildSourcePathRegex(endpointKey[(separatorIndex + 1)..]), SourceMatchOptions);
+            return new EndpointSourceMatcher(endpointKey, endpointKey[..separatorIndex], path);
+        }
+
+        public bool IsExercisedBy(string methodBody, Dictionary<string, bool> verbInvocations)
+        {
+            if (!verbInvocations.TryGetValue(_method, out var invoked))
+            {
+                invoked = HasHttpVerbInvocation(methodBody, _method);
+                verbInvocations[_method] = invoked;
+            }
+
+            return invoked && _path.IsMatch(methodBody);
+        }
     }
 
     private static bool HasHttpVerbInvocation(string methodBody, string method)
     {
-        var pattern = method.ToUpperInvariant() switch
+        var patterns = _verbInvocationPatterns.TryGetValue(method.ToUpperInvariant(), out var known)
+            ? known
+            : BuildVerbInvocationPatterns(method);
+        return patterns.Any(pattern => pattern.IsMatch(methodBody));
+    }
+
+    private static Regex[] BuildVerbInvocationPatterns(string method)
+    {
+        var verb = Regex.Escape(method.ToUpperInvariant());
+        var patterns = new List<Regex>();
+        var typedPattern = method.ToUpperInvariant() switch
         {
             // The optional (?:<[^()]*>)? segment lets the verb match generic
             // typed-deserialization helpers such as GetFromJsonAsync<T>(...) where a
@@ -510,29 +556,18 @@ public sealed class EndpointRegistryDriftTests : IAsyncLifetime
             "HEAD" => @"new\s+HttpRequestMessage\s*\(\s*HttpMethod\.Head\s*,",
             _ => null
         };
-
-        if (pattern is not null &&
-            Regex.IsMatch(methodBody, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+        if (typedPattern is not null)
         {
-            return true;
+            patterns.Add(new Regex(typedPattern, SourceMatchOptions));
         }
 
-        var literalHttpMethodPattern =
-            $@"new\s+HttpRequestMessage\s*\(\s*new\s+HttpMethod\s*\(\s*""{Regex.Escape(method.ToUpperInvariant())}""\s*\)\s*,";
-        if (Regex.IsMatch(
-                methodBody,
-                literalHttpMethodPattern,
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
-        {
-            return true;
-        }
-
-        var dynamicHttpMethodPattern =
-            $@"new\s+HttpMethod\s*\(\s*\w+\s*\).*""{Regex.Escape(method.ToUpperInvariant())}""|""{Regex.Escape(method.ToUpperInvariant())}"".*new\s+HttpMethod\s*\(\s*\w+\s*\)";
-        return Regex.IsMatch(
-            methodBody,
-            dynamicHttpMethodPattern,
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline);
+        patterns.Add(new Regex(
+            $@"new\s+HttpRequestMessage\s*\(\s*new\s+HttpMethod\s*\(\s*""{verb}""\s*\)\s*,",
+            SourceMatchOptions));
+        patterns.Add(new Regex(
+            $@"new\s+HttpMethod\s*\(\s*\w+\s*\).*""{verb}""|""{verb}"".*new\s+HttpMethod\s*\(\s*\w+\s*\)",
+            SourceMatchOptions | RegexOptions.Singleline));
+        return patterns.ToArray();
     }
 
     private static string BuildSourcePathRegex(string routePath)
