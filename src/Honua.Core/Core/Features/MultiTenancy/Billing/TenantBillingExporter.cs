@@ -28,7 +28,7 @@ public sealed class TenantBillingExporter
         return BuildRecords(snapshot, capturedAt);
     }
 
-    private static IReadOnlyList<BillingUsageRecord> BuildRecords(
+    private static List<BillingUsageRecord> BuildRecords(
         IReadOnlyList<TenantUsageSnapshot> snapshot, DateTimeOffset capturedAt)
     {
         var records = new List<BillingUsageRecord>(snapshot.Count);
