@@ -43,13 +43,16 @@ internal sealed partial class StreamingGeoJsonReader
             return false;
         }
 
-        return type.GetString() switch
+        var complete = type.GetString() switch
         {
             "MultiLineString" => coordinates.EnumerateArray().All(line => HasMinimumPositions(line, 2)),
             "Polygon" => HasCompletePolygonRings(coordinates),
             "MultiPolygon" => coordinates.EnumerateArray().All(HasCompletePolygonRings),
             _ => true
         };
+        // Collection parsing filters null children. Validate every leaf independently
+        // so malformed coordinates or rings cannot disappear from a valid collection.
+        return complete && ParseGeometry(geometry) is { IsEmpty: false };
     }
 
     private static bool HasCompletePolygonRings(JsonElement polygon) =>

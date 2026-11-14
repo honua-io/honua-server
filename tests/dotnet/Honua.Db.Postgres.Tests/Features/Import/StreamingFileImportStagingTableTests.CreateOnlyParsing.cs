@@ -20,6 +20,16 @@ public sealed partial class StreamingFileImportStagingTableTests
         await AssertInvalidCreateOnlyGeoJsonAsync(feature);
     }
 
+    [IntegrationTheory]
+    [InlineData("Point", "[1]")]
+    [InlineData("LineString", "[[0,0]]")]
+    [InlineData("Polygon", "[[[0,0],[1,0],[1,1],[2,2]]]")]
+    public async Task ImportFileAsync_CreateOnlyMalformedCollectionChild_DiscardsDataset(string type, string coordinates)
+    {
+        var feature = $$"""{"type":"Feature","geometry":{"type":"GeometryCollection","geometries":[{"type":"Point","coordinates":[0,0]},{"type":"{{type}}","coordinates":{{coordinates}}}]},"properties":{}}""";
+        await AssertInvalidCreateOnlyGeoJsonAsync(feature);
+    }
+
     [IntegrationTest]
     public async Task ImportFileAsync_CreateOnlyErrorAfterWarnings_DiscardsDataset()
     {
