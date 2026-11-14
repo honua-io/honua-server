@@ -1,0 +1,231 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Security.Claims;
+using FluentAssertions;
+using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Core.Features.Orchestration.Abstractions;
+using Honua.Core.Features.Orchestration.Domain;
+using Honua.Server.Features.Orchestration;
+using Honua.Server.Features.WorkflowPackages;
+using Honua.TestKit;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
+using Honua.TestKit.Extensions;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Honua.Server.Tests.Features.Orchestration;
+
+[Collection(WebAppFixtureJobSubstrateExtensions.JobSubstrateCollection)]
+[Protocol(TestProtocols.Admin)]
+[Operation(Operations.TestInfrastructure)]
+public sealed class WorkflowRunAdmissionTests
+{
+    private const string FireTime = "2026-11-14T12:00:00.0000000+00:00";
+    private static readonly ClaimsPrincipal Requester = new(
+        new ClaimsIdentity([new Claim(ClaimTypes.Name, "author")], "TestAuth"));
+
+    [IntegrationTheory]
+    [InlineData(FireTime)]
+    [InlineData("2026-11-14T07:00:00.0000000-05:00")]
+    public async Task CreateRunAsync_CronReplayOnAnotherHost_ReturnsExistingRunWithoutResettingState(string replayTime)
+    {
+        var definition = Definition();
+        WorkflowRun running;
+        await using (var first = CreateHost())
+        {
+            await first.InitializeAsync();
+            var store = first.GetService<IWorkflowRunStore>();
+            var created = await Engine(store).CreateRunAsync(
+                definition, WorkflowTriggerKind.Cron, Requester, Occurrence(FireTime));
+            running = created with { Status = WorkflowRunStatus.Running, ErrorMessage = "preserve durable state" };
+            await store.SetAsync(running);
+        }
+
+        await using var second = CreateHost();
+        await second.InitializeAsync();
+        var otherStore = second.GetService<IWorkflowRunStore>();
+        var replayed = await Engine(otherStore).CreateRunAsync(
+            definition, WorkflowTriggerKind.Cron, Requester, Occurrence(replayTime));
+
+        replayed.Should().BeEquivalentTo(running);
+        (await otherStore.ListByWorkflowAsync(definition.WorkflowId)).Should().ContainSingle();
+    }
+
+    [IntegrationTest]
+    public async Task CreateRunAsync_ConcurrentCronAdmissionAcrossHosts_ReturnsOnePersistedRun()
+    {
+        await using var first = CreateHost();
+        await first.InitializeAsync();
+        await using var second = CreateHost();
+        await second.InitializeAsync();
+        var definition = Definition();
+        var firstStore = first.GetService<IWorkflowRunStore>();
+        var secondStore = second.GetService<IWorkflowRunStore>();
+
+        var runs = await Task.WhenAll(
+            Engine(firstStore).CreateRunAsync(definition, WorkflowTriggerKind.Cron, Requester, Occurrence(FireTime)),
+            Engine(secondStore).CreateRunAsync(definition, WorkflowTriggerKind.Cron, Requester, Occurrence(FireTime)));
+
+        runs[0].RunId.Should().Be(runs[1].RunId);
+        (await secondStore.ListByWorkflowAsync(definition.WorkflowId)).Should().ContainSingle();
+    }
+
+    [IntegrationTest]
+    public async Task CreateRunAsync_CronReplayWithoutAuthorSnapshot_RefusesAdmission()
+    {
+        await using var host = CreateHost();
+        await host.InitializeAsync();
+        var store = host.GetService<IWorkflowRunStore>();
+        var engine = Engine(store);
+        var definition = Definition();
+        var created = await engine.CreateRunAsync(definition, WorkflowTriggerKind.Cron, Requester, Occurrence(FireTime));
+
+        var replay = () => engine.CreateRunAsync(definition with { AuthorSecurityContext = null },
+            WorkflowTriggerKind.Cron, Requester, Occurrence(FireTime));
+
+        await replay.Should().ThrowAsync<WorkflowDefinitionValidationException>();
+        (await store.GetAsync(created.RunId)).Should().BeEquivalentTo(created);
+        (await store.ListByWorkflowAsync(definition.WorkflowId)).Should().ContainSingle();
+    }
+
+    [IntegrationTest]
+    public async Task CreateRunAsync_CronReplayAfterExecutionPermissionRevoked_RefusesAdmission()
+    {
+        await using var host = CreateHost();
+        await host.InitializeAsync();
+        var store = host.GetService<IWorkflowRunStore>();
+        var executor = new FakeWorkflowJobExecutor();
+        var engine = Engine(store, executor);
+        var definition = Definition();
+        var created = await engine.CreateRunAsync(definition, WorkflowTriggerKind.Cron, Requester, Occurrence(FireTime));
+        executor.DenyExecutionAuthorizationForPlanIds.Add(definition.Steps[0].Plan.PlanId);
+
+        var replay = () => engine.CreateRunAsync(definition, WorkflowTriggerKind.Cron, Requester, Occurrence(FireTime));
+
+        await replay.Should().ThrowAsync<UnauthorizedAccessException>();
+        (await store.GetAsync(created.RunId)).Should().BeEquivalentTo(created);
+        (await store.ListByWorkflowAsync(definition.WorkflowId)).Should().ContainSingle();
+    }
+
+    [IntegrationTest]
+    public async Task CreateRunAsync_DistinctCronOccurrenceOrPackageRevision_CreatesSeparateRuns()
+    {
+        await using var host = CreateHost();
+        await host.InitializeAsync();
+        var store = host.GetService<IWorkflowRunStore>();
+        var engine = Engine(store);
+        var definition = Definition();
+
+        var first = await engine.CreateRunAsync(definition, WorkflowTriggerKind.Cron, Requester, Occurrence(FireTime));
+        var next = await engine.CreateRunAsync(definition, WorkflowTriggerKind.Cron, Requester,
+            Occurrence("2026-11-14T12:01:00.0000000+00:00"));
+        var revision = definition with
+        {
+            Metadata = new Dictionary<string, string> { [WorkflowPackageMetadataKeys.PackageHash] = "revision-b" }
+        };
+        var changed = await engine.CreateRunAsync(revision, WorkflowTriggerKind.Cron, Requester, Occurrence(FireTime));
+
+        new[] { first.RunId, next.RunId, changed.RunId }.Should().OnlyHaveUniqueItems();
+        (await store.ListByWorkflowAsync(definition.WorkflowId)).Should().HaveCount(3);
+    }
+
+    [IntegrationTest]
+    public async Task CreateRunAsync_RecompiledPackageWithNewTimestamps_ReusesOccurrence()
+    {
+        await using var host = CreateHost();
+        await host.InitializeAsync();
+        var store = host.GetService<IWorkflowRunStore>();
+        var engine = Engine(store);
+        var definition = Definition();
+        var created = await engine.CreateRunAsync(definition, WorkflowTriggerKind.Cron, Requester, Occurrence(FireTime));
+        var recompiled = definition with
+        {
+            CreatedAt = definition.CreatedAt.AddMinutes(1),
+            UpdatedAt = definition.UpdatedAt.AddMinutes(1)
+        };
+
+        var replayed = await engine.CreateRunAsync(recompiled, WorkflowTriggerKind.Cron, Requester, Occurrence(FireTime));
+
+        replayed.Should().BeEquivalentTo(created);
+        (await store.ListByWorkflowAsync(definition.WorkflowId)).Should().ContainSingle();
+    }
+
+    [IntegrationTest]
+    public async Task CreateRunAsync_DirectDefinitionChangedPlan_CreatesNewOccurrence()
+    {
+        await using var host = CreateHost();
+        await host.InitializeAsync();
+        var store = host.GetService<IWorkflowRunStore>();
+        var engine = Engine(store);
+        var definition = Definition() with { Metadata = new Dictionary<string, string>() };
+        var created = await engine.CreateRunAsync(definition, WorkflowTriggerKind.Cron, Requester, Occurrence(FireTime));
+        var replayed = await engine.CreateRunAsync(definition, WorkflowTriggerKind.Cron, Requester, Occurrence(FireTime));
+        var step = definition.Steps[0];
+        var changed = definition with
+        {
+            Steps = [step with
+            {
+                Plan = step.Plan with
+                {
+                    Steps = [step.Plan.Steps[0] with { ProcessId = "changed-process" }]
+                }
+            }]
+        };
+
+        var changedRun = await engine.CreateRunAsync(changed, WorkflowTriggerKind.Cron, Requester, Occurrence(FireTime));
+
+        replayed.RunId.Should().Be(created.RunId);
+        changedRun.RunId.Should().NotBe(created.RunId);
+        (await store.ListByWorkflowAsync(definition.WorkflowId)).Should().HaveCount(2);
+    }
+
+    [IntegrationTest]
+    public async Task CreateRunAsync_ManualRequestsWithSameMetadata_CreateSeparateRuns()
+    {
+        await using var host = CreateHost();
+        await host.InitializeAsync();
+        var store = host.GetService<IWorkflowRunStore>();
+        var engine = Engine(store);
+        var definition = Definition();
+
+        var first = await engine.CreateRunAsync(definition, WorkflowTriggerKind.Manual, Requester, Occurrence(FireTime));
+        var second = await engine.CreateRunAsync(definition, WorkflowTriggerKind.Manual, Requester, Occurrence(FireTime));
+
+        second.RunId.Should().NotBe(first.RunId);
+        (await store.ListByWorkflowAsync(definition.WorkflowId)).Should().HaveCount(2);
+    }
+
+    private static Dictionary<string, string> Occurrence(string fireTime) => new() { ["scheduler.fire_time"] = fireTime };
+
+    private static WorkflowOrchestrationEngine Engine(
+        IWorkflowRunStore store, FakeWorkflowJobExecutor? executor = null) => new(
+        store, new FakeWorkflowDefinitionStore(), executor ?? new FakeWorkflowJobExecutor(), new FakeProgressStore(),
+        TimeProvider.System, NullLogger<WorkflowOrchestrationEngine>.Instance);
+
+    private static WorkflowDefinition Definition() => new()
+    {
+        WorkflowId = Guid.NewGuid().ToString("N"),
+        Name = "cron admission",
+        CreatedAt = DateTimeOffset.UtcNow,
+        UpdatedAt = DateTimeOffset.UtcNow,
+        AuthorSecurityContext = new JobSecurityContext("author", TenantId: null, []),
+        Metadata = new Dictionary<string, string> { [WorkflowPackageMetadataKeys.PackageHash] = "revision-a" },
+        Steps = [new WorkflowStepDefinition
+        {
+            StepId = "extract",
+            Plan = new AnalysisPlan
+            {
+                PlanId = "admission-plan",
+                IntentId = "admission-intent",
+                Steps = [new AnalysisPlanStep { StepId = "extract", Kind = AnalysisPlanStepKind.Geoprocess, ProcessId = "noop" }]
+            }
+        }]
+    };
+
+    private static WebAppFixture CreateHost() => new WebAppFixture()
+        .WithProductionJobSubstrate()
+        .ConfigureWebHost(builder => builder.UseSetting("ConnectionStrings:redis", string.Empty));
+}
