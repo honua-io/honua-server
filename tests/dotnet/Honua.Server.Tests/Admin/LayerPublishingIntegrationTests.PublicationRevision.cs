@@ -103,7 +103,8 @@ public sealed partial class LayerPublishingIntegrationTests
         ExpectedMetadataRevision = revision
     };
 
-    private async Task<PublishedLayerSummary> PublishRevisionPinnedAsync(LayerPublishRequest request)
+    private async Task<PublishedLayerSummary> PublishRevisionPinnedAsync(
+        LayerPublishRequest request, Honua.Core.Features.Metadata.Abstractions.IMetadataV2GraphStore? graphStore = null)
     {
         using var scope = _fixture.Services.CreateScope();
         var services = scope.ServiceProvider;
@@ -114,8 +115,10 @@ public sealed partial class LayerPublishingIntegrationTests
         try
         {
             schema.CurrentSchema = _fixture.CurrentSchema;
-            return await services.GetRequiredService<ILayerPublishingService>()
-                .PublishLayerAsync(connectionString, request);
+            var publisher = graphStore is null
+                ? services.GetRequiredService<ILayerPublishingService>()
+                : CreateRevisionPublisher(services, graphStore);
+            return await publisher.PublishLayerAsync(connectionString, request);
         }
         finally
         {

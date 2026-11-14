@@ -132,9 +132,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
         CancellationToken cancellationToken)
     {
         var (graph, expectedEtag) = await LoadCurrentOrEmptyGraphAsync(cancellationToken).ConfigureAwait(false);
-        if (expectedEtag is null && request.ImportTarget is not null)
+        if (expectedEtag is null && (request.ImportTarget is not null || request.ExpectedMetadataRevision is not null))
         {
-            // A planned import must retain seeded services when it introduces the first folder.
+            // Planned imports retain seeded services; pinned first publications also need
+            // the synthesized bootstrap ETag so SaveAsync checks it under the store lock.
             var bootstrap = await _metadataGraphStore.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
             graph = bootstrap.Graph;
             expectedEtag = bootstrap.Etag;
