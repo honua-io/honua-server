@@ -89,15 +89,18 @@ public sealed class OpsExternalEventTests
         parse.Should().Throw<JsonException>();
     }
 
-    [UnitTest]
+    [UnitTheory]
+    [InlineData(false)]
+    [InlineData(true)]
     [Operation(Operations.TestInfrastructure)]
-    public async Task DuplicateDelivery_PersistsOneEventAndAcknowledgesBothReceipts()
+    public async Task DuplicateDelivery_PersistsOneEventAndAcknowledgesBothReceipts(bool watchdog)
     {
         var store = new MemoryStore();
         var queue = new FakeQueue();
         await using var services = new ServiceCollection().AddSingleton<IOpsExternalEventStore>(store).BuildServiceProvider();
         using var service = CreateService(queue, services);
-        var body = Envelope("aws.batch", "Batch Job State Change", "{\"status\":\"FAILED\"}");
+        var body = watchdog ? OpsWatchdogEventTests.Envelope("needs_person", "Critical")
+            : Envelope("aws.batch", "Batch Job State Change", "{\"status\":\"FAILED\"}");
         await service.ProcessAsync(new OpsEventQueueMessage("first", body), CancellationToken.None);
         await service.ProcessAsync(new OpsEventQueueMessage("second", body), CancellationToken.None);
         store.Events.Should().HaveCount(1);
@@ -149,16 +152,20 @@ public sealed class OpsExternalEventTests
         queue.Deleted.Should().BeEmpty();
     }
 
-    [UnitTest]
+    [UnitTheory]
+    [InlineData("not json")]
+    [InlineData("{\"id\":\"poison\",\"source\":\"honua.watchdog\",\"detail-type\":\"Honua watchdog incident\",\"time\":\"2026-11-14T00:00:00Z\",\"detail\":{}}")]
     [Operation(Operations.TestInfrastructure)]
-    public async Task PoisonMessage_RemainsForQueueRedrive()
+    public async Task PoisonMessage_RemainsForQueueRedrive(string body)
     {
         var queue = new FakeQueue();
         await using var services = new ServiceCollection().AddSingleton<IOpsExternalEventStore>(new MemoryStore()).BuildServiceProvider();
         using var service = CreateService(queue, services);
-        var process = () => service.ProcessAsync(new OpsEventQueueMessage("poison", "not json"), CancellationToken.None);
+        var process = () => service.ProcessAsync(new OpsEventQueueMessage("poison", body), CancellationToken.None);
         await process.Should().ThrowAsync<JsonException>();
         queue.Deleted.Should().BeEmpty();
+        await service.ProcessAsync(new OpsEventQueueMessage("valid", Envelope("aws.health", "AWS Health Event", "{}")), CancellationToken.None);
+        queue.Deleted.Should().Equal("valid");
     }
 
     [UnitTest]
