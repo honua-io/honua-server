@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import ssl
 import subprocess
 import sys
 import tarfile
@@ -20,6 +21,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docs-validation"))
 from validate_public_install import public_blocks, publication_filename, publish_sample, wait_ready
 
 REQUIRED = {"compose.yaml", "compose.executor.yaml", "compose.console.yaml", "quickstart.py", "images.json"}
+PACKAGE_MAX_ENTRIES = 21000
+PACKAGE_MAX_BYTES = (1 << 30) + 64 * 1024 * 1024
+CONSOLE_WEB_IMAGE = re.compile(r"docker\.io/nginxinc/nginx-unprivileged(?::[a-zA-Z0-9._-]+)?@sha256:[a-f0-9]{64}\Z")
 IMAGE = re.compile(r"ghcr\.io/honua-io/[a-z0-9.-]+@sha256:[a-f0-9]{64}\Z")
 
 
@@ -31,9 +35,9 @@ def unpack(archive: Path, destination: Path) -> dict:
     with tarfile.open(archive, "r:gz") as package:
         members = package.getmembers()
         names = [member.name for member in members]
-        if len(names) != len(set(names)) or len(names) > 1000:
+        if len(names) != len(set(names)) or len(names) > PACKAGE_MAX_ENTRIES:
             raise ValueError("Quickstart archive contains duplicate or excessive entries")
-        if sum(member.size for member in members) > 64 * 1024 * 1024:
+        if sum(member.size for member in members) > PACKAGE_MAX_BYTES:
             raise ValueError("Quickstart archive exceeds the installation size limit")
         for member in members:
             path = Path(member.name)
@@ -45,9 +49,32 @@ def unpack(archive: Path, destination: Path) -> dict:
             raise ValueError("Quickstart archive lacks required package files, including Console")
         package.extractall(destination, filter="data")
     lock = json.loads((destination / "images.json").read_text())
-    if any(not IMAGE.fullmatch(lock.get(name, "")) for name in ("server", "executor", "worker", "console")):
+    if any(not IMAGE.fullmatch(lock.get(name, "")) for name in ("server", "executor", "worker")):
         raise ValueError("Quickstart archive lacks immutable release image pins, including Console")
+    check_console_package(lock, destination)
     return lock
+
+
+def check_console_package(lock: dict, directory: Path) -> None:
+    if "consoleBundle" not in lock:
+        if not IMAGE.fullmatch(lock.get("console", "")):
+            raise ValueError("Quickstart archive lacks immutable release image pins, including Console")
+        return
+    bundle = lock["consoleBundle"]
+    if not CONSOLE_WEB_IMAGE.fullmatch(lock.get("consoleWeb", "")):
+        raise ValueError("Console web image must use its immutable release digest")
+    if (not isinstance(bundle, dict) or not isinstance(bundle.get("sha256"), str)
+            or not re.fullmatch(r"[a-f0-9]{64}", bundle["sha256"])):
+        raise ValueError("Console bundle must identify its released SHA256")
+    count = bundle.get("files")
+    files = {path.relative_to(directory / "console").as_posix()
+             for path in (directory / "console").rglob("*") if path.is_file()}
+    if type(count) is not int or not 0 < count <= 20000 or count != len(files):
+        raise ValueError("Console bundle file count differs from its release lock")
+    if not {"index.html", "config.json"} <= files or not any(name.startswith("_framework/") for name in files):
+        raise ValueError("Console bundle lacks its application entrypoints")
+    if not (directory / "console.nginx.conf").is_file():
+        raise ValueError("Console bundle lacks its HTTPS web configuration")
 
 
 def check_no_secrets(text: str, credentials: dict[str, str]) -> None:
@@ -132,6 +159,28 @@ def check_empty(installation: Installation, resources: tuple[str, ...]) -> None:
             raise ValueError("The dedicated Docker host contains leftover " + resource + " resources")
 
 
+
+def check_console_endpoint(directory: Path) -> None:
+    certificate = directory / "secrets/console_tls_certificate"
+    if (directory / "console").is_dir() and not certificate.is_file():
+        raise ValueError("Installed Console lacks its local TLS certificate")
+    if certificate.is_file():
+        context = ssl.create_default_context(cafile=str(certificate))
+        with urllib.request.urlopen("https://localhost:18083/console/", context=context, timeout=15) as response:
+            page = response.read().decode("utf-8")
+            if response.status != 200 or not re.search(r'<base\s+href=[\'"]/console/[\'"]', page):
+                raise ValueError("Installed Console did not serve its application entrypoint")
+        with urllib.request.urlopen("https://localhost:18083/console/config.json", context=context,
+                                    timeout=15) as response:
+            configuration = json.load(response)
+            if response.status != 200 or not isinstance(configuration, dict) or configuration.get("apiBaseUrl") != "/":
+                raise ValueError("Installed Console does not use the same-origin API")
+        return
+    with urllib.request.urlopen("http://localhost:18083/version.json", timeout=15) as response:
+        if response.status != 200 or not isinstance(json.load(response), dict):
+            raise ValueError("Installed Console did not expose its version document")
+
+
 def exercise(installation: Installation, blocks: dict[str, str]) -> dict:
     original = (installation.directory / "quickstart.py").read_bytes()
     installation.run(["python3", "quickstart.py"])
@@ -141,9 +190,7 @@ def exercise(installation: Installation, blocks: dict[str, str]) -> dict:
     console_count = installation.health()
     if console_count <= default_count:
         raise ValueError("Console profile did not add a service")
-    with urllib.request.urlopen("http://localhost:18083/version.json", timeout=15) as response:
-        if response.status != 200 or not isinstance(json.load(response), dict):
-            raise ValueError("Installed Console did not expose its version document")
+    check_console_endpoint(installation.directory)
     installation.publish(blocks)
     if (installation.directory / "quickstart.py").read_bytes() != original:
         raise ValueError("Documented publication overwrote the packaged initializer")
