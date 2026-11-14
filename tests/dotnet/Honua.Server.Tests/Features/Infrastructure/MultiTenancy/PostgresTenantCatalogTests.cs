@@ -24,7 +24,7 @@ public sealed class PostgresTenantCatalogTests(DatabaseFixtureAdapter database) 
     {
         await database.CreateSchemaUnderLockAsync(_schema);
         await using var stream = typeof(PostgresTenantCatalog).Assembly.GetManifestResourceStream(
-            "Honua.Server.Migrations.163_CreateTenantCatalog.sql")
+            "Honua.Server.Migrations.176_CreateTenantCatalog.sql")
             ?? throw new InvalidOperationException("Tenant catalogue migration is missing.");
         using var reader = new StreamReader(stream);
         await database.ExecuteDdlUnderLockAsync((await reader.ReadToEndAsync())
