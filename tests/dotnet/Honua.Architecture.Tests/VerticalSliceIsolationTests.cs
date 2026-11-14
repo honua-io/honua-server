@@ -51,6 +51,8 @@ public sealed class VerticalSliceIsolationTests
         "PrintingTools",
         "HealthCheck",
         "Streaming",
+        "Realtime", // Cross-node realtime event log and fan-out provider (ADR-0085); satisfies the vertical-slice
+                    // rule through RealtimeServiceCollectionExtensions.cs until its SSE endpoints land.
         "Infrastructure", // Infrastructure is allowed to be referenced by others
         "StaticMap",
         "SpatialAnalytics",
@@ -139,7 +141,9 @@ public sealed class VerticalSliceIsolationTests
             "Http",
             "Licensing",
             "Logging",
-            "Models",           // Lives in Honua.Hosting under the preserved namespace.
+            "McpSessions",      // PostgreSQL store for MCP sessions and requests shared by every
+                                // node; the MCP endpoints stay in Honua.Ai.
+            "Models",          // Lives in Honua.Hosting under the preserved namespace.
             "MultiTenancy",
             "Parsing",
             "Progress",

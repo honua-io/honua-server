@@ -121,9 +121,10 @@ internal sealed class QueryFormatter : IQueryFormatter
         GeometryLimits effectiveLimits,
         string[]? outFields)
     {
-        var (response, contentType) = GeoParquetQueryFormatter.FormatAsGeoParquet(
+        var (response, contentType) = GeoParquetFeatureWriter.FormatAsGeoParquet(
             result,
             resource,
+            GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource),
             returnGeometry,
             outputSrid,
             returnZ,
@@ -1086,7 +1087,9 @@ internal sealed class StreamingQueryFormatter
 
             if (++featuresSinceFlush >= FlushInterval)
             {
+                // Utf8JsonWriter only advances the pipe; flushing the pipe is what sends the bytes.
                 await writer.FlushAsync(cancellationToken);
+                await outputStream.FlushAsync(cancellationToken);
                 featuresSinceFlush = 0;
             }
 
@@ -1186,7 +1189,9 @@ internal sealed class StreamingQueryFormatter
 
             if (++featuresSinceFlush >= FlushInterval)
             {
+                // Utf8JsonWriter only advances the pipe; flushing the pipe is what sends the bytes.
                 await writer.FlushAsync(cancellationToken);
+                await outputStream.FlushAsync(cancellationToken);
                 featuresSinceFlush = 0;
             }
 

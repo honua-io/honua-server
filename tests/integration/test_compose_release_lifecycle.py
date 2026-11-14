@@ -1,6 +1,6 @@
 # Copyright (c) Honua Geo Inc. All rights reserved.
 # Licensed under the Fair Core License, Version 1.0, ALv2 Future License.
-"""Published rc.1 -> candidate -> verified restore -> candidate, using the product MCP path."""
+"""Test-only rc.2 prior -> candidate -> verified restore -> candidate through product MCP."""
 import hashlib
 import json
 import os
@@ -20,10 +20,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts/docker'))
 from package_quickstart import package
 from compose_quickstart import ALL_SECRET_KEYS, initialize, read_secret
+from compose_readiness_diagnostics import format_diagnostics
 from lifecycle_human_approval import HumanApprovalClient
 from lifecycle_identity_provider import IdentityProvider, prepare_identity_files
-
-RC1 = "ghcr.io/honua-io/honua-server@sha256:2c3ce36be9b6a4c8b3911d150de329be002131609933bc3ca4a3932ea95dc574"
 
 
 def run(args, *, env=None, cwd=None, check=True):
@@ -119,13 +118,19 @@ def create_identity_fixture(project_dir, human_port, identity_port):
     return identity, human_base, overlay
 
 
-def test_published_rc1_mcp_convergence_and_verified_rollback(tmp_path):
+def test_rc2_prior_mcp_convergence_and_verified_rollback(tmp_path):
     candidate = os.environ["HONUA_LIFECYCLE_IMAGE"]
     candidate_schema = max(int(path.name.split("_", 1)[0]) for path in (ROOT / "src/Honua.Server/Migrations").glob("[0-9]*_*.sql"))
     assert candidate_schema >= 142
     assert re.fullmatch(r"sha256:[a-f0-9]{64}", candidate)
-    run(["docker", "pull", "--platform", "linux/amd64", RC1])
-    prior_id = run(["docker", "image", "inspect", "--format", "{{.Id}}", RC1])
+    # rc.1 predates the secret launcher; its real-image rollback is covered by
+    # test_compose_manual_rc1_rollback.py. This private rc.2 fixture stops at 140.
+    prior = os.environ["HONUA_LIFECYCLE_PRIOR_IMAGE"]
+    assert re.fullmatch(r"sha256:[a-f0-9]{64}", prior)
+    prior_id = run(["docker", "image", "inspect", "--format", "{{.Id}}", prior])
+    assert prior_id != candidate
+    assert run(["docker", "image", "inspect", "--format", '{{index .Config.Labels "org.honua.test-only"}}', prior]) == "true"
+    assert run(["docker", "image", "inspect", "--format", '{{index .Config.Labels "org.honua.max-schema"}}', prior]) == "140"
     project = "honua-lifecycle-" + secrets.token_hex(4)
     port, manager_port, human_port, identity_port = (free_port() for _ in range(4))
     project_dir = Path(tempfile.mkdtemp(prefix="honua-lifecycle-"))
@@ -136,9 +141,9 @@ def test_published_rc1_mcp_convergence_and_verified_rollback(tmp_path):
     package(project_dir, dict(server=candidate, executor=executor, worker=candidate), "2026.1-rc.2")
     identity, human_base, overlay = create_identity_fixture(project_dir, human_port, identity_port)
     env = os.environ.copy()
-    settings = {"COMPOSE_PROJECT_NAME": project, "HONUA_IMAGE": RC1, "HONUA_HTTP_PORT": str(port),
+    settings = {"COMPOSE_PROJECT_NAME": project, "HONUA_IMAGE": prior, "HONUA_HTTP_PORT": str(port),
         "HONUA_GRPC_PORT": str(free_port()), "HONUA_MANAGER_PORT": str(manager_port),
-        "HONUA_PRIOR_IMAGE": RC1, "HONUA_PRIOR_MAX_SCHEMA": "140"}
+        "HONUA_PRIOR_IMAGE": prior, "HONUA_PRIOR_MAX_SCHEMA": "140"}
     (project_dir / ".env").write_text("".join(f"{name}={value}\n" for name, value in settings.items()))
     for name in ALL_SECRET_KEYS:
         env.pop(name, None)
@@ -168,25 +173,11 @@ def test_published_rc1_mcp_convergence_and_verified_rollback(tmp_path):
         except AssertionError as error:
             # Only report service state; do not print container environments or logs.
             states = dc("ps", "--all", "--format", "json", check=False)
-            try:
-                services = [json.loads(line) for line in states.splitlines() if line.strip()]
-                summary = [{name: service.get(name) for name in ("Service", "State", "Health", "ExitCode")}
-                           for service in services]
-            except (ValueError, TypeError):
-                summary = []
             # Emit bounded diagnostic lines with every generated secret removed.
             logs = run(compose + ["logs", "--no-color", "--tail", "80", "compose-manager"],
                        env=env, cwd=project_dir, check=False)
-            for secret in (key, postgres, keyring, manager_master):
-                logs = logs.replace(secret, "[redacted]")
-            diagnostic = []
-            for line in logs.splitlines():
-                if re.search(r"exception|critical|fail|error", line, re.I):
-                    # Avoid printing values from connection strings or unknown generated credentials.
-                    line = re.sub(r"(?i)(password|token|secret|key)=([^;\s]+)", r"\1=[redacted]", line)
-                    line = re.sub(r"[A-Za-z0-9+/=_-]{32,}", "[redacted]", line)
-                    diagnostic.append(line[:300])
-            raise AssertionError(f"Compose startup failed; service states: {summary}; manager diagnostics: {diagnostic[-8:]}") from error
+            detail = format_diagnostics(states, logs, (key, postgres, keyring, manager_master))
+            raise AssertionError(f"Compose startup failed; manager diagnostics: {detail}") from error
         assert image_id() == prior_id and schema() == 140
         # Inspecting the running install must never reveal a credential.
         rendered = dc("config") + dc("config", "--environment")

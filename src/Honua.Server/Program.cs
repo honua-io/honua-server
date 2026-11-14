@@ -78,6 +78,7 @@ using Honua.Server.Features.Studio;
 using Honua.PackageReview;
 using Honua.Server.Features.Operations;
 using Honua.Server.Features.Operations.Status;
+using Honua.Server.Features.Realtime;
 using Honua.Server.Features.Streaming;
 using Honua.Server.Features.Streaming.Conformance;
 using Honua.Server.Features.WorkflowPackages;
@@ -108,10 +109,8 @@ using Microsoft.AspNetCore.Server.Kestrel.Https;
 // In the Development environment ASP.NET Core loads the static-web-assets runtime manifest
 // implicitly, inside WebApplication.CreateBuilder, and eagerly opens every content root it
 // declares as a PhysicalFileProvider — which throws DirectoryNotFoundException for a root that
-// is not materialized on disk. That aborts host construction before any application code (or
-// any test assertion) runs. The explicit hosted-Blazor loader below is already hardened against
-// this, but it never runs in Development, so the guard has to happen here, ahead of the builder
-// (honua-server#2904).
+// is not materialized on disk. That aborts host construction before any application code runs,
+// so the missing roots are created here, ahead of the builder.
 StartupConfigurationHelpers.EnsureStaticWebAssetContentRootsExist();
 
 var builder = WebApplication.CreateBuilder(args);
@@ -144,6 +143,7 @@ if (Honua.Server.Hosting.ComposeExecutor.ComposeExecutorMode.Resolve(builder.Con
     return;
 }
 
+DataStoreBuildPolicy.Validate(builder.Configuration);
 Honua.Infrastructure.Hosting.ProtocolProfile.ValidateRuntime(builder.Configuration);
 
 // Typed composition switch (resolved once, never consulted by services): a process a batch compute
@@ -478,11 +478,9 @@ if (registerProviderInfrastructure)
     InfrastructureCompositionRoot.RegisterInfrastructureServices(builder.Services, builder.Configuration);
 }
 
-// Provider-aware admin connection testing: register every engine's connection driver + the registry so the
-// connection create/test endpoints build and probe MySQL / SQL Server / Oracle / PostgreSQL with the correct
-// ADO.NET provider instead of always speaking Npgsql. Registered unconditionally — independent of the primary
-// data-source provider — because any of these engines can be an external secured connection.
+// Connection administration can target installed providers beyond the configured primary store.
 Honua.Db.Postgres.Features.Security.PostgresConnectionDriverServiceCollectionExtensions.AddPostgresConnectionDriver(builder.Services);
+#if !HONUA_POSTGIS_ONLY
 Honua.Db.MySql.Features.Security.MySqlConnectionDriverServiceCollectionExtensions.AddMySqlConnectionDriver(builder.Services);
 Honua.Db.SqlServer.Features.Security.SqlServerConnectionDriverServiceCollectionExtensions.AddSqlServerConnectionDriver(builder.Services);
 Honua.Db.Redshift.Features.Security.RedshiftConnectionDriverServiceCollectionExtensions.AddRedshiftConnectionDriver(builder.Services);
@@ -502,6 +500,7 @@ Honua.Db.Snowflake.Features.Security.SnowflakeConnectionDriverServiceCollectionE
 // registered beside Redshift and Snowflake so admin connection tests resolve the provider
 // even when the experimental feature gate has not enabled the read-through provider.
 Honua.Db.Databricks.Features.Security.DatabricksConnectionDriverServiceCollectionExtensions.AddDatabricksConnectionDriver(builder.Services);
+#endif
 builder.Services.AddSingleton<Honua.Core.Features.Security.Abstractions.IConnectionDriverRegistry, Honua.Core.Features.Security.Abstractions.ConnectionDriverRegistry>();
 
 // IGeometryService is a pure NTS-backed compute service (its only dependency is
@@ -1132,6 +1131,13 @@ builder.Services.AddHonuaProvisionerBuildJobs(builder.Configuration);
 //      (Startup/FeatureEventsAndStreamingRegistration.cs)
 builder.Services.AddHonuaFeatureEventsAndStreaming(builder.Configuration, requiresDurableDistributedEvents);
 // ---- End extracted block
+
+// ---- Cross-node realtime: event log and fan-out provider (ADR-0085)
+//      (Features/Realtime/RealtimeServiceCollectionExtensions.cs)
+builder.Services.AddRealtimeFanout(
+    builder.Configuration,
+    Honua.ControlPlane.ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(builder.Configuration));
+// ---- End block
 builder.Services.AddCollaborationSessionTransport();
 
 // v1 manifest drift webhook dispatcher removed in #1035 cutover.
@@ -1628,6 +1634,9 @@ app.UseLimitsEnforcement();
 // Validate query, form, and selected header inputs before authentication and endpoint execution.
 app.UseInputValidation();
 
+// Refresh shared identity configuration before any authentication or cached response can run.
+Honua.Server.Features.Infrastructure.Configuration.ConfigurationRuntimeMiddleware.UseSharedConfiguration(app);
+
 // Validate optional/required client certificates before the regular auth stack so
 // required mTLS surfaces can return machine-readable errors instead of TLS handshakes.
 app.UseHonuaClientCertificateAuthentication();
@@ -1642,6 +1651,10 @@ app.UseBrowserSessionSecurity();
 // UseAuthentication and before authorization and tenant resolution
 // so the tenant middleware sees the hydrated principal claims (#1241).
 app.UsePortalTokenAuthentication();
+
+// Mark MCP callers and agent-grant API keys before authorization, so approval gates and the
+// operation policy treat them as agents on every path.
+Honua.Infrastructure.Authentication.AgentPrincipal.UseAgentPrincipalMarking(app);
 
 // Explicit invalid job capabilities must fail even on anonymous data routes, and
 // cannot fall back to a cookie/API key/portal token. Meter and audit before refusal.
@@ -1797,6 +1810,21 @@ catch (InvalidOperationException ex) when (Honua.Server.Hosting.GatedBootShutdow
     return;
 }
 
+#if HONUA_POSTGIS_ONLY
+try
+{
+    await using var startupScope = app.Services.CreateAsyncScope();
+    await DataStoreBuildPolicy.ValidatePostgisConnectionsAsync(
+        startupScope.ServiceProvider.GetRequiredService<Honua.Core.Features.Security.Abstractions.ISecureConnectionRegistry>(),
+        startupScope.ServiceProvider.GetRequiredService<Honua.Core.Features.Metadata.Abstractions.IMetadataV2GraphProvider>());
+}
+catch (Honua.Core.Features.FeatureStore.Domain.DataStoreProviderUnavailableException ex)
+{
+    await Honua.Server.Hosting.GatedBootShutdown.StopRefusedHostAsync(app, ex.Message);
+    return;
+}
+#endif
+
 // Configure health endpoints
 app.MapHealthEndpoints();
 app.MapPrometheusEndpoint(endpoint =>
@@ -1950,6 +1978,7 @@ app.MapConsoleOpenDataEndpoints();
 app.MapConsoleOpenDataPublicEndpoints();
 app.MapStudioPackageEndpoints();
 app.MapStudioPublishedRouteEndpoints();
+app.MapStudioSessionEndpoints();
 app.MapStudioMapCollaborationEndpoints();
 app.MapWorkflowPackageEndpoints();
 Honua.Server.Features.Studio.Ai.StudioAiProxyEndpoints.MapStudioAiProxyEndpoints(app);
