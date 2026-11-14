@@ -166,7 +166,7 @@ def test_manual_catalog_rc1_rollback_and_return(tmp_path):
                               "-tA", "-v", "ON_ERROR_STOP=1", "-c", statement], env=env)
     try:
         run(current + ["up", "-d", "--wait", "postgres"], env=env)
-        # rc.1 still requires Redis; it comes from rc.1's own retained configuration.
+        # Start the rollback target cache from its retained configuration.
         run(legacy + ["up", "-d", "--wait", "--no-deps", "redis"], env=legacy_env)
         # This one-shot exits successfully; --wait expects selected services to
         # stay running. Run it separately and require its actual exit status.

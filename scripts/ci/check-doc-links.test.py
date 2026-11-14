@@ -358,7 +358,7 @@ def test_live_runbook_annotations_all_resolve() -> None:
     """
     alerts = (REPO_ROOT / "docs/guides/deploy/examples/prometheus-alerts.yml").read_text(encoding="utf-8")
     urls = [line.split('"')[1] for line in alerts.splitlines() if "runbook_url:" in line]
-    # The three retired Redis exporter alerts no longer ship with Honua.
+    # Shipped alerts cover the database, serving process and job runtime.
     assert_that(len(urls) == 16, f"expected 16 runbook_url annotations, found {len(urls)}")
     assert_that(
         not any("docs.honua.io" in url or "/operations/runbook" in url for url in urls),
