@@ -56,24 +56,15 @@ kubectl -n honua scale deployment/honua-server --replicas=4
 | In-memory | Service/layer metadata, output cache, per replica | Automatic; entries retain their configured TTL; bounded by `Cache__MaxEntries` |
 | Npgsql prepared statements | Query plans | Internal; inspect via `GET /api/v1/admin/performance/database/query-cache/statistics` |
 
-Each replica's in-memory cache drops entries at their TTL and evicts entries once it holds `Cache__MaxEntries`. An invalidation clears the cache of the replica that made the change; other replicas serve their copy until it expires.
+Each replica's in-memory cache drops entries at their TTL and evicts entries once it holds `Cache__MaxEntries`. Catalog snapshots check the shared database revision every `Cache__MetadataGraphRevalidationSeconds` seconds (default 2) and reload when the revision changes. Set this value to `0` to check on every read. See [CDN and cache behavior](cdn-caching.md) for public response caching and invalidation.
 
 ## What multi-node needs
 
 - **Required**: one system database (`ConnectionStrings__DefaultConnection`) shared by every replica. Durable job orchestration (geoprocessing, ETL, tile-cache jobs), queued imports, and workflow runs keep their queue, execution logs, and run state there; those endpoints return `503` without it.
-- **Strongly recommended with Redis**: shared temporary-file quotas when `FileStorage` is S3/Azure Blob.
-- **Catalog consistency**: each replica caches the metadata catalog in-process for `Cache__MetadataGraphTtlSeconds` (default 10). With Redis configured, a catalog write (publishing a service or layer, changing an access policy) is broadcast on the `<Cache__KeyPrefix>metadata:v2:graph:invalidations` pub/sub channel (`honua:metadata:v2:graph:invalidations` by default) so every replica drops its copy immediately. On AWS Lambda without Redis, each request instead checks the active catalog revision with a one-row database read and reloads the catalog when another instance published, so a new service is visible on the next request. Elsewhere without Redis, other replicas can serve the previous catalog until the TTL expires; set `Cache__MetadataGraphRevalidateOnRead=true` to turn the per-request check on (or `false` to turn it off on Lambda).
-- **Not needed**: Redis for caching. Each replica caches metadata and output in its own memory, and the CDN is the shared cache.
+- **Catalog consistency**: replicas share the system database and revalidate their in-process catalog snapshots against its revision. A catalog write becomes visible on another replica after its next revision check.
+- **Shared response cache**: configure a CDN for public reads; metadata and output caches remain in each replica's memory.
 
 A read-replica database connection is not currently supported; all queries use `ConnectionStrings__DefaultConnection`.
-
-## Redis capacity and latency
-
-This applies only to deployments that still configure `ConnectionStrings__Redis`. Durable jobs, queued imports, and workflow state stay in the system database, so Redis holds coordination data only. Size it from observed peak memory, including persistence overhead and failover headroom, and alert before the configured maximum is reached.
-
-When memory is high, confirm `used_memory`, `maxmemory`, `maxmemory_policy`, fragmentation, and the largest key groups with your managed Redis metrics or `redis-cli INFO memory` and `redis-cli --bigkeys` from an approved operations host. Add memory or tune TTLs before the limit is reached. Do not run broad key deletion or `FLUSH*` commands.
-
-For high latency, compare server latency with network round-trip time, CPU, memory pressure, command rate, connection count, and large or blocking commands. Keep Honua and Redis in the same low-latency network, remove noisy or blocking clients, and scale the Redis tier when CPU or bandwidth is saturated. Plain reads do not use Redis.
 
 ## Outbound HTTP resilience
 
