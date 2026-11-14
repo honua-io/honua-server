@@ -5,10 +5,10 @@ AGENTS.md is loaded into every agent session, so it is a budgeted digest. Detail
 docs/ and is linked from it. This script fails when any of the following holds:
   - AGENTS.md exceeds 120 lines or 8192 bytes;
   - the generated fleet block (`<!-- fleet:begin vN sha256=... -->` ... `<!-- fleet:end -->`,
-    source: honua-flow agents/fleet-rules.md) is missing, or its body does not hash to the
+    source: the org fleet-rules generator) is missing, or its body does not hash to the
     sha256 in its begin marker (it was hand-edited instead of regenerated);
   - a repository path it references does not exist. Only paths whose first segment exists
-    at the repository root are checked, so `src/Honua.Nope` fails while honua-flow paths
+    at the repository root are checked, so `src/Honua.Nope` fails while foreign repository paths
     are skipped. The fleet block is exempt.
 
     check-agents-md.py [--root DIR]
@@ -36,7 +36,7 @@ def split_fleet_block(lines: list[str]) -> tuple[list[str], list[str]]:
     """Return (problems, lines outside the fleet block)."""
     begins = [i for i, line in enumerate(lines) if line.startswith("<!-- fleet:begin")]
     if not begins:
-        return ["no generated fleet block; render it with honua-flow `agents/gen-agents-md --write .`"], lines
+        return ["no generated fleet block; use the org fleet-rules generator"], lines
     if len(begins) > 1:
         return ["more than one fleet:begin marker"], lines
     b = begins[0]
@@ -50,7 +50,7 @@ def split_fleet_block(lines: list[str]) -> tuple[list[str], list[str]]:
     if hashlib.sha256(body.encode("utf-8")).hexdigest() != match.group(2):
         problems.append(
             "the fleet block was edited by hand (its body does not match the sha256 in its marker); "
-            "edit honua-flow agents/fleet-rules.md and regenerate"
+            "update the org fleet-rules source and regenerate"
         )
     return problems, lines[:b] + lines[e + 1:]
 
