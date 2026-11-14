@@ -154,13 +154,13 @@ interface is a larger call than this ticket's scope).
 
 ## Redis durable-job loss contract
 
-See
-[Redis durable-job loss contract](../guides/deploy/backup-and-restore.md#redis-durable-job-loss-contract)
-in the backup-and-restore guide for the stated contract, and
-`RedisJobExecutionResilienceTests` in
-`tests/dotnet/Honua.Server.Tests/Features/Infrastructure/ControlPlane/` for the new
-integration test that kills and restarts a real Redis container mid-job and proves the
-job still completes rather than being silently lost or permanently wedged.
+The July audit used `RedisJobExecutionResilienceTests` in
+`tests/dotnet/Honua.Server.Tests/Features/Infrastructure/ControlPlane/`
+to test a transient restart while the durable job state survived. This is
+historical evidence for that implementation, not a destructive-restore test
+or the current storage contract. The PostgreSQL replacement's recovery
+requirements are documented under
+[expectations after destructive state loss](../guides/deploy/backup-and-restore.md#expectations-after-destructive-state-loss).
 
 ## Non-goals of this re-grade
 

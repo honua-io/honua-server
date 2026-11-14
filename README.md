@@ -177,7 +177,7 @@ HONUA_OPENTELEMETRY=true                    # distributed tracing
 Cors__AllowedOrigins__0="https://app.example.com"
 ```
 
-PostGIS is required for the catalog and feature data. The system database (`ConnectionStrings__DefaultConnection`) also persists governed operation proposals and approvals, Studio drafts, and durable jobs. The default Compose stack supplies this database and uses an in-process cache. See [the deployment topology](docs/guides/deploy/docker-compose.md#redis-is-optional-postgis-is-not) for system-database requirements.
+PostGIS is required for the catalog and feature data. The system database (`ConnectionStrings__DefaultConnection`) also persists governed operation proposals and approvals, Studio drafts, and durable jobs. The default Compose stack supplies this database and uses an in-process cache. See [the deployment topology](docs/guides/deploy/docker-compose.md#postgresql-and-durable-state) for system-database requirements.
 
 **Production tuning** — bounded database admission is the default production posture: keep `Limits__Connections__MaxConcurrentQueries` aligned with the pool size and size from the shared database budget across replicas (small 4-vCPU nodes profile best in the 4–6 active-query range; larger pools can overfeed PostGIS and worsen tail latency). Adaptive admission (`Limits__Connections__AdaptiveConcurrencyEnabled`) is an explicit tuning profile, not the default — monitor `/monitoring/metrics/connection-pool` and keep fixed-cap results as the baseline. Full guidance: [Scale and tune performance](docs/guides/deploy/scaling-and-performance.md) and [admission and pooling variables](docs/reference/configuration/environment-variables.md#admission-and-pooling).
 

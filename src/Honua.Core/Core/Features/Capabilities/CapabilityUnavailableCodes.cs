@@ -70,7 +70,7 @@ public static class CapabilityUnavailableCodes
         "only with that connection.";
 
     public const string WorkflowDefinitionStoreRemediationRef =
-        "https://honua.io/docs/guides/deploy/docker-compose/#redis-is-optional-postgis-is-not";
+        "https://honua.io/docs/guides/deploy/docker-compose/#postgresql-and-durable-state";
 
     public const string DurableWorkflowPublicationDetail =
         "Publishing a workflow package to a Schedule target requires the durable workflow " +

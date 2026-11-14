@@ -45,7 +45,6 @@ flowchart LR
     mysql["MySQL / MariaDB — read-only"]
   end
 
-  redis["Redis — optional<br/>shared cache · governed operations"]
   files["File storage<br/>local · S3 · Azure Blob"]
 
   geoservices --> adapters
@@ -59,14 +58,13 @@ flowchart LR
   pipeline --> oracle
   pipeline --> mysql
 
-  pipeline -.-> redis
   pipeline -.-> files
 ```
 
-Dashed edges are optional infrastructure: remove Redis and the server still
-runs, with caching falling back to in-memory and the governed proposal and
-workflow endpoints reporting unavailable. Background jobs are stored in
-PostgreSQL and keep running.
+The system PostgreSQL database persists governed proposals, approvals, workflow
+definitions and runs, and background jobs. Each process caches responses in
+memory; an optional CDN caches public responses at the edge. File storage uses
+the local filesystem unless an object-store provider is configured.
 
 Every protocol endpoint is a thin adapter over the same canonical query, edit, metadata, and rendering pipeline. Publish a layer once and it is served simultaneously through every protocol its service enables — see [Data model](data-model.md) and the [protocol matrix](protocols.md).
 
@@ -87,7 +85,7 @@ Read-only providers support query, count, extent, and pagination; they report un
 
 ## Optional infrastructure
 
-- **Redis** — distributed caching for multi-node deployments, and the durable store for governed proposals and workflow orchestration. Without Redis, caching falls back to in-memory and the proposal and workflow endpoints report unavailable. Background jobs do not use Redis.
+- **CDN** — optional public response caching at the edge. Server-side response caches use process memory; durable control-plane state belongs in PostgreSQL.
 - **File storage** — attachments, imports, and raster assets use the local filesystem by default; S3-compatible storage (including MinIO) and Azure Blob Storage are configurable alternatives (`FileStorage__Provider`).
 
 ## Compute tier
@@ -115,7 +113,7 @@ Where that worker runs is the batch-compute backend, selected per workload under
 | `honua-azure-batch` | An Azure Batch task | Azure |
 
 The job queue, execution-job store, log store, and result-package store are tables in the system
-PostgreSQL database, so **any deployment with its database runs jobs**; Redis is not involved. A
+PostgreSQL database, so **any deployment with its database runs jobs**. A
 worker that runs outside the server process (the GDAL worker, or a job launched on Kubernetes or a
 cloud batch service) needs the same database connection as the server.
 
@@ -133,11 +131,11 @@ and the [ops control plane section](../guides/deploy/cloud-deployments.md#ops-co
 
 The same image runs in three shapes.
 
-**Single container.** One process, one host, local file storage; Redis optional.
+**Single container.** One process, one host, PostgreSQL and local file storage.
 Docker Compose evaluation stacks and air-gapped single-host installs. Not zero-downtime.
 
 **Stateless replicas behind an edge.** The production shape: several identical containers sharing one
-PostGIS, one Redis, and one file store, behind an ALB, ingress, or Application Gateway. No session
+PostGIS database and one file store, behind an ALB, ingress, or Application Gateway. No session
 affinity is needed. That edge terminates TLS *and*, on most targets, carries out rollouts — Honua's
 deploy API shifts weights or swaps revisions through it:
 
@@ -170,7 +168,7 @@ diagrams are in [Architecture diagrams](architecture-diagrams.md#10-deployment-a
 
 ## Scaling
 
-Server instances are stateless: catalog and job state live in PostGIS, shared cache and governed operation state in Redis, and files in the configured file store. To scale, run more containers behind a load balancer and point them at the same PostgreSQL, Redis, and file storage. The same image runs single-node evaluation stacks and multi-node production deployments.
+Server instances share durable state through PostgreSQL: catalog, jobs, workflows and governed operations. Files live in the configured file store. To scale, run more containers behind a load balancer and point them at the same PostgreSQL database and file storage. Each replica keeps its own in-process cache; configure a CDN for public edge caching. The same image runs single-node evaluation stacks and multi-node production deployments.
 
 ## Observability and security
 
