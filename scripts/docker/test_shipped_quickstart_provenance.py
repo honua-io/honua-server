@@ -95,6 +95,59 @@ class PrepareTests(unittest.TestCase):
                         self.assertEqual("candidate", json.loads((output / "input.json").read_text())["packageKind"])
 
 
+class ProspectiveBundleTests(unittest.TestCase):
+    def test_legacy_image_lock_survives_current_source_packaging(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            lock = dict.fromkeys(("server", "executor", "worker", "console"),
+                                 "ghcr.io/honua-io/honua-server@sha256:" + "a" * 64)
+            lock["version"] = "candidate"
+            archive = prepare.prospective_archive(lock, root / "published", root)
+            extracted = root / "extracted"
+            result = proof.unpack(archive, extracted)
+            for name, value in lock.items():
+                self.assertEqual(value, result[name])
+            self.assertEqual((prepare.ROOT / "docs/get-started/compose.console.yaml").read_bytes(),
+                             (extracted / "compose.console.yaml").read_bytes())
+
+    def test_repack_preserves_published_bundle_bytes_and_original_zip_provenance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            published = root / "published"
+            (published / "console/_framework").mkdir(parents=True)
+            files = {"index.html": b'<base href="/console/">', "config.json": b"{}", "_framework/app.js": b"app"}
+            for name, contents in files.items():
+                (published / "console" / name).write_bytes(contents)
+            lock = dict.fromkeys(("server", "executor", "worker"),
+                                 "ghcr.io/honua-io/honua-server@sha256:" + "a" * 64)
+            lock.update(version="candidate", consoleBundle={"sha256": "b" * 64, "files": 3},
+                        consoleWeb="docker.io/nginxinc/nginx-unprivileged@sha256:" + "c" * 64)
+            def package(destination, images, version):
+                self.assertNotIn("console", images)
+                self.assertEqual("candidate", version)
+                destination.mkdir()
+                for name in proof.REQUIRED - {"images.json"}:
+                    (destination / name).write_text("prospective source")
+                (destination / "console.nginx.conf").write_text("prospective edge configuration")
+                (destination / "images.json").write_text(json.dumps(dict(images, version=version)))
+            with patch.object(prepare, "package", side_effect=package):
+                archive = prepare.prospective_archive(lock, published, root)
+            extracted = root / "extracted"
+            result = proof.unpack(archive, extracted)
+            self.assertEqual(lock["consoleBundle"], result["consoleBundle"])
+            for name, contents in files.items():
+                self.assertEqual(contents, (extracted / "console" / name).read_bytes())
+            self.assertEqual("prospective edge configuration", (extracted / "console.nginx.conf").read_text())
+
+    def test_old_source_cannot_claim_support_for_a_static_bundle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            lock = dict.fromkeys(("server", "executor", "worker", "version"), "fixture")
+            lock["consoleBundle"] = {"sha256": "b" * 64, "files": 3}
+            with patch.object(prepare, "package"), self.assertRaisesRegex(ValueError, "does not support"):
+                prepare.prospective_archive(lock, root / "published", root)
+
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -694,6 +694,12 @@ The installation job replaces the disposable hosted runner's Docker daemon with
 one using an empty data directory. It compiles no server code and never prunes a
 shared developer host.
 
+For a static Console bundle, prospective packages preserve the released files and
+original ZIP digest metadata while taking web configuration from the PR source.
+The endpoint probe trusts the certificate created by that installation and checks
+the HTTPS application base and same-origin API configuration. A static bundle
+without its certificate fails; it cannot fall back to an HTTP probe.
+
 The assertions cover both documented profiles, completed initialization services,
 healthy runtime services, secret-free rendered Compose configuration, documented
 sample publication/query, idempotent initializer/credential preservation, removal
