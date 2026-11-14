@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.ControlPlane;
 using Honua.Core.Features.AuditLog;
 using Honua.Core.Features.AuditLog.Export;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -8,6 +9,7 @@ using Honua.Db.Postgres.Features.AuditLog;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql;
 using Microsoft.Extensions.Logging;
 
 namespace Honua.Server.Features.Infrastructure.AuditLog.Export;
@@ -30,7 +32,9 @@ internal static class AuditExportServiceCollectionExtensions
         section.Bind(options);
 
         // Shared, inert-without-sinks infrastructure.
-        services.TryAddSingleton<IAuditDeadLetterStore, InMemoryAuditDeadLetterStore>();
+        services.TryAddSingleton<IAuditDeadLetterStore>(sp => sp.GetService<NpgsqlDataSource>() is not null
+            ? new PostgresAuditDeadLetterStore(sp.GetRequiredService<JobStoreDatabase>())
+            : new InMemoryAuditDeadLetterStore());
         services.TryAddSingleton(_ => new AuditResidencyGuard(options.AllowedRegions));
         services.TryAddSingleton(sp => new AuditExportDispatcher(
             options.Dispatch,
