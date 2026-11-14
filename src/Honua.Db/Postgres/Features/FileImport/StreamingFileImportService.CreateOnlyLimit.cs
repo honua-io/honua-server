@@ -10,14 +10,40 @@ namespace Honua.Db.Postgres.Features.FileImport;
 
 internal sealed partial class StreamingFileImportService
 {
-    private IAsyncEnumerable<IFeature> ReadGeoJsonFeatures(
-        Stream source, ImportLoadMode loadMode, CancellationToken cancellationToken)
+    private async IAsyncEnumerable<IFeature> ReadGeoJsonFeatures(
+        Stream source, ImportLoadMode loadMode, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        // Read past the configured limit so create-only imports reject truncated input.
         var reader = loadMode == ImportLoadMode.CreateOnly
             ? new StreamingGeoJsonReader(_limits with { MaxFeaturesPerFile = 0 })
             : _geoJsonReader;
-        return reader.ReadFeaturesAsync(source, cancellationToken);
+        int? expectedCount = loadMode == ImportLoadMode.CreateOnly
+            ? await ValidateCreateOnlyGeoJsonAsync(reader, source, cancellationToken)
+            : null;
+        var count = 0;
+        await foreach (var feature in reader.ReadFeaturesAsync(source, cancellationToken))
+        {
+            count++;
+            yield return feature;
+        }
+        if (expectedCount.HasValue && count != expectedCount.Value)
+        {
+            throw new InvalidDataException("Create-only GeoJSON input was not read completely.");
+        }
+    }
+
+    private static async Task<int> ValidateCreateOnlyGeoJsonAsync(
+        StreamingGeoJsonReader reader, Stream source, CancellationToken cancellationToken)
+    {
+        if (!source.CanSeek)
+        {
+            throw new InvalidDataException("Create-only GeoJSON input must support complete validation and replay.");
+        }
+        var validation = await reader.ValidateAsync(source, cancellationToken);
+        if (!validation.IsValid)
+        {
+            throw new InvalidDataException("Create-only GeoJSON input failed complete validation.");
+        }
+        return validation.FeatureCount;
     }
 
     private async IAsyncEnumerable<IFeature> EnforceCreateOnlyFeatureLimit(

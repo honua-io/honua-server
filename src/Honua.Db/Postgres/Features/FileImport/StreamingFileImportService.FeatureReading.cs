@@ -22,6 +22,11 @@ internal sealed partial class StreamingFileImportService
 
     private IAsyncEnumerable<IFeature> ReadImportFeatures(FeatureReadContext context, CancellationToken cancellationToken)
     {
+        if (context.LoadMode == ImportLoadMode.CreateOnly && context.Format != SupportedFileFormat.GeoJson)
+        {
+            throw new NotSupportedException("Create-only imports require GeoJSON with complete input validation.");
+        }
+
         var features = context.Format switch
         {
             SupportedFileFormat.GeoJson => ReadGeoJsonFeatures(context.Source, context.LoadMode, cancellationToken),

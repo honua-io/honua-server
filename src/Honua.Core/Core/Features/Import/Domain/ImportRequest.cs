@@ -12,7 +12,8 @@ public enum ImportLoadMode
 
     Upsert = 2,
 
-    // Stage and atomically claim a fresh target; never append to or replace an existing table.
+    // Stage validated, replayable GeoJSON and atomically claim a fresh target.
+    // Other formats require complete reader diagnostics before they can support this mode.
     CreateOnly = 3,
 }
 
