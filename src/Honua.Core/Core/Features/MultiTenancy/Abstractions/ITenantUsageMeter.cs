@@ -10,6 +10,18 @@ public interface ITenantUsageMeter
     long RecordRequest(string tenantId);
 
     IReadOnlyList<TenantUsageSnapshot> Snapshot();
+
+    ValueTask<long> RecordRequestAsync(string tenantId, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(RecordRequest(tenantId));
+    }
+
+    ValueTask<IReadOnlyList<TenantUsageSnapshot>> SnapshotAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(Snapshot());
+    }
 }
 
 public readonly record struct TenantUsageSnapshot(string TenantId, long RequestCount);

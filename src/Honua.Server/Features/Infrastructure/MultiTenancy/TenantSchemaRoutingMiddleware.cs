@@ -39,9 +39,8 @@ internal sealed class TenantSchemaRoutingMiddleware(
             return;
         }
 
-        // Usage-metering counter hook: attribute one request to the resolved tenant. This is the
-        // instrumentation seam; aggregation/persistence/billing are deferred (#346).
-        _usageMeter.RecordRequest(tenantId);
+        // Attribute one request to the resolved tenant before routing.
+        await _usageMeter.RecordRequestAsync(tenantId, context.RequestAborted).ConfigureAwait(false);
 
         // Resolve the tenant's schema and route to it unless a schema is already pinned
         // (e.g. by the test schema header) or the tenant is excluded from routing.

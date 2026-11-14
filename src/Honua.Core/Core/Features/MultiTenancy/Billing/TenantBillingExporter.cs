@@ -25,6 +25,12 @@ public sealed class TenantBillingExporter
     {
         var capturedAt = _timeProvider.GetUtcNow();
         var snapshot = _usageMeter.Snapshot();
+        return BuildRecords(snapshot, capturedAt);
+    }
+
+    private static IReadOnlyList<BillingUsageRecord> BuildRecords(
+        IReadOnlyList<TenantUsageSnapshot> snapshot, DateTimeOffset capturedAt)
+    {
         var records = new List<BillingUsageRecord>(snapshot.Count);
         foreach (var entry in snapshot)
         {
@@ -36,7 +42,9 @@ public sealed class TenantBillingExporter
 
     public async Task<IReadOnlyList<BillingUsageRecord>> ExportAsync(CancellationToken cancellationToken = default)
     {
-        var records = BuildRecords();
+        var capturedAt = _timeProvider.GetUtcNow();
+        var snapshot = await _usageMeter.SnapshotAsync(cancellationToken).ConfigureAwait(false);
+        var records = BuildRecords(snapshot, capturedAt);
         await _sink.PublishAsync(records, cancellationToken).ConfigureAwait(false);
         return records;
     }

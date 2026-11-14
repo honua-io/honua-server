@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System;
+using Honua.ControlPlane;
+using Npgsql;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Infrastructure.Middleware;
@@ -36,7 +38,10 @@ public static class TenantSchemaRoutingExtensions
             services.TryAddScoped<ISchemaContext>(provider => provider.GetRequiredService<SchemaContext>());
         }
 
-        services.TryAddSingleton<ITenantUsageMeter, InMemoryTenantUsageMeter>();
+        services.TryAddSingleton<ITenantUsageMeter>(provider =>
+            provider.GetService<NpgsqlDataSource>() is { } dataSource
+                ? new PostgresTenantUsageMeter(provider.GetRequiredService<JobStoreDatabase>(), dataSource)
+                : new InMemoryTenantUsageMeter());
         services.TryAddSingleton<ITenantSchemaResolver, TenantSchemaResolver>();
 
         return services;
