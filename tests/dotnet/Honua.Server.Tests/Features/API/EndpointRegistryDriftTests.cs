@@ -486,14 +486,16 @@ public sealed class EndpointRegistryDriftTests : IAsyncLifetime
     {
         private readonly string _method;
         private readonly Regex[] _verbPatterns;
-        private readonly Regex _path;
+        private readonly Regex _pathPattern;
 
-        private EndpointSourceMatcher(string endpointKey, string method, Regex[] verbPatterns, Regex path)
+        private EndpointSourceMatcher(string endpointKey, string method, Regex pathPattern)
         {
             EndpointKey = endpointKey;
             _method = method;
-            _verbPatterns = verbPatterns;
-            _path = path;
+            _verbPatterns = _verbInvocationPatterns.TryGetValue(method.ToUpperInvariant(), out var known)
+                ? known
+                : BuildVerbInvocationPatterns(method);
+            _pathPattern = pathPattern;
         }
 
         public string EndpointKey { get; }
@@ -506,16 +508,12 @@ public sealed class EndpointRegistryDriftTests : IAsyncLifetime
                 return null;
             }
 
-            var method = endpointKey[..separatorIndex];
-            var verbPatterns = _verbInvocationPatterns.TryGetValue(method.ToUpperInvariant(), out var known)
-                ? known
-                : BuildVerbInvocationPatterns(method);
-            var path = new Regex(BuildSourcePathRegex(endpointKey[(separatorIndex + 1)..]), SourceMatchOptions);
-            return new EndpointSourceMatcher(endpointKey, method, verbPatterns, path);
+            var pathPattern = new Regex(BuildSourcePathRegex(endpointKey[(separatorIndex + 1)..]), SourceMatchOptions);
+            return new EndpointSourceMatcher(endpointKey, endpointKey[..separatorIndex], pathPattern);
         }
 
         public bool IsExercisedBy(MethodBodyScan scan)
-            => scan.InvokesVerb(_method, _verbPatterns) && _path.IsMatch(scan.Body);
+            => scan.InvokesVerb(_method, _verbPatterns) && _pathPattern.IsMatch(scan.Body);
     }
 
     private sealed class MethodBodyScan(string body)
