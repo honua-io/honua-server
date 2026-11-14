@@ -11,6 +11,9 @@ namespace Honua.Db.Postgres.Tests;
 /// </summary>
 internal static class CoreMigrationTestFixture
 {
+    internal static Task ApplyServerMigrationAsync(PostgresFixture fixture, string schema, string filename) =>
+        ApplyAsync(fixture, schema, "src", "Honua.Server", "Migrations", filename);
+
     public static Task ApplyMetadataV2Async(PostgresFixture fixture, string schema) =>
         ApplyAsync(
             fixture,
