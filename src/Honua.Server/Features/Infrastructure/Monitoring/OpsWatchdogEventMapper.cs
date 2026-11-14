@@ -23,13 +23,7 @@ internal static class OpsWatchdogEventMapper
         var incidentId = Text(detail, "incidentId");
         var stage = Text(detail, "stage");
         var message = Text(detail, "message");
-        var severity = Text(detail, "severity") switch
-        {
-            "Info" => OpsFindingSeverity.Info,
-            "Warning" => OpsFindingSeverity.Warning,
-            "Critical" => OpsFindingSeverity.Critical,
-            _ => (OpsFindingSeverity?)null,
-        };
+        var severity = Severity(Text(detail, "severity"));
         var resource = ServiceResource(envelope);
         if (string.IsNullOrWhiteSpace(id) || !Guid.TryParse(incidentId, out _) ||
             string.IsNullOrWhiteSpace(message) || resource is null || severity is null || !KnownStage(stage) ||
@@ -51,6 +45,14 @@ internal static class OpsWatchdogEventMapper
             EvidenceRefs = [$"aws-event:{id}"],
         };
     }
+
+    private static OpsFindingSeverity? Severity(string severity) => severity switch
+    {
+        "Info" => OpsFindingSeverity.Info,
+        "Warning" => OpsFindingSeverity.Warning,
+        "Critical" => OpsFindingSeverity.Critical,
+        _ => null,
+    };
 
     private static bool KnownStage(string stage) =>
         stage is "observed" or "probe_blocked" or "probe_unexpected" or "needs_person" or "recovered" ||
