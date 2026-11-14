@@ -5,6 +5,8 @@ For ECS deployments, pass the complete immutable task image reference in
 `registry.example/honua/server@sha256:<64 lowercase hexadecimal characters>`.
 Use the image selected for that task architecture. A tag, commit SHA, or bare
 digest does not identify an immutable repository image and is not recorded.
+The ECS deployment adapter updates this setting alongside the selected
+container image during promotion or rollback; sidecar settings remain intact.
 
 On startup, the server records the image and its release version in PostgreSQL
 `honua.release_image_history`, independently of CDN configuration. Recording

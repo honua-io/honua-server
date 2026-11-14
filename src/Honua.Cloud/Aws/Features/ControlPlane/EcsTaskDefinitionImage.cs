@@ -105,7 +105,7 @@ internal static class EcsTaskDefinitionImage
             DockerLabels = source.DockerLabels,
             DockerSecurityOptions = source.DockerSecurityOptions,
             EntryPoint = source.EntryPoint,
-            Environment = source.Environment,
+            Environment = CopyEnvironment(source.Environment, replacementImage),
             EnvironmentFiles = source.EnvironmentFiles,
             Essential = source.Essential,
             ExtraHosts = source.ExtraHosts,
@@ -138,4 +138,23 @@ internal static class EcsTaskDefinitionImage
             VolumesFrom = source.VolumesFrom,
             WorkingDirectory = source.WorkingDirectory,
         };
+
+    private static List<Amazon.ECS.Model.KeyValuePair> CopyEnvironment(
+        List<Amazon.ECS.Model.KeyValuePair>? source, string? replacementImage)
+    {
+        if (replacementImage is null)
+        {
+            return source!;
+        }
+
+        var environment = source?
+            .Where(setting => !string.Equals(setting.Name, "Deployment__ImageUri", StringComparison.Ordinal))
+            .ToList() ?? [];
+        environment.Add(new Amazon.ECS.Model.KeyValuePair
+        {
+            Name = "Deployment__ImageUri",
+            Value = replacementImage,
+        });
+        return environment;
+    }
 }
