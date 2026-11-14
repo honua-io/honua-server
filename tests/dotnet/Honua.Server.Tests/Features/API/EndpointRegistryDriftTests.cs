@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Frozen;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -28,6 +29,11 @@ public sealed class EndpointRegistryDriftTests : IAsyncLifetime
         new(@"^\s*(?:public|private|internal|protected)\s+(?:async\s+)?(?:Task|ValueTask|void)\s+\w+\s*\(", RegexOptions.Compiled);
     private static readonly Regex _endpointAttributeRegex =
         new(@"\[Endpoint\(""([^""]+)""\)\]", RegexOptions.Compiled);
+    private const RegexOptions SourceMatchOptions =
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled;
+    private static readonly FrozenDictionary<string, Regex[]> _verbInvocationPatterns =
+        new[] { "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD" }
+            .ToFrozenDictionary(method => method, BuildVerbInvocationPatterns, StringComparer.Ordinal);
 
     private readonly WebAppFixture _fixture = new();
 
@@ -414,17 +420,13 @@ public sealed class EndpointRegistryDriftTests : IAsyncLifetime
 
         foreach (var block in EnumerateIntegrationTestMethodBodies(sourceFiles))
         {
-            var verbInvocations = new Dictionary<string, bool>(StringComparer.Ordinal);
-            pending.RemoveAll(matcher =>
+            var scan = new MethodBodyScan(block.Body);
+            foreach (var matcher in pending.Where(matcher => matcher.IsExercisedBy(scan)).ToList())
             {
-                var exercised = matcher.IsExercisedBy(block.Body, verbInvocations);
-                if (exercised)
-                {
-                    endpoints.Add(matcher.EndpointKey);
-                }
+                endpoints.Add(matcher.EndpointKey);
+                pending.Remove(matcher);
+            }
 
-                return exercised;
-            });
             if (pending.Count == 0)
             {
                 break;
@@ -480,22 +482,17 @@ public sealed class EndpointRegistryDriftTests : IAsyncLifetime
         }
     }
 
-    private const RegexOptions SourceMatchOptions =
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled;
-
-    private static readonly Dictionary<string, Regex[]> _verbInvocationPatterns =
-        new[] { "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD" }
-            .ToDictionary(method => method, BuildVerbInvocationPatterns, StringComparer.Ordinal);
-
     private sealed class EndpointSourceMatcher
     {
         private readonly string _method;
+        private readonly Regex[] _verbPatterns;
         private readonly Regex _path;
 
-        private EndpointSourceMatcher(string endpointKey, string method, Regex path)
+        private EndpointSourceMatcher(string endpointKey, string method, Regex[] verbPatterns, Regex path)
         {
             EndpointKey = endpointKey;
             _method = method;
+            _verbPatterns = verbPatterns;
             _path = path;
         }
 
@@ -509,28 +506,34 @@ public sealed class EndpointRegistryDriftTests : IAsyncLifetime
                 return null;
             }
 
+            var method = endpointKey[..separatorIndex];
+            var verbPatterns = _verbInvocationPatterns.TryGetValue(method.ToUpperInvariant(), out var known)
+                ? known
+                : BuildVerbInvocationPatterns(method);
             var path = new Regex(BuildSourcePathRegex(endpointKey[(separatorIndex + 1)..]), SourceMatchOptions);
-            return new EndpointSourceMatcher(endpointKey, endpointKey[..separatorIndex], path);
+            return new EndpointSourceMatcher(endpointKey, method, verbPatterns, path);
         }
 
-        public bool IsExercisedBy(string methodBody, Dictionary<string, bool> verbInvocations)
-        {
-            if (!verbInvocations.TryGetValue(_method, out var invoked))
-            {
-                invoked = HasHttpVerbInvocation(methodBody, _method);
-                verbInvocations[_method] = invoked;
-            }
-
-            return invoked && _path.IsMatch(methodBody);
-        }
+        public bool IsExercisedBy(MethodBodyScan scan)
+            => scan.InvokesVerb(_method, _verbPatterns) && _path.IsMatch(scan.Body);
     }
 
-    private static bool HasHttpVerbInvocation(string methodBody, string method)
+    private sealed class MethodBodyScan(string body)
     {
-        var patterns = _verbInvocationPatterns.TryGetValue(method.ToUpperInvariant(), out var known)
-            ? known
-            : BuildVerbInvocationPatterns(method);
-        return patterns.Any(pattern => pattern.IsMatch(methodBody));
+        private readonly Dictionary<string, bool> _verbInvocations = new(StringComparer.Ordinal);
+
+        public string Body { get; } = body;
+
+        public bool InvokesVerb(string method, Regex[] patterns)
+        {
+            if (!_verbInvocations.TryGetValue(method, out var invoked))
+            {
+                invoked = patterns.Any(pattern => pattern.IsMatch(Body));
+                _verbInvocations[method] = invoked;
+            }
+
+            return invoked;
+        }
     }
 
     private static Regex[] BuildVerbInvocationPatterns(string method)
