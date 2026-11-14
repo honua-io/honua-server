@@ -23,6 +23,7 @@ internal sealed class RateLimitingDependencies
     public required ILogger<RateLimitingMiddleware> Logger { get; init; }
     public TimeProvider? TimeProvider { get; init; }
     public ShardedRateLimitCounterStore? CounterStore { get; init; }
+    public PostgresRateLimitCounterStore? PostgresCounterStore { get; init; }
 }
 
 // A server-only request feature; never reconstructed from caller headers.
@@ -63,6 +64,7 @@ internal sealed partial class RateLimitingMiddleware
     private readonly ILogger<RateLimitingMiddleware> _logger;
     private readonly TimeProvider _timeProvider;
     private readonly ShardedRateLimitCounterStore _counterStore;
+    private readonly PostgresRateLimitCounterStore? _postgresCounterStore;
     private long _lastMemoryCapacityLogTicks;
 
     public RateLimitingMiddleware(
@@ -78,6 +80,7 @@ internal sealed partial class RateLimitingMiddleware
         _logger = dependencies.Logger;
         _timeProvider = dependencies.TimeProvider ?? TimeProvider.System;
         _counterStore = dependencies.CounterStore ?? SharedCounterStore;
+        _postgresCounterStore = dependencies.PostgresCounterStore;
     }
 
     internal static int SharedMemoryCounterCount => SharedCounterStore.Count;
@@ -94,21 +97,49 @@ internal sealed partial class RateLimitingMiddleware
         }
 
         var rateLimitKey = DetermineRateLimitKey(context);
-        if (string.IsNullOrEmpty(rateLimitKey) || await CheckRateLimitAsync(rateLimitKey, context, throttle) is not { } rateLimitResult)
+        if (string.IsNullOrEmpty(rateLimitKey))
         {
             await _next(context);
             return;
         }
 
-        if (rateLimitResult.IsAllowed)
+        // Check if request exceeds rate limit
+        RateLimitResult? rateLimitResult;
+        try
+        {
+            rateLimitResult = await CheckRateLimitAsync(rateLimitKey, context, throttle);
+        }
+        catch (Exception exception) when (_postgresCounterStore is not null && exception is not OperationCanceledException and not OutOfMemoryException)
+        {
+            var (keyFamily, keyHash) = SplitRateLimitKey(rateLimitKey);
+            RateLimitingLog.RateLimitCheckFailed(_logger, keyFamily, keyHash, exception);
+            await BackpressureResponseWriter.WriteAsync(
+                context,
+                new BackpressureResponse
+                {
+                    Kind = BackpressureKind.Saturated,
+                    RetryAfterSeconds = 1,
+                    Detail = "Rate-limit state is temporarily unavailable. Please retry shortly."
+                },
+                context.RequestAborted).ConfigureAwait(false);
+            return;
+        }
+
+        if (rateLimitResult is not { } result)
+        {
+            await _next(context);
+            return;
+        }
+
+        if (result.IsAllowed)
         {
             context.Features.Set(Admitted);
-            AddRateLimitHeaders(context, rateLimitResult);
+            AddRateLimitHeaders(context, result);
             await _next(context);
         }
         else
         {
-            await HandleRateLimitExceededAsync(context, rateLimitResult);
+            await HandleRateLimitExceededAsync(context, result);
         }
     }
 
@@ -221,22 +252,26 @@ internal sealed partial class RateLimitingMiddleware
             // A request-throttle branch meters only its throttle; the main pipeline meters general limits.
             if (!_options.Enabled || _requestThrottle is not null)
             {
-                return throttle is { } onlyThrottle ? CheckEndpointLimit(rateLimitKey, onlyThrottle) : null;
+                return throttle is { } onlyThrottle
+                    ? await CheckEndpointLimitAsync(rateLimitKey, onlyThrottle, context.RequestAborted)
+                    : null;
             }
 
+            // Always meter the subject's shared tier/global counter: the ceiling that bounds total
+            // traffic for the subject across every endpoint. Tier resolution (api-key > tenant >
+            // plan, else global default) feeds the same unscoped counter across tasks.
             var (subjectLimit, fromPolicyStore) = await ResolveSubjectLimitAsync(context);
             var subjectPolicy = fromPolicyStore ? RateLimitLabel.PolicyStore : RateLimitLabel.Global;
-            var subjectResult = CheckRateLimitMemory(rateLimitKey.AsSpan(), subjectLimit) with { Label = subjectPolicy };
+            var subjectResult = await CheckSubjectCounterAsync(rateLimitKey, subjectLimit, context.RequestAborted) with { Label = subjectPolicy };
 
             var endpointLimit = throttle ?? (fromPolicyStore ? null : ResolveRouteCategoryLimit(context));
             return endpointLimit is { } scopedLimit
-                ? CombineResults(subjectResult, CheckEndpointLimit(rateLimitKey, scopedLimit))
+                ? CombineResults(subjectResult, await CheckEndpointLimitAsync(rateLimitKey, scopedLimit, context.RequestAborted))
                 : subjectResult;
         }
-        // Intentional catch-all: this is the request-handling boundary for the rate-limit
-        // check (policy-store faults, etc.); allow the request through on failure rather
-        // than blocking legitimate traffic.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        // Process-local deployments retain their existing fail-open behavior. Shared-store
+        // failures propagate to the request boundary, which refuses admission.
+        catch (Exception ex) when (_postgresCounterStore is null && ex is not OperationCanceledException and not OutOfMemoryException)
         {
             var (keyFamily, keyHash) = SplitRateLimitKey(rateLimitKey);
             RateLimitingLog.RateLimitCheckFailed(_logger, keyFamily, keyHash, ex);
@@ -248,6 +283,20 @@ internal sealed partial class RateLimitingMiddleware
                 WindowReset = _timeProvider.GetUtcNow().AddMinutes(1)
             };
         }
+    }
+
+    private Task<RateLimitResult> CheckSubjectCounterAsync(string key, ResolvedRateLimit limit, CancellationToken cancellationToken)
+        => _postgresCounterStore is null
+            ? Task.FromResult(CheckRateLimitMemory(key.AsSpan(), limit))
+            : _postgresCounterStore.AdmitAsync(key, limit, cancellationToken);
+
+    private async Task<RateLimitResult> CheckEndpointLimitAsync(string rateLimitKey, EndpointRateLimit endpointLimit, CancellationToken cancellationToken)
+    {
+        var key = endpointLimit.AddressKey ?? rateLimitKey;
+        var result = _postgresCounterStore is null
+            ? CheckScopedRateLimitMemory(key, endpointLimit.Limit)
+            : await _postgresCounterStore.AdmitAsync($"{key}|policy:{endpointLimit.Limit.Scope}", endpointLimit.Limit, cancellationToken).ConfigureAwait(false);
+        return result with { Label = endpointLimit.Label };
     }
 
     private static RateLimitResult CombineResults(RateLimitResult subject, RateLimitResult endpoint)
@@ -265,9 +314,6 @@ internal sealed partial class RateLimitingMiddleware
 
         return subject.IsAllowed ? endpoint : subject;
     }
-
-    private RateLimitResult CheckEndpointLimit(string rateLimitKey, EndpointRateLimit endpointLimit)
-        => CheckScopedRateLimitMemory(endpointLimit.AddressKey ?? rateLimitKey, endpointLimit.Limit) with { Label = endpointLimit.Label };
 
     private RateLimitResult CheckScopedRateLimitMemory(string rateLimitKey, ResolvedRateLimit endpointLimit)
     {
@@ -333,8 +379,8 @@ internal sealed partial class RateLimitingMiddleware
         {
             policies = await _policyStore.ListPoliciesAsync(context.RequestAborted);
         }
-        // A policy store outage must not disable limiting: fall back to the global default below.
-        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        // A process-local policy store falls back to the global default on failure.
+        catch (Exception ex) when (_postgresCounterStore is null && ex is not OperationCanceledException and not OutOfMemoryException)
         {
             RateLimitingLog.PolicyStoreUnavailable(_logger, ex);
             policies = null;

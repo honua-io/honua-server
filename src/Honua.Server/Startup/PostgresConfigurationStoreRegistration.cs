@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.ControlPlane;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -8,6 +9,7 @@ using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.RateLimiting.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Authentication.ClientCertificates;
+using Honua.Infrastructure.RateLimiting;
 using Honua.Server.Features.Admin.Services;
 using Honua.Server.Features.Infrastructure.Configuration;
 using Honua.Server.Features.Infrastructure.SecurityState;
@@ -31,6 +33,8 @@ internal static class PostgresConfigurationStoreRegistration
             ? provider.GetRequiredService<RequestConfigurationGeneration>() : null!);
         services.TryAddSingleton<PostgresOidcProviderStore>();
         services.TryAddSingleton<PostgresRateLimitPolicyStore>();
+        services.TryAddSingleton<PostgresRateLimitCounterStore>(provider => HasDatabase(provider)
+            ? new PostgresRateLimitCounterStore(provider.GetRequiredService<JobStoreDatabase>()) : null!);
         services.TryAddSingleton<PostgresAgentAuthorityStore>();
         services.TryAddSingleton<IAgentAuthorityStore>(provider => HasDatabase(provider)
             ? provider.GetRequiredService<PostgresAgentAuthorityStore>() : null!);
