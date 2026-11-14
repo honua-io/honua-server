@@ -80,15 +80,14 @@ internal sealed partial class CachingReplicaStore : IReplicaStore
 
         if (!updated)
         {
-            // The caller's read (possibly served from this cache) lost a concurrent sync race.
-            // Evict the cached entry best-effort so the retry reads the winner's cursor from
-            // the authoritative store instead of the stale cached state.
+            // The caller's read lost a concurrent sync race. Evict the cached projection
+            // best-effort; subsequent reads always obtain the winner's state from Postgres.
             try
             {
                 await _cache.RemoveAsync(replica.ReplicaId, cancellationToken).ConfigureAwait(false);
             }
             // Intentionally generic: best-effort cache eviction after a lost compare-and-set
-            // race; the caller already falls back to the authoritative store on retry.
+            // race; the caller reads the authoritative store on retry.
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 Log.CacheRemoveFailed(_logger, replica.ReplicaId, ex);
@@ -113,14 +112,8 @@ internal sealed partial class CachingReplicaStore : IReplicaStore
 
     public async Task<ReplicaState?> GetAsync(string replicaId, CancellationToken cancellationToken = default)
     {
-        // Read-through: cache first
-        var cached = await _cache.GetAsync(replicaId, cancellationToken).ConfigureAwait(false);
-        if (cached != null)
-        {
-            return cached;
-        }
-
-        // Cache miss: fall back to Postgres
+        // Other nodes can unregister a replica or advance its sync cursors without
+        // invalidating this node's memory cache. Always read the authoritative record.
         var record = await _repository.GetAsync(replicaId, cancellationToken).ConfigureAwait(false);
         if (record == null)
         {
