@@ -72,23 +72,16 @@ public sealed partial class ComposeProposalExecutorTests
         Assert.NotEqual(ComposeExecutorCodes.ScopeViolation, response.Code);
     }
 
-    [UnitTest]
-    public void ValidateForProcess_RedisExplicitlyDisabled_PreservesSupportedTopology()
-    {
-        var root = Path.Join(Path.GetTempPath(), "honua-compose-unit", Guid.NewGuid().ToString("N"));
-        var options = ValidOptions(root, Digest('a'));
-        options.RedisService = string.Empty;
-        Assert.Null(options.ValidateForProcess());
-    }
-
-    [UnitTest]
-    public async Task Restart_UnregisteredService_RefusesBeforeDocker()
+    [UnitTheory]
+    [InlineData("compose-manager")]
+    [InlineData("redis")]
+    public async Task Restart_UnregisteredService_RefusesBeforeDocker(string service)
     {
         var root = Path.Join(Path.GetTempPath(), "honua-compose-unit", Guid.NewGuid().ToString("N"));
         var options = ValidOptions(root, Digest('a'));
         var docker = new RecordingDocker();
         using var controller = new ComposeProjectController(options, docker);
-        var result = await controller.ExecuteAsync(new ComposeExecutorRequest { Op = "restart", Service = "compose-manager" });
+        var result = await controller.ExecuteAsync(new ComposeExecutorRequest { Op = "restart", Service = service });
         Assert.False(result.Ok);
         Assert.Equal(ComposeExecutorCodes.ScopeViolation, result.Code);
         Assert.Empty(docker.Argv);
