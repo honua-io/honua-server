@@ -10,6 +10,55 @@ namespace Honua.Db.Postgres.Tests.Features.Import;
 
 public sealed partial class StreamingFileImportStagingTableTests
 {
+    [IntegrationTheory]
+    [InlineData("MultiLineString", "[[[0,0],[1,1]],[[2,2]]]")]
+    [InlineData("Polygon", "[[[0,0],[4,0],[4,4],[0,0]],[[1,1],[2,2]]]")]
+    [InlineData("MultiPolygon", "[[[[0,0],[4,0],[4,4],[0,0]]],[[[1,1],[2,2]]]]")]
+    public async Task ImportFileAsync_CreateOnlyMalformedComponent_DiscardsDataset(string type, string coordinates)
+    {
+        var feature = $$"""{"type":"Feature","geometry":{"type":"{{type}}","coordinates":{{coordinates}}},"properties":{}}""";
+        await AssertInvalidCreateOnlyGeoJsonAsync(feature);
+    }
+
+    [IntegrationTest]
+    public async Task ImportFileAsync_CreateOnlyErrorAfterWarnings_DiscardsDataset()
+    {
+        const string warning = """{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[0,0],[2,2],[0,2],[2,0],[0,0]]]},"properties":{}}""";
+        const string invalid = """{"type":"Feature","geometry":{"type":"Point","coordinates":[1]},"properties":{}}""";
+        await AssertInvalidCreateOnlyGeoJsonAsync(string.Join(",", Enumerable.Repeat(warning, 100).Append(invalid)));
+    }
+
+    private async Task AssertInvalidCreateOnlyGeoJsonAsync(string features)
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("create_only_components");
+        try
+        {
+            await EnsureImportFunctionsAsync();
+            var receiptWritten = false;
+            var input = $$"""{"type":"FeatureCollection","features":[{{features}}]}""";
+            await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(input));
+            var result = await CreateOnlyService(schema).ImportFileAsync(new ImportRequest
+            {
+                FileStream = stream,
+                FileName = "features.geojson",
+                TableName = OverwriteGuardLogicalTable,
+                TargetSchema = schema,
+                SourceSrid = 4326,
+                TargetSrid = 4326,
+                LoadMode = ImportLoadMode.CreateOnly,
+                CommitParticipant = (_, _) => { receiptWritten = true; return ValueTask.CompletedTask; },
+            });
+            result.Success.Should().BeFalse();
+            receiptWritten.Should().BeFalse();
+            (await TableExistsAsync(schema, OverwriteGuardPhysicalTable)).Should().BeFalse();
+            (await StagingRelationsAsync(schema)).Should().BeEmpty();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
     [IntegrationTest]
     public async Task ImportFileAsync_CreateOnlyGpxWithSkippedWaypoint_DiscardsDatasetWithoutReceipt()
     {

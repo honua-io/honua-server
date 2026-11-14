@@ -352,10 +352,9 @@ internal sealed partial class StreamingGeoJsonReader
                     if (_limits.MaxFeaturesPerFile <= 0 || validation.FeatureCount < _limits.MaxFeaturesPerFile)
                     {
                         validation.FeatureCount++;
-                        if (validation.Issues.Count < MaxValidationIssues)
+                        foreach (var issue in ValidateFeature(feature.RootElement, validation.FeatureCount))
                         {
-                            validation.Issues.AddRange(ValidateFeature(feature.RootElement, validation.FeatureCount)
-                                .Take(MaxValidationIssues - validation.Issues.Count));
+                            RetainValidationIssue(validation.Issues, issue);
                         }
                     }
                 }
@@ -531,6 +530,57 @@ internal sealed partial class StreamingGeoJsonReader
         return (features, reader.CurrentState, newProcessingState, lastConsumed);
     }
 
+    private static void RetainValidationIssue(List<ImportValidationIssue> issues, ImportValidationIssue issue)
+    {
+        if (issues.Count < MaxValidationIssues)
+        {
+            issues.Add(issue);
+        }
+        else if (issue.Severity == ImportValidationSeverity.Error &&
+            issues.All(existing => existing.Severity != ImportValidationSeverity.Error))
+        {
+            // A bounded warning list must never conceal a later fatal error.
+            issues[^1] = issue;
+        }
+    }
+
+    private bool HasCompleteGeometryComponents(JsonElement geometry)
+    {
+        if (geometry.ValueKind != JsonValueKind.Object ||
+            !geometry.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String ||
+            !_knownGeometryTypes.Contains(type.GetString()!))
+        {
+            return false;
+        }
+
+        if (type.GetString() == "GeometryCollection")
+        {
+            return geometry.TryGetProperty("geometries", out var children) &&
+                children.ValueKind == JsonValueKind.Array && children.GetArrayLength() > 0 &&
+                children.EnumerateArray().All(HasCompleteGeometryComponents);
+        }
+
+        if (!geometry.TryGetProperty("coordinates", out var coordinates) || coordinates.ValueKind != JsonValueKind.Array)
+        {
+            return false;
+        }
+
+        return type.GetString() switch
+        {
+            "MultiLineString" => coordinates.EnumerateArray().All(line => HasMinimumPositions(line, 2)),
+            "Polygon" => HasCompletePolygonRings(coordinates),
+            "MultiPolygon" => coordinates.EnumerateArray().All(HasCompletePolygonRings),
+            _ => true
+        };
+    }
+
+    private static bool HasCompletePolygonRings(JsonElement polygon) =>
+        polygon.ValueKind == JsonValueKind.Array && polygon.GetArrayLength() > 0 &&
+        polygon.EnumerateArray().All(ring => HasMinimumPositions(ring, 4));
+
+    private static bool HasMinimumPositions(JsonElement positions, int minimum) =>
+        positions.ValueKind == JsonValueKind.Array && positions.GetArrayLength() >= minimum;
+
     private List<ImportValidationIssue> ValidateFeature(JsonElement root, int featureIndex)
     {
         var issues = new List<ImportValidationIssue>(1);
@@ -592,7 +642,7 @@ internal sealed partial class StreamingGeoJsonReader
             return issues;
         }
 
-        var geometry = ParseGeometry(geometryElement);
+        var geometry = HasCompleteGeometryComponents(geometryElement) ? ParseGeometry(geometryElement) : null;
         if (geometry is null)
         {
             issues.Add(ImportValidationIssue.Create(
