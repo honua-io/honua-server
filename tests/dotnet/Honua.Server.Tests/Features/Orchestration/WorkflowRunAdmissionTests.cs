@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Diagnostics.Metrics;
 using System.Security.Claims;
 using FluentAssertions;
 using Honua.Core.Features.Authorization.Domain;
@@ -52,6 +53,55 @@ public sealed class WorkflowRunAdmissionTests
 
         replayed.Should().BeEquivalentTo(running);
         (await otherStore.ListByWorkflowAsync(definition.WorkflowId)).Should().ContainSingle();
+    }
+
+    [IntegrationTest]
+    public async Task CreateRunAsync_CronReplay_PreservesProgressAndCountsOnlyOneCreation()
+    {
+        await using var host = CreateHost();
+        await host.InitializeAsync();
+        var definition = Definition();
+        var progress = new FakeProgressStore();
+        var engine = Engine(host.GetService<IWorkflowRunStore>(), progress: progress);
+        var creationCounter = OrchestrationTelemetry.RunsCreated;
+        long creations = 0;
+        using var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, meterListener) =>
+            {
+                if (ReferenceEquals(instrument, creationCounter))
+                {
+                    meterListener.EnableMeasurementEvents(instrument);
+                }
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((_, value, tags, _) =>
+        {
+            foreach (var tag in tags)
+            {
+                if (tag.Key == OrchestrationTelemetry.Tags.WorkflowId
+                    && Equals(tag.Value, definition.WorkflowId))
+                {
+                    Interlocked.Add(ref creations, value);
+                }
+            }
+        });
+        listener.Start();
+        var created = await engine.CreateRunAsync(definition, WorkflowTriggerKind.Cron, Requester, Occurrence(FireTime));
+        var runningProgress = WorkflowProgress.CreateForPendingRun(
+            created.RunId, definition.WorkflowId, 1, created.CreatedAt) with
+        {
+            RunStatus = WorkflowRunStatus.Running,
+            CurrentPhase = "Extracting"
+        };
+        await progress.SetProgressAsync(created.RunId, runningProgress);
+
+        var replayed = await engine.CreateRunAsync(definition, WorkflowTriggerKind.Cron, Requester, Occurrence(FireTime));
+
+        replayed.RunId.Should().Be(created.RunId);
+        progress.Snapshot.Should().ContainSingle();
+        progress.Snapshot[created.RunId].Should().BeSameAs(runningProgress);
+        Interlocked.Read(ref creations).Should().Be(1);
     }
 
     [IntegrationTest]
@@ -234,8 +284,8 @@ public sealed class WorkflowRunAdmissionTests
     private static Dictionary<string, string> Occurrence(string fireTime) => new() { ["scheduler.fire_time"] = fireTime };
 
     private static WorkflowOrchestrationEngine Engine(
-        IWorkflowRunStore store, FakeWorkflowJobExecutor? executor = null) => new(
-        store, new FakeWorkflowDefinitionStore(), executor ?? new FakeWorkflowJobExecutor(), new FakeProgressStore(),
+        IWorkflowRunStore store, FakeWorkflowJobExecutor? executor = null, FakeProgressStore? progress = null) => new(
+        store, new FakeWorkflowDefinitionStore(), executor ?? new FakeWorkflowJobExecutor(), progress ?? new FakeProgressStore(),
         TimeProvider.System, NullLogger<WorkflowOrchestrationEngine>.Instance);
 
     private static WorkflowDefinition Definition() => new()
