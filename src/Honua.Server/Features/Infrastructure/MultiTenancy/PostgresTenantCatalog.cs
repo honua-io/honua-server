@@ -19,7 +19,7 @@ internal sealed class PostgresTenantCatalog(JobStoreDatabase database) : ITenant
         => database.ExecuteAsync<TenantRecord?>(async (connection, _, token) =>
         {
             await using var command = new NpgsqlCommand($"SELECT body FROM {_table} WHERE tenant_key = @key", connection);
-            command.Parameters.AddWithValue("key", tenantId.ToUpperInvariant());
+            command.Parameters.AddWithValue("key", OrdinalIgnoreCaseKey.Create(tenantId));
             var body = await command.ExecuteScalarAsync(token).ConfigureAwait(false);
             return body is string json ? Read(json) : null;
         }, StatementRepeat.SafeToRepeat, cancellationToken);
@@ -47,7 +47,7 @@ internal sealed class PostgresTenantCatalog(JobStoreDatabase database) : ITenant
                 INSERT INTO {_table} (tenant_key, creation_id, body) VALUES (@key, @creation, @body)
                 ON CONFLICT (tenant_key) DO NOTHING RETURNING creation_id
                 """, connection);
-            command.Parameters.AddWithValue("key", tenant.TenantId.ToUpperInvariant());
+            command.Parameters.AddWithValue("key", OrdinalIgnoreCaseKey.Create(tenant.TenantId));
             command.Parameters.AddWithValue("creation", creationId);
             command.Parameters.AddWithValue("body", NpgsqlDbType.Jsonb, body);
             if (await command.ExecuteScalarAsync(token).ConfigureAwait(false) is Guid)
@@ -56,7 +56,7 @@ internal sealed class PostgresTenantCatalog(JobStoreDatabase database) : ITenant
             }
             // A retry after an ambiguous commit must retain the original successful result.
             await using var existing = new NpgsqlCommand($"SELECT creation_id FROM {_table} WHERE tenant_key = @key", connection);
-            existing.Parameters.AddWithValue("key", tenant.TenantId.ToUpperInvariant());
+            existing.Parameters.AddWithValue("key", OrdinalIgnoreCaseKey.Create(tenant.TenantId));
             return await existing.ExecuteScalarAsync(token).ConfigureAwait(false) is Guid stored && stored == creationId;
         }, StatementRepeat.SafeToRepeat, cancellationToken);
     }
@@ -67,7 +67,7 @@ internal sealed class PostgresTenantCatalog(JobStoreDatabase database) : ITenant
         return database.ExecuteAsync<TenantRecord?>(async (connection, _, token) =>
         {
             await using var command = new NpgsqlCommand($"UPDATE {_table} SET body = @body WHERE tenant_key = @key", connection);
-            command.Parameters.AddWithValue("key", tenant.TenantId.ToUpperInvariant());
+            command.Parameters.AddWithValue("key", OrdinalIgnoreCaseKey.Create(tenant.TenantId));
             command.Parameters.AddWithValue("body", NpgsqlDbType.Jsonb, body);
             return await command.ExecuteNonQueryAsync(token).ConfigureAwait(false) == 0 ? null : tenant;
         }, StatementRepeat.NotAfterSend, cancellationToken);

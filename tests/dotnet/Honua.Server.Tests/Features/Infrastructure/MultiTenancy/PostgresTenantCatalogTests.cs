@@ -73,6 +73,26 @@ public sealed class PostgresTenantCatalogTests(DatabaseFixtureAdapter database) 
         (await reader.ListAsync()).Select(item => item.TenantId).Should().Equal("ALPHA", "Zulu");
     }
 
+    [IntegrationTest]
+    public async Task UnicodeIdentity_MatchesInMemoryCatalogForCreateLookupAndUpdate()
+    {
+        var shared = Store();
+        var local = new InMemoryTenantCatalog();
+        string[] ids = ["s", "ſ", "i", "ı", "k", "K", "μ", "µ", "𐐀", "𐐨"];
+        foreach (var id in ids)
+        {
+            (await shared.TryAddAsync(Tenant(id))).Should().Be(await local.TryAddAsync(Tenant(id)), id);
+        }
+        foreach (var id in ids)
+        {
+            (await shared.GetAsync(id)).Should().BeEquivalentTo(await local.GetAsync(id), id);
+            var update = Tenant(id) with { DisplayName = "updated " + id };
+            (await shared.UpdateAsync(update)).Should().BeEquivalentTo(await local.UpdateAsync(update), id);
+            (await shared.GetAsync(id)).Should().BeEquivalentTo(await local.GetAsync(id), id);
+        }
+        (await shared.ListAsync()).Should().BeEquivalentTo(await local.ListAsync());
+    }
+
     private PostgresTenantCatalog Store() => new(new JobStoreDatabase(database.DataSource, _schema));
 
     private static TenantRecord Tenant(string id) => new()
