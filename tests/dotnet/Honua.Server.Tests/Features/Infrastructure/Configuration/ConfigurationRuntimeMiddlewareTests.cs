@@ -55,7 +55,8 @@ public sealed class ConfigurationRuntimeMiddlewareTests
         var resolutions = 0;
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddSingleton(NpgsqlDataSource.Create("Host=localhost;Database=unmigrated;Username=test;Password=test"));
+        await using var dataSource = NpgsqlDataSource.Create("Host=localhost;Database=unmigrated;Username=test;Password=test");
+        services.AddSingleton(dataSource);
         services.AddSingleton<ConfigurationRuntimeRefresh>(_ =>
         {
             resolutions++;
