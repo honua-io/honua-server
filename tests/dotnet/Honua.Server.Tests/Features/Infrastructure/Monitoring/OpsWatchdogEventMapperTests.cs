@@ -41,6 +41,12 @@ public sealed class OpsWatchdogEventMapperTests
     [InlineData("honua.watchdog", "unknown.source")]
     [InlineData("18425bb2-1777-4560-b17f-5e24dcb4d176", "")]
     [InlineData("\"severity\":\"Info\"", "\"severity\":\"unknown\"")]
+    [InlineData("\"schemaVersion\":1", "\"schemaVersion\":\"1\"")]
+    [InlineData("\"stage\":\"recovered\"", "\"stage\":\"unknown\"")]
+    [InlineData("\"stage\":\"recovered\"", "\"stage\":\"diagnosed:\"")]
+    [InlineData("18425bb2-1777-4560-b17f-5e24dcb4d176", "not-an-incident-id")]
+    [InlineData("2026-11-14T03:00:00Z", "invalid-time")]
+    [InlineData(":service/cluster/server", ":task/cluster/server")]
     [Operation(Operations.TestInfrastructure)]
     public void Map_UnsupportedOrIncompleteIncident_DoesNotInventFinding(string original, string replacement)
     {
@@ -50,12 +56,12 @@ public sealed class OpsWatchdogEventMapperTests
         OpsWatchdogEventMapper.Map(document.RootElement).Should().BeNull();
     }
 
-    private static JsonDocument Envelope(string stage, string severity) => JsonDocument.Parse($$"""
+    private static JsonDocument Envelope(string stage, string severity) => JsonDocument.Parse($$$$$"""
         {"version":"0","id":"watchdog-event-1","source":"honua.watchdog","detail-type":"Honua watchdog incident",
          "time":"2026-11-14T03:00:00Z","region":"us-east-1",
          "resources":["arn:aws:ecs:us-east-1:123456789012:service/cluster/server"],
          "detail":{"schemaVersion":1,"stackName":"example","incidentId":"18425bb2-1777-4560-b17f-5e24dcb4d176",
-         "stage":"{{stage}}","severity":"{{severity}}","diagnosis":"server_unhealthy","action":"restart",
+         "stage":"{{{{{stage}}}}}","severity":"{{{{{severity}}}}}","diagnosis":"server_unhealthy","action":"restart",
          "message":"Recovery observed after 360 seconds; requested restart preceded recovery.","availability":"Standard",
          "recovery":{"durationSeconds":360,"lastAction":{"type":"restart","at":1794624840,"outcome":"requested"}}}}
         """);
