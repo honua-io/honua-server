@@ -23,7 +23,7 @@ public sealed class PostgresTenantUsageMeterTests(DatabaseFixtureAdapter databas
     {
         await database.CreateSchemaUnderLockAsync(_schema);
         await using var stream = typeof(PostgresTenantUsageMeter).Assembly.GetManifestResourceStream(
-            "Honua.Server.Migrations.166_CreateTenantUsageCounts.sql")
+            "Honua.Server.Migrations.179_CreateTenantUsageCounts.sql")
             ?? throw new InvalidOperationException("Tenant usage migration is missing.");
         using var reader = new StreamReader(stream);
         await database.ExecuteDdlUnderLockAsync((await reader.ReadToEndAsync())
