@@ -7,6 +7,7 @@ defect it is written for.
 
 from __future__ import annotations
 
+import copy
 import importlib.util
 import json
 import os
@@ -135,6 +136,65 @@ def check_failure_injections(config: dict[str, Any]) -> None:
         raise FixtureError(f"the time budget loader accepted {broken!r}")
 
 
+
+def check_recovered_source_owners(config: dict[str, Any]) -> None:
+    """The fifteen retired over-budget parents retain a runnable PR owner for every source trigger."""
+    fixture_dir = REPO_ROOT / "scripts/ci/fixtures"
+    timings = json.loads((fixture_dir / "pr-budget-partition-timings.json").read_text())
+    contracts = {contract["originalShard"]["name"]: contract for contract in
+                 json.loads((fixture_dir / "full-run-capacity-contracts.json").read_text())}
+    limit = budget_module.load_time_budget(config)["max_shard_minutes"]
+    paths = set()
+    for timing in timings:
+        contract = contracts[timing["parent"]]
+        original = contract["originalShard"]
+        if original["dispatch_rank"] <= limit:
+            raise FixtureError(f"partition parent was not over budget: {original['name']}")
+        if {child["name"] for child in timing["children"]} != set(contract["children"]):
+            raise FixtureError(f"timing children differ from contract: {original['name']}")
+        overhead = max(1, timing["parentJobRankMinutes"] - timing["testStepMinutes"])
+        if abs(overhead - timing["repeatedJobOverheadMinutes"]) > 0.001:
+            raise FixtureError("repeated job overhead differs from observed parent timing")
+        for child in timing["children"]:
+            estimate = child["estimatedJobMinutes"]
+            weighted = child["spanMinutes"] + overhead
+            if not weighted - 0.001 <= estimate <= weighted + 0.101:
+                raise FixtureError(f"estimate omits repeated setup or rounding: {child['name']}")
+            if contract["estimatedRanks"]["ranks"][child["name"]] != estimate:
+                raise FixtureError(f"timing estimate differs from partition contract: {child['name']}")
+        paths.update(path for path in original["paths"] if path.startswith("src/"))
+    if not paths:
+        raise FixtureError("source-ownership fixture is empty")
+    for path in sorted(paths):
+        probe = path + "AffectedShardsFixtureProbe.cs" if path.endswith("/") else path
+        candidates = [shard for shard in config["shards"] if selector.count_path_hits(shard, [probe])]
+        if not any(shard["dispatch_rank"] <= limit for shard in candidates):
+            raise FixtureError(f"source trigger lost its last in-budget owner: {path}")
+        result = select_within_budget(config, [probe], shard_fixtures.router(config, [probe]))
+        selected = set(result["shards"])
+        if not any(shard["name"] in selected and selector.count_path_hits(shard, [probe])
+                   for shard in config["shards"]):
+            raise FixtureError(f"source trigger has no selected executing owner: {path}")
+
+
+def check_recovered_owner_mutations(config: dict[str, Any]) -> None:
+    timings = json.loads((REPO_ROOT / "scripts/ci/fixtures/pr-budget-partition-timings.json").read_text())
+    names = {child["name"] for timing in timings for child in timing["children"]}
+    for mutation in ("rank", "trigger"):
+        broken = copy.deepcopy(config)
+        for shard in broken["shards"]:
+            if shard["name"] in names:
+                if mutation == "rank":
+                    shard["dispatch_rank"] = 11
+                else:
+                    shard["paths"] = []
+        try:
+            check_recovered_source_owners(broken)
+        except FixtureError:
+            continue
+        raise FixtureError(f"source ownership accepted {mutation} regression")
+
+
 def main() -> int:
     config = selector.load_config(shard_fixtures.CONFIG_PATH)
     check_budget_bounds_the_selection(config)
@@ -142,6 +202,8 @@ def main() -> int:
     check_all_deferred_selection_skips_offline(config)
     check_all_deferred_selection_through_the_cli(config)
     check_failure_injections(config)
+    check_recovered_source_owners(config)
+    check_recovered_owner_mutations(config)
     limit = budget_module.load_time_budget(config)["max_shard_minutes"]
     selectable = sum(shard["dispatch_rank"] <= limit for shard in config["shards"])
     print(f"shard-time-budget=ok (selects {selectable} and defers {len(config['shards']) - selectable} "

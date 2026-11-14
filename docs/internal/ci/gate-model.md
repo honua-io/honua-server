@@ -925,6 +925,35 @@ children, enter it. Of 794 shard source paths, 666 now have an owner that fits t
 budget (was 583): 140 gained one and 57 lost their last one, all owned by 15 shards
 now above 10 minutes, whose split is tracked in #7678.
 
+### Recovering PR owners after the measured-rank refresh (#7678)
+
+Fifteen parents above the 10-minute PR shard budget are replaced by 43 children.
+The shard map grows from 164 to 192 jobs on a full run; PR selection retains its
+six-job and 45-runner-minute limits. No tests move out of the full trunk run.
+The original projects, paths, tiers, CPU limits, timeouts and reporting policies
+are retained. Whole classes stay together except the oversized VectorTile,
+ImageServer endpoint and Catalog endpoint classes, which split by method.
+Every family has a residual child for future methods and classes.
+
+Passing full run `43580101834` supplies the TRX class spans, or method spans for
+those oversized classes. Each child's estimate adds repeated job overhead:
+`max(1 minute, parent median job rank - observed parent test-step duration)`,
+then rounds up to a tenth of a minute. These are estimates, not measured child
+runtimes. The timing fixture records the run, source SHA, TRX checksum, spans and
+overhead; the next passing full trunk run must refresh child ranks.
+
+Estimated in-budget owners rise from 98/164 to 141/192 shards. Of 794 configured
+path prefixes, 729 now have an explicitly listed in-budget owner (was 666);
+prefix matching gives 781 an in-budget owner (was 738). Among 252 `src/` prefixes,
+251 have an in-budget owner (was 240). No previously covered prefix loses one.
+The sum of dispatch ranks rises from 1,603 to 1,730.4 runner-minutes, including
+repeated setup. The cut restores PR feedback at this estimated full-run cost;
+live before/after child minutes and runner counts remain pending the next full
+trunk run. The time-budget fixture exercises actual selection for every source
+trigger inherited by these parents and rejects rank or trigger regressions.
+Method partition fixtures retain exact union, disjointness, future-test ownership
+and failure injections. Image-selection fixtures check every renamed child.
+
 ### Standalone tooling in affected producer builds
 
 The affected producer keeps solution members in its managed solution filter. The

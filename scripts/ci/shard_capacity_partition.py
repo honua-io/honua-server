@@ -59,8 +59,10 @@ def check_partition(source, original, children):
         if entry["csproj"] != original["csproj"]:
             continue
         fqn = entry["fqn"]
-        owners = [coverage._eval(expression, fqn) for expression in parsed]
-        assert sum(owners) == int(coverage._eval(parent, fqn)), f"Class ownership changed: {fqn}"
+        # Probe a method so boundary-safe class prefixes ending in a dot work too.
+        probe = fqn + "." + future_method
+        owners = [coverage._eval(expression, probe) for expression in parsed]
+        assert sum(owners) == int(coverage._eval(parent, probe)), f"Class ownership changed: {fqn}"
         for method in entry["methods"] | {future_method}:
             name = fqn + "." + method
             expected_owners = owners if coverage._eval(parent, name) else [False] * len(parsed)

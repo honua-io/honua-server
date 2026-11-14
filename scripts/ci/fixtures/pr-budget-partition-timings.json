@@ -1,0 +1,382 @@
+[
+  {
+    "parent": "Core and Cloud Contracts",
+    "run": 43580101834,
+    "sourceSha": "e6318f6f070bd1553b924ffae0e29e9c3f3b4d36",
+    "trxSha256": "c469ce0f93e9fed178c2f8cf521de91c386fb996debda66568ff6d0d9722195b",
+    "parentJobRankMinutes": 15.4,
+    "testStepMinutes": 11.5167,
+    "repeatedJobOverheadMinutes": 3.8833,
+    "children": [
+      {
+        "name": "Core and Cloud Contracts 1",
+        "spanMinutes": 5.6161,
+        "estimatedJobMinutes": 9.5
+      },
+      {
+        "name": "Core and Cloud Contracts 2",
+        "spanMinutes": 5.6158,
+        "estimatedJobMinutes": 9.5
+      },
+      {
+        "name": "Core and Cloud Contracts 3",
+        "spanMinutes": 5.6073,
+        "estimatedJobMinutes": 9.5
+      },
+      {
+        "name": "Core and Cloud Contracts 4",
+        "spanMinutes": 2.6656,
+        "estimatedJobMinutes": 6.6
+      }
+    ]
+  },
+  {
+    "parent": "STAC and API Governance",
+    "run": 43580101834,
+    "sourceSha": "e6318f6f070bd1553b924ffae0e29e9c3f3b4d36",
+    "trxSha256": "45e516497310db873a3429d2debe60733fa2d6611d0d3d81b17de31cfa9142a9",
+    "parentJobRankMinutes": 13.4,
+    "testStepMinutes": 10.0333,
+    "repeatedJobOverheadMinutes": 3.3667,
+    "children": [
+      {
+        "name": "STAC and API Governance 1",
+        "spanMinutes": 5.986,
+        "estimatedJobMinutes": 9.4
+      },
+      {
+        "name": "STAC and API Governance 2",
+        "spanMinutes": 3.8843,
+        "estimatedJobMinutes": 7.3
+      }
+    ]
+  },
+  {
+    "parent": "Server Features Console Sessions and Access",
+    "run": 43580101834,
+    "sourceSha": "e6318f6f070bd1553b924ffae0e29e9c3f3b4d36",
+    "trxSha256": "bfe6da594b8073399f9eb046c03279b53cdcca7e7d7e247d81197633b3e64ad3",
+    "parentJobRankMinutes": 12.5,
+    "testStepMinutes": 6.6667,
+    "repeatedJobOverheadMinutes": 5.8333,
+    "children": [
+      {
+        "name": "Server Features Console Sessions and Access 1",
+        "spanMinutes": 2.5274,
+        "estimatedJobMinutes": 8.4
+      },
+      {
+        "name": "Server Features Console Sessions and Access 2",
+        "spanMinutes": 2.465,
+        "estimatedJobMinutes": 8.3
+      },
+      {
+        "name": "Server Features Console Sessions and Access 3",
+        "spanMinutes": 1.5217,
+        "estimatedJobMinutes": 7.4
+      }
+    ]
+  },
+  {
+    "parent": "Server Features Console and Alerts",
+    "run": 43580101834,
+    "sourceSha": "e6318f6f070bd1553b924ffae0e29e9c3f3b4d36",
+    "trxSha256": "7192481fdf4456a69641a63da2ca035c91739a79ab61e653cbe74460c0334b6b",
+    "parentJobRankMinutes": 13.1,
+    "testStepMinutes": 9.7667,
+    "repeatedJobOverheadMinutes": 3.3333,
+    "children": [
+      {
+        "name": "Server Features Console and Alerts 1",
+        "spanMinutes": 6.1663,
+        "estimatedJobMinutes": 9.5
+      },
+      {
+        "name": "Server Features Console and Alerts 2",
+        "spanMinutes": 3.4857,
+        "estimatedJobMinutes": 6.9
+      }
+    ]
+  },
+  {
+    "parent": "OGC API Maps Rendering and Records",
+    "run": 43580101834,
+    "sourceSha": "e6318f6f070bd1553b924ffae0e29e9c3f3b4d36",
+    "trxSha256": "7971706375a70e1e25e19df05801dba9a12bdd39505c04a800ae4b72f9741305",
+    "parentJobRankMinutes": 11.5,
+    "testStepMinutes": 9.95,
+    "repeatedJobOverheadMinutes": 1.55,
+    "children": [
+      {
+        "name": "OGC API Maps Rendering and Records 1",
+        "spanMinutes": 7.7066,
+        "estimatedJobMinutes": 9.3
+      },
+      {
+        "name": "OGC API Maps Rendering and Records 2",
+        "spanMinutes": 3.438,
+        "estimatedJobMinutes": 5.0
+      }
+    ]
+  },
+  {
+    "parent": "OGC API Tiles Coverages and Processes",
+    "run": 43580101834,
+    "sourceSha": "e6318f6f070bd1553b924ffae0e29e9c3f3b4d36",
+    "trxSha256": "c43e9ee351a5d2c60a79fa38fa09ccc4033258296656c9e18caeccd08eac8852",
+    "parentJobRankMinutes": 16.6,
+    "testStepMinutes": 14.8,
+    "repeatedJobOverheadMinutes": 1.8,
+    "children": [
+      {
+        "name": "OGC API Tiles Coverages and Processes 1",
+        "spanMinutes": 7.6894,
+        "estimatedJobMinutes": 9.5
+      },
+      {
+        "name": "OGC API Tiles Coverages and Processes 2",
+        "spanMinutes": 7.6994,
+        "estimatedJobMinutes": 9.5
+      },
+      {
+        "name": "OGC API Tiles Coverages and Processes 3",
+        "spanMinutes": 2.7244,
+        "estimatedJobMinutes": 4.6
+      }
+    ]
+  },
+  {
+    "parent": "OGC API Tiles Endpoints and CRS",
+    "run": 43580101834,
+    "sourceSha": "e6318f6f070bd1553b924ffae0e29e9c3f3b4d36",
+    "trxSha256": "67be8d12ba84701097c88d8d90a55fd9b44c149fe9bfa53db8111258c0c5f6cf",
+    "parentJobRankMinutes": 11.9,
+    "testStepMinutes": 8.2667,
+    "repeatedJobOverheadMinutes": 3.6333,
+    "children": [
+      {
+        "name": "OGC API Tiles Endpoints and CRS 1",
+        "spanMinutes": 5.2868,
+        "estimatedJobMinutes": 9.0
+      },
+      {
+        "name": "OGC API Tiles Endpoints and CRS 2",
+        "spanMinutes": 2.9027,
+        "estimatedJobMinutes": 6.6
+      }
+    ]
+  },
+  {
+    "parent": "GeoServices Geometry VectorTile and Versioning",
+    "run": 43580101834,
+    "sourceSha": "e6318f6f070bd1553b924ffae0e29e9c3f3b4d36",
+    "trxSha256": "004f050244eae07589d3c07099a1e72dca03269993ca15c190fc173008959ee3",
+    "parentJobRankMinutes": 21.3,
+    "testStepMinutes": 18.0333,
+    "repeatedJobOverheadMinutes": 3.2667,
+    "children": [
+      {
+        "name": "GeoServices Geometry VectorTile and Versioning 1",
+        "spanMinutes": 6.2292,
+        "estimatedJobMinutes": 9.5
+      },
+      {
+        "name": "GeoServices Geometry VectorTile and Versioning 2",
+        "spanMinutes": 6.229,
+        "estimatedJobMinutes": 9.5
+      },
+      {
+        "name": "GeoServices Geometry VectorTile and Versioning 3",
+        "spanMinutes": 6.233,
+        "estimatedJobMinutes": 9.5
+      },
+      {
+        "name": "GeoServices Geometry VectorTile and Versioning 4",
+        "spanMinutes": 6.2328,
+        "estimatedJobMinutes": 9.5
+      },
+      {
+        "name": "GeoServices Geometry VectorTile and Versioning 5",
+        "spanMinutes": 6.1858,
+        "estimatedJobMinutes": 9.5
+      }
+    ]
+  },
+  {
+    "parent": "GeoServices Versioning",
+    "run": 43580101834,
+    "sourceSha": "e6318f6f070bd1553b924ffae0e29e9c3f3b4d36",
+    "trxSha256": "deff36517566ceae2f37a2d505294679678064809946ae8d049282c9a3224f29",
+    "parentJobRankMinutes": 11.8,
+    "testStepMinutes": 8.2833,
+    "repeatedJobOverheadMinutes": 3.5167,
+    "children": [
+      {
+        "name": "GeoServices Versioning 1",
+        "spanMinutes": 5.7982,
+        "estimatedJobMinutes": 9.4
+      },
+      {
+        "name": "GeoServices Versioning 2",
+        "spanMinutes": 2.2205,
+        "estimatedJobMinutes": 5.8
+      }
+    ]
+  },
+  {
+    "parent": "GeoServices ImageServer",
+    "run": 43580101834,
+    "sourceSha": "e6318f6f070bd1553b924ffae0e29e9c3f3b4d36",
+    "trxSha256": "18e59953b2ad4e72130bd8299dab2b90d291ad3e66596003a64e03b41102906c",
+    "parentJobRankMinutes": 31.4,
+    "testStepMinutes": 28.2167,
+    "repeatedJobOverheadMinutes": 3.1833,
+    "children": [
+      {
+        "name": "GeoServices ImageServer 1",
+        "spanMinutes": 6.2628,
+        "estimatedJobMinutes": 9.5
+      },
+      {
+        "name": "GeoServices ImageServer 2",
+        "spanMinutes": 6.3166,
+        "estimatedJobMinutes": 9.5
+      },
+      {
+        "name": "GeoServices ImageServer 3",
+        "spanMinutes": 6.2366,
+        "estimatedJobMinutes": 9.5
+      },
+      {
+        "name": "GeoServices ImageServer 4",
+        "spanMinutes": 6.315,
+        "estimatedJobMinutes": 9.5
+      },
+      {
+        "name": "GeoServices ImageServer 5",
+        "spanMinutes": 2.9972,
+        "estimatedJobMinutes": 6.2
+      }
+    ]
+  },
+  {
+    "parent": "GeoServices Catalog and ImageServer Support",
+    "run": 43580101834,
+    "sourceSha": "e6318f6f070bd1553b924ffae0e29e9c3f3b4d36",
+    "trxSha256": "db757d4ad633d410f8406b778c90ce5787a71b7cdf1bc6234b80381ab210fd04",
+    "parentJobRankMinutes": 18.4,
+    "testStepMinutes": 16.5333,
+    "repeatedJobOverheadMinutes": 1.8667,
+    "children": [
+      {
+        "name": "GeoServices Catalog and ImageServer Support 1",
+        "spanMinutes": 7.6044,
+        "estimatedJobMinutes": 9.5
+      },
+      {
+        "name": "GeoServices Catalog and ImageServer Support 2",
+        "spanMinutes": 7.6317,
+        "estimatedJobMinutes": 9.5
+      },
+      {
+        "name": "GeoServices Catalog and ImageServer Support 3",
+        "spanMinutes": 7.5996,
+        "estimatedJobMinutes": 9.5
+      },
+      {
+        "name": "GeoServices Catalog and ImageServer Support 4",
+        "spanMinutes": 7.572,
+        "estimatedJobMinutes": 9.5
+      },
+      {
+        "name": "GeoServices Catalog and ImageServer Support 5",
+        "spanMinutes": 0.5578,
+        "estimatedJobMinutes": 2.5
+      }
+    ]
+  },
+  {
+    "parent": "GeoServices ImageServer Rendering and Support",
+    "run": 43580101834,
+    "sourceSha": "e6318f6f070bd1553b924ffae0e29e9c3f3b4d36",
+    "trxSha256": "3a075aab1e6dfef484caefb9d87ce6154f5bee2756e2b85a213b208eaa42f805",
+    "parentJobRankMinutes": 15.0,
+    "testStepMinutes": 11.6833,
+    "repeatedJobOverheadMinutes": 3.3167,
+    "children": [
+      {
+        "name": "GeoServices ImageServer Rendering and Support 1",
+        "spanMinutes": 6.0847,
+        "estimatedJobMinutes": 9.5
+      },
+      {
+        "name": "GeoServices ImageServer Rendering and Support 2",
+        "spanMinutes": 5.6361,
+        "estimatedJobMinutes": 9.0
+      }
+    ]
+  },
+  {
+    "parent": "GeoServices ImageServer Raster Rendering",
+    "run": 43580101834,
+    "sourceSha": "e6318f6f070bd1553b924ffae0e29e9c3f3b4d36",
+    "trxSha256": "c0553132a68710ac6dd02f2cf0614a19ceedcd3201bf394976a2f0f5ee2779ba",
+    "parentJobRankMinutes": 12.4,
+    "testStepMinutes": 9.8667,
+    "repeatedJobOverheadMinutes": 2.5333,
+    "children": [
+      {
+        "name": "GeoServices ImageServer Raster Rendering 1",
+        "spanMinutes": 6.7207,
+        "estimatedJobMinutes": 9.3
+      },
+      {
+        "name": "GeoServices ImageServer Raster Rendering 2",
+        "spanMinutes": 3.0673,
+        "estimatedJobMinutes": 5.7
+      }
+    ]
+  },
+  {
+    "parent": "Raster Serving Scene Geometry and Terrain",
+    "run": 43580101834,
+    "sourceSha": "e6318f6f070bd1553b924ffae0e29e9c3f3b4d36",
+    "trxSha256": "b95ac902b7f9f706973c3147ae28369299b6a2275ff2e6b2136fad5ef85fbd4e",
+    "parentJobRankMinutes": 13.8,
+    "testStepMinutes": 10.0167,
+    "repeatedJobOverheadMinutes": 3.7833,
+    "children": [
+      {
+        "name": "Raster Serving Scene Geometry and Terrain 1",
+        "spanMinutes": 5.4339,
+        "estimatedJobMinutes": 9.3
+      },
+      {
+        "name": "Raster Serving Scene Geometry and Terrain 2",
+        "spanMinutes": 4.3852,
+        "estimatedJobMinutes": 8.2
+      }
+    ]
+  },
+  {
+    "parent": "Elevation and Terrain Analysis",
+    "run": 43580101834,
+    "sourceSha": "e6318f6f070bd1553b924ffae0e29e9c3f3b4d36",
+    "trxSha256": "480ddf79897605f1db1b341f2235a8050dd5a44362485b75b9fe5206aa7dd5a3",
+    "parentJobRankMinutes": 10.8,
+    "testStepMinutes": 9.0167,
+    "repeatedJobOverheadMinutes": 1.7833,
+    "children": [
+      {
+        "name": "Elevation and Terrain Analysis 1",
+        "spanMinutes": 6.6133,
+        "estimatedJobMinutes": 8.4
+      },
+      {
+        "name": "Elevation and Terrain Analysis 2",
+        "spanMinutes": 2.2914,
+        "estimatedJobMinutes": 4.1
+      }
+    ]
+  }
+]
