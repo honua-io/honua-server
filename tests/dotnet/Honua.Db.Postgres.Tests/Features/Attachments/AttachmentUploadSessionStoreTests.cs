@@ -148,12 +148,12 @@ public sealed partial class AttachmentUploadSessionStoreTests(PostgresFixture fi
                 root = root.Parent;
             }
             var sql = await File.ReadAllTextAsync(Path.Join(root!.FullName,
-                "src", "Honua.Server", "Migrations", "162_CreateAttachmentUploadSessions.sql"));
+                "src", "Honua.Server", "Migrations", "181_CreateAttachmentUploadSessions.sql"));
             await using var connection = await fixture.DataSource.OpenConnectionAsync();
             await using var command = new NpgsqlCommand(sql.Replace("$HonuaSchema$", $"\"{schema}\"", StringComparison.Ordinal), connection);
             await command.ExecuteNonQueryAsync();
             var publicationSql = await File.ReadAllTextAsync(Path.Join(root.FullName,
-                "src", "Honua.Server", "Migrations", "165_AddAttachmentPublicationScope.sql"));
+                "src", "Honua.Server", "Migrations", "184_AddAttachmentPublicationScope.sql"));
             await using var publicationCommand = new NpgsqlCommand(publicationSql.Replace("$HonuaSchema$", $"\"{schema}\"", StringComparison.Ordinal), connection);
             await publicationCommand.ExecuteNonQueryAsync();
             await action(CreateStore(schema), schema);
