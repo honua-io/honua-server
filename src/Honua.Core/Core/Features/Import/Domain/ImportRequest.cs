@@ -11,6 +11,9 @@ public enum ImportLoadMode
     Append = 1,
 
     Upsert = 2,
+
+    // Stage and atomically claim a fresh target; never append to or replace an existing table.
+    CreateOnly = 3,
 }
 
 public sealed class ImportCommitScope
