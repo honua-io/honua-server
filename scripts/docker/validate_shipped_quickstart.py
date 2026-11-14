@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -228,18 +229,23 @@ def proof_inputs(path: Path, archive: Path) -> dict:
                                           "publishedArchiveSha256", "publishedRunId", "packageKind")}
 
 
-def run_installation(archive: Path, blocks: dict[str, str], server_source: str, first: bool) -> tuple:
+@dataclass(frozen=True)
+class CandidateArchive:
+    path: Path
+    revision: str
+
+
+def run_installation(candidate: CandidateArchive, blocks: dict[str, str], resources: tuple[str, ...]) -> tuple:
     with tempfile.TemporaryDirectory(prefix="honua-package-") as work:
         directory = Path(work)
-        lock = unpack(archive, directory)
+        lock = unpack(candidate.path, directory)
         installation = Installation(directory)
         try:
-            resources = ("image", "container", "volume") if first else ("container", "volume")
             check_empty(installation, resources)
             result = exercise(installation, blocks)
             revision = installation.run(["docker", "image", "inspect", lock["server"], "--format",
                                          '{{index .Config.Labels "org.opencontainers.image.revision"}}']).strip()
-            if revision != server_source:
+            if revision != candidate.revision:
                 raise ValueError("Installed serving image does not match the selected candidate source")
             return result, installation.credentials(), lock["version"]
         finally:
@@ -267,10 +273,12 @@ def main() -> int:
         stage = "validate-document"
         blocks = public_blocks(args.document)
         publication_filename(blocks)
+        candidate = CandidateArchive(args.archive, receipt["serverSourceSha"])
         previous = None
         for number in (1, 2):
             stage = f"installation-{number}"
-            result, current, version = run_installation(args.archive, blocks, receipt["serverSourceSha"], number == 1)
+            resources = ("image", "container", "volume") if number == 1 else ("container", "volume")
+            result, current, version = run_installation(candidate, blocks, resources)
             if previous is not None:
                 check_fresh_credentials(previous, current)
                 receipt["freshSecondInstallCredentials"] = True
