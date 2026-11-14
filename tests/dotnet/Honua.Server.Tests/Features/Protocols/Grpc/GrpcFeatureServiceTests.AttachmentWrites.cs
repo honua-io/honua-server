@@ -53,14 +53,7 @@ public sealed partial class GrpcFeatureServiceTests
         var store = Substitute.For<IAttachmentUploadSessionStore>();
         store.BeginAsync(Arg.Any<AttachmentUploadRequest>(), Arg.Any<CancellationToken>())
             .Returns(call => Task.FromResult(NewAttachmentSession(call.Arg<AttachmentUploadRequest>())));
-        store.AppendAsync(Arg.Any<AttachmentUploadChunk>(), Arg.Any<CancellationToken>())
-            .Returns(call => Task.FromResult(NewAttachmentSession(new AttachmentUploadRequest
-            {
-                OwnerId = call.Arg<AttachmentUploadChunk>().Key.OwnerId, ServiceId = "test", LayerId = 42,
-                PublishedLayerId = 7, FeatureId = 900, Operation = "unary", IdempotencyKey = "test-upload",
-                Filename = "photo.txt", ContentType = "text/plain", ExpectedSize = 4,
-                Sha256 = SHA256.HashData("test"u8), MaxChunkBytes = 1024 * 1024, Lifetime = TimeSpan.FromHours(24)
-            }) with { NextOffsetBytes = 4 }));
+        ArrangeAcceptedAttachmentChunk(store);
         var publisher = Substitute.For<IAttachmentUploadPublisher>();
         publisher.PublishAsync(Arg.Any<AttachmentUploadSession>(), Arg.Any<CancellationToken>())
             .Returns(Attachment.CreateForUpload(23, 900, 42, "photo.txt", "text/plain", 4, "private/file") with
@@ -119,37 +112,47 @@ public sealed partial class GrpcFeatureServiceTests
         await publisher.DidNotReceiveWithAnyArgs().PublishAsync(default!);
     }
 
-    [Theory]
-    [InlineData("test-user", true)]
-    [InlineData("another-user", false)]
+    [UnitTest]
     [Endpoint("POST /grpc/geospatial.v1.FeatureService/BeginAttachmentUpload")]
-    public async Task BeginAttachmentUpload_UsesParentOwnerPolicy(string owner, bool allowed)
+    public async Task BeginAttachmentUpload_AllowsParentOwner()
     {
-        ArrangeAttachmentEditing(owner);
+        ArrangeAttachmentEditing("test-user");
         var store = Substitute.For<IAttachmentUploadSessionStore>();
         store.BeginAsync(Arg.Any<AttachmentUploadRequest>(), Arg.Any<CancellationToken>())
             .Returns(call => Task.FromResult(NewAttachmentSession(call.Arg<AttachmentUploadRequest>())));
+        using var context = CreateCallContext(CreateAuthenticatedUser("data-editor"), null, null,
+            services => services.AddSingleton(store));
+        var response = await _sut.BeginAttachmentUpload(new Proto.BeginAttachmentUploadRequest
+        {
+            Upload = ValidAttachmentUpload()
+        }, context);
+        response.Session.Should().NotBeNull();
+        await store.Received(1).BeginAsync(Arg.Any<AttachmentUploadRequest>(), Arg.Any<CancellationToken>());
+        await AssertAttachmentOwnerQueryAsync();
+    }
+
+    [UnitTest]
+    [Endpoint("POST /grpc/geospatial.v1.FeatureService/BeginAttachmentUpload")]
+    public async Task BeginAttachmentUpload_DeniesAnotherParentOwner()
+    {
+        ArrangeAttachmentEditing("another-user");
+        var store = Substitute.For<IAttachmentUploadSessionStore>();
         using var context = CreateCallContext(CreateAuthenticatedUser("data-editor"), null, null,
             services => services.AddSingleton(store));
         var action = () => _sut.BeginAttachmentUpload(new Proto.BeginAttachmentUploadRequest
         {
             Upload = ValidAttachmentUpload()
         }, context);
-        if (allowed)
-        {
-            (await action()).Session.Should().NotBeNull();
-            await store.Received(1).BeginAsync(Arg.Any<AttachmentUploadRequest>(), Arg.Any<CancellationToken>());
-        }
-        else
-        {
-            (await action.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.PermissionDenied);
-            await store.DidNotReceiveWithAnyArgs().BeginAsync(default!);
-        }
+        (await action.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.PermissionDenied);
+        await store.DidNotReceiveWithAnyArgs().BeginAsync(default!);
+        await AssertAttachmentOwnerQueryAsync();
+    }
+
+    private async Task AssertAttachmentOwnerQueryAsync() =>
         await _featureReader.Received(1).QueryAsync(42, Arg.Is<FeatureQuery>(query =>
             query.PublicIdAttributeName == null && query.ObjectIds != null && query.ObjectIds.Value.Contains(900) &&
             query.OutFields != null && query.OutFields.Value.Contains("owner") &&
             query.EnforcedMaskedFields != null && query.EnforcedMaskedFields.Value.IsEmpty), Arg.Any<CancellationToken>());
-    }
 
     [UnitTest]
     [Endpoint("POST /grpc/geospatial.v1.FeatureService/DeleteAttachment")]
@@ -195,11 +198,10 @@ public sealed partial class GrpcFeatureServiceTests
     }
 
     [Theory]
-    [InlineData("image/png", true)]
-    [InlineData("TEXT/PLAIN; charset=utf-8", true)]
-    [InlineData("application/octet-stream", false)]
+    [InlineData("image/png")]
+    [InlineData("TEXT/PLAIN; charset=utf-8")]
     [Endpoint("POST /grpc/geospatial.v1.FeatureService/BeginAttachmentUpload")]
-    public async Task BeginAttachmentUpload_EnforcesConfiguredMimeTypes(string contentType, bool allowed)
+    public async Task BeginAttachmentUpload_AcceptsConfiguredMimeTypes(string contentType)
     {
         ArrangeAttachmentEditing();
         var store = Substitute.For<IAttachmentUploadSessionStore>();
@@ -216,15 +218,28 @@ public sealed partial class GrpcFeatureServiceTests
         var upload = ValidAttachmentUpload();
         upload.ContentType = contentType;
         var action = () => _sut.BeginAttachmentUpload(new Proto.BeginAttachmentUploadRequest { Upload = upload }, context);
-        if (allowed)
+        (await action()).Session.Should().NotBeNull();
+    }
+
+    [UnitTest]
+    [Endpoint("POST /grpc/geospatial.v1.FeatureService/BeginAttachmentUpload")]
+    public async Task BeginAttachmentUpload_RejectsUnconfiguredMimeType()
+    {
+        ArrangeAttachmentEditing();
+        var store = Substitute.For<IAttachmentUploadSessionStore>();
+        using var context = CreateCallContext(null, null, null, services =>
         {
-            (await action()).Session.Should().NotBeNull();
-        }
-        else
-        {
-            (await action.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
-            await store.DidNotReceiveWithAnyArgs().BeginAsync(default!);
-        }
+            services.AddSingleton(store);
+            services.AddSingleton(Options.Create(new LimitsOptions
+            {
+                Attachments = new AttachmentLimits { AllowedMimeTypes = "image/*, text/plain" }
+            }));
+        });
+        var upload = ValidAttachmentUpload();
+        upload.ContentType = "application/octet-stream";
+        var action = () => _sut.BeginAttachmentUpload(new Proto.BeginAttachmentUploadRequest { Upload = upload }, context);
+        (await action.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
+        await store.DidNotReceiveWithAnyArgs().BeginAsync(default!);
     }
 
     [UnitTest]
@@ -261,6 +276,18 @@ public sealed partial class GrpcFeatureServiceTests
             SessionId = session.SessionId.ToString("D")
         }, context);
         await store.Received(1).AbortAsync(Arg.Any<AttachmentUploadSessionKey>(), Arg.Any<CancellationToken>());
+    }
+
+    private static void ArrangeAcceptedAttachmentChunk(IAttachmentUploadSessionStore store)
+    {
+        store.AppendAsync(Arg.Any<AttachmentUploadChunk>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(NewAttachmentSession(new AttachmentUploadRequest
+            {
+                OwnerId = call.Arg<AttachmentUploadChunk>().Key.OwnerId, ServiceId = "test", LayerId = 42,
+                PublishedLayerId = 7, FeatureId = 900, Operation = "unary", IdempotencyKey = "test-upload",
+                Filename = "photo.txt", ContentType = "text/plain", ExpectedSize = 4,
+                Sha256 = SHA256.HashData("test"u8), MaxChunkBytes = 1024 * 1024, Lifetime = TimeSpan.FromHours(24)
+            }) with { NextOffsetBytes = 4 }));
     }
 
     private void ArrangeAttachmentEditing(string? owner = null)
