@@ -29,6 +29,16 @@ alarm event by event time is presented for an alarm resource. These templates do
 not authorize remediation or spending. Unknown event types are retained without
 creating a finding. Invalid envelopes remain unacknowledged.
 
+Watchdog incident envelopes use source `honua.watchdog`, detail type
+`Honua watchdog incident`, and detail schema version `1`. Valid incidents preserve
+the watchdog's severity, plain-language message, incident id and UTC event time.
+The dashboard shows the latest stage for each incident on each ECS service;
+a recovered incident does not hide another incident on the same service.
+Redelivery uses the existing event ledger and finding identity. Unknown schema
+versions or incomplete incident details do not create findings. This projection
+does not send another email or request remediation; the watchdog owns its direct
+notification and recovery paths.
+
 `IOpsExternalEventConsumer` runs after persistence and before acknowledgment,
 including on duplicate deliveries. Handlers receive the original envelope with
 its identity and UTC event time, even if a replay supplies a different body. They must deduplicate their own side effects and

@@ -56,6 +56,41 @@ public sealed class OpsWatchdogEventMapperTests
         OpsWatchdogEventMapper.Map(document.RootElement).Should().BeNull();
     }
 
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void Map_ExternalEventPipeline_ProjectsWatchdogIncident()
+    {
+        using var document = Envelope("needs_person", "Critical");
+
+        var finding = OpsExternalEventMapper.Map(document.RootElement.GetRawText());
+
+        finding.Should().NotBeNull();
+        finding!.Rule.Should().Be("watchdog-incident");
+        finding.Severity.Should().Be(OpsFindingSeverity.Critical);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_RecoveredIncident_RetainsOtherIncidentAndDeduplicatesReplay()
+    {
+        using var document = Envelope("needs_person", "Critical");
+        var body = document.RootElement.GetRawText();
+        var original = OpsExternalEventMapper.Parse(body);
+        var other = OpsExternalEventMapper.Parse(body.Replace("watchdog-event-1", "watchdog-event-2", StringComparison.Ordinal)
+            .Replace("18425bb2-1777-4560-b17f-5e24dcb4d176", "28425bb2-1777-4560-b17f-5e24dcb4d176", StringComparison.Ordinal));
+        var recovered = OpsExternalEventMapper.Parse(body.Replace("watchdog-event-1", "watchdog-event-3", StringComparison.Ordinal)
+            .Replace("needs_person", "recovered", StringComparison.Ordinal).Replace("Critical", "Info", StringComparison.Ordinal)
+            .Replace("03:00:00Z", "03:01:00Z", StringComparison.Ordinal));
+
+        var findings = OpsExternalEventMapper.MapRecent([recovered, original, other, recovered], original.OccurredAt.AddMinutes(2));
+
+        findings.Should().HaveCount(2);
+        findings.Should().ContainSingle(f => f.Subject.OperationId == "18425bb2-1777-4560-b17f-5e24dcb4d176")
+            .Which.Severity.Should().Be(OpsFindingSeverity.Info);
+        findings.Should().ContainSingle(f => f.Subject.OperationId == "28425bb2-1777-4560-b17f-5e24dcb4d176")
+            .Which.Severity.Should().Be(OpsFindingSeverity.Critical);
+    }
+
     private static JsonDocument Envelope(string stage, string severity) => JsonDocument.Parse($$$$$"""
         {"version":"0","id":"watchdog-event-1","source":"honua.watchdog","detail-type":"Honua watchdog incident",
          "time":"2026-11-14T03:00:00Z","region":"us-east-1",
