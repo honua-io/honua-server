@@ -58,31 +58,22 @@ kubectl -n honua scale deployment/honua-server --replicas=4
 
 Each replica's in-memory cache drops entries at their TTL and evicts entries once it holds `Cache__MaxEntries`. An invalidation clears the cache of the replica that made the change; other replicas serve their copy until it expires.
 
-## What needs Redis when multi-node
+## What multi-node needs
 
-- **Required**: durable job orchestration (geoprocessing, ETL, tile-cache jobs), queued imports, and workflow runs — the queue, execution logs, and run state are Redis-backed; those endpoints return `503` without it. Enable Redis AOF persistence so queued jobs survive restarts.
-- **Strongly recommended**: shared temporary-file quotas when `FileStorage` is S3/Azure Blob.
+- **Required**: one system database (`ConnectionStrings__DefaultConnection`) shared by every replica. Durable job orchestration (geoprocessing, ETL, tile-cache jobs), queued imports, and workflow runs keep their queue, execution logs, and run state there; those endpoints return `503` without it.
+- **Strongly recommended with Redis**: shared temporary-file quotas when `FileStorage` is S3/Azure Blob.
 - **Catalog consistency**: each replica caches the metadata catalog in-process for `Cache__MetadataGraphTtlSeconds` (default 10). With Redis configured, a catalog write (publishing a service or layer, changing an access policy) is broadcast on the `<Cache__KeyPrefix>metadata:v2:graph:invalidations` pub/sub channel (`honua:metadata:v2:graph:invalidations` by default) so every replica drops its copy immediately. On AWS Lambda without Redis, each request instead checks the active catalog revision with a one-row database read and reloads the catalog when another instance published, so a new service is visible on the next request. Elsewhere without Redis, other replicas can serve the previous catalog until the TTL expires; set `Cache__MetadataGraphRevalidateOnRead=true` to turn the per-request check on (or `false` to turn it off on Lambda).
-- **Not needed**: caching. Each replica caches metadata and output in its own memory, and the CDN is the shared cache.
+- **Not needed**: Redis for caching. Each replica caches metadata and output in its own memory, and the CDN is the shared cache.
 
 A read-replica database connection is not currently supported; all queries use `ConnectionStrings__DefaultConnection`.
 
 ## Redis capacity and latency
 
-Size Redis from observed peak memory, not its empty-instance footprint. Include durable job state and logs, queued imports, workflow state, persistence overhead, replication buffers, and failover headroom. Alert before the configured maximum leaves too little room for a traffic spike or persistence operation; the example `RedisMemoryHigh` threshold is 90%.
+This applies only to deployments that still configure `ConnectionStrings__Redis`. Durable jobs, queued imports, and workflow state stay in the system database, so Redis holds coordination data only. Size it from observed peak memory, including persistence overhead and failover headroom, and alert before the configured maximum is reached.
 
-Use `maxmemory-policy noeviction` wherever Redis stores durable jobs or workflow state. An eviction policy such as `allkeys-lru` can make cache pressure silently delete durable state. If cache and durable workloads compete for memory, use separate Redis instances so the cache can use an eviction policy without weakening the durable-job contract. Enable AOF persistence for durable workloads.
+When memory is high, confirm `used_memory`, `maxmemory`, `maxmemory_policy`, fragmentation, and the largest key groups with your managed Redis metrics or `redis-cli INFO memory` and `redis-cli --bigkeys` from an approved operations host. Add memory or tune TTLs before the limit is reached. Do not run broad key deletion or `FLUSH*` commands.
 
-When memory is high:
-
-1. Confirm `used_memory`, `maxmemory`, `maxmemory_policy`, fragmentation, key count, and the largest key groups with your managed Redis metrics or `redis-cli INFO memory` and `redis-cli --bigkeys` from an approved operations host.
-2. Check whether growth tracks cache churn, queued jobs, import logs, stuck workflows, or a recent TTL/configuration change. Do not run broad key deletion or `FLUSH*` commands; those can destroy active job state.
-3. Add memory or move cache traffic to a separate instance before the limit is reached. For cache-only instances, tune TTLs or the eviction policy deliberately. For durable instances, retain `noeviction` and address the producer, backlog, or capacity constraint.
-4. After mitigation, verify that durable jobs and imports still progress and that Redis memory returns below the alert threshold.
-
-Treat the example `RedisLatencyHigh` threshold—p99 above 10 ms for five minutes—as a starting budget, then tune it to the managed service, region, and workload. Rising latency slows durable jobs, queued imports, and workflows, which then accumulate and may time out. Plain reads do not use Redis.
-
-For high latency, compare server latency with network round-trip time, CPU, memory pressure, command rate, connection count, persistence/failover events, and large or blocking commands. Keep Honua and Redis in the same low-latency network, remove noisy or blocking clients, scale the Redis tier when CPU or bandwidth is saturated, and investigate memory pressure before increasing application timeouts. Confirm recovery with p50/p95/p99 latency plus job-queue depth and cache hit rate.
+For high latency, compare server latency with network round-trip time, CPU, memory pressure, command rate, connection count, and large or blocking commands. Keep Honua and Redis in the same low-latency network, remove noisy or blocking clients, and scale the Redis tier when CPU or bandwidth is saturated. Plain reads do not use Redis.
 
 ## Outbound HTTP resilience
 

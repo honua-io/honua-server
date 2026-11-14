@@ -134,8 +134,7 @@ After a successful upload, `<LicensePath>.uploaded` takes precedence at startup.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `ConnectionStrings__Redis` | — | Redis connection string for job coordination. Caches are per node and do not use it. |
-| `HONUA_REDIS_URL` | — | Docker Compose convenience alias for `ConnectionStrings__Redis`. |
+| `ConnectionStrings__Redis` | — | Optional Redis connection string. Durable jobs and workflows use the system database (`ConnectionStrings__DefaultConnection`), and caches are per node. The shipped Compose files do not set it. |
 | `Cache__Enabled` | `true` | Master switch for metadata/response caching. |
 | `Cache__DefaultTtlSeconds` | `300` (shipped config) | Default TTL for cached metadata. |
 | `Cache__ServiceTtlSeconds` | `300` (shipped config) | TTL for cached service metadata. |

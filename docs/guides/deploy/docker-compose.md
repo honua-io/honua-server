@@ -221,6 +221,12 @@ Workflow definitions, run state and source watermarks also use the system
 database. The default Compose stack supplies PostgreSQL and uses in-process
 response caching. No separate cache service is required.
 
+Redis is no longer used. When upgrading from an earlier build that ran it, the
+workflow definitions, runs, source watermarks and version jobs in its
+`redis_data` volume are not imported. Let running jobs and pending approvals
+finish before upgrading, then republish Schedule workflows; sessions and tokens
+are not carried over. The old `redis_data` volume can then be removed.
+
 A host started without a system database still serves every protocol, and the
 admin REST API and Console still connect sources, publish layers, configure
 services, style and render. It refuses the following with a typed

@@ -39,13 +39,15 @@ disabled because the provider call has no idempotency token. A cancelled provide
 request without controller cancellation (for example, a request deadline) also
 has an uncertain outcome: submission enters name-based discovery, while observation
 and cancellation retain the last durable status for the replacement controller.
-It does not prove that the Batch job failed or stopped. Keep the durable Redis
-store and worker definitions available across both directions of a switch.
+It does not prove that the Batch job failed or stopped. Keep the system database
+and worker definitions available across both directions of a switch.
 
 **2026.1-rc.2 is the supported rollback floor.** Any supported release from rc.2
 onward must allow application rollback to rc.2 or any later supported release
 without restoring the database. Rollback to an image older than rc.2 is unsupported;
 restore its matching pre-upgrade backup if that recovery is necessary.
+Current builds run without Redis; an earlier build that needs it must have Redis
+restored from that build's own Compose file before it starts.
 
 The pre-rc.2 exceptions are pinned by exact name and SHA-256 in
 `eng/schema/schema-release-boundary.v1.json`: `142_CreateAiFinancialAccounting.sql`,

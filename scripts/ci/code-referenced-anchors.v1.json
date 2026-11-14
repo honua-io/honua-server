@@ -51,7 +51,7 @@
       "sources": [
         "src/Honua.Core/Core/Features/Capabilities/CapabilityUnavailableCodes.cs"
       ],
-      "why": "CapabilityUnavailableCodes.WorkflowDefinitionStoreRemediationRef \u2014 the remediationRef when a Schedule workflow publication is refused because the durable workflow definition store, which is still composed only with a Redis connection, is absent. It must not move or be renamed while that refusal can be emitted."
+      "why": "CapabilityUnavailableCodes.WorkflowDefinitionStoreRemediationRef \u2014 the remediationRef when a Schedule workflow publication is refused because the durable workflow definition store in the system database is absent. It must not move or be renamed while that refusal can be emitted."
     },
     {
       "url": "https://honua.io/docs/guides/deploy/cloud-deployments/#background-file-imports-run-on-aws-batch",
@@ -112,7 +112,7 @@
       "sources": [
         "docs/guides/deploy/examples/prometheus-alerts.yml"
       ],
-      "why": "runbook_url for the upload-queue alerts. The Imports table covers rejected uploads, queue limits, and imports that never progress because Redis is absent. Retargeted from /operations/runbook#file-upload-problems (#3592).",
+      "why": "runbook_url for the upload-queue alerts. The Imports table covers rejected uploads, queue limits, and imports that never progress because the durable queue or worker is unavailable. Retargeted from /operations/runbook#file-upload-problems (#3592).",
       "alerts": [
         "HonuaUploadQueueDepthHigh",
         "HonuaUploadQueueFull"
@@ -133,20 +133,10 @@
       "sources": [
         "docs/guides/deploy/examples/prometheus-alerts.yml"
       ],
-      "why": "runbook_url for the cache-hit-ratio alerts. The section is the canonical description of the edge/Redis/in-memory cache stack and the fallback behaviour a low hit ratio implies. Retargeted from /operations/runbook#cache-performance-problems (#3592).",
+      "why": "runbook_url for the cache-hit-ratio alerts. The section is the canonical description of the edge/in-memory cache stack and the fallback behaviour a low hit ratio implies. Retargeted from /operations/runbook#cache-performance-problems (#3592).",
       "alerts": [
         "HonuaCacheHitRatioLow",
         "HonuaCacheHitRatioCritical"
-      ]
-    },
-    {
-      "url": "https://honua.io/docs/guides/deploy/scaling-and-performance/#what-needs-redis-when-multi-node",
-      "sources": [
-        "docs/guides/deploy/examples/prometheus-alerts.yml"
-      ],
-      "why": "runbook_url for RedisDown. The section states exactly what stops working without Redis (durable jobs, queued imports, workflow runs return 503) and what falls back safely. Retargeted from /operations/runbook#cache-performance-problems (#3592).",
-      "alerts": [
-        "RedisDown"
       ]
     },
     {
@@ -157,17 +147,6 @@
       "why": "runbook_url for HonuaCircuitBreakerOpen. The section documents the per-service circuit breakers, their HttpResilience__ knobs, and the circuit-breaker-open troubleshooting entry. Retargeted from /operations/runbook#circuit-breaker-incidents (#3592).",
       "alerts": [
         "HonuaCircuitBreakerOpen"
-      ]
-    },
-    {
-      "url": "https://honua.io/docs/guides/deploy/scaling-and-performance/#redis-capacity-and-latency",
-      "sources": [
-        "docs/guides/deploy/examples/prometheus-alerts.yml"
-      ],
-      "why": "runbook_url for the Redis memory and latency alerts. Covers sizing, durable-job noeviction policy, pressure response, latency budgets, and degradation order (#3592).",
-      "alerts": [
-        "RedisMemoryHigh",
-        "RedisLatencyHigh"
       ]
     }
   ],

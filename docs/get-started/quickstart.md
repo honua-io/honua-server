@@ -49,6 +49,11 @@ serving-image override. An install from an earlier package kept its secrets in
 `.env`: extract the new package's files over it and run `python3 quickstart.py`
 once. It moves each secret into its file unchanged and removes it from `.env`.
 Keep `secrets/`, `.env` and the manager's durable Postgres volume.
+Redis is no longer used: workflow definitions, runs, watermarks and version jobs
+held in an earlier `redis` or `compose-manager-redis` volume are not imported.
+Let running jobs and pending approvals finish before upgrading, then republish
+Schedule workflows; sessions and tokens are not carried over. Those volumes can
+then be removed.
 
 The serving API is at `http://localhost:18080`; the stable management API and MCP
 are at `http://localhost:18082`. Its bootstrap credential is the private
@@ -169,7 +174,7 @@ Make a directory and put this in it as `compose.yaml`:
 x-load-secrets: &load-secrets ["/app/honua-entrypoint"]
 services:
   keyring-init:
-    image: alpine:3.22
+    image: alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
     user: "0:0"
     entrypoint: ["sh", "-c"]
     # The servers run as gid 1001. Secret files stay yours; only their group changes.

@@ -52,7 +52,7 @@ x-gp-dev-environment: &gp-dev-environment
   ConnectionStrings__DefaultConnection: "Host=postgres;Database=honua_dev;Username=honua_user;Password=honua_password"
   # Drives both the cache and the durable job substrate. Resolved by
   # GetConnectionString("redis") in Program.cs (config keys are
-  # case-insensitive). Matches the root compose's ConnectionStrings__Redis.
+  # case-insensitive). The root compose no longer runs Redis.
   ConnectionStrings__Redis: "${HONUA_REDIS_URL:-redis:6379}"
   # Dev grant: unlocks the Pro `caching.redis` entitlement at bootstrap so
   # IConnectionMultiplexer (and therefore the GP job substrate) is wired —
