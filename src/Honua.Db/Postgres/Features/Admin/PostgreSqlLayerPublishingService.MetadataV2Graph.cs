@@ -46,7 +46,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
 {
     internal const int MetadataGraphConflictAttempts = 4;
 
-    private static async Task<T> RetryMetadataGraphConflictAsync<T>(Func<Task<T>> mutation, bool rejectConflict = false)
+    private enum MetadataGraphConflictPolicy { Retry, Reject }
+
+    private static async Task<T> RetryMetadataGraphConflictAsync<T>(
+        Func<Task<T>> mutation, MetadataGraphConflictPolicy conflictPolicy = MetadataGraphConflictPolicy.Retry)
     {
         var attempt = 1;
         while (true)
@@ -55,7 +58,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             {
                 return await mutation().ConfigureAwait(false);
             }
-            catch (MetadataV2GraphConcurrencyException) when (rejectConflict)
+            catch (MetadataV2GraphConcurrencyException) when (conflictPolicy == MetadataGraphConflictPolicy.Reject)
             {
                 // A bootstrap and its first persisted snapshot can share a revision number.
                 // A pinned preview must never be rebound to a different write base on retry.
@@ -120,7 +123,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
             capabilities,
             publicationScope,
             requireExistingScopedService,
-            cancellationToken), request.ExpectedMetadataRevision is not null);
+            cancellationToken), request.ExpectedMetadataRevision is not null
+                ? MetadataGraphConflictPolicy.Reject : MetadataGraphConflictPolicy.Retry);
 
     private async Task<MetadataV2GraphMutation> UpsertPublishedLayerMetadataV2CoreAsync(
         string serviceName,
