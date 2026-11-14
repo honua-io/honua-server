@@ -16,9 +16,9 @@ public sealed class AttachmentPublicationScopeMigrationTests(PostgresFixture fix
     {
         await WithSchemaAsync(async schema =>
         {
-            await InsertSessionAsync(schema, 2, 42, 7);
-            await InsertSessionAsync(schema, 3, 42, null);
-            await InsertSessionAsync(schema, 4, 0, 0);
+            await InsertPublishedSessionAsync(schema, new SessionRow(2, 42, 7));
+            await InsertPublishedSessionAsync(schema, new SessionRow(3, 42, null));
+            await InsertPublishedSessionAsync(schema, new SessionRow(4, 0, 0));
             await ApplyMigrationAsync(schema);
             await using var connection = await fixture.DataSource.OpenConnectionAsync();
             await using var command = new NpgsqlCommand($"SELECT published_layer_id FROM \"{schema}\".attachment_upload_sessions WHERE feature_id > 1 ORDER BY feature_id", connection);
@@ -40,7 +40,7 @@ public sealed class AttachmentPublicationScopeMigrationTests(PostgresFixture fix
             await using var connection = await fixture.DataSource.OpenConnectionAsync();
             await using var command = new NpgsqlCommand($"SELECT published_layer_id FROM \"{schema}\".attachment_upload_sessions WHERE feature_id = 1", connection);
             (await command.ExecuteScalarAsync()).Should().Be(DBNull.Value);
-            var invalid = await Assert.ThrowsAsync<PostgresException>(() => InsertSessionAsync(schema, 2, 42, -1));
+            var invalid = await Assert.ThrowsAsync<PostgresException>(() => InsertPublishedSessionAsync(schema, new SessionRow(2, 42, -1)));
             invalid.SqlState.Should().Be(PostgresErrorCodes.CheckViolation);
         });
     }
@@ -51,7 +51,7 @@ public sealed class AttachmentPublicationScopeMigrationTests(PostgresFixture fix
         try
         {
             await ApplyMigrationAsync(schema, "181_CreateAttachmentUploadSessions.sql");
-            await InsertSessionAsync(schema, 1, 42, includePublication: false);
+            await InsertLegacySessionAsync(schema, 1, 42);
             await ApplyMigrationAsync(schema);
             await action(schema);
         }
@@ -72,18 +72,24 @@ public sealed class AttachmentPublicationScopeMigrationTests(PostgresFixture fix
         await ExecuteAsync(schema, (await File.ReadAllTextAsync(path)).Replace("$HonuaSchema$", "\"{schema}\"", StringComparison.Ordinal));
     }
 
-    private async Task InsertSessionAsync(string schema, long featureId, int layerId, int? publishedLayerId = null,
-        bool includePublication = true)
+    private sealed record SessionRow(long FeatureId, int LayerId, int? PublishedLayerId);
+
+    private async Task InsertPublishedSessionAsync(string schema, SessionRow row)
     {
-        var publicationColumn = includePublication ? ", published_layer_id" : "";
-        var publicationValue = includePublication ? $", {publishedLayerId?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "NULL"}" : "";
+        await InsertLegacySessionAsync(schema, row.FeatureId, row.LayerId);
+        var publicationValue = row.PublishedLayerId?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "NULL";
+        await ExecuteAsync(schema, $"UPDATE \"{schema}\".attachment_upload_sessions SET published_layer_id = {publicationValue} WHERE feature_id = {row.FeatureId}");
+    }
+
+    private async Task InsertLegacySessionAsync(string schema, long featureId, int layerId)
+    {
         await ExecuteAsync(schema, $"""
             INSERT INTO "{schema}".attachment_upload_sessions
                 (session_id, owner_id, service_id, layer_id, feature_id, operation, idempotency_key,
-                 request_sha256, filename, content_type, expected_size, content_sha256, max_chunk_bytes, expires_at{publicationColumn})
+                 request_sha256, filename, content_type, expected_size, content_sha256, max_chunk_bytes, expires_at)
             VALUES ('{Guid.NewGuid()}', 'owner', 'service', {layerId}, {featureId}, 'chunked', 'key',
                 decode(repeat('00', 32), 'hex'), 'file.bin', 'application/octet-stream', 1,
-                decode(repeat('00', 32), 'hex'), 1024, now() + interval '1 hour'{publicationValue})
+                decode(repeat('00', 32), 'hex'), 1024, now() + interval '1 hour')
             """);
     }
 
