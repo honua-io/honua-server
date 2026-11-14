@@ -33,6 +33,13 @@ internal sealed partial class PostgresAttachmentStore
             """, connection, transaction);
         command.Parameters.AddWithValue("prefix", AttachmentUploadObjectKey.Prefix);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        await RetryUploadCleanupAsync(database, tables.Cleanup, ledger).ConfigureAwait(false);
+    }
+
+    private static async Task RetryUploadCleanupAsync(
+        AttachmentPublicationTransaction database, string cleanupTable, string ledger)
+    {
+        var (connection, transaction, cancellationToken) = database;
         // A prior delete can race with an object write that survived a lost DB
         // connection. Keep tombstones and revisit a bounded, fairly ordered batch.
         await using var retry = new NpgsqlCommand($"""
@@ -41,7 +48,7 @@ internal sealed partial class PostgresAttachmentStore
                 WHERE next_attempt_at <= clock_timestamp()
                 ORDER BY next_attempt_at, session_id LIMIT 100 FOR UPDATE SKIP LOCKED
             ), cleanup AS (
-                INSERT INTO {tables.Cleanup} (storage_path, layer_id, feature_id)
+                INSERT INTO {cleanupTable} (storage_path, layer_id, feature_id)
                 SELECT @prefix || replace(session_id::text, '-', ''), layer_id, feature_id FROM due
                 ON CONFLICT (storage_path) DO NOTHING
             )

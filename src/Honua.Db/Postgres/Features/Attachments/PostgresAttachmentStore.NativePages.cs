@@ -39,7 +39,13 @@ internal sealed partial class PostgresAttachmentStore
         command.Parameters.AddWithValue("limit", query.Limit);
         command.Parameters.AddWithValue("types", query.ContentTypes);
         command.Parameters.AddWithValue("keywords", query.Keywords);
-        var result = new List<AttachmentPageItem>(query.Limit);
+        return await ReadPageAsync(command, query.Limit, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<IReadOnlyList<AttachmentPageItem>> ReadPageAsync(
+        NpgsqlCommand command, int limit, CancellationToken cancellationToken)
+    {
+        var result = new List<AttachmentPageItem>(limit);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
