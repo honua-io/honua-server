@@ -1,0 +1,35 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using FluentAssertions;
+using Honua.Core.Features.Admin.Domain;
+
+namespace Honua.Core.Tests.Features.Admin;
+
+public sealed class LayerPublishRevisionSerializationTests
+{
+    [Fact]
+    [Trait("Tier", "Fast")]
+    public void ExpectedMetadataRevision_IsNeverReadFromOrWrittenToJson()
+    {
+        var request = new LayerPublishRequest
+        {
+            Schema = "public", Table = "source", LayerName = "Layer", ExpectedMetadataRevision = 42
+        };
+        var context = LayerPublishRevisionJsonContext.Default.LayerPublishRequest;
+
+        var serialized = JsonSerializer.Serialize(request, context);
+        using var json = JsonDocument.Parse(serialized);
+        json.RootElement.TryGetProperty("expectedMetadataRevision", out _).Should().BeFalse();
+        var parsed = JsonSerializer.Deserialize(
+            """{"schema":"public","table":"source","layerName":"Layer","expectedMetadataRevision":42}""", context);
+        parsed.Should().NotBeNull();
+        parsed!.ExpectedMetadataRevision.Should().BeNull();
+    }
+}
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(LayerPublishRequest))]
+internal sealed partial class LayerPublishRevisionJsonContext : JsonSerializerContext;
