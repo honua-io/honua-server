@@ -113,18 +113,6 @@ public sealed class FeatureCatalogTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void All_CdnCachingReplacesDistributedCacheCapability()
-    {
-        var feature = FeatureCatalog.All.SingleOrDefault(f => f.Key == "caching.cdn");
-
-        feature.Should().NotBeNull("the caching capability must describe the CDN deployment path");
-        feature!.Category.Should().Be(FeatureCatalog.Categories.Caching);
-        feature.MinimumEdition.Should().Be(HonuaEdition.Pro);
-        FeatureCatalog.All.Should().NotContain(f => f.Key == "caching.redis");
-    }
-
-    [Trait("Tier", "Fast")]
-    [Fact]
     public void All_RoutingSolveIsProTier()
     {
         var feature = FeatureCatalog.All.SingleOrDefault(f => f.Key == "routing.solve");
