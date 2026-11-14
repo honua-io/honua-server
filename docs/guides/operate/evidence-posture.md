@@ -86,11 +86,9 @@ Set `ControlPlane:ComposeExecutor:VersionProbeApiKey` to the serving bootstrap
 credential; the packaged quickstart supplies it locally. This credential is used
 only for readback and is never included in the observation response.
 
-For a supported installation without Redis, set
-`ControlPlane:ComposeExecutor:RedisService` to an empty value on the executor (and
-keep the manager's matching executor options consistent). Only configured managed
-services are observed and eligible for restart. The standard quickstart includes
-Redis and keeps its observation enabled.
+`ControlPlane:ComposeExecutor:RedisService` names a Redis service to observe; the
+packaged quickstart has none and sets it to an empty value on both the executor and
+the manager. Only configured managed services are observed and eligible for restart.
 
 Health, findings, and release-status requests share an in-flight Compose observation.
 A request after that collection completes obtains fresh readback. Serving readiness

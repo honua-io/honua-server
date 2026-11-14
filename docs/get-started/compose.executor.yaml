@@ -45,6 +45,8 @@ services:
       FileStorage__LocalStorage__BasePath: /var/lib/honua/storage
       ControlPlane__PlatformRelease__Version: ${HONUA_RELEASE_VERSION:?Set the release version}
       ControlPlane__ComposeExecutor__SocketPath: /run/honua-compose/executor.sock
+      # The serving stack has no Redis service to observe or restart.
+      ControlPlane__ComposeExecutor__RedisService: ""
       ControlPlane__ComposeExecutor__ReleaseImage: ${HONUA_RELEASE_IMAGE:?Set the immutable release digest}
       ControlPlane__PlatformRelease__ServingArtifactReference: ${HONUA_RELEASE_IMAGE:?Set the immutable release digest}
       # Both artifacts must come from the same signed release lock.
@@ -132,6 +134,7 @@ services:
       ControlPlane__ComposeExecutor__Revisions__0__MaxSchema: ${HONUA_PRIOR_MAX_SCHEMA:?Set the prior image shipped schema number}
       ControlPlane__ComposeExecutor__ServiceName: honua
       ControlPlane__ComposeExecutor__PostgresService: postgres
+      ControlPlane__ComposeExecutor__RedisService: ""
       ControlPlane__ComposeExecutor__DatabaseName: honua
       ControlPlane__ComposeExecutor__DatabaseUser: honua
       ControlPlane__ComposeExecutor__BackupDirectory: ${HONUA_COMPOSE_PROJECT_DIRECTORY:?Set the absolute host project directory}/backups
