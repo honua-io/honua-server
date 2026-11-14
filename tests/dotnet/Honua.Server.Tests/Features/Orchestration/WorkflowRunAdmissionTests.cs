@@ -198,6 +198,39 @@ public sealed class WorkflowRunAdmissionTests
         (await store.ListByWorkflowAsync(definition.WorkflowId)).Should().HaveCount(2);
     }
 
+    [IntegrationTheory]
+    [InlineData("")]
+    [InlineData("not-a-timestamp")]
+    public async Task CreateRunAsync_CronWithMalformedOccurrence_RejectsBeforePersistence(string fireTime)
+    {
+        await using var host = CreateHost();
+        await host.InitializeAsync();
+        var store = host.GetService<IWorkflowRunStore>();
+        var definition = Definition();
+
+        var create = () => Engine(store).CreateRunAsync(
+            definition, WorkflowTriggerKind.Cron, Requester, Occurrence(fireTime));
+
+        await create.Should().ThrowAsync<WorkflowDefinitionValidationException>();
+        (await store.ListByWorkflowAsync(definition.WorkflowId)).Should().BeEmpty();
+    }
+
+    [IntegrationTest]
+    public async Task CreateRunAsync_CronWithoutOccurrenceMetadata_PreservesFreshRunCompatibility()
+    {
+        await using var host = CreateHost();
+        await host.InitializeAsync();
+        var store = host.GetService<IWorkflowRunStore>();
+        var engine = Engine(store);
+        var definition = Definition();
+
+        var first = await engine.CreateRunAsync(definition, WorkflowTriggerKind.Cron, Requester);
+        var second = await engine.CreateRunAsync(definition, WorkflowTriggerKind.Cron, Requester);
+
+        second.RunId.Should().NotBe(first.RunId);
+        (await store.ListByWorkflowAsync(definition.WorkflowId)).Should().HaveCount(2);
+    }
+
     private static Dictionary<string, string> Occurrence(string fireTime) => new() { ["scheduler.fire_time"] = fireTime };
 
     private static WorkflowOrchestrationEngine Engine(
