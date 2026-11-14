@@ -87,7 +87,7 @@ public sealed partial class LayerPublishingIntegrationTests
         }
     }
 
-    private LayerPublishRequest RevisionPinnedPublication(long? revision) => new()
+    private LayerPublishRequest RevisionPinnedPublication(long? revision, string? etag = null) => new()
     {
         Schema = _schema,
         Table = _tableName,
@@ -100,7 +100,8 @@ public sealed partial class LayerPublishingIntegrationTests
         Fields = _idNamePopulationFields,
         ConnectionId = _connectionId,
         StorageMode = LayerStorageMode.Managed,
-        ExpectedMetadataRevision = revision
+        ExpectedMetadataRevision = revision,
+        ExpectedMetadataEtag = revision is null ? null : etag ?? _fixture.GetCurrentV2GraphSnapshot().Etag
     };
 
     private async Task<PublishedLayerSummary> PublishRevisionPinnedAsync(

@@ -148,7 +148,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             graph = bootstrap.Graph;
             expectedEtag = bootstrap.Etag;
         }
-        ValidatePublicationRevision(graph, request);
+        ValidatePublicationRevision(graph, expectedEtag, request);
         // Recheck the exact persisted write base. A concurrent graph change is then protected
         // by its ETag; a rejected scope leaves the SQL layer transaction uncommitted.
         ValidatePublicationScope(graph, serviceName, publicationScope, requireExistingScopedService);

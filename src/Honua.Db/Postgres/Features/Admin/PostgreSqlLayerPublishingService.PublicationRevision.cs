@@ -8,9 +8,11 @@ namespace Honua.Db.Postgres.Features.Admin;
 
 internal sealed partial class PostgreSqlLayerPublishingService
 {
-    private static void ValidatePublicationRevision(MetadataV2Graph graph, LayerPublishRequest request)
+    private static void ValidatePublicationRevision(MetadataV2Graph graph, string? etag, LayerPublishRequest request)
     {
-        if (request.ExpectedMetadataRevision is { } expected && graph.Revision != expected)
+        if (request.ExpectedMetadataRevision is { } expected &&
+            (graph.Revision != expected || string.IsNullOrEmpty(request.ExpectedMetadataEtag) ||
+             !string.Equals(etag, request.ExpectedMetadataEtag, StringComparison.Ordinal)))
         {
             throw new LayerPublishingException(
                 LayerPublishingErrorKind.Conflict,

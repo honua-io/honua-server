@@ -45,12 +45,32 @@ public sealed partial class LayerPublishingIntegrationTests
             _publishingFixture.SetGraph(call.ArgAt<MetadataV2Graph>(0));
             return Task.FromResult(new MetadataV2GraphSnapshot(call.ArgAt<MetadataV2Graph>(0), "overwritten", DateTimeOffset.UtcNow));
         });
-        var publish = () => PublishRevisionPinnedAsync(RevisionPinnedPublication(revision), store);
+        var publish = () => PublishRevisionPinnedAsync(RevisionPinnedPublication(revision, "bootstrap"), store);
 
         (await publish.Should().ThrowAsync<LayerPublishingException>()).Which.ErrorKind.Should().Be(LayerPublishingErrorKind.Conflict);
         concurrentWrite.Should().BeTrue();
         (await GetPublishedLayerRowCountAsync()).Should().Be(0);
         _fixture.GetCurrentV2GraphSnapshot().Graph.Should().BeEquivalentTo(changed.Graph);
+    }
+
+    [IntegrationFact]
+    [Operation(Operations.ContractTesting)]
+    public async Task PublicationRevision_FirstSnapshotBeforeGraphLoadWithSameRevision_RejectsWithoutPublishing()
+    {
+        await UseServerFeatureStoreConnectionAsync();
+        var changed = new MetadataV2GraphSnapshot(new MetadataV2Graph { Revision = 1 }, "concurrent", DateTimeOffset.UtcNow);
+        var store = Substitute.For<IMetadataV2GraphStore, IMetadataV2GraphWriteBaseReader>();
+        ((IMetadataV2GraphWriteBaseReader)store).TryGetPersistedCurrentAsync(Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<MetadataV2GraphSnapshot?>(changed));
+        store.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(new ValueTask<MetadataV2GraphSnapshot>(changed));
+        store.SaveAsync(Arg.Any<MetadataV2Graph>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(new MetadataV2GraphSnapshot(call.ArgAt<MetadataV2Graph>(0), "saved", DateTimeOffset.UtcNow)));
+        var request = RevisionPinnedPublication(1, "bootstrap");
+        var publish = () => PublishRevisionPinnedAsync(request, store);
+
+        (await publish.Should().ThrowAsync<LayerPublishingException>()).Which.ErrorKind.Should().Be(LayerPublishingErrorKind.Conflict);
+        await store.DidNotReceive().SaveAsync(Arg.Any<MetadataV2Graph>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+        (await GetPublishedLayerRowCountAsync()).Should().Be(0);
     }
 
     private static ILayerPublishingService CreateRevisionPublisher(IServiceProvider services, IMetadataV2GraphStore store) =>
