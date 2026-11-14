@@ -168,7 +168,7 @@ def main() -> int:
             features = json.loads(payload)
             verify_features(features)
             receipt["publishQuery"] = True
-            run(compose + ["restart", "honua", "postgres", "redis"])
+            run(compose + ["restart", "honua", "postgres"])
             wait_ready(base)
             # Query the persisted layer through the published SDK, without seed,
             # registration or publication again. No duplicate installation recipe.

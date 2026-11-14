@@ -15,14 +15,13 @@ if [[ -n "${CANDIDATE_IMAGE}" ]]; then
 fi
 
 run_stac_ops() {
-  local project="honua-examples-stac-$$" http grpc postgres redis
+  local project="honua-examples-stac-$$" http grpc postgres
   http="$(python3 "$OWNED_SERVER" port --variable HONUA_STAC_DEMO_HTTP_PORT --ci-default 18080)"
   grpc="$(python3 "$OWNED_SERVER" port --variable HONUA_STAC_DEMO_GRPC_PORT --ci-default 18083)"
   postgres="$(python3 "$OWNED_SERVER" port --variable HONUA_STAC_DEMO_POSTGRES_PORT --ci-default 55432)"
-  redis="$(python3 "$OWNED_SERVER" port --variable REDIS_PORT --ci-default 56381)"
-  trap 'COMPOSE_PROJECT_NAME="$project" HONUA_HTTP_PORT="$http" HONUA_GRPC_PORT="$grpc" POSTGRES_PORT="$postgres" REDIS_PORT="$redis" HONUA_STORAGE_VOLUME_NAME="${project}_storage" docker compose -f "${ROOT_DIR}/docker-compose.yml" --project-directory "${ROOT_DIR}" down --remove-orphans --volumes >/dev/null 2>&1 || true' RETURN
+  trap 'COMPOSE_PROJECT_NAME="$project" HONUA_HTTP_PORT="$http" HONUA_GRPC_PORT="$grpc" POSTGRES_PORT="$postgres" HONUA_STORAGE_VOLUME_NAME="${project}_storage" docker compose -f "${ROOT_DIR}/docker-compose.yml" --project-directory "${ROOT_DIR}" down --remove-orphans --volumes >/dev/null 2>&1 || true' RETURN
   HONUA_STAC_DEMO_PROJECT="$project" HONUA_STAC_DEMO_HTTP_PORT="$http" \
-    HONUA_STAC_DEMO_GRPC_PORT="$grpc" HONUA_STAC_DEMO_POSTGRES_PORT="$postgres" REDIS_PORT="$redis" \
+    HONUA_STAC_DEMO_GRPC_PORT="$grpc" HONUA_STAC_DEMO_POSTGRES_PORT="$postgres" \
     HONUA_STORAGE_VOLUME_NAME="${project}_storage" \
     bash "${ROOT_DIR}/scripts/demos/run-stac-ops-demo.sh" baseline
   python3 "$OWNED_SERVER" wait --container "$(docker compose -p "$project" -f "$ROOT_DIR/docker-compose.yml" ps -q honua)" \
@@ -32,14 +31,13 @@ run_stac_ops() {
 }
 
 run_mobile_offline() {
-  local project="honua-examples-mobile-$$" http grpc postgres redis
+  local project="honua-examples-mobile-$$" http grpc postgres
   http="$(python3 "$OWNED_SERVER" port --variable HONUA_MOBILE_OFFLINE_DEMO_HTTP_PORT --ci-default 18081)"
   grpc="$(python3 "$OWNED_SERVER" port --variable HONUA_MOBILE_OFFLINE_DEMO_GRPC_PORT --ci-default 18082)"
   postgres="$(python3 "$OWNED_SERVER" port --variable HONUA_MOBILE_OFFLINE_DEMO_POSTGRES_PORT --ci-default 55433)"
-  redis="$(python3 "$OWNED_SERVER" port --variable REDIS_PORT --ci-default 56380)"
-  trap 'COMPOSE_PROJECT_NAME="$project" HONUA_HTTP_PORT="$http" HONUA_GRPC_PORT="$grpc" POSTGRES_PORT="$postgres" REDIS_PORT="$redis" HONUA_STORAGE_VOLUME_NAME="${project}_storage" docker compose -f "${ROOT_DIR}/docker-compose.yml" --project-directory "${ROOT_DIR}" down --remove-orphans --volumes >/dev/null 2>&1 || true' RETURN
+  trap 'COMPOSE_PROJECT_NAME="$project" HONUA_HTTP_PORT="$http" HONUA_GRPC_PORT="$grpc" POSTGRES_PORT="$postgres" HONUA_STORAGE_VOLUME_NAME="${project}_storage" docker compose -f "${ROOT_DIR}/docker-compose.yml" --project-directory "${ROOT_DIR}" down --remove-orphans --volumes >/dev/null 2>&1 || true' RETURN
   HONUA_MOBILE_OFFLINE_DEMO_PROJECT="$project" HONUA_MOBILE_OFFLINE_DEMO_HTTP_PORT="$http" \
-    HONUA_MOBILE_OFFLINE_DEMO_GRPC_PORT="$grpc" HONUA_MOBILE_OFFLINE_DEMO_POSTGRES_PORT="$postgres" REDIS_PORT="$redis" \
+    HONUA_MOBILE_OFFLINE_DEMO_GRPC_PORT="$grpc" HONUA_MOBILE_OFFLINE_DEMO_POSTGRES_PORT="$postgres" \
     HONUA_STORAGE_VOLUME_NAME="${project}_storage" \
     bash "${ROOT_DIR}/scripts/demos/run-mobile-offline-demo.sh" baseline
   python3 "$OWNED_SERVER" wait --container "$(docker compose -p "$project" -f "$ROOT_DIR/docker-compose.yml" ps -q honua)" \
