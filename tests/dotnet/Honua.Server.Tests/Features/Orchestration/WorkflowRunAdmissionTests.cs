@@ -267,6 +267,43 @@ public sealed class WorkflowRunAdmissionTests
     }
 
     [IntegrationTest]
+    public async Task CreateRunAsync_ReorderedMetadataAndAuthorClaims_ReusesOccurrence()
+    {
+        await using var host = CreateHost();
+        await host.InitializeAsync();
+        var store = host.GetService<IWorkflowRunStore>();
+        var engine = Engine(store);
+        var definition = Definition() with
+        {
+            Metadata = new Dictionary<string, string>
+            {
+                [WorkflowPackageMetadataKeys.PackageHash] = "revision-a",
+                [WorkflowPackageMetadataKeys.PackageId] = "package-a"
+            },
+            AuthorSecurityContext = new JobSecurityContext("author", null,
+                [new JobSecurityClaim("region", "north"), new JobSecurityClaim("department", "planning")])
+        };
+        var reordered = definition with
+        {
+            Metadata = new Dictionary<string, string>
+            {
+                [WorkflowPackageMetadataKeys.PackageId] = "package-a",
+                [WorkflowPackageMetadataKeys.PackageHash] = "revision-a"
+            },
+            AuthorSecurityContext = definition.AuthorSecurityContext! with
+            {
+                Claims = definition.AuthorSecurityContext!.Claims.Reverse().ToArray()
+            }
+        };
+
+        var first = await engine.CreateRunAsync(definition, WorkflowTriggerKind.Cron, Requester, Occurrence(FireTime));
+        var replayed = await engine.CreateRunAsync(reordered, WorkflowTriggerKind.Cron, Requester, Occurrence(FireTime));
+
+        replayed.RunId.Should().Be(first.RunId);
+        (await store.ListByWorkflowAsync(definition.WorkflowId)).Should().ContainSingle();
+    }
+
+    [IntegrationTest]
     public async Task CreateRunAsync_ManualRequestsWithSameMetadata_CreateSeparateRuns()
     {
         await using var host = CreateHost();
