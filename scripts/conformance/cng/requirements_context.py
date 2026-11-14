@@ -16,6 +16,8 @@ KEYS = {'capability_key', 'surface', 'operation', 'canonical_client', 'client_ve
         'auth_policy_revision', 'scenario_facets', 'maturity', 'required_tier'}
 MATURITIES = {'supported', 'preview', 'experimental', 'roadmap', 'deprecated', 'internal'}
 TIERS = {'pr', 'nightly', 'release'}
+MAX_TEST_ID_LENGTH = 300
+MAX_CONTEXT_BYTES = 60000
 
 
 @dataclass(frozen=True)
@@ -46,7 +48,7 @@ def validate_row(row, assignments):
     if row['maturity'] not in MATURITIES or row['required_tier'] not in TIERS:
         raise ValueError('CNG context has unknown maturity or required tier')
     if 'test_ids' in row and (not isinstance(row['test_ids'], list) or not row['test_ids']
-            or any(not isinstance(item, str) or not item or len(item) > 300 for item in row['test_ids'])
+            or any(not isinstance(item, str) or not item or len(item) > MAX_TEST_ID_LENGTH for item in row['test_ids'])
             or len(set(row['test_ids'])) != len(row['test_ids'])):
         raise ValueError('CNG context test ids must be bounded unique strings')
     return identity
@@ -140,7 +142,7 @@ def main():
     if not raw and not dispatch:
         return 0  # Scheduled and engineering runs remain explicitly diagnostic.
     path = Path(os.environ['RUNNER_TEMP']) / 'cng-requirements-context.json'
-    if len(raw.encode()) > 60000:
+    if len(raw.encode()) > MAX_CONTEXT_BYTES:
         raise ValueError('requirements context exceeds 60000 bytes')
     path.write_text(raw, encoding='utf-8')
     assignments = runpy.run_path(str(Path(__file__).with_name('validate-canonical-artifacts.py')),

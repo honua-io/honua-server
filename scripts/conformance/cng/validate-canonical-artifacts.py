@@ -1601,6 +1601,19 @@ def _scope_disposition(observations: list[dict]) -> str:
     return detail
 
 
+def _admit_requirements_context(args):
+    if not args.requirements_context and not args.nightly_dispatch_id:
+        return None
+    inputs = CertificationInputs(
+        source_sha=args.source_sha, producer_sha=args.producer_source_sha,
+        image_digest=args.image_digest, cut_at=args.candidate_cut_at,
+        dispatch_id=args.nightly_dispatch_id)
+    context, args.producer_run = admit(args.requirements_context, inputs, GOVERNED_ASSIGNMENTS)
+    if args.fixture_revision != 'docker/cng/seed.sql@' + args.source_sha:
+        raise ValueError('CNG fixture revision differs from the admitted candidate source')
+    return context
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifacts", required=True, type=Path)
@@ -1627,20 +1640,9 @@ def main() -> int:
     # foreign repository/workflow ref must never be stamped onto evidence.
     try:
         args.producer_run = producer_run(args.nightly_dispatch_id)
+        context = _admit_requirements_context(args)
     except ValueError as error:
         parser.error(str(error))
-    context = None
-    if args.requirements_context or args.nightly_dispatch_id:
-        try:
-            inputs = CertificationInputs(
-                source_sha=args.source_sha, producer_sha=args.producer_source_sha,
-                image_digest=args.image_digest, cut_at=args.candidate_cut_at,
-                dispatch_id=args.nightly_dispatch_id)
-            context, args.producer_run = admit(args.requirements_context, inputs, GOVERNED_ASSIGNMENTS)
-            if args.fixture_revision != 'docker/cng/seed.sql@' + args.source_sha:
-                raise ValueError('CNG fixture revision differs from the admitted candidate source')
-        except ValueError as error:
-            parser.error(str(error))
     args.evidence_digest = _digest_evidence(args.artifacts, args.native_results)
     # The generator's receipt for Honua's own COG/Zarr reads. Loaded before any cell
     # runs so a lane that skipped the generator fails loudly rather than quietly
