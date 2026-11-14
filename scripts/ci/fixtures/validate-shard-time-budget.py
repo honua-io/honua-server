@@ -27,6 +27,8 @@ selector = shard_fixtures.selector
 budget_module = selector.time_budget
 FixtureError = shard_fixtures.FixtureError
 TESTKIT_PROBE = ["tests/dotnet/Honua.TestKit/AffectedShardsFixtureProbe.cs"]
+TIMING_TOLERANCE = 0.001
+RANK_ROUNDING_TOLERANCE = 0.101
 
 
 def select_within_budget(config: dict[str, Any], changed: list[str], descriptor: dict[str, Any]) -> dict[str, Any]:
@@ -137,8 +139,8 @@ def check_failure_injections(config: dict[str, Any]) -> None:
 
 
 
-def check_recovered_source_owners(config: dict[str, Any]) -> None:
-    """The fifteen retired over-budget parents retain a runnable PR owner for every source trigger."""
+def recovered_source_paths(config: dict[str, Any]) -> set[str]:
+    """Validate the estimated partitions and collect their original source triggers."""
     fixture_dir = REPO_ROOT / "scripts/ci/fixtures"
     timings = json.loads((fixture_dir / "pr-budget-partition-timings.json").read_text())
     contracts = {contract["originalShard"]["name"]: contract for contract in
@@ -153,19 +155,25 @@ def check_recovered_source_owners(config: dict[str, Any]) -> None:
         if {child["name"] for child in timing["children"]} != set(contract["children"]):
             raise FixtureError(f"timing children differ from contract: {original['name']}")
         overhead = max(1, timing["parentJobRankMinutes"] - timing["testStepMinutes"])
-        if abs(overhead - timing["repeatedJobOverheadMinutes"]) > 0.001:
+        if abs(overhead - timing["repeatedJobOverheadMinutes"]) > TIMING_TOLERANCE:
             raise FixtureError("repeated job overhead differs from observed parent timing")
         for child in timing["children"]:
             estimate = child["estimatedJobMinutes"]
             weighted = child["spanMinutes"] + overhead
-            if not weighted - 0.001 <= estimate <= weighted + 0.101:
+            if not weighted - TIMING_TOLERANCE <= estimate <= weighted + RANK_ROUNDING_TOLERANCE:
                 raise FixtureError(f"estimate omits repeated setup or rounding: {child['name']}")
             if contract["estimatedRanks"]["ranks"][child["name"]] != estimate:
                 raise FixtureError(f"timing estimate differs from partition contract: {child['name']}")
         paths.update(path for path in original["paths"] if path.startswith("src/"))
     if not paths:
         raise FixtureError("source-ownership fixture is empty")
-    for path in sorted(paths):
+    return paths
+
+
+def check_recovered_source_owners(config: dict[str, Any]) -> None:
+    """Every retired over-budget parent's source trigger retains an executing PR owner."""
+    limit = budget_module.load_time_budget(config)["max_shard_minutes"]
+    for path in sorted(recovered_source_paths(config)):
         probe = path + "AffectedShardsFixtureProbe.cs" if path.endswith("/") else path
         candidates = [shard for shard in config["shards"] if selector.count_path_hits(shard, [probe])]
         if not any(shard["dispatch_rank"] <= limit for shard in candidates):
