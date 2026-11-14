@@ -239,6 +239,34 @@ public sealed class WorkflowRunAdmissionTests
     }
 
     [IntegrationTest]
+    public async Task CreateRunAsync_UnchangedPackageGraphWithChangedScheduleOrAuthor_CreatesSeparateRuns()
+    {
+        await using var host = CreateHost();
+        await host.InitializeAsync();
+        var store = host.GetService<IWorkflowRunStore>();
+        var engine = Engine(store);
+        var definition = Definition() with
+        {
+            Trigger = new WorkflowTrigger { Kind = WorkflowTriggerKind.Cron, CronExpression = "* * * * *", TimeZone = "UTC" }
+        };
+        var scheduled = definition with
+        {
+            Trigger = definition.Trigger with { CronExpression = "*/5 * * * *" }
+        };
+        var rebound = definition with
+        {
+            AuthorSecurityContext = definition.AuthorSecurityContext! with { TenantId = "other-tenant" }
+        };
+
+        var first = await engine.CreateRunAsync(definition, WorkflowTriggerKind.Cron, Requester, Occurrence(FireTime));
+        var changedSchedule = await engine.CreateRunAsync(scheduled, WorkflowTriggerKind.Cron, Requester, Occurrence(FireTime));
+        var changedAuthor = await engine.CreateRunAsync(rebound, WorkflowTriggerKind.Cron, Requester, Occurrence(FireTime));
+
+        new[] { first.RunId, changedSchedule.RunId, changedAuthor.RunId }.Should().OnlyHaveUniqueItems();
+        (await store.ListByWorkflowAsync(definition.WorkflowId)).Should().HaveCount(3);
+    }
+
+    [IntegrationTest]
     public async Task CreateRunAsync_ManualRequestsWithSameMetadata_CreateSeparateRuns()
     {
         await using var host = CreateHost();
