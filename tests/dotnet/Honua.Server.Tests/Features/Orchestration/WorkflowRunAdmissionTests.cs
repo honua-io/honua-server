@@ -251,7 +251,7 @@ public sealed class WorkflowRunAdmissionTests
         };
         var scheduled = definition with
         {
-            Trigger = definition.Trigger with { CronExpression = "*/5 * * * *" }
+            Trigger = definition.Trigger! with { CronExpression = "*/5 * * * *" }
         };
         var rebound = definition with
         {
