@@ -185,7 +185,7 @@ def proof_inputs(path: Path, archive: Path) -> dict:
                                           "publishedArchiveSha256", "publishedRunId", "packageKind")}
 
 
-def install_archive(archive: Path, blocks: dict[str, str], number: int, source: str) -> tuple[dict, dict, str]:
+def install_archive(archive: Path, blocks: dict[str, str], number: int) -> tuple[dict, dict, str]:
     with tempfile.TemporaryDirectory(prefix="honua-package-") as work:
         directory = Path(work)
         lock = unpack(archive, directory)
@@ -198,8 +198,7 @@ def install_archive(archive: Path, blocks: dict[str, str], number: int, source: 
             result = exercise(installation, blocks)
             revision = installation.run(["docker", "image", "inspect", lock["server"], "--format",
                                          '{{index .Config.Labels "org.opencontainers.image.revision"}}']).strip()
-            if revision != source:
-                raise ValueError("Installed serving image does not match the selected candidate source")
+            result["serverSourceSha"] = revision
             return result, installation.credentials(), lock["version"]
         finally:
             installation.down()
@@ -225,7 +224,9 @@ def main() -> int:
         previous = None
         for number in (1, 2):
             stage = f"installation-{number}"
-            result, current, version = install_archive(args.archive, blocks, number, receipt["serverSourceSha"])
+            result, current, version = install_archive(args.archive, blocks, number)
+            if result["serverSourceSha"] != receipt["serverSourceSha"]:
+                raise ValueError("Installed serving image does not match the selected candidate source")
             if previous is not None:
                 check_fresh_credentials(previous, current)
                 receipt["freshSecondInstallCredentials"] = True
