@@ -43,6 +43,26 @@ def select_candidate() -> tuple[dict, str]:
     raise ValueError("No successful official candidate run has an available quickstart archive")
 
 
+def prospective_archive(output: Path, download: Path, lock: dict) -> None:
+    command = ["python3", str(ROOT / "scripts/docker/package_quickstart.py")]
+    for component in ("server", "executor", "worker"):
+        command.extend([f"--{component}-image", lock[component]])
+    command.extend(["--version", lock["version"], "--output", str(output / "honua-compose-quickstart")])
+    subprocess.run(command, stdin=subprocess.DEVNULL, check=True, timeout=60)
+    # Keep the exact candidate's checked static bundle and its release identity.
+    destination = output / "honua-compose-quickstart"
+    shutil.copytree(download / "contents/console", destination / "console")
+    prospective_lock = json.loads((destination / "images.json").read_text())
+    prospective_lock.update(consoleWeb=lock["consoleWeb"], consoleBundle=lock["consoleBundle"])
+    (destination / "images.json").write_text(json.dumps(prospective_lock, indent=2) + "\n")
+    archive = output / "honua-compose-quickstart.tar.gz"
+    with tarfile.open(archive, "w:gz") as package:
+        for path in sorted(destination.iterdir()):
+            package.add(path, arcname=path.name)
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    archive.with_name(archive.name + ".sha256").write_text(f"{digest}  {archive.name}\n")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
@@ -68,23 +88,7 @@ def main() -> None:
             raise ValueError("Prospective package source must match the checked-out commit")
         kind = "prospective-pr"
         source = args.prospective_source_sha
-        command = ["python3", str(ROOT / "scripts/docker/package_quickstart.py")]
-        for component in ("server", "executor", "worker"):
-            command.extend([f"--{component}-image", lock[component]])
-        command.extend(["--version", lock["version"], "--output", str(args.output / "honua-compose-quickstart")])
-        subprocess.run(command, stdin=subprocess.DEVNULL, check=True, timeout=60)
-        # Keep the exact candidate's checked static bundle and its release identity.
-        destination = args.output / "honua-compose-quickstart"
-        shutil.copytree(download / "contents/console", destination / "console")
-        prospective_lock = json.loads((destination / "images.json").read_text())
-        prospective_lock.update(consoleWeb=lock["consoleWeb"], consoleBundle=lock["consoleBundle"])
-        (destination / "images.json").write_text(json.dumps(prospective_lock, indent=2) + "\n")
-        archive = args.output / "honua-compose-quickstart.tar.gz"
-        with tarfile.open(archive, "w:gz") as package:
-            for path in sorted(destination.iterdir()):
-                package.add(path, arcname=path.name)
-        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-        archive.with_name(archive.name + ".sha256").write_text(f"{digest}  {archive.name}\n")
+        prospective_archive(args.output, download, lock)
         document = (ROOT / "docs/get-started/quickstart.md").read_bytes()
     else:
         for path in (archive, archive.with_name(archive.name + ".sha256")):

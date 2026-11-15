@@ -185,6 +185,26 @@ def proof_inputs(path: Path, archive: Path) -> dict:
                                           "publishedArchiveSha256", "publishedRunId", "packageKind")}
 
 
+def install_archive(archive: Path, blocks: dict[str, str], number: int, source: str) -> tuple[dict, dict, str]:
+    with tempfile.TemporaryDirectory(prefix="honua-package-") as work:
+        directory = Path(work)
+        lock = unpack(archive, directory)
+        installation = Installation(directory)
+        try:
+            if number == 1:
+                check_empty(installation, ("image", "container", "volume"))
+            else:
+                check_empty(installation, ("container", "volume"))
+            result = exercise(installation, blocks)
+            revision = installation.run(["docker", "image", "inspect", lock["server"], "--format",
+                                         '{{index .Config.Labels "org.opencontainers.image.revision"}}']).strip()
+            if revision != source:
+                raise ValueError("Installed serving image does not match the selected candidate source")
+            return result, installation.credentials(), lock["version"]
+        finally:
+            installation.down()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", type=Path, required=True)
@@ -205,29 +225,13 @@ def main() -> int:
         previous = None
         for number in (1, 2):
             stage = f"installation-{number}"
-            with tempfile.TemporaryDirectory(prefix="honua-package-") as work:
-                directory = Path(work)
-                lock = unpack(args.archive, directory)
-                installation = Installation(directory)
-                try:
-                    if number == 1:
-                        check_empty(installation, ("image", "container", "volume"))
-                    else:
-                        check_empty(installation, ("container", "volume"))
-                    result = exercise(installation, blocks)
-                    revision = installation.run(["docker", "image", "inspect", lock["server"], "--format",
-                                                 '{{index .Config.Labels "org.opencontainers.image.revision"}}']).strip()
-                    if revision != receipt["serverSourceSha"]:
-                        raise ValueError("Installed serving image does not match the selected candidate source")
-                    current = installation.credentials()
-                    if previous is not None:
-                        check_fresh_credentials(previous, current)
-                        receipt["freshSecondInstallCredentials"] = True
-                    previous = current
-                    receipt["installations"].append(result)
-                    receipt["version"] = lock["version"]
-                finally:
-                    installation.down()
+            result, current, version = install_archive(args.archive, blocks, number, receipt["serverSourceSha"])
+            if previous is not None:
+                check_fresh_credentials(previous, current)
+                receipt["freshSecondInstallCredentials"] = True
+            previous = current
+            receipt["installations"].append(result)
+            receipt["version"] = version
         if not all(item.get("authenticatedConsoleStudio") is True for item in receipt["installations"]):
             raise ValueError("Both installations must complete authenticated Console and Studio")
         receipt.update(passed=True, cleanup=True, authenticatedConsoleStudio=True, customerJourneyComplete=True)
