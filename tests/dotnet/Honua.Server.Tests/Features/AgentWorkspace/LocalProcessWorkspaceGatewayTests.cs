@@ -5,7 +5,9 @@ using System.Net;
 using System.Text;
 using Honua.Server.Features.AgentWorkspace;
 using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.AgentWorkspace;
 
@@ -36,12 +38,26 @@ public sealed class LocalProcessWorkspaceGatewayTests
     }
 
     [UnitTest]
+    public void Gateway_AsInferredEndpointParameter_BindsWithoutRequestDelegateGenerator()
+    {
+        using var client = new HttpClient();
+        using var services = new ServiceCollection()
+            .AddSingleton<ILocalProcessWorkspaceGateway>(Create(client))
+            .BuildServiceProvider();
+        var handler = (ILocalProcessWorkspaceGateway gateway) => gateway.IsConfigured;
+
+        var result = RequestDelegateFactory.Create(handler, new RequestDelegateFactoryOptions { ServiceProvider = services });
+
+        Assert.NotNull(result.RequestDelegate);
+    }
+
+    [UnitTest]
     public async Task Bind_RejectsDelegationEvenWhenAgentIsWorkspaceOwner()
     {
         using var handler = new Handler(_ => throw new InvalidOperationException("Must not send."));
         using var client = new HttpClient(handler);
         await Assert.ThrowsAsync<LocalProcessWorkspaceException>(() =>
-            Create(client).BindAsync(Access with { ActorId = "human" }, "project", CancellationToken.None));
+            Create(client).BindProjectAsync(Access with { ActorId = "human" }, "project", CancellationToken.None));
         Assert.Equal(0, handler.Calls);
     }
 
