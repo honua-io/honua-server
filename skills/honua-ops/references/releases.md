@@ -1,6 +1,6 @@
 # Release readback
 
-Call `honua_platform_release_status` on the management endpoint.
+Call `honua_platform_release_status` on the management endpoint with `?view=operate`.
 
 For the current pin, and again after an approved upgrade, success is all of these:
 

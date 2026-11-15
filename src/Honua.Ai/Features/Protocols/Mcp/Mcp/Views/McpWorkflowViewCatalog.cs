@@ -324,8 +324,8 @@ internal static class McpWorkflowViewCatalog
     {
         Name = OperateViewName,
         Title = "Operate",
-        Description = "Read health, findings, events, release status, and deploy operations, then propose one finding.",
-        Revision = "operate.v1",
+        Description = "Read operational evidence, then propose a finding, release convergence, or rollback.",
+        Revision = "operate.v2",
         Stages =
         [
             new McpWorkflowViewStageDefinition
@@ -350,6 +350,17 @@ internal static class McpWorkflowViewCatalog
                 Title = "Propose a finding",
                 Description = "An admin applies one finding they just proposed. A non-admin proposal waits.",
                 Rules = [McpWorkflowViewMemberRule.Exact("honua_propose_finding")],
+            },
+            new McpWorkflowViewStageDefinition
+            {
+                Id = "release",
+                Title = "Propose upgrade or rollback",
+                Description = "Propose release convergence or rollback for human approval.",
+                Rules =
+                [
+                    McpWorkflowViewMemberRule.Exact("honua_propose_platform_release_convergence"),
+                    McpWorkflowViewMemberRule.Exact("honua_propose_rollback"),
+                ],
             },
         ],
     };
