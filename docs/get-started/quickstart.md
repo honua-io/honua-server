@@ -127,17 +127,17 @@ Sign in with one of:
   in a customer override file, and register
   `https://localhost:18083/admin/auth/callback` (with your port) as the client's
   redirect URI; the overlay sets `Oidc__AdminAuthCallbackUri` to it. The provider's
-  authority must use HTTPS. Then set these in `.env` and run `python3 quickstart.py`
-  again:
+  authority must use HTTPS. For this optional sign-in method, update the following
+  settings in your existing `.env`, preserving its other settings:
 
-  ```text
-  HONUA_CONSOLE_AUTH_MODE=oidc
-  HONUA_CONSOLE_OIDC_AUTHORITY=<the same https authority as Oidc__Generic__Authority>
-  HONUA_CONSOLE_OIDC_CLIENT_ID=<the same client id as Oidc__Generic__ClientId>
-  ```
+  | Setting | Value |
+  | --- | --- |
+  | `HONUA_CONSOLE_AUTH_MODE` | `oidc` |
+  | `HONUA_CONSOLE_OIDC_AUTHORITY` | The same HTTPS authority as `Oidc__Generic__Authority` |
+  | `HONUA_CONSOLE_OIDC_CLIENT_ID` | The same client ID as `Oidc__Generic__ClientId` |
 
-  Console then offers the server's identity providers instead of the password
-  field.
+  Run `python3 quickstart.py` again. Console then offers the server's identity
+  providers instead of the password field.
 
 `console.config.json` holds Console's public settings and is rewritten from `.env`
 on each run (a change restarts the Console edge); it never contains a credential. Set `HONUA_CONSOLE_V4=false` to show
