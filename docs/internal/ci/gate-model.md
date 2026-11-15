@@ -1529,5 +1529,8 @@ build-host class run passed the same 59 cases without skips: VSTest execution
 This saves 0.75 execution runner-minutes in one unchanged test process. The six
 shared cases' body total fell from 34.50 to 4.99 seconds; other cases also varied,
 so the observed whole-class reduction is not entirely attributed to host reuse.
-Build and admission time are excluded. Complete Support 6 timing is measured
-separately; no full-shard saving is claimed before that paired run.
+Build and admission time are excluded. The complete existing Support 6 test
+invocation passed the same 24 cases without skips: VSTest 81 to 63 seconds,
+saving 18 seconds (0.30 execution runner-minutes) with one process unchanged;
+fixture-inclusive TRX interval 83.24 to 66.93 seconds. Full CI-job time, including
+setup and build, remains unmeasured.
