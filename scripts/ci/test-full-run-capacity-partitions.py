@@ -3,6 +3,7 @@
 import copy
 import importlib.util
 import json
+import math
 from pathlib import Path
 
 from shard_capacity_partition import PartitionSource, check_measured_ranks, check_method_partition, expected_rank
@@ -45,7 +46,16 @@ for contract in CONTRACTS:
     original = contract["originalShard"]
     names = contract["children"]
     children = [next(shard for shard in CONFIG["shards"] if shard["name"] == name) for name in names]
-    estimates = contract.get("estimatedRanks", {}).get("ranks", {})
+    evidence = contract.get("estimatedRanks", {})
+    estimates = evidence.get("ranks", {})
+    if "assignedSpanMinutes" in evidence:
+        assert evidence["sourceRun"] > 0 and evidence["artifact"]
+        assert set(evidence["assignedSpanMinutes"]) == set(names) == set(estimates)
+        for name, span in evidence["assignedSpanMinutes"].items():
+            # Stored intervals are rounded to micro-minutes; allow only that rounding error.
+            estimate = evidence["parentJobOverheadMinutes"] + span + evidence["headroomMinutes"]
+            assert abs(estimates[name] - math.ceil((estimate - 0.000002) * 10) / 10) < 0.001
+
     selected = verify(original, children, estimates)
     for mutation in MUTATIONS:
         broken = copy.deepcopy(children)
@@ -96,3 +106,37 @@ report_methods = [entry["fqn"] + "." + method for entry in CLASSES.values()
                   if entry["fqn"] == REPORT_TEST for method in entry["methods"]]
 assert report_methods and all(MODULE._eval(report_filter, name) for name in report_methods), uploaders[0]["name"]
 print(f"operator-eval-report=ok shard={uploaders[0]['name']}")
+
+
+# Every declared source trigger must retain an executing PR owner. A slow-only
+# owner silently defers its tests to trunk, even though ordinary coverage passes.
+def verify_pr_owners(config):
+    shards = config["shards"]
+    paths = {path for shard in shards for path in shard["paths"]}
+    limit = config["pr_time_budget"]["max_shard_minutes"]
+    eligible = [shard for shard in shards if shard["dispatch_rank"] <= limit]
+    missing = sorted(path for path in paths
+                     if not any(path.startswith(tuple(shard["paths"])) for shard in eligible))
+    assert not missing, f"Source triggers without a budget-eligible PR owner: {missing}"
+    return len(paths)
+
+
+path_count = verify_pr_owners(CONFIG)
+for mutation in ("slow-only", "new-ownerless-path"):
+    broken = copy.deepcopy(CONFIG)
+    if mutation == "slow-only":
+        path = "src/Honua.Protocols/OData/"
+        for shard in broken["shards"]:
+            if path.startswith(tuple(shard["paths"])):
+                shard["dispatch_rank"] = broken["pr_time_budget"]["max_shard_minutes"] + 1
+    else:
+        slow = copy.deepcopy(broken["shards"][0])
+        slow["paths"] = ["src/FutureProtocol/"]
+        slow["dispatch_rank"] = broken["pr_time_budget"]["max_shard_minutes"] + 1
+        broken["shards"].append(slow)
+    try:
+        verify_pr_owners(broken)
+    except AssertionError:
+        continue
+    raise AssertionError(f"Accepted {mutation} PR ownership.")
+print(f"pr-budget-owners=ok source_triggers={path_count} negatives=2")

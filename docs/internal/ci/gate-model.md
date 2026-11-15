@@ -1,5 +1,29 @@
 # CI Gate Model
 
+The PR-budget repair (#7678) splits 21 remaining over-budget families into
+numbered children, including the fifteen identified in the issue and six other
+families needed to preserve a PR owner for every declared source trigger. Each
+child has an initial rank at most 10 minutes; none of the test timeouts or PR
+budgets increases. The capacity contracts retain original filters, source paths,
+projects and report ownership, verify disjoint method selection, and keep an
+exact-complement child for future tests. Image preparation follows the numbered
+Core/Cloud, Tiles/Coverages and Miscellaneous children.
+
+These are **estimates**, not measured passing child runtimes. The contracts record
+the source run and artifact, observed test wall time, parent job overhead, assigned
+interval sums and 0.5 minutes of headroom per child. Class intervals are kept whole
+where they fit; larger classes are split by method, with parameterized cases kept
+together. Inputs are run `43580101834`, except Miscellaneous 2 from `43564575677`.
+Miscellaneous 2 and Cloud and Streaming Import have failed cases in those samples;
+the contracts record them explicitly. A qualifying full run must confirm these
+children and replace estimates with measured ranks before runtime proof is claimed.
+The contract guard also rejects any declared source trigger whose owners all
+exceed `pr_time_budget.max_shard_minutes`, including newly added triggers. The
+initial repair covers all 794 declared triggers (55 previously had no eligible
+owner); this invariant does not promise every shard will fit the separate
+45 runner-minute selection budget for a broad change.
+
+
 The latest full-run capacity audit partitions eleven additional parents into 26
 children: Scene I3S Resources, OData Advanced and Filters, MCP and Sessions,
 Admin Authorization, Admin Release Control, Collaboration Mobile and Identity,
