@@ -279,11 +279,7 @@ internal static partial class SecureConnectionEndpoints
     {
         try
         {
-            var managedImport = context.RequestServices.GetService<ManagedImportConnectionBootstrap>();
-            if (managedImport is not null)
-            {
-                await managedImport.EnsureAsync(context.RequestAborted).ConfigureAwait(false);
-            }
+            await TryEnsureManagedImportAsync(context, logger).ConfigureAwait(false);
 
             var connections = await registry.GetActiveConnectionsAsync(context.RequestAborted);
 
@@ -318,6 +314,26 @@ internal static partial class SecureConnectionEndpoints
                 title: "Secure connection listing failed",
                 detail: "An internal error occurred while retrieving secure connections.",
                 statusCode: StatusCodes.Status500InternalServerError);
+        }
+    }
+
+    private static async Task TryEnsureManagedImportAsync(
+        HttpContext context,
+        ILogger logger)
+    {
+        try
+        {
+            var managedImport = context.RequestServices.GetService<ManagedImportConnectionBootstrap>();
+            if (managedImport is null)
+            {
+                return;
+            }
+
+            await managedImport.EnsureAsync(context.RequestAborted).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            SecureConnectionLog.RetrieveSecureConnectionsFailed(logger, ex);
         }
     }
 

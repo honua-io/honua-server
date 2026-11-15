@@ -7,6 +7,7 @@ using Honua.Core.Features.Security.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Security;
@@ -21,13 +22,15 @@ internal sealed partial class ManagedImportConnectionBootstrap
 
     private const string BuiltInOwner = "system";
 
+    private const string BuiltInDescription = "Built-in connection for tables created by file import.";
+
     internal static readonly Guid ConnectionId = new("6f1c0a4e-9b2d-4e77-8c31-5a0d7e2b9f14");
 
     private readonly IConfiguration _configuration;
     private readonly ISecureConnectionRegistry _registry;
     private readonly IServiceProvider _services;
-    private readonly IConnectionEncryptionService? _encryption;
     private readonly ILogger<ManagedImportConnectionBootstrap> _logger;
+    private IConnectionEncryptionService? _encryption;
 
     internal ManagedImportConnectionBootstrap(
         IConfiguration configuration,
@@ -38,14 +41,14 @@ internal sealed partial class ManagedImportConnectionBootstrap
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
         _services = services ?? throw new ArgumentNullException(nameof(services));
         _logger = services.GetService(typeof(ILogger<ManagedImportConnectionBootstrap>)) as ILogger<ManagedImportConnectionBootstrap>
-            ?? throw new InvalidOperationException("Managed import bootstrap requires a logger.");
-        _encryption = services.GetService(typeof(IConnectionEncryptionService)) as IConnectionEncryptionService;
+            ?? NullLogger<ManagedImportConnectionBootstrap>.Instance;
     }
 
     internal async Task EnsureAsync(CancellationToken cancellationToken = default)
     {
         try
         {
+            _encryption = _services.GetService(typeof(IConnectionEncryptionService)) as IConnectionEncryptionService;
             await RegisterWhenMissingAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
@@ -221,7 +224,7 @@ internal sealed partial class ManagedImportConnectionBootstrap
             encrypted,
             keyVersion,
             createdBy: BuiltInOwner,
-            description: "Built-in connection for tables created by file import.",
+            description: BuiltInDescription,
             sslRequired,
             sslMode);
         connection.ConnectionId = ConnectionId;
@@ -281,7 +284,7 @@ internal sealed partial class ManagedImportConnectionBootstrap
 
     private static bool IsAdoptedBuiltIn(DataConnection? named, DatabaseIdentity identity)
         => named is { IsActive: true }
-            && string.Equals(named.CreatedBy, BuiltInOwner, StringComparison.Ordinal)
+            && string.Equals(named.Description, BuiltInDescription, StringComparison.Ordinal)
             && SameDatabase(named, identity);
 
     internal static DatabaseIdentity? ReadIdentity(string? connectionString)

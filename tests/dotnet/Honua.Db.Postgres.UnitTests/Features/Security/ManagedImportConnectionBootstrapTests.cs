@@ -183,6 +183,8 @@ public sealed class ManagedImportConnectionBootstrapTests
         var encryption = new RecordingEncryption();
         var retired = await SeedInactiveAsync(registry, ManagedImportConnectionBootstrap.ConnectionName, "old-host");
         await CreateBootstrap(registry, encryption, ConnectionString).EnsureAsync();
+        var adopted = (await registry.GetActiveConnectionsAsync()).Single();
+        adopted.CreatedBy = "operator";
         var rotated = ConnectionString.Replace(Password, "rotated-secret-db-password", StringComparison.Ordinal);
 
         await CreateBootstrap(registry, encryption, rotated).EnsureAsync();
@@ -241,6 +243,20 @@ public sealed class ManagedImportConnectionBootstrapTests
         listed.Should().Contain(connection =>
             connection.ConnectionId == ManagedImportConnectionBootstrap.ConnectionId
             && connection.NormalizedProvider == DataProviderNames.Postgis);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Configuration)]
+    public async Task Ensure_EncryptionResolutionFailure_LeavesTheListAvailable()
+    {
+        var registry = new InMemorySecureConnectionRegistry();
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:DefaultConnection"] = ConnectionString })
+            .Build();
+
+        await new ManagedImportConnectionBootstrap(configuration, registry, new ThrowingEncryptionServices()).EnsureAsync();
+
+        (await registry.GetActiveConnectionsAsync()).Should().BeEmpty();
     }
 
     private static ManagedImportConnectionBootstrap CreateBootstrap(
@@ -304,6 +320,24 @@ public sealed class ManagedImportConnectionBootstrapTests
 
     private static string PublicFields(DataConnection connection)
         => string.Join('\n', connection.Name, connection.Description, connection.Host, connection.DatabaseName, connection.Username, connection.CreatedBy);
+
+    private sealed class ThrowingEncryptionServices : IServiceProvider
+    {
+        public object? GetService(Type serviceType)
+        {
+            if (serviceType == typeof(ILogger<ManagedImportConnectionBootstrap>))
+            {
+                return NullLogger<ManagedImportConnectionBootstrap>.Instance;
+            }
+
+            if (serviceType == typeof(IConnectionEncryptionService))
+            {
+                throw new InvalidOperationException("encryption key is unavailable");
+            }
+
+            return null;
+        }
+    }
 
     private sealed class BootstrapServices(RecordingEncryption encryption, PostgresConnectionStringCache? cache = null) : IServiceProvider
     {
