@@ -37,7 +37,7 @@ dotnet build src/Honua.Server/Honua.Server.csproj
 ## Plain Docker Compose alternative
 
 If you don't want the .NET SDK in the loop, build the local image with a GitHub
-token that can read the repository's packages, then start PostGIS, Redis, and
+token that can read the repository's packages, then start PostGIS and
 that image through the repo-root Compose file:
 
 ```bash
@@ -47,8 +47,8 @@ docker compose up -d --no-build
 
 The Compose file also supports `--profile minio` and a profiled Console service
 once a compatible Console image is available. It includes development-only
-defaults for the admin password, connection-encryption key, Redis control-plane
-connection, Gate migration policy, and localhost browser origins used by the
+defaults for the admin password, connection-encryption key, PostgreSQL durable
+state, Gate migration policy, and localhost browser origins used by the
 [quickstart](../../get-started/quickstart.md).
 
 ## Verify
