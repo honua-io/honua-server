@@ -24,7 +24,7 @@ public sealed class PostgresAuditDeadLetterStoreTests(DatabaseFixtureAdapter dat
     {
         await database.CreateSchemaUnderLockAsync(_schema);
         await using var stream = typeof(PostgresAuditDeadLetterStore).Assembly.GetManifestResourceStream(
-            "Honua.Server.Migrations.175_CreateAuditDeadLetters.sql")
+            "Honua.Server.Migrations.190_CreateAuditDeadLetters.sql")
             ?? throw new InvalidOperationException("Audit dead-letter migration is missing.");
         using var reader = new StreamReader(stream);
         await database.ExecuteDdlUnderLockAsync((await reader.ReadToEndAsync())
