@@ -17,6 +17,10 @@ internal sealed partial class ManagedImportConnectionBootstrap
 
     internal const string FallbackName = "Managed import database (built-in)";
 
+    private const int NameAttempts = 8;
+
+    private const string BuiltInOwner = "system";
+
     internal static readonly Guid ConnectionId = new("6f1c0a4e-9b2d-4e77-8c31-5a0d7e2b9f14");
 
     private readonly IConfiguration _configuration;
@@ -58,31 +62,64 @@ internal sealed partial class ManagedImportConnectionBootstrap
             return;
         }
 
-        var existingById = await _registry.GetConnectionAsync(ConnectionId, cancellationToken).ConfigureAwait(false);
-        if (await StoredCopyMatchesAsync(existingById, identity, connectionString).ConfigureAwait(false))
+        var decision = await DecidePriorAsync(identity, connectionString, cancellationToken).ConfigureAwait(false);
+        if (decision.Action == Registration.Skip)
         {
             return;
         }
 
-        if (existingById is null && await RepresentedAlreadyAsync(identity, cancellationToken).ConfigureAwait(false))
+        var claim = await ClaimNameAsync(decision.Prior, identity, cancellationToken).ConfigureAwait(false);
+        if (claim is null)
         {
             return;
         }
 
-        var claim = await ClaimNameAsync(existingById, identity, cancellationToken).ConfigureAwait(false);
-        if (!claim.Register)
+        var connection = await BuildConnectionAsync(identity, connectionString, claim.Value.Name).ConfigureAwait(false);
+        if (claim.Value.Prior is not null)
         {
-            return;
+            connection.ConnectionId = claim.Value.Prior.ConnectionId;
+            connection.Id = claim.Value.Prior.Id;
         }
 
-        var connection = await BuildConnectionAsync(identity, connectionString, claim.Name).ConfigureAwait(false);
-        if (claim.Prior is not null)
+        await SaveAsync(claim.Value.Prior, connection, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<PriorDecision> DecidePriorAsync(
+        DatabaseIdentity identity,
+        string connectionString,
+        CancellationToken cancellationToken)
+    {
+        var existing = await _registry.GetConnectionAsync(ConnectionId, cancellationToken).ConfigureAwait(false);
+        if (existing is null)
         {
-            connection.ConnectionId = claim.Prior.ConnectionId;
-            connection.Id = claim.Prior.Id;
+            existing = await FindAdoptedBuiltInAsync(identity, cancellationToken).ConfigureAwait(false);
         }
 
-        await SaveAsync(claim.Prior, connection, cancellationToken).ConfigureAwait(false);
+        if (await StoredCopyMatchesAsync(existing, identity, connectionString).ConfigureAwait(false))
+        {
+            return new PriorDecision(Registration.Skip, null);
+        }
+
+        if (existing is null && await RepresentedAlreadyAsync(identity, cancellationToken).ConfigureAwait(false))
+        {
+            return new PriorDecision(Registration.Skip, null);
+        }
+
+        return new PriorDecision(Registration.Proceed, existing);
+    }
+
+    private async Task<DataConnection?> FindAdoptedBuiltInAsync(DatabaseIdentity identity, CancellationToken cancellationToken)
+    {
+        for (var index = 0; index < NameAttempts; index++)
+        {
+            var named = await _registry.GetConnectionByNameAsync(NameFor(index), cancellationToken).ConfigureAwait(false);
+            if (IsAdoptedBuiltIn(named, identity))
+            {
+                return named;
+            }
+        }
+
+        return null;
     }
 
     private async Task<string?> ReadDefaultConnectionAsync(CancellationToken cancellationToken)
@@ -118,48 +155,54 @@ internal sealed partial class ManagedImportConnectionBootstrap
         return active.Any(connection => SameDatabase(connection, identity));
     }
 
-    private async Task<NameClaim> ClaimNameAsync(
+    private async Task<NameClaim?> ClaimNameAsync(
         DataConnection? existingById,
         DatabaseIdentity identity,
         CancellationToken cancellationToken)
     {
-        var named = await _registry.GetConnectionByNameAsync(ConnectionName, cancellationToken).ConfigureAwait(false);
-        if (named is null || named.ConnectionId == existingById?.ConnectionId)
+        for (var index = 0; index < NameAttempts; index++)
         {
-            return new NameClaim(true, ConnectionName, existingById);
+            var step = await InspectNameAsync(
+                new NameProbe(NameFor(index), existingById, identity),
+                cancellationToken).ConfigureAwait(false);
+            if (step.Step == ClaimStep.Continue)
+            {
+                continue;
+            }
+
+            return step.Step == ClaimStep.Chosen ? new NameClaim(step.Name, step.Prior) : null;
+        }
+
+        return null;
+    }
+
+    private async Task<ClaimStepResult> InspectNameAsync(NameProbe probe, CancellationToken cancellationToken)
+    {
+        var named = await _registry.GetConnectionByNameAsync(probe.Name, cancellationToken).ConfigureAwait(false);
+        if (named is null || named.ConnectionId == probe.ExistingById?.ConnectionId)
+        {
+            return new ClaimStepResult(ClaimStep.Chosen, probe.Name, probe.ExistingById);
         }
 
         if (!named.IsActive)
         {
-            return new NameClaim(true, ConnectionName, named);
+            return new ClaimStepResult(ClaimStep.Chosen, probe.Name, named);
         }
 
-        if (SameDatabase(named, identity))
+        if (SameDatabase(named, probe.Identity))
         {
-            return new NameClaim(false, ConnectionName, null);
+            return new ClaimStepResult(ClaimStep.Stop, probe.Name, null);
         }
 
-        return await ClaimFallbackAsync(existingById, identity, cancellationToken).ConfigureAwait(false);
+        return new ClaimStepResult(ClaimStep.Continue, probe.Name, null);
     }
 
-    private async Task<NameClaim> ClaimFallbackAsync(
-        DataConnection? existingById,
-        DatabaseIdentity identity,
-        CancellationToken cancellationToken)
+    private static string NameFor(int index) => index switch
     {
-        var named = await _registry.GetConnectionByNameAsync(FallbackName, cancellationToken).ConfigureAwait(false);
-        if (named is null || named.ConnectionId == existingById?.ConnectionId)
-        {
-            return new NameClaim(true, FallbackName, existingById);
-        }
-
-        if (!named.IsActive || SameDatabase(named, identity))
-        {
-            return new NameClaim(!named.IsActive, FallbackName, named.IsActive ? null : named);
-        }
-
-        return new NameClaim(false, FallbackName, null);
-    }
+        0 => ConnectionName,
+        1 => FallbackName,
+        _ => $"Managed import database ({index})"
+    };
 
     private async Task<DataConnection> BuildConnectionAsync(
         DatabaseIdentity identity,
@@ -177,7 +220,7 @@ internal sealed partial class ManagedImportConnectionBootstrap
             identity.Login.Username,
             encrypted,
             keyVersion,
-            createdBy: "system",
+            createdBy: BuiltInOwner,
             description: "Built-in connection for tables created by file import.",
             sslRequired,
             sslMode);
@@ -224,7 +267,22 @@ internal sealed partial class ManagedImportConnectionBootstrap
         }
     }
 
-    private readonly record struct NameClaim(bool Register, string Name, DataConnection? Prior);
+    private enum Registration { Skip, Proceed }
+
+    private enum ClaimStep { Chosen, Continue, Stop }
+
+    private readonly record struct PriorDecision(Registration Action, DataConnection? Prior);
+
+    private readonly record struct NameProbe(string Name, DataConnection? ExistingById, DatabaseIdentity Identity);
+
+    private readonly record struct ClaimStepResult(ClaimStep Step, string Name, DataConnection? Prior);
+
+    private readonly record struct NameClaim(string Name, DataConnection? Prior);
+
+    private static bool IsAdoptedBuiltIn(DataConnection? named, DatabaseIdentity identity)
+        => named is { IsActive: true }
+            && string.Equals(named.CreatedBy, BuiltInOwner, StringComparison.Ordinal)
+            && SameDatabase(named, identity);
 
     internal static DatabaseIdentity? ReadIdentity(string? connectionString)
     {
@@ -262,7 +320,8 @@ internal sealed partial class ManagedImportConnectionBootstrap
         => string.Equals(connection.Host, identity.Endpoint.Host, StringComparison.OrdinalIgnoreCase)
             && connection.Port == identity.Endpoint.Port
             && string.Equals(connection.DatabaseName, identity.Endpoint.Database, StringComparison.Ordinal)
-            && string.Equals(connection.Username, identity.Login.Username, StringComparison.Ordinal);
+            && string.Equals(connection.Username, identity.Login.Username, StringComparison.Ordinal)
+            && string.Equals(connection.NormalizedProvider, DataProviderNames.Postgis, StringComparison.Ordinal);
 
     private static (Honua.Core.Features.Security.Domain.SslMode Mode, bool Required) MapSsl(Npgsql.SslMode sslMode) => sslMode switch
     {

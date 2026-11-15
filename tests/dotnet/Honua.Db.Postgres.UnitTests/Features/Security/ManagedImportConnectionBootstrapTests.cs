@@ -148,7 +148,7 @@ public sealed class ManagedImportConnectionBootstrapTests
     public async Task Ensure_InactiveNamesake_BecomesTheManagedDatabase()
     {
         var registry = new InMemorySecureConnectionRegistry();
-        var retired = await SeedAsync(registry, new SeedRow(ManagedImportConnectionBootstrap.ConnectionName, "old-host", false));
+        var retired = await SeedInactiveAsync(registry, ManagedImportConnectionBootstrap.ConnectionName, "old-host");
 
         await CreateBootstrap(registry, new RecordingEncryption(), ConnectionString).EnsureAsync();
 
@@ -164,7 +164,7 @@ public sealed class ManagedImportConnectionBootstrapTests
     public async Task Ensure_ActiveDifferentNamesake_RegistersUnderTheFallbackName()
     {
         var registry = new InMemorySecureConnectionRegistry();
-        var customer = await SeedAsync(registry, new SeedRow(ManagedImportConnectionBootstrap.ConnectionName, "customer-host", true));
+        var customer = await SeedActiveAsync(registry, ManagedImportConnectionBootstrap.ConnectionName, "customer-host");
 
         await CreateBootstrap(registry, new RecordingEncryption(), ConnectionString).EnsureAsync();
 
@@ -173,6 +173,74 @@ public sealed class ManagedImportConnectionBootstrapTests
         listed.Should().Contain(connection => connection.ConnectionId == customer.ConnectionId && connection.Host == "customer-host");
         listed.Should().Contain(connection =>
             connection.Name == ManagedImportConnectionBootstrap.FallbackName && connection.Host == "postgres");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Configuration)]
+    public async Task Ensure_AdoptedNamesake_RefreshesCredentialsAfterRotation()
+    {
+        var registry = new InMemorySecureConnectionRegistry();
+        var encryption = new RecordingEncryption();
+        var retired = await SeedInactiveAsync(registry, ManagedImportConnectionBootstrap.ConnectionName, "old-host");
+        await CreateBootstrap(registry, encryption, ConnectionString).EnsureAsync();
+        var rotated = ConnectionString.Replace(Password, "rotated-secret-db-password", StringComparison.Ordinal);
+
+        await CreateBootstrap(registry, encryption, rotated).EnsureAsync();
+
+        var listed = (await registry.GetActiveConnectionsAsync()).ToArray();
+        listed.Should().ContainSingle();
+        listed[0].ConnectionId.Should().Be(retired.ConnectionId);
+        encryption.Decrypt(listed[0]).Should().Be(rotated);
+        PublicFields(listed[0]).Should().NotContain("rotated-secret-db-password");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Configuration)]
+    public async Task Ensure_BothReservedNamesTaken_RegistersUnderAnotherName()
+    {
+        var registry = new InMemorySecureConnectionRegistry();
+        var primary = await SeedActiveAsync(registry, ManagedImportConnectionBootstrap.ConnectionName, "customer-host");
+        var fallback = await SeedActiveAsync(registry, ManagedImportConnectionBootstrap.FallbackName, "other-host");
+
+        await CreateBootstrap(registry, new RecordingEncryption(), ConnectionString).EnsureAsync();
+
+        var listed = (await registry.GetActiveConnectionsAsync()).ToArray();
+        listed.Should().HaveCount(3);
+        listed.Should().Contain(connection => connection.ConnectionId == primary.ConnectionId && connection.Host == "customer-host");
+        listed.Should().Contain(connection => connection.ConnectionId == fallback.ConnectionId && connection.Host == "other-host");
+        listed.Should().Contain(connection =>
+            connection.Host == "postgres"
+            && connection.Name != ManagedImportConnectionBootstrap.ConnectionName
+            && connection.Name != ManagedImportConnectionBootstrap.FallbackName);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Configuration)]
+    public async Task Ensure_DifferentProviderSameEndpoint_StillRegistersPostgis()
+    {
+        var registry = new InMemorySecureConnectionRegistry();
+        var otherProvider = DataConnection.CreateWithEncryptedCredentials(
+            "sql server twin",
+            "postgres",
+            5432,
+            "honua",
+            "honua_app",
+            Encoding.UTF8.GetBytes("stored"),
+            1,
+            "operator",
+            sslRequired: true,
+            sslMode: SslMode.Require);
+        otherProvider.Provider = DataProviderNames.SqlServer;
+        await registry.CreateConnectionAsync(otherProvider);
+
+        await CreateBootstrap(registry, new RecordingEncryption(), ConnectionString).EnsureAsync();
+
+        var listed = (await registry.GetActiveConnectionsAsync()).ToArray();
+        listed.Should().HaveCount(2);
+        listed.Should().Contain(connection => connection.ConnectionId == otherProvider.ConnectionId && connection.Provider == DataProviderNames.SqlServer);
+        listed.Should().Contain(connection =>
+            connection.ConnectionId == ManagedImportConnectionBootstrap.ConnectionId
+            && connection.NormalizedProvider == DataProviderNames.Postgis);
     }
 
     private static ManagedImportConnectionBootstrap CreateBootstrap(
@@ -203,13 +271,28 @@ public sealed class ManagedImportConnectionBootstrapTests
         return new ManagedImportConnectionBootstrap(configuration, registry, new BootstrapServices(encryption, cache));
     }
 
-    private readonly record struct SeedRow(string Name, string Host, bool Active);
+    private static Task<DataConnection> SeedActiveAsync(InMemorySecureConnectionRegistry registry, string name, string host)
+        => StoreSeedAsync(registry, name, host);
 
-    private static async Task<DataConnection> SeedAsync(InMemorySecureConnectionRegistry registry, SeedRow row)
+    private static async Task<DataConnection> SeedInactiveAsync(InMemorySecureConnectionRegistry registry, string name, string host)
     {
-        var connection = DataConnection.CreateWithEncryptedCredentials(
-            row.Name,
-            row.Host,
+        var connection = NewSeed(name, host);
+        connection.IsActive = false;
+        await registry.CreateConnectionAsync(connection);
+        return connection;
+    }
+
+    private static async Task<DataConnection> StoreSeedAsync(InMemorySecureConnectionRegistry registry, string name, string host)
+    {
+        var connection = NewSeed(name, host);
+        await registry.CreateConnectionAsync(connection);
+        return connection;
+    }
+
+    private static DataConnection NewSeed(string name, string host)
+        => DataConnection.CreateWithEncryptedCredentials(
+            name,
+            host,
             5432,
             "other",
             "other_user",
@@ -218,10 +301,6 @@ public sealed class ManagedImportConnectionBootstrapTests
             "operator",
             sslRequired: true,
             sslMode: SslMode.Require);
-        connection.IsActive = row.Active;
-        await registry.CreateConnectionAsync(connection);
-        return connection;
-    }
 
     private static string PublicFields(DataConnection connection)
         => string.Join('\n', connection.Name, connection.Description, connection.Host, connection.DatabaseName, connection.Username, connection.CreatedBy);
