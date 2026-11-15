@@ -13,36 +13,22 @@ namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 public sealed partial class DeployWorkflowServiceTests
 {
     [UnitTheory]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(false, false)]
-    public async Task Reconciler_AdmissionHeldRamp_MonitorsExposedCandidate(bool providerFailure, bool telemetryFailure)
+    [InlineData(HeldRampHealth.ProviderFailure)]
+    [InlineData(HeldRampHealth.TelemetryFailure)]
+    [InlineData(HeldRampHealth.Healthy)]
+    public async Task Reconciler_AdmissionHeldRamp_MonitorsExposedCandidate(HeldRampHealth health)
     {
         var store = new TestWorkflowOperationStore();
-        var backend = CreateAdmissionHeldRampBackend(providerFailure);
+        var backend = CreateAdmissionHeldRampBackend(health);
         var evaluator = Substitute.For<IDeployTelemetrySignalEvaluator>();
         evaluator.EvaluateAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
             .Returns(new DeployTelemetryDecision
             {
-                RollbackRecommended = telemetryFailure,
-                Message = telemetryFailure ? "Error rate exceeded threshold." : "Healthy telemetry.",
+                RollbackRecommended = health == HeldRampHealth.TelemetryFailure,
+                Message = health == HeldRampHealth.TelemetryFailure ? "Error rate exceeded threshold." : "Healthy telemetry.",
                 UpdatedDeployParameters = new Dictionary<string, string> { ["breach-count"] = "1" }
             });
-        var operation = CreateOperationRecord(WorkflowOperationStatus.Reconciling);
-        operation = operation with
-        {
-            CurrentPhase = ICheckpointedDeployBackend.RampPhase,
-            Deploy = operation.Deploy! with
-            {
-                TrafficExposedAt = DateTimeOffset.UtcNow.AddMinutes(-5),
-                CanaryRamp = new CanaryRampSpec
-                {
-                    StepWeights = [10, 50, 100],
-                    CurrentStepIndex = 1,
-                    StepBakeDuration = TimeSpan.FromMinutes(5)
-                }
-            }
-        };
+        var operation = CreateAdmissionHeldRampOperation();
         await store.TryCreateAsync(operation);
 
         await CreateReconciler(store, backend, evaluator).ReconcileWorkflowOperationAsync(operation.OperationId);
@@ -51,7 +37,7 @@ public sealed partial class DeployWorkflowServiceTests
         await backend.Received(1).ObserveAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>());
         await backend.DidNotReceive().PromoteAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>());
         retained.Deploy!.CanaryRamp!.CurrentStepStartedAt.Should().BeNull();
-        if (providerFailure || telemetryFailure)
+        if (health != HeldRampHealth.Healthy)
         {
             retained.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
             await backend.Received(1).RollbackAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>());
@@ -67,7 +53,34 @@ public sealed partial class DeployWorkflowServiceTests
         }
     }
 
-    private static IDeployBackend CreateAdmissionHeldRampBackend(bool providerFailure)
+    public enum HeldRampHealth
+    {
+        Healthy,
+        ProviderFailure,
+        TelemetryFailure
+    }
+
+    private static WorkflowOperationRecord CreateAdmissionHeldRampOperation()
+    {
+        var operation = CreateOperationRecord(WorkflowOperationStatus.Reconciling);
+        operation = operation with
+        {
+            CurrentPhase = ICheckpointedDeployBackend.RampPhase,
+            Deploy = operation.Deploy! with
+            {
+                TrafficExposedAt = DateTimeOffset.UtcNow.AddMinutes(-5),
+                CanaryRamp = new CanaryRampSpec
+                {
+                    StepWeights = [10, 50, 100],
+                    CurrentStepIndex = 1,
+                    StepBakeDuration = TimeSpan.FromMinutes(5)
+                }
+            }
+        };
+        return operation;
+    }
+
+    private static IDeployBackend CreateAdmissionHeldRampBackend(HeldRampHealth health)
     {
         var backend = Substitute.For<IDeployBackend, ICheckpointedDeployBackend>();
         backend.BackendName.Returns("honua-gitops-kubernetes");
@@ -78,11 +91,11 @@ public sealed partial class DeployWorkflowServiceTests
         backend.ObserveAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
             .Returns(new DeployObservation
             {
-                Status = providerFailure ? WorkflowOperationStatus.Failed : WorkflowOperationStatus.Reconciling,
-                PromotionRecommended = !providerFailure,
-                RollbackRecommended = providerFailure,
+                Status = health == HeldRampHealth.ProviderFailure ? WorkflowOperationStatus.Failed : WorkflowOperationStatus.Reconciling,
+                PromotionRecommended = health != HeldRampHealth.ProviderFailure,
+                RollbackRecommended = health == HeldRampHealth.ProviderFailure,
                 ObservedRevision = "sha256:new",
-                Message = providerFailure ? "Candidate health failed." : "Candidate healthy."
+                Message = health == HeldRampHealth.ProviderFailure ? "Candidate health failed." : "Candidate healthy."
             });
         backend.RollbackAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
             .Returns(new DeployObservation { Status = WorkflowOperationStatus.RollbackRequested });

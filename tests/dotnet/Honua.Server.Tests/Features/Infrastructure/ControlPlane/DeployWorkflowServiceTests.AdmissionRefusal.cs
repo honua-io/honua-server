@@ -111,6 +111,26 @@ public sealed partial class DeployWorkflowServiceTests
             .Returns(new DeployObservation { Status = WorkflowOperationStatus.Reconciling });
         backend.CompleteProtectionAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
             .Returns<Task<DeployObservation>>(_ => throw new DeployAdmissionBlockedException("Deployment alarms are not OK."));
+        var operation = CreateCompletionAdmissionRefusalOperation();
+        await store.TryCreateAsync(operation);
+        var evaluator = new StubDeployTelemetrySignalEvaluator(new DeployTelemetryDecision
+        {
+            UpdatedDeployParameters = new Dictionary<string, string> { [DeployTelemetrySignalEvaluator.BreachStreakParameterKey] = "0" }
+        });
+
+        await CreateReconciler(store, backend, evaluator).ReconcileWorkflowOperationAsync(operation.OperationId);
+
+        var retained = (await store.GetAsync(operation.OperationId))!;
+        retained.Status.Should().Be(WorkflowOperationStatus.Reconciling);
+        retained.CompletedAt.Should().BeNull();
+        retained.Deploy!.Protection!.Phase.Should().Be(DeployProtectionPhase.Observing);
+        retained.Deploy.Parameters[DeployTelemetrySignalEvaluator.BreachStreakParameterKey].Should().Be("0");
+        retained.ErrorMessage.Should().Be("Deployment alarms are not OK.");
+        await backend.Received(1).CompleteProtectionAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>());
+    }
+
+    private static WorkflowOperationRecord CreateCompletionAdmissionRefusalOperation()
+    {
         var operation = CreateOperationRecord(WorkflowOperationStatus.Reconciling,
             parameters: new Dictionary<string, string> { [DeployTelemetrySignalEvaluator.BreachStreakParameterKey] = "1" });
         operation = operation with
@@ -128,21 +148,7 @@ public sealed partial class DeployWorkflowServiceTests
                 }
             }
         };
-        await store.TryCreateAsync(operation);
-        var evaluator = new StubDeployTelemetrySignalEvaluator(new DeployTelemetryDecision
-        {
-            UpdatedDeployParameters = new Dictionary<string, string> { [DeployTelemetrySignalEvaluator.BreachStreakParameterKey] = "0" }
-        });
-
-        await CreateReconciler(store, backend, evaluator).ReconcileWorkflowOperationAsync(operation.OperationId);
-
-        var retained = (await store.GetAsync(operation.OperationId))!;
-        retained.Status.Should().Be(WorkflowOperationStatus.Reconciling);
-        retained.CompletedAt.Should().BeNull();
-        retained.Deploy!.Protection!.Phase.Should().Be(DeployProtectionPhase.Observing);
-        retained.Deploy.Parameters[DeployTelemetrySignalEvaluator.BreachStreakParameterKey].Should().Be("0");
-        retained.ErrorMessage.Should().Be("Deployment alarms are not OK.");
-        await backend.Received(1).CompleteProtectionAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>());
+        return operation;
     }
 
     [UnitTest]

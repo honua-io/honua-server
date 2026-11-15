@@ -18,7 +18,7 @@ internal sealed partial class DeployWorkflowReconciler
         }
         catch (DeployAdmissionBlockedException ex)
         {
-            await MonitorAdmissionHeldRampAsync(operation, backend, ex, cancellationToken).ConfigureAwait(false);
+            await MonitorAdmissionHeldRampAsync(new AdmissionHeldRamp(operation, backend, ex.Message), cancellationToken).ConfigureAwait(false);
             return;
         }
         if (step.Status == WorkflowOperationStatus.Failed)
@@ -50,11 +50,9 @@ internal sealed partial class DeployWorkflowReconciler
     }
 
     private async Task MonitorAdmissionHeldRampAsync(
-        WorkflowOperationRecord operation,
-        IDeployBackend backend,
-        DeployAdmissionBlockedException refusal,
-        CancellationToken cancellationToken)
+        AdmissionHeldRamp heldRamp, CancellationToken cancellationToken)
     {
+        var (operation, backend, refusalMessage) = heldRamp;
         var observation = await backend.ObserveAsync(operation, cancellationToken).ConfigureAwait(false);
         var observed = operation with
         {
@@ -72,7 +70,7 @@ internal sealed partial class DeployWorkflowReconciler
             monitored = monitored with
             {
                 CurrentPhase = operation.CurrentPhase,
-                ErrorMessage = refusal.Message,
+                ErrorMessage = refusalMessage,
                 CompletedAt = null
             };
         }
@@ -80,6 +78,9 @@ internal sealed partial class DeployWorkflowReconciler
         await workflowStore.TrySetAsync(monitored with { UpdatedAt = DateTimeOffset.UtcNow },
             cancellationToken: cancellationToken).ConfigureAwait(false);
     }
+
+    private sealed record AdmissionHeldRamp(
+        WorkflowOperationRecord Operation, IDeployBackend Backend, string RefusalMessage);
 
     private static async Task<WorkflowOperationRecord> ApplyPostActivationProtectionWindowAsync(
         WorkflowOperationRecord current,
