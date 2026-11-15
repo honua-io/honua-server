@@ -17,29 +17,18 @@ namespace Honua.Server.Tests.Features.PrintingTools;
 /// </summary>
 [Collection("Database")]
 [Protocol(TestProtocols.PrintingTools)]
-public sealed class PrintingToolsEndpointTests : IClassFixture<PrintingToolsEndpointTests.DefaultHost>, IDisposable
+public sealed class PrintingToolsEndpointTests : IClassFixture<WebAppFixture>, IDisposable
 {
     private static readonly int[] DefaultOutputSize = [800, 600];
     private static readonly int[] OversizedOutputSize = [10000, 10000];
     private readonly HttpClient _client;
 
-    public PrintingToolsEndpointTests(DefaultHost host)
+    public PrintingToolsEndpointTests(WebAppFixture fixture)
     {
-        _client = host.Fixture.CreateAdminClient();
+        _client = fixture.CreateAdminClient();
     }
 
     public void Dispose() => _client.Dispose();
-
-    // One default PrintingTools application for every case. The cases share that
-    // configuration and address jobs by generated id, so each case only needs its own admin client.
-    public sealed class DefaultHost : IAsyncLifetime
-    {
-        public WebAppFixture Fixture { get; } = new();
-
-        public Task InitializeAsync() => Fixture.InitializeAsync();
-
-        public Task DisposeAsync() => Fixture.DisposeAsync();
-    }
 
     // --- Service Info ---
 
