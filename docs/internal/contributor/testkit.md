@@ -299,6 +299,8 @@ maps to the CI schedule defined in ADR-0037 (`docs/contributor/adr/0037-unified-
 
 Filter on tier directly: `dotnet test --filter "Tier=Fast"` (or `Integration` / `Slow`).
 
+`EmulatorFixture` starts LocalStack for the S3 side of the `Emulators` collection. To use an S3-compatible endpoint that is already running instead, such as the AWS Emulator, set `HONUA_TEST_S3_EXTERNAL_SERVICE_URL` (an absolute http or https URL) with `HONUA_TEST_S3_EXTERNAL_ACCESS_KEY` and `HONUA_TEST_S3_EXTERNAL_SECRET_KEY`. The fixture then skips LocalStack, waits until the endpoint answers, and fails at start-up if the configuration is partial or the endpoint does not answer. Azurite still starts for the Azure Blob tests. The process must trust the endpoint's certificate (for the AWS Emulator, `SSL_CERT_FILE` set to its `ca.pem`).
+
 ### Protocol Tracking
 
 ```csharp

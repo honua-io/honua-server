@@ -7,10 +7,8 @@ using Xunit;
 
 namespace Honua.TestKit;
 
-/// <summary>
-/// Shared emulator fixture for cloud storage tests.
-/// Manages LocalStack (S3) and Azurite (Azure Blob) containers.
-/// </summary>
+// Shared emulator fixture for cloud storage tests: Azurite for Azure Blob, and LocalStack for S3
+// unless ExternalS3Endpoint names an S3-compatible endpoint that is already running.
 public sealed class EmulatorFixture : IAsyncLifetime
 {
     // The state object is process-wide and every mutation is serialized by _sharedLock.
@@ -36,6 +34,8 @@ public sealed class EmulatorFixture : IAsyncLifetime
     private const string AzureBlobConnectionStringEnv = "HONUA_TEST_AZURE_BLOB_CONNECTION_STRING";
     private const string AzureBlobContainerEnv = "HONUA_TEST_AZURE_BLOB_CONTAINER";
 
+    private sealed record S3Endpoint(string ServiceUrl, string AccessKey, string SecretKey);
+
     public async Task InitializeAsync()
     {
         await _sharedLock.WaitAsync();
@@ -43,8 +43,11 @@ public sealed class EmulatorFixture : IAsyncLifetime
         {
             if (!SharedState.SharedInitialized)
             {
-                await StartContainersAsync();
-                SetEnvironmentVariables();
+                var externalS3 = ExternalS3Endpoint.FromEnvironment(Environment.GetEnvironmentVariable);
+                await StartContainersAsync(externalS3);
+                SetEnvironmentVariables(externalS3 is null
+                    ? LocalStackEndpoint()
+                    : new S3Endpoint(externalS3.ServiceUrl.ToString().TrimEnd('/'), externalS3.AccessKey, externalS3.SecretKey));
                 SharedState.SharedInitialized = true;
             }
 
@@ -79,18 +82,19 @@ public sealed class EmulatorFixture : IAsyncLifetime
         }
     }
 
-    private static async Task StartContainersAsync()
+    private static S3Endpoint LocalStackEndpoint()
     {
-        // Start LocalStack for S3 emulation
-        SharedState.LocalStackContainer = new ContainerBuilder()
-            .WithImage("localstack/localstack:3.6.0")
-            .WithPortBinding(4566, true)
-            .WithEnvironment("SERVICES", "s3")
-            .WithEnvironment("DEFAULT_REGION", "us-east-1")
-            .WithEnvironment("AWS_DEFAULT_REGION", "us-east-1")
-            .WithEnvironment("AWS_ACCESS_KEY_ID", "test")
-            .WithEnvironment("AWS_SECRET_ACCESS_KEY", "test")
-            .Build();
+        var container = SharedState.LocalStackContainer
+            ?? throw new InvalidOperationException("LocalStack container not started");
+        return new S3Endpoint($"http://localhost:{container.GetMappedPublicPort(4566)}", "test", "test");
+    }
+
+    private static async Task StartContainersAsync(ExternalS3Endpoint? externalS3)
+    {
+        if (externalS3 is null)
+        {
+            SharedState.LocalStackContainer = BuildLocalStackContainer();
+        }
 
         // Start Azurite for Azure Blob emulation
         SharedState.AzuriteContainer = new ContainerBuilder()
@@ -99,15 +103,36 @@ public sealed class EmulatorFixture : IAsyncLifetime
             .WithCommand("azurite-blob", "--blobHost", "0.0.0.0", "--blobPort", "10000", "--location", "/data", "--loose", "--skipApiVersionCheck")
             .Build();
 
-        // Start containers in parallel
         await Task.WhenAll(
-            SharedState.LocalStackContainer.StartAsync(),
-            SharedState.AzuriteContainer.StartAsync()
-        );
+            SharedState.LocalStackContainer?.StartAsync() ?? Task.CompletedTask,
+            SharedState.AzuriteContainer.StartAsync());
 
-        var localStackPort = SharedState.LocalStackContainer.GetMappedPublicPort(4566);
         var azuritePort = SharedState.AzuriteContainer.GetMappedPublicPort(10000);
-        await WaitForEmulatorsReadyAsync(localStackPort, azuritePort);
+        await WaitForEmulatorsReadyAsync(S3ReadinessProbe(externalS3), azuritePort);
+    }
+
+    private static (string Name, Func<HttpClient, Task<bool>> IsReadyAsync) S3ReadinessProbe(ExternalS3Endpoint? externalS3)
+    {
+        if (externalS3 is not null)
+        {
+            return ($"{ExternalS3Endpoint.ServiceUrlEnv} ({externalS3.ServiceUrl})", client => IsExternalS3ReachableAsync(client, externalS3.ServiceUrl));
+        }
+
+        var localStackPort = SharedState.LocalStackContainer!.GetMappedPublicPort(4566);
+        return ("LocalStack", client => IsLocalStackReadyAsync(client, localStackPort));
+    }
+
+    private static IContainer BuildLocalStackContainer()
+    {
+        return new ContainerBuilder()
+            .WithImage("localstack/localstack:3.6.0")
+            .WithPortBinding(4566, true)
+            .WithEnvironment("SERVICES", "s3")
+            .WithEnvironment("DEFAULT_REGION", "us-east-1")
+            .WithEnvironment("AWS_DEFAULT_REGION", "us-east-1")
+            .WithEnvironment("AWS_ACCESS_KEY_ID", "test")
+            .WithEnvironment("AWS_SECRET_ACCESS_KEY", "test")
+            .Build();
     }
 
     private static async Task StopContainersAsync()
@@ -133,20 +158,18 @@ public sealed class EmulatorFixture : IAsyncLifetime
         SharedState.AzuriteContainer = null;
     }
 
-    private static void SetEnvironmentVariables()
+    private static void SetEnvironmentVariables(S3Endpoint s3)
     {
-        if (SharedState.LocalStackContainer is null || SharedState.AzuriteContainer is null)
+        if (SharedState.AzuriteContainer is null)
         {
-            throw new InvalidOperationException("Containers not started");
+            throw new InvalidOperationException("Azurite container not started");
         }
 
-        // LocalStack/S3 environment variables
-        var localStackPort = SharedState.LocalStackContainer.GetMappedPublicPort(4566);
-        Environment.SetEnvironmentVariable(LocalStackServiceUrlEnv, $"http://localhost:{localStackPort}");
+        Environment.SetEnvironmentVariable(LocalStackServiceUrlEnv, s3.ServiceUrl);
         Environment.SetEnvironmentVariable(S3BucketEnv, "test-bucket");
         Environment.SetEnvironmentVariable(S3RegionEnv, "us-east-1");
-        Environment.SetEnvironmentVariable(S3AccessKeyEnv, "test");
-        Environment.SetEnvironmentVariable(S3SecretKeyEnv, "test");
+        Environment.SetEnvironmentVariable(S3AccessKeyEnv, s3.AccessKey);
+        Environment.SetEnvironmentVariable(S3SecretKeyEnv, s3.SecretKey);
         Environment.SetEnvironmentVariable(S3ForcePathStyleEnv, "true");
 
         // Azurite/Azure Blob environment variables
@@ -156,7 +179,9 @@ public sealed class EmulatorFixture : IAsyncLifetime
         Environment.SetEnvironmentVariable(AzureBlobContainerEnv, "test-container");
     }
 
-    private static async Task WaitForEmulatorsReadyAsync(int localStackPort, int azuritePort)
+    private static async Task WaitForEmulatorsReadyAsync(
+        (string Name, Func<HttpClient, Task<bool>> IsReadyAsync) s3Probe,
+        int azuritePort)
     {
         var timeout = TimeSpan.FromSeconds(120);
         var deadline = DateTimeOffset.UtcNow.Add(timeout);
@@ -169,12 +194,12 @@ public sealed class EmulatorFixture : IAsyncLifetime
 
         while (DateTimeOffset.UtcNow < deadline)
         {
-            var localStackReady = false;
+            var s3Ready = false;
             var azuriteReady = false;
 
             try
             {
-                localStackReady = await IsLocalStackReadyAsync(httpClient, localStackPort);
+                s3Ready = await s3Probe.IsReadyAsync(httpClient);
             }
             catch (Exception ex) when (IsTransientHealthCheckFailure(ex))
             {
@@ -190,7 +215,7 @@ public sealed class EmulatorFixture : IAsyncLifetime
                 lastError = ex;
             }
 
-            if (localStackReady && azuriteReady)
+            if (s3Ready && azuriteReady)
             {
                 return;
             }
@@ -199,7 +224,7 @@ public sealed class EmulatorFixture : IAsyncLifetime
         }
 
         var errorDetails = lastError is null ? string.Empty : $" Last error: {lastError.Message}";
-        throw new TimeoutException($"Timed out waiting for emulator containers to become ready.{errorDetails}");
+        throw new TimeoutException($"Timed out waiting for {s3Probe.Name} and Azurite to become ready.{errorDetails}");
     }
 
     private static async Task<bool> IsLocalStackReadyAsync(HttpClient client, int port)
@@ -215,6 +240,13 @@ public sealed class EmulatorFixture : IAsyncLifetime
                body.Contains("\"s3\":\"available\"", StringComparison.OrdinalIgnoreCase) ||
                body.Contains("\"s3\": \"running\"", StringComparison.OrdinalIgnoreCase) ||
                body.Contains("\"s3\":\"running\"", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Any HTTP answer means the endpoint is up; S3 rejects the unsigned request itself.
+    private static async Task<bool> IsExternalS3ReachableAsync(HttpClient client, Uri serviceUrl)
+    {
+        using var response = await client.GetAsync(serviceUrl);
+        return true;
     }
 
     private static async Task<bool> IsAzuriteReadyAsync(HttpClient client, int port)
