@@ -65,10 +65,10 @@ These are the generic web image publication contracts (Docker Hub + GHCR). Confi
 | `vX.Y.Z` | A specific PostGIS JIT release | Never (immutable) | `deploy.yml` |
 | `latest-full`, `vX.Y.Z-full` | Corresponding JIT image with additional stores | `latest-full`: stable release or manual default-branch deployment; versioned tag: immutable | `deploy.yml` |
 | `latest-aot`, `vX.Y.Z-aot` | Corresponding optional Native-AOT image | `latest-aot`: stable release or manual default-branch deployment; versioned tag: immutable | `deploy.yml` |
-| `trunk`, `trunk-jit` | Latest certified PostGIS JIT trunk image | A certified nightly candidate is published | `nightly-container-build.yml` |
-| `nightly`, `nightly-YYYYMMDD`, `nightly-<sha7>` | PostGIS JIT moving, dated, and revision-specific nightly images | A certified nightly candidate is published | `nightly-container-build.yml` |
-| `trunk-jit-full`, `nightly-jit-full`, `nightly-jit-<sha7>-full` | Corresponding JIT nightly with additional stores | A certified nightly candidate is published | `nightly-container-build.yml` |
-| `trunk-aot`, `nightly-aot`, `nightly-aot-<sha7>` | Corresponding optional Native-AOT nightly | A certified nightly candidate is published | `nightly-container-build.yml` |
+| `trunk`, `nightly`, `nightly-YYYYMMDD`, `nightly-<sha7>` | Native-AOT, PostGIS-only trunk, moving, dated, and revision-specific nightly images | A certified nightly candidate is published | `nightly-container-build.yml` |
+| `trunk-aot`, `nightly-aot`, `nightly-aot-YYYYMMDD`, `nightly-aot-<sha7>` | The same Native-AOT index under its explicit name | A certified nightly candidate is published | `nightly-container-build.yml` |
+| `trunk-jit`, `nightly-jit`, `nightly-jit-YYYYMMDD`, `nightly-jit-<sha7>` | PostGIS-only JIT nightly, for builds, tests and verification | A certified nightly candidate is published | `nightly-container-build.yml` |
+| `trunk-jit-full`, `nightly-jit-full`, `nightly-jit-YYYYMMDD-full`, `nightly-jit-<sha7>-full` | JIT nightly with additional stores; `trunk-full`, `nightly-full`, `nightly-YYYYMMDD-full` and `nightly-<sha7>-full` name the same image | A certified nightly candidate is published | `nightly-container-build.yml` |
 
 The getting-started pages use the 2026.1 release channel
 `ghcr.io/honua-io/honua-server:2026.1-rc` (`ghcr.io/honua-io/honua-server:2026.1` at GA), which only release
@@ -76,7 +76,7 @@ promotion moves. The exact digest is in the release's `customer-install-manifest
 (`server.image`). Do not infer that a new variant exists from an older tag.
 
 - **Production / demos**: use the release's install manifest and supported platform variant. The mutable `latest` tags can include manual default-branch deployments; select the release image and pin its digest for deployment and rollback.
-- **Trunk-following consumers**: use `trunk` for the default JIT image, or the explicit full/AOT nightly variant required by your workload. Nightlies follow a [certified candidate](../operate/nightly-images.md), rather than every trunk commit.
+- **Trunk-following consumers**: use `trunk` for the default Native-AOT image, `trunk-jit` for the JIT build, or the full nightly variant your stores require. Nightlies follow a [certified candidate](../operate/nightly-images.md), rather than every trunk commit.
 - **Additional database stores**: select the matching JIT full image and check the installed store inventory before restoring traffic. File-format imports alone do not require the full image.
 
 ## Pattern by team size

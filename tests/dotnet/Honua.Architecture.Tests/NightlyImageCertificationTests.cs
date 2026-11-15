@@ -206,22 +206,37 @@ public sealed partial class NightlyImageCertificationTests
     }
 
     [ArchitectureTest]
-    public void NightlyBuild_ShouldPublishDefaultTagsFromJit()
+    public void NightlyBuild_ShouldPublishDefaultTagsFromAot()
     {
         var nightly = Read(NightlyPath);
 
-        // JIT owns the default tags; AOT remains an explicit alternative.
+        // The AOT index owns the default tags; JIT is published under -jit tags.
+        var aotManifest = Job(nightly, "manifest-aot");
+        aotManifest.Should().Contain("nightly-aot|trunk-aot) default_tag=\"${repository}:${tag_name%-aot}\" ;;");
+        aotManifest.Should().Contain("nightly-aot-*) default_tag=\"${repository}:nightly-${tag_name#nightly-aot-}\" ;;");
+        aotManifest.Should().Contain("printf '%s\\n' \"$tag\" \"$default_tag\" | python3 scripts/ci/immutable-container-tags.py",
+            "the default tag and the -aot tag must name one index");
+
+        const string fullStoreOnly = ",enable=${{ matrix.store_suffix != '' }}";
         var jitManifest = Job(nightly, "manifest-jit");
         foreach (var tag in new[]
                  {
                      "type=raw,value=nightly${{ matrix.store_suffix }}",
                      "type=raw,value=nightly-${{ needs.mirror-base-images.outputs.build_date }}${{ matrix.store_suffix }}",
                      $"type=raw,value=nightly-{CandidateSha7}${{{{ matrix.store_suffix }}}}",
-                     $"type=raw,value=nightly-jit-{CandidateSha7}${{{{ matrix.store_suffix }}}}",
+                     "type=raw,value=trunk${{ matrix.store_suffix }}",
                  })
         {
-            jitManifest.Should().Contain(tag);
+            jitManifest.Should().Contain(tag + fullStoreOnly, "JIT may publish a default-named tag only for the full store");
         }
+
+        jitManifest.Should().Contain($"type=raw,value=nightly-jit-{CandidateSha7}${{{{ matrix.store_suffix }}}}\n");
+        jitManifest.Should().NotContain("nightly|trunk) source_tag=");
+
+        var executor = Job(nightly, "compose-executor");
+        executor.Should().Contain("needs: [select-candidate, manifest-aot]");
+        executor.Should().Contain("build-args: HONUA_SERVER_IMAGE=${{ needs.manifest-aot.outputs.image }}");
+        nightly.Should().NotContain("needs.manifest-jit.outputs");
     }
 
     [ArchitectureTest]
@@ -231,7 +246,9 @@ public sealed partial class NightlyImageCertificationTests
         Job(nightly, "build-aot").Should().Contain($"type=raw,value=nightly-aot-{CandidateSha7}");
         var aotManifest = Job(nightly, "manifest-aot");
         aotManifest.Should().Contain($"type=raw,value=nightly-aot-{CandidateSha7}");
-        aotManifest.Should().NotContain($"type=raw,value=nightly-{CandidateSha7}");
+        aotManifest.Should().NotContain($"type=raw,value=nightly-{CandidateSha7}",
+            "the default name is derived from the -aot tag in the manifest step so that both name one index");
+        aotManifest.Should().Contain("if [[ ! \"$aot_digest\" =~ ^sha256:[0-9a-f]{64}$ || \"$default_digest\" != \"$aot_digest\" ]]; then");
 
         // nightly-lambda-aot-<sha7>-<arch>, read by the resolver for amd64.
         var lambda = Job(nightly, "build-lambda-aot");

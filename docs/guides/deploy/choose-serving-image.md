@@ -5,9 +5,13 @@ description: "Choose the image that includes your database stores while retainin
 ---
 # How to choose the default or full serving image
 
-The rc.2 default is the **chiseled JIT image with PostGIS as its only database
-store**. Native AOT remains an explicit `-aot` variant; promotion requires full
-suite and live-journey parity evidence by the 18 November evidence review. Choose the JIT **full** image when you need additional
+The rc.2 default is the **chiseled Native-AOT image with PostGIS as its only
+database store**. It is the image the `2026.1-rc` release channel, the release's
+install manifest and the nightly default tags name. The PostGIS-only JIT build of
+the same revision is published under explicit `-jit` tags for builds, tests and
+verification. Version tags (`vX.Y.Z`, `latest`) published by `deploy.yml` are
+still the JIT build; see the tag table in
+[cloud deployments](cloud-deployments.md#which-tag-to-pull). Choose the JIT **full** image when you need additional
 database stores. File-format support is a separate concern: the default keeps
 the import/export readers, including GeoPackage, Shapefile, GeoTIFF and Parquet.
 Importing a GeoPackage does not require a SQLite database-store provider.

@@ -1243,17 +1243,34 @@ jobs:
           CANDIDATE_SHA: ${{ needs.select-candidate.outputs.sha }}
         run: |
           set -euo pipefail
+          index_digest() { docker buildx imagetools inspect "$1" --format '{{.Manifest.Digest}}'; }
           for tag in $TAGS; do
             repository="${tag%:*}"
             tag_name="${tag##*:}"
-            destinations="$(printf '%s\n' "$tag" | python3 scripts/ci/immutable-container-tags.py --sha "$CANDIDATE_SHA" --release-version "$RELEASE_VERSION")"
-            [ -n "$destinations" ] || continue
-            tag_args=()
-            while IFS= read -r destination; do tag_args+=(-t "$destination"); done <<< "$destinations"
-            docker buildx imagetools create "${tag_args[@]}" \
-              --annotation "index:org.opencontainers.image.revision=${CANDIDATE_SHA}" \
-              --annotation "index:org.opencontainers.image.version=${IMAGE_VERSION}" \
-              "${tag}-amd64" "${tag}-arm64"
+            # Published images are native AOT: one index carries the -aot tag and the default tag.
+            case "$tag_name" in
+              nightly-aot|trunk-aot) default_tag="${repository}:${tag_name%-aot}" ;;
+              nightly-aot-*) default_tag="${repository}:nightly-${tag_name#nightly-aot-}" ;;
+              *) echo "Unexpected AOT manifest tag: $tag" >&2; exit 1 ;;
+            esac
+            destinations="$(printf '%s\n' "$tag" "$default_tag" | python3 scripts/ci/immutable-container-tags.py --sha "$CANDIDATE_SHA" --release-version "$RELEASE_VERSION")"
+            if [ -n "$destinations" ]; then
+              tag_args=()
+              while IFS= read -r destination; do tag_args+=(-t "$destination"); done <<< "$destinations"
+              docker buildx imagetools create "${tag_args[@]}" \
+                --annotation "index:org.opencontainers.image.revision=${CANDIDATE_SHA}" \
+                --annotation "index:org.opencontainers.image.version=${IMAGE_VERSION}" \
+                "${tag}-amd64" "${tag}-arm64"
+            fi
+          done
+          # The per-SHA names are immutable: prove in each registry that the default name is the AOT index.
+          for repository in "${REGISTRY_GHCR}/${IMAGE_NAME_GHCR}" "docker.io/${IMAGE_NAME_DOCKERHUB}"; do
+            aot_digest="$(index_digest "${repository}:nightly-aot-${{ needs.select-candidate.outputs.sha7 }}")"
+            default_digest="$(index_digest "${repository}:nightly-${{ needs.select-candidate.outputs.sha7 }}")"
+            if [[ ! "$aot_digest" =~ ^sha256:[0-9a-f]{64}$ || "$default_digest" != "$aot_digest" ]]; then
+              echo "::error::${repository}: nightly-${{ needs.select-candidate.outputs.sha7 }} (${default_digest}) is not the AOT index (${aot_digest})."
+              exit 1
+            fi
           done
           subject_name="${REGISTRY_GHCR}/${IMAGE_NAME_GHCR}"
           subject_ref="${subject_name}:nightly-aot-${{ needs.select-candidate.outputs.sha7 }}"
@@ -1275,7 +1292,7 @@ jobs:
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    needs: [select-candidate, manifest-jit]
+    needs: [select-candidate, manifest-aot]
     if: needs.select-candidate.outputs.publish == 'true'
     permissions:
       contents: read
@@ -1297,7 +1314,7 @@ jobs:
           persist-credentials: false
       - name: Verify source and serving image binding
         env:
-          SERVER_IMAGE: ${{ needs.manifest-jit.outputs.image }}
+          SERVER_IMAGE: ${{ needs.manifest-aot.outputs.image }}
         run: |
           [[ "$SERVER_IMAGE" =~ @sha256:[a-f0-9]{64}$ ]]
       # Log in to Docker Hub before anything pulls from it: the QEMU and Buildx setup (binfmt and
@@ -1318,7 +1335,7 @@ jobs:
       - name: Verify serving index revision matches the candidate source
         env:
           CANDIDATE_SHA: ${{ needs.select-candidate.outputs.sha }}
-          SERVER_IMAGE: ${{ needs.manifest-jit.outputs.image }}
+          SERVER_IMAGE: ${{ needs.manifest-aot.outputs.image }}
         run: |
           docker buildx imagetools inspect "$SERVER_IMAGE" --format '{{json .Manifest}}' \
             | jq -e --arg sha "$CANDIDATE_SHA" '.annotations["org.opencontainers.image.revision"] == $sha'
@@ -1338,7 +1355,7 @@ jobs:
         with:
           context: .
           file: docker/Dockerfile.compose-executor
-          build-args: HONUA_SERVER_IMAGE=${{ needs.manifest-jit.outputs.image }}
+          build-args: HONUA_SERVER_IMAGE=${{ needs.manifest-aot.outputs.image }}
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
@@ -1387,7 +1404,7 @@ jobs:
         run: python3 scripts/docker/fetch_quickstart_console.py --output artifacts/console.zip
       - name: Package immutable customer quickstart
         env:
-          SERVER_IMAGE: ${{ needs.manifest-jit.outputs.image }}
+          SERVER_IMAGE: ${{ needs.manifest-aot.outputs.image }}
           EXECUTOR_IMAGE: ghcr.io/honua-io/honua-server@${{ steps.executor.outputs.digest }}
           CANDIDATE_SHA7: ${{ needs.select-candidate.outputs.sha7 }}
         run: |
@@ -1418,8 +1435,6 @@ jobs:
         include:
           - store_suffix: ''
           - store_suffix: -full
-    outputs:
-      image: ${{ steps.manifest.outputs.image }}
     permissions:
       attestations: write
       id-token: write
@@ -1469,11 +1484,13 @@ jobs:
           images: |
             ${{ env.REGISTRY_GHCR }}/${{ env.IMAGE_NAME_GHCR }}
             docker.io/${{ env.IMAGE_NAME_DOCKERHUB }}
+          # JIT is published under -jit tags. The unsuffixed tags name the AOT index
+          # (manifest-aot); only the full store keeps its -full aliases here.
           tags: |
-            type=raw,value=nightly${{ matrix.store_suffix }}
-            type=raw,value=nightly-${{ needs.mirror-base-images.outputs.build_date }}${{ matrix.store_suffix }}
-            type=raw,value=nightly-${{ needs.select-candidate.outputs.sha7 }}${{ matrix.store_suffix }}
-            type=raw,value=trunk${{ matrix.store_suffix }}
+            type=raw,value=nightly${{ matrix.store_suffix }},enable=${{ matrix.store_suffix != '' }}
+            type=raw,value=nightly-${{ needs.mirror-base-images.outputs.build_date }}${{ matrix.store_suffix }},enable=${{ matrix.store_suffix != '' }}
+            type=raw,value=nightly-${{ needs.select-candidate.outputs.sha7 }}${{ matrix.store_suffix }},enable=${{ matrix.store_suffix != '' }}
+            type=raw,value=trunk${{ matrix.store_suffix }},enable=${{ matrix.store_suffix != '' }}
             type=raw,value=nightly-jit${{ matrix.store_suffix }}
             type=raw,value=nightly-jit-${{ needs.mirror-base-images.outputs.build_date }}${{ matrix.store_suffix }}
             type=raw,value=nightly-jit-${{ needs.select-candidate.outputs.sha7 }}${{ matrix.store_suffix }}
@@ -1494,10 +1511,9 @@ jobs:
             repository="${tag%:*}"
             tag_name="${tag##*:}"
             case "$tag_name" in
-              nightly|trunk) source_tag="${repository}:${tag_name}-jit" ;;
               nightly-jit|nightly-jit-*|trunk-jit*) source_tag="$tag" ;;
               trunk-full) source_tag="${repository}:trunk-jit-full" ;;
-              nightly-*) source_tag="${repository}:nightly-jit-${tag_name#nightly-}" ;;
+              nightly-*-full|nightly-full) source_tag="${repository}:nightly-jit-${tag_name#nightly-}" ;;
               *) echo "Unexpected JIT tag: $tag" >&2; exit 1 ;;
             esac
             docker buildx imagetools create -t "$tag" \
@@ -1508,9 +1524,8 @@ jobs:
           done
           if [ -z "${{ matrix.store_suffix }}" ]; then
             subject_name="${REGISTRY_GHCR}/${IMAGE_NAME_GHCR}"
-            subject_ref="${subject_name}:nightly-${{ needs.select-candidate.outputs.sha7 }}"
+            subject_ref="${subject_name}:nightly-jit-${{ needs.select-candidate.outputs.sha7 }}"
             subject_digest="$(docker buildx imagetools inspect "$subject_ref" --format '{{.Manifest.Digest}}')"
-            echo "image=${subject_name}@${subject_digest}" >> "$GITHUB_OUTPUT"
             echo "subject_name=$subject_name" >> "$GITHUB_OUTPUT"
             echo "subject_digest=$subject_digest" >> "$GITHUB_OUTPUT"
           fi

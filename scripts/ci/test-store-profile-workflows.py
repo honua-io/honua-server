@@ -259,15 +259,71 @@ class StoreProfileWorkflowTests(unittest.TestCase):
         jobs = workflow('deploy.yml')['jobs']
         self.assertEqual(jobs['build-and-push'].get('continue-on-error'), "${{ matrix.image_key == 'aot' }}")
         self.assertEqual(jobs['publish-manifests'].get('continue-on-error'), "${{ matrix.tag_suffix == '-aot' }}")
+
+    def test_nightly_publication_pins_the_native_aot_index(self):
         nightly = workflow('nightly-container-build.yml')['jobs']
-        self.assertIn('manifest-jit', nightly['compose-executor']['needs'])
-        self.assertNotIn('manifest-aot', nightly['compose-executor']['needs'])
-        aot_meta = next(step for step in nightly['manifest-aot']['steps'] if step.get('id') == 'meta')
-        self.assertIn('value=nightly-aot', aot_meta['with']['tags'])
-        self.assertNotIn('value=trunk\n', aot_meta['with']['tags'])
+        executor = nightly['compose-executor']
+        self.assertIn('manifest-aot', executor['needs'])
+        self.assertNotIn('manifest-jit', executor['needs'])
+        text = (ROOT / '.github/workflows/nightly-container-build.yml').read_text()
+        self.assertEqual(text.count('${{ needs.manifest-aot.outputs.image }}'), 4,
+                         'the executor base, both bindings and the quickstart package use one AOT digest')
+        self.assertNotIn('needs.manifest-jit.outputs', text)
+        build = next(step for step in executor['steps'] if step.get('id') == 'executor_build')
+        self.assertEqual(build['with']['build-args'], 'HONUA_SERVER_IMAGE=${{ needs.manifest-aot.outputs.image }}')
         jit_meta = next(step for step in nightly['manifest-jit']['steps'] if step.get('id') == 'meta')
-        self.assertIn('value=nightly${{ matrix.store_suffix }}', jit_meta['with']['tags'])
-        self.assertIn('value=trunk${{ matrix.store_suffix }}', jit_meta['with']['tags'])
+        full_only = ",enable=${{ matrix.store_suffix != '' }}"
+        for tag in jit_meta['with']['tags'].splitlines():
+            with self.subTest(tag=tag):
+                self.assertEqual(tag.endswith(full_only), '-jit' not in tag,
+                                 'JIT may publish a default-named tag only for the full store')
+
+    def test_nightly_aot_index_carries_the_default_tags(self):
+        job = workflow('nightly-container-build.yml')['jobs']['manifest-aot']
+        script = next(step['run'] for step in job['steps'] if step.get('id') == 'manifest')
+        mapping = script[script.index('repository='):script.index('destinations=')]
+        for tag, default in [('nightly-aot', 'nightly'), ('trunk-aot', 'trunk'),
+                             ('nightly-aot-20261115', 'nightly-20261115'),
+                             ('nightly-aot-abc1234', 'nightly-abc1234')]:
+            with self.subTest(tag=tag):
+                result = subprocess.run(['bash'], input=mapping + '\nprintf "%s" "$default_tag"',
+                                        env={**os.environ, 'tag': 'ghcr.io/honua/server:' + tag},
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, 'ghcr.io/honua/server:' + default)
+        refused = subprocess.run(['bash'], input=mapping, text=True, capture_output=True,
+                                 env={**os.environ, 'tag': 'ghcr.io/honua/server:nightly-jit'})
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn('printf \'%s\\n\' "$tag" "$default_tag" | python3 scripts/ci/immutable-container-tags.py', script,
+                      'both names go through the immutable-tag guard and one imagetools create')
+        self.assertEqual(script.count('docker buildx imagetools create'), 1)
+        proof = script[script.index('for repository in "${REGISTRY_GHCR}/${IMAGE_NAME_GHCR}" "docker.io/${IMAGE_NAME_DOCKERHUB}"; do'):]
+        proof = proof[:proof.index('subject_name=')]
+        self.assertLess(script.index('docker buildx imagetools create'), script.index('for repository in'))
+        self.assertIn('aot_digest="$(index_digest "${repository}:nightly-aot-', proof)
+        self.assertIn('default_digest="$(index_digest "${repository}:nightly-$', proof,
+                      'digests are assigned first so a failed lookup stops the step')
+        self.assertIn('[[ ! "$aot_digest" =~ ^sha256:[0-9a-f]{64}$ || "$default_digest" != "$aot_digest" ]]', proof)
+        self.assertIn('exit 1', proof, 'a default tag that is not the AOT index must fail the publication')
+
+    def test_nightly_default_tag_proof_refuses_missing_and_mismatched_digests(self):
+        job = workflow('nightly-container-build.yml')['jobs']['manifest-aot']
+        script = next(step['run'] for step in job['steps'] if step.get('id') == 'manifest')
+        proof = script[script.index('for repository in'):script.index('subject_name=')]
+        proof = proof.replace('${{ needs.select-candidate.outputs.sha7 }}', 'abc1234')
+        aot = 'sha256:' + 'a' * 64
+        for name, digests, expected in [
+                ('same index', {'nightly-aot-abc1234': aot, 'nightly-abc1234': aot}, 0),
+                ('different index', {'nightly-aot-abc1234': aot, 'nightly-abc1234': 'sha256:' + 'b' * 64}, 1),
+                ('default missing', {'nightly-aot-abc1234': aot}, 1),
+                ('both missing', {}, 1)]:
+            with self.subTest(name=name):
+                lookup = '\n'.join(f'    *:{tag}) echo {digest} ;;' for tag, digest in digests.items())
+                stub = 'set -euo pipefail\nindex_digest() {\n  case "$1" in\n' + lookup + '\n    *) return 1 ;;\n  esac\n}\n'
+                result = subprocess.run(['bash'], input=stub + proof, text=True, capture_output=True,
+                                        env={**os.environ, 'REGISTRY_GHCR': 'ghcr.io', 'IMAGE_NAME_GHCR': 'honua/server',
+                                             'IMAGE_NAME_DOCKERHUB': 'honua/server'})
+                self.assertEqual(result.returncode != 0, bool(expected), result.stdout + result.stderr)
 
     def test_lifecycle_proves_manual_legacy_and_automated_compatible_rollback(self):
         steps = workflow('compose-release-lifecycle.yml')['jobs']['compose-release-lifecycle']['steps']
@@ -284,9 +340,9 @@ class StoreProfileWorkflowTests(unittest.TestCase):
         job = workflow('nightly-container-build.yml')['jobs']['manifest-jit']
         script = next(step['run'] for step in job['steps'] if step.get('id') == 'manifest')
         mapping = script[script.index('repository='):script.index('docker buildx imagetools create')]
-        for tag, source in [('nightly', 'nightly-jit'), ('trunk', 'trunk-jit'),
-                            ('nightly-full', 'nightly-jit-full'), ('trunk-full', 'trunk-jit-full'),
+        for tag, source in [('nightly-full', 'nightly-jit-full'), ('trunk-full', 'trunk-jit-full'),
                             ('nightly-abc1234-full', 'nightly-jit-abc1234-full'),
+                            ('nightly-20261115-full', 'nightly-jit-20261115-full'),
                             ('nightly-jit', 'nightly-jit'), ('trunk-jit-full', 'trunk-jit-full')]:
             with self.subTest(tag=tag):
                 result = subprocess.run(['bash'], input=mapping + '\nprintf "%s" "$source_tag"',
@@ -294,6 +350,11 @@ class StoreProfileWorkflowTests(unittest.TestCase):
                                         text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, 'ghcr.io/honua/server:' + source)
+        for tag in ('nightly', 'trunk', 'nightly-abc1234', 'nightly-20261115'):
+            with self.subTest(default_tag=tag):
+                result = subprocess.run(['bash'], input=mapping, text=True, capture_output=True,
+                                        env={**os.environ, 'tag': 'ghcr.io/honua/server:' + tag})
+                self.assertNotEqual(result.returncode, 0, 'a default tag must never be built from JIT images')
 
     def run_gate(self, required, result, **overrides):
         script = workflow('ci.yml')['jobs']['ci-gate']['steps'][0]['run']

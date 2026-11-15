@@ -76,7 +76,7 @@ def supports_full_variant(sha):
     return any(element.tag.rsplit('}', 1)[-1] == 'HonuaStoreProfile' for element in project.iter())
 
 
-def uses_jit_default(sha):
+def publishes_suffixed_aot_tags(sha):
     result = subprocess.run(['git', 'show', f'{sha}:.github/workflows/nightly-container-build.yml'], text=True, capture_output=True)
     if result.returncode:
         raise RuntimeError(f'Cannot read candidate publication workflow at {sha}')
@@ -89,14 +89,14 @@ def publication_state(repository, sha, release_version):
         suffixes.remove('nightly-compose-executor')
         suffixes.remove('nightly-functions-aot')
     tags = [f'{repository}:{suffix}-{sha[:7]}' for suffix in suffixes]
-    jit_default = uses_jit_default(sha)
-    architecture_default = 'nightly-aot' if jit_default else 'nightly'
+    suffixed_aot = publishes_suffixed_aot_tags(sha)
+    architecture_default = 'nightly-aot' if suffixed_aot else 'nightly'
     tags += [f'{repository}:{suffix}-{sha[:7]}-{arch}'
              for suffix in (architecture_default, 'nightly-lambda-aot', 'nightly-jit') for arch in ('amd64', 'arm64')]
     if supports_full_variant(sha):
         tags += [f'{repository}:nightly-jit-{sha[:7]}-full{suffix}'
                  for suffix in ('', '-amd64', '-arm64')]
-    if jit_default and supports_full_variant(sha):
+    if suffixed_aot and supports_full_variant(sha):
         tags.append(f'{repository}:nightly-{sha[:7]}-full')
     # Do not short circuit: an explicit version mismatch must fail even in a partial publication.
     states = [existing(tag, release_version) for tag in tags]
