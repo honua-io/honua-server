@@ -15,7 +15,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-SCHEMA = "honua.normalization-envelope/v3"
+SCHEMA = "honua.normalization-envelope/v4"
 WORKFLOW_PATH = ".github/workflows/normalize-derived-artifacts.yml"
 ARCHIVE_MEMBER = "normalization-envelope.json"
 SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
@@ -26,6 +26,10 @@ OUTPUT_LIMITS = {
     "docs/gis/data/geoservices-rest-parity.json": 1024 * 1024,
     "docs/gis/data/capability-matrix.v1.json": 1024 * 1024,
 }
+CONCEPT_OUTPUT_LIMITS = json.loads(
+    Path(__file__).with_name("normalization-concept-outputs.v1.json").read_text(encoding="utf-8")
+)
+OUTPUT_LIMITS.update(CONCEPT_OUTPUT_LIMITS)
 MAX_TOTAL_OUTPUT_BYTES = sum(OUTPUT_LIMITS.values())
 MAX_ENVELOPE_BYTES = 9 * 1024 * 1024
 MAX_ARCHIVE_BYTES = 10 * 1024 * 1024
@@ -40,6 +44,9 @@ GENERATOR_INPUTS = (
     "scripts/ci/generate-geoservices-parity.sh",
     "scripts/ci/capability-impact.py",
     "scripts/ci/generate-capability-matrix.py",
+    "scripts/ci/generate-capability-concepts.py",
+    "scripts/ci/normalization-concept-outputs.v1.json",
+    "docs/gis/data/capability-keys.v1.json",
     "scripts/ci/verify-admin-operation-parity.py",
     "tests/dotnet/Honua.Architecture.Tests/ArchitectureTestHelpers.cs",
     "tests/dotnet/Honua.Architecture.SourceTests/ArchitectureTestHelpers.Source.cs",
@@ -93,6 +100,22 @@ def strict_json_bytes(value: bytes, label: str) -> Any:
         )
     except json.JSONDecodeError as error:
         raise EnvelopeError(f"{label} is not valid JSON: {error}") from error
+
+
+def validate_output_content(content: bytes, path: str) -> None:
+    if path not in CONCEPT_OUTPUT_LIMITS:
+        if not isinstance(strict_json_bytes(content, path), dict):
+            raise EnvelopeError(f"{path} must contain a JSON object")
+        return
+    try:
+        text = content.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as error:
+        raise EnvelopeError(f"{path} is not valid UTF-8") from error
+    generated = "<!-- GENERATED FILE - DO NOT EDIT. Regenerate with scripts/ci/generate-capability-concepts.py -->"
+    if not text.startswith("---\n") or f"\n---\n{generated}\n" not in text:
+        raise EnvelopeError(f"{path} must contain a generated capability concept")
+    if any(ord(char) < 32 and char not in "\n\t" for char in text):
+        raise EnvelopeError(f"{path} contains forbidden control characters")
 
 
 def exact_keys(value: Any, expected: set[str], label: str) -> dict[str, Any]:
@@ -152,9 +175,7 @@ def build_envelope(
     total = 0
     for relative_path, limit in OUTPUT_LIMITS.items():
         content = read_regular_bytes(output_root / relative_path, relative_path)
-        parsed = strict_json_bytes(content, relative_path)
-        if not isinstance(parsed, dict):
-            raise EnvelopeError(f"{relative_path} must contain a JSON object")
+        validate_output_content(content, relative_path)
         if len(content) > limit:
             raise EnvelopeError(f"{relative_path} exceeds {limit} bytes")
         total += len(content)
@@ -297,9 +318,7 @@ def validate_envelope(
             raise EnvelopeError(f"{path} content is not canonical base64")
         if len(content) != length or sha256_bytes(content) != digest:
             raise EnvelopeError(f"{path} length/digest mismatch")
-        parsed = strict_json_bytes(content, path)
-        if not isinstance(parsed, dict):
-            raise EnvelopeError(f"{path} must contain a JSON object")
+        validate_output_content(content, path)
         total += length
         decoded_outputs.append(
             {"content_base64": encoded, "length": length, "path": path, "sha256": digest}
@@ -347,6 +366,8 @@ def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description=__doc__)
     subparsers = result.add_subparsers(dest="command", required=True)
 
+    subparsers.add_parser("output-limits")
+
     build = subparsers.add_parser("build")
     build.add_argument("--repo-root", type=Path, default=Path.cwd())
     build.add_argument("--output-root", type=Path, default=Path.cwd())
@@ -375,7 +396,10 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
-        if args.command == "build":
+        if args.command == "output-limits":
+            for path, limit in OUTPUT_LIMITS.items():
+                print(f"{path}:{limit}")
+        elif args.command == "build":
             envelope = build_envelope(
                 args.repo_root.resolve(),
                 args.output_root.resolve(),

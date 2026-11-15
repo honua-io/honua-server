@@ -125,6 +125,7 @@ jobs:
           python3 scripts/ci/verify-admin-operation-parity.py
           bash scripts/ci/generate-geoservices-parity.sh --configuration Release -m:1 --no-build --no-restore
           python3 scripts/ci/generate-capability-matrix.py
+          python3 scripts/ci/generate-capability-concepts.py
 
       - name: Replay generators and stage only reproducible bounded projections
         if: steps.live.outputs.superseded != 'true' && steps.generated-only.outputs.generated_only != 'true'
@@ -133,13 +134,12 @@ jobs:
         run: |
           first_root="${RUNNER_TEMP}/first-normalized-projections"
           projection_root="${RUNNER_TEMP}/normalized-projections"
-          projections=(
-            'docs/gis/data/feature-catalog.json:4194304'
-            'docs/gis/data/geoservices-rest-parity.json:1048576'
-            'docs/gis/data/capability-matrix.v1.json:1048576'
-          )
+          python3 scripts/ci/normalization-envelope.py output-limits > "${RUNNER_TEMP}/normalization-output-limits"
+          mapfile -t projections < "${RUNNER_TEMP}/normalization-output-limits"
+          projection_paths=()
           for item in "${projections[@]}"; do
             projection="${item%%:*}"
+            projection_paths+=("${projection}")
             install -d "${first_root}/$(dirname "${projection}")"
             install -m 0600 "${projection}" "${first_root}/${projection}"
           done
@@ -148,16 +148,15 @@ jobs:
           # built assemblies. Only a byte-identical replay becomes candidate
           # data; a nondeterministic or post-generation mutation fails closed.
           git restore --source="${HEAD_SHA}" --worktree -- \
-            docs/gis/data/feature-catalog.json \
+            "${projection_paths[@]}" \
             docs/gis/data/admin-openapi-operation-ids.json \
-            docs/gis/data/admin-mcp-projection-manifest.json \
-            docs/gis/data/geoservices-rest-parity.json \
-            docs/gis/data/capability-matrix.v1.json
+            docs/gis/data/admin-mcp-projection-manifest.json
           bash scripts/ci/generate-feature-catalog.sh --configuration Release -m:1 --no-build --no-restore
           bash scripts/ci/generate-admin-operation-parity-exports.sh --configuration Release -m:1 --no-build --no-restore
           python3 scripts/ci/verify-admin-operation-parity.py
           bash scripts/ci/generate-geoservices-parity.sh --configuration Release -m:1 --no-build --no-restore
           python3 scripts/ci/generate-capability-matrix.py
+          python3 scripts/ci/generate-capability-concepts.py
 
           total=0
           for item in "${projections[@]}"; do
@@ -173,7 +172,7 @@ jobs:
             install -d "${projection_root}/$(dirname "${projection}")"
             install -m 0600 "${projection}" "${projection_root}/${projection}"
           done
-          if (( total > 6291456 )); then
+          if (( total > 6791168 )); then
             echo "normalization projections exceed the bounded aggregate" >&2
             exit 1
           fi

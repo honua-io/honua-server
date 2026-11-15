@@ -22,7 +22,7 @@ const NORMALIZATION_COMMIT_TRAILER = 'Normalization-Source-Sha:';
 // paths are taken from the validated plan rather than copied again here. This
 // pattern is only a structural backstop against a future plan that widens the
 // contract to an executable or out-of-tree location.
-const SAFE_OUTPUT_PATH = /^docs\/gis\/data\/[a-z0-9][a-z0-9._-]*\.json$/;
+const SAFE_OUTPUT_PATH = /^(?:docs\/gis\/data\/[a-z0-9][a-z0-9._-]*\.json|docs\/okf\/capabilities\/(?:README|[a-z0-9][a-z0-9.-]*)\.md)$/;
 
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
 const DIGEST_PATTERN = /^[0-9a-f]{64}$/;

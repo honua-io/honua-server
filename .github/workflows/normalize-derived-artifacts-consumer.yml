@@ -295,6 +295,7 @@ jobs:
               '.github/workflows/normalize-derived-artifacts.yml',
               '.github/actions/setup-dotnet-ci/action.yml',
               'scripts/ci/normalization-envelope.py',
+              'scripts/ci/normalization-concept-outputs.v1.json',
             ];
             for (const recipePath of trustedRecipePaths) {
               const stat = fs.lstatSync(recipePath);

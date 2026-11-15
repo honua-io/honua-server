@@ -141,6 +141,10 @@ def validate(
         raise AssertionError("generation must replay the feature catalog exactly once")
     if generate_block.count("bash scripts/ci/generate-geoservices-parity.sh") != 2:
         raise AssertionError("generation must replay GeoServices parity exactly once")
+    if generate_block.count("python3 scripts/ci/generate-capability-concepts.py") != 2:
+        raise AssertionError("generation must replay capability concepts exactly once")
+    require(generate_block, "python3 scripts/ci/normalization-envelope.py output-limits >",
+            "generation must read the shared output bounds")
     require(generate_block, 'cmp -- "${first_root}/${projection}" "${projection}"',
             "only byte-identical replayed projections may be staged")
     if "uses: ./.github/actions/setup-dotnet-ci" in produce_block or "bash scripts/ci/generate-" in produce_block:
@@ -260,6 +264,7 @@ def validate(
         ".github/workflows/normalize-derived-artifacts.yml",
         ".github/actions/setup-dotnet-ci/action.yml",
         "scripts/ci/normalization-envelope.py",
+        "scripts/ci/normalization-concept-outputs.v1.json",
     ):
         require(consumer, f"'{recipe}'", f"trusted recipe is missing {recipe}")
     require(

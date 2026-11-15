@@ -57,6 +57,19 @@ test('a three-file update commits', () => {
   assert.equal(result.changes.length, 3);
 });
 
+test('generated concept pages commit only when explicitly allowlisted', () => {
+  for (const path of ['docs/okf/capabilities/README.md', 'docs/okf/capabilities/ogc.features.md']) {
+    assert.equal(planNormalizationMutation(input({ changes: [change(path)], allowedPaths: [...ALLOWED, path] })).action, 'commit');
+    assert.equal(planNormalizationMutation(input({ changes: [change(path)] })).action, 'fail');
+  }
+});
+
+test('document traversal remains forbidden even when present in allowedPaths', () => {
+  for (const path of ['docs/README.md', 'docs/okf/capabilities/../../unsafe.md']) {
+    assert.equal(planNormalizationMutation(input({ changes: [change(path)], allowedPaths: [...ALLOWED, path] })).action, 'fail');
+  }
+});
+
 test('a one-file update commits', () => {
   assert.equal(planNormalizationMutation(input()).action, 'commit');
 });

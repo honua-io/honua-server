@@ -42,6 +42,16 @@ class NormalizationContractTests(unittest.TestCase):
     def test_current_tree_passes(self) -> None:
         self.assertIn(run(), {"observe", "enforce"})
 
+    def test_missing_concept_replay_is_rejected(self) -> None:
+        producer = SOURCES["producer"].replace("          python3 scripts/ci/generate-capability-concepts.py\n", "", 1)
+        with self.assertRaisesRegex(AssertionError, "replay capability concepts"):
+            run(producer=producer)
+
+    def test_untrusted_concept_policy_is_rejected(self) -> None:
+        consumer = SOURCES["consumer"].replace("'scripts/ci/normalization-concept-outputs.v1.json'", "'untrusted-policy.json'")
+        with self.assertRaisesRegex(AssertionError, "trusted recipe is missing"):
+            run(consumer=consumer)
+
     def test_generator_in_packaging_is_rejected(self) -> None:
         marker = "      - name: Download bounded projection data\n"
         producer = SOURCES["producer"].replace(

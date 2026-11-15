@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import base64
+import contextlib
+import io
 import importlib.util
 import json
 import re
@@ -29,7 +31,12 @@ RUN_ID = 12345
 ATTEMPT = 1
 
 
-def output(path: str, content: bytes = b'{"ok":true}\n') -> dict:
+CONCEPT = b'---\ntype: capability\n---\n<!-- GENERATED FILE - DO NOT EDIT. Regenerate with scripts/ci/generate-capability-concepts.py -->\n\n# Example\n'
+
+
+def output(path: str, content: bytes | None = None) -> dict:
+    if content is None:
+        content = CONCEPT if path.endswith(".md") else b'{"ok":true}\n'
     return {
         "content_base64": base64.b64encode(content).decode("ascii"),
         "length": len(content),
@@ -79,24 +86,77 @@ def expected() -> dict:
 
 
 class EnvelopeTests(unittest.TestCase):
-    def test_output_allowlist_contains_only_the_three_governed_projections(self) -> None:
+    def test_output_allowlist_contains_only_governed_projections_and_generated_concepts(self) -> None:
         self.assertEqual(
             {
                 "docs/gis/data/feature-catalog.json",
                 "docs/gis/data/geoservices-rest-parity.json",
                 "docs/gis/data/capability-matrix.v1.json",
             },
-            set(MODULE.OUTPUT_LIMITS),
+            set(MODULE.OUTPUT_LIMITS) - set(MODULE.CONCEPT_OUTPUT_LIMITS),
         )
 
     def test_workflow_and_envelope_enforce_the_same_bounds(self) -> None:
         workflow = (SCRIPT.parents[2] / MODULE.WORKFLOW_PATH).read_text()
-        projections = re.findall(r"'(docs/gis/data/[^':]+\.json):(\d+)'", workflow)
+        self.assertIn('python3 scripts/ci/normalization-envelope.py output-limits >', workflow)
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            self.assertEqual(0, MODULE.main(["output-limits"]))
+        projections = [line.rsplit(":", 1) for line in stdout.getvalue().splitlines()]
         self.assertEqual(len(MODULE.OUTPUT_LIMITS), len(projections))
         self.assertEqual(MODULE.OUTPUT_LIMITS, {path: int(limit) for path, limit in projections})
         aggregate = re.search(r"if \(\( total > (\d+) \)\)", workflow)
         self.assertIsNotNone(aggregate)
         self.assertEqual(MODULE.MAX_TOTAL_OUTPUT_BYTES, int(aggregate.group(1)))
+
+    def test_concept_policy_covers_exactly_tracked_generated_pages(self) -> None:
+        root = SCRIPT.parents[2]
+        actual = {path.relative_to(root).as_posix()
+                  for path in (root / "docs/okf/capabilities").glob("*.md")}
+        self.assertEqual(actual, set(MODULE.CONCEPT_OUTPUT_LIMITS))
+
+    def test_current_generator_outputs_fit_exact_policy(self) -> None:
+        spec = importlib.util.spec_from_file_location("capability_concepts", SCRIPT.with_name("generate-capability-concepts.py"))
+        generator = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(generator)
+        generated = {f"docs/okf/capabilities/{name}": content.encode("utf-8")
+                     for name, content in generator.build().items()}
+        self.assertEqual(set(MODULE.CONCEPT_OUTPUT_LIMITS), set(generated))
+        for path, content in generated.items():
+            with self.subTest(path=path):
+                MODULE.validate_output_content(content, path)
+                self.assertLessEqual(len(content), MODULE.CONCEPT_OUTPUT_LIMITS[path])
+
+    def test_maximum_outputs_fit_envelope_and_reject_oversized_concepts(self) -> None:
+        value = envelope()
+        value["outputs"] = [
+            output(path, (CONCEPT + b" " * (limit - len(CONCEPT)))
+                   if path in MODULE.CONCEPT_OUTPUT_LIMITS
+                   else b"{}" + b" " * (limit - 2))
+            for path, limit in MODULE.OUTPUT_LIMITS.items()
+        ]
+        encoded = (json.dumps(value, indent=2, sort_keys=True) + "\n").encode()
+        self.assertLessEqual(len(encoded), MODULE.MAX_ENVELOPE_BYTES)
+        self.assertEqual(MODULE.MAX_TOTAL_OUTPUT_BYTES,
+                         MODULE.validate_envelope(encoded, **expected())["total_output_bytes"])
+        path = next(iter(MODULE.CONCEPT_OUTPUT_LIMITS))
+        value["outputs"][3] = output(path, CONCEPT + b" " * MODULE.CONCEPT_OUTPUT_LIMITS[path])
+        with self.assertRaisesRegex(MODULE.EnvelopeError, "exceeds"):
+            MODULE.validate_envelope(raw(value), **expected())
+
+    def test_invalid_markdown_and_undeclared_document_paths_fail_closed(self) -> None:
+        path = next(iter(MODULE.CONCEPT_OUTPUT_LIMITS))
+        for content in (b"handwritten prose\n", b"\xff", CONCEPT + b"\x00"):
+            value = envelope()
+            value["outputs"][3] = output(path, content)
+            with self.subTest(content=content), self.assertRaises(MODULE.EnvelopeError):
+                MODULE.validate_envelope(raw(value), **expected())
+        for path in ("docs/okf/capabilities/unknown.md", "docs/README.md",
+                     "docs/okf/capabilities/../../scripts/ci/unsafe.py"):
+            value = envelope()
+            value["outputs"][3] = output(path, CONCEPT)
+            with self.subTest(path=path), self.assertRaisesRegex(MODULE.EnvelopeError, "not allowlisted"):
+                MODULE.validate_envelope(raw(value), **expected())
 
     def test_admin_projections_cannot_be_normalization_outputs(self) -> None:
         for path in (
@@ -111,7 +171,7 @@ class EnvelopeTests(unittest.TestCase):
 
     def test_previous_envelope_schema_is_rejected(self) -> None:
         value = envelope()
-        value["schema"] = "honua.normalization-envelope/v2"
+        value["schema"] = "honua.normalization-envelope/v3"
         with self.assertRaisesRegex(MODULE.EnvelopeError, "schema"):
             MODULE.validate_envelope(raw(value), **expected())
 
@@ -294,7 +354,7 @@ class EnvelopeTests(unittest.TestCase):
             for path in (*MODULE.OUTPUT_LIMITS, *MODULE.GENERATOR_INPUTS):
                 target = root / path
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text("{}\n" if path.endswith(".json") else "input\n", encoding="utf-8")
+                target.write_bytes(CONCEPT if path in MODULE.CONCEPT_OUTPUT_LIMITS else b"{}\n" if path.endswith(".json") else b"input\n")
             built = MODULE.build_envelope(
                 root, root, REPOSITORY, PR, HEAD, TREE, BASE, RUN_ID, ATTEMPT
             )
