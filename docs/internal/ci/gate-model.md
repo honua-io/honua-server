@@ -1431,3 +1431,10 @@ no lifecycle rerun or runtime savings are claimed from unit validation.
 Both manual rollback and MCP lifecycle startup share the service-state allowlist and credential/error formatting; each caller retains its command context and timeouts.
 
 Image measurement exports stay outside the Docker build context: `.dockerignore` excludes root `artifacts/`, including the OCI archive produced before compiler-evidence export. The three Store Image Size exports therefore share unchanged source inputs instead of recompiling Native AOT when measurement output appears. All size, compiler-input and runtime proofs still run.
+
+The Admin/Console partition now checks the union of the original child filters
+at method granularity. Its old parent filter was only a class-name contract:
+method words such as `Layer` triggered exclusions that the executing child
+filters did not share. The frozen original child filters preserve the actual
+pre-split runnable surface; the Console fixture also verifies that the class
+boundary remains identical to the original parent.

@@ -7,6 +7,7 @@ defect it is written for.
 
 from __future__ import annotations
 
+import copy
 import importlib.util
 import json
 import os
@@ -63,31 +64,40 @@ def check_total_budget_defers_the_overflow(config: dict[str, Any]) -> None:
         raise FixtureError("a selection past the total budget did not defer the overflow")
 
 
-def slowest_uniquely_owned_shard(config: dict[str, Any]) -> dict[str, Any]:
-    limit = budget_module.load_time_budget(config)["max_shard_minutes"]
-    return next(
-        shard
-        for shard in sorted(config["shards"], key=lambda s: -s["dispatch_rank"])
-        if shard["dispatch_rank"] > limit and shard_fixtures.unique_owned_prefix(config, shard)
+def over_budget_fixture(config: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Keep deferral coverage even when every real uniquely owned shard fits the budget."""
+    mutated = copy.deepcopy(config)
+    slow = next(
+        shard for shard in sorted(mutated["shards"], key=lambda s: -s["dispatch_rank"])
+        if shard_fixtures.unique_owned_prefix(mutated, shard)
     )
+    slow["dispatch_rank"] = budget_module.load_time_budget(mutated)["max_shard_minutes"] + 1
+    return mutated, slow
 
 
 def check_all_deferred_selection_skips_offline(config: dict[str, Any]) -> None:
-    slow = slowest_uniquely_owned_shard(config)
+    config, slow = over_budget_fixture(config)
     probe = [f"{shard_fixtures.unique_owned_prefix(config, slow)}AffectedShardsFixtureProbe.cs"]
-    result = select_within_budget(config, probe, shard_fixtures.router(config, probe))
+    with tempfile.TemporaryDirectory() as directory:
+        config_path = Path(directory) / "shards.json"
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        descriptor = shard_fixtures.router(config, probe, config_path=config_path)
+        result = select_within_budget(config, probe, descriptor)
     if result["shards"] or result["reason"] != budget_module.DEFERRED_SKIP_REASON:
         raise FixtureError(f"selection ran {result['shards']} for a diff owned only by {slow['name']!r}")
 
 
 def check_all_deferred_selection_through_the_cli(config: dict[str, Any]) -> None:
     """The CLI receipt, step summary and `deferred_to_trunk` output all name the deferred shard."""
-    slow = slowest_uniquely_owned_shard(config)
+    config, slow = over_budget_fixture(config)
     probe = f"{shard_fixtures.unique_owned_prefix(config, slow)}AffectedShardsFixtureProbe.cs\n"
     with tempfile.TemporaryDirectory() as directory:
         output = Path(directory) / "github-output"
+        config_path = Path(directory) / "shards.json"
+        config_path.write_text(json.dumps(config), encoding="utf-8")
         completed = subprocess.run(
-            [sys.executable, str(shard_fixtures.SELECTOR), "--changed-files", "-", "--time-budget", "--github-output"],
+            [sys.executable, str(shard_fixtures.SELECTOR), "--config", str(config_path),
+             "--changed-files", "-", "--time-budget", "--github-output"],
             input=probe, capture_output=True, text=True, cwd=str(REPO_ROOT),
             env={**os.environ, "GITHUB_OUTPUT": str(output)},
         )

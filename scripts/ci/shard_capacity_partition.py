@@ -74,9 +74,9 @@ def capacity_split_names(config, name):
     if name in names:
         return [name]
     children = [candidate for candidate in names
-                if candidate.startswith(f"{name} ") and candidate[len(name) + 1:].isdecimal()]
+                if candidate.startswith(f"{name} ") and all(part.isdecimal() for part in candidate[len(name) + 1:].split())]
     assert children, f"{name} is neither a shard nor a capacity-split parent."
-    return sorted(children, key=lambda candidate: int(candidate[len(name) + 1:]))
+    return sorted(children, key=lambda candidate: tuple(map(int, candidate[len(name) + 1:].split())))
 
 
 def measured_ranks():

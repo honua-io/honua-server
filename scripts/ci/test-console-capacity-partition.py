@@ -37,8 +37,21 @@ assert set.union(*selected[:len(ISOLATED_NAMES)]) == isolated, "The measured Con
 parents = [parent for parent in CONFIG["shard_partitions"] if set(NAMES) & set(parent["children"])]
 parent_names = [child for name in CONTRACT["parentPartition"]["children"]
                 for child in capacity_split_names(CONFIG, name)]
-expected_parent = {**CONTRACT["parentPartition"], "children": parent_names, "granularity": "method"}
+expected_parent = {**CONTRACT["parentPartition"], "children": parent_names, "granularity": "method",
+                   "filter": "|".join("(" + expression + ")" for expression in CONTRACT["parentMethodFilters"])}
 assert parents == [expected_parent], "The legacy parent contract changed."
+# The old parent was checked only on class names. Preserve its class boundary,
+# then check the actual pre-split child filters on methods: method names can
+# contain words (e.g. Layer) excluded only by the old parent expression.
+old_parent = MODULE._FilterParser(CONTRACT["parentPartition"]["filter"]).parse()
+method_parent = MODULE._FilterParser(expected_parent["filter"]).parse()
+parsed_children = {child["name"]: MODULE._FilterParser(child["filter"]).parse()
+                   for child in CONFIG["shards"]}
+for info in CLASSES.values():
+    fqn = info["fqn"]
+    assert MODULE._eval(old_parent, fqn) == MODULE._eval(method_parent, fqn), fqn
+    assert MODULE.partition_claim_errors(expected_parent["name"], method_parent,
+        parent_names, parsed_children, fqn, info["methods"], "method") == [], fqn
 for field in ("artifact_suffix", "log_name", "shard_name"):
     assert len({shard[field] for shard in CONFIG["shards"]}) == len(CONFIG["shards"]), field
 

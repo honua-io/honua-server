@@ -167,19 +167,23 @@ def check_feature_namespace_selects_its_shard(
     silently stops predicting the trailing matrix for that family.
     """
     covered = 0
+    results = {}
     for shard in config["shards"]:
-        prefix = unique_owned_prefix(config, shard)
+        # Capacity children deliberately share their parent's paths. Check each
+        # owner, including shared namespaces, rather than losing split families.
+        prefix = next((path for path in shard.get("paths", ())
+                       if path.startswith(("src/", "tests/")) and path.endswith("/")), None)
         if prefix is None:
             continue
         covered += 1
         probe = f"{prefix}AffectedShardsFixtureProbe.cs"
-        result = select_offline(
-            config,
-            [probe],
-            descriptor=router(config, [probe], config_path=config_path),
-            projects=None,
-            cap=6,
-        )
+        if prefix not in results:
+            results[prefix] = select_offline(
+                config, [probe],
+                descriptor=router(config, [probe], config_path=config_path),
+                projects=None, cap=6,
+            )
+        result = results[prefix]
         if shard["name"] not in candidates(result):
             raise FixtureError(
                 f"a change under {prefix!r} did not select shard {shard['name']!r} "
@@ -187,7 +191,7 @@ def check_feature_namespace_selects_its_shard(
             )
     if covered < 10:
         raise FixtureError(
-            f"only {covered} shards declare a uniquely owned source prefix; the "
+            f"only {covered} shards declare a routable source/test prefix; the "
             "namespace fixture has stopped covering the routing map"
         )
     return covered
@@ -213,8 +217,13 @@ def check_temporal_source_survives_the_cap(config: dict[str, Any]) -> None:
         deferred = {entry["name"] for entry in result["deferred_to_trunk"]}
         if result["candidate_count"] <= len(result["shards"]):
             raise FixtureError("temporal probe must leave some candidates unselected")
-        if not set(owners) <= set(result["shards"]):
-            raise FixtureError(f"changed temporal source lost an executing owner: {result['shards']}")
+        # Faster replacement families can spend the shared 45-minute budget
+        # before both temporal children fit; retain an executing owner and
+        # account for every sibling through the existing cap/budget outputs.
+        if not set(owners) & set(result["shards"]):
+            raise FixtureError(f"changed temporal source lost every executing owner: {result['shards']}")
+        if not set(owners) <= set(result["shards"]) | deferred | set(result["dropped"]):
+            raise FixtureError("Temporal owner disappeared instead of being explicitly deferred")
         if catch_all & (candidates(result) | deferred):
             raise FixtureError(f"{catch_all!r} competes with {owners!r} for temporal source")
 
