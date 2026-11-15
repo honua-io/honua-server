@@ -83,7 +83,7 @@ public sealed class StyleEndpointZoomRangeTests
     {
         const string stored = """{"version":8,"sources":{"owned":{"type":"vector","tiles":["https://public.example.test/tiles/7/{z}/{x}/{y}.mvt"],"maxzoom":22}},"layers":[]}""";
 
-        StyleEndpointUrlResolver.Resolve(stored, BaseUrl).Should().BeSameAs(stored);
+        StyleEndpointUrlResolver.Resolve(stored, new StyleUrlContext(BaseUrl, null, null)).Should().BeSameAs(stored);
     }
 
     [UnitTest]
@@ -91,12 +91,12 @@ public sealed class StyleEndpointZoomRangeTests
     {
         const string stored = """{"version":8,"sources":{"owned":{"type":"vector","tiles":["https://public.example.test/tiles/7/{z}/{x}/{y}.mvt"],"minzoom":0,"maxzoom":18}},"layers":[]}""";
 
-        StyleEndpointUrlResolver.Resolve(stored, new StyleUrlContext(BaseUrl, TileLimits: Limits)).Should().BeSameAs(stored);
+        StyleEndpointUrlResolver.Resolve(stored, new StyleUrlContext(BaseUrl, null, Limits)).Should().BeSameAs(stored);
     }
 
     private static JsonElement ResolveSources(string sourcesJson, TileLimits limits)
     {
         using var input = JsonDocument.Parse($$"""{"version":8,"sources":{{sourcesJson}},"layers":[]}""");
-        return StyleEndpointUrlResolver.Resolve(input.RootElement, new StyleUrlContext(BaseUrl, TileLimits: limits)).GetProperty("sources").Clone();
+        return StyleEndpointUrlResolver.Resolve(input.RootElement, new StyleUrlContext(BaseUrl, null, limits)).GetProperty("sources").Clone();
     }
 }

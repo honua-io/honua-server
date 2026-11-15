@@ -209,6 +209,8 @@ public sealed class TileJsonEndpointTests : IAsyncLifetime
         using var beyond = await _fixture.Client.GetAsync($"/tiles/{WebAppFixture.TestLayerId}/{maxZoom + 1}/0/0.mvt");
         beyond.Content.Headers.ContentType?.MediaType.Should().NotBe("application/vnd.mapbox-vector-tile",
             "the route refuses levels above its limit, which is why the style must not advertise them");
+        (await beyond.Content.ReadAsStringAsync()).Should().Contain($"Zoom level {maxZoom + 1} is outside supported range",
+            "the refusal must be the zoom-range check, not a routing or layer miss");
     }
 
     [IntegrationTest]
