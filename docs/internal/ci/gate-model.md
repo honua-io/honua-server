@@ -685,8 +685,10 @@ rather than treated as a silent addition (rule 4).
 
 ### Archived quickstart bootstrap
 
-`shipped-quickstart.yml` runs nightly and on package-related PRs. Nightly/manual
-runs consume the newest available official candidate archive and its source-bound
+`shipped-quickstart.yml` runs nightly and on package-related PRs. Draft PRs skip
+installation; readiness starts it, and a newer push or draft conversion cancels
+the superseded PR run. Nightly/manual runs retain their evidence and consume
+the newest available official candidate archive and its source-bound
 customer document. PRs package their exact source revision with that candidate's
 immutable image lock, then transport the archive to a separate installation job;
 their receipts identify this as a prospective PR package, not a shipped artifact.
