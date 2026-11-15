@@ -253,7 +253,7 @@ public static class CapabilityKeyCatalog
             }),
     ];
 
-    // Release maturity by category: streaming is Experimental (honua-server#6809); alerts and channels are Preview.
+    // Release maturity by category: streaming is Experimental; alerts and channels are Preview.
     private static string? StatusOf(FeatureDefinition feature)
         => feature.Category switch
         {

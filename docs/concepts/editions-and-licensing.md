@@ -45,8 +45,9 @@ Experimental. Feature streams need PostgreSQL: every node, including the one
 that made a change, delivers committed changes from the PostgreSQL event log.
 Delivery across several nodes, and multi-replica map collaboration, use the
 cross-node PostgreSQL provider, selected by `Realtime:Provider=postgres` or by
-`auto` with `Deployment:Mode=MultiNode`; a Redis add-on is not required. All four cloud-native formats and the whole GA process catalog
-retain their release scope. `Licensing__DevGrantEdition` remains a development-only
+`auto` with `Deployment:Mode=MultiNode`; a Redis add-on is not required. All
+four cloud-native formats and the whole GA process catalog retain their release
+scope. `Licensing__DevGrantEdition` remains a development-only
 override and is refused in Production, including when Mode is Disabled.
 
 Disabled mode also sets the default guardrail posture, because the guardrail ladder
