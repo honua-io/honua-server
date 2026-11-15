@@ -1487,3 +1487,11 @@ their existing assertions.
 The Server Features Admin Authentication and Credentials shard still runs these
 cases on selected PR runs and twice-daily full trunk runs. No required check,
 aggregate dependency, runner count, workflow or shard definition changes.
+
+Paired Release build-host runs passed the identical 64 cases with one test
+process each. VSTest reported execution fell from 437 to 306 seconds, saving
+131 seconds (2.18 execution runner-minutes). The wider TRX start-to-finish
+interval fell from 446.067028 to 314.676740 seconds, saving 131.390288 seconds
+(2.19 test-run runner-minutes). Queue and build time are excluded. Full-shard
+job savings remain unmeasured: the shard also includes
+`OperatorBearerTokenServiceTests` and CI setup.

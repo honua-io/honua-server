@@ -1019,5 +1019,11 @@ methods (49 cases) do not use the default application.
 All cases remain in the Server Features Admin Authentication and Credentials
 shard on selected PR runs and twice-daily full trunk runs. Runner count, required
 check names, aggregate dependencies, workflows and shard definitions are unchanged.
-Paired full-class build-host measurements are pending; the method count describes
-removed initialization work, not a measured wall-time saving.
+
+Paired Release build-host runs passed the identical 64 cases with one test
+process each. VSTest reported execution fell from 437 to 306 seconds, saving
+131 seconds (2.18 execution runner-minutes). The wider TRX start-to-finish
+interval fell from 446.067028 to 314.676740 seconds, saving 131.390288 seconds
+(2.19 test-run runner-minutes). Queue and build time are excluded. Full-shard
+job savings remain unmeasured: the shard also includes
+`OperatorBearerTokenServiceTests` and CI setup.
