@@ -1034,5 +1034,14 @@ its own authenticated client and uses unique connection names and IDs. Cases
 with substituted registries, connection drivers, audit logs, encryption failures
 or host-allowlist settings retain their private application hosts. No host is
 started when a shard selects only those custom cases. Assertions, test selection,
-parallelism and required checks remain unchanged. Paired class and shard timing
-are pending build-host measurements.
+parallelism and required checks remain unchanged.
+
+A paired build-host run passed the exact same 56 cases with zero skips in
+306 seconds before and 181 seconds after: 125 seconds (2.08 runner-minutes)
+saved with one test process in each run. TRX test-run duration fell from
+317.974 to 193.183 seconds. The 21 default-host case bodies took 103.834 versus
+8.437 seconds; the 35 private-host case bodies took 193.064 versus 172.680
+seconds. Ambient variation affects both groups, so the complete duration change
+is an observation rather than an attribution to fixture reuse alone. These are
+class execution measurements, excluding compilation, admission and copyback;
+complete shard and CI-job measurements remain pending.
