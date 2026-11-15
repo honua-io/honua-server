@@ -2,7 +2,32 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { runScale } from './scale-client.mjs';
+
+test('malformed private profiles never print credential excerpts', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'honua-scale-profile-'));
+  try {
+    const profilePath = join(directory, 'profile.json');
+    const resultPath = join(directory, 'result.json');
+    const secret = 'private-api-key-must-not-appear';
+    await writeFile(profilePath, `{"headers":{"X-API-Key":${secret}}}`, { mode: 0o600 });
+    const result = spawnSync(process.execPath, [
+      fileURLToPath(new URL('./scale-client.mjs', import.meta.url)), profilePath, resultPath,
+    ], { encoding: 'utf8', timeout: 5000 });
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr, 'Scale client failed: Private profile is not valid JSON\n');
+    assert.ok(!result.stderr.includes(secret));
+    await assert.rejects(readFile(resultPath), { code: 'ENOENT' });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 async function twoTasks(mode = 'normal') {
   const streams = new Set();

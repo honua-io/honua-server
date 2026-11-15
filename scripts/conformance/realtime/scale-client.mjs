@@ -249,10 +249,19 @@ export async function runScale(input) {
   }
 }
 
+async function readPrivateProfile(path) {
+  const contents = await readFile(path, 'utf8');
+  try {
+    return JSON.parse(contents);
+  } catch {
+    throw new Error('Private profile is not valid JSON');
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     if (process.argv.length !== 4) throw new Error('Usage: scale-client.mjs <private-profile.json> <result.json>');
-    const result = await runScale(JSON.parse(await readFile(process.argv[2], 'utf8')));
+    const result = await runScale(await readPrivateProfile(process.argv[2]));
     await writeFile(process.argv[3], `${JSON.stringify(result, null, 2)}\n`, { mode: 0o600 });
     console.log(`Delivery ${result.deliveryPassed ? 'PASS' : 'FAIL'}; scale gate remains incomplete`);
     if (!result.deliveryPassed) process.exitCode = 1;
