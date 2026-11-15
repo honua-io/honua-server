@@ -292,7 +292,7 @@ public sealed class CapabilityRegistry : ICapabilityRegistry
             // does not weaken the full-severity security floor for cross-tenant disclosure.
             ("admin.multi-tenancy", "control-plane", FeatureCatalog.MultiTenancyKey, CapabilityKind.Feature, null, CapabilityMaturity.Internal),
             // Realtime is opt-in Experimental. Streams deliver from the PostgreSQL event log;
-            // several nodes need the cross-node provider (Deployment:Mode=MultiNode or Realtime:Provider=postgres).
+            // several nodes need the cross-node provider (Realtime:Provider=postgres, or auto with MultiNode).
             ("realtime.feature-streams", "realtime", "streaming.feature-subscriptions", CapabilityKind.Feature, null, CapabilityMaturity.Experimental),
             // SensorThings uses the same canonical opt-in gate as its route registration;
             // it must never be present at runtime while absent from capability discovery.
