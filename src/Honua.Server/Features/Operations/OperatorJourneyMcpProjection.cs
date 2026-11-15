@@ -21,5 +21,10 @@ internal sealed class OperatorJourneyMcpProjection : IAuditedAdminMcpProjection
             "dataset.stage.preview",
             "dataset.stage.import",
             "dataset.stage.discard",
+            "admin.import.formats",
+            "admin.import.limits",
+            "admin.import.preview",
+            "admin.import.preview-url",
+            "admin.connections.tables.validate",
         };
 }

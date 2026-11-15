@@ -69,11 +69,11 @@ public sealed class McpToolRosterDriftTests
     }
 
     [UnitTest]
-    public void ConnectionDiscovery_IsInPublishingViewsAndFullCatalog_AndRosterHas153Tools()
+    public void ConnectionDiscovery_IsInPublishingViewsAndFullCatalog_AndRosterHas158Tools()
     {
         var roster = Generate();
         var discovery = new[] { "honua_admin_connections_list", "honua_admin_connection_tables_list" };
-        roster.Static.Concat(roster.ProjectedAdmin).Should().HaveCount(153);
+        roster.Static.Concat(roster.ProjectedAdmin).Should().HaveCount(158);
         roster.ProjectedAdmin.Should().Contain(discovery);
         roster.ProjectedAdmin.Should().Contain("honua_admin_connection_layers_list");
         roster.Views.Values.SelectMany(static members => members)
