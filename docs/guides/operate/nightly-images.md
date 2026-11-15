@@ -26,6 +26,13 @@ each of the newest candidates. Nothing is published. To image one specific sha, 
 workflow on trunk with `candidate_sha=<full sha>`. That sha must itself be
 certified.
 
+The unsuffixed tags (`nightly`, `nightly-<yyyymmdd>`, `nightly-<sha7>`, `trunk`) and
+their `-aot` forms name one index: the native-AOT, PostGIS-only image. The Compose
+executor and the customer quickstart package are built from that digest. The
+PostGIS-only JIT image of the same revision is published under the `-jit` tags
+for builds, tests and verification. The full-store variant exists only as JIT;
+its tags carry `-full`.
+
 ## Data-store variants
 
 The default serving images contain the PostGIS store. Import and export formats remain

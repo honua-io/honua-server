@@ -25,7 +25,7 @@ class ImmutableTagsTests(unittest.TestCase):
         profile = patch.object(self.module, 'supports_full_variant', return_value=True)
         profile.start()
         self.addCleanup(profile.stop)
-        layout = patch.object(self.module, 'uses_jit_default', return_value=True)
+        layout = patch.object(self.module, 'publishes_suffixed_aot_tags', return_value=True)
         layout.start()
         self.addCleanup(layout.stop)
 
@@ -36,7 +36,7 @@ class ImmutableTagsTests(unittest.TestCase):
             self.assertEqual(self.module.publication_state('ghcr.io/honua/server', 'abcdef0' + 'a' * 33, ''),
                              (True, True))
 
-    def test_jit_default_completion_uses_aot_arch_tags_and_full_default_manifest(self):
+    def test_suffixed_aot_layout_completion_uses_aot_arch_tags_and_full_manifest(self):
         observed = []
         with patch.object(self.module, 'inspect', side_effect=lambda tag: observed.append(tag) or 'sha256:' + 'a' * 64):
             self.assertEqual(self.module.publication_state('ghcr.io/honua/server', 'abcdef0' + 'a' * 33, ''), (True, True))
@@ -46,7 +46,7 @@ class ImmutableTagsTests(unittest.TestCase):
 
     def test_legacy_layout_keeps_original_architecture_tags(self):
         observed = []
-        with patch.object(self.module, 'uses_jit_default', return_value=False), patch.object(
+        with patch.object(self.module, 'publishes_suffixed_aot_tags', return_value=False), patch.object(
             self.module, 'inspect', side_effect=lambda tag: observed.append(tag) or 'sha256:' + 'a' * 64
         ):
             self.assertEqual(self.module.publication_state('ghcr.io/honua/server', 'abcdef0' + 'a' * 33, ''), (True, True))
@@ -183,7 +183,9 @@ class ImmutableTagsTests(unittest.TestCase):
         self.assertIn('tags: ${{ steps.immutable_tags.outputs.tags }}', workflow)
         self.assertIn("if: steps.existing_executor.outputs.digest == ''", workflow)
         self.assertIn('digest=${EXISTING_DIGEST:-$BUILT_DIGEST}', workflow)
-        self.assertIn('subject_ref="${subject_name}:nightly-${{ needs.select-candidate.outputs.sha7 }}"', workflow)
+        self.assertIn('subject_ref="${subject_name}:nightly-aot-${{ needs.select-candidate.outputs.sha7 }}"', workflow)
+        self.assertIn('subject_ref="${subject_name}:nightly-jit-${{ needs.select-candidate.outputs.sha7 }}"', workflow)
+        self.assertNotIn('subject_ref="${subject_name}:nightly-${{ needs.select-candidate.outputs.sha7 }}"', workflow)
         self.assertIn('subject_ref="${subject_name}:nightly-lambda-aot-${{ needs.select-candidate.outputs.sha7 }}"', workflow)
         # Existing Git candidate refs are accepted only when their full SHA matches.
         self.assertIn('if [ "${existing}" != "${CANDIDATE_SHA}" ]; then', workflow)
@@ -212,11 +214,11 @@ class CandidateProfileTests(unittest.TestCase):
             profile.write_text('<Project><PropertyGroup><HonuaStoreProfile>full</HonuaStoreProfile></PropertyGroup></Project>')
             subprocess.run(['git', 'add', '.'], check=True)
             subprocess.run(['git', 'commit', '-qm', 'store profile'], check=True)
-            self.assertFalse(module.uses_jit_default(previous))
+            self.assertFalse(module.publishes_suffixed_aot_tags(previous))
             nightly.write_text('type=raw,value=nightly-aot-${{ needs.select-candidate.outputs.sha7 }}\n')
             subprocess.run(['git', 'add', '.'], check=True)
-            subprocess.run(['git', 'commit', '-qm', 'JIT default'], check=True)
-            self.assertTrue(module.uses_jit_default('HEAD'))
+            subprocess.run(['git', 'commit', '-qm', 'suffixed AOT tags'], check=True)
+            self.assertTrue(module.publishes_suffixed_aot_tags('HEAD'))
             self.assertFalse(module.supports_full_variant(previous))
             self.assertTrue(module.supports_full_variant('HEAD'))
             with self.assertRaisesRegex(RuntimeError, 'Cannot read candidate'):
