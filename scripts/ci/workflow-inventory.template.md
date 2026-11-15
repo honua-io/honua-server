@@ -1014,8 +1014,14 @@ The numbered MCP, GPServer/NAServer, Admin Authorization, Operator Eval and Migr
 class-scoped `WebAppFixture`. Each case still creates and disposes its own fixture,
 client and schema, resets the raster samples, and holds the schema-mutation lock
 through every request. This avoids rebuilding the default web host between cases
-without sharing case data or changing assertions. Paired full-class build-host
-measurements are pending; no elapsed-time saving is claimed yet. The selected PR
-shard and twice-daily full trunk runs retain all cases and their existing budgets.
+without sharing case data or changing assertions.
+
+Paired full-class build-host runs passed the same 45 cases with no skips. VSTest
+execution fell from 230 to 20 seconds, saving 210 seconds (3.50 execution
+runner-minutes). The wider TRX start-to-finish interval fell from 235.864591 to
+33.210444 seconds, saving 202.654147 seconds (3.38 test-run runner-minutes).
+Each run used one test process; full CI shard job savings remain unmeasured.
+The selected PR shard and twice-daily full trunk runs retain all cases and their
+existing budgets.
 No workflow, shard selection, runner count, required check or aggregate dependency
 changes are made.
