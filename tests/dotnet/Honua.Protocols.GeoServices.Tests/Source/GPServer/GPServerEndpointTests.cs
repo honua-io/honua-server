@@ -33,8 +33,8 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.GPServer;
 /// over the canonical process runtime.
 /// </summary>
 // PostgresFixture keeps the reference-counted PostgreSQL infrastructure alive between cases.
-// Default-host cases share one isolated host. A fresh host per case was the measured cost
-// (boot and schema seed). Cases that replace other services still build their own host.
+// Default-host cases share one isolated host. Cases that replace other services
+// build their own host.
 // The shared job store is emptied at the start of each default-host case so listings stay exact.
 [Collection("Database.GeoServicesRaster")]
 [Protocol(TestProtocols.GPServer)]
