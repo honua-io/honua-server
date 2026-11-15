@@ -1476,3 +1476,16 @@ read-only Actions, Contents and Pull requests permissions, and its existing
 installation-token and compare-and-swap mutation controls.
 
 Image measurement exports stay outside the Docker build context: `.dockerignore` excludes root `artifacts/`, including the OCI archive produced before compiler-evidence export. The three Store Image Size exports therefore share unchanged source inputs instead of recompiling Native AOT when measurement output appears. All size, compiler-input and runtime proofs still run.
+
+
+### ImageServer raw pixel host lifetime
+
+`ImageServerRawPixelExportTests` retains the default shared web host through a
+class-scoped `WebAppFixture`. Each case still creates and disposes its own fixture,
+client and schema, resets the raster samples, and holds the schema-mutation lock
+through every request. This avoids rebuilding the default web host between cases
+without sharing case data or changing assertions. Paired full-class build-host
+measurements are pending; no elapsed-time saving is claimed yet. The selected PR
+shard and twice-daily full trunk runs retain all cases and their existing budgets.
+No workflow, shard selection, runner count, required check or aggregate dependency
+changes are made.
