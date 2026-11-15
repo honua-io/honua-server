@@ -21,8 +21,9 @@ class ArchiveTests(unittest.TestCase):
         self.archive = self.root / "package.tar.gz"
         self.destination = self.root / "install"
         self.destination.mkdir()
-        self.lock = dict.fromkeys(("server", "executor", "worker", "console"),
+        self.lock = dict.fromkeys(("server", "executor", "worker", "consoleWeb"),
                                   "ghcr.io/honua-io/honua-server@sha256:" + "a" * 64)
+        self.lock["consoleBundle"] = {"sha256": "b" * 64, "files": 2}
         self.files = {name: b"example" for name in proof.REQUIRED}
         self.files["images.json"] = json.dumps(self.lock).encode()
 
@@ -56,7 +57,7 @@ class ArchiveTests(unittest.TestCase):
     def test_missing_or_mutable_console_pin_is_refused(self):
         for value in ("", "ghcr.io/honua-io/honua-console:latest"):
             with self.subTest(value=value):
-                self.lock["console"] = value
+                self.lock["consoleWeb"] = value
                 self.files["images.json"] = json.dumps(self.lock).encode()
                 self.package()
                 with self.assertRaisesRegex(ValueError, "immutable release image"):
@@ -191,22 +192,32 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(1, self.execute([installation], [{}]))
         self.assertFalse(json.loads(self.receipt.read_text())["passed"])
 
-    def test_two_installs_are_required_without_claiming_authenticated_journey(self):
+    def test_two_authenticated_installs_are_required(self):
         installations = [Mock(), Mock()]
         for index, installation in enumerate(installations):
             installation.run.return_value = "a" * 40
             installation.credentials.return_value = {"admin": str(index)}
-        self.assertEqual(0, self.execute(installations, [{}, {}]))
+        self.assertEqual(0, self.execute(installations, [{"authenticatedConsoleStudio": True}] * 2))
         for installation in installations:
             installation.down.assert_called_once()
         receipt = json.loads(self.receipt.read_text())
         self.assertTrue(receipt["passed"])
         self.assertTrue(receipt["freshSecondInstallCredentials"])
         self.assertEqual(2, len(receipt["installations"]))
-        self.assertFalse(receipt["customerJourneyComplete"])
+        self.assertTrue(receipt["customerJourneyComplete"])
         self.assertEqual("prospective-pr", receipt["packageKind"])
         self.assertEqual(123, receipt["publishedRunId"])
         self.assertEqual("c" * 64, receipt["publishedArchiveSha256"])
+
+    def test_bootstrap_without_authenticated_browser_cannot_pass(self):
+        installations = [Mock(), Mock()]
+        for index, installation in enumerate(installations):
+            installation.run.return_value = "a" * 40
+            installation.credentials.return_value = {"admin": str(index)}
+        self.assertEqual(1, self.execute(installations, [{}, {}]))
+        receipt = json.loads(self.receipt.read_text())
+        self.assertFalse(receipt["passed"])
+        self.assertFalse(receipt["customerJourneyComplete"])
 
     def test_mismatched_or_missing_image_revision_never_passes(self):
         for label in ("b" * 40, "<no value>"):
@@ -288,27 +299,29 @@ class InstallationTests(unittest.TestCase):
                     installation.health()
 
     def test_exercise_refuses_missing_console_changed_initializer_or_credentials(self):
-        for defect in ("none", "console", "initializer", "credentials"):
+        for defect in ("none", "console", "browser", "initializer", "credentials"):
             with self.subTest(defect=defect), tempfile.TemporaryDirectory() as directory:
                 work = Path(directory)
                 (work / "quickstart.py").write_text("initializer")
                 installation = Mock()
                 installation.directory = work
                 installation.health.side_effect = [5, 5 if defect == "console" else 6, 6]
-                installation.credentials.side_effect = [{"admin": "first"}, {
-                    "admin": "changed" if defect == "credentials" else "first"}]
+                installation.environment = {}
+                installation.credentials.side_effect = [{"honua_admin_password": "first"},
+                    {"admin": "first"}, {"admin": "changed" if defect == "credentials" else "first"}]
                 if defect == "initializer":
                     installation.publish.side_effect = lambda _: (work / "quickstart.py").write_text("overwritten")
-                response = io.BytesIO(b"{}")
-                response.status = 200
-                with patch.object(proof, "wait_ready"), patch.object(proof.urllib.request, "urlopen", return_value=response):
+                response = subprocess.CompletedProcess([], 0,
+                    "private browser output" if defect == "browser" else "authenticated-console-studio", "")
+                with patch.object(proof, "wait_ready"), patch.object(proof.subprocess, "run", return_value=response):
                     if defect == "none":
                         result = proof.exercise(installation, {})
                         self.assertTrue(result["reinitializePreservesCredentials"])
                         self.assertNotIn("restart", result)
                     else:
-                        with self.assertRaises(ValueError):
+                        with self.assertRaises((ValueError, RuntimeError)) as failure:
                             proof.exercise(installation, {})
+                        self.assertNotIn("private", str(failure.exception))
 
     def test_shared_publish_reader_validates_real_output_shape(self):
         blocks = {"seed": "seed", "clients": "clients", "publish": "example", "query": "python publish.py"}

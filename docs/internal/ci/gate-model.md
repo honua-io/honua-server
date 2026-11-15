@@ -694,16 +694,24 @@ rather than treated as a silent addition (rule 4).
 
 ## Adding New Checks
 
-### Archived quickstart bootstrap
+### Archived quickstart customer journey
 
-`shipped-quickstart.yml` runs nightly and on package-related PRs. Nightly/manual
+`shipped-quickstart.yml` runs nightly and on ready package-related PRs; drafts
+skip all three jobs, and `ready_for_review` admits the complete proof. Nightly/manual
 runs consume the newest available official candidate archive and its source-bound
 customer document. PRs package their exact source revision with that candidate's
-immutable image lock, then transport the archive to a separate installation job;
+immutable image lock and exact released static Console bundle, then transport the archive to a separate installation job;
 their receipts identify this as a prospective PR package, not a shipped artifact.
 The installation job replaces the disposable hosted runner's Docker daemon with
 one using an empty data directory. It compiles no server code and never prunes a
 shared developer host.
+
+A locked Playwright browser signs in through the packaged HTTPS Console with
+the generated admin password, verifies the real authenticated server session,
+and opens the embedded Studio with a successful workspace session and mounted
+application. Only the local self-signed certificate check is bypassed. No mock
+routes or injected authentication are used; the password travels over stdin,
+and browser output, screenshots and traces are withheld.
 
 The assertions cover both documented profiles, completed initialization services,
 healthy runtime services, secret-free rendered Compose configuration, documented
@@ -715,12 +723,16 @@ The external installed proof is an explicit package-path PR exception to the
 ordinary five-minute deterministic PR guidance below; its offline controls run
 separately. This workflow does not dispatch full CI or change required contexts.
 
-Receipts have scope `archived-bootstrap-and-data-plane`, distinguish `candidate`
-from `prospective-pr`, and retain the official publication run and archive digests.
-Authenticated Console and
-Studio sign-in remains a separate prerequisite: `customerJourneyComplete` stays
-false even when these bootstrap assertions pass. This workflow cannot by itself
-qualify the complete customer journey or close the clean-host installation work.
+Receipts have scope `archived-customer-journey`, distinguish `candidate` from
+`prospective-pr`, and retain the official publication run and archive digests.
+Both installations must complete authenticated Console/Studio before
+`customerJourneyComplete` or `passed` becomes true. Offline fixtures cannot
+qualify a live journey; that requires the recorded hosted installation run.
+This adds three hosted jobs for matching ready PRs and nightly/manual runs,
+zero for drafts or unrelated PRs. No real before/after hosted timing is yet
+available for this previously unpublished workflow; timeout budgets are 5, 10
+and 45 minutes, not observed durations. Required check names and aggregates
+remain unchanged.
 
 ### Check registration
 

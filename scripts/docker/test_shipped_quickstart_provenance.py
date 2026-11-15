@@ -2,13 +2,16 @@
 """Candidate-origin, document-source and prospective-package refusal controls."""
 import base64
 import json
+import hashlib
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import prepare_quickstart_proof as prepare
 import validate_shipped_quickstart as proof
+from package_quickstart import package
 
 
 def official_run(**overrides):
@@ -56,6 +59,46 @@ class CandidateTests(unittest.TestCase):
 
 
 class PrepareTests(unittest.TestCase):
+    def test_prospective_archive_keeps_candidate_console_and_current_initializer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "proof"
+            source = "b" * 40
+            lock = dict.fromkeys(("server", "executor", "worker", "consoleWeb"),
+                                 "ghcr.io/honua-io/honua-server@sha256:" + "a" * 64)
+            lock.update(version="candidate", consoleBundle={"sha256": "c" * 64, "files": 2})
+
+            def download(*arguments):
+                target = output / "published"
+                (target / "contents/console").mkdir(parents=True)
+                (target / "contents/console/index.html").write_text("candidate Console")
+                (target / "contents/console/config.json").write_text("{}")
+                (target / "honua-compose-quickstart.tar.gz").write_bytes(b"candidate archive")
+
+            def build(command, **kwargs):
+                images = {name: command[command.index("--" + name + "-image") + 1]
+                          for name in ("server", "executor", "worker")}
+                package(Path(command[-1]), images, "candidate")
+                return subprocess.CompletedProcess(command, 0)
+
+            arguments = ["prepare", "--output", str(output), "--prospective-source-sha", source]
+            with patch.object(proof.sys, "argv", arguments), \
+                    patch.object(prepare, "select_candidate", return_value=(official_run(), "artifact")), \
+                    patch.object(prepare, "github", side_effect=download), \
+                    patch.object(prepare, "unpack", return_value=lock), \
+                    patch.object(prepare.subprocess, "check_output", return_value=source), \
+                    patch.object(prepare.subprocess, "run", side_effect=build):
+                prepare.main()
+            archive = output / "honua-compose-quickstart.tar.gz"
+            extracted = Path(directory) / "extracted"
+            self.assertEqual(lock["consoleBundle"], proof.unpack(archive, extracted)["consoleBundle"])
+            self.assertEqual("candidate Console", (extracted / "console/index.html").read_text())
+            self.assertEqual((prepare.ROOT / "scripts/docker/compose_quickstart.py").read_bytes(),
+                             (extracted / "quickstart.py").read_bytes())
+            metadata = json.loads((output / "input.json").read_text())
+            self.assertEqual("prospective-pr", metadata["packageKind"])
+            self.assertEqual(source, metadata["packageSourceSha"])
+            self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), metadata["archiveSha256"])
+
     def test_existing_output_and_invalid_prospective_source_are_refused(self):
         with tempfile.TemporaryDirectory() as directory:
             for arguments in (["--output", directory], ["--output", str(Path(directory) / "new"),

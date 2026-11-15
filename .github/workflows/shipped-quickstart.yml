@@ -5,6 +5,7 @@ on:
     - cron: '30 9 * * *'
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [trunk]
     paths:
       - 'docs/get-started/**'
@@ -16,6 +17,8 @@ on:
       - 'src/Honua.Server/Migrations/**'
       - 'scripts/ci/start-empty-quickstart-docker.sh'
       - 'skills/**'
+      - 'tests/js-browser/shipped-quickstart.mjs'
+      - 'tests/js-browser/package*.json'
       - 'release/**'
       - '.github/workflows/nightly-container-build.yml'
       - '.github/workflows/shipped-quickstart.yml'
@@ -30,6 +33,7 @@ concurrency:
 
 jobs:
   controls:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -46,6 +50,7 @@ jobs:
           python3 -m unittest discover -s scripts/docs-validation -p 'test_install_artifacts.py' -v
 
   package:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     needs: controls
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -78,6 +83,7 @@ jobs:
           retention-days: 7
 
   install:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: Archive bootstrap, all profiles, publish/query and fresh reinstall
     needs: package
     runs-on: ubuntu-24.04
@@ -94,6 +100,14 @@ jobs:
         with:
           name: quickstart-proof-input
           path: ${{ runner.temp }}/quickstart-proof
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: Install locked browser dependencies
+        working-directory: tests/js-browser
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
       - name: Start a dedicated empty Docker daemon
         run: bash scripts/ci/start-empty-quickstart-docker.sh
       - name: Install only archive files and execute documented data access
