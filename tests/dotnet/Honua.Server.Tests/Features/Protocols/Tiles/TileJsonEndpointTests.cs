@@ -192,10 +192,10 @@ public sealed class TileJsonEndpointTests : IAsyncLifetime
     [Endpoint("GET /tiles/{layerId}/tile.json")]
     [Endpoint("GET /api/styles/{publicationId}.json")]
     [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
-    public async Task GetStyle_OwnedTileSourceAdvertisesTheTileRouteZoomRange()
+    public async Task GetStyle_OwnedTileSource_AdvertisesTileRouteZoomRange()
     {
-        // MapLibre requests every level up to a source's maxzoom instead of overzooming, so a
-        // style source wider than the /tiles route drew nothing past Limits:Tiles:MaxTileZoom.
+        // MapLibre requests every level up to a source's maxzoom, so the served source range must
+        // equal the range the /tiles route serves (and TileJSON advertises).
         using var tileJson = JsonDocument.Parse(await _fixture.Client.GetStringAsync($"/tiles/{WebAppFixture.TestLayerId}/tile.json"));
         var minZoom = tileJson.RootElement.GetProperty("minzoom").GetInt32();
         var maxZoom = tileJson.RootElement.GetProperty("maxzoom").GetInt32();

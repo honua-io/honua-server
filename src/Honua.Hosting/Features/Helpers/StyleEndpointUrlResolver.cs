@@ -6,23 +6,38 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Honua.Core.Configuration;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.Helpers;
 
 // TileJSON requires absolute tile endpoints, and the canonical and deprecated style routes must emit the same document.
-// With tile limits, sources served only by our own /tiles route also get the zoom range that route
-// accepts: stored styles carry a fixed maxzoom 22, and MapLibre requests (rather than overzooms)
-// every level up to a source's maxzoom, so levels above Limits:Tiles:MaxTileZoom drew nothing.
+// Sources served only by the owned /tiles route advertise exactly the zoom range that route accepts:
+// MapLibre requests every level up to a source's maxzoom rather than overzooming the last served one.
+internal sealed record StyleUrlContext(string BaseUrl, HttpRequest? Request = null, TileLimits? TileLimits = null)
+{
+    public static StyleUrlContext From(HttpContext context) => new(
+        BaseUrlResolver.GetBaseUrl(context),
+        context.Request,
+        context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Tiles);
+}
+
 internal static class StyleEndpointUrlResolver
 {
-    public static JsonElement Resolve(JsonElement style, string baseUrl, HttpRequest? request = null, TileLimits? tileLimits = null)
+    public static JsonElement Resolve(JsonElement style, string baseUrl, HttpRequest? request = null)
+        => Resolve(style, new StyleUrlContext(baseUrl, request));
+
+    public static string Resolve(string styleJson, string baseUrl, HttpRequest? request = null)
+        => Resolve(styleJson, new StyleUrlContext(baseUrl, request));
+
+    public static JsonElement Resolve(JsonElement style, StyleUrlContext urlContext)
     {
         if (style.ValueKind != JsonValueKind.Object)
         {
             return style;
         }
 
-        var resolved = Resolve(style.GetRawText(), baseUrl, request, tileLimits, out var changed);
+        var resolved = Resolve(style.GetRawText(), urlContext, out var changed);
         if (!changed)
         {
             return style;
@@ -32,11 +47,12 @@ internal static class StyleEndpointUrlResolver
         return document.RootElement.Clone();
     }
 
-    public static string Resolve(string styleJson, string baseUrl, HttpRequest? request = null, TileLimits? tileLimits = null)
-        => Resolve(styleJson, baseUrl, request, tileLimits, out _);
+    public static string Resolve(string styleJson, StyleUrlContext urlContext)
+        => Resolve(styleJson, urlContext, out _);
 
-    private static string Resolve(string styleJson, string baseUrl, HttpRequest? request, TileLimits? tileLimits, out bool changed)
+    private static string Resolve(string styleJson, StyleUrlContext urlContext, out bool changed)
     {
+        var (baseUrl, request, tileLimits) = urlContext;
         changed = false;
 
         JsonNode? node;
@@ -153,23 +169,32 @@ internal static class StyleEndpointUrlResolver
         return true;
     }
 
-    // Narrow only: an author's tighter range (for example maxzoom 14 to overzoom) is kept.
+    // Narrow only: an author's tighter range (for example maxzoom 14 to overzoom) is kept, and a
+    // range that lies wholly outside the route's is left as authored rather than inverted.
     private static bool ClampZoomRange(JsonObject source, TileLimits tileLimits)
     {
-        var changed = false;
-        if (!TryGetZoom(source, "maxzoom", out var maxZoom) || maxZoom > tileLimits.MaxTileZoom)
+        var hasMax = TryGetZoom(source, "maxzoom", out var maxZoom);
+        var hasMin = TryGetZoom(source, "minzoom", out var minZoom);
+        var clampMax = !hasMax || maxZoom > tileLimits.MaxTileZoom;
+        var clampMin = hasMin ? minZoom < tileLimits.MinTileZoom : tileLimits.MinTileZoom > 0;
+        var newMax = clampMax ? tileLimits.MaxTileZoom : maxZoom;
+        var newMin = clampMin ? tileLimits.MinTileZoom : (hasMin ? minZoom : 0);
+        if ((!clampMax && !clampMin) || newMin > newMax)
+        {
+            return false;
+        }
+
+        if (clampMax)
         {
             source["maxzoom"] = tileLimits.MaxTileZoom;
-            changed = true;
         }
 
-        if (TryGetZoom(source, "minzoom", out var minZoom) ? minZoom < tileLimits.MinTileZoom : tileLimits.MinTileZoom > 0)
+        if (clampMin)
         {
             source["minzoom"] = tileLimits.MinTileZoom;
-            changed = true;
         }
 
-        return changed;
+        return true;
     }
 
     private static bool TryGetZoom(JsonObject source, string propertyName, out double zoom)

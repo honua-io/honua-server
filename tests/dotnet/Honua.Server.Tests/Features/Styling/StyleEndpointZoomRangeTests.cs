@@ -16,7 +16,7 @@ public sealed class StyleEndpointZoomRangeTests
     private static readonly TileLimits Limits = new() { MinTileZoom = 0, MaxTileZoom = 18 };
 
     [UnitTest]
-    public void StoredDefaultStyle_OwnedVectorSourceIsClampedToTheTileRouteMaximum()
+    public void Resolve_OwnedSourceWiderThanTileRoute_NarrowsToTileRouteRange()
     {
         var sources = ResolveSources("""{"owned":{"type":"vector","tiles":["/tiles/7/{z}/{x}/{y}.mvt"],"minzoom":0,"maxzoom":22}}""", Limits);
 
@@ -25,7 +25,7 @@ public sealed class StyleEndpointZoomRangeTests
     }
 
     [UnitTest]
-    public void OwnedVectorSourceWithoutMaxzoom_GetsTheTileRouteMaximumInsteadOfMapLibreDefault22()
+    public void Resolve_OwnedSourceWithoutMaxzoom_SetsTileRouteMaximum()
     {
         var sources = ResolveSources("""{"owned":{"type":"vector","tiles":["/tiles/7/{z}/{x}/{y}.mvt?token=source-owned"]}}""", Limits);
 
@@ -34,7 +34,7 @@ public sealed class StyleEndpointZoomRangeTests
     }
 
     [UnitTest]
-    public void AuthorNarrowerRange_IsKept()
+    public void Resolve_AuthorNarrowerRange_KeepsRange()
     {
         var sources = ResolveSources("""{"owned":{"type":"vector","tiles":["/tiles/7/{z}/{x}/{y}.mvt"],"minzoom":4,"maxzoom":14}}""", Limits);
 
@@ -43,7 +43,7 @@ public sealed class StyleEndpointZoomRangeTests
     }
 
     [UnitTest]
-    public void ConfiguredMinimum_RaisesAWiderMinzoom()
+    public void Resolve_ConfiguredMinimum_RaisesMinzoom()
     {
         var sources = ResolveSources("""{"owned":{"type":"vector","tiles":["/tiles/7/{z}/{x}/{y}.mvt"],"minzoom":0,"maxzoom":22}}""",
             new TileLimits { MinTileZoom = 2, MaxTileZoom = 16 });
@@ -53,8 +53,9 @@ public sealed class StyleEndpointZoomRangeTests
     }
 
     [UnitTest]
-    public void ExternalMixedAndTileJsonSources_AreNotTouched()
+    public void Resolve_SourcesNotServedOnlyByLayerTileRoute_KeepRange()
     {
+        // The H3 aggregate route is a different tile shape; only /tiles/{layerId}/{z}/{x}/{y}.mvt is narrowed.
         var sources = ResolveSources("""
             {"external":{"type":"vector","tiles":["https://other.example.test/tiles/7/{z}/{x}/{y}.mvt"],"maxzoom":22},
              "mixed":{"type":"vector","tiles":["/tiles/7/{z}/{x}/{y}.mvt","https://other.example.test/t/{z}/{x}/{y}.mvt"],"maxzoom":22},
@@ -69,7 +70,16 @@ public sealed class StyleEndpointZoomRangeTests
     }
 
     [UnitTest]
-    public void WithoutTileLimits_ZoomRangeIsUnchanged()
+    public void Resolve_AuthorRangeEntirelyAboveTileRoute_KeepsRangeInsteadOfInvertingIt()
+    {
+        var sources = ResolveSources("""{"owned":{"type":"vector","tiles":["/tiles/7/{z}/{x}/{y}.mvt"],"minzoom":19,"maxzoom":22}}""", Limits);
+
+        sources.GetProperty("owned").GetProperty("minzoom").GetDouble().Should().Be(19);
+        sources.GetProperty("owned").GetProperty("maxzoom").GetDouble().Should().Be(22);
+    }
+
+    [UnitTest]
+    public void Resolve_WithoutTileLimits_ReturnsInputUnchanged()
     {
         const string stored = """{"version":8,"sources":{"owned":{"type":"vector","tiles":["https://public.example.test/tiles/7/{z}/{x}/{y}.mvt"],"maxzoom":22}},"layers":[]}""";
 
@@ -77,16 +87,16 @@ public sealed class StyleEndpointZoomRangeTests
     }
 
     [UnitTest]
-    public void AlreadyWithinRange_IsReturnedUnchanged()
+    public void Resolve_RangeAlreadyWithinTileRoute_ReturnsInputUnchanged()
     {
         const string stored = """{"version":8,"sources":{"owned":{"type":"vector","tiles":["https://public.example.test/tiles/7/{z}/{x}/{y}.mvt"],"minzoom":0,"maxzoom":18}},"layers":[]}""";
 
-        StyleEndpointUrlResolver.Resolve(stored, BaseUrl, tileLimits: Limits).Should().BeSameAs(stored);
+        StyleEndpointUrlResolver.Resolve(stored, new StyleUrlContext(BaseUrl, TileLimits: Limits)).Should().BeSameAs(stored);
     }
 
     private static JsonElement ResolveSources(string sourcesJson, TileLimits limits)
     {
         using var input = JsonDocument.Parse($$"""{"version":8,"sources":{{sourcesJson}},"layers":[]}""");
-        return StyleEndpointUrlResolver.Resolve(input.RootElement, BaseUrl, tileLimits: limits).GetProperty("sources").Clone();
+        return StyleEndpointUrlResolver.Resolve(input.RootElement, new StyleUrlContext(BaseUrl, TileLimits: limits)).GetProperty("sources").Clone();
     }
 }
