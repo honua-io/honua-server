@@ -219,11 +219,18 @@ class AffectedShardVerdictTests(unittest.TestCase):
                 upload = next(step for step in workflow["jobs"][job_id]["steps"]
                               if step.get("with", {}).get("name", "").startswith(prefix))
                 self.assertTrue(upload["with"]["name"].endswith("-attempt-${{ github.run_attempt }}"))
-                downloads = [step for job in workflow["jobs"].values() for step in job.get("steps", [])
-                             if step.get("with", {}).get("pattern") == f"{prefix}*"]
-                self.assertTrue(downloads)
-                for download in downloads:
-                    self.assertFalse(download["with"].get("merge-multiple", False))
+        gate = yaml.safe_load((ROOT / ".github/workflows/pr-gate.yml").read_text())
+        self.assertFalse(any(step.get("with", {}).get("pattern") == "pr-gate-affected-shard-*"
+                             for job in gate["jobs"].values() for step in job.get("steps", [])))
+        explicit = next(step for step in gate["jobs"]["affected-shards"]["steps"]
+                        if "download-affected-shard-receipts.py" in step.get("run", ""))
+        self.assertNotIn("continue-on-error", explicit)
+        full = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+        downloads = [step for job in full["jobs"].values() for step in job.get("steps", [])
+                     if step.get("with", {}).get("pattern") == "server-test-results-*"]
+        self.assertTrue(downloads)
+        for download in downloads:
+            self.assertFalse(download["with"].get("merge-multiple", False))
 
     def test_every_shard_job_preserves_test_failure(self) -> None:
         import yaml
