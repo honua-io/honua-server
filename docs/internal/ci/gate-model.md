@@ -697,7 +697,9 @@ rather than treated as a silent addition (rule 4).
 ### Archived quickstart customer journey
 
 `shipped-quickstart.yml` runs nightly and on ready package-related PRs; drafts
-skip all three jobs, and `ready_for_review` admits the complete proof. Nightly/manual
+skip all three jobs, and `ready_for_review` admits the complete proof. PR events
+cancel the previous run for that PR; `converted_to_draft` cancels queued or active
+proof and skips its replacement jobs. Nightly/manual runs preserve active work. Nightly/manual
 runs consume the newest available official candidate archive and its source-bound
 customer document. PRs package their exact source revision with that candidate's
 immutable image lock and exact released static Console bundle, then transport the archive to a separate installation job;
