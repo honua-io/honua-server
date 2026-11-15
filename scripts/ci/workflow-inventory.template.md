@@ -1,5 +1,9 @@
 # CI Workflow Inventory
 
+OIDC authentication hosts use their existing database collection fixture endpoint,
+including dynamic PostgreSQL ports, while retaining per-test hosts and every
+assertion. Test selection, runners and required gates remain unchanged.
+
 Shared OGC capabilities XML tests run in a standalone metadata shard, leaving the WMS class/complement partition and its legacy budgets unchanged.
 
 The latest full-run capacity audit partitions eleven additional parents into 26

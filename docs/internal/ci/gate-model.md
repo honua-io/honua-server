@@ -1476,3 +1476,14 @@ read-only Actions, Contents and Pull requests permissions, and its existing
 installation-token and compare-and-swap mutation controls.
 
 Image measurement exports stay outside the Docker build context: `.dockerignore` excludes root `artifacts/`, including the OCI archive produced before compiler-evidence export. The three Store Image Size exports therefore share unchanged source inputs instead of recompiling Native AOT when measurement output appears. All size, compiler-input and runtime proofs still run.
+
+### OIDC authentication database endpoint
+
+`OidcAuthenticationTests` injects the `DatabaseFixtureAdapter` owned by its
+existing `Database.OidcAuthentication` collection. Each independently configured
+application uses that initialized fixture endpoint for configuration and its
+PostgreSQL data source, including dynamically published container ports, rather
+than the static development connection fallback. The collection retains database
+initialization and disposal ownership; every test keeps its own host and clients.
+All assertions, test selections, required checks, aggregate dependencies, runner
+counts, workflows and shard definitions remain unchanged.
