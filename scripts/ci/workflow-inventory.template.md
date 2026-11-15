@@ -1025,3 +1025,19 @@ language/build mode, image variant, test or gate is removed. Native GitHub Code
 Quality uses a managed workflow and is outside these runner-routing changes.
 
 Advisory heavy selection preserves runner-group restrictions in object selectors as well as label arrays. Store native-runtime checks execute all eight cases as container root through rootless Docker on heavy runners; hosted runners retain their root execution. Both image smoke paths select free loopback ports through the shared ownership helper before publishing them explicitly. This avoids the independent Docker allocators choosing the same default port across rootless accounts; readiness remains bound to the launched container.
+
+
+### Catalog endpoint SOAP raster host lifetime
+
+`GeoservicesCatalogEndpointTests` starts one SOAP raster application per class
+for six read-only tests that use the default raster store. The existing database
+collection serializes those tests; the class fixture owns startup and disposal.
+Cases that customize raster metadata, inspect substitute call counts, mutate
+catalog state or override host configuration retain their private applications.
+Every request, response assertion and discovered case remains in place.
+
+All cases remain in the GeoServices Catalog and ImageServer shard on selected
+PR runs and twice-daily full trunk runs. Runner count, required check names,
+aggregate dependencies, workflows and shard definitions are unchanged. Isolated
+before/after class timing is recorded separately from earlier combined Catalog
+measurements; no full-shard saving is claimed before a paired run.
