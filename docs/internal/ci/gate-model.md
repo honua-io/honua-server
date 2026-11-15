@@ -1476,3 +1476,14 @@ read-only Actions, Contents and Pull requests permissions, and its existing
 installation-token and compare-and-swap mutation controls.
 
 Image measurement exports stay outside the Docker build context: `.dockerignore` excludes root `artifacts/`, including the OCI archive produced before compiler-evidence export. The three Store Image Size exports therefore share unchanged source inputs instead of recompiling Native AOT when measurement output appears. All size, compiler-input and runtime proofs still run.
+
+### Admin authentication default application lifetime
+
+`AdminAuthEndpointsTests` starts its per-case default application on the first
+request for its default client. The 32 discovered methods (49 cases) that create separately
+configured OIDC or client-certificate applications avoid an unused default
+application. All 47 discovered test methods (64 cases) retain per-case fixture isolation and
+their existing assertions.
+The Server Features Admin Authentication and Credentials shard still runs these
+cases on selected PR runs and twice-daily full trunk runs. No required check,
+aggregate dependency, runner count, workflow or shard definition changes.
