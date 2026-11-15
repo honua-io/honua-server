@@ -390,6 +390,11 @@ internal static partial class SecureConnectionEndpoints
                 return TypedResults.BadRequest(ApiResponse<object>.Failure($"Validation failed: {errorMessage}"));
             }
 
+            if (string.Equals(request.Name, ManagedDataConnection.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                return TypedResults.BadRequest(ApiResponse<object>.Failure("The managed database connection name is reserved by the deployment."));
+            }
+
             if (!request.IsValid(out var validationError))
             {
                 SecureConnectionLog.InvalidCreateConnectionRequestError(logger, validationError);
@@ -718,6 +723,11 @@ internal static partial class SecureConnectionEndpoints
                 return TypedResults.NotFound(ApiResponse<object>.Failure("Connection not found"));
             }
 
+            if (id == ManagedDataConnection.ConnectionId)
+            {
+                return TypedResults.BadRequest(ApiResponse<object>.Failure("The managed database connection is configured by the deployment."));
+            }
+
             var host = request.Host ?? existing.Host;
             var port = request.Port ?? existing.Port;
             var databaseName = request.DatabaseName ?? existing.DatabaseName;
@@ -907,6 +917,11 @@ internal static partial class SecureConnectionEndpoints
     {
         try
         {
+            if (id == ManagedDataConnection.ConnectionId)
+            {
+                return TypedResults.Conflict(ApiResponse<object>.Failure("The managed database connection cannot be deleted."));
+            }
+
             // Capture metadata before deletion so the audit record carries the target.
             var existing = await registry.GetConnectionAsync(id, context.RequestAborted);
 
@@ -989,7 +1004,7 @@ internal static partial class SecureConnectionEndpoints
 
     private static string GetStorageClass(DataConnection connection)
     {
-        return connection.ConnectionStringEncrypted != null ? "managed" : "external";
+        return connection.ConnectionId == ManagedDataConnection.ConnectionId || connection.ConnectionStringEncrypted != null ? "managed" : "external";
     }
 }
 

@@ -21,6 +21,27 @@ public sealed class SecureConnectionResolverSslModeTests
 {
     [Trait("Tier", "Fast")]
     [SecurityTest]
+    [Fact]
+    public async Task ResolveConnectionStringAsync_ReservedIdOnCustomerConnection_DoesNotBypassSecurityPolicy()
+    {
+        var connection = DataConnection.CreateWithEncryptedCredentials(
+            name: ManagedDataConnection.Name, host: "db.example.com", port: 5432,
+            databaseName: "analytics", username: "app", encryptedConnectionString: [1, 2, 3],
+            encryptionKeyVersion: 1, createdBy: "test", sslRequired: true, sslMode: SslMode.Require);
+        connection.ConnectionId = ManagedDataConnection.ConnectionId;
+        var resolver = new SecureConnectionResolver(
+            new StubRegistry(connection),
+            new StubEncryptionService("Host=db.example.com;Database=analytics;Username=app;Password=secret;SslMode=Prefer"),
+            new ThrowingSecretResolver(), NullLogger<SecureConnectionResolver>.Instance);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            resolver.ResolveConnectionStringAsync(connection.Name));
+
+        Assert.Contains("allows plaintext fallback", exception.InnerException!.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Trait("Tier", "Fast")]
+    [SecurityTest]
     [Theory]
     [InlineData("Allow")]
     [InlineData("Prefer")]

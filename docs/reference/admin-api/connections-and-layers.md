@@ -10,6 +10,24 @@ Reference for the connection registry, table discovery, layer publishing, and se
 
 All endpoints require admin authentication — see [Authentication](../../guides/secure/authentication.md).
 
+## Managed import database
+
+Every deployment exposes its configured primary PostgreSQL database as the built-in
+`honua-managed` connection. Imported files can be published through this connection
+without registering database credentials. Import receipts identify its stable connection
+ID, including when another registered connection points to the same database.
+
+The connection is listed by the admin connections API with `storageType: managed`.
+It cannot be updated or deleted through that API. Its credentials come from the server's
+primary database provider and are never copied into the connection registry or returned
+in responses. Change credentials through the deployment configuration and restart the
+server as required by that configuration. Request-created connections continue to use
+their normal credential, SSL, and outbound host policies.
+
+Health checks probe the database normally; the built-in connection has no persisted
+registry health history. Use the server health endpoints and deployment logs for ongoing
+operational health.
+
 ## Connection registry
 
 | Method | Path | Purpose |

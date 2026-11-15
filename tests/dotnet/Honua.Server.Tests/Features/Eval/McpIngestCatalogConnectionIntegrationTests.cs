@@ -11,6 +11,7 @@ using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Abstractions;
+using Honua.Core.Features.Security.Domain;
 using Honua.Db.Postgres.Features.Infrastructure.Migrations;
 using Honua.Db.Postgres.Features.Metadata;
 using Honua.Server.Startup;
@@ -81,7 +82,9 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
             await McpPublicationFixtureSetup.UseManagedPublicationKeyAsync(factory.Services, admin);
             using var scope = factory.Services.CreateScope();
             var registry = scope.ServiceProvider.GetRequiredService<ISecureConnectionRegistry>();
-            (await registry.GetActiveConnectionsAsync()).Should().BeEmpty("this catalog is an owned isolated database");
+            var builtIn = await registry.GetActiveConnectionsAsync();
+            builtIn.Should().ContainSingle("the deployment database is visible before any customer registration")
+                .Which.Name.Should().Be(ManagedDataConnection.Name);
             var store = scope.ServiceProvider.GetRequiredService<IMetadataV2GraphStore>();
             store.Should().BeOfType<PostgresMetadataV2GraphStore>();
             await store.SaveAsync(new MetadataV2Graph
@@ -116,7 +119,7 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
             ingested.GetProperty("success").GetBoolean().Should().BeTrue(ingested.GetRawText());
             ingested.GetProperty("rowCount").GetInt32().Should().Be(1);
             var connectionName = ingested.GetProperty("connectionId").GetString();
-            connectionName.Should().Be(catalogRegistration!.Name);
+            connectionName.Should().Be(ManagedDataConnection.Name);
             var schema = ingested.GetProperty("schema").GetString();
             var table = ingested.GetProperty("table").GetString();
 
@@ -157,8 +160,8 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
             features[0].GetProperty("geometry").GetProperty("x").GetDouble().Should().BeApproximately(-157.86, 1e-6);
             features[0].GetProperty("geometry").GetProperty("y").GetDouble().Should().BeApproximately(21.31, 1e-6);
 
-            // The supported admin route adds a second valid registration for
-            // this same catalog. Ingest must stop suggesting an arbitrary one.
+            // A second customer registration of the same database must not replace
+            // the deployment connection or make the receipt ambiguous.
             using var created = await admin.PostAsJsonAsync("/api/v1/admin/connections", new
             {
                 name = aliasName,
@@ -182,9 +185,12 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
                 datasetName = secondDataset
             });
             ambiguous.GetProperty("success").GetBoolean().Should().BeTrue();
-            ambiguous.TryGetProperty("connectionId", out _).Should().BeFalse();
-            ambiguous.GetProperty("warnings").EnumerateArray()
-                .Should().Contain(w => w.GetString()!.Contains("More than one registered", StringComparison.Ordinal));
+            ambiguous.GetProperty("connectionId").GetString().Should().Be(ManagedDataConnection.Name);
+            if (ambiguous.TryGetProperty("warnings", out var duplicateWarnings))
+            {
+                duplicateWarnings.EnumerateArray().Should().NotContain(w =>
+                    w.GetString()!.Contains("More than one registered", StringComparison.Ordinal));
+            }
         }
         finally
         {

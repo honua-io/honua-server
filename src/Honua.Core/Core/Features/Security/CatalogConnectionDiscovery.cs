@@ -43,13 +43,18 @@ public static class CatalogConnectionDiscovery
         {
             DataConnection? match = null;
             var connections = await registry.GetActiveConnectionsAsync(cancellationToken).ConfigureAwait(false);
-            foreach (var connection in connections)
+            foreach (var connection in connections.OrderByDescending(c => c.ConnectionId == ManagedDataConnection.ConnectionId))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!connection.IsActive || string.IsNullOrWhiteSpace(connection.Name) ||
                     !await MatchesAsync(connection, connectionString, cancellationToken).ConfigureAwait(false))
                 {
                     continue;
+                }
+
+                if (connection.ConnectionId == ManagedDataConnection.ConnectionId)
+                {
+                    return new CatalogConnectionMatch(connection, false);
                 }
 
                 if (match is not null)
@@ -67,8 +72,12 @@ public static class CatalogConnectionDiscovery
         {
             try
             {
-                var registered = await resolver.ResolveConnectionStringAsync(connection.Name, token).ConfigureAwait(false);
-                return matcher.IsMatch(connection.NormalizedProvider, connectionString, registered);
+                var registered = connection.ConnectionId == ManagedDataConnection.ConnectionId
+                    ? await resolver.ResolveConnectionStringAsync(connection.ConnectionId, token).ConfigureAwait(false)
+                    : await resolver.ResolveConnectionStringAsync(connection.Name, token).ConfigureAwait(false);
+                return (connection.ConnectionId == ManagedDataConnection.ConnectionId &&
+                        string.Equals(connectionString, registered, StringComparison.Ordinal)) ||
+                    matcher.IsMatch(connection.NormalizedProvider, connectionString, registered);
             }
             catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
             {

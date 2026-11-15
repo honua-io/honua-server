@@ -13,16 +13,19 @@ namespace Honua.Server.Tests.Admin;
 
 public sealed partial class LayerPublishingIntegrationTests
 {
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData(false)]
+    [InlineData(true)]
     [Operation(Operations.Import, Operations.Create, Operations.Query)]
+    [Endpoint("GET /api/v1/admin/connections")]
     [Endpoint("POST /api/v1/admin/import/upload")]
     [Endpoint("GET /api/v1/admin/import/jobs/{jobId}")]
     [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
     [Endpoint("PUT /api/v1/admin/connections/{id}/layers/{layerId}/enabled")]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
-    public async Task BackgroundImport_CompletionReceipt_PublishesWithoutDiscoveringPhysicalIdentifiers()
+    public async Task BackgroundImport_ManagedDatabase_PublishesWithoutCustomerCredentials(bool freshInstall)
     {
-        var jobId = await UploadReceiptImportAsync();
+        var jobId = await UploadReceiptImportAsync(freshInstall);
         var receipt = await WaitForCompletedImportReceiptAsync(jobId);
         receipt.GetProperty("featuresProcessed").GetInt32().Should().Be(1);
         receipt.TryGetProperty("schema", out var schema).Should().BeTrue("completed jobs must identify their physical schema");
@@ -46,8 +49,8 @@ public sealed partial class LayerPublishingIntegrationTests
         _layerId = published.StorageLayerId;
         published.Enabled.Should().BeFalse();
         var route = $"/api/v1/admin/connections/{connectionId.GetString()}/layers/{published.StorageLayerId}/enabled?serviceName={_serviceName}";
-        using var enabled = await _client.PutAsync(route,
-            JsonContent.Create(new LayerEnabledRequest { Enabled = true }, options: _jsonOptions));
+        using var enableRequest = JsonContent.Create(new LayerEnabledRequest { Enabled = true }, options: _jsonOptions);
+        using var enabled = await _client.PutAsync(route, enableRequest);
         enabled.StatusCode.Should().Be(HttpStatusCode.OK, await enabled.Content.ReadAsStringAsync());
         using var items = await GetGeometryJsonAsync($"/ogc/features/collections/{published.StorageLayerId}/items?f=json");
         items.RootElement.GetProperty("features").GetArrayLength().Should().Be(1);
@@ -55,29 +58,50 @@ public sealed partial class LayerPublishingIntegrationTests
             .Should().Be("Receipt row");
     }
 
-    private async Task<string> UploadReceiptImportAsync()
+    private async Task<string> UploadReceiptImportAsync(bool freshInstall)
     {
         await InstallImportFunctionsAsync();
         await DeleteSecureConnectionAsync();
         _connectionCreated = false;
-        // The fixture already registers its catalog connection. A second registration
-        // of the same database would deliberately make connection discovery ambiguous.
-        var fixtureConnectionId = await _fixture.GetTestSecureConnectionIdAsync();
-        fixtureConnectionId.Should().HaveValue();
-        _connectionId = fixtureConnectionId!.Value;
+        if (freshInstall)
+        {
+            var fixtureConnectionId = await _fixture.GetTestSecureConnectionIdAsync();
+            fixtureConnectionId.Should().HaveValue();
+            using var deleted = await _client.DeleteAsync($"/api/v1/admin/connections/{fixtureConnectionId}");
+            deleted.StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+
+        using var connections = await _client.GetAsync("/api/v1/admin/connections");
+        var connectionPayload = await connections.Content.ReadAsStringAsync();
+        connections.StatusCode.Should().Be(HttpStatusCode.OK, connectionPayload);
+        using var connectionDocument = JsonDocument.Parse(connectionPayload);
+        var summaries = connectionDocument.RootElement.GetProperty("data").EnumerateArray().ToArray();
+        if (freshInstall)
+        {
+            summaries.Should().ContainSingle("the managed database must work with no customer registrations");
+        }
+
+        var managed = summaries.Should().ContainSingle(c => c.GetProperty("name").GetString() == "honua-managed").Subject;
+        managed.GetProperty("storageType").GetString().Should().Be("managed");
+        _connectionId = managed.GetProperty("connectionId").GetGuid();
         using var upload = new MultipartFormDataContent();
-        upload.Add(new StringContent("""
+        using var file = new StringContent("""
             {"type":"FeatureCollection","features":[
               {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"name":"Receipt row"}}]}
-            """), "File", "receipt.geojson");
+            """);
+        upload.Add(file, "File", "receipt.geojson");
         var logicalTableName = $"receipt_{Guid.NewGuid():N}"[..30];
         // Keep cleanup independent of the receipt assertions, including their expected failure.
         _importedTableSchema = _fixture.CurrentSchema;
         _importedTableName = $"imported_{logicalTableName}";
-        upload.Add(new StringContent(logicalTableName), "TableName");
-        upload.Add(new StringContent(_importedTableSchema!), "TargetSchema");
-        upload.Add(new StringContent("4326"), "TargetSrid");
-        upload.Add(new StringContent("true"), "ForceBackground");
+        using var tableName = new StringContent(logicalTableName);
+        upload.Add(tableName, "TableName");
+        using var targetSchema = new StringContent(_importedTableSchema!);
+        upload.Add(targetSchema, "TargetSchema");
+        using var targetSrid = new StringContent("4326");
+        upload.Add(targetSrid, "TargetSrid");
+        using var forceBackground = new StringContent("true");
+        upload.Add(forceBackground, "ForceBackground");
         using var accepted = await _client.PostAsync("/api/v1/admin/import/upload", upload);
         var acceptedPayload = await accepted.Content.ReadAsStringAsync();
         accepted.StatusCode.Should().Be(HttpStatusCode.Accepted, acceptedPayload);

@@ -110,6 +110,52 @@ public sealed class PostgresSecureConnectionRegistryErrorHandlingTests
         Assert.Same(existing.DataSource, retained.DataSource);
     }
 
+    [SecurityTest]
+    [Fact]
+    public async Task ManagedConnection_LookupsExposeMetadataWithoutCopyingCredentials()
+    {
+        var provider = new ThrowingPrimaryDatabaseConnectionProvider(new InvalidOperationException("must not query registry"));
+        using var dataSources = new SecureConnectionDataSourceCache(new ConfigurationBuilder().Build());
+        var registry = new PostgresSecureConnectionRegistry(
+            provider, NullLogger<PostgresSecureConnectionRegistry>.Instance, dataSources);
+
+        var byId = await registry.GetConnectionAsync(ManagedDataConnection.ConnectionId);
+        var byName = await registry.GetConnectionByNameAsync(ManagedDataConnection.Name);
+
+        byId.Should().BeOfType<ManagedDatabaseConnection>();
+        byName!.ConnectionId.Should().Be(ManagedDataConnection.ConnectionId);
+        byId!.Host.Should().Be("localhost");
+        byId.DatabaseName.Should().Be("test");
+        byId.ConnectionString.Should().BeEmpty();
+        byId.ConnectionStringEncrypted.Should().BeNull();
+        byId.SecretRef.Should().BeNull();
+        ((ManagedDatabaseConnection)byId).ResolveConnectionString().Should().Be(provider.GetConnectionString());
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            registry.GetConnectionAsync(ManagedDataConnection.ConnectionId, new CancellationToken(true)));
+    }
+
+    [SecurityTest]
+    [Fact]
+    public async Task ManagedConnection_RejectsRegistrationMutationAndDeletion()
+    {
+        var provider = new ThrowingPrimaryDatabaseConnectionProvider(new InvalidOperationException("must not query registry"));
+        using var dataSources = new SecureConnectionDataSourceCache(new ConfigurationBuilder().Build());
+        var registry = new PostgresSecureConnectionRegistry(
+            provider, NullLogger<PostgresSecureConnectionRegistry>.Instance, dataSources);
+        var reservedName = new DataConnection { Name = ManagedDataConnection.Name.ToUpperInvariant() };
+        var reservedId = new DataConnection { ConnectionId = ManagedDataConnection.ConnectionId, Name = "other" };
+
+        foreach (var connection in new[] { reservedName, reservedId })
+        {
+            var create = await Assert.ThrowsAsync<InvalidOperationException>(() => registry.CreateConnectionAsync(connection));
+            create.Message.Should().Contain("configured by the deployment");
+            var update = await Assert.ThrowsAsync<InvalidOperationException>(() => registry.UpdateConnectionAsync(connection));
+            update.Message.Should().Contain("configured by the deployment");
+        }
+        var delete = await Assert.ThrowsAsync<InvalidOperationException>(() => registry.DeleteConnectionAsync(ManagedDataConnection.ConnectionId));
+        delete.Message.Should().Contain("cannot be deleted");
+    }
+
     private sealed class ThrowingPrimaryDatabaseConnectionProvider(Exception exceptionToThrow) : IPrimaryDatabaseConnectionProvider
     {
         private readonly Exception _exceptionToThrow = exceptionToThrow;

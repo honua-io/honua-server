@@ -197,12 +197,20 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
     /// <returns>Resolved plaintext connection string</returns>
     private async Task<string> ResolveConnectionStringInternalAsync(DataConnection connection, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         // Check if connection is active
         if (!connection.IsActive)
         {
             _logInactiveConnectionAttempt(_logger, connection.Name, null);
 
             throw new InvalidOperationException($"Connection '{connection.Name}' is inactive");
+        }
+
+        // Only the registry's internal handle can resolve trusted deployment configuration.
+        // A request-created DataConnection with the reserved ID cannot enter this path.
+        if (connection is ManagedDatabaseConnection managed)
+        {
+            return managed.ResolveConnectionString();
         }
 
         try

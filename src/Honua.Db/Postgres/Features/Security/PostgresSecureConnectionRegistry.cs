@@ -117,6 +117,13 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
     {
         ArgumentNullException.ThrowIfNull(connection);
 
+        cancellationToken.ThrowIfCancellationRequested();
+        if (connection.ConnectionId == ManagedDataConnection.ConnectionId ||
+            string.Equals(connection.Name, ManagedDataConnection.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("The managed database connection is configured by the deployment.");
+        }
+
         connection.Validate();
 
         const string sql = """
@@ -162,6 +169,12 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
 
     public async Task<DataConnection?> GetConnectionAsync(Guid connectionId, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (connectionId == ManagedDataConnection.ConnectionId)
+        {
+            return new ManagedDatabaseConnection(_connectionProvider);
+        }
+
         const string sql = """
             SELECT connection_id, name, description, host, port, database_name, username,
                    provider_name, ssl_required, ssl_mode, connection_string_encrypted, encryption_key_version,
@@ -199,6 +212,12 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
     {
         if (string.IsNullOrWhiteSpace(name))
             throw new ArgumentException("Connection name cannot be null or empty", nameof(name));
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (string.Equals(name, ManagedDataConnection.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            return new ManagedDatabaseConnection(_connectionProvider);
+        }
 
         const string sql = """
             SELECT connection_id, name, description, host, port, database_name, username,
@@ -253,7 +272,7 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
             command.CommandText = sql;
 
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            var connections = new List<DataConnection>();
+            var connections = new List<DataConnection> { new ManagedDatabaseConnection(_connectionProvider) };
 
             while (await reader.ReadAsync(cancellationToken))
             {
@@ -273,6 +292,13 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
     public async Task<DataConnection> UpdateConnectionAsync(DataConnection connection, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(connection);
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (connection.ConnectionId == ManagedDataConnection.ConnectionId ||
+            string.Equals(connection.Name, ManagedDataConnection.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("The managed database connection is configured by the deployment.");
+        }
 
         connection.Validate();
 
@@ -324,6 +350,12 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
 
     public async Task<bool> DeleteConnectionAsync(Guid connectionId, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (connectionId == ManagedDataConnection.ConnectionId)
+        {
+            throw new InvalidOperationException("The managed database connection cannot be deleted.");
+        }
+
         const string sql = "DELETE FROM honua.data_connections WHERE connection_id = @connection_id RETURNING name";
 
         try
@@ -377,6 +409,13 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
 
     public async Task<bool> UpdateHealthStatusAsync(Guid connectionId, ConnectionHealthStatus healthStatus, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        // The built-in handle has no persisted registry row. Health probes still execute normally.
+        if (connectionId == ManagedDataConnection.ConnectionId)
+        {
+            return true;
+        }
+
         const string sql = """
             UPDATE honua.data_connections SET
                 health_status = @health_status,
