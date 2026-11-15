@@ -35,23 +35,32 @@ public sealed partial class GeoservicesCatalogEndpointTests
     : IClassFixture<WebAppFixture>, IClassFixture<GeoservicesCatalogEndpointTests.SoapRasterHost>
 {
     private readonly WebAppFixture _fixture;
-    private readonly WebAppFixture _soapRaster;
+    private readonly SoapRasterHost _soapRaster;
 
     public GeoservicesCatalogEndpointTests(WebAppFixture fixture, SoapRasterHost soapRaster)
     {
         _fixture = fixture;
-        _soapRaster = soapRaster.Application;
+        _soapRaster = soapRaster;
     }
 
     // Cases that read the default SOAP raster without asserting raster-store calls share one host.
     public sealed class SoapRasterHost : IAsyncLifetime
     {
-        public WebAppFixture Application { get; } =
+        private readonly WebAppFixture _application =
             new WebAppFixture().ConfigureServices(services => services.AddSingleton(CreateSoapRasterStore()));
+        private readonly Lazy<Task> _startup;
 
-        public Task InitializeAsync() => Application.InitializeAsync();
+        public SoapRasterHost() => _startup = new Lazy<Task>(_application.InitializeAsync);
 
-        public Task DisposeAsync() => Application.DisposeAsync();
+        public Task InitializeAsync() => Task.CompletedTask;
+
+        public async Task<WebAppFixture> GetApplicationAsync()
+        {
+            await _startup.Value;
+            return _application;
+        }
+
+        public Task DisposeAsync() => _application.DisposeAsync();
     }
 
     [IntegrationTheory]
@@ -357,6 +366,8 @@ public sealed partial class GeoservicesCatalogEndpointTests
     [Endpoint("POST /services/{serviceName}/ImageServer")]
     public async Task PostSoapCatalog_GetServiceDescriptions_AdvertisesImageServer()
     {
+        var fixture = await _soapRaster.GetApplicationAsync();
+
         const string soapRequest = """
             <?xml version="1.0" encoding="utf-8"?>
             <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
@@ -367,7 +378,7 @@ public sealed partial class GeoservicesCatalogEndpointTests
             """;
         using var content = new StringContent(soapRequest, Encoding.UTF8, "text/xml");
 
-        var response = await _soapRaster.Client.PostAsync("/services", content);
+        var response = await fixture.Client.PostAsync("/services", content);
 
         response.Be200Ok();
         response.Content.Headers.ContentType?.MediaType.Should().Be("text/xml");
@@ -403,7 +414,7 @@ public sealed partial class GeoservicesCatalogEndpointTests
             </soap:Envelope>
             """;
         using var serviceContent = new StringContent(serviceRequest, Encoding.UTF8, "text/xml");
-        var serviceResponse = await _soapRaster.Client.PostAsync(new Uri(advertisedUrl).PathAndQuery, serviceContent);
+        var serviceResponse = await fixture.Client.PostAsync(new Uri(advertisedUrl).PathAndQuery, serviceContent);
         serviceResponse.Be200Ok();
         var servicePayload = XDocument.Parse(await serviceResponse.Content.ReadAsStringAsync());
         servicePayload.Descendants()
@@ -543,10 +554,12 @@ public sealed partial class GeoservicesCatalogEndpointTests
     [Endpoint("POST /services/{serviceId}/ImageServer")]
     public async Task PostSoapImageServer_GeoServicesPro37LegacyNamespace_EchoesNegotiatedNamespace()
     {
+        var fixture = await _soapRaster.GetApplicationAsync();
+
         const string operation =
             "<GetVersion xmlns=\"http://www.esri.com/schemas/ArcGIS/9.0\" />";
         using var response = await PostSoapOperationAsync(
-            _soapRaster.Client,
+            fixture.Client,
             $"/services/{WebAppFixture.TestServiceId}/ImageServer",
             operation);
 
@@ -1170,8 +1183,10 @@ public sealed partial class GeoservicesCatalogEndpointTests
     [Endpoint("POST /services/{serviceId}/ImageServer")]
     public async Task PostSoapImageServer_MetadataFieldsAndVersion_AreGeoServicesShaped()
     {
+        var fixture = await _soapRaster.GetApplicationAsync();
+
         using var metadata = await PostSoapAsync(
-            _soapRaster.Client,
+            fixture.Client,
             $"/services/{WebAppFixture.TestServiceId}/ImageServer",
             "GetServiceInfo");
         metadata.Be200Ok();
@@ -1215,7 +1230,7 @@ public sealed partial class GeoservicesCatalogEndpointTests
             .Value.Should().Be("4326");
 
         using var fields = await PostSoapAsync(
-            _soapRaster.Client,
+            fixture.Client,
             $"/services/{WebAppFixture.TestServiceId}/ImageServer",
             "GetFields");
         fields.Be200Ok();
@@ -1225,7 +1240,7 @@ public sealed partial class GeoservicesCatalogEndpointTests
             .Should().Contain(["OBJECTID", "Shape", "Name"]);
 
         using var version = await PostSoapAsync(
-            _soapRaster.Client,
+            fixture.Client,
             $"/services/{WebAppFixture.TestServiceId}/ImageServer",
             "GetVersion");
         version.Be200Ok();
@@ -1234,7 +1249,7 @@ public sealed partial class GeoservicesCatalogEndpointTests
             .Value.Should().Be("10.8");
 
         using var fixedScale = await PostSoapAsync(
-            _soapRaster.Client,
+            fixture.Client,
             $"/services/{WebAppFixture.TestServiceId}/ImageServer",
             "IsFixedScaleImage");
         fixedScale.Be200Ok();
@@ -1250,7 +1265,7 @@ public sealed partial class GeoservicesCatalogEndpointTests
                  })
         {
             using var companion = await PostSoapAsync(
-                _soapRaster.Client,
+                fixture.Client,
                 $"/services/{WebAppFixture.TestServiceId}/ImageServer",
                 operation);
             companion.Be200Ok();
@@ -1259,7 +1274,7 @@ public sealed partial class GeoservicesCatalogEndpointTests
         }
 
         using var extensionDefinition = await PostSoapOperationAsync(
-            _soapRaster.Client,
+            fixture.Client,
             $"/services/{WebAppFixture.TestServiceId}/ImageServer",
             """
             <ExecuteAISRequest xmlns="http://www.esri.com/schemas/ArcGIS/10.8">
@@ -1277,6 +1292,8 @@ public sealed partial class GeoservicesCatalogEndpointTests
     [Endpoint("POST /services/{serviceId}/ImageServer")]
     public async Task PostSoapImageServer_GetServiceInfo_EmitsResolvedOperationTelemetry()
     {
+        var fixture = await _soapRaster.GetApplicationAsync();
+
         Activity? observedActivity = null;
         using var listener = new ActivityListener
         {
@@ -1301,7 +1318,7 @@ public sealed partial class GeoservicesCatalogEndpointTests
         ActivitySource.AddActivityListener(listener);
 
         using var response = await PostSoapAsync(
-            _soapRaster.Client,
+            fixture.Client,
             $"/services/{WebAppFixture.TestServiceId}/ImageServer",
             "GetServiceInfo");
 
@@ -1702,6 +1719,8 @@ public sealed partial class GeoservicesCatalogEndpointTests
     [Endpoint("POST /services/{serviceId}/ImageServer")]
     public async Task PostSoapImageServer_ExportImage_AcceptsEveryAdvertisedMosaicMethod()
     {
+        var fixture = await _soapRaster.GetApplicationAsync();
+
         static string Operation(string mosaicRule) => $"""
             <ExportImage xmlns="http://www.esri.com/schemas/ArcGIS/10.8"
                          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
@@ -1732,7 +1751,7 @@ public sealed partial class GeoservicesCatalogEndpointTests
                  })
         {
             using var response = await PostSoapOperationAsync(
-                _soapRaster.Client,
+                fixture.Client,
                 $"/services/{WebAppFixture.TestServiceId}/ImageServer",
                 Operation(mosaicRule));
 
@@ -1744,14 +1763,14 @@ public sealed partial class GeoservicesCatalogEndpointTests
         }
 
         using var center = await PostSoapOperationAsync(
-            _soapRaster.Client,
+            fixture.Client,
             $"/services/{WebAppFixture.TestServiceId}/ImageServer",
             Operation("<MosaicMethod>esriMosaicCenter</MosaicMethod>"));
         center.IsSuccessStatusCode.Should().BeFalse();
         (await center.Content.ReadAsStringAsync()).Should().Contain("esriMosaicCenter is not supported");
 
         using var badAscending = await PostSoapOperationAsync(
-            _soapRaster.Client,
+            fixture.Client,
             $"/services/{WebAppFixture.TestServiceId}/ImageServer",
             Operation("<MosaicMethod>ByAttribute</MosaicMethod><Ascending>sometimes</Ascending>"));
         badAscending.IsSuccessStatusCode.Should().BeFalse();
@@ -1963,6 +1982,8 @@ public sealed partial class GeoservicesCatalogEndpointTests
     [Endpoint("POST /services/{serviceId}/ImageServer")]
     public async Task PostSoapImageServer_Soap12_ReturnsSoap12Response()
     {
+        var fixture = await _soapRaster.GetApplicationAsync();
+
         const string request = """
             <soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope">
               <soap:Body>
@@ -1971,7 +1992,7 @@ public sealed partial class GeoservicesCatalogEndpointTests
             </soap:Envelope>
             """;
         using var content = new StringContent(request, Encoding.UTF8, "application/soap+xml");
-        using var response = await _soapRaster.Client.PostAsync(
+        using var response = await fixture.Client.PostAsync(
             $"/services/{WebAppFixture.TestServiceId}/ImageServer",
             content);
 

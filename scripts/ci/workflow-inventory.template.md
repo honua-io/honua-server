@@ -1029,14 +1029,16 @@ Advisory heavy selection preserves runner-group restrictions in object selectors
 
 ### Catalog endpoint SOAP raster host lifetime
 
-`GeoservicesCatalogEndpointTests` starts one SOAP raster application per class
-for six read-only tests that use the default raster store. The existing database
-collection serializes those tests; the class fixture owns startup and disposal.
+`GeoservicesCatalogEndpointTests` lazily starts one SOAP raster application per
+class for six read-only tests that use the default raster store. Only Catalog
+Support 5 and 6 contain these cases; the other four shards do not start this host.
+The existing database collection serializes the tests; the class fixture owns
+startup and disposal.
 Cases that customize raster metadata, inspect substitute call counts, mutate
 catalog state or override host configuration retain their private applications.
 Every request, response assertion and discovered case remains in place.
 
-All cases remain in the GeoServices Catalog and ImageServer shard on selected
+All cases remain in the existing GeoServices Catalog Support shards on selected
 PR runs and twice-daily full trunk runs. Runner count, required check names,
 aggregate dependencies, workflows and shard definitions are unchanged. Isolated
 before/after class timing is recorded separately from earlier combined Catalog
