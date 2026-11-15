@@ -1400,9 +1400,9 @@ workflow, or shard definition.
 ### PrintingTools endpoint application lifetime
 
 `PrintingToolsEndpointTests` keeps one default application for the class. Each
-case creates its own client. Jobs are addressed by generated id. The
-incomplete-job result assertion still accepts either a completed parameter
-object or the GeoServices 400 error. No assertion, test selection, runner count,
+case creates its own admin client, as the per-case application did. Jobs are
+addressed by generated id. The incomplete-job result assertion still accepts
+either a completed parameter object or the GeoServices 400 error. No assertion, test selection, runner count,
 required check name, required aggregate dependency, workflow, or shard
 definition changes. The class stays in Server Features Spec Printing and Static
 Maps 3 on selected PR runs and twice-daily full trunk runs.

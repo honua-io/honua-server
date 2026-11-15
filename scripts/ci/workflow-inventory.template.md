@@ -1034,7 +1034,7 @@ Advisory heavy selection preserves runner-group restrictions in object selectors
 
 ### PrintingTools endpoint application lifetime
 
-`PrintingToolsEndpointTests` keeps one default application for the class. Each case creates its own client. Jobs are addressed by generated id, and every assertion stays. The class remains in Server Features Spec Printing and Static Maps 3. No runner count, required check name, required aggregate dependency, workflow, or shard definition changes.
+`PrintingToolsEndpointTests` keeps one default application for the class. Each case creates its own admin client, as the per-case application did. Jobs are addressed by generated id, and every assertion stays. The class remains in Server Features Spec Printing and Static Maps 3. No runner count, required check name, required aggregate dependency, workflow, or shard definition changes.
 
 A paired build-host run passed the same 22 cases with zero skips, one process each. VSTest reported 1 minute 41 seconds before and 2 seconds after. Fixture-inclusive TRX duration fell from 110.869 to 24.444 seconds, saving 86.424 seconds (1.44 test-run runner-minutes). Compilation, admission and copyback are excluded.
 

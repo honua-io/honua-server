@@ -25,15 +25,13 @@ public sealed class PrintingToolsEndpointTests : IClassFixture<PrintingToolsEndp
 
     public PrintingToolsEndpointTests(DefaultHost host)
     {
-        _client = host.Fixture.CreateClient();
+        _client = host.Fixture.CreateAdminClient();
     }
 
     public void Dispose() => _client.Dispose();
 
-    /// <summary>
-    /// One default PrintingTools application for every case. The cases share that
-    /// configuration and address jobs by generated id, so each case only needs its own client.
-    /// </summary>
+    // One default PrintingTools application for every case. The cases share that
+    // configuration and address jobs by generated id, so each case only needs its own admin client.
     public sealed class DefaultHost : IAsyncLifetime
     {
         public WebAppFixture Fixture { get; } = new();
