@@ -36,6 +36,46 @@ public sealed class GeoservicesImportReplacementTests(PostgresFixture fixture)
 {
     private const string TableName = "geoservices_replace_target";
 
+    [Fact]
+    public async Task ImportLayerAsync_MissingStagedTargetWithCommittedReceipt_RefusesToReuseName()
+    {
+        const string stagedTable = "imported_staged_0123456789abcdef01234567";
+        var schema = await fixture.CreateIsolatedSchemaAsync("ReservedStagedImport");
+        try
+        {
+            var migration = await File.ReadAllTextAsync(RepositoryPaths.Resolve(
+                "src", "Honua.Server", "Migrations", "138_CreateJobArtifactImportReceipt.sql"));
+            await using var connection = await fixture.DataSource.OpenConnectionAsync();
+            await using (var seed = new NpgsqlCommand(migration.Replace("$HonuaSchema$", $"\"{schema}\"", StringComparison.Ordinal) + $"""
+                INSERT INTO "{schema}".job_artifact_import_receipt
+                    (scope_key, tenant_id, actor_id, intent_id, fingerprint, phase, schema_name,
+                     table_name, physical_table, feature_count, source_srid, target_srid, content_sha256, crs_state)
+                VALUES (repeat('a', 64), 'tenant-a', 'actor-1', 'intent-1', repeat('f', 64), 'committed',
+                        '{schema}', 'staged_0123456789abcdef01234567', '{stagedTable}', 1, 4326, 4326, repeat('c', 64), 'known');
+                """, connection))
+            {
+                await seed.ExecuteNonQueryAsync();
+            }
+            using var handler = new ReplacementFeatureServerHandler(["CCC"]);
+            var service = CreateService(handler, targetSchema: schema);
+
+            var result = await service.ImportLayerAsync(BuildRequest(schema, overwrite: false) with { TableName = stagedTable });
+
+            result.Success.Should().BeFalse();
+            result.ErrorCode.Should().Be(ImportTableOwnershipException.Code);
+            await using var verify = new NpgsqlCommand($"""
+                SELECT to_regclass('"{schema}"."{stagedTable}"') IS NULL
+                    AND (SELECT count(*) FROM "{schema}".job_artifact_import_receipt
+                         WHERE phase = 'committed' AND fingerprint = repeat('f', 64)) = 1
+                """, connection);
+            (await verify.ExecuteScalarAsync()).Should().Be(true);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

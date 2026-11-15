@@ -83,6 +83,8 @@ internal sealed partial class GeoservicesImportService
         var failedFeatures = 0;
         try
         {
+            ImportTableOwnership.RefuseReservedStagedTarget(targetSchema, request.TableName);
+
             // Phase 1: Discover layer metadata
             ReportProgress(progress, jobId, startedAt, GeoservicesImportStatus.Discovering, request,
                 "Discovering layer metadata", 0, null);
