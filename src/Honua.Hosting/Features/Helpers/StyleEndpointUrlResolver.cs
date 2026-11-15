@@ -4,21 +4,25 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Honua.Core.Configuration;
 using Microsoft.AspNetCore.WebUtilities;
 
 namespace Honua.Infrastructure.Helpers;
 
 // TileJSON requires absolute tile endpoints, and the canonical and deprecated style routes must emit the same document.
+// With tile limits, sources served only by our own /tiles route also get the zoom range that route
+// accepts: stored styles carry a fixed maxzoom 22, and MapLibre requests (rather than overzooms)
+// every level up to a source's maxzoom, so levels above Limits:Tiles:MaxTileZoom drew nothing.
 internal static class StyleEndpointUrlResolver
 {
-    public static JsonElement Resolve(JsonElement style, string baseUrl, HttpRequest? request = null)
+    public static JsonElement Resolve(JsonElement style, string baseUrl, HttpRequest? request = null, TileLimits? tileLimits = null)
     {
         if (style.ValueKind != JsonValueKind.Object)
         {
             return style;
         }
 
-        var resolved = Resolve(style.GetRawText(), baseUrl, request, out var changed);
+        var resolved = Resolve(style.GetRawText(), baseUrl, request, tileLimits, out var changed);
         if (!changed)
         {
             return style;
@@ -28,10 +32,10 @@ internal static class StyleEndpointUrlResolver
         return document.RootElement.Clone();
     }
 
-    public static string Resolve(string styleJson, string baseUrl, HttpRequest? request = null)
-        => Resolve(styleJson, baseUrl, request, out _);
+    public static string Resolve(string styleJson, string baseUrl, HttpRequest? request = null, TileLimits? tileLimits = null)
+        => Resolve(styleJson, baseUrl, request, tileLimits, out _);
 
-    private static string Resolve(string styleJson, string baseUrl, HttpRequest? request, out bool changed)
+    private static string Resolve(string styleJson, string baseUrl, HttpRequest? request, TileLimits? tileLimits, out bool changed)
     {
         changed = false;
 
@@ -80,6 +84,11 @@ internal static class StyleEndpointUrlResolver
                         }
                     }
                 }
+
+                if (tileLimits is not null && IsServedOnlyByOwnedVectorTiles(tiles, baseUrl))
+                {
+                    changed |= ClampZoomRange(sourceObject, tileLimits);
+                }
             }
         }
 
@@ -123,6 +132,50 @@ internal static class StyleEndpointUrlResolver
         }
 
         return BaseUrlResolver.PreserveToken(request, resolved);
+    }
+
+    private static bool IsServedOnlyByOwnedVectorTiles(JsonArray tiles, string baseUrl)
+    {
+        if (tiles.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var tile in tiles)
+        {
+            if (tile is not JsonValue value || !value.TryGetValue<string>(out var url) ||
+                !IsOwnedTileUrl(url, baseUrl) || !url.Split('?')[0].EndsWith("/{z}/{x}/{y}.mvt", StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // Narrow only: an author's tighter range (for example maxzoom 14 to overzoom) is kept.
+    private static bool ClampZoomRange(JsonObject source, TileLimits tileLimits)
+    {
+        var changed = false;
+        if (!TryGetZoom(source, "maxzoom", out var maxZoom) || maxZoom > tileLimits.MaxTileZoom)
+        {
+            source["maxzoom"] = tileLimits.MaxTileZoom;
+            changed = true;
+        }
+
+        if (TryGetZoom(source, "minzoom", out var minZoom) ? minZoom < tileLimits.MinTileZoom : tileLimits.MinTileZoom > 0)
+        {
+            source["minzoom"] = tileLimits.MinTileZoom;
+            changed = true;
+        }
+
+        return changed;
+    }
+
+    private static bool TryGetZoom(JsonObject source, string propertyName, out double zoom)
+    {
+        zoom = 0;
+        return source[propertyName] is JsonValue value && value.TryGetValue(out zoom) && double.IsFinite(zoom);
     }
 
     private static bool IsOwnedTileUrl(string url, string baseUrl)
