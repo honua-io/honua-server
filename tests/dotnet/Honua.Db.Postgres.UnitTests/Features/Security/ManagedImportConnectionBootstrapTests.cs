@@ -143,6 +143,38 @@ public sealed class ManagedImportConnectionBootstrapTests
         encryption.EncryptCalls.Should().Be(1);
     }
 
+    [UnitTest]
+    [Operation(Operations.Configuration)]
+    public async Task Ensure_InactiveNamesake_BecomesTheManagedDatabase()
+    {
+        var registry = new InMemorySecureConnectionRegistry();
+        var retired = await SeedAsync(registry, new SeedRow(ManagedImportConnectionBootstrap.ConnectionName, "old-host", false));
+
+        await CreateBootstrap(registry, new RecordingEncryption(), ConnectionString).EnsureAsync();
+
+        var listed = (await registry.GetActiveConnectionsAsync()).ToArray();
+        listed.Should().ContainSingle();
+        listed[0].ConnectionId.Should().Be(retired.ConnectionId);
+        listed[0].Host.Should().Be("postgres");
+        PublicFields(listed[0]).Should().NotContain(Password);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Configuration)]
+    public async Task Ensure_ActiveDifferentNamesake_RegistersUnderTheFallbackName()
+    {
+        var registry = new InMemorySecureConnectionRegistry();
+        var customer = await SeedAsync(registry, new SeedRow(ManagedImportConnectionBootstrap.ConnectionName, "customer-host", true));
+
+        await CreateBootstrap(registry, new RecordingEncryption(), ConnectionString).EnsureAsync();
+
+        var listed = (await registry.GetActiveConnectionsAsync()).ToArray();
+        listed.Should().HaveCount(2);
+        listed.Should().Contain(connection => connection.ConnectionId == customer.ConnectionId && connection.Host == "customer-host");
+        listed.Should().Contain(connection =>
+            connection.Name == ManagedImportConnectionBootstrap.FallbackName && connection.Host == "postgres");
+    }
+
     private static ManagedImportConnectionBootstrap CreateBootstrap(
         InMemorySecureConnectionRegistry registry,
         RecordingEncryption encryption,
@@ -169,6 +201,26 @@ public sealed class ManagedImportConnectionBootstrapTests
         };
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         return new ManagedImportConnectionBootstrap(configuration, registry, new BootstrapServices(encryption, cache));
+    }
+
+    private readonly record struct SeedRow(string Name, string Host, bool Active);
+
+    private static async Task<DataConnection> SeedAsync(InMemorySecureConnectionRegistry registry, SeedRow row)
+    {
+        var connection = DataConnection.CreateWithEncryptedCredentials(
+            row.Name,
+            row.Host,
+            5432,
+            "other",
+            "other_user",
+            Encoding.UTF8.GetBytes("stored"),
+            1,
+            "operator",
+            sslRequired: true,
+            sslMode: SslMode.Require);
+        connection.IsActive = row.Active;
+        await registry.CreateConnectionAsync(connection);
+        return connection;
     }
 
     private static string PublicFields(DataConnection connection)

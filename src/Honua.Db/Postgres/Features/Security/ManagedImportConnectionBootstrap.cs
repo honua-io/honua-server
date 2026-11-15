@@ -15,6 +15,8 @@ internal sealed partial class ManagedImportConnectionBootstrap
 {
     internal const string ConnectionName = "Managed import database";
 
+    internal const string FallbackName = "Managed import database (built-in)";
+
     internal static readonly Guid ConnectionId = new("6f1c0a4e-9b2d-4e77-8c31-5a0d7e2b9f14");
 
     private readonly IConfiguration _configuration;
@@ -67,8 +69,20 @@ internal sealed partial class ManagedImportConnectionBootstrap
             return;
         }
 
-        var connection = await BuildConnectionAsync(identity, connectionString).ConfigureAwait(false);
-        await SaveAsync(existingById, connection, cancellationToken).ConfigureAwait(false);
+        var claim = await ClaimNameAsync(existingById, identity, cancellationToken).ConfigureAwait(false);
+        if (!claim.Register)
+        {
+            return;
+        }
+
+        var connection = await BuildConnectionAsync(identity, connectionString, claim.Name).ConfigureAwait(false);
+        if (claim.Prior is not null)
+        {
+            connection.ConnectionId = claim.Prior.ConnectionId;
+            connection.Id = claim.Prior.Id;
+        }
+
+        await SaveAsync(claim.Prior, connection, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<string?> ReadDefaultConnectionAsync(CancellationToken cancellationToken)
@@ -101,22 +115,62 @@ internal sealed partial class ManagedImportConnectionBootstrap
     private async Task<bool> RepresentedAlreadyAsync(DatabaseIdentity identity, CancellationToken cancellationToken)
     {
         var active = await _registry.GetActiveConnectionsAsync(cancellationToken).ConfigureAwait(false);
-        if (active.Any(connection => SameDatabase(connection, identity)))
-        {
-            return true;
-        }
-
-        var named = await _registry.GetConnectionByNameAsync(ConnectionName, cancellationToken).ConfigureAwait(false);
-        return named is not null;
+        return active.Any(connection => SameDatabase(connection, identity));
     }
 
-    private async Task<DataConnection> BuildConnectionAsync(DatabaseIdentity identity, string connectionString)
+    private async Task<NameClaim> ClaimNameAsync(
+        DataConnection? existingById,
+        DatabaseIdentity identity,
+        CancellationToken cancellationToken)
+    {
+        var named = await _registry.GetConnectionByNameAsync(ConnectionName, cancellationToken).ConfigureAwait(false);
+        if (named is null || named.ConnectionId == existingById?.ConnectionId)
+        {
+            return new NameClaim(true, ConnectionName, existingById);
+        }
+
+        if (!named.IsActive)
+        {
+            return new NameClaim(true, ConnectionName, named);
+        }
+
+        if (SameDatabase(named, identity))
+        {
+            return new NameClaim(false, ConnectionName, null);
+        }
+
+        return await ClaimFallbackAsync(existingById, identity, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<NameClaim> ClaimFallbackAsync(
+        DataConnection? existingById,
+        DatabaseIdentity identity,
+        CancellationToken cancellationToken)
+    {
+        var named = await _registry.GetConnectionByNameAsync(FallbackName, cancellationToken).ConfigureAwait(false);
+        if (named is null || named.ConnectionId == existingById?.ConnectionId)
+        {
+            return new NameClaim(true, FallbackName, existingById);
+        }
+
+        if (!named.IsActive || SameDatabase(named, identity))
+        {
+            return new NameClaim(!named.IsActive, FallbackName, named.IsActive ? null : named);
+        }
+
+        return new NameClaim(false, FallbackName, null);
+    }
+
+    private async Task<DataConnection> BuildConnectionAsync(
+        DatabaseIdentity identity,
+        string connectionString,
+        string name)
     {
         var encrypted = await _encryption!.EncryptConnectionStringAsync(connectionString).ConfigureAwait(false);
         var keyVersion = await _encryption.GetCurrentKeyVersionAsync().ConfigureAwait(false);
         var (sslMode, sslRequired) = MapSsl(identity.Login.SslMode);
         var connection = DataConnection.CreateWithEncryptedCredentials(
-            ConnectionName,
+            name,
             identity.Endpoint.Host,
             identity.Endpoint.Port,
             identity.Endpoint.Database,
@@ -152,13 +206,25 @@ internal sealed partial class ManagedImportConnectionBootstrap
         }
         catch (InvalidOperationException)
         {
-            var raced = await _registry.GetConnectionByNameAsync(ConnectionName, cancellationToken).ConfigureAwait(false);
+            var raced = await _registry.GetConnectionByNameAsync(connection.Name, cancellationToken).ConfigureAwait(false);
             if (raced is null)
             {
                 throw;
             }
+
+            if (raced.IsActive)
+            {
+                return;
+            }
+
+            connection.ConnectionId = raced.ConnectionId;
+            connection.Id = raced.Id;
+            connection.CreatedAt = raced.CreatedAt;
+            await _registry.UpdateConnectionAsync(connection, cancellationToken).ConfigureAwait(false);
         }
     }
+
+    private readonly record struct NameClaim(bool Register, string Name, DataConnection? Prior);
 
     internal static DatabaseIdentity? ReadIdentity(string? connectionString)
     {
