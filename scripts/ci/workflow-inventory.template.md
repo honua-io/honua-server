@@ -1006,3 +1006,15 @@ avoid the aggregate runner. Live after-change timing awaits a superseding event.
 See [GitHub cancellation semantics](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-cancellation).
 
 The numbered MCP, GPServer/NAServer, Admin Authorization, Operator Eval and Migration capacity children retain Redis image preparation; Operator Eval children also prepare PostGIS 17. `test-shard-image-selection.py` executes the workflow selector against every child of every split parent, compares it with the images the unsplit parent selected, and checks unrelated controls. Only Operator Eval Harness 1, which runs `EvalHarnessTests`, uploads `operator-eval-report`; the partition contracts require each report upload to move to exactly one child.
+
+
+### ImageServer mosaic default host lifetime
+
+`ImageServerMosaicIntegrationTests` retains the default web host through a
+class-scoped `WebAppFixture`. Each case still creates and disposes its own fixture
+and schema, and holds the schema-mutation lock through its raster seed and
+requests. Explicit license configurations retain private hosts. The warm export
+performance assertion and all response assertions remain unchanged.
+All cases remain in selected PR raster rendering shards and twice-daily full
+trunk runs, with no workflow, shard, runner count, required check or aggregate
+dependency changes.

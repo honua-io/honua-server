@@ -1172,12 +1172,12 @@ required aggregate dependency, workflow, or shard definition.
 
 ### ImageServer mosaic integration database lifetime
 
-`ImageServerMosaicIntegrationTests` takes a class-scoped `PostgresFixture`,
-which holds a reference to the shared, reference-counted PostgreSQL/PostGIS
-infrastructure from the first case to the last instead of letting it be torn
-down and rebuilt between cases. Each case still builds a fresh `WebAppFixture`
-host with its own isolated application schema, raster seed and license
-entitlement configuration.
+`ImageServerMosaicIntegrationTests` retains the default web host and PostgreSQL
+infrastructure through a class-scoped `WebAppFixture`. Each case still creates
+and disposes its own fixture and isolated application schema, and seeds its
+raster under the schema-mutation lock. Cases that configure license entitlements
+continue to build private hosts. The existing warm export performance assertion
+and all response assertions remain unchanged.
 All cases and assertions remain in the GeoServices ImageServer Raster Rendering
 shard on selected PR runs and twice-daily full trunk runs. This changes no
 runner count, required check name, required aggregate dependency, workflow, or
