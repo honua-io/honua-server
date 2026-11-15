@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Configuration;
 using Honua.Infrastructure.Helpers;
 using Honua.Protocols.Ogc.Api.Features;
 using Honua.Protocols.Ogc.Api.Tiles;
@@ -125,5 +126,5 @@ public sealed class CertificationCriticalRegressionTests
         StyleEndpointUrlResolver.Resolve(stored, OfflineContext("https://public.example.test")).Should().BeSameAs(stored);
     }
 
-    private static StyleUrlContext OfflineContext(string baseUrl) => new(baseUrl, null, null);
+    private static StyleUrlContext OfflineContext(string baseUrl) => new(baseUrl, null, new TileLimits());
 }

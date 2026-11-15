@@ -79,11 +79,17 @@ public sealed class StyleEndpointZoomRangeTests
     }
 
     [UnitTest]
-    public void Resolve_WithoutTileLimits_ReturnsInputUnchanged()
+    public void Resolve_NonNumericOrFractionalZoom_UsesTileRouteRange()
     {
-        const string stored = """{"version":8,"sources":{"owned":{"type":"vector","tiles":["https://public.example.test/tiles/7/{z}/{x}/{y}.mvt"],"maxzoom":22}},"layers":[]}""";
+        var sources = ResolveSources("""
+            {"text":{"type":"vector","tiles":["/tiles/7/{z}/{x}/{y}.mvt"],"maxzoom":"22"},
+             "empty":{"type":"vector","tiles":["/tiles/7/{z}/{x}/{y}.mvt"],"maxzoom":null},
+             "fraction":{"type":"vector","tiles":["/tiles/7/{z}/{x}/{y}.mvt"],"maxzoom":18.5}}
+            """, Limits);
 
-        StyleEndpointUrlResolver.Resolve(stored, new StyleUrlContext(BaseUrl, null, null)).Should().BeSameAs(stored);
+        sources.GetProperty("text").GetProperty("maxzoom").GetDouble().Should().Be(18);
+        sources.GetProperty("empty").GetProperty("maxzoom").GetDouble().Should().Be(18);
+        sources.GetProperty("fraction").GetProperty("maxzoom").GetDouble().Should().Be(18);
     }
 
     [UnitTest]

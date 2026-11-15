@@ -14,8 +14,7 @@ namespace Honua.Infrastructure.Helpers;
 // TileJSON requires absolute tile endpoints, and the canonical and deprecated style routes must emit the same document.
 // Sources served only by the owned /tiles route advertise a zoom range no wider than that route accepts:
 // MapLibre requests every level up to a source's maxzoom rather than overzooming the last served one.
-// TileLimits is null only where no /tiles route serves the document (offline rewriting); endpoints use From.
-internal sealed record StyleUrlContext(string BaseUrl, HttpRequest? Request, TileLimits? TileLimits)
+internal sealed record StyleUrlContext(string BaseUrl, HttpRequest? Request, TileLimits TileLimits)
 {
     public static StyleUrlContext From(HttpContext context) => new(
         BaseUrlResolver.GetBaseUrl(context),
@@ -96,7 +95,7 @@ internal static class StyleEndpointUrlResolver
                     }
                 }
 
-                if (tileLimits is not null && IsServedOnlyByOwnedVectorTiles(tiles, baseUrl))
+                if (IsServedOnlyByOwnedVectorTiles(tiles, baseUrl))
                 {
                     changed |= ClampZoomRange(sourceObject, tileLimits);
                 }
