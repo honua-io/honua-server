@@ -529,6 +529,29 @@ class AffectedShardVerdictTests(unittest.TestCase):
                     self.assertIn("| n/a | n/a | n/a | n/a |", outcome["summary"])
                     self.assertNotIn("| 9 |", outcome["summary"])
 
+    def test_cli_writes_the_verdict_when_no_shard_uploaded_results(self) -> None:
+        # Cancelled shards upload nothing, so neither the timings directory nor the
+        # receipt's parent exists. The verdict must still be recorded and reported.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            matrix = root / "managed-matrix.json"
+            matrix.write_text(json.dumps([{"shard_name": "Reporting"}]))
+            receipt = root / "artifacts" / "server-shard-verdict.json"
+            env = {**os.environ, "MODE": "enforce", "SELECT_RESULT": "success",
+                   "SELECT_SKIP": "false", "SELECT_REASON": "selected_server_shards",
+                   "SELECT_COUNT": "1", "SHARDS_RESULT": "cancelled"}
+            env.pop("GITHUB_STEP_SUMMARY", None)
+            run = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/ci/affected-shard-verdict.py"),
+                 "--matrix-file", str(matrix),
+                 "--timings", str(root / "artifacts" / "server-shard-results"),
+                 "--receipt", str(receipt)],
+                env=env, capture_output=True, text=True)
+            self.assertNotIn("Traceback", run.stderr)
+            self.assertEqual(run.returncode, 1)
+            self.assertIn("HONUA_AFFECTED_SHARD_UNAVAILABLE", run.stdout)
+            self.assertFalse(json.loads(receipt.read_text())["test_pass"])
+
     def test_required_gate_propagates_aggregate_failure(self) -> None:
         import yaml
 

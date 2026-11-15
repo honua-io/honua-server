@@ -357,6 +357,7 @@ def main(argv: list[str] | None = None) -> int:
             handle.write(outcome["summary"])
     for level, message in outcome["annotations"]:
         print(f"::{level}::{message}")
+    args.receipt.parent.mkdir(parents=True, exist_ok=True)
     args.receipt.write_text(
         json.dumps(outcome["receipt"], indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
