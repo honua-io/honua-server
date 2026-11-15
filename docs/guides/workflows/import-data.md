@@ -147,6 +147,8 @@ workflow:
 
 Inspect the file before importing it. For CSV, identify coordinate columns, delimiter, quoting, encoding, null representation, and field types. For geometry formats, establish the actual coordinate contract. A file suffix alone does not establish an arbitrary CRS.
 
+Semicolon-delimited CSV coordinate columns accept decimal commas or decimal points. Do not use thousands separators or mix both decimal separators within a coordinate. Other CSV delimiters require decimal points for coordinates.
+
 Standard GeoJSON uses longitude/latitude geographic coordinates; other CRS arrangements require an explicitly supported contract. Never repair a projected dataset merely by relabeling its coordinates. Preserve the original source and produce a separate converted output when transformation is required.
 
 Choose an authorized destination and verify the importer and runner are available. An accepted background job must reach a terminal result before the imported dataset is called complete. [Job recovery](recover-job.md) establishes an uncertain outcome without duplicate imports.

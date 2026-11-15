@@ -14,6 +14,58 @@ namespace Honua.Core.Tests.Features.Import;
 public sealed class CsvFormatReaderTests
 {
     [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("11,575490", "48,137393")]
+    [InlineData("11.575490", "48.137393")]
+    public async Task ReadStreamingAsync_SemicolonCoordinates_ImportsWithGeometry(string longitude, string latitude)
+    {
+        var csv = $"id;name;lon;lat\n1;München Marienplatz;{longitude};{latitude}\n2;Köln Dom;6,958281;50,941278\n";
+
+        var (features, diagnostics) = await ReadAllAsync(csv);
+
+        features.Should().HaveCount(2);
+        var point = features[0].Geometry.Should().BeOfType<Point>().Subject;
+        point.X.Should().BeApproximately(11.575490, 1e-6);
+        point.Y.Should().BeApproximately(48.137393, 1e-6);
+        var second = features[1].Geometry.Should().BeOfType<Point>().Subject;
+        second.X.Should().BeApproximately(6.958281, 1e-6);
+        second.Y.Should().BeApproximately(50.941278, 1e-6);
+        diagnostics.UnparseableGeometryRows.Should().Be(0);
+        features[0].Attributes.Exists("lon").Should().BeFalse();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_ExplicitSemicolonCoordinates_ImportsDecimalComma()
+    {
+        var (features, diagnostics) = await ReadAllAsync("name;easting;northing\nOrigin;0;-0,5\n", new CsvImportOptions
+        {
+            LongitudeColumn = "easting",
+            LatitudeColumn = "northing"
+        });
+
+        var point = features.Should().ContainSingle().Which.Geometry.Should().BeOfType<Point>().Subject;
+        point.X.Should().Be(0);
+        point.Y.Should().Be(-0.5);
+        diagnostics.UnparseableGeometryRows.Should().Be(0);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("name;lon;lat\nBroken;11,5,7;48,1\n", "11,5,7")]
+    [InlineData("name;lon;lat\nBroken;1.234,5;48,1\n", "1.234,5")]
+    [InlineData("name,lon,lat\nBroken,\"11,5\",48.1\n", "11,5")]
+    public async Task ReadStreamingAsync_InvalidDecimalCommaCoordinates_PreservesValuesAndWarns(string csv, string longitude)
+    {
+        var (features, diagnostics) = await ReadAllAsync(csv);
+
+        var feature = features.Should().ContainSingle().Which;
+        feature.Geometry.Should().BeNull();
+        feature.Attributes["lon"].Should().Be(longitude);
+        diagnostics.UnparseableGeometryRows.Should().Be(1);
+    }
+
+    [Trait("Tier", "Fast")]
     [Fact]
     public async Task ReadStreamingAsync_PostgisEwktExport_ImportsWithGeometry()
     {

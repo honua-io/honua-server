@@ -200,7 +200,7 @@ internal static class CsvFormatReader
                 {
                     diagnostics.Headers = headers;
                 }
-                mapping = BuildMapping(headers, options);
+                mapping = BuildMapping(headers, options) with { Delimiter = delimiter };
                 return null;
             }
 
@@ -377,8 +377,8 @@ internal static class CsvFormatReader
             var longitudeValue = GetField(fields, mapping.LongitudeIndex.Value);
             var latitudeValue = GetField(fields, mapping.LatitudeIndex.Value);
 
-            if (double.TryParse(longitudeValue, NumberStyles.Float, CultureInfo.InvariantCulture, out var longitude) &&
-                double.TryParse(latitudeValue, NumberStyles.Float, CultureInfo.InvariantCulture, out var latitude))
+            if (ParseCoordinate(longitudeValue, mapping) is { } longitude &&
+                ParseCoordinate(latitudeValue, mapping) is { } latitude)
             {
                 // A parseable coordinate pair supersedes an unparseable WKT column.
                 unparseableGeometryValue = null;
@@ -531,8 +531,16 @@ internal static class CsvFormatReader
             return false;
         }
 
-        return !double.TryParse(longitudeValue, NumberStyles.Float, CultureInfo.InvariantCulture, out _)
-            || !double.TryParse(latitudeValue, NumberStyles.Float, CultureInfo.InvariantCulture, out _);
+        return !ParseCoordinate(longitudeValue, mapping).HasValue
+            || !ParseCoordinate(latitudeValue, mapping).HasValue;
+    }
+
+    private static double? ParseCoordinate(string value, CsvColumnMapping mapping)
+    {
+        var normalized = mapping.Delimiter == ';' ? value.Replace(',', '.') : value;
+        return double.TryParse(normalized, NumberStyles.Float, CultureInfo.InvariantCulture, out var coordinate)
+            ? coordinate
+            : null;
     }
 
     private static void RestoreUnparseableCoordinate(
@@ -884,7 +892,10 @@ internal static class CsvFormatReader
         int? LongitudeIndex,
         int? LatitudeIndex,
         int? AddressIndex = null,
-        bool ExplicitCoordinates = false);
+        bool ExplicitCoordinates = false)
+    {
+        public char Delimiter { get; init; }
+    }
 }
 
 /// <summary>
