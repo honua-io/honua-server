@@ -6,6 +6,7 @@ using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
+using Honua.Db.Postgres.Features.Security;
 using Honua.Server.Features.Admin.Models;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
@@ -278,6 +279,12 @@ internal static partial class SecureConnectionEndpoints
     {
         try
         {
+            var managedImport = context.RequestServices.GetService<ManagedImportConnectionBootstrap>();
+            if (managedImport is not null)
+            {
+                await managedImport.EnsureAsync(context.RequestAborted).ConfigureAwait(false);
+            }
+
             var connections = await registry.GetActiveConnectionsAsync(context.RequestAborted);
 
             var summaries = connections.Select(c => new SecureConnectionSummary

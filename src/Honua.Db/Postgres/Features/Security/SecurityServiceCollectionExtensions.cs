@@ -75,6 +75,7 @@ internal static class SecurityServiceCollectionExtensions
 
         // Register secure connection registry as scoped (database operations)
         services.AddScoped<ISecureConnectionRegistry, PostgresSecureConnectionRegistry>();
+        services.AddManagedImportConnectionBootstrap();
 
         // Register secure connection resolver as scoped (combines registry + encryption + secrets)
         services.AddScoped<SecureConnectionResolver>();
@@ -82,6 +83,14 @@ internal static class SecurityServiceCollectionExtensions
         services.AddScoped<IResolvedConnectionStringValidator>(provider => provider.GetRequiredService<SecureConnectionResolver>());
 
         return services;
+    }
+
+    internal static IServiceCollection AddManagedImportConnectionBootstrap(this IServiceCollection services)
+    {
+        return services.AddScoped(static serviceProvider => new ManagedImportConnectionBootstrap(
+            serviceProvider.GetRequiredService<IConfiguration>(),
+            serviceProvider.GetRequiredService<ISecureConnectionRegistry>(),
+            serviceProvider));
     }
 
     /// <summary>
