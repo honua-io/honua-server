@@ -1523,6 +1523,11 @@ Every request, response assertion and discovered case remains in place.
 
 All cases remain in the existing GeoServices Catalog Support shards on selected
 PR runs and twice-daily full trunk runs. Runner count, required check names,
-aggregate dependencies, workflows and shard definitions are unchanged. Isolated
-before/after class timing is recorded separately from earlier combined Catalog
-measurements; no full-shard saving is claimed before a paired run.
+aggregate dependencies, workflows and shard definitions are unchanged. A paired
+build-host class run passed the same 59 cases without skips: VSTest execution
+185 to 140 seconds; fixture-inclusive TRX interval 214.73 to 159.48 seconds.
+This saves 0.75 execution runner-minutes in one unchanged test process. The six
+shared cases' body total fell from 34.50 to 4.99 seconds; other cases also varied,
+so the observed whole-class reduction is not entirely attributed to host reuse.
+Build and admission time are excluded. Complete Support 6 timing is measured
+separately; no full-shard saving is claimed before that paired run.
