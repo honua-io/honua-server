@@ -5,15 +5,20 @@ the evidence-driven CI program [#3213](https://github.com/honua-io/honua-server/
 
 ## Scope
 
-Normalization covers exactly three deterministic JSON projections:
+Normalization covers three deterministic JSON projections:
 
 - `docs/gis/data/feature-catalog.json`
 - `docs/gis/data/geoservices-rest-parity.json`
 - `docs/gis/data/capability-matrix.v1.json`
 
+It also covers the 119 generated capability Markdown pages explicitly listed in
+`scripts/ci/normalization-concept-outputs.v1.json`. The concept generator consumes
+the capability matrix, so its pages must be normalized in the same update.
+
 Admin operation parity exports are generated and verified as inputs, but never
-enter the mutation envelope. The three output paths have independent byte limits
-and a combined 6 MiB limit. Older envelope schemas are rejected.
+enter the mutation envelope. The JSON outputs retain independent byte limits
+totaling 6 MiB; the Markdown limits total 499,712 bytes. The envelope retains its
+9 MiB limit and the archive its 10 MiB limit. Older envelope schemas are rejected.
 
 It does not format source, apply patches, run AI, or accept a path selected by a
 pull request. PR Gate reports drift as advisory; the trunk generated-files writer
@@ -38,7 +43,7 @@ read-only observations still bind repository, PR, exact source head, run, and
 attempt, but treat the envelope's well-formed base SHA as informational because
 forks can never receive branch-mutation authority.
 
-The v3 envelope binds the source/base commit, the exact source Git tree,
+The v4 envelope binds the source/base commit, the exact source Git tree,
 PR/repository, workflow/run/attempt, generator input digests, and each
 allowlisted output's path, byte
 length, SHA-256 digest, and base64 content. Validation rejects extra members or
@@ -55,8 +60,9 @@ helper and authored-JSON inputs, and the .NET project/toolchain policy. The
 trusted consumer independently resolves and verifies the exact Git tree, which
 exhaustively binds the broader transitive endpoint/test surface and imported
 build policy. Generation and packaging use separate hosted runners. The first
-may execute PR code, replays all three generators from the committed-output
-baseline, and can publish only byte-identical, size-bounded JSON projections;
+may execute PR code, replays the projection generators from the committed-output
+baseline, and can publish only byte-identical, size-bounded JSON and generated
+Markdown projections;
 the second starts from a fresh exact-head checkout, downloads that data, and
 builds the envelope without running setup or generators. Package credential
 setup, generator-side worktree mutations, background processes, and environment
@@ -70,7 +76,7 @@ default-branch recipe. A pull request that changes this security boundary must
 land that contract independently before later heads can produce admissible
 normalization evidence. This checks the declared orchestration, not every
 transitive setup executable. Outputs remain PR-authored data confined to the
-three allowlisted paths on the contributor's own writable branch. The trunk
+explicitly allowlisted paths on the contributor's own writable branch. The trunk
 generated-files writer and the merge-train regeneration determine the bytes that
 land on trunk.
 
@@ -264,11 +270,11 @@ The admissible paths come from the validated plan
 (`plan.outputs[].path`), which `scripts/ci/normalization-envelope.py` has
 already checked against its `OUTPUT_LIMITS` allowlist, so the mutation keeps no
 second copy of the contract; the module only backstops it with a structural
-`docs/gis/data/*.json` shape check. Two hand-maintained copies remain outside
-this path — the producer's `projections` list and
-`train_regenerate_derived_artifacts` in `scripts/ci/merge-train/train.sh` — and
-are deliberately untouched here because changing the producer recipe
-invalidates normalization evidence for every open PR head until it rebases.
+`docs/gis/data/*.json` or capability Markdown shape check. The producer derives
+its projection list from the same Python policy. Merge-train generation remains
+in `train_regenerate_derived_artifacts` in `scripts/ci/merge-train/train.sh`.
+Changing the producer recipe invalidates normalization evidence for every open
+PR head until it incorporates the new trusted recipe.
 
 Loop prevention is convergence, not a marker: the normalized head reproduces the
 committed outputs, so the next producer/consumer pass computes

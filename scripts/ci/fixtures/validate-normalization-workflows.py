@@ -97,6 +97,12 @@ def validate(
     validate_checkout_credentials(consumer_document)
     require(producer, "name: Derived Artifact Normalization", "producer identity changed")
     require(producer, "  pull_request:\n", "producer must use an unprivileged pull_request event")
+    for concept_input in (
+        "scripts/ci/generate-capability-concepts.py",
+        "scripts/ci/normalization-concept-outputs.v1.json",
+        "docs/okf/capabilities/**",
+    ):
+        require(producer, f"      - '{concept_input}'", "producer must trigger on capability concept inputs and outputs")
     require(
         producer,
         "    types: [opened, synchronize, reopened, ready_for_review, edited]",

@@ -47,6 +47,17 @@ class NormalizationContractTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "replay capability concepts"):
             run(producer=producer)
 
+    def test_missing_concept_trigger_is_rejected(self) -> None:
+        for path in (
+            "scripts/ci/generate-capability-concepts.py",
+            "scripts/ci/normalization-concept-outputs.v1.json",
+            "docs/okf/capabilities/**",
+        ):
+            with self.subTest(path=path):
+                producer = SOURCES["producer"].replace(f"      - '{path}'\n", "", 1)
+                with self.assertRaisesRegex(AssertionError, "trigger on capability concept"):
+                    run(producer=producer)
+
     def test_untrusted_concept_policy_is_rejected(self) -> None:
         consumer = SOURCES["consumer"].replace("'scripts/ci/normalization-concept-outputs.v1.json'", "'untrusted-policy.json'")
         with self.assertRaisesRegex(AssertionError, "trusted recipe is missing"):
