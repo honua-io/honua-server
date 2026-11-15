@@ -10,7 +10,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
-using StackExchange.Redis;
 using Xunit;
 
 namespace Honua.Server.Tests.Features.HealthCheck;
@@ -49,31 +48,18 @@ public sealed class ProductionHealthChecksRegistrationTests
     }
 
     [UnitTest]
-    public void AddProductionHealthChecks_WithRedisConnectionStringButNoMultiplexer_OmitsRedisCheck()
+    public void AddProductionHealthChecks_WithLegacyRedisConnectionString_RegistersNoRedisCheck()
     {
         var services = new ServiceCollection();
-        var configuration = RedisConfiguration();
 
-        services.AddProductionHealthChecks(configuration);
+        services.AddProductionHealthChecks(LegacyRedisConfiguration());
 
         RegistrationNames(services).Should().NotContain(
             "redis",
-            "Community deployments can configure Redis without the entitled multiplexer dependency");
+            "PostgreSQL holds all shared state, so a leftover Redis connection string must not add a probe");
     }
 
-    [UnitTest]
-    public void AddProductionHealthChecks_WithRedisMultiplexer_RegistersRedisCheck()
-    {
-        var services = new ServiceCollection();
-        services.AddSingleton<IConnectionMultiplexer>(_ =>
-            throw new InvalidOperationException("The registration test must not resolve Redis."));
-
-        services.AddProductionHealthChecks(RedisConfiguration());
-
-        RegistrationNames(services).Should().Contain("redis");
-    }
-
-    private static IConfiguration RedisConfiguration()
+    private static IConfiguration LegacyRedisConfiguration()
         => new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
