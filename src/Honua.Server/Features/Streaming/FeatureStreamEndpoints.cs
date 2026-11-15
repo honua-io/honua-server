@@ -31,7 +31,7 @@ internal static partial class FeatureStreamEndpoints
     public static void MapFeatureStreamEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var streamGroup = endpoints.MapGroup("/api/v{version:apiVersion}/streaming")
-            // Opt-in Experimental: cross-node delivery uses the PostgreSQL event log when PostgreSQL is configured.
+            // Opt-in Experimental: streams deliver from the PostgreSQL event log; several nodes need the cross-node provider.
             .WithCapabilityGate("realtime.feature-streams")
             .WithApiVersionSet()
             .HasApiVersion(1, 0)

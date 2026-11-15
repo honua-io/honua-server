@@ -253,7 +253,7 @@ public static class CapabilityKeyCatalog
             }),
     ];
 
-    // Realtime streams deliver cross-node through the PostgreSQL event log when PostgreSQL is configured.
+    // Release maturity by category: streaming is Experimental (honua-server#6809); alerts and channels are Preview.
     private static string? StatusOf(FeatureDefinition feature)
         => feature.Category switch
         {
