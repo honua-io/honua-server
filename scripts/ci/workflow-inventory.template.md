@@ -1043,5 +1043,12 @@ saved with one test process in each run. TRX test-run duration fell from
 8.437 seconds; the 35 private-host case bodies took 193.064 versus 172.680
 seconds. Ambient variation affects both groups, so the complete duration change
 is an observation rather than an attribution to fixture reuse alone. These are
-class execution measurements, excluding compilation, admission and copyback;
-complete shard and CI-job measurements remain pending.
+class execution measurements, excluding compilation, admission and copyback.
+
+A separate pair using the complete existing Platform and Connections shard
+filter passed identical 91-case/class/method/outcome multisets with zero skips.
+Its one-process test execution fell from 458 to 363 seconds, saving 95 seconds
+(1.58 runner-minutes); fixture-inclusive TRX duration fell from 470.055 to
+376.298 seconds. The other three classes are unchanged. This overlaps the
+class measurement and is not added to it. Complete CI-job setup and build
+duration remain unmeasured.
