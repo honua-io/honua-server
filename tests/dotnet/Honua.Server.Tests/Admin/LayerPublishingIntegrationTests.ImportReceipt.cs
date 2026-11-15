@@ -13,9 +13,7 @@ namespace Honua.Server.Tests.Admin;
 
 public sealed partial class LayerPublishingIntegrationTests
 {
-    [IntegrationTheory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [IntegrationTest]
     [Operation(Operations.Import, Operations.Create, Operations.Query)]
     [Endpoint("GET /api/v1/admin/connections")]
     [Endpoint("POST /api/v1/admin/import/upload")]
@@ -23,9 +21,26 @@ public sealed partial class LayerPublishingIntegrationTests
     [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
     [Endpoint("PUT /api/v1/admin/connections/{id}/layers/{layerId}/enabled")]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
-    public async Task BackgroundImport_ManagedDatabase_PublishesWithoutCustomerCredentials(bool freshInstall)
+    public async Task BackgroundImport_FreshInstall_PublishesThroughManagedConnection()
     {
-        var jobId = await UploadReceiptImportAsync(freshInstall);
+        await PublishManagedImportAsync(await UploadFreshReceiptImportAsync());
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import, Operations.Create, Operations.Query)]
+    [Endpoint("GET /api/v1/admin/connections")]
+    [Endpoint("POST /api/v1/admin/import/upload")]
+    [Endpoint("GET /api/v1/admin/import/jobs/{jobId}")]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    [Endpoint("PUT /api/v1/admin/connections/{id}/layers/{layerId}/enabled")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task BackgroundImport_DuplicateRegistration_PublishesThroughManagedConnection()
+    {
+        await PublishManagedImportAsync(await UploadReceiptImportAsync());
+    }
+
+    private async Task PublishManagedImportAsync(string jobId)
+    {
         var receipt = await WaitForCompletedImportReceiptAsync(jobId);
         receipt.GetProperty("featuresProcessed").GetInt32().Should().Be(1);
         receipt.TryGetProperty("schema", out var schema).Should().BeTrue("completed jobs must identify their physical schema");
@@ -58,42 +73,58 @@ public sealed partial class LayerPublishingIntegrationTests
             .Should().Be("Receipt row");
     }
 
-    private async Task<string> UploadReceiptImportAsync(bool freshInstall)
+    private async Task DeleteCustomerFixtureConnectionAsync()
+    {
+        var fixtureConnectionId = await _fixture.GetTestSecureConnectionIdAsync();
+        fixtureConnectionId.Should().HaveValue();
+        using var deleted = await _client.DeleteAsync($"/api/v1/admin/connections/{fixtureConnectionId}");
+        deleted.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    private async Task PrepareReceiptImportAsync()
     {
         await InstallImportFunctionsAsync();
         await DeleteSecureConnectionAsync();
         _connectionCreated = false;
-        if (freshInstall)
-        {
-            var fixtureConnectionId = await _fixture.GetTestSecureConnectionIdAsync();
-            fixtureConnectionId.Should().HaveValue();
-            using var deleted = await _client.DeleteAsync($"/api/v1/admin/connections/{fixtureConnectionId}");
-            deleted.StatusCode.Should().Be(HttpStatusCode.OK);
-        }
+    }
 
+    private async Task<string> UploadReceiptImportAsync()
+    {
+        await PrepareReceiptImportAsync();
+        return await PostPreparedReceiptAsync();
+    }
+
+    private async Task<string> UploadFreshReceiptImportAsync()
+    {
+        await PrepareReceiptImportAsync();
+        await DeleteCustomerFixtureConnectionAsync();
+        await RequireOnlyManagedConnectionAsync();
+        return await PostPreparedReceiptAsync();
+    }
+
+    private async Task RequireOnlyManagedConnectionAsync()
+    {
         using var connections = await _client.GetAsync("/api/v1/admin/connections");
-        var connectionPayload = await connections.Content.ReadAsStringAsync();
-        connections.StatusCode.Should().Be(HttpStatusCode.OK, connectionPayload);
-        using var connectionDocument = JsonDocument.Parse(connectionPayload);
-        var summaries = connectionDocument.RootElement.GetProperty("data").EnumerateArray().ToArray();
-        if (freshInstall)
-        {
-            summaries.Should().ContainSingle("the managed database must work with no customer registrations");
-        }
+        var payload = await connections.Content.ReadAsStringAsync();
+        connections.StatusCode.Should().Be(HttpStatusCode.OK, payload);
+        using var document = JsonDocument.Parse(payload);
+        document.RootElement.GetProperty("data").GetArrayLength()
+            .Should().Be(1, "the managed database must work with no customer registrations");
+    }
 
-        var managed = summaries.Should().ContainSingle(c => c.GetProperty("name").GetString() == "honua-managed").Subject;
-        managed.GetProperty("storageType").GetString().Should().Be("managed");
-        _connectionId = managed.GetProperty("connectionId").GetGuid();
+    private async Task<string> PostPreparedReceiptAsync()
+    {
+        _connectionId = await ReadManagedConnectionIdAsync();
+        var logicalTableName = $"receipt_{Guid.NewGuid():N}"[..30];
+        // Keep cleanup independent of the receipt assertions, including their expected failure.
+        _importedTableSchema = _fixture.CurrentSchema;
+        _importedTableName = $"imported_{logicalTableName}";
         using var upload = new MultipartFormDataContent();
         using var file = new StringContent("""
             {"type":"FeatureCollection","features":[
               {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"name":"Receipt row"}}]}
             """);
         upload.Add(file, "File", "receipt.geojson");
-        var logicalTableName = $"receipt_{Guid.NewGuid():N}"[..30];
-        // Keep cleanup independent of the receipt assertions, including their expected failure.
-        _importedTableSchema = _fixture.CurrentSchema;
-        _importedTableName = $"imported_{logicalTableName}";
         using var tableName = new StringContent(logicalTableName);
         upload.Add(tableName, "TableName");
         using var targetSchema = new StringContent(_importedTableSchema!);
@@ -107,6 +138,18 @@ public sealed partial class LayerPublishingIntegrationTests
         accepted.StatusCode.Should().Be(HttpStatusCode.Accepted, acceptedPayload);
         using var acceptedDocument = JsonDocument.Parse(acceptedPayload);
         return acceptedDocument.RootElement.GetProperty("jobId").GetString()!;
+    }
+
+    private async Task<Guid> ReadManagedConnectionIdAsync()
+    {
+        using var connections = await _client.GetAsync("/api/v1/admin/connections");
+        var payload = await connections.Content.ReadAsStringAsync();
+        connections.StatusCode.Should().Be(HttpStatusCode.OK, payload);
+        using var document = JsonDocument.Parse(payload);
+        var managed = document.RootElement.GetProperty("data").EnumerateArray()
+            .Should().ContainSingle(c => c.GetProperty("name").GetString() == "honua-managed").Subject;
+        managed.GetProperty("storageType").GetString().Should().Be("managed");
+        return managed.GetProperty("connectionId").GetGuid();
     }
 
     private async Task<JsonElement> WaitForCompletedImportReceiptAsync(string jobId)

@@ -8,7 +8,6 @@ using CoreSslMode = Honua.Core.Features.Security.Domain.SslMode;
 
 namespace Honua.Db.Postgres.Features.Security;
 
-/// <summary>Trusted primary-database handle; credentials remain in the primary provider.</summary>
 internal sealed class ManagedDatabaseConnection : DataConnection
 {
     private readonly IPrimaryDatabaseConnectionProvider _provider;

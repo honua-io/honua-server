@@ -214,10 +214,7 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
             throw new ArgumentException("Connection name cannot be null or empty", nameof(name));
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (string.Equals(name, ManagedDataConnection.Name, StringComparison.OrdinalIgnoreCase))
-        {
-            return new ManagedDatabaseConnection(_connectionProvider);
-        }
+        if (string.Equals(name, ManagedDataConnection.Name, StringComparison.OrdinalIgnoreCase)) return new ManagedDatabaseConnection(_connectionProvider);
 
         const string sql = """
             SELECT connection_id, name, description, host, port, database_name, username,
@@ -411,10 +408,7 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
     {
         cancellationToken.ThrowIfCancellationRequested();
         // The built-in handle has no persisted registry row. Health probes still execute normally.
-        if (connectionId == ManagedDataConnection.ConnectionId)
-        {
-            return true;
-        }
+        if (connectionId == ManagedDataConnection.ConnectionId) return true;
 
         const string sql = """
             UPDATE honua.data_connections SET
