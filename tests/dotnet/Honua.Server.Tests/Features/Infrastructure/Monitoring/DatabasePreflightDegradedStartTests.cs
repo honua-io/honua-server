@@ -6,7 +6,9 @@ using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Infrastructure.Health;
+using Honua.Infrastructure.Events;
 using Honua.Infrastructure.Monitoring;
+using Honua.Server.Tests.Features.Streaming;
 using Honua.TestKit;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -244,6 +246,10 @@ public sealed class DatabasePreflightDegradedStartTests
                     .Returns(preflightResult);
                 services.RemoveAll<IDatabaseCompatibilityChecker>();
                 services.AddSingleton(checker);
+
+                // The test host has no PostgreSQL data source, so readiness gets a healthy change-log
+                // double and the preflight result under test decides the outcome.
+                services.AddSingleton<IFeatureChangeEventStoreHealth>(new FakeFeatureChangeEventStore());
                 if (schemaGuard is not null)
                 {
                     services.RemoveAll<IDatabaseSchemaGuard>();
