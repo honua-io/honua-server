@@ -36,7 +36,7 @@ public sealed class GeoprocessingJobTerminalCallbackTests
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "managed",
                 WorkloadName = "analysis",
                 Parameters = new Dictionary<string, string>

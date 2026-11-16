@@ -3,6 +3,7 @@
 
 using FluentAssertions;
 using Honua.ControlPlane;
+using Honua.Core.Features.ControlPlane.Domain;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
@@ -19,6 +20,7 @@ public sealed class ConfigurationOperationCatalogsTests
                 [
                     new DeployTargetOptions
                     {
+                        TargetKind = DeployTargetKind.AwsEcs,
                         TargetId = "ecs-prod",
                         Backend = "honua-gitops-aws-ecs",
                         Environment = "prod",
@@ -63,8 +65,9 @@ public sealed class ConfigurationOperationCatalogsTests
                 [
                     new ExecutionWorkloadOptions
                     {
+                        TargetKind = BatchComputeTargetKind.LocalProcess,
                         WorkloadId = "python-geoprocessing",
-                        Backend = "aws-batch",
+                        Backend = "local",
                         WorkloadName = "Python GP",
                         Parameters = new Dictionary<string, string>(StringComparer.Ordinal)
                         {
@@ -103,7 +106,7 @@ public sealed class ConfigurationOperationCatalogsTests
                     new ExecutionWorkloadOptions
                     {
                         WorkloadId = "geoprocessing-local",
-                        TargetKind = global::Honua.Core.Features.ControlPlane.Domain.BatchComputeTargetKind.KubernetesJob,
+                        TargetKind = global::Honua.Core.Features.ControlPlane.Domain.BatchComputeTargetKind.LocalProcess,
                         Backend = "local",
                         WorkloadName = "Geoprocessing (local baseline)"
                     },
@@ -232,8 +235,9 @@ public sealed class ConfigurationOperationCatalogsTests
                 [
                     new DeployTargetOptions
                     {
+                        TargetKind = DeployTargetKind.AwsEcs,
                         TargetId = "serving-prod",
-                        Backend = "honua-gitops-kubernetes",
+                        Backend = "honua-gitops-aws-ecs",
                         Environment = "prod",
                         TargetName = "honua-prod"
                     }
@@ -262,8 +266,9 @@ public sealed class ConfigurationOperationCatalogsTests
                 [
                     new DeployTargetOptions
                     {
+                        TargetKind = DeployTargetKind.AwsEcs,
                         TargetId = "serving-prod",
-                        Backend = "honua-gitops-kubernetes",
+                        Backend = "honua-gitops-aws-ecs",
                         Environment = "prod",
                         TargetName = "honua-prod",
                         ArtifactReference = "ghcr.io/honua/server:pinned"
@@ -297,7 +302,7 @@ public sealed class ConfigurationOperationCatalogsTests
                     new ExecutionWorkloadOptions
                     {
                         WorkloadId = "gp-gdal",
-                        TargetKind = global::Honua.Core.Features.ControlPlane.Domain.BatchComputeTargetKind.KubernetesJob,
+                        TargetKind = global::Honua.Core.Features.ControlPlane.Domain.BatchComputeTargetKind.LocalProcess,
                         Backend = "local",
                         WorkloadName = "GDAL GP",
                         RuntimeProfile = "gdal"
@@ -305,7 +310,7 @@ public sealed class ConfigurationOperationCatalogsTests
                     new ExecutionWorkloadOptions
                     {
                         WorkloadId = "gp-default",
-                        TargetKind = global::Honua.Core.Features.ControlPlane.Domain.BatchComputeTargetKind.KubernetesJob,
+                        TargetKind = global::Honua.Core.Features.ControlPlane.Domain.BatchComputeTargetKind.LocalProcess,
                         Backend = "local",
                         WorkloadName = "Default GP"
                     }
@@ -336,7 +341,7 @@ public sealed class ConfigurationOperationCatalogsTests
                     new ExecutionWorkloadOptions
                     {
                         WorkloadId = "gp-gdal",
-                        TargetKind = global::Honua.Core.Features.ControlPlane.Domain.BatchComputeTargetKind.KubernetesJob,
+                        TargetKind = global::Honua.Core.Features.ControlPlane.Domain.BatchComputeTargetKind.LocalProcess,
                         Backend = "local",
                         WorkloadName = "GDAL GP",
                         RuntimeProfile = "gdal",

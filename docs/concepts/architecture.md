@@ -110,14 +110,12 @@ Where that worker runs is the batch-compute backend, selected per workload under
 |---|---|---|
 | `local` | In-process worker loop | Single host |
 | `honua-local-process` | Child-process pool | Single host |
-| `honua-kubernetes-job` | A Kubernetes Job per execution | Cluster |
 | `honua-aws-batch` | An AWS Batch job | AWS |
 | `honua-azure-batch` | An Azure Batch task | Azure |
 
 The job queue, execution-job store, log store, and result-package store are tables in the system
 PostgreSQL database, so **any deployment with its database runs jobs**; Redis is not involved. A
-worker that runs outside the server process (the GDAL worker, or a job launched on Kubernetes or a
-cloud batch service) needs the same database connection as the server.
+worker that runs outside the server process (the GDAL worker, or a job launched on a cloud batch service) needs the same database connection as the server.
 
 The two local backends are single-host only. They track launched jobs in an in-process registry that
 cannot survive a host restart or be seen from another node, so they do not work on a serverless
@@ -143,11 +141,10 @@ deploy API shifts weights or swaps revisions through it:
 
 | Target | Deploy backend | Rollout mechanism |
 |---|---|---|
-| Kubernetes + Argo Rollouts | `honua-kubernetes-argo-rollouts` | Canary analysis |
 | AWS ECS/Fargate | `honua-aws-ecs-alb` | ALB weighted target groups |
 
-GitOps passthrough variants (`honua-gitops-kubernetes`, `honua-gitops-aws-ecs`) hand off to your GitOps repository instead of acting directly;
-they report `rollbackSupported: false`, because Honua cannot revert a workload it does not drive.
+The GitOps passthrough variant (`honua-gitops-aws-ecs`) hands off to your GitOps repository instead of acting directly;
+it reports `rollbackSupported: false`, because Honua cannot revert a workload it does not drive.
 
 Rollback is capability-gated, not assumed: the `deploy.rollback` capability is advertised only when a
 configured target's backend implements a real revert. See
@@ -155,7 +152,7 @@ configured target's backend implements a real revert. See
 rollback taxonomy.
 
 Per-target provisioning, image families, and the honua-iac modules are in
-[Cloud deployment patterns](../guides/deploy/cloud-deployments.md); the Kubernetes and AWS topology
+[Cloud deployment patterns](../guides/deploy/cloud-deployments.md); the AWS topology
 diagrams are in [Architecture diagrams](architecture-diagrams.md#10-deployment-architecture).
 
 ## Scaling
@@ -175,7 +172,7 @@ See [Authentication](../guides/secure/authentication.md) and [TLS and mTLS](../g
 - [Quickstart](../get-started/quickstart.md) — run the server with Docker Compose
 - [Protocols](protocols.md) — the full protocol-to-endpoint matrix
 - [Data model](data-model.md) — connections, layers, services, and styles
-- [Docker Compose deployment](../guides/deploy/docker-compose.md) and [Kubernetes](../guides/deploy/kubernetes.md)
+- [Docker Compose deployment](../guides/deploy/docker-compose.md)
 - [Cloud deployment patterns](../guides/deploy/cloud-deployments.md) — ECS/Fargate, EKS/AKS
 - [Upgrade and roll back](../guides/deploy/upgrade-and-rollback.md) — canary gates, rollback taxonomy
 - [Operations](../guides/deploy/backup-and-restore.md) — jobs, workflows, monitoring

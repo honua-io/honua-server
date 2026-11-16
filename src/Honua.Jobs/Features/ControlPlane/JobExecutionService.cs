@@ -52,7 +52,7 @@ internal sealed partial class JobExecutionService(
         if (RequeueOnShutdown)
         {
             // A run-to-completion execution worker has no replacement revision to drain into: the
-            // provider is terminating it (Spot interruption, eviction, a Kubernetes Job delete). Cancel
+            // provider is terminating it (Spot interruption, eviction, a provider job deletion). Cancel
             // execution now so the shutdown path hands the attempt back as Queued for the serving
             // host's reconciler to resubmit, instead of waiting out the host deadline and failing it.
             await base.StopAsync(cancellationToken).ConfigureAwait(false);

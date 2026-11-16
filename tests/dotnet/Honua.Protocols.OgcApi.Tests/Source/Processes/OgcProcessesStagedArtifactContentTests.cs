@@ -380,7 +380,7 @@ public sealed class OgcProcessesStagedArtifactStoreUnavailableTestsFixture : IAs
             ArtifactReferences = [RasterOutputJson.Serialize(descriptor)],
             Spec = new ExecutionJobSpec
             {
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "test-backend",
                 Kind = ExecutionJobKind.Geoprocessing,
                 WorkloadName = "raster.resample"
@@ -590,7 +590,7 @@ public sealed class OgcProcessesStagedArtifactContentTestsFixture : IAsyncLifeti
             ArtifactReferences = status == ExecutionJobStatus.Running ? Array.Empty<string>() : [reference],
             Spec = new ExecutionJobSpec
             {
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "test-backend",
                 Kind = ExecutionJobKind.Geoprocessing,
                 WorkloadName = "raster.resample",

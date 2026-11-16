@@ -313,7 +313,7 @@ public sealed class CommittedPostgisResultPackageTests
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "test",
                 WorkloadName = "sink.external-postgis",
                 Parameters = parameters

@@ -52,7 +52,7 @@ public sealed class OgcProcessesDismissJobTests : IAsyncLifetime
             UpdatedAt = DateTimeOffset.UtcNow,
             Spec = new ExecutionJobSpec
             {
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = LocalBatchComputeBackend.BackendId,
                 Kind = ExecutionJobKind.Geoprocessing,
                 WorkloadName = "geo-workload"
@@ -98,7 +98,7 @@ public sealed class OgcProcessesDismissJobTests : IAsyncLifetime
             CompletedAt = DateTimeOffset.UtcNow,
             Spec = new ExecutionJobSpec
             {
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = LocalBatchComputeBackend.BackendId,
                 Kind = ExecutionJobKind.Geoprocessing,
                 WorkloadName = "geo-workload"
@@ -128,7 +128,7 @@ public sealed class OgcProcessesDismissJobTests : IAsyncLifetime
             UpdatedAt = DateTimeOffset.UtcNow,
             Spec = new ExecutionJobSpec
             {
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = LocalBatchComputeBackend.BackendId,
                 Kind = ExecutionJobKind.Geoprocessing,
                 WorkloadName = "geo-workload"
@@ -171,7 +171,7 @@ public sealed class OgcProcessesDismissJobTests : IAsyncLifetime
             UpdatedAt = DateTimeOffset.UtcNow,
             Spec = new ExecutionJobSpec
             {
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = LocalBatchComputeBackend.BackendId,
                 Kind = ExecutionJobKind.Geoprocessing,
                 WorkloadName = "geo-workload"
@@ -537,7 +537,7 @@ public sealed class OgcProcessesDismissJobTests : IAsyncLifetime
             UpdatedAt = DateTimeOffset.UtcNow,
             Spec = new ExecutionJobSpec
             {
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = LocalBatchComputeBackend.BackendId,
                 Kind = ExecutionJobKind.Geoprocessing,
                 WorkloadName = "geo-workload"

@@ -540,7 +540,7 @@ public sealed class ExecutionAdmissionEvaluatorTests
             Spec = new ExecutionJobSpec
             {
                 Kind = kind,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "test-workload",
                 Parameters = parameters

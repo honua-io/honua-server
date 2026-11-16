@@ -64,7 +64,7 @@ public sealed class MultidimCoverageScanJobTests
         var other = JobWith(new ExecutionJobSpec
         {
             Kind = ExecutionJobKind.Geoprocessing,
-            TargetKind = BatchComputeTargetKind.KubernetesJob,
+            TargetKind = BatchComputeTargetKind.LocalProcess,
             Backend = "local",
             WorkloadName = "other",
             Parameters = new Dictionary<string, string>

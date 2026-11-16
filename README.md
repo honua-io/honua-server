@@ -50,8 +50,6 @@ docker run -p 8080:8080 -p 8081:8081 \
 
 `:nightly` and `:trunk` are moving evaluation tags. Pin the registry image digest for a repeatable installation and record its source revision; a dated tag or a successful historical test run does not establish release qualification. Consult the published release manifest and notes for a supported combination when one becomes available.
 
-**Kubernetes** — deploy with the Helm chart in [honua-helm](https://github.com/honua-io/honua-helm); see the [Kubernetes guide](docs/guides/deploy/kubernetes.md).
-
 **Local development** — start the Docker Compose stack with private per-install credentials:
 
 ```bash
@@ -202,7 +200,7 @@ Frequent destinations:
 |---|---|
 | Install published packages, import, publish, and query a dataset | [Quickstart](docs/get-started/quickstart.md) |
 | Build from source and see a browser map | [Source quickstart](docs/internal/developer/source-quickstart.md) |
-| Deploy to production | [Docker Compose](docs/guides/deploy/docker-compose.md) · [Kubernetes](docs/guides/deploy/kubernetes.md) · [Cloud deployments](docs/guides/deploy/cloud-deployments.md) |
+| Deploy to production | [Docker Compose](docs/guides/deploy/docker-compose.md) · [Cloud deployments](docs/guides/deploy/cloud-deployments.md) |
 | Operate, monitor, back up, scale | [Operating Honua](docs/guides/operate/README.md) · [Monitoring](docs/guides/deploy/monitoring.md) |
 | Connect a client | [Desktop GeoServices REST clients](docs/guides/connect/geoservices-desktop-clients.md) · [QGIS](docs/guides/connect/qgis.md) · [Excel/Power BI](docs/guides/connect/excel-power-bi.md) · [MapLibre](docs/guides/connect/maplibre-web-maps.md) · [AI agents (MCP)](docs/guides/connect/ai-agents-mcp.md) |
 | Migrate from GeoServices REST or GeoServer | [From GeoServices REST](docs/guides/migrate/from-geoservices-rest.md) · [From GeoServer](docs/guides/migrate/from-geoserver.md) · [GeoServices REST apps and SDKs](docs/guides/migrate/geoservices-apps-and-sdks.md) |
@@ -218,7 +216,6 @@ Honua is a family of repos around this server — the full map is in [Ecosystem]
 
 - [honua-console](https://github.com/honua-io/honua-console) — administration, Catalog, Operate, and Share over the admin API
 - [honua-studio](https://github.com/honua-io/honua-studio) — realtime conversational map and app composition over the JavaScript SDK (Preview)
-- [honua-helm](https://github.com/honua-io/honua-helm) — Helm chart, the Kubernetes deploy path
 - [honua-sdk-js](https://github.com/honua-io/honua-sdk-js) · [honua-sdk-python](https://github.com/honua-io/honua-sdk-python) · [honua-sdk-dotnet](https://github.com/honua-io/honua-sdk-dotnet) — client SDKs generated from the same admin contract
 - [honua-mobile](https://github.com/honua-io/honua-mobile) — **Experimental** reusable .NET MAUI SDK and map/control foundation for offline field workflows (Apache-2.0)
 - [honua-collect](https://github.com/honua-io/honua-collect) — **Experimental** full end-user field-collection app built on `honua-mobile` (FCL-1.0-ALv2)

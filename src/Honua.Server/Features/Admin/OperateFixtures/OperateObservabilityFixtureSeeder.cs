@@ -572,7 +572,7 @@ internal sealed partial class OperateObservabilityFixtureSeeder(
             Spec = new ExecutionJobSpec
             {
                 WorkloadId = "operate-observability-fixture",
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = FixtureBackend,
                 Kind = ExecutionJobKind.Geoprocessing,
                 WorkloadName = jobId == OperateObservabilityFixtureConstants.SucceededJobId

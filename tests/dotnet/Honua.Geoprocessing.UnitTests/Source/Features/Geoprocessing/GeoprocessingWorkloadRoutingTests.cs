@@ -26,7 +26,7 @@ public sealed partial class GeoprocessingJobServiceTests
         registry.ListAsync(Arg.Any<CancellationToken>()).Returns(new[]
         {
             RuntimeWorkload("local", null, "local"),
-            RuntimeWorkload("native", "native", "honua-kubernetes-job"),
+            RuntimeWorkload("native", "native", "test-remote-batch"),
             RuntimeWorkload("managed", "managed", "honua-aws-batch"),
         });
         var dispatcher = new GeoprocessingJobDispatcher(
@@ -235,7 +235,7 @@ public sealed partial class GeoprocessingJobServiceTests
     private static ExecutionJobDefinition[] MixedWorkloads() =>
     [
         RuntimeWorkload("local", null, "local"),
-        RuntimeWorkload("native", "native", "honua-kubernetes-job"),
+        RuntimeWorkload("native", "native", "test-remote-batch"),
         RuntimeWorkload("managed", "managed", "honua-aws-batch"),
     ];
 
@@ -245,7 +245,7 @@ public sealed partial class GeoprocessingJobServiceTests
         registry.ListAsync(Arg.Any<CancellationToken>()).Returns(new[]
         {
             RuntimeWorkload("local", null, "local"),
-            RuntimeWorkload("native", "native", "honua-kubernetes-job"),
+            RuntimeWorkload("native", "native", "test-remote-batch"),
         });
         return registry;
     }
@@ -255,7 +255,7 @@ public sealed partial class GeoprocessingJobServiceTests
         var registry = Substitute.For<IExecutionJobDefinitionRegistry>();
         registry.ListAsync(Arg.Any<CancellationToken>()).Returns(new[]
         {
-            RuntimeWorkload("native", "native", "honua-kubernetes-job"),
+            RuntimeWorkload("native", "native", "test-remote-batch"),
         });
         return registry;
     }
@@ -291,7 +291,7 @@ public sealed partial class GeoprocessingJobServiceTests
             WorkloadId = id,
             WorkloadName = id,
             Kind = ExecutionJobKind.Geoprocessing,
-            TargetKind = BatchComputeTargetKind.KubernetesJob,
+            TargetKind = BatchComputeTargetKind.LocalProcess,
             Backend = backend,
             RuntimeProfile = profile,
         };

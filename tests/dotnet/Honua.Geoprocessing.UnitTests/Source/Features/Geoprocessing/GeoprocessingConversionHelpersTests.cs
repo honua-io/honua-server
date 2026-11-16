@@ -168,7 +168,7 @@ public sealed class GeoprocessingConversionHelpersTests
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "test"
             }
@@ -197,7 +197,7 @@ public sealed class GeoprocessingConversionHelpersTests
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "test"
             }
@@ -347,7 +347,7 @@ public sealed class GeoprocessingConversionHelpersTests
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "test"
             }

@@ -12,7 +12,7 @@ backup restore. An arbitrary directory is no longer sufficient.
 
 Two providers are supported. `object-storage` keeps outputs in the deployment's S3
 or Azure Blob file storage and is the one to use when the server runs as replaceable
-tasks (ECS Fargate, Kubernetes without a shared volume); see
+tasks (ECS Fargate); see
 [Object storage provider](#object-storage-provider). The rest of this page describes
 `local` on a **shared persistent filesystem**.
 Every serving host, local worker, and independently scheduled GDAL worker must
@@ -41,7 +41,7 @@ deployments with staging disabled need no changes.
    application configuration section as JSON. Keep that marker out of
    application-generated initialization and restore it with the volume.
 3. Distribute the emitted configuration to **all** servers and workers. Only
-   `LocalRootPath` may differ. The deployment inventory, not a per-pod template,
+   `LocalRootPath` may differ. The deployment inventory, not a per-container template,
    owns the common digest. Mounting an empty replacement volume must fail startup.
    Environment variables use `Geoprocessing__OutputStaging__` followed by the field
    name; backup inventory entries use `BackupStoreReferences__0`, `__1`, etc.

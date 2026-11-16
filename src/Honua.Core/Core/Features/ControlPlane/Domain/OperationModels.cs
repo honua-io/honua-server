@@ -128,8 +128,6 @@ public enum ExecutionJobStatus
 
 public enum DeployTargetKind
 {
-    Kubernetes = 0,
-
     AwsEcs = 1,
 
     LocalCompose = 6
@@ -137,13 +135,11 @@ public enum DeployTargetKind
 
 public enum BatchComputeTargetKind
 {
-    KubernetesJob,
+    AwsBatch = 1,
 
-    AwsBatch,
+    AzureBatch = 2,
 
-    AzureBatch,
-
-    LocalProcess
+    LocalProcess = 3
 }
 
 public enum OperationPriority

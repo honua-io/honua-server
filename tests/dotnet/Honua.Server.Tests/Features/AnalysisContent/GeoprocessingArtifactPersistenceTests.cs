@@ -78,7 +78,7 @@ public sealed class GeoprocessingArtifactPersistenceTests
             ArtifactReferences = ["s3://bucket/result.geojson"],
             Spec = new ExecutionJobSpec
             {
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "test",
                 Kind = ExecutionJobKind.Geoprocessing,
                 WorkloadName = "test analysis",

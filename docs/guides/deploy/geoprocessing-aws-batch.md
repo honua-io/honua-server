@@ -1,11 +1,11 @@
 ---
 type: guide
 title: "Routing geoprocessing jobs to AWS Batch"
-description: "By default Honua runs geoprocessing (GP) jobs on the local / Kubernetes Job baseline workload (geoprocessing-local)."
+description: "By default Honua runs geoprocessing (GP) jobs on the local baseline workload (geoprocessing-local)."
 ---
 # Routing geoprocessing jobs to AWS Batch
 
-By default Honua runs geoprocessing (GP) jobs on the **local / Kubernetes Job**
+By default Honua runs geoprocessing (GP) jobs on the **local**
 baseline workload (`geoprocessing-local`). To run GP jobs on **AWS Batch**
 instead — using the Fargate job-definition pool provisioned by the
 [honua-iac](https://github.com/honua-io/honua-iac) serverless substrate — you supply the
@@ -148,7 +148,7 @@ managed → smallest tier), then overridden field-by-field by any explicit
 per-job request values supplied under the `gp.resource.*` keys (for example
 `gp.resource.vcpus`, `gp.resource.memory_mib`, `gp.resource.ephemeral_gib`,
 `gp.resource.arch`). Precedence is: explicit request &gt; per-job derived
-profile &gt; workload baseline. The local/Kubernetes baseline does **not**
+profile &gt; workload baseline. The local baseline does **not**
 carry these keys (they are meaningless off AWS Batch), preserving the GP Devkit
 local-runner spec parity.
 

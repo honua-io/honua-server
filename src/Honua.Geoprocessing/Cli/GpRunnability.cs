@@ -344,9 +344,9 @@ public static class GpRunnabilityAssessor
             Prerequisites = prerequisites,
             SupportedTargets = mode switch
             {
-                GpExecutionMode.Managed => ["local", "compose", "kubernetes-jobs", "aws-batch"],
-                GpExecutionMode.Native => ["local-container", "compose", "kubernetes-jobs", "aws-batch"],
-                GpExecutionMode.ServiceBacked => ["compose", "kubernetes-jobs", "aws-batch"],
+                GpExecutionMode.Managed => ["local", "compose", "aws-batch"],
+                GpExecutionMode.Native => ["local-container", "compose", "aws-batch"],
+                GpExecutionMode.ServiceBacked => ["compose", "aws-batch"],
                 _ => ["local-harness", "aws-batch"],
             },
         };

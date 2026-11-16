@@ -824,7 +824,7 @@ public sealed class LocalOperateEventFeedTests
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "workload-" + operationId,
                 Parameters = parameters ?? new Dictionary<string, string>()

@@ -361,7 +361,7 @@ public sealed partial class GPServerSoapEndpointsTests
         UpdatedAt = DateTimeOffset.UtcNow,
         Spec = new ExecutionJobSpec
         {
-            TargetKind = BatchComputeTargetKind.KubernetesJob,
+            TargetKind = BatchComputeTargetKind.LocalProcess,
             Backend = "local",
             Kind = ExecutionJobKind.Geoprocessing,
             WorkloadName = "soap-contract",

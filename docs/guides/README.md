@@ -88,7 +88,6 @@ Examples use `http://localhost:8080`, the repository Compose default. A quicksta
 | Select PostGIS-only or additional database stores | [Choose the serving image](deploy/choose-serving-image.md) |
 | Validate pilot prerequisites and first-hour failure modes | [Pilot onboarding runbook](deploy/pilot-onboarding-runbook.md) |
 | Run without containers for development | [Local development](deploy/local-development.md) |
-| Deploy on Kubernetes | [Kubernetes](deploy/kubernetes.md) |
 | Deploy on AWS or Azure | [Cloud deployments](deploy/cloud-deployments.md) |
 | Configure the server with environment variables | [Configuration](deploy/configuration.md) |
 | Understand the operate loop, two seats, autonomy ladder, and rollback taxonomy | [Operating Honua](operate/README.md) |

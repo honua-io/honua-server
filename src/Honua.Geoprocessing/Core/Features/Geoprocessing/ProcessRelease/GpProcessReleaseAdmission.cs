@@ -92,11 +92,7 @@ public sealed partial class GpProcessReleaseAdmission
 
         foreach (var target in binding.Targets)
         {
-            if (string.Equals(target.Kind, GpProcessReleaseActivationPolicy.KubernetesJobTarget, StringComparison.Ordinal))
-            {
-                specParams[KubernetesImageParam] = target.Image;
-            }
-            else if (string.Equals(target.Kind, GpProcessReleaseActivationPolicy.AwsBatchTarget, StringComparison.Ordinal) && target.JobDefinitionArn is not null)
+            if (string.Equals(target.Kind, GpProcessReleaseActivationPolicy.AwsBatchTarget, StringComparison.Ordinal) && target.JobDefinitionArn is not null)
             {
                 specParams[AwsBatchJobDefinitionParam] = target.JobDefinitionArn;
                 specParams[WorkerImageParam] = target.Image;

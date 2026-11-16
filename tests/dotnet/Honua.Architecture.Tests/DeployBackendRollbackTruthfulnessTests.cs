@@ -36,7 +36,7 @@ public sealed class DeployBackendRollbackTruthfulnessTests
 
     private static readonly string[] AutomaticBackends =
     [
-        "honua-kubernetes-argo-rollouts", "honua-aws-ecs-alb", "honua-compose"
+        "honua-aws-ecs-alb", "honua-compose"
     ];
 
     [Fact]
@@ -150,10 +150,8 @@ public sealed class DeployBackendRollbackTruthfulnessTests
         services.AddOptions();
         services.AddHttpClient();
         services.AddHonuaBatchAndDeployBackends();
-        services.RemoveAll<IArgoRolloutsClient>();
         services.RemoveAll<IAwsAlbClient>();
         services.RemoveAll<IAwsEcsClient>();
-        services.AddSingleton<IArgoRolloutsClient>(world);
         services.AddSingleton<IAwsAlbClient>(world);
         services.AddSingleton<IAwsEcsClient>(world);
         services.AddSingleton<IRollbackDataPlaneProbe>(world);
@@ -176,17 +174,11 @@ public sealed class DeployBackendRollbackTruthfulnessTests
         {
             "honua-aws-ecs-alb" => DeployTargetKind.AwsEcs,
             "honua-compose" => DeployTargetKind.LocalCompose,
-            _ => DeployTargetKind.Kubernetes
+            _ => throw new InvalidOperationException($"Unsupported deploy backend: {backend}")
         };
         var currentRevision = scenario == "missing-prior" ? null : Prior;
         var parameters = kind switch
         {
-            DeployTargetKind.Kubernetes => new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                [KubernetesArgoRolloutsDeployBackend.NamespaceParameter] = "honua-prod",
-                [KubernetesArgoRolloutsDeployBackend.RolloutNameParameter] = "honua-server",
-                [KubernetesArgoRolloutsDeployBackend.ContainerNameParameter] = "honua"
-            },
             DeployTargetKind.AwsEcs => new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["aws.region"] = "us-east-1",
@@ -246,12 +238,11 @@ public sealed class DeployBackendRollbackTruthfulnessTests
         string? ProviderReportedRevision, string ProviderReportedState, WorkflowOperationStatus TerminalStatus,
         IReadOnlyList<WorkflowOperationStatus> TransitionSequence, string? ReasonCode);
 
-    private sealed class ProviderWorld : IArgoRolloutsClient, IAwsAlbClient, IAwsEcsClient,
+    private sealed class ProviderWorld : IAwsAlbClient, IAwsEcsClient,
         IRollbackDataPlaneProbe, IComposeExecutorClient
     {
         private string _scenario = "exact-prior";
         private int _rollbackCalls;
-        private ArgoRolloutState _argo = Argo(Candidate, false, "candidate-hash");
         private AwsAlbListenerRuleState _alb = Alb(0, 100);
         private AwsEcsServiceState _ecs = Ecs(Candidate);
         private AwsEcsServiceState _stable = Ecs(Candidate);
@@ -262,7 +253,6 @@ public sealed class DeployBackendRollbackTruthfulnessTests
         public string Describe(string backend)
             => backend switch
             {
-                "honua-kubernetes-argo-rollouts" => $"phase={_argo.Phase};aborted={_argo.IsAborted};currentHash={_argo.CurrentPodHash ?? "<missing>"};stableHash={_argo.StableRevisionHash ?? "<missing>"};image={_argo.PodTemplateImage ?? "<missing>"}",
                 "honua-aws-ecs-alb" => $"canaryTaskDefinition={_ecs.TaskDefinitionArn ?? "<missing>"};stableTaskDefinition={_stable.TaskDefinitionArn ?? "<missing>"};status={_ecs.Status ?? "<missing>"};running={_ecs.RunningCount};desired={_ecs.DesiredCount}",
                 "honua-compose" => $"image={_composeImage};readback={_composeReadback};ok={_composeOk}",
                 _ => "<unknown>"
@@ -271,33 +261,27 @@ public sealed class DeployBackendRollbackTruthfulnessTests
         public void Configure(string backend, string scenario)
         {
             _scenario = scenario; _rollbackCalls = 0;
-            _argo = Argo(Candidate, false, "candidate-hash"); _alb = Alb(0, 100); _ecs = Ecs(Candidate); _stable = Ecs(Candidate);
+            _alb = Alb(0, 100); _ecs = Ecs(Candidate); _stable = Ecs(Candidate);
             _composeImage = Candidate;
             _composeReadback = scenario != "ambiguous-evidence";
             _composeOk = scenario is not ("ambiguous-evidence" or "hard-no-op");
-            if (backend == "honua-kubernetes-argo-rollouts" && scenario is ("candidate-healthy" or "ambiguous-evidence"))
-            {
-                _argo = ReadArgoFixture(scenario == "ambiguous-evidence" ? 1 : 0);
-            }
             if (scenario == "exact-prior") SetPrior(backend);
             else if (scenario == "different-revision") SetRevision(backend, Other);
             else if (scenario == "ambiguous-evidence")
             {
-                _argo = Argo(Candidate, true, null); _ecs = Ecs(null);
+                _ecs = Ecs(null);
             }
         }
 
         private void SetPrior(string backend)
         {
             SetRevision(backend, Prior);
-            if (backend == "honua-kubernetes-argo-rollouts") _argo = Argo(Prior, true, "prior-hash");
         }
 
         private void SetRevision(string backend, string revision)
         {
             switch (backend)
             {
-                case "honua-kubernetes-argo-rollouts": _argo = Argo(revision, true, "prior-hash"); break;
                 case "honua-aws-ecs-alb":
                     _stable = Ecs(revision);
                     _ecs = _scenario == "exact-prior" ? Ecs(Candidate) : Ecs(revision);
@@ -340,20 +324,6 @@ public sealed class DeployBackendRollbackTruthfulnessTests
         private bool ShouldFailTransiently() => _scenario == "transient-recovery" && _rollbackCalls++ == 0;
         private bool IsNoOp() => _scenario is "candidate-healthy" or "hard-no-op" or "different-revision" or "ambiguous-evidence";
 
-        public Task<ArgoRolloutState?> GetRolloutAsync(string @namespace, string name, CancellationToken cancellationToken = default) => Task.FromResult<ArgoRolloutState?>(_argo);
-        public Task<ArgoRolloutState> SetImageAsync(string @namespace, string name, string containerName, string image, CancellationToken cancellationToken = default)
-        {
-            if (!IsNoOp()) _argo = _argo with { PodTemplateImage = image };
-            return Task.FromResult(_argo);
-        }
-        public Task<ArgoRolloutState> PromoteAsync(string @namespace, string name, CancellationToken cancellationToken = default) => Task.FromResult(_argo);
-        public Task<ArgoRolloutState> AbortAsync(string @namespace, string name, CancellationToken cancellationToken = default)
-        {
-            if (ShouldFailTransiently()) throw new HttpRequestException("transient provider failure");
-            if (!IsNoOp()) _argo = Argo(Prior, true, "prior-hash");
-            return Task.FromResult(_argo);
-        }
-
         public Task<AwsAlbListenerRuleState> GetListenerRuleWeightsAsync(string ruleArn, string? region, CancellationToken cancellationToken = default) => Task.FromResult(_alb);
         public Task<AwsAlbTargetHealthState> DescribeTargetHealthAsync(string targetGroupArn, string? region, CancellationToken cancellationToken = default)
             => Task.FromResult(_scenario == "exact-prior"
@@ -384,15 +354,6 @@ public sealed class DeployBackendRollbackTruthfulnessTests
                     : RollbackFunctionalQueryVerdict.ServedOtherMarker
             });
 
-        private static ArgoRolloutState Argo(string image, bool aborted, string? hash) => new()
-        {
-            Name = "honua-server",
-            Phase = ArgoRolloutPhase.Healthy,
-            IsAborted = aborted,
-            PodTemplateImage = image,
-            CurrentPodHash = hash,
-            StableRevisionHash = hash
-        };
         private static AwsAlbListenerRuleState Alb(int canary, int stable) => new()
         {
             ListenerRuleArn = "listener-rule",
@@ -413,22 +374,5 @@ public sealed class DeployBackendRollbackTruthfulnessTests
             }]
         };
 
-        private static ArgoRolloutState ReadArgoFixture(int caseIndex)
-        {
-            var root = ArchitectureTestHelpers.ResolveRepositoryRoot();
-            var path = ArchitectureTestHelpers.CombinePath(root, "tests", "dotnet", "Honua.Architecture.Tests", "TestData", "argo-rollback-regression.json");
-            using var document = JsonDocument.Parse(File.ReadAllText(path));
-            var observation = document.RootElement.GetProperty("cases")[caseIndex]
-                .GetProperty("observations")[0];
-            return new ArgoRolloutState
-            {
-                Name = "honua-server",
-                Phase = ArgoRolloutPhase.Healthy,
-                IsAborted = observation.GetProperty("isAborted").GetBoolean(),
-                CurrentPodHash = observation.GetProperty("currentPodHash").GetString(),
-                StableRevisionHash = observation.GetProperty("stableRevisionHash").GetString(),
-                PodTemplateImage = observation.GetProperty("podTemplateImage").GetString()
-            };
-        }
     }
 }

@@ -297,8 +297,8 @@ public sealed class PostgresWorkflowOperationStoreTests(DatabaseFixtureAdapter d
             Deploy = new DeployOperationSpec
             {
                 TargetId = targetId,
-                TargetKind = DeployTargetKind.Kubernetes,
-                Backend = "honua-gitops-kubernetes",
+                TargetKind = DeployTargetKind.AwsEcs,
+                Backend = "honua-gitops-aws-ecs",
                 Environment = "production",
                 TargetName = "honua-server",
                 DesiredRevision = "sha256:" + operationId,

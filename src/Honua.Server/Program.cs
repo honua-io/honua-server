@@ -525,8 +525,6 @@ builder.Services.AddSingleton<IValidateOptions<ControlPlaneOptions>, ControlPlan
 builder.Services.AddOptions<ControlPlaneOptions>()
     .Bind(builder.Configuration.GetSection(ControlPlaneOptions.SectionName))
     .ValidateOnStart();
-builder.Services.AddOptions<KubernetesExecutionOptions>()
-    .Bind(builder.Configuration.GetSection($"{ControlPlaneOptions.SectionName}:Kubernetes"));
 builder.Services.Configure<MetadataReleaseOperationOptions>(
     builder.Configuration.GetSection(MetadataReleaseOperationOptions.SectionName));
 builder.Services.AddResilientHttpClient(
@@ -539,18 +537,6 @@ builder.Services.AddResilientHttpClient(
     "control-plane-azure",
     "control-plane-azure",
     HttpResiliencePolicies.FastApiDefaults);
-var kubernetesExecutionOptions = builder.Configuration
-    .GetSection($"{ControlPlaneOptions.SectionName}:Kubernetes")
-    .Get<KubernetesExecutionOptions>() ?? new KubernetesExecutionOptions();
-var kubernetesCaBundlePath = kubernetesExecutionOptions.CaBundlePath;
-var kubernetesInClusterAutoDetect = kubernetesExecutionOptions.InClusterAutoDetect;
-builder.Services.AddResilientHttpClient(
-    KubernetesJobClient.HttpClientName,
-    "control-plane-kubernetes",
-    HttpResiliencePolicies.FastApiDefaults,
-    configureHandler: () => KubernetesJobClient.CreatePrimaryHandler(
-        kubernetesInClusterAutoDetect,
-        kubernetesCaBundlePath));
 #if !HONUA_EXCLUDE_AZURE
 builder.Services.AddResilientHttpClient(
     AzureBatchDataPlaneClient.HttpClientName,
@@ -2214,7 +2200,7 @@ async Task RunDatabaseMigrationsAsync()
             migrationState.MarkFailed("Database migrations failed.");
 
             // In non-Development environments, re-throw so the app fails to start
-            // (gives a clear CrashLoopBackOff signal in Kubernetes) — unless degraded
+            // (reports a clear startup failure) — unless degraded
             // start is enabled and the failure is transient connectivity (#1632).
             if (error is Honua.Core.Features.Infrastructure.Domain.DatabaseSchemaCompatibilityException ||
                 (!TryEnterDegradedStart("migrations", error, migrationsPending: true)
@@ -2251,7 +2237,7 @@ async Task RunDatabaseMigrationsAsync()
         migrationState.MarkFailed("Database migrations failed.");
 
         // In non-Development environments, re-throw so the app fails to start
-        // (gives a clear CrashLoopBackOff signal in Kubernetes) — unless degraded
+        // (reports a clear startup failure) — unless degraded
         // start is enabled and the failure is transient connectivity (#1632).
         if (ex is Honua.Core.Features.Infrastructure.Domain.DatabaseSchemaCompatibilityException ||
             (!TryEnterDegradedStart("migrations", ex, migrationsPending: true)

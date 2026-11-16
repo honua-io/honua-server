@@ -63,7 +63,7 @@ public sealed class PostgresExportRetryCapacityTests(DatabaseFixtureAdapter data
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Export,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "export"
             }

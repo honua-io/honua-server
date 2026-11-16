@@ -22,7 +22,7 @@ public static class LocalBatchComputeSubstrate
                 "The local batch-compute backends require a long-lived host with durable local storage, "
                 + "but this deployment is a serverless/ephemeral substrate whose process and filesystem are "
                 + "frozen or torn down between invocations. Target a remote batch backend "
-                + "(honua-aws-batch, Azure Batch, or a Kubernetes Job) instead."),
+                + "(honua-aws-batch or Azure Batch) instead."),
             BatchComputeSubstrateProfile.MultiNode when !hasSharedWorkDir => new LocalBatchComputeCompatibility(
                 false,
                 "The local batch-compute backends track launched jobs in an in-process registry that a "

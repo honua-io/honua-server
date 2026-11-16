@@ -443,7 +443,7 @@ public sealed class EvalHarnessTests : IClassFixture<EvalHarnessFixture>
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "test",
                 WorkloadName = "operator-eval-timeout"
             }

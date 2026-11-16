@@ -97,7 +97,7 @@ internal static class TileCacheExecutionSpecBuilder
         }
 
         // Backend-specific coordinates (AWS Batch job-definition/queue ARNs,
-        // Kubernetes namespace/image overrides, target artifact bucket) are merged
+        // provider image overrides, target artifact bucket) are merged
         // last so an operator can pin them per deployment without changing code.
         foreach (var kv in options.Parameters)
         {

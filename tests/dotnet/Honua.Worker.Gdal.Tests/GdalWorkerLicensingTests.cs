@@ -101,8 +101,8 @@ public sealed class GdalWorkerLicensingTests(PostgresFixture postgres) : IClassF
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
-                Backend = "honua-kubernetes-job",
+                TargetKind = BatchComputeTargetKind.LocalProcess,
+                Backend = "test-remote-batch",
                 WorkloadName = "native",
                 RuntimeProfile = "native",
             },

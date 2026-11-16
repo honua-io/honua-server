@@ -176,7 +176,7 @@ public sealed class ProductionWorkerContainerHandoffTests(ITestOutputHelper outp
             var queuedUnrelated = (await store.GetAsync(unrelated.OperationId))!;
             (await queue.GetQueueDepthAsync()).Should().Be(1);
 
-            // Reuse exactly the launch variables stamped by Kubernetes/Batch backends.
+            // Reuse exactly the launch variables stamped by remote batch backends.
             var launch = ExecutionWorkerLaunchEnvironment.Build(assigned, 1)
                 .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
             await using var worker = new ContainerBuilder()

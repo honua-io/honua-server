@@ -104,7 +104,7 @@ public sealed class ControlPlane5625Tests
         registry.GetAsync("target-1", Arg.Any<CancellationToken>()).Returns(new DeployTargetDefinition
         {
             TargetId = "target-1",
-            TargetKind = DeployTargetKind.Kubernetes,
+            TargetKind = DeployTargetKind.AwsEcs,
             Backend = "local",
             Environment = "prod",
             TargetName = "api",
@@ -112,7 +112,7 @@ public sealed class ControlPlane5625Tests
         });
         var backend = Substitute.For<IDeployBackend>();
         backend.BackendName.Returns("local");
-        backend.TargetKind.Returns(DeployTargetKind.Kubernetes);
+        backend.TargetKind.Returns(DeployTargetKind.AwsEcs);
         backend.GetCapabilitiesAsync(Arg.Any<CancellationToken>()).Returns(new DeployBackendCapabilities());
         backend.PlanAsync(Arg.Any<DeployOperationSpec>(), Arg.Any<CancellationToken>())
             .Returns(new DeployPlan { IsReadyToSubmit = true, RequiresApproval = false });

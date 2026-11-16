@@ -7,7 +7,6 @@ This section is for people **building or extending** Honua (core contributors, a
 - **Agent Guidelines** — see `AGENTS.md` in the repository root
 - [Development Setup](development/getting-started.md) — prerequisites, installation, and first run
 - [Contributing Guide](development/contributing.md) — code style, architecture rules, PR process
-- [Local Helm Testing](development/k3d-helm.md) — handoff to the `honua-helm` repository
 
 ## Architecture
 

@@ -164,7 +164,7 @@ internal sealed partial class AzureBatchComputeBackend(
         var providerJobId = job.ProviderOperationId ?? BuildJobId(job.OperationId);
 
         // A missing account URL is adapter-surface misconfiguration, not a transient fault: return
-        // a terminal Failed observation (mirroring the Kubernetes backend's classification) so the
+        // a terminal Failed observation so the
         // reconciler can finalize the job instead of an InvalidOperationException faulting every
         // reconcile poll and leaving the record non-terminal forever.
         if (GetParameter(parameters, ParamAccountUrl) is not { } accountUrl)

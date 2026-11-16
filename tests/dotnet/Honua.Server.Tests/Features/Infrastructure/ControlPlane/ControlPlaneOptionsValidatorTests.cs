@@ -1,8 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.TestKit.Attributes;
@@ -13,6 +11,37 @@ namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 public sealed class ControlPlaneOptionsValidatorTests
 {
     private readonly ControlPlaneOptionsValidator _validator = new();
+
+    [UnitTest]
+    public void Validate_WithRetiredDeployAndBatchNumbers_FailsStartup()
+    {
+        var options = new ControlPlaneOptions
+        {
+            DeployTargets = [new DeployTargetOptions { TargetId = "retired", TargetKind = (DeployTargetKind)0 }],
+            ExecutionWorkloads = [new ExecutionWorkloadOptions { WorkloadId = "retired", TargetKind = (BatchComputeTargetKind)0 }]
+        };
+
+        var result = _validator.Validate(null, options);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains(result.Failures ?? [], failure => failure.Contains("DeployTargets:0:TargetKind", StringComparison.Ordinal));
+        Assert.Contains(result.Failures ?? [], failure => failure.Contains("ExecutionWorkloads:0:TargetKind", StringComparison.Ordinal));
+    }
+
+    [UnitTest]
+    public void BatchTargetKinds_KeepPersistedNumbers_AndRetiredNameCannotBind()
+    {
+        Assert.Equal(1, (int)BatchComputeTargetKind.AwsBatch);
+        Assert.Equal(2, (int)BatchComputeTargetKind.AzureBatch);
+        Assert.Equal(3, (int)BatchComputeTargetKind.LocalProcess);
+        Assert.False(Enum.IsDefined((BatchComputeTargetKind)0));
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ControlPlane:ExecutionWorkloads:0:TargetKind"] = "KubernetesJob"
+        }).Build();
+
+        Assert.Throws<InvalidOperationException>(() => configuration.GetSection("ControlPlane").Get<ControlPlaneOptions>());
+    }
 
     [UnitTest]
     public void Validate_WithCustomCodeWorkloadOnAwsBatch_Succeeds()
@@ -38,14 +67,13 @@ public sealed class ControlPlaneOptionsValidatorTests
 
     [Theory]
     [InlineData(BatchComputeTargetKind.LocalProcess)]
-    [InlineData(BatchComputeTargetKind.KubernetesJob)]
     [InlineData(BatchComputeTargetKind.AzureBatch)]
     [Trait("Category", "Unit")]
     public void Validate_WithCustomCodeWorkloadOnNonAwsBatchBackend_FailsStartup(BatchComputeTargetKind targetKind)
     {
         // ADR-0063: custom-code (untrusted operator code) is AWS-Batch-only. Pointing a
-        // custom-code workload at an on-host (LocalProcess / the KubernetesJob-family local
-        // backend) or any non-AWS-Batch substrate must fail startup, not silently land.
+        // custom-code workload at an on-host local process
+        // backend or any non-AWS-Batch substrate must fail startup, not silently land.
         var options = new ControlPlaneOptions
         {
             ExecutionWorkloads =
@@ -238,99 +266,6 @@ public sealed class ControlPlaneOptionsValidatorTests
     }
 
     [UnitTest]
-    public void Validate_WithMalformedKubernetesApiServerUrl_ReturnsFailure()
-    {
-        var options = new ControlPlaneOptions
-        {
-            Kubernetes = new KubernetesExecutionOptions
-            {
-                InClusterAutoDetect = false,
-                ApiServerUrl = "not-a-url"
-            }
-        };
-
-        var result = _validator.Validate(null, options);
-
-        Assert.False(result.Succeeded);
-        Assert.Contains(result.Failures ?? Array.Empty<string>(), failure => failure.Contains("ApiServerUrl") &&
-            failure.Contains("absolute URL", StringComparison.OrdinalIgnoreCase));
-    }
-
-    [UnitTest]
-    public void Validate_WithNonHttpsKubernetesApiServerUrl_ReturnsFailure()
-    {
-        var options = new ControlPlaneOptions
-        {
-            Kubernetes = new KubernetesExecutionOptions
-            {
-                InClusterAutoDetect = false,
-                ApiServerUrl = "http://cluster.example.test"
-            }
-        };
-
-        var result = _validator.Validate(null, options);
-
-        Assert.False(result.Succeeded);
-        Assert.Contains(result.Failures ?? Array.Empty<string>(), failure => failure.Contains("ApiServerUrl") &&
-            failure.Contains("https scheme", StringComparison.Ordinal));
-    }
-
-    [UnitTest]
-    public void Validate_WithAutoDetectDisabledAndNoApiServerUrl_ReturnsFailure()
-    {
-        var options = new ControlPlaneOptions
-        {
-            Kubernetes = new KubernetesExecutionOptions
-            {
-                InClusterAutoDetect = false,
-                ApiServerUrl = null
-            }
-        };
-
-        var result = _validator.Validate(null, options);
-
-        Assert.False(result.Succeeded);
-        Assert.Contains(result.Failures ?? Array.Empty<string>(), failure => failure.Contains("ApiServerUrl") &&
-            failure.Contains("InClusterAutoDetect", StringComparison.Ordinal));
-    }
-
-    [UnitTest]
-    public void Validate_WithMissingKubernetesCaBundlePath_ReturnsFailure()
-    {
-        var options = new ControlPlaneOptions
-        {
-            Kubernetes = new KubernetesExecutionOptions
-            {
-                InClusterAutoDetect = false,
-                ApiServerUrl = "https://cluster.example.test",
-                CaBundlePath = "/this/path/does/not/exist/ca.pem"
-            }
-        };
-
-        var result = _validator.Validate(null, options);
-
-        Assert.False(result.Succeeded);
-        Assert.Contains(result.Failures ?? Array.Empty<string>(), failure => failure.Contains("CaBundlePath"));
-    }
-
-    [UnitTest]
-    public void Validate_WithInClusterAutoDetect_AndNoApiServerUrl_Succeeds()
-    {
-        var options = new ControlPlaneOptions
-        {
-            Kubernetes = new KubernetesExecutionOptions
-            {
-                InClusterAutoDetect = true,
-                ApiServerUrl = null
-            }
-        };
-
-        var result = _validator.Validate(null, options);
-
-        Assert.True(result.Succeeded, string.Join(" | ", result.Failures ?? []));
-    }
-
-    [UnitTest]
     public void Validate_WithCoVersionedPlatformRelease_ReturnsSuccess()
     {
         var options = new ControlPlaneOptions
@@ -413,170 +348,13 @@ public sealed class ControlPlaneOptionsValidatorTests
         Assert.True(result.Succeeded, string.Join(" | ", result.Failures ?? []));
     }
 
-    [UnitTest]
-    public void Validate_WithMissingKubernetesBearerTokenPath_ReturnsFailure()
-    {
-        var options = new ControlPlaneOptions
-        {
-            Kubernetes = new KubernetesExecutionOptions
-            {
-                InClusterAutoDetect = false,
-                ApiServerUrl = "https://cluster.example.test",
-                BearerTokenPath = "/this/path/does/not/exist/token"
-            }
-        };
-
-        var result = _validator.Validate(null, options);
-
-        Assert.False(result.Succeeded);
-        Assert.Contains(result.Failures ?? Array.Empty<string>(), failure => failure.Contains("BearerTokenPath"));
-    }
-
-    [UnitTest]
-    public void Validate_WithExistingKubernetesBearerTokenPath_Succeeds()
-    {
-        var tempFile = Path.Join(Path.GetTempPath(), $"bearer-token-{Guid.NewGuid():N}.txt");
-        File.WriteAllText(tempFile, "test-token");
-        try
-        {
-            var options = new ControlPlaneOptions
-            {
-                Kubernetes = new KubernetesExecutionOptions
-                {
-                    InClusterAutoDetect = false,
-                    ApiServerUrl = "https://cluster.example.test",
-                    BearerTokenPath = tempFile
-                }
-            };
-
-            var result = _validator.Validate(null, options);
-
-            Assert.True(result.Succeeded, string.Join(" | ", result.Failures ?? []));
-        }
-        finally
-        {
-            File.Delete(tempFile);
-        }
-    }
-
-    [UnitTest]
-    public void Validate_WithEmptyKubernetesCaBundleFile_ReturnsFailure()
-    {
-        // An empty CA bundle silently falls back to OS trust at runtime
-        // (KubernetesJobClient swallows ImportFromPemFile failures) which fails only
-        // later as private-CA TLS errors. Options validation must refuse to start.
-        var tempFile = Path.Join(Path.GetTempPath(), $"ca-bundle-empty-{Guid.NewGuid():N}.pem");
-        File.WriteAllText(tempFile, string.Empty);
-        try
-        {
-            var options = new ControlPlaneOptions
-            {
-                Kubernetes = new KubernetesExecutionOptions
-                {
-                    InClusterAutoDetect = false,
-                    ApiServerUrl = "https://cluster.example.test",
-                    CaBundlePath = tempFile
-                }
-            };
-
-            var result = _validator.Validate(null, options);
-
-            Assert.False(result.Succeeded);
-            Assert.Contains(result.Failures ?? Array.Empty<string>(), failure =>
-                failure.Contains("CaBundlePath") &&
-                failure.Contains("PEM-encoded certificates", StringComparison.Ordinal));
-        }
-        finally
-        {
-            File.Delete(tempFile);
-        }
-    }
-
-    [UnitTest]
-    public void Validate_WithMalformedKubernetesCaBundleFile_ReturnsFailure()
-    {
-        var tempFile = Path.Join(Path.GetTempPath(), $"ca-bundle-bad-{Guid.NewGuid():N}.pem");
-        File.WriteAllText(
-            tempFile,
-            "-----BEGIN CERTIFICATE-----\nnot-a-real-base64-encoded-cert\n-----END CERTIFICATE-----\n");
-        try
-        {
-            var options = new ControlPlaneOptions
-            {
-                Kubernetes = new KubernetesExecutionOptions
-                {
-                    InClusterAutoDetect = false,
-                    ApiServerUrl = "https://cluster.example.test",
-                    CaBundlePath = tempFile
-                }
-            };
-
-            var result = _validator.Validate(null, options);
-
-            Assert.False(result.Succeeded);
-            Assert.Contains(result.Failures ?? Array.Empty<string>(), failure =>
-                failure.Contains("CaBundlePath") &&
-                (failure.Contains("PEM certificate bundle", StringComparison.Ordinal) ||
-                 failure.Contains("PEM-encoded certificates", StringComparison.Ordinal)));
-        }
-        finally
-        {
-            File.Delete(tempFile);
-        }
-    }
-
-    [UnitTest]
-    public void Validate_WithValidKubernetesCaBundleFile_Succeeds()
-    {
-        var tempFile = Path.Join(Path.GetTempPath(), $"ca-bundle-ok-{Guid.NewGuid():N}.pem");
-        File.WriteAllText(tempFile, CreateSelfSignedCaPem());
-        try
-        {
-            var options = new ControlPlaneOptions
-            {
-                Kubernetes = new KubernetesExecutionOptions
-                {
-                    InClusterAutoDetect = false,
-                    ApiServerUrl = "https://cluster.example.test",
-                    CaBundlePath = tempFile
-                }
-            };
-
-            var result = _validator.Validate(null, options);
-
-            Assert.True(result.Succeeded, string.Join(" | ", result.Failures ?? []));
-        }
-        finally
-        {
-            File.Delete(tempFile);
-        }
-    }
-
-    private static string CreateSelfSignedCaPem()
-    {
-        using var rsa = RSA.Create(2048);
-        var request = new CertificateRequest(
-            "CN=honua-test-ca",
-            rsa,
-            HashAlgorithmName.SHA256,
-            RSASignaturePadding.Pkcs1);
-        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
-        request.CertificateExtensions.Add(new X509KeyUsageExtension(
-            X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign,
-            true));
-        using var cert = request.CreateSelfSigned(
-            DateTimeOffset.UtcNow.AddDays(-1),
-            DateTimeOffset.UtcNow.AddYears(1));
-        return cert.ExportCertificatePem() + Environment.NewLine;
-    }
-
     private static ControlPlaneOptions BindWorkloads(Dictionary<string, string?> environmentOverrides)
     {
         var imageDefaults = new Dictionary<string, string?>
         {
             ["ControlPlane:ExecutionWorkloads:0:WorkloadId"] = "geoprocessing-local",
             ["ControlPlane:ExecutionWorkloads:0:Kind"] = "Geoprocessing",
-            ["ControlPlane:ExecutionWorkloads:0:TargetKind"] = "KubernetesJob",
+            ["ControlPlane:ExecutionWorkloads:0:TargetKind"] = "LocalProcess",
             ["ControlPlane:ExecutionWorkloads:0:Backend"] = "local",
             ["ControlPlane:ExecutionWorkloads:1:WorkloadId"] = "geoprocessing-aws-batch",
             ["ControlPlane:ExecutionWorkloads:1:Kind"] = "Geoprocessing",

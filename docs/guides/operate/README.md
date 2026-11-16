@@ -25,7 +25,7 @@ then have a separate authorized person approve it. Honua stages and checks a
 supported change before activation, observes it for the declared protection
 window, and either confirms success or restores and verifies the previous version.
 The terminal and optional Console show progress from the same durable server
-operation. Git branches, PRs, telemetry queries and Helm/Argo settings belong in
+operation. Git branches, PRs, telemetry queries and provider settings belong in
 advanced deployment details, not the ordinary approval flow.
 
 The [scenario's progress table](scenario.md#progress-and-protection) explains
@@ -248,8 +248,8 @@ prior revision and protection policy.
 
 | Backend family | `rollbackSupported` | What a rollback request means |
 |---|---:|---|
-| Kubernetes/ECS GitOps hand-off | `false` | Honua cannot revert the workload. The operation becomes `ManualInterventionRequired`; revert the pinned revision in the GitOps repository and verify it out of band. |
-| Argo Rollouts and direct cloud adapters that implement revert | `true` when registered/configured | Honua calls the backend rollback operation and records the observed provider outcome. It reports `RolledBack` only after the prior revision is serving, healthy and passes a configured functional query ([completion proof](../deploy/upgrade-and-rollback.md#rollback-completion-proof)). Support remains operation- and prior-revision-dependent. |
+| ECS GitOps hand-off | `false` | Honua cannot revert the workload. The operation becomes `ManualInterventionRequired`; revert the pinned revision in the GitOps repository and verify it out of band. |
+| ECS/ALB and installed Compose adapters | `true` when registered/configured | Honua calls the backend rollback operation and records the observed provider outcome. It reports `RolledBack` only after the prior revision is serving, healthy and passes a configured functional query ([completion proof](../deploy/upgrade-and-rollback.md#rollback-completion-proof)). Support remains operation- and prior-revision-dependent. |
 | Missing/unregistered backend or no prior revision | unavailable | No automatic rollback is claimed; plan/findings surfaces must direct the operator to manual recovery. |
 
 Platform version rollback moves compute back to a known revision. During a
@@ -357,7 +357,7 @@ executors. Autonomous remediation remains a release gap:
   proven automatic compensation, convergence, guardrails, and live release-gate
   evidence before the server can claim autonomous recovery for that concern.
 - GP queue depth is diagnosable, but the server does not invent a generic scale
-  action. Kubernetes HPA and cloud/serverless substrate scaling remain deployment
+  action. ECS service scaling and cloud batch substrate scaling remain deployment
   concerns; HTTP serving does not claim scale-to-zero.
 - Generic latency/error SLO breaches remain findings unless they occur inside a
   deploy operation with a known health-gated rollback path.

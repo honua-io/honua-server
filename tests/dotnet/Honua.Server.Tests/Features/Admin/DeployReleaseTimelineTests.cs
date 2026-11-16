@@ -160,7 +160,7 @@ public sealed class DeployReleaseTimelineTests : IAsyncLifetime
 
         public string BackendName => "timeline-backend";
 
-        public DeployTargetKind TargetKind => DeployTargetKind.Kubernetes;
+        public DeployTargetKind TargetKind => DeployTargetKind.AwsEcs;
 
         public Task<DeployBackendCapabilities> GetCapabilitiesAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(new DeployBackendCapabilities { SupportsRollback = true, SupportsProgressPolling = true });
@@ -197,7 +197,7 @@ public sealed class DeployReleaseTimelineTests : IAsyncLifetime
         private static readonly DeployTargetDefinition Target = new()
         {
             TargetId = "timeline-target",
-            TargetKind = DeployTargetKind.Kubernetes,
+            TargetKind = DeployTargetKind.AwsEcs,
             Backend = "timeline-backend",
             Environment = "production",
             TargetName = "honua-server",

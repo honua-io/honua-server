@@ -206,7 +206,7 @@ public sealed class OgcProcessesJobResultsTestsFixture : IAsyncLifetime
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "geometry-buffer",
                 Parameters = new Dictionary<string, string>
@@ -235,7 +235,7 @@ public sealed class OgcProcessesJobResultsTestsFixture : IAsyncLifetime
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "generalization-dissolve",
                 Parameters = new Dictionary<string, string>
@@ -261,7 +261,7 @@ public sealed class OgcProcessesJobResultsTestsFixture : IAsyncLifetime
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "geometry-buffer",
                 Parameters = new Dictionary<string, string>
@@ -285,7 +285,7 @@ public sealed class OgcProcessesJobResultsTestsFixture : IAsyncLifetime
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "multi-output",
                 Parameters = new Dictionary<string, string>
@@ -596,7 +596,7 @@ public sealed class OgcProcessesJobStatusOwnershipTestsFixture : IAsyncLifetime
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "geometry-buffer"
             }
@@ -734,7 +734,7 @@ public sealed class OgcProcessesFailedJobResultsTestsFixture : IAsyncLifetime
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "geometry-buffer",
                 Parameters = new Dictionary<string, string>

@@ -27,8 +27,8 @@ public sealed partial class DeployWorkflowServiceTests
     {
         var store = new TestWorkflowOperationStore();
         var backend = Substitute.For<IDeployBackend, ICheckpointedDeployBackend>();
-        backend.BackendName.Returns("honua-gitops-kubernetes");
-        backend.TargetKind.Returns(DeployTargetKind.Kubernetes);
+        backend.BackendName.Returns("honua-gitops-aws-ecs");
+        backend.TargetKind.Returns(DeployTargetKind.AwsEcs);
         backend.GetCapabilitiesAsync(Arg.Any<CancellationToken>()).Returns(new DeployBackendCapabilities());
         backend.PlanAsync(Arg.Any<DeployOperationSpec>(), Arg.Any<CancellationToken>())
             .Returns(new DeployPlan { IsReadyToSubmit = true });
@@ -533,7 +533,7 @@ public sealed partial class DeployWorkflowServiceTests
     public async Task Reconciler_GenericGitOpsBackend_RequiresManualConfirmation()
     {
         var store = new TestWorkflowOperationStore();
-        var backend = new KubernetesGitOpsDeployBackend(NullLogger<KubernetesGitOpsDeployBackend>.Instance);
+        var backend = new AwsEcsGitOpsDeployBackend(NullLogger<AwsEcsGitOpsDeployBackend>.Instance);
         var operation = CreateOperationRecord(status: WorkflowOperationStatus.Submitted);
         await store.TryCreateAsync(operation);
 
@@ -554,7 +554,7 @@ public sealed partial class DeployWorkflowServiceTests
         // itself (an external GitOps controller owns the revision), so RollbackAsync must FAIL LOUDLY
         // (ManualInterventionRequired) rather than return RollbackRequested — which the reconciler would
         // treat as "rollback took", reporting a rollback that never happened.
-        var backend = new KubernetesGitOpsDeployBackend(NullLogger<KubernetesGitOpsDeployBackend>.Instance);
+        var backend = new AwsEcsGitOpsDeployBackend(NullLogger<AwsEcsGitOpsDeployBackend>.Instance);
         var operation = CreateOperationRecord(status: WorkflowOperationStatus.RollbackRequested);
 
         var observation = await backend.RollbackAsync(operation);
@@ -689,7 +689,7 @@ public sealed partial class DeployWorkflowServiceTests
             });
         await store.TryCreateAsync(operation);
 
-        // The Kubernetes preset also contributes a latency signal; #4617 requires every configured
+        // The HTTP preset also contributes a latency signal; #4617 requires every configured
         // signal to carry evidence, so the fixture answers all three queries (sample, error, latency).
         var evaluator = CreateTelemetryEvaluator(
             $$$"""
@@ -1369,8 +1369,8 @@ public sealed partial class DeployWorkflowServiceTests
             Deploy = new DeployOperationSpec
             {
                 TargetId = "prod-api",
-                TargetKind = DeployTargetKind.Kubernetes,
-                Backend = "honua-gitops-kubernetes",
+                TargetKind = DeployTargetKind.AwsEcs,
+                Backend = "honua-gitops-aws-ecs",
                 Environment = "production",
                 TargetName = "honua-server",
                 ArtifactReference = "ghcr.io/honua/server",
@@ -1412,8 +1412,8 @@ public sealed partial class DeployWorkflowServiceTests
             Deploy = new DeployOperationSpec
             {
                 TargetId = "prod-api",
-                TargetKind = DeployTargetKind.Kubernetes,
-                Backend = "honua-gitops-kubernetes",
+                TargetKind = DeployTargetKind.AwsEcs,
+                Backend = "honua-gitops-aws-ecs",
                 Environment = "production",
                 TargetName = "honua-server",
                 ArtifactReference = "ghcr.io/honua/server",
@@ -1489,8 +1489,8 @@ public sealed partial class DeployWorkflowServiceTests
         private static readonly DeployTargetDefinition Target = new()
         {
             TargetId = "prod-api",
-            TargetKind = DeployTargetKind.Kubernetes,
-            Backend = "honua-gitops-kubernetes",
+            TargetKind = DeployTargetKind.AwsEcs,
+            Backend = "honua-gitops-aws-ecs",
             Environment = "production",
             TargetName = "honua-server",
             ArtifactReference = "ghcr.io/honua/server",
@@ -1660,9 +1660,9 @@ public sealed partial class DeployWorkflowServiceTests
 
         public string? SubmissionObservedRevision { get; init; }
 
-        public string BackendName => "honua-gitops-kubernetes";
+        public string BackendName => "honua-gitops-aws-ecs";
 
-        public DeployTargetKind TargetKind => DeployTargetKind.Kubernetes;
+        public DeployTargetKind TargetKind => DeployTargetKind.AwsEcs;
 
         public Task<DeployBackendCapabilities> GetCapabilitiesAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(new DeployBackendCapabilities
@@ -1719,9 +1719,9 @@ public sealed partial class DeployWorkflowServiceTests
 
         public Task StartEntered => _startEntered.Task;
 
-        public string BackendName => "honua-gitops-kubernetes";
+        public string BackendName => "honua-gitops-aws-ecs";
 
-        public DeployTargetKind TargetKind => DeployTargetKind.Kubernetes;
+        public DeployTargetKind TargetKind => DeployTargetKind.AwsEcs;
 
         public void AllowStart() => _allowStart.TrySetResult(true);
 
@@ -1773,9 +1773,9 @@ public sealed partial class DeployWorkflowServiceTests
 
     private sealed class ThrowingObserveBackend : IDeployBackend
     {
-        public string BackendName => "honua-gitops-kubernetes";
+        public string BackendName => "honua-gitops-aws-ecs";
 
-        public DeployTargetKind TargetKind => DeployTargetKind.Kubernetes;
+        public DeployTargetKind TargetKind => DeployTargetKind.AwsEcs;
 
         public Task<DeployBackendCapabilities> GetCapabilitiesAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(new DeployBackendCapabilities
@@ -1819,9 +1819,9 @@ public sealed partial class DeployWorkflowServiceTests
 
         public Task ObserveEntered => _observeEntered.Task;
 
-        public string BackendName => "honua-gitops-kubernetes";
+        public string BackendName => "honua-gitops-aws-ecs";
 
-        public DeployTargetKind TargetKind => DeployTargetKind.Kubernetes;
+        public DeployTargetKind TargetKind => DeployTargetKind.AwsEcs;
 
         public void AllowObserve() => _allowObserve.TrySetResult(true);
 
@@ -1872,9 +1872,9 @@ public sealed partial class DeployWorkflowServiceTests
 
     private sealed class ProgressingDeployBackend : IDeployBackend
     {
-        public string BackendName => "honua-gitops-kubernetes";
+        public string BackendName => "honua-gitops-aws-ecs";
 
-        public DeployTargetKind TargetKind => DeployTargetKind.Kubernetes;
+        public DeployTargetKind TargetKind => DeployTargetKind.AwsEcs;
 
         public Task<DeployBackendCapabilities> GetCapabilitiesAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(new DeployBackendCapabilities
@@ -1944,9 +1944,9 @@ public sealed partial class DeployWorkflowServiceTests
     {
         public int PromoteCount { get; private set; }
 
-        public string BackendName => "honua-gitops-kubernetes";
+        public string BackendName => "honua-gitops-aws-ecs";
 
-        public DeployTargetKind TargetKind => DeployTargetKind.Kubernetes;
+        public DeployTargetKind TargetKind => DeployTargetKind.AwsEcs;
 
         public Task<DeployBackendCapabilities> GetCapabilitiesAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(new DeployBackendCapabilities
@@ -2012,9 +2012,9 @@ public sealed partial class DeployWorkflowServiceTests
 
         public IReadOnlyList<string> AppliedCanaryWeights => _appliedCanaryWeights;
 
-        public string BackendName => "honua-gitops-kubernetes";
+        public string BackendName => "honua-gitops-aws-ecs";
 
-        public DeployTargetKind TargetKind => DeployTargetKind.Kubernetes;
+        public DeployTargetKind TargetKind => DeployTargetKind.AwsEcs;
 
         public Task<DeployBackendCapabilities> GetCapabilitiesAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(new DeployBackendCapabilities
@@ -2119,9 +2119,9 @@ public sealed partial class DeployWorkflowServiceTests
 
         public int RollbackCount => Volatile.Read(ref _rollbackCount);
 
-        public string BackendName => "honua-gitops-kubernetes";
+        public string BackendName => "honua-gitops-aws-ecs";
 
-        public DeployTargetKind TargetKind => DeployTargetKind.Kubernetes;
+        public DeployTargetKind TargetKind => DeployTargetKind.AwsEcs;
 
         public Task<DeployBackendCapabilities> GetCapabilitiesAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(new DeployBackendCapabilities { SupportsRollback = true });

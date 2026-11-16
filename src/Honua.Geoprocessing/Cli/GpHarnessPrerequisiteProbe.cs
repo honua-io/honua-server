@@ -21,9 +21,6 @@ internal static class GpHarnessPrerequisiteProbe
         return
         [
             Report("docker", lookup, "Install Docker Engine and the Compose v2 plugin, then rerun honua-gp-devkit doctor. Missing docker is reported and does not fail doctor."),
-            Report("kind", lookup, "Install kind from https://kind.sigs.k8s.io/docs/user/quick-start/, then rerun python3 scripts/ci/gp-kind-lifecycle-matrix.py. Missing kind is reported and does not fail doctor."),
-            Report("kubectl", lookup, "Install kubectl matching the kind cluster, then rerun python3 scripts/ci/gp-kind-lifecycle-matrix.py. Missing kubectl is reported and does not fail doctor."),
-            Report("helm", lookup, "Install Helm 3 from https://helm.sh/docs/intro/install/, then rerun python3 scripts/ci/gp-kind-lifecycle-matrix.py. Missing helm is reported and does not fail doctor."),
         ];
     }
 

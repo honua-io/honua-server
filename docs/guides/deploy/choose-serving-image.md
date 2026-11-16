@@ -41,7 +41,7 @@ and Snowflake retain their JIT runtime requirement. Check each provider's
    use the `-full` suffix. Confirm actual publication before use and
    retain the immutable digest for deployment and rollback.
 3. Back up the installation and follow your normal
-   [Compose](docker-compose.md), [Kubernetes](kubernetes.md), or
+   [Compose](docker-compose.md) or
    [upgrade procedure](upgrade-and-rollback.md). Changing image variant does
    not replace migration and rollback checks.
 4. After startup, inspect the authenticated capabilities manifest's data-store

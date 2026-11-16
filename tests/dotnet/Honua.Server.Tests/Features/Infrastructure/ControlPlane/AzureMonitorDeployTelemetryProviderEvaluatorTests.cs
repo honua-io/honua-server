@@ -109,7 +109,7 @@ public sealed class AzureMonitorDeployTelemetryProviderEvaluatorTests
         var decision = await evaluator.EvaluateAsync(CreateOperation(new Dictionary<string, string>
         {
             ["telemetry.connection"] = "prod-azmon",
-            ["telemetry.policy"] = "kubernetes-canary",
+            ["telemetry.policy"] = "aws-alb-canary",
             ["telemetry.prometheus.canary_job"] = "honua-canary"
         }));
 
@@ -367,8 +367,8 @@ public sealed class AzureMonitorDeployTelemetryProviderEvaluatorTests
             Deploy = new DeployOperationSpec
             {
                 TargetId = "prod-api",
-                TargetKind = DeployTargetKind.Kubernetes,
-                Backend = "honua-kubernetes-argo-rollouts",
+                TargetKind = DeployTargetKind.AwsEcs,
+                Backend = "honua-aws-ecs-alb",
                 Environment = "production",
                 TargetName = "honua-server",
                 ArtifactReference = "ghcr.io/honua/server",

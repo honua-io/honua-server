@@ -1565,7 +1565,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "gptest",
                 Parameters = new Dictionary<string, string>
@@ -1605,7 +1605,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "gptest",
                 Parameters = new Dictionary<string, string>
@@ -1718,7 +1718,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "gptest",
                 Parameters = new Dictionary<string, string>
@@ -1753,7 +1753,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "grpc-test"
                 // No gpserver.serviceId / gpserver.taskName parameters
@@ -2257,7 +2257,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
                 Spec = new ExecutionJobSpec
                 {
                     Kind = ExecutionJobKind.Geoprocessing,
-                    TargetKind = BatchComputeTargetKind.KubernetesJob,
+                    TargetKind = BatchComputeTargetKind.LocalProcess,
                     Backend = "local",
                     WorkloadName = "gp-recording",
                     Parameters = protocolMetadata != null
@@ -2304,7 +2304,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "gp-results",
                 Parameters = new Dictionary<string, string>
@@ -2426,7 +2426,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
                 Spec = new ExecutionJobSpec
                 {
                     Kind = ExecutionJobKind.Geoprocessing,
-                    TargetKind = BatchComputeTargetKind.KubernetesJob,
+                    TargetKind = BatchComputeTargetKind.LocalProcess,
                     Backend = "local",
                     WorkloadName = "gp-outsr",
                     Parameters = parameters
@@ -2603,7 +2603,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
                 Spec = new ExecutionJobSpec
                 {
                     Kind = ExecutionJobKind.Geoprocessing,
-                    TargetKind = BatchComputeTargetKind.KubernetesJob,
+                    TargetKind = BatchComputeTargetKind.LocalProcess,
                     Backend = "local",
                     WorkloadName = "gp-sync-execute",
                     Parameters = parameters
@@ -2626,7 +2626,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
                 Spec = new ExecutionJobSpec
                 {
                     Kind = ExecutionJobKind.Geoprocessing,
-                    TargetKind = BatchComputeTargetKind.KubernetesJob,
+                    TargetKind = BatchComputeTargetKind.LocalProcess,
                     Backend = "local",
                     WorkloadName = "gp-sync-execute",
                     Parameters = new Dictionary<string, string>()

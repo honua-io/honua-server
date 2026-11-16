@@ -103,7 +103,7 @@ public sealed class OgcProcessesJobKindFilterTestsFixture : IAsyncLifetime
         UpdatedAt = DateTimeOffset.UtcNow,
         Spec = new ExecutionJobSpec
         {
-            TargetKind = BatchComputeTargetKind.KubernetesJob,
+            TargetKind = BatchComputeTargetKind.LocalProcess,
             Backend = "test-backend",
             Kind = ExecutionJobKind.ExtractTransformLoad,
             WorkloadName = "etl-workload"
@@ -119,7 +119,7 @@ public sealed class OgcProcessesJobKindFilterTestsFixture : IAsyncLifetime
         UpdatedAt = DateTimeOffset.UtcNow,
         Spec = new ExecutionJobSpec
         {
-            TargetKind = BatchComputeTargetKind.KubernetesJob,
+            TargetKind = BatchComputeTargetKind.LocalProcess,
             Backend = "test-backend",
             Kind = ExecutionJobKind.Geoprocessing,
             WorkloadName = "geo-workload"

@@ -16,7 +16,7 @@ namespace Honua.CloudIntegration.Tests;
 /// ServiceURL-override + path-style seam Honua's <c>AwsS3FileStorage</c> uses to target a custom
 /// endpoint, so the LocalStack Community fixture backs a runnable test rather than sitting unused.
 ///
-/// Gated like the kind lifecycle test: when Docker is unavailable the fixture reports
+/// Gated like the other cloud-integration test: when Docker is unavailable the fixture reports
 /// <see cref="LocalStackFixture.Available"/> = false and this test skips (never fails).
 /// </summary>
 [Trait(CloudIntegrationTraits.Category, CloudIntegrationTraits.CloudIntegration)]

@@ -1142,7 +1142,7 @@ public sealed class PostgresExecutionSubstrateIntegrationTests(DatabaseFixtureAd
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = LocalBatchComputeBackend.BackendId,
                 WorkloadName = "postgres-substrate-integration"
             }

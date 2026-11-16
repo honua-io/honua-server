@@ -1309,7 +1309,7 @@ internal sealed partial class DeployWorkflowService
                 TargetId = targetId.Trim(),
                 // Backend + TargetKind participate in the fingerprint: two targets
                 // may share a TargetId string but route to different backends (e.g.
-                // kubernetes vs. cloud-run). Excluding them lets a replay for one
+                // ECS vs. Compose). Excluding them lets a replay for one
                 // backend be accepted as idempotent for another.
                 Backend = backend?.Trim(),
                 TargetKind = targetKind.ToString(),

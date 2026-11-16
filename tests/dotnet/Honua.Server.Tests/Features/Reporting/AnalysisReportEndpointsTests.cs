@@ -216,7 +216,7 @@ public sealed class AnalysisReportEndpointsHappyPathTests : IAsyncLifetime
                 Spec = new ExecutionJobSpec
                 {
                     Kind = ExecutionJobKind.Geoprocessing,
-                    TargetKind = BatchComputeTargetKind.KubernetesJob,
+                    TargetKind = BatchComputeTargetKind.LocalProcess,
                     Backend = "local",
                     WorkloadName = "reporting-happy-path"
                 }

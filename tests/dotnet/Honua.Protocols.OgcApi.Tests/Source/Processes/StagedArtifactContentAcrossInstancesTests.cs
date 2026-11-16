@@ -199,7 +199,7 @@ public sealed class StagedArtifactContentAcrossInstancesFixture : IAsyncLifetime
             ArtifactReferences = [reference],
             Spec = new ExecutionJobSpec
             {
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "test-backend",
                 Kind = ExecutionJobKind.Geoprocessing,
                 WorkloadName = "raster.resample",

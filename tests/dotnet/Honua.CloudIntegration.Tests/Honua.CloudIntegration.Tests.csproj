@@ -8,8 +8,6 @@
     runs in the dedicated nightly / explicit cloud-integration workflow.
 
     Emulated lanes are FREE (no paid token required) and tagged [Trait("Category","CloudIntegration")]:
-      * kind / k3d           : real Kubernetes-in-Docker for KubernetesJobBatchComputeBackend —
-                                success, failure, and cancellation lifecycle paths.
       * LocalStack Community  : S3 artifact round-trip and versioned artifact rollback (the free
                                 service set). Each test gates with [SkippableFact] and skips (never
                                 fails) when Docker is absent.
@@ -29,7 +27,7 @@
     <IsTestProject>true</IsTestProject>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <RootNamespace>Honua.CloudIntegration.Tests</RootNamespace>
-    <!-- These tests require a live Docker daemon (kind + LocalStack). They are correct-by-
+    <!-- These tests require a live Docker daemon (LocalStack). They are correct-by-
          construction and only executed in CI / local Docker environments. -->
   </PropertyGroup>
 

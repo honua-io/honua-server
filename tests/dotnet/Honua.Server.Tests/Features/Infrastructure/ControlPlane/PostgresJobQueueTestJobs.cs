@@ -48,7 +48,7 @@ internal static class PostgresJobQueueTestJobs
             Spec = new ExecutionJobSpec
             {
                 Kind = spec.Kind,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = spec.Backend,
                 WorkloadName = "postgres-job-queue",
                 RuntimeProfile = spec.RuntimeProfile

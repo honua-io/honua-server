@@ -7,6 +7,7 @@ using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.ControlPlane;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -14,8 +15,8 @@ namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
 public sealed partial class DeployTelemetrySignalEvaluatorTests
 {
-    [Fact]
-    public async Task EvaluateAsync_UsesDefaultKubernetesPolicy_WhenOnlyConnectionAndJobAreConfigured()
+    [UnitTest]
+    public async Task EvaluateAsync_UsesDefaultHonuaHttpPolicy_WhenOnlyConnectionAndJobAreConfigured()
     {
         var capturedQueries = new ConcurrentQueue<string>();
         var evaluator = CreateEvaluator(
@@ -23,7 +24,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
             responses: CreateSuccessfulResponses("25", "0.01", "150"));
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -50,7 +51,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
             responses: CreateSuccessfulResponses("12", "0.01", "120"));
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -168,11 +169,11 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
             responses: CreateSuccessfulResponses("42", "0.01", "100"));
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
-                ["telemetry.policy"] = "kubernetes-honua-http",
+                ["telemetry.policy"] = "honua-http",
                 ["telemetry.prometheus.job"] = "honua-prod",
                 ["telemetry.sample_count.query"] = "sum(custom_canary_requests_total)"
             }));
@@ -202,7 +203,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
             });
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -231,7 +232,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
             });
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -258,7 +259,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
             });
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -311,7 +312,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-metrics",
-                ["telemetry.policy"] = "aws-lambda-canary",
+                ["telemetry.policy"] = "aws-alb-canary",
                 ["telemetry.error_rate.query"] = "errors / requests",
                 ["telemetry.error_rate.threshold"] = "0.05",
                 ["telemetry.latency_p95.query"] = "p95",
@@ -625,7 +626,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
         var evaluator = CreateHealthProbeEvaluator(probe);
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -653,7 +654,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
             responses: CreateSuccessfulResponses("25", "0.01", "150"));
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -682,7 +683,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
             responses: CreateSuccessfulResponses("50", "0.01", "100"));
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -706,7 +707,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
         var evaluator = CreateEvaluator(capturedQueries, healthProbe: null);
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -730,7 +731,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
         var evaluator = CreateHealthProbeEvaluator(probe);
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -775,11 +776,11 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
         var evaluator = CreateEvaluator(capturedQueries);
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
-                // Unsupported preset so the built-in Kubernetes preset does not synthesize a fallback
+                // Unsupported preset so the built-in HTTP preset does not synthesize a fallback
                 // threshold; an explicit error-rate query without a threshold => invalid policy.
                 ["telemetry.policy"] = "no-such-preset",
                 ["telemetry.error_rate.query"] = "errors / requests"
@@ -801,7 +802,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
         var evaluator = CreateEvaluator(capturedQueries);
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -885,7 +886,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
         var evaluator = CreateEvaluator(capturedQueries);
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "no-such-connection",
@@ -909,7 +910,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
         var evaluator = CreateEvaluator(capturedQueries);
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "no-such-connection",
@@ -936,7 +937,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
             responses: ["""{"status":"success","data":{"resultType":"vector","result":[]}}"""]);
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -965,7 +966,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
             responses: CreateSuccessfulResponses("25", "0.01", "150"));
 
         var operation = CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -996,7 +997,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
             responses: CreateSuccessfulResponses("25", "0.01", "150"));
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -1102,7 +1103,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
             responses: CreateSuccessfulResponses("25", "NaN", "150"));
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -1127,7 +1128,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
             responses: CreateSuccessfulResponses("25", infiniteValue, "150"));
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -1152,7 +1153,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
             responses: [ambiguousResponse]);
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -1178,7 +1179,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
             responses: [staleResponse]);
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -1209,7 +1210,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
             ]);
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -1235,7 +1236,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
         var evaluator = CreateEvaluator(capturedQueries, responses: [response]);
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -1263,7 +1264,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
             ]);
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -1284,7 +1285,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
         var evaluator = CreateEvaluator(capturedQueries);
 
         var operation = CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -1314,7 +1315,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
         var evaluator = CreateEvaluator(capturedQueries, responses: CreateSuccessfulResponses("3", "0", "10"));
 
         var operation = CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -1340,7 +1341,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
         var evaluator = CreateEvaluator(capturedQueries, responses: CreateSuccessfulResponses("25", "-0.2", "150"));
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -1361,7 +1362,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
         var capturedQueries = new ConcurrentQueue<string>();
         var evaluator = CreateEvaluator(capturedQueries, statusCode: outageStatus);
         var operation = CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -1390,7 +1391,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
         var capturedQueries = new ConcurrentQueue<string>();
         var evaluator = CreateEvaluator(capturedQueries, responses: CreateSuccessfulResponses("25", "0.01", "150"));
         var operation = CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -1413,7 +1414,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
         var capturedQueries = new ConcurrentQueue<string>();
         var evaluator = CreateEvaluator(capturedQueries, responses: CreateSuccessfulResponses("25", "0.01", "150"));
         var operation = CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -1441,7 +1442,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
         var evaluator = CreateEvaluator(capturedQueries, healthProbe: probe);
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.policy"] = "health-only",
@@ -1464,7 +1465,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
         var evaluator = CreateEvaluator(capturedQueries, healthProbe: probe);
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.policy"] = "health-only",
@@ -1484,7 +1485,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
         var evaluator = CreateEvaluator(capturedQueries);
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.policy"] = "health-only",
@@ -1507,7 +1508,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
         var evaluator = CreateEvaluator(capturedQueries, healthProbe: probe);
 
         var decision = await evaluator.EvaluateAsync(CreateOperation(
-            DeployTargetKind.Kubernetes,
+            DeployTargetKind.AwsEcs,
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-prom",
@@ -1810,7 +1811,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
             {
                 TargetId = "prod-api",
                 TargetKind = targetKind,
-                Backend = "honua-gitops-kubernetes",
+                Backend = "honua-gitops-aws-ecs",
                 Environment = "production",
                 TargetName = "honua-server",
                 ArtifactReference = "ghcr.io/honua/server",

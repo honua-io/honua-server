@@ -65,7 +65,7 @@ public sealed partial class PostgresUniversalProgressStoreTests
         Spec = new ExecutionJobSpec
         {
             Kind = ExecutionJobKind.GeoservicesImport,
-            TargetKind = BatchComputeTargetKind.KubernetesJob,
+            TargetKind = BatchComputeTargetKind.LocalProcess,
             Backend = "local",
             WorkloadName = "import"
         }

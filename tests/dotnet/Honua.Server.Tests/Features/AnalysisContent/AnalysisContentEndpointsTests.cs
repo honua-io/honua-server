@@ -671,7 +671,7 @@ public sealed class AnalysisContentEndpointsTests : IAsyncLifetime
                 ErrorMessage = errorMessage,
                 Spec = new ExecutionJobSpec
                 {
-                    TargetKind = BatchComputeTargetKind.KubernetesJob,
+                    TargetKind = BatchComputeTargetKind.LocalProcess,
                     Backend = "test",
                     Kind = ExecutionJobKind.Geoprocessing,
                     WorkloadName = "test geoprocessing",

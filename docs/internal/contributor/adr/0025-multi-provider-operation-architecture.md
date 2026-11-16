@@ -183,6 +183,6 @@ internals.
   execution jobs.
 - Implement Redis-backed operation stores with lease semantics.
 - Add deploy backend adapters for Kubernetes and AWS ECS.
-- Add batch compute backend adapters for AWS Batch (the Kubernetes Jobs adapter ships as `honua-kubernetes-job`).
+- Add batch compute backend adapters for AWS Batch.
 - Add control-plane endpoints for planning, submission, observation, and
   rollback based on the workflow operation model.

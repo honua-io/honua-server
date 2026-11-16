@@ -200,7 +200,7 @@ internal sealed class ImportExecutionJobQueue<TRequest, TProgress>
             Spec = new ExecutionJobSpec
             {
                 Kind = _spec.Kind,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = LocalBackend,
                 WorkloadName = submission.WorkloadName,
                 Parameters = new Dictionary<string, string>(StringComparer.Ordinal)

@@ -43,7 +43,7 @@ the `local` backend.
       "Backend": "honua-aws-batch",
 
       // Backend family used to resolve the adapter.
-      //   KubernetesJob | AwsBatch | AzureBatch
+      //   LocalProcess | AwsBatch | AzureBatch
       "TargetKind": "AwsBatch",
 
       // Container image / artifact reference for the worker (ignored by "local").

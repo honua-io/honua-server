@@ -694,9 +694,6 @@ jobs:
           scripts/ci/validate-ci-router.sh
           bash scripts/ci/validate-single-merge-authority.sh
 
-      - name: Validate Kubernetes operator guide contract
-        run: scripts/ci/check-kubernetes-guide.sh
-
       # Source/config URL checks run after merge after the routing and recovery guards.
       - name: Verify runtime documentation links and anchors
         run: |

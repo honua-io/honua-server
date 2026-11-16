@@ -97,6 +97,21 @@ public sealed partial class RemovedDeployTargetAbsenceTests
             .Should().BeEmpty("no project or props file may reference the Lambda SDK or Lambda hosting packages");
     }
 
+    [ArchitectureTest]
+    public void Source_ShouldNotShipKubernetesOrArgoBackends()
+    {
+        var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
+        var files = Directory.EnumerateFiles(Path.Join(repositoryRoot, "src"), "*", SearchOption.AllDirectories)
+            .Where(path => !IsBuildOutput(path))
+            .ToArray();
+
+        files.Where(path => KubernetesBackendName().IsMatch(Path.GetFileName(path)))
+            .Should().BeEmpty("retired Kubernetes and Argo deploy or batch backends must stay removed");
+        files.Where(path => path.EndsWith(".cs", StringComparison.Ordinal))
+            .Where(path => KubernetesBackendCode().IsMatch(File.ReadAllText(path)))
+            .Should().BeEmpty("retired provider types and target kinds must not return to the source");
+    }
+
     private static string[] ProjectFiles()
     {
         var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
@@ -128,4 +143,10 @@ public sealed partial class RemovedDeployTargetAbsenceTests
 
     [GeneratedRegex(@"AWSSDK\.Lambda|Amazon\.Lambda\.", RegexOptions.CultureInvariant)]
     private static partial Regex LambdaPackage();
+
+    [GeneratedRegex(@"Kubernetes(Job|Argo|GitOps|ApiRequest)|ArgoRollouts", RegexOptions.CultureInvariant)]
+    private static partial Regex KubernetesBackendName();
+
+    [GeneratedRegex(@"\b(class|record|struct|interface|enum)\s+I?(Kubernetes(Job|Argo|GitOps|ApiRequest)|ArgoRollout)\w*|DeployTargetKind\.Kubernetes|BatchComputeTargetKind\.KubernetesJob", RegexOptions.CultureInvariant)]
+    private static partial Regex KubernetesBackendCode();
 }

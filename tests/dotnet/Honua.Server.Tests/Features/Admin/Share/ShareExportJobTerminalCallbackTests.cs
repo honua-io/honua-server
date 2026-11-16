@@ -237,7 +237,7 @@ public sealed class ShareExportJobTerminalCallbackTests
             Spec = new ExecutionJobSpec
             {
                 Kind = kind,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = $"share-export:{ExportId}",
                 Parameters = new Dictionary<string, string>(StringComparer.Ordinal)

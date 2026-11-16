@@ -347,7 +347,7 @@ public sealed partial class OpsFindingsServiceTests
             },
             DeployTargets =
             [
-                new DeployTargetOptions { TargetId = "serving-a", ArtifactReference = "registry/honua-serving:OLD" },
+                new DeployTargetOptions { TargetKind = DeployTargetKind.AwsEcs, TargetId = "serving-a", ArtifactReference = "registry/honua-serving:OLD" },
             ],
         };
         var service = CreateService(controlPlaneOptions: controlPlane);
@@ -964,7 +964,7 @@ public sealed partial class OpsFindingsServiceTests
                 ServingArtifactReference = "registry/honua-serving:2026.07.0",
                 Workers = [new PlatformReleaseWorkerImageOptions { ArtifactReference = "registry/honua-worker:2026.07.0" }],
             },
-            DeployTargets = [new DeployTargetOptions { TargetId = "serving-a" }],
+            DeployTargets = [new DeployTargetOptions { TargetKind = DeployTargetKind.AwsEcs, TargetId = "serving-a" }],
         };
         var workflowStore = Substitute.For<IWorkflowOperationStore>();
         workflowStore.GetMostRecentSucceededDeployByTargetAsync("serving-a", Arg.Any<CancellationToken>())
@@ -994,7 +994,7 @@ public sealed partial class OpsFindingsServiceTests
                 ServingArtifactReference = "registry/honua-serving:2026.07.0",
                 Workers = [new PlatformReleaseWorkerImageOptions { ArtifactReference = "registry/honua-worker:2026.07.0" }],
             },
-            DeployTargets = [new DeployTargetOptions { TargetId = "serving-a" }],
+            DeployTargets = [new DeployTargetOptions { TargetKind = DeployTargetKind.AwsEcs, TargetId = "serving-a" }],
         };
         var workflowStore = Substitute.For<IWorkflowOperationStore>();
         workflowStore.GetMostRecentSucceededDeployByTargetAsync("serving-a", Arg.Any<CancellationToken>())
@@ -1020,7 +1020,7 @@ public sealed partial class OpsFindingsServiceTests
                 ServingArtifactReference = "registry/honua-serving:2026.07.0",
                 Workers = [new PlatformReleaseWorkerImageOptions { ArtifactReference = "registry/honua-worker:2026.07.0" }],
             },
-            DeployTargets = [new DeployTargetOptions { TargetId = "serving-a" }],
+            DeployTargets = [new DeployTargetOptions { TargetKind = DeployTargetKind.AwsEcs, TargetId = "serving-a" }],
         };
         var workflowStore = Substitute.For<IWorkflowOperationStore>();
         workflowStore.GetMostRecentSucceededDeployByTargetAsync("serving-a", Arg.Any<CancellationToken>())
@@ -1046,7 +1046,7 @@ public sealed partial class OpsFindingsServiceTests
                 ServingArtifactReference = "registry/honua-serving:2026.07.0",
                 Workers = [new PlatformReleaseWorkerImageOptions { ArtifactReference = "registry/honua-worker:2026.07.0" }],
             },
-            DeployTargets = [new DeployTargetOptions { TargetId = "serving-pinned", ArtifactReference = "registry/honua-serving:PINNED" }],
+            DeployTargets = [new DeployTargetOptions { TargetKind = DeployTargetKind.AwsEcs, TargetId = "serving-pinned", ArtifactReference = "registry/honua-serving:PINNED" }],
         };
         var workflowStore = Substitute.For<IWorkflowOperationStore>();
         var service = CreateService(controlPlaneOptions: controlPlane, workflowStore: workflowStore);
@@ -1063,7 +1063,7 @@ public sealed partial class OpsFindingsServiceTests
     {
         var controlPlane = new ControlPlaneOptions
         {
-            DeployTargets = [new DeployTargetOptions { TargetId = "serving-a" }],
+            DeployTargets = [new DeployTargetOptions { TargetKind = DeployTargetKind.AwsEcs, TargetId = "serving-a" }],
         };
         var workflowStore = Substitute.For<IWorkflowOperationStore>();
         var service = CreateService(controlPlaneOptions: controlPlane, workflowStore: workflowStore);
@@ -1562,7 +1562,7 @@ public sealed partial class OpsFindingsServiceTests
                 ServingArtifactReference = "registry/honua-serving:2026.07.0",
                 Workers = [new PlatformReleaseWorkerImageOptions { ArtifactReference = "registry/honua-worker:2026.07.0" }],
             },
-            DeployTargets = [new DeployTargetOptions { TargetId = "serving-a" }],
+            DeployTargets = [new DeployTargetOptions { TargetKind = DeployTargetKind.AwsEcs, TargetId = "serving-a" }],
         };
         var workflowStore = Substitute.For<IWorkflowOperationStore>();
         workflowStore.GetMostRecentSucceededDeployByTargetAsync("serving-a", Arg.Any<CancellationToken>())
@@ -1809,7 +1809,7 @@ public sealed partial class OpsFindingsServiceTests
             Deploy = new DeployOperationSpec
             {
                 TargetId = targetId,
-                TargetKind = DeployTargetKind.Kubernetes,
+                TargetKind = DeployTargetKind.AwsEcs,
                 Backend = "k8s",
                 Environment = "prod",
                 TargetName = "serving",
@@ -1833,7 +1833,7 @@ public sealed partial class OpsFindingsServiceTests
             Deploy = new DeployOperationSpec
             {
                 TargetId = $"target-{operationId}",
-                TargetKind = DeployTargetKind.Kubernetes,
+                TargetKind = DeployTargetKind.AwsEcs,
                 Backend = "k8s",
                 Environment = "prod",
                 TargetName = "serving",

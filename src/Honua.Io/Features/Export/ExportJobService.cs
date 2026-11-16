@@ -127,7 +127,7 @@ internal sealed class ExportJobService(
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Export,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = LocalBackend,
                 WorkloadName = $"export:{job.Format}:{job.ServiceName}:{job.ServiceLayerIndex}",
                 Parameters = new Dictionary<string, string>(StringComparer.Ordinal)

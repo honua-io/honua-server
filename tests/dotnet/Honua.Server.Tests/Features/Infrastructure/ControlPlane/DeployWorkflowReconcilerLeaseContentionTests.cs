@@ -328,8 +328,8 @@ public sealed class DeployWorkflowReconcilerLeaseContentionTests
             Deploy = new DeployOperationSpec
             {
                 TargetId = "prod-ecs",
-                TargetKind = DeployTargetKind.Kubernetes,
-                Backend = "honua-gitops-kubernetes",
+                TargetKind = DeployTargetKind.AwsEcs,
+                Backend = "honua-gitops-aws-ecs",
                 Environment = "production",
                 TargetName = "honua-server",
                 ArtifactReference = "ghcr.io/honua/server",
@@ -348,9 +348,9 @@ public sealed class DeployWorkflowReconcilerLeaseContentionTests
 
         public int ObserveCalls => Volatile.Read(ref _observeCalls);
 
-        public string BackendName => "honua-gitops-kubernetes";
+        public string BackendName => "honua-gitops-aws-ecs";
 
-        public DeployTargetKind TargetKind => DeployTargetKind.Kubernetes;
+        public DeployTargetKind TargetKind => DeployTargetKind.AwsEcs;
 
         public Task<DeployBackendCapabilities> GetCapabilitiesAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(new DeployBackendCapabilities
@@ -414,8 +414,8 @@ public sealed class DeployWorkflowReconcilerLeaseContentionTests
         public int PreparationCount { get; private set; }
         public int ActivationCount { get; private set; }
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public string BackendName => "honua-gitops-kubernetes";
-        public DeployTargetKind TargetKind => DeployTargetKind.Kubernetes;
+        public string BackendName => "honua-gitops-aws-ecs";
+        public DeployTargetKind TargetKind => DeployTargetKind.AwsEcs;
         public bool RequiresCheckpoint(WorkflowOperationRecord operation) => true;
         public async Task<DeployCheckpoint> PrepareCheckpointAsync(WorkflowOperationRecord operation, CancellationToken cancellationToken)
         {
@@ -491,8 +491,8 @@ public sealed class DeployWorkflowReconcilerLeaseContentionTests
         private static readonly DeployTargetDefinition Target = new()
         {
             TargetId = "prod-ecs",
-            TargetKind = DeployTargetKind.Kubernetes,
-            Backend = "honua-gitops-kubernetes",
+            TargetKind = DeployTargetKind.AwsEcs,
+            Backend = "honua-gitops-aws-ecs",
             Environment = "production",
             TargetName = "honua-server",
             ArtifactReference = "ghcr.io/honua/server",

@@ -70,8 +70,8 @@ public sealed partial class DeployWorkflowServiceTests
     private static IDeployBackend CreateAdmissionHeldRampBackend(bool providerFailure)
     {
         var backend = Substitute.For<IDeployBackend, ICheckpointedDeployBackend>();
-        backend.BackendName.Returns("honua-gitops-kubernetes");
-        backend.TargetKind.Returns(DeployTargetKind.Kubernetes);
+        backend.BackendName.Returns("honua-gitops-aws-ecs");
+        backend.TargetKind.Returns(DeployTargetKind.AwsEcs);
         ((ICheckpointedDeployBackend)backend).RequiresCheckpoint(Arg.Any<WorkflowOperationRecord>()).Returns(true);
         backend.StartAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
             .Returns<Task<DeploySubmissionResult>>(_ => throw new DeployAdmissionBlockedException("Deployment alarms are not OK."));

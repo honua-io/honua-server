@@ -34,7 +34,6 @@ public sealed class GpProcessReleaseEnvironmentResolver
                 var kind = definition.TargetKind switch
                 {
                     BatchComputeTargetKind.AwsBatch => GpProcessReleaseActivationPolicy.AwsBatchTarget,
-                    BatchComputeTargetKind.KubernetesJob => GpProcessReleaseActivationPolicy.KubernetesJobTarget,
                     _ => null,
                 };
                 if (kind is not null && !string.IsNullOrWhiteSpace(definition.ArtifactReference))

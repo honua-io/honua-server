@@ -791,7 +791,7 @@ public sealed partial class CapabilityManifestEndpointTests
     {
         var backend = Substitute.For<IDeployBackend>();
         backend.BackendName.Returns("test-rollback");
-        backend.TargetKind.Returns(DeployTargetKind.Kubernetes);
+        backend.TargetKind.Returns(DeployTargetKind.AwsEcs);
         backend.GetCapabilitiesAsync(Arg.Any<CancellationToken>()).Returns(
             new DeployBackendCapabilities { SupportsRollback = true });
         var fixture = CreateManifestFixture()
@@ -836,7 +836,7 @@ public sealed partial class CapabilityManifestEndpointTests
     {
         var backend = Substitute.For<IDeployBackend>();
         backend.BackendName.Returns("test-rollback");
-        backend.TargetKind.Returns(DeployTargetKind.Kubernetes);
+        backend.TargetKind.Returns(DeployTargetKind.AwsEcs);
         backend.GetCapabilitiesAsync(Arg.Any<CancellationToken>()).Returns(
             new DeployBackendCapabilities { SupportsRollback = true });
         var fixture = CreateManifestFixture()
@@ -1020,7 +1020,7 @@ public sealed partial class CapabilityManifestEndpointTests
     {
         var backend = Substitute.For<IDeployBackend>();
         backend.BackendName.Returns(name);
-        backend.TargetKind.Returns(DeployTargetKind.Kubernetes);
+        backend.TargetKind.Returns(DeployTargetKind.AwsEcs);
         if (probeFails)
         {
             backend.GetCapabilitiesAsync(Arg.Any<CancellationToken>())
@@ -1040,7 +1040,7 @@ public sealed partial class CapabilityManifestEndpointTests
         {
             TargetId = targetId,
             Backend = backend,
-            TargetKind = DeployTargetKind.Kubernetes,
+            TargetKind = DeployTargetKind.AwsEcs,
             Environment = environment
         };
 
@@ -1055,7 +1055,7 @@ public sealed partial class CapabilityManifestEndpointTests
             Deploy = new DeployOperationSpec
             {
                 TargetId = targetId,
-                TargetKind = DeployTargetKind.Kubernetes,
+                TargetKind = DeployTargetKind.AwsEcs,
                 Backend = "rollback-auto",
                 Environment = "test",
                 TargetName = targetId,

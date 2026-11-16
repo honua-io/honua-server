@@ -436,7 +436,7 @@ internal static partial class CorsLog
 
     /// <summary>
     /// Log when Development CORS is refused because the process appears to be running inside
-    /// a container or Kubernetes-managed environment. This prevents a misconfigured
+    /// a container environment. This prevents a misconfigured
     /// ASPNETCORE_ENVIRONMENT from exposing AllowAnyOrigin on a hosted deployment.
     /// </summary>
     [LoggerMessage(

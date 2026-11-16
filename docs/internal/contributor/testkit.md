@@ -632,12 +632,6 @@ Runs in `.github/workflows/cloud-integration-harness.yml` (nightly + manual). Al
 |----------|---------|----------|
 | `S3ArtifactRoundTripCloudIntegrationTests` | `AwsS3FileStorage` ServiceURL seam | LocalStack Community S3 |
 | `S3ArtifactRollbackCloudIntegrationTests` | versioned-artifact rollback (enable versioning → publish v1/v2 → delete bad version → prior promoted live) | LocalStack Community S3 |
-| `KubernetesJobLifecycleCloudIntegrationTests` | `KubernetesJobBatchComputeBackend` submit → succeeded | kind (real Kubernetes-in-Docker) |
-| `KubernetesJobNegativePathCloudIntegrationTests` | same backend: non-zero exit → `Failed`; cancel running Job → `Cancelled` | kind |
-
-The kind lane builds three busybox worker images (`/bin/true`, `/bin/false`, `/bin/sleep`) loaded
-with `ImagePullPolicy=Never`; the backend's `BuildManifest` sets no container command, so each
-image self-selects behaviour via its `ENTRYPOINT`.
 
 ### Local-substrate lane — `Category=LocalSubstrate` (ADR-0060 §Verification, #2166 / #2457)
 

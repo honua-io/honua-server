@@ -51,15 +51,15 @@ public sealed class DeployWorkflowReconcilerPromotionGateTests
     {
         var store = new InMemoryWorkflowOperationStore();
         var backend = new RecordingDeployBackend(
-            DeployTargetKind.Kubernetes,
-            "honua-gitops-kubernetes",
+            DeployTargetKind.AwsEcs,
+            "honua-gitops-aws-ecs",
             observe: new DeployObservation
             {
                 Status = WorkflowOperationStatus.Reconciling,
                 PromotionRecommended = true,
                 Message = "Canary paused awaiting the gate."
             });
-        var operation = CreateOperation(DeployTargetKind.Kubernetes, "honua-gitops-kubernetes");
+        var operation = CreateOperation(DeployTargetKind.AwsEcs, "honua-gitops-aws-ecs");
         await store.TryCreateAsync(operation);
 
         var reconciler = CreateReconciler(store, backend);

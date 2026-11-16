@@ -1784,7 +1784,7 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
             // spec builder so the durable spec — parameter bag AND envelope — is
             // identical to the one the GP Devkit local runner produces for the same
             // plan (issue #2180). The per-job resource profile is NOT projected here: the
-            // batch.* sizing keys are meaningless to the local/Kubernetes baseline and would
+            // batch.* sizing keys are meaningless to the local baseline and would
             // break the local-runner spec-parity invariant.
             return GeoprocessingSpecBuilder.BuildNoWorkloadSpec(plan, specParams, requiredRuntimeProfile);
         }

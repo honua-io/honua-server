@@ -36,7 +36,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
     internal const string RulePlatformReleaseRuntimeDivergence = "platform-release-runtime-divergence";
     internal const string RuleCdnPurgeBudget = "cdn-purge-budget";
 
-    // BackendName of the in-process baseline batch backend (which reports a KubernetesJob target kind).
+    // BackendName of the in-process baseline batch backend (which reports a LocalProcess target kind).
     private const string InProcessLocalBackendName = "local";
 
     private const string WorkflowOperationStoreBackendId = "workflow-operation-store";

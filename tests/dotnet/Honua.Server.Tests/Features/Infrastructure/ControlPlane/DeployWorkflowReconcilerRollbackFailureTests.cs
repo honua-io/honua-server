@@ -279,8 +279,8 @@ public sealed class DeployWorkflowReconcilerRollbackFailureTests
             Deploy = new DeployOperationSpec
             {
                 TargetId = "prod-ecs",
-                TargetKind = DeployTargetKind.Kubernetes,
-                Backend = "honua-gitops-kubernetes",
+                TargetKind = DeployTargetKind.AwsEcs,
+                Backend = "honua-gitops-aws-ecs",
                 Environment = "production",
                 TargetName = "honua-server",
                 ArtifactReference = "ghcr.io/honua/server",
@@ -311,9 +311,9 @@ public sealed class DeployWorkflowReconcilerRollbackFailureTests
 
         public int RollbackCalls { get; private set; }
 
-        public string BackendName => "honua-gitops-kubernetes";
+        public string BackendName => "honua-gitops-aws-ecs";
 
-        public DeployTargetKind TargetKind => DeployTargetKind.Kubernetes;
+        public DeployTargetKind TargetKind => DeployTargetKind.AwsEcs;
 
         public Task<DeployBackendCapabilities> GetCapabilitiesAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(new DeployBackendCapabilities
@@ -365,8 +365,8 @@ public sealed class DeployWorkflowReconcilerRollbackFailureTests
         private static readonly DeployTargetDefinition Target = new()
         {
             TargetId = "prod-ecs",
-            TargetKind = DeployTargetKind.Kubernetes,
-            Backend = "honua-gitops-kubernetes",
+            TargetKind = DeployTargetKind.AwsEcs,
+            Backend = "honua-gitops-aws-ecs",
             Environment = "production",
             TargetName = "honua-server",
             ArtifactReference = "ghcr.io/honua/server",

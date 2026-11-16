@@ -133,7 +133,7 @@ public sealed class PostgresJobExecutionResilienceTests
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = LocalBatchComputeBackend.BackendId,
                 WorkloadName = "postgres-restart-resilience"
             }

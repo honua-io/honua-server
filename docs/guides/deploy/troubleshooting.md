@@ -49,15 +49,11 @@ shell (`busybox`, or one from your own registry). The Honua images are chiseled 
 ```bash
 sh scripts/operations/check-cpu-baseline.sh                       # on the host
 docker run --rm -i busybox sh -s < scripts/operations/check-cpu-baseline.sh
-kubectl run honua-cpu-check --rm -i --restart=Never --image=busybox \
-  --command -- sh -s < scripts/operations/check-cpu-baseline.sh   # on one cluster node
 ```
 
 No output means the baseline is met. Otherwise it names the missing features. By default it
 only warns; `HONUA_CPU_PREFLIGHT=enforce` makes it exit 3 (for scripted installs), and
-`HONUA_CPU_PREFLIGHT=off` skips it. In a container, pass it with `-e` (Docker) or `--env`
-(`kubectl run`). `kubectl run` checks the one node the scheduler picks: repeat it per node
-pool, pinning each run with `--overrides='{"spec":{"nodeSelector":{...}}}'`.
+`HONUA_CPU_PREFLIGHT=off` skips it. In a Docker container, pass it with `-e`. Repeat the check on each host class used for deployment.
 
 To fix a VM, present the host CPU or an x86-64-v2 model to the guest, then restart the VM:
 
@@ -136,7 +132,7 @@ Connectivity check: `psql -h db.example.com -U honua -d honua -c "SELECT 1;"` an
 | 401 on anonymous reads (tiles, features) that "should be public" | Anonymous access is denied until a service access policy allows it | `PUT /api/v1/admin/services/{serviceId}/access-policy` with `{"allowAnonymous": true}` |
 | OIDC 401 | Provider not configured or issuer mismatch | Set `Oidc:Enabled=true`, configure a provider (`Oidc:Generic`, `Oidc:AzureAd`, `Oidc:Google`), check the authority URL against the discovery document, and sync system time |
 | OIDC 403 | Token lacks an admin role | Map the role claim with `Oidc:ClaimsMapping:RoleClaimType` and set `Oidc:AdminRoles` |
-| Browser calls blocked (CORS error in console) | Dev permissive CORS is force-disabled inside containers/Kubernetes unless origins are configured explicitly | Set `Cors__AllowedOrigins__0` to the page's exact origin (scheme + host + port); the repo-root dev compose wires `HONUA_DEV_CORS_ORIGIN` to that setting |
+| Browser calls blocked (CORS error in console) | Dev permissive CORS is force-disabled inside containers unless origins are configured explicitly | Set `Cors__AllowedOrigins__0` to the page's exact origin (scheme + host + port); the repo-root dev compose wires `HONUA_DEV_CORS_ORIGIN` to that setting |
 
 ## Rate limiting
 
@@ -220,7 +216,7 @@ A missing command or event is missing evidence, not proof a step never ran.
 For local built-in functions, run the devkit's `doctor --managed-only --json`,
 then execute the failing function with the same parameters and input CRS.
 Use `--real-worker` for native worker fidelity. The doctor image probe alone
-does not execute GDAL or qualify a Kubernetes/AWS target.
+does not execute GDAL or qualify an AWS Batch target.
 
 For custom code, use the
 [Python](https://github.com/honua-io/honua-samples/tree/4efc272e58789ec17ebec2125cec06304b2ce4e4/templates/gp-python/README.md) and [.NET](https://github.com/honua-io/honua-samples/tree/4efc272e58789ec17ebec2125cec06304b2ce4e4/templates/gp-dotnet/README.md) templates.
@@ -258,9 +254,9 @@ capabilities and are not provided by these local commands.
 
 Use these steps when `HonuaServiceDown` fires or normal triage cannot restore readiness. Preserve logs and the failing instance when possible; a restart can erase the best evidence.
 
-1. Confirm scope from outside the cluster or host. Check `/healthz/live` and `/healthz/ready` on each instance, the load balancer target state, recent deploys, and the database and Redis health. If only one replica is unhealthy, remove that replica from service while healthy replicas continue serving.
-2. Stop new traffic and let in-flight requests drain, then perform a graceful restart with the deployment platform (`docker compose restart honua`, `kubectl -n honua rollout restart deployment/honua-honua` for the supported Helm installation, or the equivalent release-specific or managed-service action). Watch rollout status and both health probes before restoring traffic.
-3. If an instance does not terminate within the platform's grace period, capture its logs and diagnostics, then force-delete only that stuck container or pod. Do not force-restart every replica at once; keep a healthy replica serving whenever possible.
+1. Confirm scope from outside the deployment. Check `/healthz/live` and `/healthz/ready` on each instance, the load balancer target state, recent deploys, and the database and Redis health. If only one replica is unhealthy, remove that replica from service while healthy replicas continue serving.
+2. Stop new traffic and let in-flight requests drain, then perform a graceful restart with the deployment platform (replace ECS tasks through the configured deployment workflow, or use `docker compose restart honua` for local evaluation). Watch rollout status and both health probes before restoring traffic.
+3. If an instance does not terminate within the platform's grace period, capture its logs and diagnostics, then force-delete only that stuck task or container. Do not force-restart every replica at once; keep a healthy replica serving whenever possible.
 4. If database sessions from dead instances exhaust the pool, identify them in `pg_stat_activity` by application name, client address, state, and age. After replacing `<failed-client-address>` with the address verified in that inspection, terminate only idle sessions belonging to that failed instance:
 
    ```sql

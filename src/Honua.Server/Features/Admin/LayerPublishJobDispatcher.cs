@@ -114,7 +114,7 @@ internal sealed partial class LayerPublishJobDispatcher(
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.LayerPublish,
-                TargetKind = workload?.TargetKind ?? BatchComputeTargetKind.KubernetesJob,
+                TargetKind = workload?.TargetKind ?? BatchComputeTargetKind.LocalProcess,
                 Backend = workload?.Backend ?? LocalBatchComputeBackend.BackendId,
                 WorkloadId = workload?.WorkloadId,
                 WorkloadName = workload?.WorkloadName ?? WorkloadPrefix + table,

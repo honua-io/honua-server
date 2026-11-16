@@ -241,7 +241,7 @@ public sealed class GeoprocessingJobTerminalServiceTests
         Spec = new ExecutionJobSpec
         {
             Kind = ExecutionJobKind.Geoprocessing,
-            TargetKind = BatchComputeTargetKind.KubernetesJob,
+            TargetKind = BatchComputeTargetKind.LocalProcess,
             Backend = LocalBatchComputeBackend.BackendId,
             WorkloadName = "test-workload"
         }

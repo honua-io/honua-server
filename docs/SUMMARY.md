@@ -159,7 +159,6 @@
   - [Choose the default or full image](guides/deploy/choose-serving-image.md)
   - [Studio assistant on Bedrock](guides/deploy/studio-assistant-bedrock.md)
   - [Pilot onboarding runbook](guides/deploy/pilot-onboarding-runbook.md)
-  - [Kubernetes](guides/deploy/kubernetes.md)
   - [Cloud deployments](guides/deploy/cloud-deployments.md)
   - [Local development](guides/deploy/local-development.md)
   - [Configuration](guides/deploy/configuration.md)

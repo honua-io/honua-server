@@ -76,7 +76,7 @@ public sealed class PostgresAdmissionSubmissionCounterTests(DatabaseFixtureAdapt
             Spec = new ExecutionJobSpec
             {
                 Kind = kind,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = LocalBatchComputeBackend.BackendId,
                 WorkloadName = "admission-submission-count"
             }

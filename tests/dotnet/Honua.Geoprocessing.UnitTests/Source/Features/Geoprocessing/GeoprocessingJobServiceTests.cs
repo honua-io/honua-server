@@ -2509,7 +2509,7 @@ public sealed partial class GeoprocessingJobServiceTests
             {
                 WorkloadId = "geoprocessing-local",
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "Geoprocessing (local baseline)"
             },
@@ -2610,7 +2610,7 @@ public sealed partial class GeoprocessingJobServiceTests
     public async Task SubmitJob_WithLocalDefault_DoesNotCarryBatchSizingParams()
     {
         // The no-remote-workload local baseline must NOT carry batch.* sizing — the keys are
-        // meaningless to the local/Kubernetes backend and would break local-runner spec parity.
+        // meaningless to the local backend and would break local-runner spec parity.
         _jobStore.TryCreateAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
             .Returns(true);
 
@@ -2694,7 +2694,7 @@ public sealed partial class GeoprocessingJobServiceTests
             {
                 WorkloadId = "geoprocessing-local",
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "Geoprocessing (local baseline)"
             }
@@ -3414,7 +3414,7 @@ public sealed partial class GeoprocessingJobServiceTests
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = LocalBatchComputeBackend.BackendId,
                 WorkloadName = "test-workload",
                 Parameters = new Dictionary<string, string>
@@ -6096,7 +6096,7 @@ public sealed partial class GeoprocessingJobServiceTests
         string jobId,
         ExecutionJobStatus status,
         string backend = LocalBatchComputeBackend.BackendId,
-        BatchComputeTargetKind targetKind = BatchComputeTargetKind.KubernetesJob,
+        BatchComputeTargetKind targetKind = BatchComputeTargetKind.LocalProcess,
         string? owner = "test-user") => new()
         {
             OperationId = jobId,

@@ -9,13 +9,13 @@ namespace Honua.Geoprocessing.Cli.Tests;
 
 /// <summary>
 /// Doctor's harness prerequisites (#6218). The probe takes a path lookup so the
-/// suite does not need Docker, kind, kubectl, or Helm. Missing tools are reported;
+/// suite does not need Docker. Missing tools are reported;
 /// they are not a doctor failure by themselves.
 /// </summary>
 [Trait("Tier", "Fast")]
 public sealed class GpHarnessPrerequisiteProbeTests
 {
-    private static readonly string[] Tools = ["docker", "kind", "kubectl", "helm"];
+    private static readonly string[] Tools = ["docker"];
 
     [Fact]
     public void Probe_MissingTools_ReportsMissingStatusAndRemediation()
@@ -25,7 +25,7 @@ public sealed class GpHarnessPrerequisiteProbeTests
         reports.Select(static tool => tool.Name).Should().Equal(Tools);
         reports.Should().OnlyContain(tool => tool.Status == GpHarnessPrerequisiteProbe.Missing);
         reports.Should().OnlyContain(tool => !tool.Remediation.Contains('\n') && tool.Remediation.Contains("does not fail doctor"));
-        reports.Single(static tool => tool.Name == "kind").Remediation.Should().Contain("gp-kind-lifecycle-matrix.py");
+        reports.Single(static tool => tool.Name == "docker").Remediation.Should().Contain("doctor");
     }
 
     [Fact]
@@ -38,12 +38,18 @@ public sealed class GpHarnessPrerequisiteProbeTests
     }
 
     [Fact]
-    public void Probe_OneMissingTool_ReportsOnlyThatToolMissing()
+    public void Probe_OnlyDockerRequired_DoesNotQueryRetiredTools()
     {
-        var reports = GpHarnessPrerequisiteProbe.Probe(static name => name == "helm" ? null : "/usr/bin/" + name);
+        var requestedTools = new List<string>();
+        var reports = GpHarnessPrerequisiteProbe.Probe(name =>
+        {
+            requestedTools.Add(name);
+            return null;
+        });
 
-        reports.Single(static tool => tool.Name == "helm").Status.Should().Be(GpHarnessPrerequisiteProbe.Missing);
-        reports.Where(static tool => tool.Name != "helm").Should().OnlyContain(tool => tool.Status == GpHarnessPrerequisiteProbe.Found);
+        requestedTools.Should().Equal("docker");
+        reports.Should().ContainSingle()
+            .Which.Status.Should().Be(GpHarnessPrerequisiteProbe.Missing);
     }
 
     [Fact]
@@ -52,7 +58,7 @@ public sealed class GpHarnessPrerequisiteProbeTests
         var text = GpHarnessPrerequisiteProbe.FormatReport(static _ => "  ");
         var lines = text.Split('\n');
 
-        lines.Should().HaveCount(8);
+        lines.Should().HaveCount(2);
         lines.Where((_, index) => index % 2 == 0).Should().Equal(Tools.Select(name => $"{name}: {GpHarnessPrerequisiteProbe.Missing}"));
         lines.Where((_, index) => index % 2 == 1).Should().OnlyContain(line => line.Contains("does not fail doctor"));
     }
@@ -61,22 +67,11 @@ public sealed class GpHarnessPrerequisiteProbeTests
     public void WriteJson_FieldNames_MatchDoctorReport()
     {
         var report = new JsonObject();
-        GpHarnessPrerequisiteProbe.WriteJson(report, static name => name is "docker" or "kubectl" ? "/bin/" + name : null);
+        GpHarnessPrerequisiteProbe.WriteJson(report, static name => name == "docker" ? "/bin/" + name : null);
 
-        report.Select(static property => property.Key).Should().Equal(
-            "docker",
-            "dockerRemediation",
-            "kind",
-            "kindRemediation",
-            "kubectl",
-            "kubectlRemediation",
-            "helm",
-            "helmRemediation");
+        report.Select(static property => property.Key).Should().Equal("docker", "dockerRemediation");
         report["docker"]!.GetValue<string>().Should().Be("found");
-        report["kind"]!.GetValue<string>().Should().Be("missing");
-        report["kubectl"]!.GetValue<string>().Should().Be("found");
-        report["helm"]!.GetValue<string>().Should().Be("missing");
-        report["kindRemediation"]!.GetValue<string>().Should().Contain("does not fail doctor");
+        report["dockerRemediation"]!.GetValue<string>().Should().Contain("does not fail doctor");
     }
 
     [Fact]
@@ -104,9 +99,9 @@ public sealed class GpHarnessPrerequisiteProbeTests
         var root = Directory.CreateTempSubdirectory("honua-gp-probe-");
         try
         {
-            File.WriteAllText(Path.Join(root.FullName, "helm"), "unix-only");
+            File.WriteAllText(Path.Join(root.FullName, "docker"), "unix-only");
 
-            GpHarnessPrerequisiteProbe.LookupOnPath("helm", root.FullName, windowsExecutableExtensions: true)
+            GpHarnessPrerequisiteProbe.LookupOnPath("docker", root.FullName, windowsExecutableExtensions: true)
                 .Should().BeNull();
         }
         finally
@@ -121,10 +116,10 @@ public sealed class GpHarnessPrerequisiteProbeTests
         var root = Directory.CreateTempSubdirectory("honua-gp-probe-");
         try
         {
-            File.WriteAllText(Path.Join(root.FullName, "kind"), "kind");
+            File.WriteAllText(Path.Join(root.FullName, "docker"), "docker");
 
-            GpHarnessPrerequisiteProbe.LookupOnPath("kind", root.FullName, windowsExecutableExtensions: false)
-                .Should().Be(Path.Join(root.FullName, "kind"));
+            GpHarnessPrerequisiteProbe.LookupOnPath("docker", root.FullName, windowsExecutableExtensions: false)
+                .Should().Be(Path.Join(root.FullName, "docker"));
         }
         finally
         {

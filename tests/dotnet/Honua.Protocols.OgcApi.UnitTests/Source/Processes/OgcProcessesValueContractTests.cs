@@ -147,7 +147,7 @@ public sealed class OgcProcessesValueContractTests
             Status = ExecutionJobStatus.Succeeded,
             CreatedAt = DateTimeOffset.UtcNow,
             UpdatedAt = DateTimeOffset.UtcNow,
-            Spec = new ExecutionJobSpec { Kind = ExecutionJobKind.Geoprocessing, TargetKind = BatchComputeTargetKind.KubernetesJob, Backend = "local", WorkloadName = "transform.attribute-rename" }
+            Spec = new ExecutionJobSpec { Kind = ExecutionJobKind.Geoprocessing, TargetKind = BatchComputeTargetKind.LocalProcess, Backend = "local", WorkloadName = "transform.attribute-rename" }
         };
         var package = AnalysisResultPackage.CreateCompleted("stream-result:v1", new ResultSummary { Title = "stream output" },
             Enumerable.Range(0, secondReference != null ? 2 : artifactCount).Select(index => new ArtifactRef

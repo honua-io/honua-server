@@ -135,7 +135,7 @@ public sealed class GeoprocessingHardeningTests
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "managed",
                 WorkloadName = "test-workload",
                 Parameters = new Dictionary<string, string>
@@ -213,7 +213,7 @@ public sealed class GeoprocessingHardeningTests
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "managed",
                 WorkloadName = "test-workload",
                 Parameters = new Dictionary<string, string> { [ProcessDefinitionsKey] = "geometry.buffer" }
@@ -284,7 +284,7 @@ public sealed class GeoprocessingHardeningTests
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "managed",
                 WorkloadName = "test-workload",
                 Parameters = parameters

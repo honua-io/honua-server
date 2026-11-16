@@ -449,7 +449,7 @@ public sealed partial class LayerSourceExecutionProofTests
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "geoprocessing:" + id,
                 Parameters = parameters

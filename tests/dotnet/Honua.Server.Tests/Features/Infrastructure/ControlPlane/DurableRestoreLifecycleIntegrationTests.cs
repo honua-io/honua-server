@@ -296,7 +296,6 @@ public sealed class DurableRestoreLifecycleIntegrationTests
     }
     [IntegrationTheory]
     [InlineData(DeployTargetKind.LocalCompose)]
-    [InlineData(DeployTargetKind.Kubernetes)]
     [InlineData(DeployTargetKind.AwsEcs)]
     public async Task ApprovedConvergence_CanTakeOverOnlyTerminalFailure(DeployTargetKind targetKind)
     {

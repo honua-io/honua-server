@@ -28,7 +28,6 @@ public sealed class DeployTargetKindContractTests
             .ToDictionary(kind => kind.ToString(), kind => (int)kind)
             .Should().Equal(new Dictionary<string, int>
             {
-                ["Kubernetes"] = 0,
                 ["AwsEcs"] = 1,
                 ["LocalCompose"] = 6
             });
@@ -43,6 +42,7 @@ public sealed class DeployTargetKindContractTests
     }
 
     [UnitTheory]
+    [InlineData(0)]
     [InlineData(2)]
     [InlineData(3)]
     [InlineData(4)]
@@ -58,6 +58,7 @@ public sealed class DeployTargetKindContractTests
     }
 
     [UnitTheory]
+    [InlineData("Kubernetes")]
     [InlineData("AzureContainerApps")]
     [InlineData("AzureFunctions")]
     [InlineData("AwsLambda")]
@@ -71,6 +72,7 @@ public sealed class DeployTargetKindContractTests
     }
 
     [UnitTheory]
+    [InlineData(0)]
     [InlineData(2)]
     [InlineData(3)]
     [InlineData(4)]

@@ -41,8 +41,6 @@ configuration:                       # references only, never values
   - name: HONUA_DATA_BUCKET
     reference: ref:environment/data-bucket
 targets:
-  - kind: kubernetes-job             # kubernetes-job | aws-batch
-    chartVersion: 2026.1.0
   - kind: aws-batch
     jobDefinitionName: honua-gp-worker
 compatibility:
@@ -69,7 +67,7 @@ validation:
 | `dependencyLock` | Path of the committed dependency lock; its digest goes into the lock. |
 | `runtimeImage` | `registry/repository@sha256:<64 hex>`; a tag is not an identity. |
 | `configuration[]` | `name` is an environment-variable style name; `reference` must start with `aws:secretsmanager:`, `azure:keyvault:` or `ref:`. A value is refused. |
-| `targets[]` | At least one. `workerImageDigest` defaults to the runtime image digest; `chartVersion` (Kubernetes) and `jobDefinitionName` (AWS Batch) are optional. |
+| `targets[]` | At least one AWS Batch target for activation. `workerImageDigest` defaults to the runtime image digest; `jobDefinitionName` is optional. Historical Kubernetes fields remain readable, but that target cannot be activated. |
 | `compatibility.serverContractVersion` | The inclusive serving↔worker execution-contract window the process supports. |
 | `artifacts.include` | Relative paths inside the project. Empty means the whole project directory minus `.git`, `.venv`, `__pycache__`, `node_modules`, `bin`, `obj`, `artifacts` and similar tooling folders. |
 | `validation.receipts[]` | At least one. Each file must satisfy `honua.gp-validation/v1` below. The lock hashes its bytes and records `status: pass` only after result and candidate validation. The devkit does not execute these tests. |
@@ -172,4 +170,4 @@ Exit codes: `0` success, `1` the release cannot be built or verified (every find
 
 ## Binding and admission
 
-Publishing the lock to the server, the per-process binding (versioned, compare-and-set activation, rollback to the previous release) and admission-time pinning of AWS Batch job-definition revisions and Kubernetes worker images are described in the [GP process release bindings runbook](../guides/deploy/geoprocessing-process-releases.md).
+Publishing the lock to the server, the per-process binding (versioned, compare-and-set activation, rollback to the previous release) and admission-time pinning of AWS Batch job-definition revisions are described in the [GP process release bindings runbook](../guides/deploy/geoprocessing-process-releases.md).

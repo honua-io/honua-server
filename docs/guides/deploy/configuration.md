@@ -11,7 +11,7 @@ You'll understand how Honua's configuration model works so you can set any optio
 
 ## Environment variables are the configuration surface
 
-Honua is configured entirely through environment variables. `appsettings.json` is for local development only; containers and Kubernetes receive the same flat env-var contract. There is no config file to mount and no config service to run.
+Honua is configured entirely through environment variables. `appsettings.json` is for local development only; containers receive the same flat env-var contract. There is no config file to mount and no config service to run.
 
 ## The `Section__Key` convention
 
@@ -71,7 +71,7 @@ resolution instead of borrowing the EC2 node role. EC2 credentials are used only
 when none of these environment-selected providers is configured. The built-in secret resolver refuses
 unsupported IRSA credentials; AWS SDK clients have a separate credential chain.
 Keep tokens and secret values outside prompts and use an operator-allowed
-reference. See [Pod Identity and IRSA](kubernetes.md#pod-identity-and-irsa).
+reference.
 
 ### References supplied in a request
 
@@ -93,16 +93,14 @@ Give imports and connections their own variables or secret path rather than allo
 
 A successful admin upload persists `<LicensePath>.uploaded`, which startup reads before a resolved `Licensing__LicenseContentSecretRef`, `Licensing__LicenseContent`, or the ordinary `Licensing__LicensePath` file. Updating an environment variable or replacing that ordinary file does not override an existing upload at the same path. Renew by uploading the replacement, or stop the server and remove the override before switching to a configured source. Persist and back up the containing directory. The [license renewal procedure](../../concepts/editions-and-licensing.md#renew-or-replace-a-license) explains source alignment and verification after restart.
 
-## `.env` files: Compose vs Kubernetes
+## `.env` files for Compose
 
 - **Docker / Compose**: `.env` files are first-class — `docker compose --project-directory . -f docker/compose/docker-compose.production.yml --env-file .env.production up -d --wait` selects the production stack. An env file only supplies interpolation values; it does not override literal values in a Compose service. The root `docker-compose.yml` is the local Development quickstart. The repo ships [`.env.example`](../../../.env.example) (annotated catalog) and [`.env.production.example`](../../../.env.production.example) (production-tuned baseline) as starting points.
-- **Kubernetes**: there is no `.env` file at runtime. Put secrets in a `Secret`, non-secrets in a `ConfigMap`, and mount both with `envFrom`; the keys are the same `Section__Key` names.
 
 ## Next steps
 
 - [Environment variable reference](../../reference/configuration/environment-variables.md)
 - [Deploy with Docker Compose](docker-compose.md)
-- [Deploy on Kubernetes](kubernetes.md)
 
 
 ## AI model invocation limits

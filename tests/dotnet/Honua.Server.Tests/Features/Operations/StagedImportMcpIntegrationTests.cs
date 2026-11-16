@@ -151,7 +151,7 @@ public sealed class StagedImportMcpIntegrationTests
         Spec = new ExecutionJobSpec
         {
             Kind = ExecutionJobKind.Geoprocessing,
-            TargetKind = BatchComputeTargetKind.KubernetesJob,
+            TargetKind = BatchComputeTargetKind.LocalProcess,
             Backend = "local",
             WorkloadName = "geoprocessing:test",
             Parameters = new Dictionary<string, string>(),

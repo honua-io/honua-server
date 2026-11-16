@@ -286,11 +286,7 @@ Proceed only when `readyForCoordinatedDeploy` is `true`, no unexpected migration
 
 2. Roll out the new image. Migrations run automatically when the new version starts. To run them out of band instead, apply them first with [migrate-only mode](#run-migrations-out-of-band) and serve with `HONUA_SKIP_MIGRATIONS=true`.
 
-```bash
-# Kubernetes / Helm
-helm upgrade --install honua "$CHART_PATH" --namespace honua --values honua-values.yaml
-kubectl rollout status deployment/honua-server --namespace honua --timeout=600s
-```
+For ECS, update the task definition and roll out through the infrastructure-as-code deployment pipeline.
 
 Single-instance Docker is not zero-downtime: pull the new tag, stop the old container, start the new one with the same env and database, and wait for `/healthz/ready`.
 
@@ -358,7 +354,7 @@ Standard output carries one JSON line; logs go to standard error. The summary (`
 | `10` | `migration-failed` | A script failed, or the journal and the schema disagree. See the log on standard error. |
 | `11` | `cancelled` | The run received SIGTERM or SIGINT. It stops before the next database step, never inside a script. |
 
-A contract-phase upgrade is therefore two runs. The first exits `5` and prints the nonce. After review, the second run with that nonce applies the scripts. Kubernetes and Compose recipes are in [Deploy on Kubernetes](kubernetes.md#run-migrations-as-a-pre-upgrade-job) and [Deploy with Docker Compose](docker-compose.md#upgrade--rollback).
+A contract-phase upgrade is therefore two runs. The first exits `5` and prints the nonce. After review, the second run with that nonce applies the scripts. The Compose recipe is in [Deploy with Docker Compose](docker-compose.md#upgrade--rollback).
 
 ## Coordinated rollouts via the deploy API
 
@@ -375,7 +371,7 @@ For canary/gated rollouts, Honua's control plane drives the deployment through a
 | `POST /api/v1/admin/deploy/operations/{operationId}/rollback` | Roll the operation back |
 | `POST /api/v1/admin/platform-release/converge` | Actuate the declared platform release across all server deployments in one call |
 
-Deploy targets are configured under `ControlPlane__DeployTargets__*` with a backend per platform: `honua-kubernetes-argo-rollouts` (Argo Rollouts canary), `honua-aws-ecs-alb` (ALB weighted target groups), plus GitOps passthrough variants. `AwsLambda`, `AzureContainerApps`, `AzureFunctions` and `SelfHostedRolling` are not target kinds: the server refuses to start while a `ControlPlane__DeployTargets__*__TargetKind` entry names one, so remove such entries before upgrading. The server does not read `ControlPlane__SelfHosted__*` settings; remove them too. When a target sets `telemetry.connection` (a `ControlPlane__TelemetryConnections` entry, Prometheus or CloudWatch), the reconciler gates promotion on error rate and p95 latency and triggers automatic rollback on breach. Keep environment-specific target metadata in your infrastructure-as-code repository; the public [honua-iac](https://github.com/honua-io/honua-iac) modules are the reference.
+Deploy targets are configured under `ControlPlane__DeployTargets__*` with a backend per platform: `honua-aws-ecs-alb` (ALB weighted target groups), `honua-gitops-aws-ecs` (GitOps passthrough), or `honua-compose` (local evaluation). `Kubernetes`, `AwsLambda`, `AzureContainerApps`, `AzureFunctions` and `SelfHostedRolling` are not target kinds: the server refuses to start while a `ControlPlane__DeployTargets__*__TargetKind` entry names one, so remove such entries before upgrading. Retired numeric values, including deploy target `0` and execution target `0` (formerly `KubernetesJob`), are also rejected. Set every deploy and execution target kind explicitly. The server does not read `ControlPlane__SelfHosted__*` settings; remove them too. When a target sets `telemetry.connection` (a `ControlPlane__TelemetryConnections` entry, Prometheus or CloudWatch), the reconciler gates promotion on error rate and p95 latency and triggers automatic rollback on breach. Keep environment-specific target metadata in your infrastructure-as-code repository; the public [honua-iac](https://github.com/honua-io/honua-iac) modules are the reference.
 
 ### Converge the whole platform release in one call
 
@@ -475,7 +471,7 @@ A rollout does not auto-promote (cut over to the new revision) until its **promo
 
 | Gate (`deployment.promotion_gate`) | Default for | What must pass to promote | Telemetry backend required? |
 |---|---|---|---|
-| `telemetry` | all cloud backends (ECS/ALB, Argo Rollouts) | The configured metrics gate (`telemetry.connection` + error-rate/latency thresholds) must clear after warmup. | Yes — a reachable Prometheus/CloudWatch connection. |
+| `telemetry` | ECS/ALB | The configured metrics gate (`telemetry.connection` + error-rate/latency thresholds) must clear after warmup. | Yes — a reachable Prometheus/CloudWatch connection. |
 | `health` | `honua-compose` (installed Compose project) | The backend's own health gate. For Compose, that is the executor's configured probe URLs. | No. |
 | `manual` | — (opt-in) | Nothing automatic. The rollout bakes and holds until an operator calls the promote endpoint. | No. |
 
@@ -514,14 +510,7 @@ carries a bounded, operator-safe code for the current phase.
 
 ## Rollback
 
-Application rollback first — whenever readiness fails, errors or latency regress, and migrations were additive:
-
-```bash
-helm rollback honua --namespace honua
-kubectl rollout status deployment/honua-server --namespace honua --timeout=600s
-```
-
-For deploy-API-managed rollouts, `POST .../operations/{operationId}/rollback` drives the platform backend (re-point alias, shift ALB weights back). Single-instance Docker: restart the previous image tag.
+Roll back the application first whenever readiness fails, errors or latency regress, and migrations were additive. For deploy-API-managed ECS rollouts, `POST .../operations/{operationId}/rollback` shifts ALB weights back to the retained revision. Verify target health and both health probes before restoring traffic. For a single-instance Compose evaluation, restart the previous image tag.
 
 For an RDS-backed cell using the product restore executor, configure the cell's authorized
 database security group IDs in `ControlPlane:Restore:RdsSecurityGroupIds`, alongside its
@@ -670,7 +659,7 @@ Expected: `Ready`, then a preflight payload with `readyForCoordinatedDeploy: tru
 
 - **New pods never ready after upgrade** — check logs for migration failure; roll back the image (migrations that already applied are additive by policy, so the old version still runs).
 - **Preflight reports pending migrations you didn't expect** — the image tag is newer than intended, or a prior out-of-band migration run was skipped; reconcile via `GET /api/v1/admin/observability/migrations` before proceeding.
-- **Deploy operation stuck in `Reconciling`** — the platform hasn't converged (ECS draining, Argo mid-ramp) or telemetry hasn't accumulated minimum samples; check `GET .../operations/{operationId}` for the specific pending gate. If the promotion gate can never clear (a `telemetry`-gated target whose metrics connection is unreachable, or a `manual`-gated rollout), force the cutover with `POST .../operations/{operationId}/promote`. Installed Compose targets (`honua-compose`) promote on the health gate by default and need no telemetry backend — see [Promotion requirements](#promotion-requirements).
+- **Deploy operation stuck in `Reconciling`** — the platform hasn't converged (ECS draining) or telemetry hasn't accumulated minimum samples; check `GET .../operations/{operationId}` for the specific pending gate. If the promotion gate can never clear (a `telemetry`-gated target whose metrics connection is unreachable, or a `manual`-gated rollout), force the cutover with `POST .../operations/{operationId}/promote`. Installed Compose targets (`honua-compose`) promote on the health gate by default and need no telemetry backend — see [Promotion requirements](#promotion-requirements).
 - **Rollback returns `ManualInterventionRequired`** — read the reason in the operation's current phase. With no captured previous revision, re-point the alias/weights/slot manually through the cloud console or CLI. With `rollback.functional_query_unproven`, traffic may already be back on the prior revision but nothing proved it answers correctly: verify it yourself, and set the functional query parameters in [Rollback completion proof](#rollback-completion-proof) on later deploys.
 - **Rollback stays `RollbackRequested`** — routing converged but the restored target has not passed the [completion proof](#rollback-completion-proof) yet; it settles when the proof passes or the rollback window ends.
 

@@ -66,7 +66,7 @@ public sealed partial class TileOperationJobTests
             {
                 Kind = ExecutionJobKind.TileCache,
                 Backend = "local",
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 WorkloadName = "tiles"
             }
         };

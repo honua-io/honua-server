@@ -44,9 +44,7 @@ Cache__MaxEntries=50000
 
 4. Scale horizontally. Honua is stateless — add replicas behind the load balancer; no session affinity is needed. Lower the per-replica pool size as you add replicas to respect the sizing rule in step 1.
 
-```bash
-kubectl -n honua scale deployment/honua-server --replicas=4
-```
+Set the ECS service desired task count through the deployment's infrastructure-as-code configuration. Verify ALB target health after the new tasks start.
 
 ## Caching layers
 
@@ -111,5 +109,4 @@ Expected: JSON with pool utilization well below 100% and zero (or near-zero) tim
 ## Next steps
 
 - [Monitor Honua Server](monitoring.md)
-- [Deploy on Kubernetes](kubernetes.md)
 - [Troubleshoot Honua Server](troubleshooting.md)

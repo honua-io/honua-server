@@ -272,15 +272,13 @@ the user to assemble rollback commands or edit telemetry settings.
 |---|---|
 | Local Docker | Retain the exact prior image and a verified database backup. When the [Compose executor](../../get-started/quickstart.md#approved-operations-and-recovery) is enabled, an approved proposal converges the registered project to an immutable digest and, for a reader-incompatible or contract rollback, restores that backup before the prior image starts. Otherwise fix forward or report manual intervention. |
 | AWS ECS-small | Terraform in `honua-iac` declares infrastructure; inspect the runtime backend and prior task revision. A GitOps handoff with `SupportsRollback=false` cannot revert workload traffic. A direct ECS adapter must supply its provider receipt before rollback is claimed. |
-| Helm / Kubernetes GitOps handoff | Pin chart values and image digest; the GitOps owner changes the revision. Unsupported handoff adapters return manual intervention. Helm wiring alone proves neither server rollback nor EKS certification. |
 | Registered real rollback adapter | Require advertised support, a prior revision, an approved operation and an observed provider revert, followed by the same verification window. Missing any one prevents a rollback claim. |
 
-Helm/Terraform wiring provisions the protection profile and its dependencies;
-it is advanced installation work. Retain exact chart/module and configuration
-identities with the target's runtime receipt. A chart rollback or Terraform
-apply result alone proves neither service recovery nor a protected platform
-update. Start from the [Helm installation](https://github.com/honua-io/honua-helm/blob/trunk/README.md)
-or [Terraform infrastructure](https://github.com/honua-io/honua-iac/blob/trunk/README.md)
+Terraform wiring provisions the ECS protection profile and its dependencies;
+it is advanced installation work. Retain exact module and configuration
+identities with the target's runtime receipt. A Terraform apply result alone
+proves neither service recovery nor a protected platform update. Start from the
+[Terraform infrastructure](https://github.com/honua-io/honua-iac/blob/trunk/README.md)
 handoff, then verify the registered backend through the server control plane.
 
 Application rollback and database restore are different operations. Consult

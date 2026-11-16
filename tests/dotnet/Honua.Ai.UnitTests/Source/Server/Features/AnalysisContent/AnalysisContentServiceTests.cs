@@ -675,7 +675,7 @@ public sealed class AnalysisContentServiceTests
             UpdatedAt = now,
             Spec = new ExecutionJobSpec
             {
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "test",
                 Kind = ExecutionJobKind.Geoprocessing,
                 WorkloadName = "test",
@@ -749,7 +749,7 @@ public sealed class AnalysisContentServiceTests
             ErrorMessage = errorMessage,
             Spec = new ExecutionJobSpec
             {
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "test",
                 Kind = ExecutionJobKind.Geoprocessing,
                 WorkloadName = "test",

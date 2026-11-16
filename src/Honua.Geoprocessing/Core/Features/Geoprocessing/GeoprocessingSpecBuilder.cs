@@ -110,7 +110,7 @@ internal static class GeoprocessingSpecBuilder
         return new ExecutionJobSpec
         {
             Kind = ExecutionJobKind.Geoprocessing,
-            TargetKind = BatchComputeTargetKind.KubernetesJob,
+            TargetKind = BatchComputeTargetKind.LocalProcess,
             Backend = LocalBatchComputeBackend.BackendId,
             WorkloadName = $"geoprocessing:{plan.PlanId}",
             // Data-driven native-profile stamping: a catalog process that requires a

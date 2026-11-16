@@ -383,7 +383,7 @@ public sealed class DurableFeatureStreamTests : IDisposable
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = process,
                 Parameters = parameters,

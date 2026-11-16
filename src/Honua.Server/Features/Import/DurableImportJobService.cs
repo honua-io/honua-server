@@ -297,7 +297,7 @@ internal sealed partial class DurableImportJobService : IImportJobService, IDisp
             spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.FileImport,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = LocalBatchComputeBackend.BackendId,
                 WorkloadName = BackgroundImportRunnerDecision.LocalWorkloadNamePrefix + request.TableName,
                 Parameters = parameters,

@@ -1492,7 +1492,7 @@ public sealed partial class ConsoleJobEndpointsTests
         => new()
         {
             Kind = ExecutionJobKind.Geoprocessing,
-            TargetKind = BatchComputeTargetKind.KubernetesJob,
+            TargetKind = BatchComputeTargetKind.LocalProcess,
             Backend = backend,
             WorkloadId = workloadName,
             WorkloadName = workloadName,
@@ -1707,7 +1707,7 @@ public sealed partial class ConsoleJobEndpointsTests
     {
         public string BackendName => backendName;
 
-        public BatchComputeTargetKind TargetKind => BatchComputeTargetKind.KubernetesJob;
+        public BatchComputeTargetKind TargetKind => BatchComputeTargetKind.LocalProcess;
 
         public int CapabilityRequests { get; private set; }
 

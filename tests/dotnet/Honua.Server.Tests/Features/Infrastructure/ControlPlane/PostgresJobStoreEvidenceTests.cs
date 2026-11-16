@@ -306,7 +306,7 @@ public sealed class PostgresJobStoreEvidenceTests(DatabaseFixtureAdapter databas
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = LocalBatchComputeBackend.BackendId,
                 WorkloadName = "postgres-job-store-evidence",
                 Parameters = parameters

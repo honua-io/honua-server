@@ -492,7 +492,7 @@ public sealed class DeployControlRecoveryFenceTests : IAsyncLifetime
             Deploy = new DeployOperationSpec
             {
                 TargetId = TargetId,
-                TargetKind = DeployTargetKind.Kubernetes,
+                TargetKind = DeployTargetKind.AwsEcs,
                 Backend = "fence-backend",
                 Environment = "probe",
                 TargetName = "honua-server",
@@ -657,7 +657,7 @@ public sealed class DeployControlRecoveryFenceTests : IAsyncLifetime
     {
         public string BackendName => "fence-backend";
 
-        public DeployTargetKind TargetKind => DeployTargetKind.Kubernetes;
+        public DeployTargetKind TargetKind => DeployTargetKind.AwsEcs;
 
         public Task<DeployBackendCapabilities> GetCapabilitiesAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(new DeployBackendCapabilities { SupportsRollback = true, SupportsProgressPolling = true });
@@ -688,7 +688,7 @@ public sealed class DeployControlRecoveryFenceTests : IAsyncLifetime
         private static readonly DeployTargetDefinition Target = new()
         {
             TargetId = TargetId,
-            TargetKind = DeployTargetKind.Kubernetes,
+            TargetKind = DeployTargetKind.AwsEcs,
             Backend = "fence-backend",
             Environment = "probe",
             TargetName = "honua-server",

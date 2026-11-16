@@ -138,8 +138,8 @@ services:
       ControlPlane__PlatformRelease__ServingArtifactReference: "ghcr.io/honua-io/honua-server:quickstart-smoke"
       ControlPlane__PlatformRelease__Workers__0__ArtifactReference: "ghcr.io/honua-io/honua-worker:quickstart-smoke"
       ControlPlane__DeployTargets__0__TargetId: "quickstart-smoke-target"
-      ControlPlane__DeployTargets__0__TargetKind: "Kubernetes"
-      ControlPlane__DeployTargets__0__Backend: "honua-gitops-kubernetes"
+      ControlPlane__DeployTargets__0__TargetKind: "AwsEcs"
+      ControlPlane__DeployTargets__0__Backend: "honua-gitops-aws-ecs"
       ControlPlane__DeployTargets__0__Environment: "quickstart-smoke"
       ControlPlane__DeployTargets__0__TargetName: "honua-server"
 YAML

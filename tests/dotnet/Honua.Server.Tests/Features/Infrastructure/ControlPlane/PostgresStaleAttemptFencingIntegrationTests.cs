@@ -537,7 +537,7 @@ public sealed class PostgresStaleAttemptFencingIntegrationTests(
                 Kind = ExecutionJobKind.Geoprocessing,
                 Backend = LocalBatchComputeBackend.BackendId,
                 WorkloadName = "sink.external-postgis",
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Parameters = parameters
             }
         };
@@ -560,7 +560,7 @@ public sealed class PostgresStaleAttemptFencingIntegrationTests(
                 Kind = ExecutionJobKind.Geoprocessing,
                 Backend = LocalBatchComputeBackend.BackendId,
                 WorkloadName = "retry-proof",
-                TargetKind = BatchComputeTargetKind.KubernetesJob
+                TargetKind = BatchComputeTargetKind.LocalProcess
             }
         };
 

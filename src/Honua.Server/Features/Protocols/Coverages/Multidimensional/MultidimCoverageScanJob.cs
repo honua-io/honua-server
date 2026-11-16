@@ -42,7 +42,7 @@ internal static class MultidimCoverageScanJob
         return new ExecutionJobSpec
         {
             Kind = ExecutionJobKind.Geoprocessing,
-            TargetKind = BatchComputeTargetKind.KubernetesJob,
+            TargetKind = BatchComputeTargetKind.LocalProcess,
             Backend = LocalBatchComputeBackend.BackendId,
             WorkloadName = $"coverage-multidim-scan:{registration.Id}",
             // Native profile routes the job to the GDAL worker (NetCDF/HDF5 drivers)

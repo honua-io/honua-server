@@ -128,7 +128,7 @@ public sealed partial class OperationsProgressEndpointsTests : IAsyncLifetime
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "test-admin-cancel"
             }
@@ -213,7 +213,7 @@ public sealed partial class OperationsProgressEndpointsTests : IAsyncLifetime
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "test-admin-cancel-terminal"
             }
@@ -297,7 +297,7 @@ public sealed partial class OperationsProgressEndpointsTests : IAsyncLifetime
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "test-already-cancelled"
             }
@@ -353,7 +353,7 @@ public sealed partial class OperationsProgressEndpointsTests : IAsyncLifetime
                 Spec = new ExecutionJobSpec
                 {
                     Kind = ExecutionJobKind.Geoprocessing,
-                    TargetKind = BatchComputeTargetKind.KubernetesJob,
+                    TargetKind = BatchComputeTargetKind.LocalProcess,
                     Backend = "local",
                     WorkloadName = "test-admin-reconcile-claimed-cancel"
                 }
@@ -408,7 +408,7 @@ public sealed partial class OperationsProgressEndpointsTests : IAsyncLifetime
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "test-reconcile-bridges-progress"
             }
@@ -458,7 +458,7 @@ public sealed partial class OperationsProgressEndpointsTests : IAsyncLifetime
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "test-progress-cancelled-job-succeeded"
             }
@@ -555,7 +555,7 @@ public sealed partial class OperationsProgressEndpointsTests : IAsyncLifetime
                 Spec = new ExecutionJobSpec
                 {
                     Kind = ExecutionJobKind.Geoprocessing,
-                    TargetKind = BatchComputeTargetKind.KubernetesJob,
+                    TargetKind = BatchComputeTargetKind.LocalProcess,
                     Backend = "local",
                     WorkloadName = "test-admin-cancel-remove-failure"
                 }
@@ -615,7 +615,7 @@ public sealed partial class OperationsProgressEndpointsTests : IAsyncLifetime
                 Spec = new ExecutionJobSpec
                 {
                     Kind = ExecutionJobKind.Geoprocessing,
-                    TargetKind = BatchComputeTargetKind.KubernetesJob,
+                    TargetKind = BatchComputeTargetKind.LocalProcess,
                     Backend = "local",
                     WorkloadName = "test-admin-cancel-unconfirmed"
                 }
@@ -1130,7 +1130,7 @@ public sealed partial class OperationsProgressEndpointsTests : IAsyncLifetime
             {
                 Kind = ExecutionJobKind.Export,
                 Backend = "local",
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 WorkloadName = "export-retry"
             }
         });
@@ -1285,7 +1285,7 @@ public sealed partial class OperationsProgressEndpointsTests : IAsyncLifetime
             {
                 Kind = ExecutionJobKind.TileCache,
                 Backend = "local",
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 WorkloadName = "tile-cancel",
                 Parameters = new Dictionary<string, string> { ["operation"] = operation }
             }
@@ -1391,7 +1391,7 @@ public sealed partial class OperationsProgressEndpointsTests : IAsyncLifetime
             {
                 Kind = kind,
                 Backend = "local",
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 WorkloadName = kind == ExecutionJobKind.Geoprocessing ? "cancel-in-flight" : "cancel-retry"
             }
         };

@@ -17,8 +17,8 @@ public sealed partial class DeployWorkflowServiceTests
     {
         var store = new TestWorkflowOperationStore();
         var backend = Substitute.For<IDeployBackend>();
-        backend.BackendName.Returns("honua-gitops-kubernetes");
-        backend.TargetKind.Returns(DeployTargetKind.Kubernetes);
+        backend.BackendName.Returns("honua-gitops-aws-ecs");
+        backend.TargetKind.Returns(DeployTargetKind.AwsEcs);
         backend.GetCapabilitiesAsync(Arg.Any<CancellationToken>()).Returns(new DeployBackendCapabilities());
         backend.PlanAsync(Arg.Any<DeployOperationSpec>(), Arg.Any<CancellationToken>())
             .Returns(new DeployPlan
@@ -50,8 +50,8 @@ public sealed partial class DeployWorkflowServiceTests
     {
         var store = new TestWorkflowOperationStore();
         var backend = Substitute.For<IDeployBackend>();
-        backend.BackendName.Returns("honua-gitops-kubernetes");
-        backend.TargetKind.Returns(DeployTargetKind.Kubernetes);
+        backend.BackendName.Returns("honua-gitops-aws-ecs");
+        backend.TargetKind.Returns(DeployTargetKind.AwsEcs);
         backend.GetCapabilitiesAsync(Arg.Any<CancellationToken>()).Returns(new DeployBackendCapabilities());
         backend.PlanAsync(Arg.Any<DeployOperationSpec>(), Arg.Any<CancellationToken>())
             .Returns(new DeployPlan { IsReadyToSubmit = true });
@@ -105,8 +105,8 @@ public sealed partial class DeployWorkflowServiceTests
     {
         var store = new TestWorkflowOperationStore();
         var backend = Substitute.For<IDeployBackend>();
-        backend.BackendName.Returns("honua-gitops-kubernetes");
-        backend.TargetKind.Returns(DeployTargetKind.Kubernetes);
+        backend.BackendName.Returns("honua-gitops-aws-ecs");
+        backend.TargetKind.Returns(DeployTargetKind.AwsEcs);
         backend.ObserveAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
             .Returns(new DeployObservation { Status = WorkflowOperationStatus.Reconciling });
         backend.CompleteProtectionAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
@@ -150,8 +150,8 @@ public sealed partial class DeployWorkflowServiceTests
     {
         var store = new TestWorkflowOperationStore();
         var backend = Substitute.For<IDeployBackend>();
-        backend.BackendName.Returns("honua-gitops-kubernetes");
-        backend.TargetKind.Returns(DeployTargetKind.Kubernetes);
+        backend.BackendName.Returns("honua-gitops-aws-ecs");
+        backend.TargetKind.Returns(DeployTargetKind.AwsEcs);
         backend.PromoteAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
             .Returns<Task<DeployObservation>>(_ => throw new DeployAdmissionBlockedException("Deployment alarms are not OK."));
         backend.RollbackAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
@@ -181,8 +181,8 @@ public sealed partial class DeployWorkflowServiceTests
     {
         var store = new TestWorkflowOperationStore();
         var backend = Substitute.For<IDeployBackend, ICheckpointedDeployBackend>();
-        backend.BackendName.Returns("honua-gitops-kubernetes");
-        backend.TargetKind.Returns(DeployTargetKind.Kubernetes);
+        backend.BackendName.Returns("honua-gitops-aws-ecs");
+        backend.TargetKind.Returns(DeployTargetKind.AwsEcs);
         ((ICheckpointedDeployBackend)backend).RequiresCheckpoint(Arg.Any<WorkflowOperationRecord>()).Returns(true);
         backend.ObserveAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
             .Returns(new DeployObservation { Status = WorkflowOperationStatus.Reconciling });
@@ -221,8 +221,8 @@ public sealed partial class DeployWorkflowServiceTests
     {
         var store = new TestWorkflowOperationStore();
         var backend = Substitute.For<IDeployBackend, ICheckpointedDeployBackend>();
-        backend.BackendName.Returns("honua-gitops-kubernetes");
-        backend.TargetKind.Returns(DeployTargetKind.Kubernetes);
+        backend.BackendName.Returns("honua-gitops-aws-ecs");
+        backend.TargetKind.Returns(DeployTargetKind.AwsEcs);
         var checkpointed = (ICheckpointedDeployBackend)backend;
         checkpointed.RequiresCheckpoint(Arg.Any<WorkflowOperationRecord>()).Returns(true);
         checkpointed.PrepareCheckpointAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())

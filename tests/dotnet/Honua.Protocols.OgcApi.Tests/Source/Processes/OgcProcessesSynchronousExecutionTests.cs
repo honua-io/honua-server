@@ -824,7 +824,7 @@ public sealed class OgcProcessesSynchronousExecutionFixture : IAsyncLifetime
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "geometry-buffer"
             }

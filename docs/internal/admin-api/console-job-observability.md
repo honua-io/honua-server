@@ -45,7 +45,7 @@ Every route sets `Cache-Control: no-store`. Per-job read responses also set
       "kind": "Geoprocessing",
       "queue": "critical",
       "backend": "local",
-      "targetKind": "KubernetesJob",
+      "targetKind": "LocalProcess",
       "workloadName": "buffer-parcels",
       "definitionId": "plan-42",
       "status": "Running",

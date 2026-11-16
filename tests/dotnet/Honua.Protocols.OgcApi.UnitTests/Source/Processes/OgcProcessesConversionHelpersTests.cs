@@ -217,7 +217,7 @@ public sealed class OgcProcessesConversionHelpersTests
             UpdatedAt = now,
             Spec = new ExecutionJobSpec
             {
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "test-backend",
                 Kind = ExecutionJobKind.Geoprocessing,
                 WorkloadName = "test-workload"

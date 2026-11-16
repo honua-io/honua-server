@@ -83,7 +83,7 @@ public sealed class ProvisionerBuildJobExecutorTests
         var job = JobFor(new ExecutionJobSpec
         {
             Kind = ExecutionJobKind.RouterBuild,
-            TargetKind = BatchComputeTargetKind.KubernetesJob,
+            TargetKind = BatchComputeTargetKind.LocalProcess,
             Backend = "local",
             WorkloadName = "router-build:bad",
             Parameters = new Dictionary<string, string>()

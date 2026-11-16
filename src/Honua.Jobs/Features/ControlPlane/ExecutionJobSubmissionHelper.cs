@@ -156,7 +156,7 @@ internal static partial class ExecutionJobSubmissionHelper
             }
 
             // The provider job has already been created, so the resolved coordinates
-            // (e.g., Kubernetes namespace), provider identifier, and the attempt number
+            // (e.g., batch queue), provider identifier, and the attempt number
             // the Job name was derived from must survive even when a concurrent writer
             // (for example a cancellation-request stamp) wins the post-start CAS. Without
             // the attempt number the retry path's "...-aN" Job name is unreachable: a

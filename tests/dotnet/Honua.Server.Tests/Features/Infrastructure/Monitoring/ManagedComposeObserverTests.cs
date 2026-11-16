@@ -157,7 +157,7 @@ public sealed partial class ManagedComposeObserverTests
     public void ProjectRelease_InjectedEvaluationTime_PreservesDeterministicEvidence()
     {
         var options = Configuration();
-        options.DeployTargets[0].TargetKind = DeployTargetKind.Kubernetes;
+        options.DeployTargets[0].TargetKind = DeployTargetKind.AwsEcs;
         var now = new DateTimeOffset(2024, 1, 2, 3, 4, 5, TimeSpan.Zero);
         var result = ManagedComposeObserver.ProjectRelease(options, [], evaluatedAt: now);
         var source = Assert.Single(result.EvidencePosture!.Sources);
@@ -189,7 +189,7 @@ public sealed partial class ManagedComposeObserverTests
     public void ProjectRelease_NonComposeTarget_PreservesConfiguredEvidenceWithoutClaimingLiveReadback()
     {
         var options = Configuration();
-        options.DeployTargets[0].TargetKind = DeployTargetKind.Kubernetes;
+        options.DeployTargets[0].TargetKind = DeployTargetKind.AwsEcs;
         options.DeployTargets[0].Backend = "kubernetes";
         var result = ManagedComposeObserver.ProjectRelease(options, []);
         Assert.True(result.IsCoVersioned);

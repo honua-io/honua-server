@@ -149,7 +149,7 @@ internal sealed class FakeGeoprocessingJobService : IGeoprocessingJobService
             UpdatedAt = now,
             Spec = new ExecutionJobSpec
             {
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 Kind = ExecutionJobKind.Geoprocessing,
                 WorkloadName = "pcloud.translate",

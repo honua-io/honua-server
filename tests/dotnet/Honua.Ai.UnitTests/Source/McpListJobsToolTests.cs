@@ -108,7 +108,7 @@ public sealed class McpListJobsToolTests
         UpdatedAt = DateTimeOffset.UtcNow,
         Spec = new ExecutionJobSpec
         {
-            TargetKind = BatchComputeTargetKind.KubernetesJob,
+            TargetKind = BatchComputeTargetKind.LocalProcess,
             Backend = "local",
             Kind = ExecutionJobKind.Geoprocessing,
             WorkloadName = "geo-workload"

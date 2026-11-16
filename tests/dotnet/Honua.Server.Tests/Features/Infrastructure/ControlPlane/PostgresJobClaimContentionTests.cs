@@ -301,7 +301,7 @@ public sealed class PostgresJobClaimContentionTests(DatabaseFixtureAdapter datab
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = LocalBatchComputeBackend.BackendId,
                 WorkloadName = "job-claim-contention"
             }

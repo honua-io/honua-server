@@ -58,7 +58,7 @@ public sealed class OpsNotificationServiceTests
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "test",
                 WorkloadName = "lineage-test",
             },

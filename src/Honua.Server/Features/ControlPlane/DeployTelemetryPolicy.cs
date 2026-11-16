@@ -437,8 +437,7 @@ internal sealed record DeployTelemetryPolicy
 
         return policyName.ToLowerInvariant() switch
         {
-            "honua-http" or "kubernetes-honua-http" => (CreateHonuaHttpPreset(parameters), null),
-            "kubernetes-canary" => (CreateCanaryPreset(parameters, "kubernetes-canary"), null),
+            "honua-http" => (CreateHonuaHttpPreset(parameters), null),
             GpBatchPolicyName or "serverless-gp" => (CreateGpBatchPreset(parameters), null),
             "aws-alb-canary" => (CreateAwsAlbCanaryPreset(parameters), null),
             // An unsupported preset is rejected even alongside explicit query overrides: silently
@@ -452,7 +451,6 @@ internal sealed record DeployTelemetryPolicy
         {
             // A canary selector/job means the rollout reads candidate-only traffic (#4617), exactly as
             // for the cloud canary targets below.
-            DeployTargetKind.Kubernetes => HasCanarySignalConfiguration(spec.Parameters) ? "kubernetes-canary" : "kubernetes-honua-http",
             // ECS canary deploys are configured by setting a canary weight via
             // aws.ecs.canary_weight_percentage or the generic
             // deployment.canary_weight_percentage; either key implies the rollout
@@ -491,7 +489,7 @@ internal sealed record DeployTelemetryPolicy
             defaultJob: DefaultPrometheusJob);
 
         return string.IsNullOrWhiteSpace(selector)
-            ? InvalidPreset("Deploy telemetry policy 'kubernetes-honua-http' requires a Prometheus selector or job.")
+            ? InvalidPreset("Deploy telemetry policy 'honua-http' requires a Prometheus selector or job.")
             : CreateHonuaHttpPolicy(selector, warmupDuration: TimeSpan.FromMinutes(2));
     }
 

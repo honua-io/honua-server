@@ -50,7 +50,7 @@ since PostGIS never executes raster GP.
 Because compute is stateless, the primitive is **(statelessness) + (a Honua-owned cutover semantic: rolling replace + health-gate + keep-old-until-healthy) + (a thin executor)** — *not* AWS/K8s-native blue/green. Coupling ops to a cloud's deployment strategy breaks on-prem/air-gapped and is unnecessary given stateless compute.
 
 Executor set (semantics owned by Honua, mechanics by the executor):
-- Serving: ECS/ALB, Argo Rollouts and the installed Compose project. The server does not embed a reverse proxy.
+- Serving: ECS/ALB and the installed Compose project. The server does not embed a reverse proxy.
 - GP: **local process-pool** and **K8s Jobs** (neutral), plus existing AWS Batch, Azure Batch.
 
 ### Four workstreams

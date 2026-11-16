@@ -129,7 +129,7 @@ public sealed class UniversalImportJobServiceDurableDispatchTests
     public void SelectRemoteWorkload_PrefersFileImportWorkloadAndSkipsLocalCustomCodeAndUnregistered()
     {
         var backends = new IBatchComputeBackend[] { new StubBatchComputeBackend(BatchBackendName, BatchComputeTargetKind.AwsBatch) };
-        var local = GpBatchWorkload() with { WorkloadId = "local", Backend = LocalBatchComputeBackend.BackendId, TargetKind = BatchComputeTargetKind.KubernetesJob };
+        var local = GpBatchWorkload() with { WorkloadId = "local", Backend = LocalBatchComputeBackend.BackendId, TargetKind = BatchComputeTargetKind.LocalProcess };
         var customCode = GpBatchWorkload("custom-code") with { WorkloadId = "custom" };
         var unregistered = GpBatchWorkload() with { WorkloadId = "azure", Backend = "honua-azure-batch", TargetKind = BatchComputeTargetKind.AzureBatch };
         var gp = GpBatchWorkload();

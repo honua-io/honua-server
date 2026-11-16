@@ -11,7 +11,7 @@ internal sealed class TileCacheBatchOptions
 
     public string Backend { get; set; } = "local";
 
-    public BatchComputeTargetKind TargetKind { get; set; } = BatchComputeTargetKind.KubernetesJob;
+    public BatchComputeTargetKind TargetKind { get; set; } = BatchComputeTargetKind.LocalProcess;
 
     public string? Artifact { get; set; }
 

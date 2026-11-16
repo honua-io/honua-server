@@ -96,7 +96,7 @@ public sealed partial class GeoprocessingJobServiceTests
                 WorkloadId = "geoprocessing-local",
                 WorkloadName = "Geoprocessing (local)",
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 Parameters = workloadParameters
             }

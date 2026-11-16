@@ -118,7 +118,7 @@ public sealed class McpJobDiagnosticsReaderTests
             {
                 Kind = "Geoprocessing",
                 Backend = "local",
-                TargetKind = "KubernetesJob",
+                TargetKind = "LocalProcess",
                 WorkloadName = "buffer",
                 Priority = "Normal",
                 ContractVersion = 1,

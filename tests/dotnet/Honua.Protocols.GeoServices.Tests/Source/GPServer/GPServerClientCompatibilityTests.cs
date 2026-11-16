@@ -271,7 +271,7 @@ public sealed class GPServerClientCompatibilityTests : IClassFixture<WebAppFixtu
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "gp-client",
                 Parameters = new Dictionary<string, string>

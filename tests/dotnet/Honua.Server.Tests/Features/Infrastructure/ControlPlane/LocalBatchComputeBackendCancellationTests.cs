@@ -35,7 +35,7 @@ public sealed class LocalBatchComputeBackendCancellationTests
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.GeoservicesImport,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "import"
             }
@@ -77,7 +77,7 @@ public sealed class LocalBatchComputeBackendCancellationTests
             Spec = new ExecutionJobSpec
             {
                 Kind = kind,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "export"
             }
@@ -110,7 +110,7 @@ public sealed class LocalBatchComputeBackendCancellationTests
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.TileCache,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = LocalBatchComputeBackend.BackendId,
                 WorkloadName = "tile-cache"
             }
@@ -157,7 +157,7 @@ public sealed class LocalBatchComputeBackendCancellationTests
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = LocalBatchComputeBackend.BackendId,
                 WorkloadName = "test"
             }

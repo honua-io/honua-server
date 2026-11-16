@@ -180,8 +180,8 @@ public sealed class PlatformReleaseConvergeEndpointTests : IAsyncLifetime
             Deploy = new DeployOperationSpec
             {
                 TargetId = "srv-divergent",
-                TargetKind = DeployTargetKind.Kubernetes,
-                Backend = "honua-gitops-kubernetes",
+                TargetKind = DeployTargetKind.AwsEcs,
+                Backend = "honua-gitops-aws-ecs",
                 Environment = "production",
                 TargetName = "honua-server",
                 DesiredRevision = "rc1",
@@ -403,8 +403,8 @@ public sealed class PlatformReleaseConvergeEndpointTests : IAsyncLifetime
             Deploy = new DeployOperationSpec
             {
                 TargetId = targetId,
-                TargetKind = DeployTargetKind.Kubernetes,
-                Backend = "honua-gitops-kubernetes",
+                TargetKind = DeployTargetKind.AwsEcs,
+                Backend = "honua-gitops-aws-ecs",
                 Environment = "production",
                 TargetName = "honua-server",
                 DesiredRevision = desiredRevision,
@@ -443,8 +443,8 @@ public sealed class PlatformReleaseConvergeEndpointTests : IAsyncLifetime
         => new()
         {
             TargetId = targetId,
-            TargetKind = DeployTargetKind.Kubernetes,
-            Backend = "honua-gitops-kubernetes",
+            TargetKind = DeployTargetKind.AwsEcs,
+            Backend = "honua-gitops-aws-ecs",
             Environment = "production",
             TargetName = "honua-server",
             ArtifactReference = artifactReference

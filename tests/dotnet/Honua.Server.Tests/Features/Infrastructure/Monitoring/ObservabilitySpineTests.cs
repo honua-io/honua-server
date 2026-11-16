@@ -207,7 +207,7 @@ public sealed class ObservabilitySpineTests
             UpdatedAt = now,
             Spec = new ExecutionJobSpec
             {
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = backend,
                 Kind = ExecutionJobKind.Geoprocessing,
                 WorkloadName = "test-workload"

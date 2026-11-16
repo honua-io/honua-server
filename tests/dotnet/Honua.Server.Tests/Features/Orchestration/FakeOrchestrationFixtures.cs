@@ -564,7 +564,7 @@ internal sealed class FakeWorkflowJobExecutor : IWorkflowJobExecutor
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = plan.PlanId
             }

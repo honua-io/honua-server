@@ -370,7 +370,7 @@ public sealed class GpDeploymentHandoffTests(DatabaseFixtureAdapter database) : 
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = $"{sourceRevision}-to-{targetRevision}",
                 Parameters = new Dictionary<string, string>

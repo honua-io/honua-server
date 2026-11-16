@@ -248,7 +248,7 @@ internal sealed partial class DeployWorkflowReconciler(
 
                 updated = ApplyRollbackObservationTimeout(operation, updated, observation);
 
-                // Uniform catch-all (honua-server#4618): some backends (Argo Rollouts, GitOps) decide
+                // Uniform catch-all (honua-server#4618): some backends (GitOps) decide
                 // "fully promoted" entirely inside ObserveAsync and report Succeeded directly, never
                 // going through AdvanceOrPromoteAsync above. Gating this on Status transitioning to
                 // Succeeded rather than on the promotion branch means every backend's success path opens
@@ -546,7 +546,7 @@ internal sealed partial class DeployWorkflowReconciler(
         // backends signal two distinct failure shapes from RollbackAsync, and they require different
         // responses:
         //
-        //   * TERMINAL/HARD failure — the backend returns Failed (ECS/Argo/GitOps SanitizedFailure) or
+        //   * TERMINAL/HARD failure — the backend returns Failed (ECS/GitOps SanitizedFailure) or
         //     ManualInterventionRequired. These are deterministic; retrying cannot help. Escalate
         //     immediately so an operator is paged.
         //

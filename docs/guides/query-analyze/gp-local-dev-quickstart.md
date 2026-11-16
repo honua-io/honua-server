@@ -117,15 +117,13 @@ and the container is recreated. Section 4 has the commands.
 
 `honua-gp-devkit doctor` reports the prerequisite for this profile: Docker
 Compose v2, with host ports 5432, 6379, 8080, and 8081 free. It also reports
-whether `docker`, `kind`, `kubectl`, and `helm` are on PATH, each as `found` or
+whether `docker` is on PATH, as `found` or
 `missing` with one remediation line. A missing tool does not fail doctor.
 Doctor still exits 0 only when the managed probe succeeds and, unless
 `--managed-only`, the native worker image is available.
 
-This profile does not exercise a kind lifecycle matrix, debugger attachment, or
-a cloud account. The sections below document a trusted-local debugger attach
-and the kind case list. Neither runs as part of this profile, and the live kind
-matrix is not executed by this change. Referenced output staging stays off.
+The debugger attachment below is a separate trusted local workflow.
+Referenced output staging stays off.
 Stop the profile with:
 
 ```bash
@@ -222,22 +220,6 @@ The normal worker does not enable diagnostics.
 ```bash
 docker rm -f honua-gp-vsdbg
 docker compose --project-directory . -f docker/compose/docker-compose.gp-dev.yml --profile integration up -d gdal-worker
-```
-
-## Kind lifecycle cases
-
-Doctor reports `docker`, `kind`, `kubectl`, and `helm` as found or missing.
-The case list is
-[gp-kind-lifecycle-matrix.py](../../../scripts/ci/gp-kind-lifecycle-matrix.py).
-It names six cases: success, failure, cancellation, timeout, worker loss, and
-artifact-upload failure. The default command does not call kind, create a
-cluster, or pull images. If one of those four tools is missing, the script
-prints a remediation line and exits non-zero. `--execute` is refused: live
-execution is not implemented in this slice. This change does not run the live
-kind matrix and does not add a required CI job.
-
-```bash
-python3 scripts/ci/gp-kind-lifecycle-matrix.py
 ```
 
 ## 4. Edit, rebuild, and submit again

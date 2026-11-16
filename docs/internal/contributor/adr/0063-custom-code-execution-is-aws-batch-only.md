@@ -29,8 +29,7 @@ wired on trunk:
 |-----------------------|-----------------|---------------------------------------------|
 | `honua-aws-batch`     | `AwsBatch`      | isolated, cloud-managed per-job container    |
 | `honua-azure-batch`   | `AzureBatch`    | cloud batch                                  |
-| `honua-kubernetes-job`| `KubernetesJob` | cluster job                                  |
-| `local`               | `KubernetesJob` | **on-host**, in-process local queue          |
+| `local`               | `LocalProcess` | **on-host**, in-process local queue          |
 | `honua-local-process` | `LocalProcess`  | **on-host**, server-managed subprocess pool  |
 
 The on-host backends (`local`, `honua-local-process`, ADR-0060) are legitimate,

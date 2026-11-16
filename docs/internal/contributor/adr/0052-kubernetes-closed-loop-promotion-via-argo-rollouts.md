@@ -1,5 +1,7 @@
 # ADR-0052: Kubernetes closed-loop promotion via Argo Rollouts
 
+> Superseded by honua-server #7881: Kubernetes and Argo Rollouts deployment backends have been removed. This document records the historical decision.
+
 ## Status
 
 Accepted (`honua-io/honua-server#1554`, child of `#1537`).

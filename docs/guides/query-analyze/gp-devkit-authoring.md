@@ -309,7 +309,7 @@ and scratch paths for local debugging; inspect them before sharing logs.
    requires a heavy-worker rebuild. See the [quickstart](gp-local-dev-quickstart.md).
 3. Ship code through the normal image build and release process. Promote the
    tested image digest, with a remote workload declaring the matching
-   `managed` or `native` runtime profile. Per-job Kubernetes and AWS Batch
+   `managed` or `native` runtime profile. Per-job AWS Batch
    workers receive an assigned operation and exit after recording its outcome.
    Persistent Compose workers continue consuming their shared Redis queue.
 

@@ -314,7 +314,7 @@ public sealed class GeoprocessingRasterOutputRegistrarTests
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "raster.resample",
                 Parameters = new Dictionary<string, string>(StringComparer.Ordinal)

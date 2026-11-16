@@ -76,7 +76,6 @@ Known vulnerabilities in the packages inside published Honua images (operating-s
 Honua's current operator-facing security guidance lives in:
 
 - `docs/guides/secure/production-checklist.md`
-- `docs/guides/deploy/kubernetes.md`
 
 These documents define the shared-responsibility model for TLS termination, WAF/rate limiting, identity configuration, managed database usage, and production deployment expectations.
 

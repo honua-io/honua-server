@@ -1,11 +1,11 @@
 ---
 type: runbook
 title: "Deploy on AWS and Azure"
-description: "You'll pick a 2026.1 deployment pattern for Honua — ECS Fargate is the only certified rc.2 production target, Compose is for local evaluation, Kubernetes is Preview, Azure is not offered — and know which image, configuration, and rollout mechanism each one uses."
+description: "You'll pick a 2026.1 deployment pattern for Honua — ECS Fargate is the only certified rc.2 production target, Compose is for local evaluation, Kubernetes and Azure hosting are not offered — and know which image, configuration, and rollout mechanism each one uses."
 ---
 # Deploy on AWS and Azure
 
-You'll pick a 2026.1 deployment pattern for Honua — ECS Fargate is the only certified rc.2 production target, Compose is for local evaluation, Kubernetes is Preview, Azure is not offered — and know which image, configuration, and rollout mechanism each one uses.
+You'll pick a 2026.1 deployment pattern for Honua — ECS Fargate is the only certified rc.2 production target, Compose is for local evaluation, Kubernetes and Azure hosting are not offered — and know which image, configuration, and rollout mechanism each one uses.
 
 **Prerequisites:** A PostGIS database (RDS or Azure Database for PostgreSQL Flexible Server), the required env vars from [Configure Honua Server](configuration.md) (`ConnectionStrings__DefaultConnection`, `HONUA_ADMIN_PASSWORD`, `Security__ConnectionEncryption__MasterKey`, `Cors__AllowedOrigins__0`), and TLS terminated at the edge (ALB, Front Door) — Honua does not terminate TLS.
 
@@ -30,7 +30,7 @@ ref policy, and [deployment presets](https://github.com/honua-io/honua-iac/blob/
 
 ## Pick a pattern
 
-> **2026.1 rc.2 deployment scope:** Kubernetes/Helm is not certified
+> **2026.1 rc.2 deployment scope:** Kubernetes/Helm is not available
 > in this release candidate. The supported production deployment is AWS ECS
 > Fargate with RDS PostGIS, ElastiCache, and Console in S3/CloudFront.
 > Docker Compose remains the local evaluation path, not a certified production target.
@@ -39,9 +39,8 @@ ref policy, and [deployment presets](https://github.com/honua-io/honua-iac/blob/
 |---|---|---|---|---|---|
 | Docker Compose | Local evaluation | Dev/test on one host | generic web image | Recreate the container | — |
 | AWS ECS/Fargate + ALB | Certified rc.2 target | Steady production traffic | generic web image (multi-arch index; runs `x86_64`) | ALB weighted target groups (canary) | `aws-ecs` |
-| Kubernetes (EKS/AKS) with Helm | Preview | Existing cluster estate | generic web image (`x86_64`) | See [Deploy on Kubernetes](kubernetes.md) | `aws-eks`, `azure-aks` |
 
-2026.1 certifies `x86_64` only. arm64 images are unsupported. Preview patterns stay available for evaluation and are outside GA operational, SLA, and scale commitments. A tier label does not remove routes or change authorization.
+2026.1 certifies `x86_64` only. arm64 images are unsupported. A tier label does not remove routes or change authorization.
 
 The database and observability tiers are separate modules: `aws-data` / `azure-data`
 for the managed PostGIS, and `observability-stack`.
@@ -103,10 +102,9 @@ make a deployment correct on that domain:
   the API host.
 
 The honua-iac AWS modules set `Public__BaseUrl` for you when you give them a custom domain:
-`aws-ecs` renders `https://<domain_name>`, and `aws-eks` puts it in `chart_config_env` for the Helm chart's
-`config.env`. Each takes a `public_base_url` input that overrides it, for example when a CDN on your
+`aws-ecs` renders `https://<domain_name>`. Its `public_base_url` input overrides it, for example when a CDN on your
 domain fronts the service, and a `Public__BaseUrl` you already pass in `additional_env` is kept.
-On Azure, Helm, Docker Compose, and other targets, set `Public__BaseUrl` yourself (the production
+On Docker Compose, set `Public__BaseUrl` yourself (the production
 Compose file derives it from `HONUA_HOST`).
 
 ## AWS ECS/Fargate
@@ -238,7 +236,7 @@ If the secret uses a customer-managed KMS key, also grant `kms:Decrypt` on that 
 
 ### Background file imports run on AWS Batch
 
-A background file import can run as an AWS Batch job instead of in the serving process. With Redis on and the GP Batch workload configured (`ControlPlane__ExecutionWorkloads__0__*`, `Backend=honua-aws-batch` and `TargetKind=AwsBatch`; `TargetKind` defaults to `KubernetesJob` on every workload, and the server refuses to start when the two disagree), the API stages the upload in file storage and submits a `FileImport` execution job to that same Batch queue and job definition. The job definition runs the generic server image. The batch backend starts it with `HONUA_OPERATION_ID` and `HONUA_JOB_KIND=FileImport`, so it runs in the execution-worker profile: it downloads the staged file, imports it, and exits. `GET /api/v1/admin/import/jobs/{jobId}` reports `runner: batch` and the Batch job id as `instanceId`. A dedicated `Kind=FileImport` workload takes precedence over the GP workload when one is configured. Imports larger than about 6 GiB ask for a larger job-definition tier through `batch.ephemeral_gib`.
+A background file import can run as an AWS Batch job instead of in the serving process. With Redis on and the GP Batch workload configured (`ControlPlane__ExecutionWorkloads__0__*`, `Backend=honua-aws-batch` and `TargetKind=AwsBatch`; `TargetKind` must be explicit on every workload, and the server refuses to start when the backend and target kind disagree), the API stages the upload in file storage and submits a `FileImport` execution job to that same Batch queue and job definition. The job definition runs the generic server image. The batch backend starts it with `HONUA_OPERATION_ID` and `HONUA_JOB_KIND=FileImport`, so it runs in the execution-worker profile: it downloads the staged file, imports it, and exits. `GET /api/v1/admin/import/jobs/{jobId}` reports `runner: batch` and the Batch job id as `instanceId`. A dedicated `Kind=FileImport` workload takes precedence over the GP workload when one is configured. Imports larger than about 6 GiB ask for a larger job-definition tier through `batch.ephemeral_gib`.
 
 A batch worker cannot read the API instance's local disk, so this path needs shared file storage on both the serving task and the Batch job definition:
 
@@ -315,9 +313,9 @@ On **serverless** substrates a frozen or torn-down process keeps no state of its
 - a **serverless** substrate (Lambda, Functions, Cloud Run), whose process and filesystem are frozen or torn down between invocations, or
 - a **multi-node** deployment without a shared work directory, where a job launched on one node is invisible to its siblings.
 
-On those substrates, route geoprocessing/import workloads to a remote batch backend (`honua-aws-batch`, Azure Batch, or a Kubernetes Job) instead. Declare the substrate so the server can fail closed rather than churn: set `ControlPlane:Substrate:Profile` to `MultiNode` or `Serverless` (serverless runtimes are also auto-detected from `AWS_LAMBDA_FUNCTION_NAME` / `FUNCTIONS_WORKER_RUNTIME` / `K_SERVICE`), and `ControlPlane:Substrate:SharedWorkDir=true` if a multi-node deployment provides shared storage. When a local backend is registered on an incompatible substrate, the server raises a persistent Critical ops finding (`local-backend-substrate-incompatible`, visible via `GET /monitoring/health/comprehensive` and the ops-findings feed) instead of silently re-queuing doomed jobs.
+On those substrates, route geoprocessing/import workloads to a remote batch backend (`honua-aws-batch` or Azure Batch) instead. Declare the substrate so the server can fail closed rather than churn: set `ControlPlane:Substrate:Profile` to `MultiNode` or `Serverless` (serverless runtimes are also auto-detected from `AWS_LAMBDA_FUNCTION_NAME` / `FUNCTIONS_WORKER_RUNTIME` / `K_SERVICE`), and `ControlPlane:Substrate:SharedWorkDir=true` if a multi-node deployment provides shared storage. When a local backend is registered on an incompatible substrate, the server raises a persistent Critical ops finding (`local-backend-substrate-incompatible`, visible via `GET /monitoring/health/comprehensive` and the ops-findings feed) instead of silently re-queuing doomed jobs.
 
-**The remote batch worker runs a worker-only profile.** Every remote backend (AWS Batch, Azure Batch, a Kubernetes Job, the local process pool) launches the same server image for one job and passes `HONUA_OPERATION_ID`, `HONUA_JOB_KIND`, `HONUA_WORKLOAD_NAME`, `HONUA_EXECUTION_ATTEMPT` and `HONUA_CONTRACT_VERSION`. Workload `env.*` parameters cannot override these. When `HONUA_OPERATION_ID` is set, the process starts as a single-job execution worker. It claims only the launched attempt in the shared Redis job store, runs its executor, records the result or the typed failure there, and exits. It serves no HTTP and runs no migrations. It never submits jobs to a batch backend, runs the control-plane reconcilers or scheduled background services, or starts the proposal gateway. Give the worker the same database, `ConnectionStrings__redis` and operation key-ring certificate as the server. It refuses to start without Redis, because it could not report the job. It does not need `batch:SubmitJob`. On a Kubernetes Job, give the worker those credentials through Secret references; see [Geoprocessing on Kubernetes Jobs](kubernetes.md#geoprocessing-on-kubernetes-jobs).
+**The remote batch worker runs a worker-only profile.** Every remote backend (AWS Batch, Azure Batch, the local process pool) launches the same server image for one job and passes `HONUA_OPERATION_ID`, `HONUA_JOB_KIND`, `HONUA_WORKLOAD_NAME`, `HONUA_EXECUTION_ATTEMPT` and `HONUA_CONTRACT_VERSION`. Workload `env.*` parameters cannot override these. When `HONUA_OPERATION_ID` is set, the process starts as a single-job execution worker. It claims only the launched attempt in the shared Redis job store, runs its executor, records the result or the typed failure there, and exits. It serves no HTTP and runs no migrations. It never submits jobs to a batch backend, runs the control-plane reconcilers or scheduled background services, or starts the proposal gateway. Give the worker the same database, `ConnectionStrings__redis` and operation key-ring certificate as the server. It refuses to start without Redis, because it could not report the job. It does not need `batch:SubmitJob`.
 
 ## Verify
 

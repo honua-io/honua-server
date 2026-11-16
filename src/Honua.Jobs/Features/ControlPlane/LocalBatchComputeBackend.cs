@@ -17,7 +17,7 @@ internal sealed class LocalBatchComputeBackend(
 
     public string BackendName => BackendId;
 
-    public BatchComputeTargetKind TargetKind => BatchComputeTargetKind.KubernetesJob;
+    public BatchComputeTargetKind TargetKind => BatchComputeTargetKind.LocalProcess;
 
     public Task<BatchComputeBackendCapabilities> GetCapabilitiesAsync(CancellationToken cancellationToken = default)
         => Task.FromResult(new BatchComputeBackendCapabilities

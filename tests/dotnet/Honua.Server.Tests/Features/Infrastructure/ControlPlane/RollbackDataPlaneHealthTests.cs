@@ -165,31 +165,6 @@ public sealed class RollbackDataPlaneHealthTests
         observation.Message.Should().Contain(EcsPriorTask);
     }
 
-    [UnitTest]
-    public async Task Argo_RevertedButUnhealthy_CannotRollBack()
-    {
-        var backend = new KubernetesArgoRolloutsDeployBackend(
-            new FixedArgoRollout(ArgoRolloutPhase.Degraded),
-            NullLogger<KubernetesArgoRolloutsDeployBackend>.Instance,
-            RollbackDataPlaneTestSupport.HealthyProbe());
-
-        var waiting = await backend.ObserveAsync(CreateSimpleOperation(
-            DeployTargetKind.Kubernetes,
-            "honua-kubernetes-argo-rollouts",
-            "honua:prior",
-            expired: false,
-            extra: ArgoParameters()));
-        waiting.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
-
-        var expired = await backend.ObserveAsync(CreateSimpleOperation(
-            DeployTargetKind.Kubernetes,
-            "honua-kubernetes-argo-rollouts",
-            "honua:prior",
-            expired: true,
-            extra: ArgoParameters()));
-        expired.Status.Should().Be(WorkflowOperationStatus.ManualInterventionRequired);
-    }
-
     private const string EcsPriorTask = "arn:aws:ecs:us-east-1:123456789012:task-definition/honua-app:41";
     private const string EcsCanaryTask = "arn:aws:ecs:us-east-1:123456789012:task-definition/honua-app:42";
     private const string EcsStableService = "honua-prod-stable";
@@ -225,37 +200,6 @@ public sealed class RollbackDataPlaneHealthTests
         }
 
         return Operation(DeployTargetKind.AwsEcs, "honua-aws-ecs-alb", EcsPriorTask, parameters);
-    }
-
-    private static Dictionary<string, string> ArgoParameters()
-    {
-        var parameters = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            [KubernetesArgoRolloutsDeployBackend.NamespaceParameter] = "honua-prod",
-            [KubernetesArgoRolloutsDeployBackend.RolloutNameParameter] = "honua-server",
-            [KubernetesArgoRolloutsDeployBackend.ContainerNameParameter] = "honua"
-        };
-        RollbackDataPlaneTestSupport.AddProof(parameters);
-        return parameters;
-    }
-
-    private static WorkflowOperationRecord CreateSimpleOperation(
-        DeployTargetKind kind,
-        string backend,
-        string prior,
-        bool expired,
-        IReadOnlyDictionary<string, string>? extra = null)
-    {
-        var parameters = extra is null
-            ? new Dictionary<string, string>(StringComparer.Ordinal)
-            : new Dictionary<string, string>(extra, StringComparer.Ordinal);
-        RollbackDataPlaneTestSupport.AddProof(parameters);
-        if (expired)
-        {
-            RollbackDataPlaneTestSupport.StampExpiredWindow(parameters);
-        }
-
-        return Operation(kind, backend, prior, parameters);
     }
 
     private static WorkflowOperationRecord Operation(
@@ -336,26 +280,4 @@ public sealed class RollbackDataPlaneHealthTests
             => Task.CompletedTask;
     }
 
-    private sealed class FixedArgoRollout(ArgoRolloutPhase phase) : IArgoRolloutsClient
-    {
-        public Task<ArgoRolloutState?> GetRolloutAsync(string @namespace, string name, CancellationToken cancellationToken = default)
-            => Task.FromResult<ArgoRolloutState?>(new ArgoRolloutState
-            {
-                Name = name,
-                Phase = phase,
-                IsAborted = true,
-                PodTemplateImage = "honua:prior",
-                CurrentPodHash = "prior-hash",
-                StableRevisionHash = "prior-hash"
-            });
-
-        public Task<ArgoRolloutState> SetImageAsync(string @namespace, string name, string containerName, string image, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<ArgoRolloutState> PromoteAsync(string @namespace, string name, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<ArgoRolloutState> AbortAsync(string @namespace, string name, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-    }
 }

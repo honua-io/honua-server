@@ -482,7 +482,7 @@ public sealed class ExportJobServiceTests
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Export,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "export:csv:svc:1"
             }
@@ -519,7 +519,7 @@ public sealed class ExportJobServiceTests
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Export,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "export"
             }

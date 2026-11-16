@@ -136,7 +136,7 @@ internal sealed partial class JobReconciliationService(
                 continue;
             }
 
-            // A record submitted to an external provider (AWS/Azure Batch, a Kubernetes Job, the local
+            // A record submitted to an external provider (AWS/Azure Batch, the local
             // process pool) is claimed by the execution worker that provider launched, not by this
             // host's queue. Its liveness belongs to the provider: the execution-job reconciler observes
             // the provider job and owns its retry. Requeueing it on heartbeat expiry would push a remote

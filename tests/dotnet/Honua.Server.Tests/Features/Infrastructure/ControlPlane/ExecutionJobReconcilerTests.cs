@@ -191,7 +191,7 @@ public sealed partial class ExecutionJobReconcilerTests
             operationId: "job-local",
             status: ExecutionJobStatus.Queued,
             backend: LocalBatchComputeBackend.BackendId,
-            targetKind: BatchComputeTargetKind.KubernetesJob);
+            targetKind: BatchComputeTargetKind.LocalProcess);
         var jobStore = new InMemoryExecutionJobStore(job);
         var progressStore = new InMemoryProgressStore();
         await progressStore.SetProgressAsync(
@@ -218,7 +218,7 @@ public sealed partial class ExecutionJobReconcilerTests
             operationId: "job-local-running",
             status: ExecutionJobStatus.Queued,
             backend: LocalBatchComputeBackend.BackendId,
-            targetKind: BatchComputeTargetKind.KubernetesJob);
+            targetKind: BatchComputeTargetKind.LocalProcess);
         var jobStore = new InMemoryExecutionJobStore(job);
         var progressStore = new InMemoryProgressStore();
         var workerProgress = GeoprocessingProgress.CreateForSubmittedJob("job-local-running", "plan-local") with
@@ -250,7 +250,7 @@ public sealed partial class ExecutionJobReconcilerTests
             operationId: "job-local-retry",
             status: ExecutionJobStatus.Queued,
             backend: LocalBatchComputeBackend.BackendId,
-            targetKind: BatchComputeTargetKind.KubernetesJob) with
+            targetKind: BatchComputeTargetKind.LocalProcess) with
         {
             AttemptCount = 1
         };
@@ -293,7 +293,7 @@ public sealed partial class ExecutionJobReconcilerTests
             operationId: "job-local-retry-terminal",
             status: ExecutionJobStatus.Queued,
             backend: LocalBatchComputeBackend.BackendId,
-            targetKind: BatchComputeTargetKind.KubernetesJob) with
+            targetKind: BatchComputeTargetKind.LocalProcess) with
         {
             AttemptCount = 1
         };
@@ -341,7 +341,7 @@ public sealed partial class ExecutionJobReconcilerTests
             operationId: "job-local-retry-idempotent",
             status: ExecutionJobStatus.Queued,
             backend: LocalBatchComputeBackend.BackendId,
-            targetKind: BatchComputeTargetKind.KubernetesJob) with
+            targetKind: BatchComputeTargetKind.LocalProcess) with
         {
             AttemptCount = 1
         };
@@ -385,7 +385,7 @@ public sealed partial class ExecutionJobReconcilerTests
             operationId: "job-retry-cancel",
             status: ExecutionJobStatus.Queued,
             backend: LocalBatchComputeBackend.BackendId,
-            targetKind: BatchComputeTargetKind.KubernetesJob) with
+            targetKind: BatchComputeTargetKind.LocalProcess) with
         {
             AttemptCount = 1,
             CancellationRequestedAt = DateTimeOffset.UtcNow
@@ -424,7 +424,7 @@ public sealed partial class ExecutionJobReconcilerTests
             operationId: "job-local-q-cancel",
             status: ExecutionJobStatus.Queued,
             backend: LocalBatchComputeBackend.BackendId,
-            targetKind: BatchComputeTargetKind.KubernetesJob) with
+            targetKind: BatchComputeTargetKind.LocalProcess) with
         {
             CancellationRequestedAt = DateTimeOffset.UtcNow
         };
@@ -784,8 +784,8 @@ public sealed partial class ExecutionJobReconcilerTests
     public async Task ReconcileExecutionJob_RemoteFailureWithRetryBudget_RequeuesForRetry()
     {
         var backend = Substitute.For<IBatchComputeBackend>();
-        backend.BackendName.Returns(KubernetesJobBatchComputeBackend.BackendId);
-        backend.TargetKind.Returns(BatchComputeTargetKind.KubernetesJob);
+        backend.BackendName.Returns("test-remote-batch");
+        backend.TargetKind.Returns(BatchComputeTargetKind.LocalProcess);
         backend.GetCapabilitiesAsync(Arg.Any<CancellationToken>())
             .Returns(new BatchComputeBackendCapabilities { SupportsRetry = true });
         backend.ObserveAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<CancellationToken>())
@@ -807,8 +807,8 @@ public sealed partial class ExecutionJobReconcilerTests
         var job = CreateJobRecord(
             operationId: "job-remote-retry",
             status: ExecutionJobStatus.Running,
-            backend: KubernetesJobBatchComputeBackend.BackendId,
-            targetKind: BatchComputeTargetKind.KubernetesJob,
+            backend: "test-remote-batch",
+            targetKind: BatchComputeTargetKind.LocalProcess,
             percentComplete: 80,
             currentPhase: "Attempt 1 failed") with
         {
@@ -865,15 +865,15 @@ public sealed partial class ExecutionJobReconcilerTests
     public async Task ReconcileExecutionJob_QueuedRemoteRetryBeforeNextRetryAt_WaitsWithoutBackendCall()
     {
         var backend = Substitute.For<IBatchComputeBackend>();
-        backend.BackendName.Returns(KubernetesJobBatchComputeBackend.BackendId);
-        backend.TargetKind.Returns(BatchComputeTargetKind.KubernetesJob);
+        backend.BackendName.Returns("test-remote-batch");
+        backend.TargetKind.Returns(BatchComputeTargetKind.LocalProcess);
 
         var nextRetryAt = DateTimeOffset.UtcNow.AddMinutes(1);
         var job = CreateJobRecord(
             operationId: "job-remote-wait",
             status: ExecutionJobStatus.Queued,
-            backend: KubernetesJobBatchComputeBackend.BackendId,
-            targetKind: BatchComputeTargetKind.KubernetesJob,
+            backend: "test-remote-batch",
+            targetKind: BatchComputeTargetKind.LocalProcess,
             currentPhase: "Retrying (attempt 2/3)") with
         {
             AttemptCount = 1,
@@ -906,8 +906,8 @@ public sealed partial class ExecutionJobReconcilerTests
     public async Task ReconcileExecutionJob_QueuedRemoteRetryWhenDue_StartsNextAttemptAndClearsRetryMarker()
     {
         var backend = Substitute.For<IBatchComputeBackend>();
-        backend.BackendName.Returns(KubernetesJobBatchComputeBackend.BackendId);
-        backend.TargetKind.Returns(BatchComputeTargetKind.KubernetesJob);
+        backend.BackendName.Returns("test-remote-batch");
+        backend.TargetKind.Returns(BatchComputeTargetKind.LocalProcess);
         backend.StartAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<CancellationToken>())
             .Returns(new BatchComputeSubmissionResult
             {
@@ -919,8 +919,8 @@ public sealed partial class ExecutionJobReconcilerTests
         var job = CreateJobRecord(
             operationId: "job-remote-due",
             status: ExecutionJobStatus.Queued,
-            backend: KubernetesJobBatchComputeBackend.BackendId,
-            targetKind: BatchComputeTargetKind.KubernetesJob,
+            backend: "test-remote-batch",
+            targetKind: BatchComputeTargetKind.LocalProcess,
             currentPhase: "Retrying (attempt 2/3)") with
         {
             AttemptCount = 1,
@@ -1046,7 +1046,7 @@ public sealed partial class ExecutionJobReconcilerTests
             operationId: "job-local-cancel",
             status: ExecutionJobStatus.Running,
             backend: LocalBatchComputeBackend.BackendId,
-            targetKind: BatchComputeTargetKind.KubernetesJob,
+            targetKind: BatchComputeTargetKind.LocalProcess,
             currentPhase: "Executing") with
         {
             CancellationRequestedAt = DateTimeOffset.UtcNow
@@ -1623,13 +1623,13 @@ public sealed partial class ExecutionJobReconcilerTests
         // set, no provider marker. Without the merge-on-conflict loop the pinned namespace
         // and ProviderOperationId would be dropped, so a later cancel would re-resolve
         // namespace from mutable defaults or misclassify the record as pre-submission and
-        // orphan the already-created Kubernetes Job.
+        // orphan the already-created provider job.
         var cancellationRequestedAt = DateTimeOffset.UtcNow.AddSeconds(-1);
         var winnerRecord = CreateJobRecord(
             operationId: "job-cas-merge",
             status: ExecutionJobStatus.Queued,
-            backend: "honua-kubernetes-job",
-            targetKind: BatchComputeTargetKind.KubernetesJob) with
+            backend: "test-remote-batch",
+            targetKind: BatchComputeTargetKind.LocalProcess) with
         {
             CancellationRequestedAt = cancellationRequestedAt
         };
@@ -1661,11 +1661,11 @@ public sealed partial class ExecutionJobReconcilerTests
             .Returns(new BatchComputeSubmissionResult
             {
                 Status = ExecutionJobStatus.Running,
-                ProviderOperationId = "k8s-uid-1",
+                ProviderOperationId = "provider-id-1",
                 Message = "Started",
                 ResolvedParameters = new Dictionary<string, string>(StringComparer.Ordinal)
                 {
-                    ["k8s.namespace"] = "pinned-ns"
+                    ["provider.namespace"] = "pinned-ns"
                 }
             });
 
@@ -1677,8 +1677,8 @@ public sealed partial class ExecutionJobReconcilerTests
         var queuedJob = CreateJobRecord(
             operationId: "job-cas-merge",
             status: ExecutionJobStatus.Queued,
-            backend: "honua-kubernetes-job",
-            targetKind: BatchComputeTargetKind.KubernetesJob);
+            backend: "test-remote-batch",
+            targetKind: BatchComputeTargetKind.LocalProcess);
 
         var result = await ExecutionJobSubmissionHelper.StartOnRemoteBackendAsync(
             queuedJob, backend, jobStore, progressStore, TimeSpan.FromDays(7), null, CancellationToken.None);
@@ -1686,10 +1686,10 @@ public sealed partial class ExecutionJobReconcilerTests
         setCallCount.Should().Be(3,
             "the helper must re-CAS with merged submission provenance after the post-start conflict");
         lastPersisted.Should().NotBeNull();
-        lastPersisted!.Spec.Parameters.Should().ContainKey("k8s.namespace");
-        lastPersisted.Spec.Parameters["k8s.namespace"].Should().Be("pinned-ns",
-            "the resolved Kubernetes namespace must be pinned onto the winning record");
-        lastPersisted.ProviderOperationId.Should().Be("k8s-uid-1",
+        lastPersisted!.Spec.Parameters.Should().ContainKey("provider.namespace");
+        lastPersisted.Spec.Parameters["provider.namespace"].Should().Be("pinned-ns",
+            "the resolved provider namespace must be pinned onto the winning record");
+        lastPersisted.ProviderOperationId.Should().Be("provider-id-1",
             "the provider-side job identifier must survive the CAS conflict so observe/cancel/retry target the right Job");
         lastPersisted.CancellationRequestedAt.Should().Be(cancellationRequestedAt,
             "the winner's cancellation-request stamp must not be overwritten by the merge");
@@ -1700,19 +1700,19 @@ public sealed partial class ExecutionJobReconcilerTests
         lastPersisted.NextRetryAt.Should().BeNull(
             "NextRetryAt must be cleared once the retry has been dispatched");
 
-        result.Spec.Parameters["k8s.namespace"].Should().Be("pinned-ns");
-        result.ProviderOperationId.Should().Be("k8s-uid-1");
+        result.Spec.Parameters["provider.namespace"].Should().Be("pinned-ns");
+        result.ProviderOperationId.Should().Be("provider-id-1");
     }
 
     [Fact]
     public async Task StartOnRemoteBackendAsync_PostStartCasConflict_RetryAttempt_PersistsAttemptCountSoObserveTargetsNewJob()
     {
         // Scenario: a retry has been requeued (AttemptCount=1, NextRetryAt scheduled).
-        // The reconciler dispatches the retry; the Kubernetes adapter creates a fresh
+        // The reconciler dispatches the retry; the provider adapter creates a fresh
         // "...-a2" Job. Before the post-start CAS fires, a concurrent cancellation-
         // request writer stamps the record, winning the CAS. The merge helper must
         // still advance AttemptCount (1â†’2) and clear NextRetryAt on the winner,
-        // otherwise the Kubernetes adapter's ResolveCoordinates would resolve the Job
+        // otherwise the provider adapter's ResolveCoordinates would resolve the Job
         // name against the stale AttemptCount=1 and target the prior attempt's Job
         // (which no longer exists) instead of the "...-a2" Job it just created.
         var cancellationRequestedAt = DateTimeOffset.UtcNow.AddSeconds(-1);
@@ -1720,8 +1720,8 @@ public sealed partial class ExecutionJobReconcilerTests
         var winnerRecord = CreateJobRecord(
             operationId: "job-retry-cas",
             status: ExecutionJobStatus.Queued,
-            backend: "honua-kubernetes-job",
-            targetKind: BatchComputeTargetKind.KubernetesJob) with
+            backend: "test-remote-batch",
+            targetKind: BatchComputeTargetKind.LocalProcess) with
         {
             AttemptCount = 1,
             NextRetryAt = retryScheduledAt,
@@ -1753,11 +1753,11 @@ public sealed partial class ExecutionJobReconcilerTests
             .Returns(new BatchComputeSubmissionResult
             {
                 Status = ExecutionJobStatus.Running,
-                ProviderOperationId = "k8s-uid-a2",
-                Message = "Submitted Kubernetes Job default/honua-job-retry-cas-a2.",
+                ProviderOperationId = "provider-id-a2",
+                Message = "Submitted provider job default/honua-job-retry-cas-a2.",
                 ResolvedParameters = new Dictionary<string, string>(StringComparer.Ordinal)
                 {
-                    ["k8s.namespace"] = "default"
+                    ["provider.namespace"] = "default"
                 }
             });
 
@@ -1765,8 +1765,8 @@ public sealed partial class ExecutionJobReconcilerTests
         var retryJob = CreateJobRecord(
             operationId: "job-retry-cas",
             status: ExecutionJobStatus.Queued,
-            backend: "honua-kubernetes-job",
-            targetKind: BatchComputeTargetKind.KubernetesJob) with
+            backend: "test-remote-batch",
+            targetKind: BatchComputeTargetKind.LocalProcess) with
         {
             AttemptCount = 1,
             NextRetryAt = retryScheduledAt
@@ -1779,20 +1779,16 @@ public sealed partial class ExecutionJobReconcilerTests
             "the helper must re-CAS to carry the retry-attempt provenance forward");
         lastPersisted.Should().NotBeNull();
         lastPersisted!.AttemptCount.Should().Be(2,
-            "the merged record must reflect the submitted attempt number so the Kubernetes adapter's ResolveCoordinates produces the '...-a2' Job name the retry Job was created under");
+            "the merged record must reflect the submitted attempt number so the provider adapter's ResolveCoordinates produces the '...-a2' Job name the retry Job was created under");
         lastPersisted.NextRetryAt.Should().BeNull(
             "NextRetryAt must be cleared once the retry has been dispatched; leaving it set would re-arm the retry scheduler against an already-live Job");
-        lastPersisted.ProviderOperationId.Should().Be("k8s-uid-a2",
+        lastPersisted.ProviderOperationId.Should().Be("provider-id-a2",
             "the retry attempt's provider id must survive the CAS conflict so observe/cancel route to the new Job");
         lastPersisted.CancellationRequestedAt.Should().Be(cancellationRequestedAt,
             "the winner's cancellation-request stamp must not be overwritten by the merge");
         lastPersisted.Status.Should().Be(ExecutionJobStatus.Queued,
             "the winner's status field wins; the reconciler will transition from there");
 
-        // Sanity: the Kubernetes adapter must derive the same "...-a2" Job name from
-        // the merged record so the next observe/cancel hop targets the Job just created.
-        KubernetesJobBatchComputeBackend.BuildJobName(result.OperationId, Math.Max(result.AttemptCount, 1))
-            .Should().Be("honua-job-retry-cas-a2");
         result.AttemptCount.Should().Be(2);
     }
 
@@ -1806,22 +1802,22 @@ public sealed partial class ExecutionJobReconcilerTests
         var alreadyPinnedWinner = CreateJobRecord(
             operationId: "job-cas-nochange",
             status: ExecutionJobStatus.Running,
-            backend: "honua-kubernetes-job",
-            targetKind: BatchComputeTargetKind.KubernetesJob) with
+            backend: "test-remote-batch",
+            targetKind: BatchComputeTargetKind.LocalProcess) with
         {
-            ProviderOperationId = "k8s-uid-1",
+            ProviderOperationId = "provider-id-1",
             AttemptCount = 1,
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
-                Backend = "honua-kubernetes-job",
+                TargetKind = BatchComputeTargetKind.LocalProcess,
+                Backend = "test-remote-batch",
                 WorkloadId = "plan-remote",
                 WorkloadName = "Geoprocessing",
                 Parameters = new Dictionary<string, string>
                 {
                     [ExecutionJobParameterKeys.GeoprocessingPlanId] = "plan-remote",
-                    ["k8s.namespace"] = "pinned-ns"
+                    ["provider.namespace"] = "pinned-ns"
                 }
             }
         };
@@ -1842,11 +1838,11 @@ public sealed partial class ExecutionJobReconcilerTests
             .Returns(new BatchComputeSubmissionResult
             {
                 Status = ExecutionJobStatus.Running,
-                ProviderOperationId = "k8s-uid-1",
+                ProviderOperationId = "provider-id-1",
                 Message = "Started",
                 ResolvedParameters = new Dictionary<string, string>(StringComparer.Ordinal)
                 {
-                    ["k8s.namespace"] = "pinned-ns"
+                    ["provider.namespace"] = "pinned-ns"
                 }
             });
 
@@ -1854,16 +1850,16 @@ public sealed partial class ExecutionJobReconcilerTests
         var queuedJob = CreateJobRecord(
             operationId: "job-cas-nochange",
             status: ExecutionJobStatus.Queued,
-            backend: "honua-kubernetes-job",
-            targetKind: BatchComputeTargetKind.KubernetesJob);
+            backend: "test-remote-batch",
+            targetKind: BatchComputeTargetKind.LocalProcess);
 
         var result = await ExecutionJobSubmissionHelper.StartOnRemoteBackendAsync(
             queuedJob, backend, jobStore, progressStore, TimeSpan.FromDays(7), null, CancellationToken.None);
 
         setCallCount.Should().Be(2,
             "when the winner already matches the resolved provenance, no redundant CAS write should fire");
-        result.Spec.Parameters["k8s.namespace"].Should().Be("pinned-ns");
-        result.ProviderOperationId.Should().Be("k8s-uid-1");
+        result.Spec.Parameters["provider.namespace"].Should().Be("pinned-ns");
+        result.ProviderOperationId.Should().Be("provider-id-1");
     }
 
     [Fact]

@@ -293,7 +293,7 @@ public sealed class DeployControlEndpointsTests : IAsyncLifetime
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var root = document.RootElement;
         root.GetProperty("target").GetProperty("targetId").GetString().Should().Be("prod-api");
-        root.GetProperty("target").GetProperty("backend").GetString().Should().Be("honua-gitops-kubernetes");
+        root.GetProperty("target").GetProperty("backend").GetString().Should().Be("honua-gitops-aws-ecs");
         root.GetProperty("readyToSubmit").GetBoolean().Should().BeTrue();
         root.GetProperty("backendRegistered").GetBoolean().Should().BeTrue();
         // GitOps backends report SupportsRollback=false until they implement a real
@@ -458,7 +458,7 @@ public sealed class DeployControlEndpointsTests : IAsyncLifetime
 
         using var getDocument = JsonDocument.Parse(await getResponse.Content.ReadAsStringAsync());
         getDocument.RootElement.GetProperty("operationId").GetString().Should().Be(operationId);
-        getDocument.RootElement.GetProperty("providerOperationId").GetString().Should().Contain("honua-gitops-kubernetes");
+        getDocument.RootElement.GetProperty("providerOperationId").GetString().Should().Contain("honua-gitops-aws-ecs");
 
         var rollbackResponse = await _client.PostAsJsonAsync($"/api/v1/admin/deploy/operations/{operationId}/rollback", new
         {
@@ -1038,8 +1038,8 @@ public sealed class DeployControlEndpointsTests : IAsyncLifetime
             new()
             {
                 TargetId = "prod-api",
-                TargetKind = DeployTargetKind.Kubernetes,
-                Backend = "honua-gitops-kubernetes",
+                TargetKind = DeployTargetKind.AwsEcs,
+                Backend = "honua-gitops-aws-ecs",
                 Environment = "production",
                 TargetName = "honua-server",
                 ArtifactReference = "ghcr.io/honua/server",

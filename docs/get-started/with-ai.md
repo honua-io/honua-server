@@ -3,7 +3,7 @@ type: guide
 title: "Get started with AI"
 description: "Start with an agent and local Docker, verify the first dataset, then create and publish maps and apps, operate Honua, and move to cloud when ready."
 tags: [getting-started, agents, deployment, publishing, studio]
-aliases: ["setup Honua with AI", "install with an agent", "Docker or cloud", "ECS EKS Batch Redis databases", "secrets from a prompt", "AI GIS getting started"]
+aliases: ["setup Honua with AI", "install with an agent", "Docker or cloud", "ECS Batch Redis databases", "secrets from a prompt", "AI GIS getting started"]
 relations:
   - predicate: uses
     target: /guides/workflows/use-workflow-language.md
@@ -341,17 +341,14 @@ For cloud:
 > Batch for large imports and processing. Show the selected deployment and
 > resource scope before provisioning, then verify the complete path.
 
-Replace ECS with EKS when that is the intended hosting model. The
-agent follows [cloud deployment](../guides/deploy/cloud-deployments.md) and the
+The agent follows [cloud deployment](../guides/deploy/cloud-deployments.md) and the
 versioned [infrastructure operator guide](https://github.com/honua-io/honua-iac/blob/trunk/docs/operator-deployment.md).
-An existing cluster uses the [Kubernetes guide](../guides/deploy/kubernetes.md).
 Use the immutable artifact published for the selected runtime.
 
 | Component | Role in this deployment |
 | --- | --- |
 | Docker Compose | A local or single-host installation. |
 | ECS/Fargate | Long-lived serving containers behind a load balancer. |
-| EKS | Serving on an existing or provisioned Kubernetes cluster through Helm. |
 | AWS Batch | Separate execution for supported long-running work; it is not the map/API endpoint. |
 | PostgreSQL/PostGIS | The platform's operational database and managed spatial storage. |
 | Redis | Shared state for supported durable jobs, proposals, scheduling, and coordination; a serving-only topology can omit it with explicit capability limits. |
@@ -368,15 +365,14 @@ See [Batch execution](../guides/deploy/geoprocessing-aws-batch.md) and
 Cloud deployment options and agent provisioning support are different facts.
 The current `honua-devops` provisioning executor supports the `aws-ecs` stack;
 its `install_handoff` and `verify_install_handoff` tools distinguish writing
-connection settings from proving authenticated MCP access. EKS
-infrastructure guides do not imply that this executor implements that target.
+connection settings from proving authenticated MCP access.
 Use the selected target's actual documented deployment tools and report any
 missing automation. Day-2 health, findings, and operational proposals belong to
 the installed server's MCP surface.
 
 **Done when:** the chosen cloud artifact, identity, persistence, and workers are
 verified, followed by the same representative data and map outcomes demonstrated
-locally. An ECS receipt does not qualify EKS or Docker.
+locally. An ECS receipt does not qualify Docker.
 
 ## Continue with the shared workflow language
 

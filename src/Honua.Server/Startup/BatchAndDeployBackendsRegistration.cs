@@ -56,15 +56,6 @@ internal static class BatchAndDeployBackendsRegistration
         services.AddSingleton<IRollbackDataPlaneProbe, HttpRollbackDataPlaneProbe>();
         services.AddSingleton<IDeployTelemetrySignalEvaluator, DeployTelemetrySignalEvaluator>();
 
-        // Shared Kubernetes API request factory (in-cluster / out-of-cluster auth) consumed
-        // by both the Argo Rollouts deploy client and the Kubernetes Job batch client.
-        services.AddSingleton<KubernetesApiRequestFactory>();
-        services.AddSingleton<IArgoRolloutsClient, ArgoRolloutsClient>();
-
-        // Deploy backend concrete singletons. Order matters for the IEnumerable<IDeployBackend>
-        // resolution below — keep the existing K8s/AWS ordering.
-        services.AddSingleton<KubernetesGitOpsDeployBackend>();
-        services.AddSingleton<KubernetesArgoRolloutsDeployBackend>();
 #if !HONUA_EXCLUDE_AWS
         services.AddSingleton<AwsEcsGitOpsDeployBackend>();
         services.AddSingleton(sp => new AwsEcsAlbDeployClients(
@@ -72,8 +63,6 @@ internal static class BatchAndDeployBackendsRegistration
             sp.GetRequiredService<IRollbackDataPlaneProbe>()));
         services.AddSingleton<AwsEcsAlbDeployBackend>();
 #endif
-        services.AddSingleton<IDeployBackend>(sp => sp.GetRequiredService<KubernetesGitOpsDeployBackend>());
-        services.AddSingleton<IDeployBackend>(sp => sp.GetRequiredService<KubernetesArgoRolloutsDeployBackend>());
 #if !HONUA_EXCLUDE_AWS
         services.AddSingleton<IDeployBackend>(sp => sp.GetRequiredService<AwsEcsGitOpsDeployBackend>());
         services.AddSingleton<IDeployBackend>(sp => sp.GetRequiredService<AwsEcsAlbDeployBackend>());
@@ -105,11 +94,6 @@ internal static class BatchAndDeployBackendsRegistration
         services.AddSingleton<AwsBatchComputeBackend>();
         services.AddSingleton<IBatchComputeBackend>(sp => sp.GetRequiredService<AwsBatchComputeBackend>());
 #endif
-
-        services.AddSingleton<IKubernetesJobClient, KubernetesJobClient>();
-        services.AddSingleton<KubernetesJobBatchComputeBackend>();
-        services.AddSingleton<IBatchComputeBackend>(sp =>
-            sp.GetRequiredService<KubernetesJobBatchComputeBackend>());
 
         // Substrate-neutral, single-host local process-pool batch backend (ADR-0060). Registered
         // unconditionally as the zero-dependency GP executor for on-prem/air-gapped hosts; per-workload

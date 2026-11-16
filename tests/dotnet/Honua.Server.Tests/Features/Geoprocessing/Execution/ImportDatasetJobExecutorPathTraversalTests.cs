@@ -112,7 +112,7 @@ public sealed class ImportDatasetJobExecutorPathTraversalTests
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = "local",
                 WorkloadName = "geoprocessing:import.dataset",
                 Parameters = parameters

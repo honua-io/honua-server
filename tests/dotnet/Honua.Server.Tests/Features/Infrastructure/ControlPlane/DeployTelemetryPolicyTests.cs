@@ -132,7 +132,7 @@ public sealed class DeployTelemetryPolicyTests
         var policy = DeployTelemetryPolicy.Parse(CreateSpec(new Dictionary<string, string>
         {
             ["telemetry.connection"] = "prod-prom",
-            ["telemetry.policy"] = "kubernetes-honua-http",
+            ["telemetry.policy"] = "honua-http",
             ["telemetry.prometheus.job"] = "honua-prod",
             ["telemetry.error_rate.query"] = "custom_error_ratio",
             ["telemetry.error_rate.threshold"] = "0.02"
@@ -158,7 +158,7 @@ public sealed class DeployTelemetryPolicyTests
         var policy = DeployTelemetryPolicy.Parse(CreateSpec(new Dictionary<string, string>
         {
             ["telemetry.connection"] = "prod-prom",
-            ["telemetry.policy"] = "kubernetes-honua-http",
+            ["telemetry.policy"] = "honua-http",
             ["telemetry.prometheus.job"] = "honua-prod",
             ["telemetry.warmup_seconds"] = rawValue
         }));
@@ -190,7 +190,7 @@ public sealed class DeployTelemetryPolicyTests
     public void Parse_HealthProbe_AugmentsMetricGate_WithDefaults()
     {
         // The synthetic /healthz/ready gate (#1849) is provider-independent and layers onto the metric
-        // gate. With a Kubernetes target the default honua-http preset still synthesizes the metric
+        // gate. With a ECS target the default honua-http preset still synthesizes the metric
         // queries; the probe URL is parsed alongside them with its documented defaults.
         var policy = DeployTelemetryPolicy.Parse(CreateSpec(new Dictionary<string, string>
         {
@@ -215,7 +215,7 @@ public sealed class DeployTelemetryPolicyTests
         var policy = DeployTelemetryPolicy.Parse(CreateSpec(new Dictionary<string, string>
         {
             ["telemetry.connection"] = "prod-prom",
-            ["telemetry.policy"] = "kubernetes-honua-http",
+            ["telemetry.policy"] = "honua-http",
             ["telemetry.prometheus.job"] = "honua-prod",
             ["telemetry.healthz.url"] = "https://example.com/healthz/ready",
             ["telemetry.healthz.failure_threshold"] = "2",
@@ -258,7 +258,7 @@ public sealed class DeployTelemetryPolicyTests
 
     // Each invalid case pins an EXPLICIT per-signal query override (so HasExplicitQueryOverride is true)
     // with no threshold, alongside an unsupported preset name. Using an unsupported preset is deliberate:
-    // the built-in Kubernetes/honua-http presets always synthesize ALL three queries AND thresholds from
+    // the built-in honua-http presets always synthesize ALL three queries AND thresholds from
     // the default job, which would bleed a valid threshold into the merged policy and mask the missing
     // override threshold. The unknown preset contributes nothing, so the per-query threshold check fires.
     public static TheoryData<string, IReadOnlyDictionary<string, string>, string> InvalidPolicyCases()
@@ -602,7 +602,7 @@ public sealed class DeployTelemetryPolicyTests
         policy.Should().NotBeNull();
         policy!.IsValid.Should().BeTrue();
         policy.IsHealthOnly.Should().BeTrue();
-        policy.HasMetricSignals.Should().BeFalse("the Kubernetes preset must not synthesize metric queries for a health-only profile");
+        policy.HasMetricSignals.Should().BeFalse("the ECS preset must not synthesize metric queries for a health-only profile");
         policy.ConnectionId.Should().BeEmpty();
         policy.HasHealthProbe.Should().BeTrue();
         policy.HasGoldenQuery.Should().BeTrue();
@@ -630,11 +630,12 @@ public sealed class DeployTelemetryPolicyTests
     [InlineData("deployment.canary_ramp.step_weights", "5,25,100")]
     public void Parse_SplitRolloutWithAggregatePresetMetrics_IsRejected(string splitKey, string splitValue)
     {
-        // The Kubernetes default preset reads all traffic for the job, so during a 10% canary the stable
+        // The aggregate HTTP preset reads all traffic for the job, so during a 10% canary the stable
         // revision's healthy 90% would mask a failing candidate.
         var policy = DeployTelemetryPolicy.Parse(CreateSpec(new Dictionary<string, string>
         {
             ["telemetry.connection"] = "prod-prom",
+            ["telemetry.policy"] = "honua-http",
             ["telemetry.prometheus.job"] = "honua-prod",
             [splitKey] = splitValue
         }));
@@ -644,8 +645,8 @@ public sealed class DeployTelemetryPolicyTests
         policy.ValidationError.Should().Contain("cannot identify the candidate revision");
     }
 
-    [Fact]
-    public void Parse_SplitRolloutWithCanaryJob_UsesCandidateScopedKubernetesPreset()
+    [UnitTest]
+    public void Parse_SplitRolloutWithCanaryJob_UsesCandidateScopedEcsPreset()
     {
         var policy = DeployTelemetryPolicy.Parse(CreateSpec(new Dictionary<string, string>
         {
@@ -738,7 +739,7 @@ public sealed class DeployTelemetryPolicyTests
         var policy = DeployTelemetryPolicy.Parse(CreateSpec(new Dictionary<string, string>
         {
             ["telemetry.connection"] = "prod-prom",
-            ["telemetry.policy"] = "kubernetes-honua-http",
+            ["telemetry.policy"] = "honua-http",
             ["telemetry.prometheus.job"] = "honua-prod",
             ["telemetry.error_count.query"] = "errors_total"
         }));
@@ -776,8 +777,8 @@ public sealed class DeployTelemetryPolicyTests
         => new()
         {
             TargetId = "prod-api",
-            TargetKind = DeployTargetKind.Kubernetes,
-            Backend = "honua-gitops-kubernetes",
+            TargetKind = DeployTargetKind.AwsEcs,
+            Backend = "honua-gitops-aws-ecs",
             Environment = "production",
             TargetName = "honua-server",
             ArtifactReference = "ghcr.io/honua/server",

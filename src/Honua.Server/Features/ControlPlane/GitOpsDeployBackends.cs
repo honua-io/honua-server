@@ -6,14 +6,6 @@ using Honua.Core.Features.ControlPlane.Domain;
 
 namespace Honua.ControlPlane;
 
-internal sealed class KubernetesGitOpsDeployBackend(ILogger<KubernetesGitOpsDeployBackend> logger)
-    : GitOpsDeployBackendBase(logger)
-{
-    public override string BackendName => "honua-gitops-kubernetes";
-
-    public override DeployTargetKind TargetKind => DeployTargetKind.Kubernetes;
-}
-
 internal sealed class AwsEcsGitOpsDeployBackend(ILogger<AwsEcsGitOpsDeployBackend> logger)
     : GitOpsDeployBackendBase(logger)
 {
@@ -127,7 +119,7 @@ internal abstract partial class GitOpsDeployBackendBase(ILogger logger) : IDeplo
         // rollback that never happened and only surfacing the truth later as ManualInterventionRequired via
         // ObserveAsync. Returning ManualInterventionRequired here makes the reconciler escalate immediately
         // with a loud error so an operator is paged to perform the out-of-band GitOps revert. Backends that
-        // CAN perform a real in-process revert (Argo) override this.
+        // can perform an in-process revert must override this.
         Log.RollbackRequiresManualIntervention(logger, operation.OperationId, operation.Deploy?.TargetId ?? operation.OperationId);
         return Task.FromResult(new DeployObservation
         {

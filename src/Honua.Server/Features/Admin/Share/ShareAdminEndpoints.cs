@@ -896,7 +896,7 @@ internal static class ShareAdminEndpoints
             Spec = new ExecutionJobSpec
             {
                 Kind = ExecutionJobKind.ShareExport,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
                 Backend = LocalBatchComputeBackend.BackendId,
                 WorkloadName = $"share-export:{definition.ExportId}",
                 Parameters = new Dictionary<string, string>(StringComparer.Ordinal)
