@@ -354,32 +354,37 @@ public sealed partial class GrpcIntegrationTests(GrpcIntegrationTests.GrpcHost h
 
         var objectId = response.AddResults[0].ObjectId;
 
-        // Read the row back over the protocol that wrote it: an echoed ObjectId proves
-        // nothing on its own.
-        var readBack = new Proto.QueryFeaturesRequest
+        try
         {
-            ServiceId = WebAppFixture.TestServiceId,
-            LayerId = WebAppFixture.TestLayerId,
-            ReturnGeometry = true
-        };
-        readBack.OutFields.Add("*");
-        readBack.ObjectIds.Add(objectId);
+            // Read the row back over the protocol that wrote it: an echoed ObjectId proves
+            // nothing on its own.
+            var readBack = new Proto.QueryFeaturesRequest
+            {
+                ServiceId = WebAppFixture.TestServiceId,
+                LayerId = WebAppFixture.TestLayerId,
+                ReturnGeometry = true
+            };
+            readBack.OutFields.Add("*");
+            readBack.ObjectIds.Add(objectId);
 
-        var readBackResponse = await _client.QueryFeaturesAsync(readBack, _headers);
-        var stored = readBackResponse.Features.Should().ContainSingle().Subject;
-        stored.Id.Should().Be(objectId);
-        stored.Attributes["name"].StringValue.Should().Be(AddedFeatureName);
-        stored.Geometry.Should().NotBeNull("the add carried a point geometry");
-        stored.Geometry.Point.X.Should().BeApproximately(AddedFeatureX, 1e-6);
-        stored.Geometry.Point.Y.Should().BeApproximately(AddedFeatureY, 1e-6);
+            var readBackResponse = await _client.QueryFeaturesAsync(readBack, _headers);
+            var stored = readBackResponse.Features.Should().ContainSingle().Subject;
+            stored.Id.Should().Be(objectId);
+            stored.Attributes["name"].StringValue.Should().Be(AddedFeatureName);
+            stored.Geometry.Should().NotBeNull("the add carried a point geometry");
+            stored.Geometry.Point.X.Should().BeApproximately(AddedFeatureX, 1e-6);
+            stored.Geometry.Point.Y.Should().BeApproximately(AddedFeatureY, 1e-6);
 
-        // ...and in PostGIS, not merely in a response projection.
-        (await _fixture.ReadStoredFeatureNameAsync(WebAppFixture.TestLayerId, objectId))
-            .Should().Be(AddedFeatureName);
-        (await _fixture.CountStoredFeaturesAsync(WebAppFixture.TestLayerId))
-            .Should().Be(SeededFeatureCount + 1, "exactly one row was added");
-
-        await RemoveAddedFeatureAsync(objectId);
+            // ...and in PostGIS, not merely in a response projection.
+            (await _fixture.ReadStoredFeatureNameAsync(WebAppFixture.TestLayerId, objectId))
+                .Should().Be(AddedFeatureName);
+            (await _fixture.CountStoredFeaturesAsync(WebAppFixture.TestLayerId))
+                .Should().Be(SeededFeatureCount + 1, "exactly one row was added");
+        }
+        finally
+        {
+            await RemoveAddedFeatureAsync(objectId);
+        }
     }
 
     // The host is shared by the class: remove the added row so the seeded counts hold.
