@@ -32,9 +32,7 @@ internal sealed class CapOutputCacheLifetimeAtCdnLifetimePolicy : IOutputCachePo
             return;
         }
 
-        // A purge-backed lifetime relies on every copy being fresh when the CDN refills it; this task's copy would not
-        // see another task's edit.
-        if (cdnLifetime <= TimeSpan.Zero || SharedCacheResponse.IsPurgeBacked(context.HttpContext))
+        if (cdnLifetime <= TimeSpan.Zero)
         {
             context.AllowCacheStorage = false;
             return;
