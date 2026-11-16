@@ -77,13 +77,18 @@ internal sealed partial class CdnInvalidationService
 
         if (result.Outcome is not CdnInvalidationOutcome.Failed)
         {
-            _delivery.Ended(sent);
+            _delivery.Ended(sent, result.Outcome);
             if (result.Outcome is CdnInvalidationOutcome.Submitted)
             {
                 AfterSubmitted(sent, cause);
             }
 
             return;
+        }
+
+        if (cause.Kind is CdnPurgeKind.Settle)
+        {
+            _delivery.SettleOnly(sent, cause.Reason);
         }
 
         var plan = _delivery.Failed(sent, purgeBacked.LongestSharedLifetime);
@@ -99,7 +104,7 @@ internal sealed partial class CdnInvalidationService
     }
 
     // A settle repeat is itself never repeated.
-    private void AfterSubmitted(IReadOnlyCollection<string> sent, CdnPurgeCause cause)
+    private void AfterSubmitted(string[] sent, CdnPurgeCause cause)
     {
         if (cause.Kind is CdnPurgeKind.Settle || ActivePurgeBacked is null)
         {
@@ -114,13 +119,13 @@ internal sealed partial class CdnInvalidationService
             stopping = _stopping;
             if (!stopping)
             {
-                due = _delivery.ScheduleSettle(sent);
+                due = _delivery.ScheduleSettle(sent, cause.Reason);
             }
         }
 
         if (stopping)
         {
-            Log.ShutdownPurgesNotSent(logger, sent.Count, string.Join(' ', sent));
+            Log.ShutdownPurgesNotSent(logger, sent.Length, string.Join(' ', sent));
         }
         else if (due is { } settleAt)
         {
@@ -142,9 +147,9 @@ internal sealed partial class CdnInvalidationService
             _ = SettleWhenDueAsync(next);
         }
 
-        if (batch.Due.Length > 0)
+        foreach (var purge in batch.Purges)
         {
-            var result = await SendAfterEditAsync(batch.Due, CdnPurgeCause.Settle(), CancellationToken.None)
+            var result = await SendAfterEditAsync(purge.Paths, purge.Cause, CancellationToken.None)
                 .ConfigureAwait(false);
             if (result is { Outcome: CdnInvalidationOutcome.Failed })
             {

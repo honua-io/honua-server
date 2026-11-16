@@ -31,12 +31,15 @@ internal sealed partial class CdnInvalidationService
             _lastEditInvalidation = _timeProvider.GetUtcNow();
         }
 
-        var result = await SendAfterEditAsync(paths, CdnPurgeCause.Edit(CdnPurgeCause.CoalescedEdits), CancellationToken.None)
-            .ConfigureAwait(false);
-        // A busy CDN has already been handed the paths again for the next window.
-        if (result is { Outcome: CdnInvalidationOutcome.Failed })
+        foreach (var purge in _delivery.GroupDeferred(paths))
         {
-            Log.EditInvalidationFailed(logger, result.Detail ?? "unknown");
+            var result = await SendAfterEditAsync(purge.Paths, purge.Cause, CancellationToken.None)
+                .ConfigureAwait(false);
+            // A busy CDN has already been handed the paths again for the next window.
+            if (result is { Outcome: CdnInvalidationOutcome.Failed })
+            {
+                Log.EditInvalidationFailed(logger, result.Detail ?? "unknown");
+            }
         }
     }
 
@@ -67,7 +70,7 @@ internal sealed partial class CdnInvalidationService
             {
                 if (cause.Kind is CdnPurgeKind.Settle)
                 {
-                    _delivery.SettleOnly(batches.BusyPaths);
+                    _delivery.SettleOnly(batches.BusyPaths, cause.Reason);
                 }
 
                 DeferToNextWindow(batches.BusyPaths, CurrentCoalescingWindow());

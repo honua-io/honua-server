@@ -351,7 +351,7 @@ internal sealed record CdnPurgeCause(string Reason, string ChangeId)
     internal CdnPurgeKind Kind { get; private init; } = CdnPurgeKind.Change;
 
     // The repeat of a purge after the settle delay; it is not repeated again.
-    internal static CdnPurgeCause Settle() => new("edit", "settle") { Kind = CdnPurgeKind.Settle };
+    internal static CdnPurgeCause Settle(string reason) => new(reason, "settle") { Kind = CdnPurgeKind.Settle };
 
     // Purges a stopping task sends instead of leaving them to its windows.
     internal static CdnPurgeCause Shutdown() => new("edit", "shutdown") { Kind = CdnPurgeKind.Shutdown };

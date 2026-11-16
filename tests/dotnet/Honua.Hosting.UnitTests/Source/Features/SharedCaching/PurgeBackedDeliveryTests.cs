@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Infrastructure.SharedCaching;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -133,6 +134,47 @@ public sealed class PurgeBackedDeliveryTests
     }
 
     [UnitTest]
+    public async Task SubmittedAdminPurge_WithSpentEditBudget_StillSettles()
+    {
+        var cdn = new FlakyInvalidator(failures: 0);
+        var service = new CdnInvalidationService(
+            cdn, NullLogger<CdnInvalidationService>.Instance,
+            new CdnPurgeCoordination
+            {
+                TimeProvider = _time,
+                Options = new StaticOptions(Options(monthlyLimit: 1)),
+                Budget = new FixedBudget(1),
+            });
+
+        await service.InvalidateNowAsync(["/*"], CancellationToken.None);
+        await _time.TimerIsWaiting();
+        _time.Advance(PurgeBackedDelivery.SettleDelay);
+        await cdn.AttemptsReach(2);
+
+        cdn.Sent.Should().AllSatisfy(paths => paths.Should().Equal("/*"));
+    }
+
+    [UnitTest]
+    public async Task SubmittedEditPurge_BudgetSpentBeforeSettling_RefusesTheRepeat()
+    {
+        var cdn = new FlakyInvalidator(failures: 0);
+        var options = Options(monthlyLimit: 2);
+        var logger = new RecordingLogger();
+        var service = new CdnInvalidationService(
+            cdn, logger, new CdnPurgeCoordination
+            {
+                TimeProvider = _time, Options = new StaticOptions(options), Budget = new FixedBudget(1),
+            });
+        await service.InvalidateAfterEditAsync(["#honua-layer:3"], CancellationToken.None);
+        options.PurgeBudget.MonthlyEditSubmissions = 1;
+
+        _time.Advance(PurgeBackedDelivery.SettleDelay);
+        await Eventually(() => logger.Messages.Any(message => message.StartsWith("CDN edit purges are paused", StringComparison.Ordinal)));
+
+        cdn.Attempts.Should().Be(1);
+    }
+
+    [UnitTest]
     public async Task ChangeWhoseIdSpellsSettle_StillGetsItsSettleRepeat()
     {
         var cdn = new FlakyInvalidator(failures: 0);
@@ -182,7 +224,7 @@ public sealed class PurgeBackedDeliveryTests
         delivery.Failed(["#a"], TimeSpan.FromHours(1));
         _time.Advance(TimeSpan.FromHours(2));
 
-        delivery.Ended(["#a"]);
+        delivery.Ended(["#a"], CdnInvalidationOutcome.Submitted);
 
         delivery.Failed(["#a"], TimeSpan.FromHours(1)).Paths.Should().Equal("#a");
     }
@@ -215,6 +257,65 @@ public sealed class PurgeBackedDeliveryTests
 
         due.Should().NotBeNull();
         delivery.TakeDueSettles(due!.Value).Due.Should().Equal("#b");
+    }
+
+    [UnitTest]
+    public void ScheduleSettle_MixedPurges_PreservesEachBudgetReason()
+    {
+        var delivery = new PurgeBackedDelivery(_time);
+        var due = delivery.ScheduleSettle(["#admin"], "admin");
+        delivery.ScheduleSettle(["#edit"]);
+        delivery.ScheduleSettle(["#admin"]);
+        _time.Advance(PurgeBackedDelivery.SettleDelay);
+
+        var batch = delivery.TakeDueSettles(due!.Value);
+
+        batch.Purges.Should().HaveCount(2);
+        batch.Purges.Single(purge => purge.Cause.Reason == "admin").Paths.Should().Equal("#admin");
+        batch.Purges.Single(purge => purge.Cause.Reason == "edit").Paths.Should().Equal("#edit");
+        batch.Purges.Should().AllSatisfy(purge => purge.Cause.Kind.Should().Be(CdnPurgeKind.Settle));
+    }
+
+    [UnitTest]
+    public void SettleOnly_DeferredAdminPurge_PreservesExemptionUntilSubmitted()
+    {
+        var delivery = new PurgeBackedDelivery(_time);
+        delivery.SettleOnly(["#admin"], "admin");
+        delivery.Ended(["#admin"], CdnInvalidationOutcome.Busy);
+
+        var pending = delivery.GroupDeferred(["#admin", "#edit"]);
+
+        pending.Single(purge => purge.Cause.Reason == "admin").Paths.Should().Equal("#admin");
+        pending.Single(purge => purge.Cause.Reason == "edit").Paths.Should().Equal("#edit");
+        delivery.ScheduleSettle(["#admin"], "admin").Should().BeNull("a deferred settle must not repeat again");
+        delivery.GroupDeferred(["#admin"]).Single().Cause.Reason.Should().Be("edit");
+    }
+
+    [UnitTest]
+    public void Ended_SettleRetryRefusedByBudget_AllowsANewAdministrativeSettle()
+    {
+        var delivery = new PurgeBackedDelivery(_time);
+        delivery.SettleOnly(["#layer"]);
+        delivery.Failed(["#layer"], TimeSpan.FromHours(1));
+
+        delivery.Ended(["#layer"], CdnInvalidationOutcome.BudgetExceeded);
+
+        delivery.ScheduleSettle(["#layer"], "admin").Should().NotBeNull();
+    }
+
+    [UnitTest]
+    public void Failed_AdminSettleAbandoned_ClearsExemptionAndAllowsANewSettle()
+    {
+        var delivery = new PurgeBackedDelivery(_time);
+        delivery.SettleOnly(["#admin"], "admin");
+        delivery.Failed(["#admin"], TimeSpan.FromMinutes(5));
+        _time.Advance(TimeSpan.FromMinutes(5));
+
+        var abandoned = delivery.Failed(["#admin"], TimeSpan.FromMinutes(5));
+
+        abandoned.Abandoned.Should().Be(1);
+        delivery.GroupDeferred(["#admin"]).Single().Cause.Reason.Should().Be("edit");
+        delivery.ScheduleSettle(["#admin"], "admin").Should().NotBeNull();
     }
 
     [UnitTest]
