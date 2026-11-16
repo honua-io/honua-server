@@ -122,7 +122,9 @@ public sealed partial class AdminAuthEndpointsTests
         admin.StatusCode.Should().Be(HttpStatusCode.OK);
         var sessionId = cookie.Split(';')[0].Split('=', 2)[1];
         var store = _fixture.Services.GetRequiredService<AdminAuthSessionStore>();
-        (await store.GetInteractiveSessionForApprovalAsync(sessionId, CancellationToken.None)).Should().BeNull();
+        var approvalSession = await store.GetInteractiveSessionForApprovalAsync(sessionId, CancellationToken.None);
+        approvalSession.Should().NotBeNull();
+        approvalSession!.Origin.Should().Be(AdminAuthSessionOrigin.Builtin);
         client.DefaultRequestHeaders.Remove("X-Honua-CSRF");
         var rejected = await client.PostAsync("/api/v1/admin/auth/logout", null);
         rejected.StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -134,6 +136,7 @@ public sealed partial class AdminAuthEndpointsTests
         var stored = await _fixture.Services.GetRequiredService<AdminAuthSessionStore>()
             .GetAuthenticatedSessionAsync(sessionId, CancellationToken.None);
         stored.Should().BeNull();
+        (await store.GetInteractiveSessionForApprovalAsync(sessionId, CancellationToken.None)).Should().BeNull();
     }
 
     [IntegrationTest]
