@@ -311,7 +311,7 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
             new Dictionary<string, string>
             {
                 ["telemetry.connection"] = "prod-metrics",
-                ["telemetry.policy"] = "aws-lambda-canary",
+                ["telemetry.policy"] = "aws-alb-canary",
                 ["telemetry.error_rate.query"] = "errors / requests",
                 ["telemetry.error_rate.threshold"] = "0.05",
                 ["telemetry.latency_p95.query"] = "p95",
