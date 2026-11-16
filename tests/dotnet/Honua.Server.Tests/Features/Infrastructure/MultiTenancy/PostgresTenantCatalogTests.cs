@@ -14,8 +14,8 @@ using Npgsql;
 namespace Honua.Server.Tests.Features.Infrastructure.MultiTenancy;
 
 [Collection("Database")]
-[Protocol(TestProtocols.Infrastructure)]
-[Operation(Operations.Security)]
+[Protocol(TestProtocols.TestQuality)]
+[Operation(Operations.TestInfrastructure)]
 public sealed class PostgresTenantCatalogTests(DatabaseFixtureAdapter database) : IAsyncLifetime
 {
     private readonly string _schema = "tenant_catalog_" + Guid.NewGuid().ToString("N");
