@@ -491,28 +491,6 @@
       "geobench": []
     },
     {
-      "key": "caching.redis",
-      "displayName": "Redis Distributed Cache",
-      "category": "Caching",
-      "edition": "Pro",
-      "status": null,
-      "entryCount": 0,
-      "provingTestCount": 0,
-      "maturity": {},
-      "noSurface": {
-        "capability": "caching.redis",
-        "reasonCode": "config-flag",
-        "reason": "Redis distributed cache is a deployment configuration setting, not a distinct route.",
-        "category": "Caching",
-        "edition": "Pro"
-      },
-      "cite": [],
-      "parity": [],
-      "geoservicesAssess": [],
-      "interop": [],
-      "geobench": []
-    },
-    {
       "key": "channels.aws-sns",
       "displayName": "AWS SNS Delivery",
       "category": "Channels",
