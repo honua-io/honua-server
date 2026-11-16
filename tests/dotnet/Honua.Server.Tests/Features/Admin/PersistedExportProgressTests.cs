@@ -8,6 +8,7 @@ using Honua.Core.Exceptions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Infrastructure.Progress;
+using Honua.Server.Features.Infrastructure.Progress;
 using Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
@@ -25,7 +26,7 @@ public sealed class PersistedExportProgressTests(DatabaseFixtureAdapter database
     : IClassFixture<DatabaseFixtureAdapter>, IAsyncLifetime
 {
     private ControlPlaneStateHarness _harness = null!;
-    private IUniversalProgressStore _store = null!;
+    private PostgresUniversalProgressStore _store = null!;
 
     public async Task InitializeAsync()
     {
