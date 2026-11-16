@@ -62,7 +62,7 @@ public sealed partial class GrpcIntegrationTests(GrpcIntegrationTests.GrpcHost h
 
     // One host per class. The cases read the seeded layer; the one case that adds a row
     // deletes it again.
-    public sealed class GrpcHost : IAsyncLifetime
+    public sealed partial class GrpcHost : IAsyncLifetime
     {
         private GrpcChannel? _channel;
 
@@ -79,6 +79,7 @@ public sealed partial class GrpcIntegrationTests(GrpcIntegrationTests.GrpcHost h
 
         public async Task InitializeAsync()
         {
+            ConfigureAttachmentReadServices();
             await Fixture.InitializeAsync();
 
             // GrpcWebHandler converts gRPC to gRPC-Web (HTTP/1.1) for the test server; the

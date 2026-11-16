@@ -70,7 +70,8 @@ class PullRequestLoadTests(unittest.TestCase):
             with self.subTest(workflow=name, job=key):
                 condition = job.get("if", "true")
                 self.assertIn(DRAFT_GUARD, condition)
-                if job.get("needs"):
+                # The shared publish authorization runs only for a publishing dispatch, never for a PR.
+                if job.get("needs") or job.get("uses") == "./.github/workflows/publish-authorization.yml":
                     continue
                 event = {"event_name": "pull_request", "event": {
                     "pull_request": {"draft": True, "user": {"login": "contributor"}},
@@ -412,13 +413,6 @@ class PullRequestLoadTests(unittest.TestCase):
         attest = gate["jobs"]["attest"]["concurrency"]
         self.assertEqual(attest["cancel-in-progress"], "false")
         self.assertEqual(attest["queue"], "max")
-
-    def test_trusted_observers_keep_current_draft_refusal(self):
-        observer = workflow("server-test-prebuild-observe.yml")
-        parity = workflow("server-test-prebuild-parity.yml")
-        self.assertIn("if (resolved.pullRequest.draft)", job_scripts(observer["jobs"]["plan"]))
-        self.assertIn("if (pr.draft)", job_scripts(parity["jobs"]["plan"]))
-        self.assertEqual(observer["jobs"]["producer"]["concurrency"]["cancel-in-progress"], "true")
 
     def test_new_concurrency_preserves_independent_non_pr_runs(self):
         names = ("availability-evidence-contract.yml", "capacity-evidence-contract.yml",

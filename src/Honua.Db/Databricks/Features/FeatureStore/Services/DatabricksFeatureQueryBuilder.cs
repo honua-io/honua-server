@@ -15,27 +15,13 @@ using Honua.Db.Databricks.Queries.Filters;
 
 namespace Honua.Db.Databricks.Features.FeatureStore.Services;
 
-internal interface IDatabricksFeatureQueryBuilder
-{
-    DatabricksSqlStatement BuildSelect(DatabricksLayerMapping mapping, FeatureQuery query);
-
-    DatabricksSqlStatement BuildCount(DatabricksLayerMapping mapping, FeatureQuery query);
-
-    DatabricksSqlStatement BuildExtent(DatabricksLayerMapping mapping, FeatureQuery? query);
-
-    DatabricksSqlStatement BuildObjectIds(DatabricksLayerMapping mapping, FeatureQuery query);
-
-    DatabricksSqlStatement BuildStatistics(DatabricksLayerMapping mapping, FeatureQuery query);
-}
-
-internal sealed class DatabricksFeatureQueryBuilder : IDatabricksFeatureQueryBuilder
+internal static class DatabricksFeatureQueryBuilder
 {
     private const string GeometryHexAlias = "__honua_geom_hex";
     private const string IdAlias = "__honua_id";
     private static readonly DatabricksSqlDialect Dialect = DatabricksSqlDialect.Instance;
 
-    /// <inheritdoc />
-    public DatabricksSqlStatement BuildSelect(DatabricksLayerMapping mapping, FeatureQuery query)
+    public static DatabricksSqlStatement BuildSelect(DatabricksLayerMapping mapping, FeatureQuery query)
     {
         ArgumentNullException.ThrowIfNull(mapping);
         EnsureSupported(query);
@@ -59,8 +45,7 @@ internal sealed class DatabricksFeatureQueryBuilder : IDatabricksFeatureQueryBui
         return new DatabricksSqlStatement(sql.ToString(), parameters);
     }
 
-    /// <inheritdoc />
-    public DatabricksSqlStatement BuildCount(DatabricksLayerMapping mapping, FeatureQuery query)
+    public static DatabricksSqlStatement BuildCount(DatabricksLayerMapping mapping, FeatureQuery query)
     {
         ArgumentNullException.ThrowIfNull(mapping);
         EnsureSupported(query);
@@ -73,8 +58,7 @@ internal sealed class DatabricksFeatureQueryBuilder : IDatabricksFeatureQueryBui
         return new DatabricksSqlStatement(sql.ToString(), parameters);
     }
 
-    /// <inheritdoc />
-    public DatabricksSqlStatement BuildExtent(DatabricksLayerMapping mapping, FeatureQuery? query)
+    public static DatabricksSqlStatement BuildExtent(DatabricksLayerMapping mapping, FeatureQuery? query)
     {
         ArgumentNullException.ThrowIfNull(mapping);
         var effectiveQuery = query ?? default;
@@ -93,8 +77,7 @@ internal sealed class DatabricksFeatureQueryBuilder : IDatabricksFeatureQueryBui
         return new DatabricksSqlStatement(sql.ToString(), parameters);
     }
 
-    /// <inheritdoc />
-    public DatabricksSqlStatement BuildObjectIds(DatabricksLayerMapping mapping, FeatureQuery query)
+    public static DatabricksSqlStatement BuildObjectIds(DatabricksLayerMapping mapping, FeatureQuery query)
     {
         ArgumentNullException.ThrowIfNull(mapping);
         EnsureSupported(query);
@@ -109,10 +92,8 @@ internal sealed class DatabricksFeatureQueryBuilder : IDatabricksFeatureQueryBui
         return new DatabricksSqlStatement(sql.ToString(), parameters);
     }
 
-    /// <summary>Geometry-hex column alias produced by SELECT/extent statements.</summary>
     public static string GeometryHexColumn => GeometryHexAlias;
 
-    /// <summary>Identifier column alias produced by SELECT statements.</summary>
     public static string IdColumn => IdAlias;
 
     private static IReadOnlyList<string> ResolveAttributeColumns(DatabricksLayerMapping mapping, FeatureQuery query)
@@ -246,8 +227,7 @@ internal sealed class DatabricksFeatureQueryBuilder : IDatabricksFeatureQueryBui
         }
     }
 
-    /// <inheritdoc />
-    public DatabricksSqlStatement BuildStatistics(DatabricksLayerMapping mapping, FeatureQuery query)
+    public static DatabricksSqlStatement BuildStatistics(DatabricksLayerMapping mapping, FeatureQuery query)
     {
         ArgumentNullException.ThrowIfNull(mapping);
         EnsureSupported(query);
@@ -322,14 +302,6 @@ internal sealed class DatabricksFeatureQueryBuilder : IDatabricksFeatureQueryBui
         return string.Join(", ", columns);
     }
 
-    /// <summary>
-    /// Translates the canonical <see cref="FeatureQuery.Where"/> clause into a parameterized
-    /// Spark-SQL predicate. The GeoServices REST where string is parsed into the shared filter
-    /// AST and walked by <see cref="DatabricksSqlFilterTranslator"/>; translated literal operands
-    /// are appended to <paramref name="parameters"/> as <c>:pN</c> bindings. Returns null when no
-    /// filter is present. A Postgres-flavored <see cref="FeatureQuery.SqlFilter"/> (produced by the
-    /// shared translator pipeline) is ignored in favor of re-parsing the canonical Where text.
-    /// </summary>
     private static string? TranslateWhere(
         DatabricksLayerMapping mapping,
         FeatureQuery query,
