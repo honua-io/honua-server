@@ -13,8 +13,8 @@ using Npgsql;
 namespace Honua.Server.Tests.Features.Infrastructure.MultiTenancy;
 
 [Collection("Database")]
-[Protocol(TestProtocols.Infrastructure)]
-[Operation(Operations.Security)]
+[Protocol(TestProtocols.TestQuality)]
+[Operation(Operations.TestInfrastructure)]
 public sealed class PostgresTenantUsageMeterTests(DatabaseFixtureAdapter database) : IAsyncLifetime
 {
     private readonly string _schema = "tenant_usage_" + Guid.NewGuid().ToString("N");
