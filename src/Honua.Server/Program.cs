@@ -60,6 +60,7 @@ using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Authentication.ClientCertificates;
 using Honua.Infrastructure.AuditLog;
 using Honua.Infrastructure.Caching;
+using Honua.Infrastructure.Compression;
 using Honua.Infrastructure.Configuration;
 using Honua.Infrastructure.Extensions;
 using Honua.Infrastructure.Helpers;
@@ -1424,6 +1425,9 @@ app.Use(async (context, next) =>
 
     await next(context);
 });
+
+// Coding-specific strong validators wrap compression so handlers keep comparing uncoded tags.
+app.Use(ContentCodingEntityTags.ApplyAsync);
 
 // Add response compression middleware (early in pipeline)
 app.UseResponseCompression();
