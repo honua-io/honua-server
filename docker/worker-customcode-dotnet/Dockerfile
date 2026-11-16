@@ -23,6 +23,8 @@
 # --- build stage: publish the harness + warm the NuGet cache + sanity-build sample ---
 # Pinned .NET SDK (do NOT use a floating tag).
 ARG DOTNET_SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:10.0.404-resolute@sha256:f685dd6b5a970778b53cead9a11cf54206c4b4fc3c97e4424a59b8bff9aa43d7
+# Declared before the first FROM so the runtime stage FROM can use it.
+ARG GDAL_BASE_IMAGE=ghcr.io/osgeo/gdal:ubuntu-full-3.12.4@sha256:5828162cffed3af330034ae0c3ada30deb1cfdaecf37585f96ed0924f1d1dfb7
 FROM ${DOTNET_SDK_IMAGE} AS build
 WORKDIR /src
 
@@ -74,6 +76,7 @@ RUN mkdir -p /tmp/gdalprobe \
 </Project>
 EOF
 RUN cat > /tmp/gdalprobe/Program.cs <<EOF
+using System;
 using MaxRev.Gdal.Core;
 using OSGeo.GDAL;
 
@@ -97,10 +100,8 @@ RUN cd /tmp/gdalprobe && dotnet run -c Release -p:NuGetAudit=false
 # --- runtime stage: GDAL-full base + the .NET SDK + git + the warm cache --------------
 # Pinned GDAL "ubuntu-full" base (matches the python image's base family). It ships the
 # full GDAL driver set; .NET tools that shell out to gdal* or P/Invoke GDAL get it here.
-ARG GDAL_BASE_IMAGE=ghcr.io/osgeo/gdal:ubuntu-full-3.12.4@sha256:5828162cffed3af330034ae0c3ada30deb1cfdaecf37585f96ed0924f1d1dfb7
 FROM ${GDAL_BASE_IMAGE} AS runtime
 
-ARG DOTNET_SDK_CHANNEL=10.0
 # Pin the geo + SDK package versions so the warm cache matches the harness solution.
 ARG NETTOPOLOGYSUITE_VERSION=2.6.0
 ARG HONUA_SDK_DOTNET_VERSION=1.11.1
@@ -115,9 +116,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
     DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 \
     NUGET_XMLDOC_MODE=skip
 
-# git (clone user code), ca-certificates (TLS to git host + Honua API), and the deps the
-# dotnet-install script needs. The .NET SDK is required at runtime to `dotnet build` the
-# user's .csproj at job time (this is why we install the SDK, not just the runtime).
+# git (clone user code), ca-certificates (TLS to git host + Honua API) and curl. The .NET SDK
+# is required at runtime to `dotnet build` the user's .csproj at job time (this is why the
+# image carries the SDK, not just the runtime).
 # hadolint ignore=DL3008
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
@@ -126,13 +127,13 @@ RUN apt-get update \
       git \
  && rm -rf /var/lib/apt/lists/*
 
-# Install the pinned .NET SDK onto the GDAL (Ubuntu) base via the official script.
+# The .NET SDK comes from the digest-pinned SDK image of the build stage: the same portable
+# linux-x64 SDK the install script would download, but verified by the image digest and
+# pinned to one version instead of the newest of a channel.
 ENV DOTNET_ROOT=/usr/share/dotnet
-RUN curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh \
- && chmod +x /tmp/dotnet-install.sh \
- && /tmp/dotnet-install.sh --channel "${DOTNET_SDK_CHANNEL}" --install-dir "${DOTNET_ROOT}" \
- && ln -s "${DOTNET_ROOT}/dotnet" /usr/bin/dotnet \
- && rm -f /tmp/dotnet-install.sh
+COPY --from=build /usr/share/dotnet ${DOTNET_ROOT}
+RUN ln -s "${DOTNET_ROOT}/dotnet" /usr/bin/dotnet \
+ && dotnet --info > /dev/null
 
 # The published harness host.
 COPY --from=build /opt/harness /opt/harness
