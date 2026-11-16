@@ -91,7 +91,7 @@ public sealed class ClientCertificationEvidenceCorrectnessTests
                 var tls = document.RootElement.GetProperty("results").EnumerateArray()
                     .Single(result => result.GetProperty("test_case_id").GetString() == "CERT-CONN-02");
                 tls.GetProperty("status").GetString().Should().Be("not-applicable");
-                tls.GetProperty("notes").GetString().Should().MatchRegex("(?i)plain HTTP|HTTP-only");
+                tls.GetProperty("notes").GetString().Should().MatchRegex("(?i)plain HTTP|HTTP-only|HTTP has no TLS handshake");
             }
         }
     }
