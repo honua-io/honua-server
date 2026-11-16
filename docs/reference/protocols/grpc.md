@@ -104,6 +104,16 @@ capability and caller authorization. Unsupported operations remain false;
 attachment editing additionally requires explicit attachment enablement. Clients must
 respect these flags and surface unsupported operations explicitly.
 
+## Editor tracking on feature edits
+
+When a layer declares editor-tracking fields, `ApplyEdits` assigns creator and
+editor identities from the authenticated principal and timestamps from the
+server's UTC clock. Adds populate all configured tracking fields. Updates retain
+the stored creator and creation time and refresh the editor and modification
+time. Client-supplied tracking attributes are ignored, including differently
+cased field names, before ordinary field validation. Clients can omit these
+server-maintained fields even when the schema marks them non-editable.
+
 ## Attachments over gRPC-Web
 
 All attachment RPCs are unary, so browsers can use gRPC-Web without client
