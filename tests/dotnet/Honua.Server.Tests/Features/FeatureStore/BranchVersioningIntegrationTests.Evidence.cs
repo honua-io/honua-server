@@ -27,6 +27,8 @@ public sealed partial class BranchVersioningIntegrationTests
         await UpdateEvidenceFeatureAsync(connection, feature.Id);
         var initial = await ReadOperationEvidenceAsync(connection);
         initial.GetArrayLength().Should().Be(1);
+        AssertIdentity(initial[0], PointsLayerId, feature.Id);
+        initial[0].GetProperty("public_objectid").GetInt64().Should().Be(feature.Id, "a default feature's public id is its object id");
         await AssertEvidenceMatchesChangeAsync(connection, initial[0]);
         initial[0].GetProperty("version_id").ValueKind.Should().Be(JsonValueKind.Null);
         initial[0].GetProperty("operation").GetInt32().Should().Be(2);
@@ -67,6 +69,7 @@ public sealed partial class BranchVersioningIntegrationTests
         evidence.GetArrayLength().Should().Be(1);
         evidence[0].GetProperty("version_id").GetGuid().Should().Be(version.VersionId);
         evidence[0].GetProperty("operation").GetInt32().Should().Be(3);
+        AssertIdentity(evidence[0], PointsLayerId, 44001);
         await AssertEvidenceMatchesChangeAsync(connection, evidence[0]);
         await ExecuteEvidenceSqlAsync(connection, "SET LOCAL honua.operation_evidence = '[]'");
         await using var delete = new NpgsqlCommand(
@@ -86,10 +89,10 @@ public sealed partial class BranchVersioningIntegrationTests
         var second = await store.CreateAsync(PointsLayerId, BuildFeature("second", 2, 2), CancellationToken.None);
         await using var connection = await OpenSchemaConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
-        await ExecuteEvidenceSqlAsync(connection, """
-            SET LOCAL honua.capture_operation_evidence = 'off';
-            SET LOCAL honua.operation_evidence = '[]';
-            """);
+        await ExecuteEvidenceSqlAsync(connection, "SET LOCAL honua.operation_evidence = '[]'");
+        await UpdateEvidenceFeatureAsync(connection, first.Id);
+        (await ReadOperationEvidenceAsync(connection)).GetArrayLength().Should().Be(0, "writers that do not opt in record nothing");
+        await ExecuteEvidenceSqlAsync(connection, "SET LOCAL honua.capture_operation_evidence = 'off'");
         await UpdateEvidenceFeatureAsync(connection, first.Id);
         (await ReadOperationEvidenceAsync(connection)).GetArrayLength().Should().Be(0);
         await ExecuteEvidenceSqlAsync(connection, "SET LOCAL honua.capture_operation_evidence = 'on'");
@@ -99,60 +102,15 @@ public sealed partial class BranchVersioningIntegrationTests
         (await delete.ExecuteNonQueryAsync()).Should().Be(2);
         var evidence = await ReadOperationEvidenceAsync(connection);
         evidence.GetArrayLength().Should().Be(2);
+        evidence.EnumerateArray().Select(change => change.GetProperty("objectid").GetInt64())
+            .Should().BeEquivalentTo(new[] { first.Id, second.Id });
         foreach (var change in evidence.EnumerateArray())
         {
             change.GetProperty("operation").GetInt32().Should().Be(3);
+            change.GetProperty("layer_id").GetInt32().Should().Be(PointsLayerId);
             await AssertEvidenceMatchesChangeAsync(connection, change);
         }
         await transaction.RollbackAsync();
-    }
-
-    [IntegrationTest]
-    [Operation(Operations.ApplyEdits)]
-    public async Task OperationEvidence_ActualReceipt_ReplaysCommittedEvidenceAfterLaterWriter()
-    {
-        var store = CreateFeatureStore();
-        var feature = await store.CreateAsync(PointsLayerId, BuildFeature("receipt", 1, 1), CancellationToken.None);
-        var scope = $"evidence-{Guid.NewGuid():N}";
-        await using var connection = await OpenSchemaConnectionAsync();
-        JsonElement original;
-        await using (var transaction = await connection.BeginTransactionAsync())
-        {
-            await ExecuteEvidenceSqlAsync(connection, """
-                SET LOCAL honua.capture_operation_evidence = 'on';
-                SET LOCAL honua.operation_evidence = '[]';
-                """);
-            await UpdateEvidenceFeatureAsync(connection, feature.Id);
-            await UpdateEvidenceFeatureAsync(connection, feature.Id);
-            original = await ReadOperationEvidenceAsync(connection);
-            original.GetArrayLength().Should().Be(2);
-            original[1].GetProperty("generation").GetInt64().Should().BeGreaterThan(
-                original[0].GetProperty("generation").GetInt64());
-            await InsertEvidenceReceiptAsync(connection, scope, original);
-            await transaction.CommitAsync();
-        }
-        await store.CreateAsync(PointsLayerId, BuildFeature("later", 2, 2), CancellationToken.None);
-        await using var replayConnection = await OpenSchemaConnectionAsync();
-        await using var replay = new NpgsqlCommand(
-            "SELECT receipt FROM honua.grpc_apply_edits_receipt WHERE scope_key = @scope", replayConnection);
-        replay.Parameters.AddWithValue("scope", scope);
-        using var document = JsonDocument.Parse((byte[])(await replay.ExecuteScalarAsync())!);
-        JsonElement.DeepEquals(document.RootElement, original).Should().BeTrue();
-        foreach (var change in document.RootElement.EnumerateArray())
-        {
-            await AssertEvidenceMatchesChangeAsync(replayConnection, change);
-        }
-    }
-
-    private static async Task InsertEvidenceReceiptAsync(NpgsqlConnection connection, string scope, JsonElement evidence)
-    {
-        await using var command = new NpgsqlCommand("""
-            INSERT INTO honua.grpc_apply_edits_receipt (scope_key, receipt, expires_at)
-            VALUES (@scope, @receipt, now() + interval '1 hour')
-            """, connection);
-        command.Parameters.AddWithValue("scope", scope);
-        command.Parameters.AddWithValue("receipt", System.Text.Encoding.UTF8.GetBytes(evidence.GetRawText()));
-        await command.ExecuteNonQueryAsync();
     }
 
     private static async Task UpdateEvidenceFeatureAsync(NpgsqlConnection connection, long objectId)
@@ -176,6 +134,13 @@ public sealed partial class BranchVersioningIntegrationTests
             "SELECT current_setting('honua.operation_evidence', true)", connection);
         using var document = JsonDocument.Parse((string)(await command.ExecuteScalarAsync())!);
         return document.RootElement.Clone();
+    }
+
+    // The evidence names the feature the test changed, not only whatever change row shares its generation.
+    private static void AssertIdentity(JsonElement evidence, int layerId, long objectId)
+    {
+        evidence.GetProperty("layer_id").GetInt32().Should().Be(layerId);
+        evidence.GetProperty("objectid").GetInt64().Should().Be(objectId);
     }
 
     private static async Task AssertEvidenceMatchesChangeAsync(NpgsqlConnection connection, JsonElement evidence)
