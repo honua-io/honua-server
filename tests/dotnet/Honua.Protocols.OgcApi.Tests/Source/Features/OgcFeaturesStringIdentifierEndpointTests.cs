@@ -15,6 +15,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
+using Honua.Infrastructure.Events;
 using Honua.Protocols.Ogc.Api.Features;
 using Honua.Protocols.Ogc.Common;
 using Honua.Protocols.Ogc.Api.Features.Models;
@@ -27,6 +28,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using NSubstitute;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 using Honua.TestKit.Helpers;
 
@@ -533,6 +535,14 @@ public sealed class OgcFeaturesStringIdentifierEndpointTests
         document.RootElement.GetProperty("properties").GetProperty("name").GetString().Should().Be("String ID Batch Created");
     }
 
+    // The test host has no PostgreSQL change log; these tests assert identifiers, not change
+    // events, so the edit pipeline publishes to a substitute.
+    private static void UseSubstituteChangeEventPublisher(IServiceCollection services)
+    {
+        services.RemoveAll<IFeatureChangeEventPublisher>();
+        services.AddSingleton(Substitute.For<IFeatureChangeEventPublisher>());
+    }
+
     private static WebApplicationFactory<Program> CreateFactory()
     {
         return new TestWebApplicationFactory().WithWebHostBuilder(builder =>
@@ -559,6 +569,7 @@ public sealed class OgcFeaturesStringIdentifierEndpointTests
                 services.AddSingleton<ICoordinateTransformService, IdentityCoordinateTransformService>();
                 services.AddSingleton<IGeometryTopologyValidator, NoOpGeometryTopologyValidator>();
                 services.AddScoped<ISqlFilterTranslator, StringIdSqlFilterTranslator>();
+                UseSubstituteChangeEventPublisher(services);
 
                 // V2-ported OGC API Features endpoints resolve collections through
                 // IMetadataV2GraphProvider; mirror the v1 StringIdLayerCatalog content
