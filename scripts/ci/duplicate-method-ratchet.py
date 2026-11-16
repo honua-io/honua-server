@@ -329,6 +329,9 @@ def match_signature(header: str) -> tuple[str, str, bool] | None:
         return None
     params = signature[open_paren + 1 : close]
     left = signature[:open_paren].rstrip()
+    if "=" in left:
+        # A field or local assigned "new T(...) { ... }" is an initializer, not a method.
+        return None
     if left.endswith(">"):
         depth = 0
         cut = None
@@ -532,6 +535,24 @@ internal sealed class Short
 '''
 
 
+STATIC_FIELD_SAMPLE = '''
+namespace Demo;
+
+internal static class Maps
+{
+    private static readonly Dictionary<string, string> Names = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["a"] = "alpha",
+        ["b"] = "beta",
+        ["c"] = "gamma",
+        ["d"] = "delta",
+        ["e"] = "epsilon",
+        ["f"] = "zeta",
+    };
+}
+'''
+
+
 def static_helper_self_test(long_method: Method) -> str | None:
     """Return the failure message for the static-helper tier, or None when it behaves."""
     one, _ = extract_methods("src/C.cs", STATIC_HELPER_SAMPLE)
@@ -555,6 +576,9 @@ def static_helper_self_test(long_method: Method) -> str | None:
     region, _ = extract_methods("src/G.cs", region_sample)
     if [method.name for method in region] != ["Trim"]:
         return "self-test: a preprocessor line made an instance method static"
+    field, _ = extract_methods("src/H.cs", STATIC_FIELD_SAMPLE)
+    if field:
+        return f"self-test: a static field initializer was read as a method: {[m.name for m in field]}"
     return None
 
 
