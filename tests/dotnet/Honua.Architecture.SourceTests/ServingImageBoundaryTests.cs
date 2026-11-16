@@ -719,7 +719,13 @@ public sealed class ServingImageBoundaryTests
         dockerfile.Should().Contain("sha256sum -c -");
         dockerfile.Should().NotContain("ubuntugis");
         dockerfile.Should().NotContain(" noble main");
-        dockerfile.Should().Contain("--version \"${DOTNET_RUNTIME_VERSION}\" --runtime aspnetcore");
+        dockerfile.Should().MatchRegex(
+            @"(?m)^ARG DOTNET_ASPNET_IMAGE=mcr\.microsoft\.com/dotnet/aspnet:11\.0\.0-resolute-chiseled-extra@sha256:[a-f0-9]{64}\r?$");
+        dockerfile.Should().Contain("FROM ${DOTNET_ASPNET_IMAGE} AS aspnet-runtime");
+        dockerfile.Should().Contain("COPY --from=aspnet-runtime /usr/share/dotnet /usr/share/dotnet");
+        dockerfile.Should().Contain("dotnet --list-runtimes | grep -F \"Microsoft.AspNetCore.App ${DOTNET_RUNTIME_VERSION}\"");
+        dockerfile.Should().Contain("dotnet --list-runtimes | grep -F \"Microsoft.NETCore.App ${DOTNET_RUNTIME_VERSION}\"");
+        dockerfile.Should().NotContain("https://dot.net/v1/dotnet-install.sh");
         dockerfile.Should().Contain("gdalinfo --version | grep -F \"GDAL ${GDAL_VERSION}\"");
         dockerfile.Should().Contain("pdal --version | grep -F \"pdal ${PDAL_VERSION}\"");
         dockerfile.Should().Contain("ldd \"$(command -v pdal)\"");
