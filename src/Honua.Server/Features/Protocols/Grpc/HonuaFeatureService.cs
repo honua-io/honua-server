@@ -298,6 +298,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         await EnsureWriteAccessAsync(context, layer.Service, layer.Resource, editBatch).ConfigureAwait(false);
         EnsureDeclaredEditCapabilities(layer.Service, layer.Publication, editBatch);
         EnsureEditLimits(editBatch, _editLimits);
+        editBatch = OmitClientTrackingFields(layer.Resource, editBatch);
         (editBatch, var globalIds) = await PrepareGlobalIdsAsync(new EditCall(request, layer, context), editBatch)
             .ConfigureAwait(false);
         editBatch = await ValidateGrpcMutationsAsync(layer.Resource, editBatch, context.CancellationToken)
@@ -384,7 +385,13 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
                 ownerPrepared.DenialReason ?? "Edit not permitted."));
         }
 
-        editBatch = ownerPrepared.Batch;
+        editBatch = StampEditorTracking(
+            layer.Resource,
+            ownerPrepared.Batch,
+            new EditorTrackingStamp(
+                ServiceDataEditorAuthorization.ResolveEditPrincipal(grpcHttpContext),
+                (grpcHttpContext.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow(),
+                FormatTrackingTimestamp));
 
         var outboxScopeData = await _mutationEventService.ResolveOutboxScopeAsync(
             grpcHttpContext,

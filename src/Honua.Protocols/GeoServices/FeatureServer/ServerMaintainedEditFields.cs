@@ -19,14 +19,10 @@ internal static class ServerMaintainedEditFields
         ArgumentNullException.ThrowIfNull(resource);
         ArgumentNullException.ThrowIfNull(attributes);
 
-        var omit = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var omit = EditorTrackingFields.Names(resource);
         var editing = resource.Editing;
         if (editing is not null)
         {
-            Add(omit, editing.CreatorField);
-            Add(omit, editing.CreatedAtField);
-            Add(omit, editing.EditorField);
-            Add(omit, editing.UpdatedAtField);
             if (isUpdate || !useGlobalIds)
             {
                 Add(omit, editing.GlobalIdField);
@@ -94,21 +90,18 @@ internal static class ServerMaintainedEditFields
             return;
         }
 
+        var stamp = new EditorTrackingStamp(principal, utcNow, FormatTimestamp);
         if (isInsert)
         {
             StampInsertGlobalId(resource, attributes, editing.GlobalIdField, useGlobalIds);
-            SetUser(resource, attributes, editing.CreatorField, principal.Name);
-            SetUser(resource, attributes, editing.EditorField, principal.Name);
-            SetTime(resource, attributes, editing.CreatedAtField, utcNow);
-            SetTime(resource, attributes, editing.UpdatedAtField, utcNow);
+            EditorTrackingFields.StampInsert(resource, attributes, stamp);
             return;
         }
 
         Restore(resource, attributes, existingAttributes, editing.GlobalIdField);
         Restore(resource, attributes, existingAttributes, editing.CreatorField);
         Restore(resource, attributes, existingAttributes, editing.CreatedAtField);
-        SetUser(resource, attributes, editing.EditorField, principal.Name);
-        SetTime(resource, attributes, editing.UpdatedAtField, utcNow);
+        EditorTrackingFields.StampUpdate(resource, attributes, stamp);
     }
 
     private static void StampInsertGlobalId(
@@ -127,41 +120,14 @@ internal static class ServerMaintainedEditFields
         attributes[name] = InsertGlobalIds.Resolve(supplied);
     }
 
-    private static void SetUser(
-        MetadataV2Object resource,
-        IDictionary<string, object?> attributes,
-        string? fieldName,
-        string? principalName)
-    {
-        if (string.IsNullOrWhiteSpace(fieldName))
-        {
-            return;
-        }
-
-        attributes[CanonicalName(resource, fieldName)] = principalName;
-    }
-
-    private static void SetTime(
-        MetadataV2Object resource,
-        IDictionary<string, object?> attributes,
-        string? fieldName,
-        DateTimeOffset utcNow)
-    {
-        if (string.IsNullOrWhiteSpace(fieldName))
-        {
-            return;
-        }
-
-        var name = CanonicalName(resource, fieldName);
-        var field = FindField(resource, fieldName);
-        attributes[name] = field?.Type switch
+    private static object FormatTimestamp(MetadataV2FieldType? type, DateTimeOffset utcNow)
+        => type switch
         {
             MetadataV2FieldType.Date => GeoServicesFieldConventions.ToEpochMilliseconds(
                 DateOnly.FromDateTime(utcNow.UtcDateTime)),
             MetadataV2FieldType.String => utcNow.ToString("O", CultureInfo.InvariantCulture),
             _ => utcNow.ToUnixTimeMilliseconds(),
         };
-    }
 
     private static void Restore(
         MetadataV2Object resource,
