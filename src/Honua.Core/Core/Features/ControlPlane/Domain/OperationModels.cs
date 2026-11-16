@@ -420,6 +420,9 @@ public sealed record OperationAuditInfo
     /// </summary>
     public string? RequestedBy { get; init; }
 
+    // Canonical requester identity for separation-of-duties checks on newly planned operations.
+    public string? RequestedByActorId { get; init; }
+
     /// <summary>
     /// Tenant binding of <see cref="RequestedBy"/>, taken from the validated identity when the
     /// operation was accepted (honua-server#4958). Null on a single-tenant installation and for
