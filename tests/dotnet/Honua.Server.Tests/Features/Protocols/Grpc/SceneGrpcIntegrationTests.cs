@@ -29,7 +29,8 @@ namespace Honua.Server.Tests.Features.Protocols.Grpc;
 /// </summary>
 [Collection("Database.SceneGrpc")]
 [Protocol(TestProtocols.Grpc)]
-public sealed class SceneGrpcIntegrationTests : IAsyncLifetime
+public sealed partial class SceneGrpcIntegrationTests(SceneGrpcIntegrationTests.SceneHost host)
+    : IClassFixture<SceneGrpcIntegrationTests.SceneHost>
 {
     private const string FixtureSceneId = "fixture-tileset";
     private const string MissingContentSceneId = "missing-content-tileset";
@@ -58,151 +59,12 @@ public sealed class SceneGrpcIntegrationTests : IAsyncLifetime
     // discloses a deactivated record (see GetScene_ForInactiveScene_ThrowsNotFound).
     private const string InactiveSceneId = "inactive-grpc-scene";
 
-    private readonly WebAppFixture _fixture;
-    private readonly string _missingContentRoot;
-    private readonly string _missingTilesetRoot;
-    private readonly string _malformedTilesetRoot;
-    private readonly string _oversizedTileRoot;
-    private GrpcChannel? _channel;
-    private Proto.SceneService.SceneServiceClient? _sceneClient;
-    private Proto.TileService.TileServiceClient? _tileClient;
-    private Proto.ElevationService.ElevationServiceClient? _elevationClient;
-    private Metadata? _headers;
-
-    public SceneGrpcIntegrationTests()
-    {
-        var fixtureRoot = ResolveFixtureRoot();
-        _missingContentRoot = CreateMissingContentTilesetRoot();
-        _missingTilesetRoot = CreateMissingTilesetRoot();
-        _malformedTilesetRoot = CreateMalformedTilesetRoot();
-        _oversizedTileRoot = CreateOversizedTileRoot();
-        _fixture = new WebAppFixture()
-            .ConfigureWebHost(builder =>
-            {
-                builder.ConfigureAppConfiguration((_, configBuilder) =>
-                {
-                    configBuilder.AddInMemoryCollection(new Dictionary<string, string?>
-                    {
-                        ["Scenes:Datasets:0:Id"] = FixtureSceneId,
-                        ["Scenes:Datasets:0:Name"] = "Honua Fixture Tileset",
-                        ["Scenes:Datasets:0:Description"] = "Static 3D Tiles fixture used by gRPC tests",
-                        ["Scenes:Datasets:0:AssetRoot"] = fixtureRoot,
-
-                        // A scene whose root node references a content uri that
-                        // does not exist on disk, to exercise the GetTile
-                        // content-resolution NotFound path.
-                        ["Scenes:Datasets:1:Id"] = MissingContentSceneId,
-                        ["Scenes:Datasets:1:Name"] = "Missing Content Tileset",
-                        ["Scenes:Datasets:1:AssetRoot"] = _missingContentRoot,
-
-                        // A scene whose asset root has NO tileset.json, exercising
-                        // the LoadCatalogAsync missing-tileset NotFound branch.
-                        ["Scenes:Datasets:2:Id"] = MissingTilesetSceneId,
-                        ["Scenes:Datasets:2:Name"] = "Missing Tileset",
-                        ["Scenes:Datasets:2:AssetRoot"] = _missingTilesetRoot,
-
-                        // A scene whose tileset.json deserializes to null (root:
-                        // null), exercising the LoadTilesetAsync Internal branch.
-                        ["Scenes:Datasets:3:Id"] = MalformedTilesetSceneId,
-                        ["Scenes:Datasets:3:Name"] = "Malformed Tileset",
-                        ["Scenes:Datasets:3:AssetRoot"] = _malformedTilesetRoot,
-
-                        // A scene whose root content uri points at a file larger
-                        // than MaxTileContentBytes, exercising the GetTile/
-                        // StreamTiles ResourceExhausted oversized-tile branch.
-                        ["Scenes:Datasets:4:Id"] = OversizedTileSceneId,
-                        ["Scenes:Datasets:4:Name"] = "Oversized Tile",
-                        ["Scenes:Datasets:4:AssetRoot"] = _oversizedTileRoot,
-                    });
-                });
-            });
-    }
-
-    public async Task InitializeAsync()
-    {
-        await _fixture.InitializeAsync();
-
-        var grpcWebHandler = new GrpcWebHandler(GrpcWebMode.GrpcWeb, _fixture.CreateHandler());
-        _channel = GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions { HttpHandler = grpcWebHandler });
-        _sceneClient = new Proto.SceneService.SceneServiceClient(_channel);
-        _tileClient = new Proto.TileService.TileServiceClient(_channel);
-        _elevationClient = new Proto.ElevationService.ElevationServiceClient(_channel);
-
-        _headers = new Metadata();
-        if (_fixture.CurrentSchema is not null)
-        {
-            _headers.Add("X-Honua-Test-Schema", _fixture.CurrentSchema);
-        }
-
-        await RegisterExtentSceneAsync();
-    }
-
-    /// <summary>
-    /// Registers a database-backed scene with a persisted extent so the
-    /// ListScenes spatial-filter tests have a scene whose footprint can be
-    /// included or excluded by an extent constraint (configuration scenes carry
-    /// no extent and so are always included).
-    /// </summary>
-    private async Task RegisterExtentSceneAsync()
-    {
-        var registration = _fixture.GetService<ISceneRegistrationService>();
-        await registration.RegisterAsync(new SceneDatasetRecord
-        {
-            DatasetId = Guid.NewGuid(),
-            Id = ExtentSceneId,
-            Name = "Extent Scene",
-            AssetRoot = _missingContentRoot,
-            TilesetFileName = "tileset.json",
-            DatasetType = SceneDatasetType.HostedTiles,
-            Extent = new SceneExtent(ExtentXMin, ExtentYMin, ExtentXMax, ExtentYMax),
-            CachePolicy = SceneCachePolicy.Default,
-            IsPublic = true,
-            Status = SceneDatasetStatus.Active,
-            CreatedAt = DateTimeOffset.UtcNow,
-            CreatedBy = "test",
-        });
-    }
-
-    /// <summary>
-    /// Removes this instance's rows from the shared, process-global
-    /// <c>honua.scene_datasets</c> table (see the comment on the
-    /// <c>DELETE FROM honua.scene_datasets</c> line in tests/seed/server.yaml).
-    /// That table is NOT scoped by this fixture's per-test schema isolation, and
-    /// every OTHER isolated <see cref="WebAppFixture"/> host applies the same
-    /// default seed on startup; if this instance left its own id row behind,
-    /// another concurrently-initializing host's seed would leave it there
-    /// indefinitely (the seed excludes these ids for exactly that reason) and
-    /// the next <see cref="SceneGrpcIntegrationTests"/> test to register the
-    /// same id would fail on the unique constraint. Deleting it here — before
-    /// the schema/host teardown below — keeps each test's registered rows
-    /// scoped to its own lifetime, matching the per-test isolation every other
-    /// table in this fixture already gets.
-    /// </summary>
-    private Task DeleteRegisteredScenesAsync()
-        => _fixture.Postgres.ApplyGlobalSeedSqlAsync(
-            $"DELETE FROM honua.scene_datasets WHERE id IN ('{ExtentSceneId}', '{InactiveSceneId}');");
-
-    public async Task DisposeAsync()
-    {
-        _channel?.Dispose();
-        await DeleteRegisteredScenesAsync();
-        await _fixture.DisposeAsync();
-
-        foreach (var root in new[] { _missingContentRoot, _missingTilesetRoot, _malformedTilesetRoot, _oversizedTileRoot })
-        {
-            try
-            {
-                if (Directory.Exists(root))
-                {
-                    Directory.Delete(root, recursive: true);
-                }
-            }
-            catch (IOException)
-            {
-                // Best-effort cleanup of the temp fixture root.
-            }
-        }
-    }
+    private readonly WebAppFixture _fixture = host.Fixture;
+    private readonly string _missingContentRoot = host.MissingContentRoot;
+    private readonly Proto.SceneService.SceneServiceClient _sceneClient = host.SceneClient;
+    private readonly Proto.TileService.TileServiceClient _tileClient = host.TileClient;
+    private readonly Proto.ElevationService.ElevationServiceClient _elevationClient = host.ElevationClient;
+    private readonly Metadata _headers = host.Headers;
 
     [IntegrationTest]
     [Operation(Operations.GetServiceInfo)]
