@@ -13,6 +13,22 @@ from quickstart_testing import SERVER, QuickstartFixture
 
 
 class ConsoleEdgeTests(QuickstartFixture, unittest.TestCase):
+    def test_approval_url_matches_the_packaged_console_port(self):
+        for port in ('18083', '19443'):
+            with self.subTest(port=port), tempfile.TemporaryDirectory() as directory:
+                path = self.prepare_console(Path(directory))
+                env = self.compose_env(path)
+                env.pop('HONUA_CONSOLE_PORT', None)
+                if port != '18083':
+                    env['HONUA_CONSOLE_PORT'] = port
+                rendered = subprocess.run(['docker', 'compose', 'config', '--format', 'json'],
+                                          cwd=path, env=env, capture_output=True, text=True)
+                self.assertEqual(0, rendered.returncode, rendered.stderr)
+                services = json.loads(rendered.stdout)['services']
+                self.assertEqual(port, str(services['console']['ports'][0]['published']))
+                self.assertEqual(f'https://localhost:{port}/console/',
+                                 services['honua']['environment'].get('Mcp__ApprovalConsoleUrl'))
+
     def test_console_edge_is_read_only_and_serves_the_local_bundle(self):
         with tempfile.TemporaryDirectory() as directory:
             path, rendered, _ = self.packaged_console_install(Path(directory))
