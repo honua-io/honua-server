@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Xml.Linq;
 using FluentAssertions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit;
@@ -28,6 +29,33 @@ public sealed class WmsDeclaredDimensionTests : IAsyncLifetime
 
     private static string GetMapQuery(string time)
         => $"REQUEST=GetMap&BBOX=-90,-180,90,180&WIDTH=256&HEIGHT=256&CRS=EPSG:4326&LAYERS={WebAppFixture.TestLayerId}&STYLES=&FORMAT=image/png&TIME={time}";
+
+    [IntegrationTest]
+    [Operation(Operations.Wms)]
+    [InterfaceOperation(TestProtocols.Wms13, "GetCapabilities")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
+    public async Task Wms_GetCapabilities_DeclaredElevationAndDerivedTime_EmitsDimensionsBeforeExtents()
+    {
+        _fixture.SetV2ResourceExtension(WebAppFixture.TestLayerId, "wms", DeclaredDimensionJson.WmsElevation);
+        _fixture.UpdateV2ResourceMetadata(WebAppFixture.TestLayerId,
+            temporal: new MetadataV2ObjectTemporal { StartTimeField = "timestamp" });
+
+        using var response = await _fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetCapabilities");
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        var layer = XDocument.Parse(content).Descendants("Layer")
+            .Single(element => element.Elements("Dimension").Any(dimension => (string?)dimension.Attribute("name") == "elevation"));
+        var dimensions = layer.Elements("Dimension").ToArray();
+        dimensions.Select(element => (string?)element.Attribute("name")).Should().Equal("elevation", "time");
+        dimensions[1].Attribute("units")!.Value.Should().Be("ISO8601");
+        var extents = layer.Elements("Extent").ToArray();
+        extents.Select(element => (string?)element.Attribute("name")).Should().BeEquivalentTo("elevation", "time");
+        extents.Single(element => (string?)element.Attribute("name") == "elevation").Value.Should().Be("500,490,480");
+        extents.Single(element => (string?)element.Attribute("name") == "time").Value.Should().EndWith("/0");
+        layer.Elements().Where(element => element.Name.LocalName is "Dimension" or "Extent")
+            .Select(element => element.Name.LocalName).Should().Equal("Dimension", "Dimension", "Extent", "Extent");
+    }
 
     [IntegrationTest]
     [Operation(Operations.Wms)]
