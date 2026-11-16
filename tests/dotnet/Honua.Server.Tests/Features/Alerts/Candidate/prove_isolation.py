@@ -19,7 +19,7 @@ import uuid
 from pathlib import Path
 
 DENIAL = "Preview alert administration requires an instance administrator"
-STARTUP_DENIAL = "Alert processing cannot run with tenant resolution or schema routing enabled"
+STARTUP_DENIAL = "Alert processing cannot run with tenant resolution enabled"
 
 
 def command(*args, input=None):
@@ -249,7 +249,6 @@ INSERT INTO honua.alert_channel_state(channel_type,is_paused) VALUES(1,true);
         for name, settings in (
             ("default-tenant", {}),
             ("explicit-tenant", {"MultiTenancy__Enabled": "true"}),
-            ("schema-routing", {"MultiTenancy__Enabled": "false", "MultiTenancy__SchemaRouting__Enabled": "true"}),
         ):
             worker = start_server(name, Alerts__Enabled="true", **settings)
             for _ in range(90):

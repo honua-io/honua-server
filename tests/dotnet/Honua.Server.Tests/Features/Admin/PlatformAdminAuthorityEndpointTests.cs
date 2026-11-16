@@ -72,7 +72,6 @@ public sealed class PlatformAdminAuthorityEndpointTests : IAsyncLifetime
 
     [IntegrationTheory]
     [InlineData("api-keys")]
-    [InlineData("tenants")]
     [InlineData("license")]
     [InlineData("license/status")]
     [InlineData("identity/providers")]
@@ -83,7 +82,6 @@ public sealed class PlatformAdminAuthorityEndpointTests : IAsyncLifetime
     [InlineData("oidc/providers")]
     [InlineData("security/client-certificates/profiles")]
     [Endpoint("GET /api/v1/admin/api-keys")]
-    [Endpoint("GET /api/v1/admin/tenants")]
     [Endpoint("GET /api/v1/admin/license")]
     [Endpoint("GET /api/v1/admin/license/status")]
     [Endpoint("GET /api/v1/admin/identity/providers")]

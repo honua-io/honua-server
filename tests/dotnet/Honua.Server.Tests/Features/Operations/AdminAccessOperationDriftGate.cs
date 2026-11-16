@@ -22,7 +22,7 @@ internal static class AdminAccessOperationDriftGate
     /// <summary>Admin OpenAPI tags that define the lane-C access family.</summary>
     public static readonly IReadOnlySet<string> AccessTags = new HashSet<string>(StringComparer.Ordinal)
     {
-        "API Keys", "Roles", "Users", "Tenants", "OIDC", "OAuth Clients", "OAuth Scopes",
+        "API Keys", "Roles", "Users", "OIDC", "OAuth Clients", "OAuth Scopes",
         "Rate Limits", "Field Mask Policies", "RLS Policies",
     };
 

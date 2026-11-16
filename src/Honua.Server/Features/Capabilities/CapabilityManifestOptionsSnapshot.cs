@@ -37,7 +37,6 @@ internal sealed class CapabilityManifestOptionsSnapshot
         IOptions<RbacOptions> rbacOptions,
         IOptions<CapabilityFlagOptions> capabilityFlagOptions,
         IOptions<CapabilityManifestFeatureOptions> manifestFeatureOptions,
-        IOptions<TenantSchemaOptions> tenantSchemaOptions,
         IOptions<TenantContextOptions> tenantContextOptions,
         DeploymentCapabilityProfile deploymentProfile,
         DeploymentIdentity deploymentIdentity,
@@ -62,7 +61,6 @@ internal sealed class CapabilityManifestOptionsSnapshot
         ArgumentNullException.ThrowIfNull(rbacOptions);
         ArgumentNullException.ThrowIfNull(capabilityFlagOptions);
         ArgumentNullException.ThrowIfNull(manifestFeatureOptions);
-        ArgumentNullException.ThrowIfNull(tenantSchemaOptions);
         ArgumentNullException.ThrowIfNull(tenantContextOptions);
         ArgumentNullException.ThrowIfNull(deploymentProfile);
         ArgumentNullException.ThrowIfNull(deploymentIdentity);
@@ -79,7 +77,6 @@ internal sealed class CapabilityManifestOptionsSnapshot
         Rbac = rbacOptions.Value;
         ExperimentalCapabilityFlags = capabilityFlagOptions.Value;
         ManifestFromRegistry = manifestFeatureOptions.Value.FromRegistry;
-        TenantSchemaRoutingEnabled = tenantSchemaOptions.Value.Enabled;
         TenantContextEnabled = tenantContextOptions.Value.Enabled;
         DurableJobRuntimeAvailable = executionJobStore is not null && jobQueue is not null;
         ProposalStoreAvailable = UnavailableOperationProposalStore.IsDurable(proposalStore);
@@ -119,8 +116,6 @@ internal sealed class CapabilityManifestOptionsSnapshot
     public CapabilityFlagOptions ExperimentalCapabilityFlags { get; }
 
     public bool ManifestFromRegistry { get; }
-
-    public bool TenantSchemaRoutingEnabled { get; }
 
     public bool TenantContextEnabled { get; }
 

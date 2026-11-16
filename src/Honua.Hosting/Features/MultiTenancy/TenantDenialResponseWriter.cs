@@ -15,8 +15,6 @@ internal enum TenantDenialKind
 {
     AuthenticationRequired,
     PermissionDenied,
-    TenantSuspended,
-    TenantDeleted,
 }
 
 internal static class TenantDenialResponseWriter
@@ -341,8 +339,6 @@ internal static class TenantDenialResponseWriter
     {
         TenantDenialKind.AuthenticationRequired => "authentication_required",
         TenantDenialKind.PermissionDenied => "permission_denied",
-        TenantDenialKind.TenantSuspended => "tenant_suspended",
-        TenantDenialKind.TenantDeleted => "tenant_deleted",
         _ => throw new ArgumentOutOfRangeException(nameof(denial), denial, null),
     };
 
@@ -350,8 +346,6 @@ internal static class TenantDenialResponseWriter
     {
         TenantDenialKind.AuthenticationRequired => "AuthenticationRequired",
         TenantDenialKind.PermissionDenied => "AccessDenied",
-        TenantDenialKind.TenantSuspended => "TenantSuspended",
-        TenantDenialKind.TenantDeleted => "TenantDeleted",
         _ => throw new ArgumentOutOfRangeException(nameof(denial), denial, null),
     };
 
@@ -359,8 +353,6 @@ internal static class TenantDenialResponseWriter
     {
         TenantDenialKind.AuthenticationRequired => "Authentication with a tenant claim is required.",
         TenantDenialKind.PermissionDenied => "The caller is not authorized to select this tenant.",
-        TenantDenialKind.TenantSuspended => "Tenant access is currently suspended.",
-        TenantDenialKind.TenantDeleted => "Tenant access is unavailable.",
         _ => throw new ArgumentOutOfRangeException(nameof(denial), denial, null),
     };
 }

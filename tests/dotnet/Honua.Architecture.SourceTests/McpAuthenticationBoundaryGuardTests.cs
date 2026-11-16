@@ -67,8 +67,6 @@ public sealed class McpAuthenticationBoundaryGuardTests
         var invalidBearerRateLimit = RequireIndex(source, "invalidBearer.UseRateLimiting();");
         var reject = RequireIndex(source, ".UseMcpBearerAuthenticationRejection(invalidBearer);");
         var tenantContext = RequireIndex(source, "app.UseHonuaTenantContext();");
-        var schemaRouting = RequireIndex(source, "app.UseHonuaTenantSchemaRouting();");
-        var statusEnforcement = RequireIndex(source, "app.UseHonuaTenantStatusEnforcement();");
         var requestRateLimit = source.LastIndexOf("app.UseRateLimiting();", StringComparison.Ordinal);
 
         requestRateLimit.Should().BeGreaterThan(-1);
@@ -83,14 +81,8 @@ public sealed class McpAuthenticationBoundaryGuardTests
         reject.Should().BeGreaterThan(invalidBearerRateLimit);
         reject.Should().BeLessThan(tenantContext,
             "an invalid/expired/wrong-issuer bearer must be answered before tenant resolution runs");
-        tenantContext.Should().BeLessThan(schemaRouting,
-            "schema routing must observe the tenant selected from the validated principal");
-        schemaRouting.Should().BeLessThan(statusEnforcement,
-            "suspended/deleted tenant enforcement must run on the routed effective tenant");
         requestRateLimit.Should().BeGreaterThan(tenantContext,
             "the request rate limiter partitions by the validated tenant and authenticated actor");
-        requestRateLimit.Should().BeLessThan(schemaRouting,
-            "failed schema resolution must consume the configured tenant/actor rate-limit bucket");
     }
 
     [ArchitectureTest]

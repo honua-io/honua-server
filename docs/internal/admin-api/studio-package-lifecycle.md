@@ -98,8 +98,8 @@ principal, and when `MultiTenancy:Enabled` is `false`, behavior is unchanged.
   tenant-unassigned Studio row is: reachable from the default tenant, never from
   another tenant.
 
-This boundary holds in the default single-schema posture
-(`MultiTenancy:SchemaRouting:Enabled=false`), not only under schema routing.
+Every tenant shares one database schema, so these ownership checks are what
+separate tenants.
 
 ### Ownership And The End-User Flag
 

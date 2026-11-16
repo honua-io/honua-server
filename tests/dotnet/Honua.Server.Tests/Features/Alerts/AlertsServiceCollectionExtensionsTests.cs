@@ -17,16 +17,10 @@ namespace Honua.Server.Tests.Features.Alerts;
 
 public sealed class AlertsServiceCollectionExtensionsTests
 {
-    [Theory]
-    [Trait("Category", "Unit")]
-    [Trait("Tier", "Fast")]
-    [InlineData("true", false)]
-    [InlineData("true", true)]
-    [InlineData("false", true)]
-    public async Task AddAlerts_TenantWorkersEnabled_RejectsBeforeAnyStoreOrReceiverCanBeUsed(
-        string? tenantResolution, bool schemaRouting)
+    [UnitTest]
+    public async Task AddAlerts_TenantWorkersEnabled_RejectsBeforeAnyStoreOrReceiverCanBeUsed()
     {
-        var services = CreateServices(tenantResolution, schemaRouting, alertsEnabled: true, previewEnabled: true);
+        var services = CreateServices("true", alertsEnabled: true, previewEnabled: true);
         using var provider = services.BuildServiceProvider();
 
         // Execute the host's actual ValidateOnStart hook. No database or sink can be
@@ -35,7 +29,7 @@ public sealed class AlertsServiceCollectionExtensionsTests
         Func<Task> validate = () => provider.GetRequiredService<IAsyncStartupValidator>().ValidateAsync(CancellationToken.None);
         (await validate.Should().ThrowAsync<OptionsValidationException>())
             .Which.Failures.Should().ContainSingle()
-            .Which.Should().Be("Alert processing cannot run with tenant resolution or schema routing enabled: " +
+            .Which.Should().Be("Alert processing cannot run with tenant resolution enabled: " +
                 "alert evaluation and delivery stores are instance-wide. Set Alerts:Enabled=false " +
                 "on multi-tenant instances; use a separate single-tenant instance for Preview alerts.");
 
@@ -46,26 +40,25 @@ public sealed class AlertsServiceCollectionExtensionsTests
     [Theory]
     [Trait("Category", "Unit")]
     [Trait("Tier", "Fast")]
-    [InlineData("false", false, true, true, true)]
-    [InlineData(null, false, true, true, true)]
-    [InlineData("true", true, false, true, false)]
-    [InlineData(null, false, true, false, false)]
+    [InlineData("false", true, true, true)]
+    [InlineData(null, true, true, true)]
+    [InlineData("true", false, true, false)]
+    [InlineData(null, true, false, false)]
     public async Task AddAlerts_SafeConfiguration_PreservesExplicitWorkerState(
-        string? tenantResolution, bool schemaRouting, bool alertsEnabled, bool previewEnabled, bool expectedEnabled)
+        string? tenantResolution, bool alertsEnabled, bool previewEnabled, bool expectedEnabled)
     {
-        var services = CreateServices(tenantResolution, schemaRouting, alertsEnabled, previewEnabled);
+        var services = CreateServices(tenantResolution, alertsEnabled, previewEnabled);
         using var provider = services.BuildServiceProvider();
         await provider.GetRequiredService<IAsyncStartupValidator>().ValidateAsync(CancellationToken.None);
         provider.GetRequiredService<IOptions<AlertOptions>>().Value.Enabled.Should().Be(expectedEnabled);
     }
 
     private static ServiceCollection CreateServices(
-        string? tenantResolution, bool schemaRouting, bool alertsEnabled, bool previewEnabled)
+        string? tenantResolution, bool alertsEnabled, bool previewEnabled)
     {
         var values = new Dictionary<string, string?>
         {
             ["Alerts:Enabled"] = alertsEnabled.ToString(),
-            ["MultiTenancy:SchemaRouting:Enabled"] = schemaRouting.ToString(),
             ["Capabilities:Experimental:alerts.geofence:Enabled"] = previewEnabled.ToString()
         };
         if (tenantResolution is not null)

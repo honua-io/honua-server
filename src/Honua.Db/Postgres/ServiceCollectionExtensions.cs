@@ -94,8 +94,7 @@ internal static partial class ServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(coreSchemaMigrations);
 
-        // Request-scoped schema mode is required by per-test schema headers AND by
-        // schema-per-tenant routing (#346); both share the same SET search_path mechanism.
+        // Request-scoped schema mode is required by per-test schema headers.
         var schemaHeadersEnabled = Honua.Core.Configuration.RequestScopedSchemaConfiguration.IsEnabled(configuration);
         var connectionLimits = PostgresDataSourceFactory.ResolveConnectionLimits(configuration);
 

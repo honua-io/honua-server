@@ -222,8 +222,7 @@ deployment rather than being selected by an identity provider's tenant claim.
 
 Deployments intentionally using tenant isolation must explicitly set
 `MultiTenancy__Enabled=true` before upgrading to retain claim-based resolution and
-Studio isolation. Schema routing now refuses startup unless multi-tenancy is
-explicitly enabled. Review existing tenant IDs and workspace mappings before
+Studio isolation. Review existing tenant IDs and workspace mappings before
 changing this setting. See [authentication configuration](../secure/authentication.md).
 
 Proposals and operation handles created under the previous default carry the tenant

@@ -137,7 +137,6 @@ public static class OperationScopeMapping
         var isAccessFamily = operationId.StartsWith("admin.api-key.", StringComparison.Ordinal) ||
             operationId.StartsWith("admin.role.", StringComparison.Ordinal) ||
             operationId.StartsWith("admin.user.", StringComparison.Ordinal) ||
-            operationId.StartsWith("admin.tenant.", StringComparison.Ordinal) ||
             operationId.StartsWith("admin.oidc-provider.", StringComparison.Ordinal) ||
             operationId.StartsWith("admin.oauth-client.", StringComparison.Ordinal) ||
             operationId.StartsWith("admin.oauth-scope.", StringComparison.Ordinal) ||

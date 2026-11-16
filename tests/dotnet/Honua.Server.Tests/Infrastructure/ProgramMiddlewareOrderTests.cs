@@ -49,8 +49,6 @@ public sealed class ProgramMiddlewareOrderTests
         var invalidRateLimitIndex = source.IndexOf("invalidBearer.UseRateLimiting();", StringComparison.Ordinal);
         var rejectIndex = source.IndexOf(".UseMcpBearerAuthenticationRejection(invalidBearer);", StringComparison.Ordinal);
         var tenantIndex = source.IndexOf("app.UseHonuaTenantContext();", StringComparison.Ordinal);
-        var schemaIndex = source.IndexOf("app.UseHonuaTenantSchemaRouting();", StringComparison.Ordinal);
-        var statusIndex = source.IndexOf("app.UseHonuaTenantStatusEnforcement();", StringComparison.Ordinal);
         var normalRateLimitIndex = source.LastIndexOf("app.UseRateLimiting();", StringComparison.Ordinal);
 
         authenticateIndex.Should().BeGreaterThan(-1);
@@ -61,12 +59,8 @@ public sealed class ProgramMiddlewareOrderTests
         rejectIndex.Should().BeGreaterThan(invalidRateLimitIndex);
         rejectIndex.Should().BeLessThan(tenantIndex,
             "invalid credentials must be rejected before tenant resolution");
-        tenantIndex.Should().BeLessThan(schemaIndex);
-        schemaIndex.Should().BeLessThan(statusIndex);
         tenantIndex.Should().BeLessThan(normalRateLimitIndex,
             "rate limiting needs the resolved tenant identity");
-        normalRateLimitIndex.Should().BeLessThan(schemaIndex,
-            "failed schema routes must consume the tenant request budget before returning 503");
     }
 
     private static string ResolveProgramPath()

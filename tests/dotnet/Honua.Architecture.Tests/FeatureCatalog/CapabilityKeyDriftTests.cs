@@ -282,7 +282,7 @@ public sealed class CapabilityKeyDriftTests
     }
 
     [ArchitectureTest]
-    public void TenantAdminRoutes_AreAlwaysInternalMultiTenancySurfaces()
+    public void MultiTenancy_IsInternalAndHasNoRouteSurface()
     {
         var vocabulary = CapabilityKeyCatalog.All.Single(capability => capability.Key == "admin.multi-tenancy");
         // `internal`, not `preview`: Preview promises a GA path and this has none.
@@ -294,15 +294,11 @@ public sealed class CapabilityKeyDriftTests
             .Contain("not offered to licensees")
             .And.Contain("no path to general availability");
 
-        var tenantEntries = LoadCommittedCatalog().Entries
-            .Where(entry => entry.Route.StartsWith("/api/v1/admin/tenants", StringComparison.Ordinal))
-            .ToArray();
-
-        tenantEntries.Should().HaveCount(7, "the complete tenant administration route family is lifecycle-pinned");
-        tenantEntries.Should().OnlyContain(
-            entry => entry.Capability == "admin.multi-tenancy" && entry.Maturity == "internal",
-            "tenant administration may never be emitted as a GA-shaped control-plane surface; "
-            + "it exists only as the internal admin.multi-tenancy surface");
+        LoadCommittedCatalog().Entries.Should().NotContain(
+            entry => entry.Capability == "admin.multi-tenancy",
+            "deployments are single-tenant: no route serves tenant administration");
+        LoadNoSurfaceAllowlist().NoSurfaceCapabilities.Should().Contain(
+            entry => entry.Capability == "admin.multi-tenancy");
 
         var matrixPath = Path.Join(ArchitectureTestHelpers.ResolveRepositoryRoot(),
             "docs", "gis", "data", "capability-matrix.v1.json");
@@ -310,9 +306,7 @@ public sealed class CapabilityKeyDriftTests
         var tenancy = matrix.RootElement.GetProperty("capabilities").EnumerateArray()
             .Single(capability => capability.GetProperty("key").GetString() == "admin.multi-tenancy");
         tenancy.GetProperty("status").GetString().Should().Be("internal");
-        tenancy.GetProperty("entryCount").GetInt32().Should().Be(tenantEntries.Length);
-        tenancy.GetProperty("maturity").GetProperty("internal").GetInt32().Should().Be(tenantEntries.Length);
-        tenancy.GetProperty("maturity").EnumerateObject().Should().OnlyContain(tier => tier.Name == "internal",
+        tenancy.GetProperty("maturity").EnumerateObject().All(tier => tier.Name == "internal").Should().BeTrue(
             "a future GA-shaped tenancy claim in the generated matrix must fail the build");
 
         var published = Path.Join(ArchitectureTestHelpers.ResolveRepositoryRoot(),

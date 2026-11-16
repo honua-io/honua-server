@@ -6,17 +6,14 @@ using Microsoft.Extensions.Configuration;
 
 namespace Honua.Core.Configuration;
 
-// When test schema headers or tenant schema routing are on, multiplexing is disabled and connections reset on pool return so a search_path cannot leak.
+// When test schema headers are on, multiplexing is disabled and connections reset on pool return so a search_path cannot leak.
 public static class RequestScopedSchemaConfiguration
 {
     public const string TestSchemaHeadersKey = "HONUA_TEST_SCHEMA_HEADERS";
 
-    public const string TenantSchemaRoutingKey = "MultiTenancy:SchemaRouting:Enabled";
-
     public static bool IsEnabled(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
-        return configuration.GetValue<bool>(TestSchemaHeadersKey)
-            || configuration.GetValue<bool>(TenantSchemaRoutingKey);
+        return configuration.GetValue<bool>(TestSchemaHeadersKey);
     }
 }

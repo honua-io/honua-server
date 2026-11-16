@@ -32,7 +32,7 @@ internal static class McpInputDescriptions
         ("admin.rate-limit-policy.create", "windowDurationSeconds"), ("admin.rate-limit-policy.status", "key"),
         ("admin.rls-policy.create", "claimType"), ("admin.role.create", "name"),
         ("admin.role.permissions.set", "permissions"), ("admin.services.protocols.set", "enabledProtocols"),
-        ("admin.tenant.create", "tenantId"), ("folder.create", "name"),
+        ("folder.create", "name"),
         ("dataset.stage.preview", "intentId"), ("dataset.stage.preview", "schema"),
         ("dataset.stage.preview", "targetSrid"), ("dataset.stage.preview", "sourceSrid"),
         ("dataset.stage.import", "intentId"), ("dataset.stage.import", "schema"),
@@ -76,7 +76,6 @@ internal static class McpInputDescriptions
             "layer" => "honua_list_layers (or caller-selected policy wildcard)",
             "role" or "roles" => "honua_admin_role_list",
             "attribute" => "honua_describe_layer (field name)",
-            "tenantId" when operationId != "admin.tenant.create" => "honua_admin_tenant_list",
             "scope" when operationId == "admin.oauth-scope.delete" => "honua_admin_oauth_scope_list",
             "schema" or "table" when operationId is "admin.layer.publish" or "admin.connections.tables.validate"
                 => "honua_admin_connection_tables_list",

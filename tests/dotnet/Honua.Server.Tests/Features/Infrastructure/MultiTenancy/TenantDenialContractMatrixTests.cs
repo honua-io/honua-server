@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
@@ -9,8 +8,6 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
-using Honua.Core.Features.MultiTenancy.Abstractions;
-using Honua.Core.Features.MultiTenancy.Domain;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.MultiTenancy;
@@ -53,11 +50,11 @@ public sealed class TenantDenialContractMatrixTests
     }
 
     [UnitTest]
-    public void ContractCells_ContainsExactEightByFourDenominator()
+    public void ContractCells_ContainsExactEightByTwoDenominator()
     {
         Routes.Should().HaveCount(8);
-        Denials.Should().HaveCount(4);
-        ContractCells.Count.Should().Be(32);
+        Denials.Should().HaveCount(2);
+        ContractCells.Count.Should().Be(16);
     }
 
     [Theory]
@@ -373,7 +370,6 @@ public sealed class TenantDenialContractMatrixTests
                 [$"{TenantContextOptions.SectionName}:{nameof(TenantContextOptions.Enabled)}"] = "true"
             })
             .Build());
-        builder.Services.AddSingleton<ITenantCatalog>(new StubTenantCatalog(denial.TenantStatus));
 
         var app = builder.Build();
         app.Use(async (context, next) =>
@@ -383,7 +379,6 @@ public sealed class TenantDenialContractMatrixTests
             await next();
         });
         app.UseHonuaTenantContext();
-        app.UseHonuaTenantStatusEnforcement();
         app.MapMethods(route.Path, [HttpMethods.Get, HttpMethods.Post], () =>
         {
             Interlocked.Increment(ref handlerCalls.Value);
@@ -456,10 +451,8 @@ public sealed class TenantDenialContractMatrixTests
 
     private static readonly DenialCase[] Denials =
     [
-        new("unauthorized override", "permission_denied", "AccessDenied", HttpStatusCode.Forbidden, null),
-        new("missing bearer tenant", "authentication_required", "AuthenticationRequired", HttpStatusCode.Unauthorized, null),
-        new("suspended tenant", "tenant_suspended", "TenantSuspended", HttpStatusCode.Forbidden, TenantStatus.Suspended),
-        new("deleted tenant", "tenant_deleted", "TenantDeleted", HttpStatusCode.Forbidden, TenantStatus.Deleted),
+        new("unauthorized override", "permission_denied", "AccessDenied", HttpStatusCode.Forbidden),
+        new("missing bearer tenant", "authentication_required", "AuthenticationRequired", HttpStatusCode.Unauthorized),
     ];
 
     private sealed record RouteCase(string Name, string Path);
@@ -468,45 +461,5 @@ public sealed class TenantDenialContractMatrixTests
         string Name,
         string Code,
         string XmlCode,
-        HttpStatusCode HttpStatus,
-        TenantStatus? TenantStatus);
-
-    private sealed class StubTenantCatalog(TenantStatus? blockedStatus) : ITenantCatalog
-    {
-        private readonly ConcurrentDictionary<string, TenantRecord> _tenants = CreateTenants(blockedStatus);
-
-        public Task<TenantRecord?> GetAsync(string tenantId, CancellationToken cancellationToken = default)
-        {
-            _tenants.TryGetValue(tenantId, out var record);
-            return Task.FromResult(record);
-        }
-
-        public Task<IReadOnlyList<TenantRecord>> ListAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyList<TenantRecord>>([.. _tenants.Values]);
-
-        public Task<bool> TryAddAsync(TenantRecord tenant, CancellationToken cancellationToken = default)
-            => Task.FromResult(_tenants.TryAdd(tenant.TenantId, tenant));
-
-        public Task<TenantRecord?> UpdateAsync(TenantRecord tenant, CancellationToken cancellationToken = default)
-        {
-            _tenants[tenant.TenantId] = tenant;
-            return Task.FromResult<TenantRecord?>(tenant);
-        }
-
-        private static ConcurrentDictionary<string, TenantRecord> CreateTenants(TenantStatus? status)
-        {
-            var tenants = new ConcurrentDictionary<string, TenantRecord>(StringComparer.OrdinalIgnoreCase);
-            if (status.HasValue)
-            {
-                tenants["tenant-home"] = new TenantRecord
-                {
-                    TenantId = "tenant-home",
-                    DisplayName = "Tenant home",
-                    Status = status.Value,
-                };
-            }
-
-            return tenants;
-        }
-    }
+        HttpStatusCode HttpStatus);
 }

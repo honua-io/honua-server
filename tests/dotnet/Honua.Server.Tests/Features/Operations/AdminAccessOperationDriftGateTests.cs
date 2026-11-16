@@ -184,7 +184,7 @@ public sealed class AdminAccessOperationDriftGateTests
     public async Task Gate_FailsWhenAMutationBypassesTheApprovalGate()
     {
         var definitions = AdminAccessOperationCatalog.Definitions
-            .Select(static definition => definition.OperationId == "admin.tenant.delete"
+            .Select(static definition => definition.OperationId == "admin.role.delete"
                 ? definition with { ApprovalModel = OperationApprovalModel.None }
                 : definition)
             .ToArray();
@@ -195,7 +195,7 @@ public sealed class AdminAccessOperationDriftGateTests
         var findings = AdminAccessOperationDriftGate.Evaluate(
             Contract, definitions, descriptors, AdminMcpOperationExclusions.All, await PublishedAccessToolNamesAsync());
 
-        findings.Should().ContainSingle().Which.Should().StartWith("ungated:").And.Contain("admin.tenant.delete");
+        findings.Should().ContainSingle().Which.Should().StartWith("ungated:").And.Contain("admin.role.delete");
     }
 
     [UnitTest]

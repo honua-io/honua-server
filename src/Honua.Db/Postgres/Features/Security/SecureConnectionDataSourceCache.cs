@@ -46,7 +46,7 @@ internal sealed class SecureConnectionDataSourceCache : IDisposable, IAsyncDispo
     {
         ArgumentNullException.ThrowIfNull(configuration);
 
-        // Request-scoped schema mode covers per-test schema headers and tenant schema routing (#346).
+        // Request-scoped schema mode covers per-test schema headers.
         _schemaHeadersEnabled = RequestScopedSchemaConfiguration.IsEnabled(configuration);
         _connectionLimits = PostgresDataSourceFactory.ResolveConnectionLimits(configuration);
         // Preserve the configured default schema so named secure connections get the

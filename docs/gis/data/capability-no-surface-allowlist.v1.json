@@ -14,6 +14,13 @@
   },
   "noSurfaceCapabilities": [
     {
+      "capability": "admin.multi-tenancy",
+      "reasonCode": "cross-cutting-gate",
+      "reason": "Tenant resolution and tenant ownership checks apply across existing routes; deployments are single-tenant and no distinct tenant administration route exists.",
+      "category": "Internal",
+      "edition": "Enterprise"
+    },
+    {
       "capability": "ai.agent-operations",
       "reasonCode": "cross-cutting-gate",
       "reason": "Validation-layer gate applied across several existing MCP/spec routes rather than a distinct route of its own; see ai.spec-apply and ai.grounding for the gated route surfaces.",

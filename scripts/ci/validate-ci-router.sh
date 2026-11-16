@@ -1471,12 +1471,6 @@ assert_descriptor \
   "false" \
   "Server Features Admin Authentication and Credentials"
 assert_descriptor \
-  "tenant-admin-targeted" \
-  "src/Honua.Server/Features/Admin/TenantAdminEndpoints.cs" \
-  "targeted" \
-  "false" \
-  "Server Features Admin Authorization"
-assert_descriptor \
   "shared-admin-endpoints-own-authentication-tests" \
   "src/Honua.Server/Features/Admin/AdminEndpoints.cs" \
   "targeted" \

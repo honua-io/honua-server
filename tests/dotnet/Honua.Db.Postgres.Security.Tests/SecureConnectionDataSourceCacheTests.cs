@@ -495,7 +495,7 @@ public sealed partial class SecureConnectionDataSourceCacheTests
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Database:Schema"] = "primary_only",
-            ["MultiTenancy:SchemaRouting:Enabled"] = "true",
+            ["HONUA_TEST_SCHEMA_HEADERS"] = "true",
             ["Limits:Connections:Multiplexing"] = "true"
         }).Build();
         using var cache = new SecureConnectionDataSourceCache(configuration);

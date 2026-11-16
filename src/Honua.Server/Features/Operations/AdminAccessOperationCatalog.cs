@@ -49,14 +49,6 @@ internal static class AdminAccessOperationCatalog
         Write("admin.user.roles.update", "Update user roles", HttpMethod.Put, "/users/{id}/roles", "updateManagedUserRoles"),
         Read("admin.user.effective-permissions", "Get user effective permissions", "/users/{id}/effective-permissions", "getManagedUserEffectivePermissions"),
 
-        Read("admin.tenant.list", "List tenants", "/tenants", "listTenants"),
-        Write("admin.tenant.create", "Create tenant", HttpMethod.Post, "/tenants", "createTenant"),
-        Read("admin.tenant.usage.export", "Export tenant billing usage", "/tenants/usage", "exportTenantUsage"),
-        Read("admin.tenant.get", "Get tenant", "/tenants/{tenantId}", "getTenant"),
-        Write("admin.tenant.delete", "Delete tenant", HttpMethod.Delete, "/tenants/{tenantId}", "deleteTenant", OperationSideEffectClass.DestroysState),
-        Write("admin.tenant.suspend", "Suspend tenant", HttpMethod.Post, "/tenants/{tenantId}/suspend", "suspendTenant"),
-        Write("admin.tenant.resume", "Resume tenant", HttpMethod.Post, "/tenants/{tenantId}/resume", "resumeTenant"),
-
         Read("admin.oidc-provider.list", "List OIDC providers", "/oidc/providers", "listOidcProviders"),
         Write("admin.oidc-provider.create", "Create OIDC provider", HttpMethod.Post, "/oidc/providers", "createOidcProvider"),
         Read("admin.oidc-provider.get", "Get OIDC provider", "/oidc/providers/{id}", "getOidcProvider"),

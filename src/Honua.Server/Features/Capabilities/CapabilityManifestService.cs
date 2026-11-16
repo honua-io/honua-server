@@ -470,8 +470,8 @@ internal sealed class CapabilityManifestService(
                 requiresWorkspace: true),
             Capability("admin.multi-tenancy", "control-plane", context,
                 maturity: CapabilityMaturity.Internal,
-                configured: options.ExperimentalCapabilityFlags.IsExperimentalEnabled("admin.multi-tenancy")
-                    && options.TenantSchemaRoutingEnabled,
+                // Deployments are single-tenant: no setting turns multi-tenant operation on.
+                configured: false,
                 entitlementKey: FeatureCatalog.MultiTenancyKey,
                 requiresAuthentication: true),
             Capability("realtime.feature-streams", "realtime", context,
@@ -688,7 +688,7 @@ internal sealed class CapabilityManifestService(
             ["scene.pointcloud-ingest"] = new() { EntitlementKey = FeatureCatalog.ScenePointCloudIngestKey },
             ["admin.multi-tenancy"] = new()
             {
-                Configured = options.TenantSchemaRoutingEnabled,
+                Configured = false,
                 EntitlementKey = FeatureCatalog.MultiTenancyKey,
                 RequiresAuthentication = true,
             },

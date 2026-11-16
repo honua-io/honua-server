@@ -36,7 +36,7 @@
       "capability": "admin.multi-tenancy",
       "maturity": "internal",
       "reasonCode": "internal-only",
-      "reason": "Multi-tenant lifecycle, schema routing, and usage exist only on Honua's demo infrastructure at demo.honua.io. They are not offered for customer deployment and carry no availability, performance, or support claim. Cross-tenant disclosure remains a full-severity security defect on that stack.",
+      "reason": "Multi-tenant operation is internal to Honua's own demo infrastructure at demo.honua.io. It is not offered for customer deployment and carries no availability, performance, or support claim. Cross-tenant disclosure remains a full-severity security defect on that stack.",
       "decision": "honua-release#376 ruling R29 (2026-10-03)"
     },
     {

@@ -1172,14 +1172,6 @@ Honua.Server.Features.Infrastructure.AuditLog.AuditChainVerificationServiceColle
 // the MultiTenancy configuration section; the inline callback is the wiring
 // point for environment-specific overrides.
 builder.Services.AddHonuaTenantContext(builder.Configuration, _ => { });
-// Configure schema-per-tenant routing + usage metering rail (#346). Disabled by
-// default (MultiTenancy:SchemaRouting:Enabled=false) so single-tenant deployments
-// retain byte-identical behavior; registration only adds the resolver/meter seam.
-builder.Services.AddHonuaTenantSchemaRouting(builder.Configuration);
-// Tenant lifecycle/provisioning + billing wiring (issue #2156). Provisioning is opt-in: the
-// catalog starts empty so single-tenant deployments are unchanged until tenants are created
-// through the admin surface. Registers the catalog, lifecycle service, billing sink, and exporter.
-builder.Services.AddHonuaTenantLifecycle();
 // Configure CORS policies
 builder.Services.AddCorsPolicies(builder.Configuration, builder.Environment);
 builder.Services.AddBrowserSessionSecurity();
@@ -1673,9 +1665,9 @@ app.UseAuthorization();
 // Public callers cannot attach mutations or audit evidence to unrelated operations.
 app.UseOperationLineageAttestation();
 
-// MCP bearer credentials must be fully validated before tenant context, schema
-// routing, or tenant status observes the request. The endpoint filter remains
-// defense-in-depth for non-standard hosting pipelines.
+// MCP bearer credentials must be fully validated before tenant context observes
+// the request. The endpoint filter remains defense-in-depth for non-standard
+// hosting pipelines.
 #if !HONUA_EXCLUDE_MCP
 Honua.Ai.Protocols.Mcp.McpBearerAuthenticationEndpointExtensions.UseMcpBearerAuthentication(app);
 #endif
@@ -1687,7 +1679,7 @@ app.UseHonuaAuditLog();
 
 // Invalid bearer validation attempts use the normal application rate limiter,
 // partitioned by source IP because there is no trusted actor/tenant. The branch
-// terminates before tenant context, schema routing, status checks, or endpoints.
+// terminates before tenant context or endpoints.
 #if !HONUA_EXCLUDE_MCP
 app.UseWhen(
     static context => Honua.Ai.Protocols.Mcp.McpBearerAuthenticationEndpointExtensions
@@ -1700,7 +1692,7 @@ app.UseWhen(
     });
 #endif
 
-// Runs after every credential type is hydrated and before tenant and schema resolution.
+// Runs after every credential type is hydrated and before tenant resolution.
 app.UseMiddleware<AnonymousPressureAdmissionMiddleware>();
 
 // Resolve tenant context immediately after authentication so claims (and the
@@ -1709,20 +1701,10 @@ app.UseMiddleware<AnonymousPressureAdmissionMiddleware>();
 app.UseHonuaTenantContext();
 
 // App-level rate limiting (issue #355). Runs after authentication and tenant resolution
-// so schema-routing failures also consume the tenant + authenticated user/API-key bucket
+// so requests consume the tenant + authenticated user/API-key bucket
 // (falling back to source IP for anonymous traffic). No-ops unless RateLimiting:Enabled is set; the MVP
 // posture is still edge enforcement (ADR-0004).
 app.UseRateLimiting();
-
-// Route the resolved tenant to its PostgreSQL schema and record a usage signal (#346).
-// No-op unless MultiTenancy:SchemaRouting:Enabled=true. Must run after tenant context
-// resolution and before any feature handler that reads the database.
-app.UseHonuaTenantSchemaRouting();
-
-// Block requests for a suspended/deleted tenant (issue #2156). Runs after tenant context
-// resolution. A no-op for tenants not present in the catalog, so the default pipeline is
-// unchanged until tenants are provisioned through the admin surface.
-app.UseHonuaTenantStatusEnforcement();
 
 // The canonical service-policy path is synchronous. Hydrate a fresh, tenant-bound
 // PostgreSQL sharing audience once per authenticated request before any handler can
@@ -1934,10 +1916,6 @@ app.MapFeatureOverviewEndpoints();
 // middleware registered above.
 app.MapRateLimitEndpoints();
 app.MapAgentAuthorityEndpoints();
-
-// Tenant lifecycle/provisioning administration (issue #2156): create/suspend/resume/delete plus
-// the per-tenant billing usage export. Admin-authorized.
-app.MapTenantAdminEndpoints();
 
 // Configure compliance admin endpoints (SOC 2 / FedRAMP readiness, key rotation, report export) (#352)
 app.MapComplianceAdminEndpoints();

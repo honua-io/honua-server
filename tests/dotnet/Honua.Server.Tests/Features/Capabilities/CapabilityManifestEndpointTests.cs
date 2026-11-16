@@ -81,7 +81,6 @@ public sealed partial class CapabilityManifestEndpointTests
         HonuaEdition edition = HonuaEdition.Pro,
         bool manifestFromRegistry = false,
         bool experimentalGlobalEnabled = true,
-        bool tenantSchemaRoutingEnabled = false,
         bool tenantContextEnabled = true)
         => new WebAppFixture()
             .WithTestLicense(edition, entitlements: entitlements)
@@ -114,7 +113,6 @@ public sealed partial class CapabilityManifestEndpointTests
                         ["Grpc:StreamBatchSize"] = "42",
                         ["Capabilities:ManifestFromRegistry"] = manifestFromRegistry ? "true" : "false",
                         ["Capabilities:Experimental:Enabled"] = experimentalGlobalEnabled ? "true" : "false",
-                        ["MultiTenancy:SchemaRouting:Enabled"] = tenantSchemaRoutingEnabled ? "true" : "false",
                         ["MultiTenancy:Enabled"] = tenantContextEnabled ? "true" : "false",
                     });
                 });
@@ -322,46 +320,6 @@ public sealed partial class CapabilityManifestEndpointTests
         }
     }
 
-    [IntegrationTest]
-    [Endpoint("GET /api/v1/capabilities/manifest")]
-    public async Task GetManifest_MultiTenancy_ReflectsRuntimeLicenseAndAuthentication()
-    {
-        foreach (var fixture in new[] { false, true }.Select(fromRegistry => CreateManifestFixture(
-                     edition: HonuaEdition.Enterprise,
-                     manifestFromRegistry: fromRegistry,
-                     tenantSchemaRoutingEnabled: true)))
-        {
-            await fixture.InitializeAsync();
-
-            try
-            {
-                using var anonymousClient = fixture.CreateClient();
-                using var anonymousResponse = await anonymousClient.GetAsync("/api/v1/capabilities/manifest");
-                using var anonymousDocument = await ReadDocumentAsync(anonymousResponse);
-                var anonymousCapability = GetCapability(anonymousDocument.RootElement, "admin.multi-tenancy");
-                anonymousCapability.GetProperty("lifecycle").GetString().Should().Be("internal");
-                anonymousCapability.GetProperty("optInRequired").GetBoolean().Should().BeTrue();
-                anonymousCapability.GetProperty("available").GetBoolean().Should().BeFalse();
-                anonymousCapability.GetProperty("reasonCode").GetString().Should().Be("insufficient-policy");
-                anonymousCapability.GetProperty("entitlementKey").GetString().Should().Be(FeatureCatalog.MultiTenancyKey);
-                anonymousCapability.GetProperty("minimumEdition").GetString().Should().Be("Enterprise");
-
-                using var adminClient = fixture.CreateAdminClient();
-                using var adminResponse = await adminClient.GetAsync("/api/v1/capabilities/manifest");
-                using var adminDocument = await ReadDocumentAsync(adminResponse);
-                var adminCapability = GetCapability(adminDocument.RootElement, "admin.multi-tenancy");
-                adminCapability.GetProperty("available").GetBoolean().Should().BeTrue();
-                adminCapability.GetProperty("lifecycle").GetString().Should().Be("internal",
-                    "opting in must never promote internal tenancy to a product lifecycle");
-                adminCapability.GetProperty("optInRequired").GetBoolean().Should().BeTrue();
-            }
-            finally
-            {
-                await fixture.DisposeAsync();
-            }
-        }
-    }
-
     [IntegrationTheory]
     [InlineData(false, "disabled-by-configuration")]
     [InlineData(true, "experimental-disabled")]
@@ -371,8 +329,7 @@ public sealed partial class CapabilityManifestEndpointTests
         var fixture = CreateManifestFixture(
             edition: HonuaEdition.Enterprise,
             manifestFromRegistry: fromRegistry,
-            experimentalGlobalEnabled: false,
-            tenantSchemaRoutingEnabled: true);
+            experimentalGlobalEnabled: false);
         await fixture.InitializeAsync();
 
         try
@@ -384,7 +341,7 @@ public sealed partial class CapabilityManifestEndpointTests
             capability.GetProperty("lifecycle").GetString().Should().Be("internal");
             capability.GetProperty("optInRequired").GetBoolean().Should().BeTrue();
             capability.GetProperty("available").GetBoolean().Should().BeFalse(
-                "an Internal capability stays default-off even in Enterprise with schema routing");
+                "an Internal capability stays default-off even in Enterprise");
             capability.GetProperty("reasonCode").GetString().Should().Be(reasonCode);
         }
         finally
@@ -395,27 +352,32 @@ public sealed partial class CapabilityManifestEndpointTests
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/capabilities/manifest")]
-    public async Task GetManifest_MultiTenancyWithoutSchemaRouting_IsDisabledByConfiguration()
+    public async Task GetManifest_MultiTenancyWithOptIn_IsDisabledByConfiguration()
     {
-        var fixture = CreateManifestFixture(
-            edition: HonuaEdition.Enterprise,
-            manifestFromRegistry: true,
-            tenantSchemaRoutingEnabled: false);
-        await fixture.InitializeAsync();
+        foreach (var fixture in new[] { false, true }.Select(fromRegistry => CreateManifestFixture(
+                     edition: HonuaEdition.Enterprise,
+                     manifestFromRegistry: fromRegistry)))
+        {
+            await fixture.InitializeAsync();
 
-        try
-        {
-            using var client = fixture.CreateAdminClient();
-            using var response = await client.GetAsync("/api/v1/capabilities/manifest");
-            using var document = await ReadDocumentAsync(response);
-            var capability = GetCapability(document.RootElement, "admin.multi-tenancy");
-            capability.GetProperty("available").GetBoolean().Should().BeFalse();
-            capability.GetProperty("reasonCode").GetString().Should().Be("disabled-by-configuration");
+            try
+            {
+                using var client = fixture.CreateAdminClient();
+                using var response = await client.GetAsync("/api/v1/capabilities/manifest");
+                using var document = await ReadDocumentAsync(response);
+                var capability = GetCapability(document.RootElement, "admin.multi-tenancy");
+                capability.GetProperty("lifecycle").GetString().Should().Be("internal");
+                capability.GetProperty("available").GetBoolean().Should().BeFalse(
+                    "deployments are single-tenant, so no licence or opt-in makes it available");
+                capability.GetProperty("reasonCode").GetString().Should().Be("disabled-by-configuration");
+            }
+            finally
+            {
+                await fixture.DisposeAsync();
+            }
         }
-        finally
-        {
-            await fixture.DisposeAsync();
-        }
+    }
+    }
     }
 
     private static WebAppFixture CreateWorkspaceScopedManifestFixture()

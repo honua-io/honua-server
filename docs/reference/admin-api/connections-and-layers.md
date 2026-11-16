@@ -48,9 +48,7 @@ spelling exactly. An omitted `Search Path` retains the database default.
 
 Table discovery and publishing use the same operational schema restriction,
 including attribute-only tables. A schema outside the policy produces the
-existing table-not-found result. Tenant schema context remains available to
-discovery and publishing, but does not extend a registered connection's search
-path policy.
+existing table-not-found result.
 
 Resolved SQL Server, MySQL/MariaDB, Oracle, Snowflake, and Redshift connections
 also enforce provider-specific endpoint, credential, TLS, timeout, and pooling

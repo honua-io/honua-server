@@ -36,8 +36,8 @@ The independent expectations are:
 - All 46 authenticated refusals each have a unique correlation ID and exactly
   one matching access-audit record (method/path/status), with no successful
   outcome, alert-domain mutation, or private instance service/destination details.
-- With alerts explicitly enabled and opted in, default tenant resolution,
-  explicit tenant resolution, and schema routing each terminate the native host
+- With alerts explicitly enabled and opted in, default tenant resolution and
+  explicit tenant resolution each terminate the native host
   with the specific isolation validator error before changing alert persistence.
 
 ## Acceptance boundary

@@ -792,7 +792,6 @@ public class OidcAuthenticationTests
     [Endpoint("GET /monitoring/health/production")]
     [Endpoint("GET /api/v1/admin/performance/database/query-cache/statistics")]
     [Endpoint("GET /api/v1/admin/performance/enhanced/resources/tracking")]
-    [Endpoint("GET /api/v1/admin/tenants")]
     [Endpoint("GET /api/v1/admin/license/status")]
     [Endpoint("GET /api/v1/admin/configuration/discover")]
     [Endpoint("GET /api/v1/admin/features")]
@@ -842,7 +841,6 @@ public class OidcAuthenticationTests
             ("production monitoring", route => route.StartsWith("/monitoring/", StringComparison.Ordinal)),
             ("database performance", route => route.StartsWith("/api/v{version:apiVersion}/admin/performance/database/", StringComparison.Ordinal)),
             ("enhanced performance", route => route.StartsWith("/api/v{version:apiVersion}/admin/performance/enhanced/", StringComparison.Ordinal)),
-            ("tenant lifecycle administration", route => route.StartsWith("/api/v{version:apiVersion}/admin/tenants", StringComparison.Ordinal)),
             ("license administration", route => route.StartsWith("/api/v{version:apiVersion}/admin/license", StringComparison.Ordinal)),
             ("configuration discovery", route => route.StartsWith("/api/v{version:apiVersion}/admin/configuration", StringComparison.Ordinal)),
             ("feature overview", route => route.Equals("/api/v{version:apiVersion}/admin/features/", StringComparison.Ordinal)),
@@ -949,7 +947,6 @@ public class OidcAuthenticationTests
     [Endpoint("GET /monitoring/health/production")]
     [Endpoint("GET /api/v1/admin/performance/database/query-cache/statistics")]
     [Endpoint("GET /api/v1/admin/performance/enhanced/resources/tracking")]
-    [Endpoint("GET /api/v1/admin/tenants")]
     [Endpoint("GET /api/v1/admin/license/status")]
     [Endpoint("GET /api/v1/admin/license/entitlements")]
     [Endpoint("POST /api/v1/admin/geocoding/reference-data/import")]
@@ -976,7 +973,6 @@ public class OidcAuthenticationTests
             "/monitoring/health/production",
             "/api/v1/admin/performance/database/query-cache/statistics",
             "/api/v1/admin/performance/enhanced/resources/tracking",
-            "/api/v1/admin/tenants",
             "/api/v1/admin/license/status",
             "/api/v1/admin/license/entitlements",
             "/api/v1/admin/security/client-certificates/profiles",
@@ -1008,7 +1004,6 @@ public class OidcAuthenticationTests
     }
 
     [IntegrationTest]
-    [Endpoint("GET /api/v1/admin/tenants")]
     [Endpoint("GET /api/v1/admin/license/status")]
     public async Task DeploymentGlobalAdministration_PreservesAdminAuthorization()
     {
@@ -1029,7 +1024,6 @@ public class OidcAuthenticationTests
             Assert.Equal(System.Net.HttpStatusCode.Forbidden, nonAdminResponse.StatusCode);
         }
 
-        await AssertAdminAuthorizationAsync("/api/v1/admin/tenants");
         await AssertAdminAuthorizationAsync("/api/v1/admin/license/status");
     }
 

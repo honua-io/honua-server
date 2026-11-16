@@ -16,7 +16,7 @@ Key entry points:
 - [Contributor guide](contributor/README.md) — building, testing, and contributing to Honua Server
 - [Architecture decision records](contributor/adr/README.md)
 - [CI gate model](ci/gate-model.md)
-- Operations: [protocol profiles](operations/protocol-profiles.md), [schema routing upgrade correction](operations/schema-routing-upgrade-correction.md), [AWS operations events](operations/aws-ops-events.md), [Launch Stack heartbeat](operations/aws-ops-heartbeat.md), [ECS deployment alarm admission](operations/aws-deployment-alarm-admission.md), [stop autonomous operations](operations/ops-global-kill-switch.md), [anonymous work during database pressure](operations/anonymous-pressure-admission.md), [deploy rollback recovery fence](admin-api/deploy-recovery-fence.md)
+- Operations: [protocol profiles](operations/protocol-profiles.md), [AWS operations events](operations/aws-ops-events.md), [Launch Stack heartbeat](operations/aws-ops-heartbeat.md), [ECS deployment alarm admission](operations/aws-deployment-alarm-admission.md), [stop autonomous operations](operations/ops-global-kill-switch.md), [anonymous work during database pressure](operations/anonymous-pressure-admission.md), [deploy rollback recovery fence](admin-api/deploy-recovery-fence.md)
 - Developer contracts: [AI Builder SDK contract](developer/ai-builder-sdk-contract.md), [AI Builder contract fixtures](developer/ai-builder-contract-fixtures.md), [package review API](developer/package-review-api.md)
 - [Audit coverage matrix](operations/audit-coverage-matrix.md)
 - [GeocodeServer operation matrix](spikes/geocode-server-matrix.md)
