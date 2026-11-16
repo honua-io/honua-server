@@ -185,7 +185,8 @@
                       Condition="'$(HonuaUseSkiaNoDependencies)' != 'true'" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies"
                       Condition="'$(HonuaUseSkiaNoDependencies)' == 'true'" />
-    <EmbeddedResource Include="Migrations\*.sql" />
+    <!-- Retain the retired index-removal SQL and hash as history without applying it on upgrades. -->
+    <EmbeddedResource Include="Migrations\*.sql" Exclude="Migrations\183_RemoveUnusedFeatureIndexes.sql" />
     <EmbeddedResource Include="MigrationContracts\attachment-schema-preamble.v1.sql.template"
                       LogicalName="Honua.Server.MigrationContracts.attachment-schema-preamble.v1.sql.template" />
     <EmbeddedResource Include="..\..\docs\gis\data\feature-catalog.json"
