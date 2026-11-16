@@ -19,10 +19,10 @@ public sealed class ConfigurationOperationCatalogsTests
                 [
                     new DeployTargetOptions
                     {
-                        TargetId = "lambda-prod",
-                        Backend = "honua-gitops-aws-lambda",
+                        TargetId = "ecs-prod",
+                        Backend = "honua-gitops-aws-ecs",
                         Environment = "prod",
-                        TargetName = "honua-prod-lambda",
+                        TargetName = "honua-prod-ecs",
                         Parameters = new Dictionary<string, string>(StringComparer.Ordinal)
                         {
                             ["existing"] = "value",
@@ -32,8 +32,8 @@ public sealed class ConfigurationOperationCatalogsTests
                         [
                             new ConfigurationParameterEntryOptions
                             {
-                                Key = "aws.lambda.function_name",
-                                Value = "honua-prod-lambda"
+                                Key = "aws.ecs.service",
+                                Value = "honua-prod-ecs"
                             },
                             new ConfigurationParameterEntryOptions
                             {
@@ -45,11 +45,11 @@ public sealed class ConfigurationOperationCatalogsTests
                 ]
             }));
 
-        var target = await registry.GetAsync("lambda-prod");
+        var target = await registry.GetAsync("ecs-prod");
 
         target.Should().NotBeNull();
         target!.Parameters.Should().Contain(new KeyValuePair<string, string>("existing", "value"));
-        target.Parameters.Should().Contain(new KeyValuePair<string, string>("aws.lambda.function_name", "honua-prod-lambda"));
+        target.Parameters.Should().Contain(new KeyValuePair<string, string>("aws.ecs.service", "honua-prod-ecs"));
         target.Parameters.Should().Contain(new KeyValuePair<string, string>("aws.region", "us-east-1"));
     }
 

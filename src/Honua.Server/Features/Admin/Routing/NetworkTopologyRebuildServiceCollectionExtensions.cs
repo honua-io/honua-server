@@ -1,10 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Routing.Features.Routing.Abstractions;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Honua.Server.Features.Admin.Routing;
@@ -13,11 +11,6 @@ namespace Honua.Server.Features.Admin.Routing;
 internal static class NetworkTopologyRebuildServiceCollectionExtensions
 {
     public static IServiceCollection AddNetworkTopologyRebuildJobs(this IServiceCollection services)
-        => services.AddNetworkTopologyRebuildJobs(configuration: null);
-
-    public static IServiceCollection AddNetworkTopologyRebuildJobs(
-        this IServiceCollection services,
-        IConfiguration? configuration)
     {
         ArgumentNullException.ThrowIfNull(services);
 
@@ -45,10 +38,7 @@ internal static class NetworkTopologyRebuildServiceCollectionExtensions
             // once AddJobOrchestration has already provided that dependency — otherwise
             // ValidateOnBuild would fail every Redis-less startup for a service nothing calls.
             services.TryAddScoped<NetworkTopologyRebuildReconciler>();
-            if (configuration is null || ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(configuration))
-            {
-                services.AddHostedService<NetworkTopologyRebuildReconcilerBackgroundService>();
-            }
+            services.AddHostedService<NetworkTopologyRebuildReconcilerBackgroundService>();
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobTerminalCallback, NetworkTopologyRebuildJobTerminalCallback>());
         }
 

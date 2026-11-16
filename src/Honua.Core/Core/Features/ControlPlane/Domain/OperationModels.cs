@@ -132,8 +132,6 @@ public enum DeployTargetKind
 
     AwsEcs = 1,
 
-    AwsLambda = 3,
-
     LocalCompose = 6
 }
 

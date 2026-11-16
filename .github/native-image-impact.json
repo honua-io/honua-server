@@ -41,9 +41,6 @@
     "generic": [
       "Dockerfile",
       "docker/Dockerfile.aot"
-    ],
-    "lambda": [
-      "docker/Dockerfile.lambda.aot"
     ]
   },
   "worker_native_patterns": [
@@ -62,24 +59,19 @@
   ],
   "legacy": {
     "serving_workflow": ".github/workflows/serving-image-boundary.yml",
-    "serving_common_patterns": [
-      ".dockerignore",
-      "docker/runtime/**",
-      "scripts/docker/restore-dotnet-with-github-packages.sh",
-      "scripts/ci/verify-serving-image-boundary.py",
-      "scripts/ci/serving-image-reuse.py",
-      "scripts/ci/verify-native-migration-refusal.py",
-      "scripts/ci/fixtures/validate-native-migration-refusal.py",
-      "scripts/ci/fixtures/validate-serving-image-boundary.py",
-      ".github/workflows/serving-image-boundary.yml"
-    ],
     "serving_variant_patterns": {
       "generic": [
+        ".dockerignore",
+        "docker/runtime/**",
+        "scripts/docker/restore-dotnet-with-github-packages.sh",
+        "scripts/ci/verify-serving-image-boundary.py",
+        "scripts/ci/serving-image-reuse.py",
+        "scripts/ci/verify-native-migration-refusal.py",
+        "scripts/ci/fixtures/validate-native-migration-refusal.py",
+        "scripts/ci/fixtures/validate-serving-image-boundary.py",
+        ".github/workflows/serving-image-boundary.yml",
         "Dockerfile",
         "docker/Dockerfile.aot"
-      ],
-      "lambda": [
-        "docker/Dockerfile.lambda.aot"
       ]
     },
     "serving_patterns": [
@@ -87,7 +79,6 @@
       "docker/runtime/**",
       "Dockerfile",
       "docker/Dockerfile.aot",
-      "docker/Dockerfile.lambda.aot",
       "scripts/docker/restore-dotnet-with-github-packages.sh",
       "scripts/ci/verify-serving-image-boundary.py",
       "scripts/ci/serving-image-reuse.py",

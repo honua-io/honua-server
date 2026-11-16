@@ -102,74 +102,8 @@ public sealed class PostgresDataSourceFactoryTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
-    public void ResolveConnectionLimits_LambdaHost_DoesNotPinThePoolAtTheCap()
-    {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["AWS_LAMBDA_FUNCTION_NAME"] = "honua",
-                ["Limits:Connections:MaxConnectionPoolSize"] = "8",
-            })
-            .Build();
-
-        var limits = PostgresDataSourceFactory.ResolveConnectionLimits(configuration);
-
-        limits.MaxConnectionPoolSize.Should().Be(8);
-        limits.MaxConcurrentQueries.Should().Be(PostgresDataSourceFactory.LambdaUnsetMaxConnectionPoolSize,
-            "an unset query ceiling on Lambda must not stay at the long-lived default of 200");
-        limits.MinConnectionPoolSize.Should().Be(0,
-            "a frozen Lambda does not prune, so the long-lived floor of 20 must not clamp up to the cap");
-        limits.ConnectionIdleLifetimeSeconds.Should().Be(PostgresDataSourceFactory.LambdaIdleConnectionLifetimeSeconds);
-
-        var builder = new NpgsqlDataSourceBuilder(TestConnectionString);
-        PostgresDataSourceFactory.Configure(builder, schemaHeadersEnabled: false, limits);
-        builder.ConnectionStringBuilder.MinPoolSize.Should().Be(0);
-        builder.ConnectionStringBuilder.MaxPoolSize.Should().Be(8);
-        builder.ConnectionStringBuilder.ConnectionIdleLifetime.Should().Be(60);
-        builder.ConnectionStringBuilder.Pooling.Should().BeTrue();
-    }
-
-    [UnitTest]
-    [Operation(Operations.TestInfrastructure)]
-    public void ResolveConnectionLimits_LambdaHost_BoundsConnectionLifetimeBelowProxyIdleTimeout()
-    {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["AWS_LAMBDA_FUNCTION_NAME"] = "honua",
-                ["Limits:Connections:ConnectionIdleLifetimeSeconds"] = "60",
-            })
-            .Build();
-
-        var limits = PostgresDataSourceFactory.ResolveConnectionLimits(configuration);
-
-        limits.ConnectionLifetimeSeconds.Should().Be(PostgresDataSourceFactory.LambdaConnectionLifetimeSeconds);
-        limits.ConnectionLifetimeSeconds.Should().BeLessThan(60,
-            "a pooled connection must be retired before the 60 s RDS Proxy idle-client timeout closes it");
-
-        var builder = new NpgsqlDataSourceBuilder(TestConnectionString);
-        PostgresDataSourceFactory.Configure(builder, schemaHeadersEnabled: false, limits);
-        builder.ConnectionStringBuilder.ConnectionLifetime.Should().Be(PostgresDataSourceFactory.LambdaConnectionLifetimeSeconds);
-
-        using var bound = PostgresDataSourceFactory.CreateForBoundSource(TestConnectionString, limits);
-        new NpgsqlConnectionStringBuilder(bound.ConnectionString).ConnectionLifetime
-            .Should().Be(PostgresDataSourceFactory.LambdaConnectionLifetimeSeconds,
-                "bound sources (the publish path's source database) go through the same proxy");
-    }
-
-    [UnitTest]
-    [Operation(Operations.TestInfrastructure)]
     public void ResolveConnectionLimits_ExplicitConnectionLifetime_Wins()
     {
-        var lambda = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["AWS_LAMBDA_FUNCTION_NAME"] = "honua",
-                ["Limits:Connections:ConnectionLifetimeSeconds"] = "20",
-            })
-            .Build();
-        PostgresDataSourceFactory.ResolveConnectionLimits(lambda).ConnectionLifetimeSeconds.Should().Be(20);
-
         var longLived = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
@@ -190,12 +124,11 @@ public sealed class PostgresDataSourceFactoryTests
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["AWS_LAMBDA_FUNCTION_NAME"] = "honua",
                 ["Limits:Connections:ConnectionLifetimeSeconds"] = "0",
             })
             .Build();
         var limits = PostgresDataSourceFactory.ResolveConnectionLimits(configuration);
-        limits.ConnectionLifetimeSeconds.Should().Be(0, "an explicit operator value wins over the Lambda default");
+        limits.ConnectionLifetimeSeconds.Should().Be(0, "an explicit operator value wins over the default");
 
         // The supplied string carries a lifetime, and Npgsql's own default is 3600: both must yield to 0.
         var builder = new NpgsqlDataSourceBuilder(TestConnectionString + ";Connection Lifetime=120");
@@ -208,59 +141,7 @@ public sealed class PostgresDataSourceFactoryTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
-    public void ResolveConnectionLimits_EventHandlerLambda_ExplicitPoolFloorWins()
-    {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["HONUA_CONTROL_PLANE_LAMBDA_HANDLER"] = "scheduled-tick",
-                ["Limits:Connections:MaxConnectionPoolSize"] = "2",
-                ["Limits:Connections:MinConnectionPoolSize"] = "1",
-                ["Limits:Connections:ConnectionIdleLifetimeSeconds"] = "30",
-            })
-            .Build();
-
-        var limits = PostgresDataSourceFactory.ResolveConnectionLimits(configuration);
-
-        limits.MinConnectionPoolSize.Should().Be(1);
-        limits.ConnectionIdleLifetimeSeconds.Should().Be(30);
-        limits.MaxConnectionPoolSize.Should().Be(2);
-        limits.MaxConcurrentQueries.Should().Be(PostgresDataSourceFactory.LambdaUnsetMaxConnectionPoolSize);
-    }
-
-    [UnitTest]
-    [Operation(Operations.TestInfrastructure)]
-    public void ResolveConnectionLimits_LambdaHost_UnsetPoolUsesServerlessCeiling()
-    {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["AWS_LAMBDA_FUNCTION_NAME"] = "honua",
-            })
-            .Build();
-
-        var limits = PostgresDataSourceFactory.ResolveConnectionLimits(configuration);
-
-        limits.MaxConnectionPoolSize.Should().Be(PostgresDataSourceFactory.LambdaUnsetMaxConnectionPoolSize);
-        limits.MaxConcurrentQueries.Should().Be(PostgresDataSourceFactory.LambdaUnsetMaxConnectionPoolSize);
-        limits.MinConnectionPoolSize.Should().Be(0);
-
-        var explicitQueries = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["HONUA_CONTROL_PLANE_LAMBDA_HANDLER"] = "scheduled-tick",
-                ["Limits:Connections:MaxConcurrentQueries"] = "3",
-                ["Limits:Connections:MaxConnectionPoolSize"] = "3",
-            })
-            .Build();
-        var kept = PostgresDataSourceFactory.ResolveConnectionLimits(explicitQueries);
-        kept.MaxConcurrentQueries.Should().Be(3, "an explicit Lambda ceiling wins over the unset default");
-        kept.MaxConnectionPoolSize.Should().Be(3);
-    }
-
-    [UnitTest]
-    [Operation(Operations.TestInfrastructure)]
-    public void ResolveConnectionLimits_NonLambda_KeepsTheLongLivedFloor()
+    public void ResolveConnectionLimits_LongLivedHost_KeepsThePoolFloor()
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection().Build();
 
@@ -298,7 +179,7 @@ public sealed class PostgresDataSourceFactoryTests
             builder, schemaHeadersEnabled: false, new ConnectionLimits(), releaseSessionOnClose: true);
 
         builder.ConnectionStringBuilder.Pooling.Should().BeFalse(
-            "a pooled connection keeps its RDS Proxy pin through a Lambda freeze (#6760)");
+            "releasing the session on close must return its proxy connection immediately");
         builder.ConnectionStringBuilder.MinPoolSize.Should().Be(0);
         builder.ConnectionStringBuilder.Options.Should().BeNullOrEmpty();
     }

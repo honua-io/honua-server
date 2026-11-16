@@ -173,8 +173,7 @@ public sealed class CustomBuildProfileTests
     public void DockerStoreProfileReferences_DeclareOrInheritTheirStageArgument()
     {
         var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
-        foreach (var path in new[] { "Dockerfile", "docker/Dockerfile.aot",
-                     "docker/Dockerfile.lambda", "docker/Dockerfile.lambda.aot" })
+        foreach (var path in new[] { "Dockerfile", "docker/Dockerfile.aot" })
         {
             AssertStoreProfileArgumentScope(Path.Join(repositoryRoot, path));
         }

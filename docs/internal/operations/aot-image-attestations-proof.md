@@ -1,7 +1,7 @@
 ---
 type: reference
 title: "AOT OCI attestation verification receipts"
-description: "Registry proof for the Lambda and Functions AOT attestation producer."
+description: "Registry proof for the AOT attestation producer."
 ---
 # AOT OCI attestation verification receipts
 
@@ -26,8 +26,8 @@ Index: `oci://ghcr.io/honua-io/honua-server@sha256:536e759ec615302c3ad3893c3784e
 ## Focused producer checks
 
 On 2026-10-03, the changed architecture project passed all 11
-`ServingImageBoundaryTests` (zero failed, zero skipped), including the Lambda
-serving-child publication and branch-mirror isolation guard:
+`ServingImageBoundaryTests` (zero failed, zero skipped), including the
+branch-mirror isolation guard:
 
 ```bash
 dotnet test tests/dotnet/Honua.Architecture.Tests/Honua.Architecture.Tests.csproj \

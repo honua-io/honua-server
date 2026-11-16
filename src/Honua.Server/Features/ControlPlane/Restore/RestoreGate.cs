@@ -6,7 +6,6 @@ using System.Text;
 using System.Text.Json.Serialization;
 using Honua.ControlPlane.Executors;
 using Honua.Core.Features.ControlPlane.Abstractions;
-using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.ControlPlane.Restore;
 using Microsoft.Extensions.Options;
 
@@ -199,12 +198,6 @@ internal sealed class PreMigrationRestoreAssessmentService(
             BackupRefusalCode = refusal,
             RetargetConfigured = secrets.IsConfigured && !string.IsNullOrWhiteSpace(options.ConnectionSecretId),
         });
-        if (decision.Kind == RestoreDecisionKind.RestoreBeforeStart
-            && target.TargetKind is DeployTargetKind.AwsLambda)
-        {
-            return (Refuse(PreMigrationRestoreCodes.RetargetUnsupported, "This target has no product restore executor."), null);
-        }
-
         return (decision, backup);
     }
 

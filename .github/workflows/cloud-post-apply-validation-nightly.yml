@@ -19,7 +19,7 @@ name: Cloud Post-Apply Validation (nightly)
 #
 # What it is NOT: a cloud substrate. It proves the post-apply CONTRACT (public health surface,
 # deploy preflight, admin control-plane availability, staged-import publish/query round-trip with an
-# asserted row count) against a real server on one host. Certifying a real ECS / Lambda / AKS
+# asserted row count) against a real server on one host. Certifying a real ECS / AKS
 # deployment still requires the honua-iac path repair and a `base_url` pointing at that deployment.
 
 on:

@@ -3,7 +3,7 @@
 An ECS service can consume an EventBridge SQS queue using
 `Observability__OpsEvents__QueueUrl`. Set `Observability__OpsEvents__Region` when
 the AWS SDK's normal region discovery does not identify the queue's region.
-Omitting the URL disables the consumer. Lambda does not run this background loop.
+Omitting the URL disables the consumer.
 The task role needs `sqs:ReceiveMessage` and `sqs:DeleteMessage` on that queue;
 a customer-managed encryption key also needs its normal decrypt grant.
 

@@ -221,8 +221,6 @@ per subscription (section 9.1).
   `.proxy-` (an RDS Proxy endpoint), startup logs a warning and the provider runs poll-only at the
   degraded interval. The certified CloudFormation stack has no RDS Proxy, and the listener uses the
   stack's database endpoint.
-- It runs only where `ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops` is true. A
-  frozen Lambda must not hold it.
 - Limits, stated in the ADR and the operator guide:
   - one extra connection per task;
   - a notification is lost while the listener is disconnected, which the catch-up read covers;

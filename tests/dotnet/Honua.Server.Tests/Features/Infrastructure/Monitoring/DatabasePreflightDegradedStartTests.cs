@@ -64,22 +64,6 @@ public sealed class DatabasePreflightDegradedStartTests
 
     [Fact]
     [Trait("Tier", "Integration")]
-    public async Task Startup_OnAwsLambdaWithDegradedStartUnset_StartsDegradedInsteadOfExiting()
-    {
-        await using var baseFactory = new TestWebApplicationFactory();
-        await using var factory = WithPreflight(
-            baseFactory,
-            DatabaseCompatibilityResult.Unavailable(SlotsExhaustedClass),
-            degradedStart: null,
-            lambdaFunctionName: "honua-api");
-
-        using var client = factory.CreateClient();
-
-        factory.Services.GetRequiredService<DegradedStartupContext>().IsAwaitingDatabase.Should().BeTrue();
-    }
-
-    [Fact]
-    [Trait("Tier", "Integration")]
     public void Startup_WhenPreflightTransientAndDegradedStartDisabled_FailsWithSanitizedReason()
     {
         using var baseFactory = new TestWebApplicationFactory();
@@ -105,8 +89,7 @@ public sealed class DatabasePreflightDegradedStartTests
                 "PostGIS extension is not installed. Honua requires PostGIS for spatial operations.",
                 "PostgreSQL 15.17",
                 ["plpgsql"]),
-            degradedStart: "true",
-            lambdaFunctionName: "honua-api");
+            degradedStart: "true");
 
         var start = () => factory.CreateClient();
 
@@ -137,7 +120,7 @@ public sealed class DatabasePreflightDegradedStartTests
     [Trait("Tier", "Integration")]
     public async Task Startup_BeforeMigrationsAreApplied_StartsDegradedWithSchemaFloorAndRecovers()
     {
-        // honua-server#5916: cp-tick/cp-backstop cold-started before the migration task ran and exited
+        // honua-server#5916: a host that starts before the migration task ran must not exit
         // with DatabaseSchemaFloorException (001_CreateRasterTables.sql MigrationNotApplied).
         var guard = new ScriptedSchemaGuard(
             new DatabaseSchemaFloorException(
@@ -148,8 +131,7 @@ public sealed class DatabasePreflightDegradedStartTests
         await using var factory = WithPreflight(
             baseFactory,
             DatabaseCompatibilityResult.Compatible("PostgreSQL 15.17", "3.4.6", null, ["postgis"]),
-            degradedStart: null,
-            lambdaFunctionName: "honua-cp-tick",
+            degradedStart: "true",
             schemaGuard: guard);
 
         using var client = factory.CreateClient();
@@ -221,7 +203,6 @@ public sealed class DatabasePreflightDegradedStartTests
         TestWebApplicationFactory baseFactory,
         DatabaseCompatibilityResult preflightResult,
         string? degradedStart,
-        string? lambdaFunctionName = null,
         IDatabaseSchemaGuard? schemaGuard = null)
         => baseFactory.WithWebHostBuilder(builder =>
         {
@@ -230,11 +211,6 @@ public sealed class DatabasePreflightDegradedStartTests
             if (degradedStart is not null)
             {
                 builder.UseSetting("Database:StartupResilience:DegradedStartEnabled", degradedStart);
-            }
-
-            if (lambdaFunctionName is not null)
-            {
-                builder.UseSetting("AWS_LAMBDA_FUNCTION_NAME", lambdaFunctionName);
             }
 
             builder.ConfigureTestServices(services =>

@@ -27,7 +27,7 @@ internal static class ControlPlaneEventEndpoints
 
         // HANDLER-AUTHORIZED (#1144): these internal event/backstop routes enforce their own
         // authorization in-handler via the shared-secret X-Honua-ControlPlane-Token check
-        // (see CheckAuthorization) and are reachable only from the EventBridge-invoked Lambda inside
+        // (see CheckAuthorization) and are reachable only from the EventBridge target inside
         // the deployment trust boundary — they are not a framework-policy surface. Marked
         // AllowAnonymous on the group so the audit architecture guard records the explicit,
         // intentional decision for both child mutation routes.

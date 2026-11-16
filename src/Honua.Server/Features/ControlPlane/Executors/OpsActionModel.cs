@@ -25,8 +25,6 @@ internal static class OpsActionNames
     public const string ComposeApplyConfig = "compose.apply_config";
     public const string RestartEcs = "workload.restart_ecs";
 
-    public const string RestartLambda = "workload.restart_lambda";
-
     public const string SetConfig = "workload.set_config";
 }
 

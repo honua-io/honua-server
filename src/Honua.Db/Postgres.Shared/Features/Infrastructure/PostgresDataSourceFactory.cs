@@ -2,9 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using Honua.Core.Configuration;
-using Honua.Core.Features.ControlPlane.Abstractions;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
 
@@ -12,10 +10,6 @@ namespace Honua.Db.Postgres.Features.Infrastructure;
 
 internal static class PostgresDataSourceFactory
 {
-    // Every data source this factory builds, held weakly so tracking never extends a data
-    // source's lifetime. ReleasePooledConnections enumerates it to clear each pool.
-    private static readonly ConditionalWeakTable<NpgsqlDataSource, object?> BuiltDataSources = new();
-
     public static NpgsqlDataSource Create(string connectionString, IConfiguration configuration, bool schemaHeadersEnabled)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -53,66 +47,18 @@ internal static class PostgresDataSourceFactory
         limits.StatementTimeout = ReadTimeSpan(section, nameof(ConnectionLimits.StatementTimeout), limits.StatementTimeout);
         limits.IdleInTransactionTimeout = ReadTimeSpan(section, nameof(ConnectionLimits.IdleInTransactionTimeout), limits.IdleInTransactionTimeout);
 
-        var isLambda = ControlPlaneEventHandlerHost.IsLambda(configuration);
-        if (isLambda)
-        {
-            ApplyLambdaDefaults(limits, section);
-        }
-
         var isExecutionWorker = !string.IsNullOrWhiteSpace(configuration[ExecutionWorkerOperationIdVariable]);
         if (isExecutionWorker)
         {
             ApplyExecutionWorkerDefaults(limits, section);
         }
 
-        if (!isLambda && !isExecutionWorker)
+        if (!isExecutionWorker)
         {
             DeploymentConnectionPoolSizing.Apply(limits, section, configuration);
         }
 
         return limits;
-    }
-
-    // A Lambda instance is frozen between invocations, so Npgsql never prunes below
-    // MinPoolSize. The long-lived defaults (min 20, max 200, idle 600s) clamp the floor
-    // up to the cap (honua-iac sets only the cap; the 4 KB environment budget has no room
-    // for the floor). Every warm API instance then holds its whole pool, and a host that
-    // sets nothing inherits 200 per pool. One Lambda invocation serves one request, so an
-    // unset cap is a small ceiling. Leave an explicit operator value alone.
-    private static void ApplyLambdaDefaults(ConnectionLimits limits, IConfigurationSection section)
-    {
-        if (string.IsNullOrWhiteSpace(section[nameof(ConnectionLimits.MaxConnectionPoolSize)]))
-        {
-            limits.MaxConnectionPoolSize = LambdaUnsetMaxConnectionPoolSize;
-        }
-
-        if (string.IsNullOrWhiteSpace(section[nameof(ConnectionLimits.MaxConcurrentQueries)]))
-        {
-            limits.MaxConcurrentQueries = LambdaUnsetMaxConnectionPoolSize;
-        }
-
-        if (string.IsNullOrWhiteSpace(section[nameof(ConnectionLimits.MinConnectionPoolSize)]))
-        {
-            limits.MinConnectionPoolSize = 0;
-        }
-
-        if (string.IsNullOrWhiteSpace(section[nameof(ConnectionLimits.ConnectionIdleLifetimeSeconds)]))
-        {
-            limits.ConnectionIdleLifetimeSeconds = Math.Max(
-                LambdaIdleConnectionLifetimeSeconds,
-                limits.ConnectionPruningIntervalSeconds);
-        }
-
-        // Idle pruning cannot keep a pooled connection inside the RDS Proxy idle-client
-        // timeout: it is sample-based (it closes only after the idle lifetime has fully
-        // elapsed) and its timer does not run while the sandbox is frozen. The proxy then
-        // closes the client socket first, and the next request that borrows it fails with
-        // EndOfStreamException. Npgsql checks Connection Lifetime against the wall clock at
-        // checkout, so it holds across freezes.
-        if (string.IsNullOrWhiteSpace(section[nameof(ConnectionLimits.ConnectionLifetimeSeconds)]))
-        {
-            limits.ConnectionLifetimeSeconds = LambdaConnectionLifetimeSeconds;
-        }
     }
 
     // A single-job execution worker runs one job and exits, so the serving host's defaults
@@ -139,13 +85,6 @@ internal static class PostgresDataSourceFactory
 
     internal const int ExecutionWorkerUnsetMaxConnectionPoolSize = 8;
 
-    internal const int LambdaIdleConnectionLifetimeSeconds = 60;
-
-    // On Lambda the pooled connection lifetime stays under the RDS Proxy idle-client timeout so a handed-out connection is not one the proxy has already closed.
-    internal const int LambdaConnectionLifetimeSeconds = 45;
-
-    internal const int LambdaUnsetMaxConnectionPoolSize = 4;
-
     public static NpgsqlDataSource Create(
         string connectionString,
         bool schemaHeadersEnabled,
@@ -156,7 +95,7 @@ internal static class PostgresDataSourceFactory
     {
         var builder = new NpgsqlDataSourceBuilder(connectionString);
         Configure(builder, schemaHeadersEnabled, limits, defaultSchema, sessionSettingsMode, releaseSessionOnClose);
-        return Track(builder.Build());
+        return builder.Build();
     }
 
     // Bound sources use connection-level session settings. Their role is not the primary database role configured for role-defaults.
@@ -176,36 +115,10 @@ internal static class PostgresDataSourceFactory
             builder.ConnectionStringBuilder.Options = $"{sourceOptions} {builder.ConnectionStringBuilder.Options}";
         }
 
-        return Track(builder.Build());
+        return builder.Build();
     }
 
-    public static int ReleasePooledConnections()
-    {
-        var cleared = 0;
-        foreach (var (dataSource, _) in BuiltDataSources)
-        {
-            try
-            {
-                dataSource.Clear();
-                cleared++;
-            }
-            catch (ObjectDisposedException)
-            {
-                // Disposed data sources hold no connections; nothing to release.
-            }
-        }
-
-        NpgsqlConnection.ClearAllPools();
-        return cleared;
-    }
-
-    private static NpgsqlDataSource Track(NpgsqlDataSource dataSource)
-    {
-        BuiltDataSources.AddOrUpdate(dataSource, null);
-        return dataSource;
-    }
-
-    // A source that applies session settings with SET is unpooled on Lambda, because that SET pins an RDS Proxy backend and a frozen Lambda never prunes its pool.
+    // Callers can disable pooling when session settings must be released as each connection closes.
     public static void Configure(
         NpgsqlDataSourceBuilder builder,
         bool schemaHeadersEnabled,

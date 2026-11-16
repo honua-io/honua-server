@@ -15,7 +15,7 @@ Environment variables:
   HONUA_CLOUD_TEST_EXPECTED_DEPLOYMENT_MODE    Optional expected deployment mode (SingleInstance or MultiNode).
   HONUA_CLOUD_TEST_EXPECT_READY_FOR_COORDINATED_DEPLOY
                                                Optional expected deploy readiness flag.
-  HONUA_CLOUD_TEST_PLATFORM                    Optional platform hint (kubernetes, aws-ecs, aws-lambda).
+  HONUA_CLOUD_TEST_PLATFORM                    Optional platform hint (kubernetes, aws-ecs).
   HONUA_CLOUD_TEST_EXPECT_DEPLOY_PLAN_SUPPORT  Optional true/false override for deploy-plan cloud tests.
   HONUA_CLOUD_TEST_EXPECT_MUTATION_SUPPORT     Optional true/false override for staged-import mutation cloud tests.
   HONUA_CLOUD_TEST_DEPLOY_TARGET_ID            Optional deploy target id for a live deploy-plan check.
@@ -52,8 +52,8 @@ Terraform output key candidates:
   ready_for_coordinated_deploy
   platform
   control_plane_target_id
-  control_plane_current_revision, lambda_alias_function_version
-  control_plane_desired_revision, lambda_function_version
+  control_plane_current_revision
+  control_plane_desired_revision
   canary_verification_header_name
   canary_verification_header_value
   scale_test_base_url
@@ -109,9 +109,6 @@ platform_capability_default() {
     local capability="${2:-}"
 
     case "${platform}:${capability}" in
-        aws-lambda:deploy-plan|aws-lambda:mutation)
-            printf 'false\n'
-            ;;
         kubernetes:deploy-plan)
             printf 'false\n'
             ;;
@@ -185,8 +182,8 @@ if [[ -n "$TF_OUTPUT_JSON" ]]; then
     set_from_tf_candidates HONUA_CLOUD_TEST_EXPECT_READY_FOR_COORDINATED_DEPLOY ready_for_coordinated_deploy
     set_from_tf_candidates HONUA_CLOUD_TEST_PLATFORM platform
     set_from_tf_candidates HONUA_CLOUD_TEST_DEPLOY_TARGET_ID control_plane_target_id
-    set_from_tf_candidates HONUA_CLOUD_TEST_DEPLOY_DESIRED_REVISION control_plane_desired_revision lambda_function_version control_plane_current_revision
-    set_from_tf_candidates HONUA_CLOUD_TEST_DEPLOY_CURRENT_REVISION lambda_alias_function_version control_plane_current_revision lambda_function_version
+    set_from_tf_candidates HONUA_CLOUD_TEST_DEPLOY_DESIRED_REVISION control_plane_desired_revision control_plane_current_revision
+    set_from_tf_candidates HONUA_CLOUD_TEST_DEPLOY_CURRENT_REVISION control_plane_current_revision
     set_from_tf_candidates HONUA_CLOUD_TEST_EXTRA_HEADER_NAME canary_verification_header_name
     set_from_tf_candidates HONUA_CLOUD_TEST_EXTRA_HEADER_VALUE canary_verification_header_value
     set_from_tf_candidates HONUA_SCALE_TEST_BASE_URL scale_test_base_url

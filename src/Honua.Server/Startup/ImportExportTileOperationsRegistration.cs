@@ -9,7 +9,6 @@ using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.FileImport.Services;
-using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Server.Features.Admin.TileOperations;
@@ -67,17 +66,13 @@ internal static class ImportExportTileOperationsRegistration
         });
         services.AddSingleton<IDistributedImportJobManager>(sp => sp.GetRequiredService<GeoservicesImportJobManager>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobExecutor, GeoservicesImportJobExecutor>());
-        var hostPollingLoops = ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(configuration);
 
         // Footprint-driven batch import orchestration (#1253). The orchestrator
         // composes the per-layer Geoservices import pipeline into an ordered,
         // resumable batch run; the background service advances active batches
         // under the shared import leader election.
         services.AddScoped<IMigrationBatchOrchestrator, MigrationBatchOrchestrator>();
-        if (hostPollingLoops)
-        {
-            services.AddHostedService<MigrationBatchBackgroundService>();
-        }
+        services.AddHostedService<MigrationBatchBackgroundService>();
         services.AddSingleton<GeoServerImportJobManager>(sp => new GeoServerImportJobManager(
             sp.GetRequiredService<IUniversalProgressStore>(),
             sp.GetRequiredService<ILogger<GeoServerImportJobManager>>(),
@@ -133,10 +128,7 @@ internal static class ImportExportTileOperationsRegistration
             Microsoft.Extensions.DependencyInjection.ServiceDescriptor.Singleton<IJobTerminalCallback, TileCacheJobTerminalCallback>());
         services.Configure<TileCacheWarmingOptions>(
             configuration.GetSection(TileCacheWarmingOptions.SectionName));
-        if (hostPollingLoops)
-        {
-            services.AddHostedService<TileCacheWarmingHostedService>();
-        }
+        services.AddHostedService<TileCacheWarmingHostedService>();
 
         // Scheduled tile-cache expiry/invalidation (#1837): the time-based complement to the
         // per-tileset Cache-Control TTL (#1794). Disabled unless TileCacheExpiry:Enabled is set.

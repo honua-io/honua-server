@@ -441,7 +441,6 @@ internal sealed record DeployTelemetryPolicy
             "kubernetes-canary" => (CreateCanaryPreset(parameters, "kubernetes-canary"), null),
             GpBatchPolicyName or "serverless-gp" => (CreateGpBatchPreset(parameters), null),
             "aws-alb-canary" => (CreateAwsAlbCanaryPreset(parameters), null),
-            "aws-lambda-canary" => (CreateAwsLambdaCanaryPreset(parameters), null),
             // An unsupported preset is rejected even alongside explicit query overrides: silently
             // ignoring the name the operator asked for is exactly the #4617 failure mode.
             _ => (null, $"Deploy telemetry policy '{policyName}' is not supported.")
@@ -463,7 +462,6 @@ internal sealed record DeployTelemetryPolicy
             DeployTargetKind.AwsEcs => HasCanarySignalConfiguration(spec.Parameters) || HasCanaryWeight(spec.Parameters)
                 ? "aws-alb-canary"
                 : "honua-http",
-            DeployTargetKind.AwsLambda => HasCanarySignalConfiguration(spec.Parameters) ? "aws-lambda-canary" : "honua-http",
             // Local Compose readback uses the executor's operator-configured probe URLs. It must not
             // select a metrics preset or a localhost telemetry gate.
             DeployTargetKind.LocalCompose => null,
@@ -514,9 +512,6 @@ internal sealed record DeployTelemetryPolicy
 
     private static DeployTelemetryPolicy CreateAwsAlbCanaryPreset(IReadOnlyDictionary<string, string> parameters)
         => CreateCanaryPreset(parameters, "aws-alb-canary");
-
-    private static DeployTelemetryPolicy CreateAwsLambdaCanaryPreset(IReadOnlyDictionary<string, string> parameters)
-        => CreateCanaryPreset(parameters, "aws-lambda-canary");
 
     private static DeployTelemetryPolicy CreateCanaryPreset(IReadOnlyDictionary<string, string> parameters, string presetName)
     {

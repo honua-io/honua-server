@@ -285,8 +285,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         var classification = MigrationFidelityAutomationStatuses.Automated;
 
         await using var lease = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        // An overwrite holds a session advisory lock. On Lambda it runs on an unpooled connection,
-        // so closing it ends the RDS Proxy-pinned session (honua-server#6765).
+        // An overwrite holds a session advisory lock for the lifetime of this connection.
         await using var session = request.OverwriteExisting
             ? await _sessionLockConnections
                 .OpenAsync(lease, cancellationToken, hasCallerTransaction: lease.Transaction is not null)

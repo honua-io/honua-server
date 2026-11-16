@@ -70,10 +70,6 @@ because that response is keyed to the earlier revision.
 Unsupported or oversized invalidations fall back to a broad purge. CDN propagation
 still takes the time required by the configured provider.
 
-AWS Lambda does not run this background drain. Use an always-on serving host to
-drain the journal, or retain the route's CDN TTL and an explicit purge process.
-Origin revision checks still apply when the feature is enabled.
-
 ## Disable tracking
 
 Stop the external writer or remove its hook before disabling the feature on

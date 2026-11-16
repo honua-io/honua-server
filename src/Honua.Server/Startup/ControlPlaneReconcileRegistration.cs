@@ -69,16 +69,15 @@ internal static class ControlPlaneReconcileRegistration
         // Control-plane hybrid-trigger seam (design option C).
         // Phase 0: one dispatcher routes a reconcile-once request to the typed reconciler that owns the
         // operation kind. Both the poll loops and the Phase 1 event handler call this single method.
-        // Phase 1: the event handler is the cloud (EventBridge -> Lambda) entrypoint, and the backstop
+        // Phase 1: the event handler is the cloud (EventBridge) entrypoint, and the backstop
         // sweep self-heals dropped events; the TriggerMode flag chooses poll (on-prem) vs event (cloud).
         services.AddSingleton<IOperationReconcileDispatcher, OperationReconcileDispatcher>();
         services.AddSingleton<ControlPlaneEventHandler>();
 
-        // The workflow-operation backstop is resolvable on its own: a control-plane event-handler
-        // Lambda hosts neither backstop timer, so its backstop invocation drives both sweeps
-        // through IControlPlaneLambdaEventTargets.
+        // The workflow-operation backstop is resolvable on its own so the backstop endpoint can
+        // drive one sweep.
         services.AddSingleton<WorkflowOperationBackstopSweepService>();
-        services.AddHonuaControlPlaneLambdaEventTargets(configuration);
+        services.AddHonuaScheduledTickDispatcher(configuration);
 
         return services;
     }
@@ -94,8 +93,7 @@ internal static class ControlPlaneReconcileRegistration
     }
 
     // Poll mode runs the 5 s reconcile loop; event mode leaves reconciliation to provider events.
-    // The backstop sweep, the queue-depth gauge and the retention sweep run in both modes, except on an event-handler
-    // Lambda, which is frozen between invocations and must not hold a connection in a loop.
+    // The backstop sweep, the queue-depth gauge and the retention sweep run in both modes.
     public static IServiceCollection AddExecutionJobReconciliationLoops(
         this IServiceCollection services,
         IConfiguration configuration)
@@ -108,25 +106,21 @@ internal static class ControlPlaneReconcileRegistration
             services.AddHostedService<ExecutionJobReconcilerBackgroundService>();
         }
 
-        if (!ControlPlaneLambdaConnectionRelease.IsEventHandlerProfile(configuration))
-        {
-            services.AddHostedService<ExecutionJobBackstopSweepService>();
-            services.AddHostedService<ExecutionQueueDepthCollectorBackgroundService>();
-            services.AddHostedService<JobStoreRetentionSweepService>();
-            services.AddPostgresSharedState(configuration);
-        }
+        services.AddHostedService<ExecutionJobBackstopSweepService>();
+        services.AddHostedService<ExecutionQueueDepthCollectorBackgroundService>();
+        services.AddHostedService<JobStoreRetentionSweepService>();
+        services.AddPostgresSharedState(configuration);
 
         return services;
     }
 
-    public static IServiceCollection AddHonuaControlPlaneLambdaEventTargets(
+    public static IServiceCollection AddHonuaScheduledTickDispatcher(
         this IServiceCollection services,
         IConfiguration configuration)
     {
         services.Configure<ControlPlaneTriggerOptions>(
             configuration.GetSection(ControlPlaneTriggerOptions.SectionName));
         services.TryAddSingleton<IScheduledTickDispatcher, ScheduledTickDispatcher>();
-        services.TryAddSingleton<IControlPlaneLambdaEventTargets, ControlPlaneLambdaEventTargets>();
         return services;
     }
 }

@@ -7,8 +7,7 @@ description: "Which trunk sha the nightly container build images, and why it is 
 
 The nightly image follows certification, not the clock. honua-release's nightly
 resolver (honua-release#376, R18) pins a server candidate only when the trunk sha
-is both imaged (`nightly-<sha7>`, `nightly-aot-<sha7>` and
-`nightly-lambda-aot-<sha7>-<arch>`) and certified: the newest completed
+is both imaged (`nightly-<sha7>` and `nightly-aot-<sha7>`) and certified: the newest completed
 `schedule` or `workflow_dispatch` run of `ci.yml` on that exact sha concluded
 `success` and every certification lane in it succeeded. `ci.yml` declares those
 lanes once, as the job ids in its workflow-level `CERTIFICATION_LANE_JOBS`, and
@@ -18,7 +17,7 @@ newest of the 100 latest trunk commits that is certified, never HEAD at cron
 time. It builds and checks out that sha, stamps `HONUA_GIT_SHA` and the
 `org.opencontainers.image.revision` label with it, and publishes the per-sha tags
 above plus the dated and channel tags (`nightly`, `nightly-<yyyymmdd>`, `trunk`,
-and the `-aot`, `-lambda-aot` and `-jit` variants), so those
+and the `-aot` and `-jit` variants), so those
 channel tags now point at the newest certified image. The run log and step
 summary name the chosen sha and its certifying run. When no commit in that
 window qualifies, the run fails and lists the missing or unsuccessful lanes for
@@ -90,11 +89,6 @@ logs, format smoke evidence and scan results. It verifies that default publish o
 has no excluded store assemblies or native libraries, retains file I/O libraries, and
 contains no satellite resource assemblies.
 
-The Lambda AOT image also uses chiseled-extra, with the Lambda Web Adapter and
-its existing full provider profile (including DuckDB). Fonts and native dependencies
-are staged and verified during the build. Lambda uses the writable `/tmp/honua`
-home, cache, temporary-file and local-storage paths; mount that directory when
-running the image locally with a read-only root filesystem.
 
 ## One sha per image
 

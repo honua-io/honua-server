@@ -200,35 +200,6 @@ public sealed class DatabasePreflightTransientClassificationTests
 
     [UnitTheory]
     [Operation(Operations.HealthCheck)]
-    [InlineData("honua-api", null, null, true)]      // Lambda, operator silent: degrade
-    [InlineData("honua-api", "false", null, false)]  // Lambda, explicit config: honoured
-    [InlineData("honua-api", null, "false", false)]  // Lambda, explicit env override: honoured
-    [InlineData(null, null, null, false)]            // long-lived host: fail fast (default)
-    public void ApplyServerlessDefault_EnablesDegradedStartOnlyOnLambdaWhenUnset(
-        string? lambdaFunctionName,
-        string? configured,
-        string? environmentOverride,
-        bool expected)
-    {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                [StartupDatabasePreflight.AwsLambdaFunctionNameKey] = lambdaFunctionName,
-                [StartupDatabasePreflight.DegradedStartKey] = configured,
-                [StartupDatabasePreflight.DegradedStartEnvironmentKey] = environmentOverride,
-            })
-            .Build();
-        var bound = new StartupResilienceOptions
-        {
-            DegradedStartEnabled = bool.TryParse(configured ?? environmentOverride, out var value) && value,
-        };
-
-        StartupDatabasePreflight.ApplyServerlessDefault(bound, configuration)
-            .DegradedStartEnabled.Should().Be(expected);
-    }
-
-    [UnitTheory]
-    [Operation(Operations.HealthCheck)]
     [InlineData(true, "true", null, null, true)]
     [InlineData(true, "true", "false", null, false)]
     [InlineData(true, "true", null, "false", false)]

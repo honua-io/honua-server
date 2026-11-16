@@ -6,7 +6,7 @@ using Honua.ControlPlane;
 
 namespace Honua.ControlPlane.Executors;
 
-internal sealed class AwsGovernedWorkloadExecutor(IEcsWorkloadControl ecs, ILambdaAliasRecycle lambda) : IGovernedWorkloadExecutor
+internal sealed class AwsGovernedWorkloadExecutor(IEcsWorkloadControl ecs) : IGovernedWorkloadExecutor
 {
     public async Task RestartEcsAsync(
         string cluster,
@@ -64,28 +64,6 @@ internal sealed class AwsGovernedWorkloadExecutor(IEcsWorkloadControl ecs, ILamb
         if (after.DesiredCount != desiredCount)
         {
             throw new OpsActionException(WorkloadExecutorCodes.ProviderFailed);
-        }
-    }
-
-    public async Task RestartLambdaAliasAsync(
-        string functionName,
-        string aliasName,
-        string? region,
-        string? serviceUrl,
-        CancellationToken cancellationToken = default)
-    {
-        try
-        {
-            _ = await lambda.RecycleAsync(functionName, aliasName, region, serviceUrl, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (InvalidOperationException ex) when (ex.Message is LambdaImageGuard.ChangedMessage or LambdaWorkloadIdentity.DivergedMessage)
-        {
-            throw new OpsActionException(WorkloadExecutorCodes.FingerprintChanged);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException and not OpsActionException)
-        {
-            throw MapProviderFailure(ex);
         }
     }
 

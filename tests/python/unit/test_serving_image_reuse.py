@@ -28,16 +28,16 @@ class ServingImageReuseTests(TestCase):
     def test_exact_marker_is_reusable_when_enabled(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "marker.json"
-            path.write_text(json.dumps(MODULE.marker("lambda", DIGEST)), encoding="utf-8")
-            skip, reason = MODULE.decide("true", "lambda", DIGEST, path)
+            path.write_text(json.dumps(MODULE.marker("generic", DIGEST)), encoding="utf-8")
+            skip, reason = MODULE.decide("true", "generic", DIGEST, path)
             self.assertTrue(skip)
             self.assertIn("successful authoritative verification", reason)
 
     def test_digest_mismatch_rebuilds(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "marker.json"
-            path.write_text(json.dumps(MODULE.marker("lambda", "b" * 64)), encoding="utf-8")
-            skip, reason = MODULE.decide("true", "lambda", DIGEST, path)
+            path.write_text(json.dumps(MODULE.marker("generic", "b" * 64)), encoding="utf-8")
+            skip, reason = MODULE.decide("true", "generic", DIGEST, path)
             self.assertFalse(skip)
             self.assertIn("does not match", reason)
 

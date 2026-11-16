@@ -58,7 +58,7 @@ class ManagedBuildTests(unittest.TestCase):
         self.assertEqual(tools, json.loads(standalone.read_text()))
         with patch.object(managed.subprocess, 'run') as run:
             self.invoke('standalone', '--projects-file', str(standalone))
-        self.assertEqual(4, run.call_count)
+        self.assertEqual(2 * len(tools), run.call_count)
         for index, project in enumerate(tools):
             restore, build = run.call_args_list[index * 2:index * 2 + 2]
             self.assertIn(project, restore.args[0])

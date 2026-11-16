@@ -27975,7 +27975,6 @@
             "description": "Source the id was resolved from",
             "enum": [
               "configuration",
-              "aws-lambda",
               "aws-ecs-task",
               "aws-ecs-container",
               "hostname",

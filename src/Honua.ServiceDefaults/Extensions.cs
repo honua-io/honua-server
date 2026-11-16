@@ -39,7 +39,6 @@ public static partial class Extensions
         "Honua.Database.ConnectionPool",
         "Honua.Production.Metrics",
         FederationMetrics.MeterName,
-        LambdaTelemetry.MeterName,
         // PA-112: the SensorThings observation-stream slow-consumer drop counter was
         // tracked in-memory but never exported as an OTel metric.
         "Honua.SensorThings",
@@ -115,11 +114,6 @@ public static partial class Extensions
         ApplyExporterSpanEventLimit(builder.Configuration, tracingOptions);
         var useXRay = ResolveXRayEnabled(builder.Configuration, tracingOptions);
 
-        // Record the Lambda cold start once during process initialization so the
-        // counter/init-duration histogram are emitted through the shared meter.
-        // No-op off Lambda.
-        LambdaTelemetry.RecordColdStart();
-
         builder.Logging.AddOpenTelemetry(logging =>
         {
             logging.IncludeFormattedMessage = true;
@@ -192,7 +186,7 @@ public static partial class Extensions
                 // runs are unaffected. Spans still export through the existing
                 // OTLP exporter (pointed at an ADOT/X-Ray collector); this only
                 // changes ID generation and context propagation so HTTP -> DB ->
-                // render spans nest into the Lambda/API Gateway X-Ray trace.
+                // render spans nest into the X-Ray trace.
                 if (useXRay)
                 {
                     tracing.AddXRayTraceId();
@@ -208,8 +202,8 @@ public static partial class Extensions
 
                 if (useXRay)
                 {
-                    // Surface FaaS/cloud resource attributes so the X-Ray service
-                    // map is correctly attributed to the Lambda function.
+                    // Surface cloud resource attributes so the X-Ray service map is
+                    // attributed correctly.
                     resourceBuilder.AddAttributes(BuildAwsResourceAttributes());
                 }
 
@@ -322,16 +316,7 @@ public static partial class Extensions
             return configuredEnabled;
         }
 
-        var envFlag = configuration["AWS_XRAY_TRACING_ENABLED"];
-        if (bool.TryParse(envFlag, out var envEnabled))
-        {
-            return envEnabled;
-        }
-
-        // The Lambda/ECS runtime injects AWS_XRAY_DAEMON_ADDRESS only when
-        // active tracing is turned on, so treat its presence on Lambda as opt-in.
-        return LambdaTelemetry.IsRunningOnLambda
-            && !string.IsNullOrEmpty(configuration["AWS_XRAY_DAEMON_ADDRESS"]);
+        return bool.TryParse(configuration["AWS_XRAY_TRACING_ENABLED"], out var envEnabled) && envEnabled;
     }
 
     private static KeyValuePair<string, object>[] BuildAwsResourceAttributes()
@@ -340,24 +325,6 @@ public static partial class Extensions
         {
             new("cloud.provider", "aws"),
         };
-
-        if (LambdaTelemetry.FunctionName is { Length: > 0 } functionName)
-        {
-            attributes.Add(new KeyValuePair<string, object>("cloud.platform", "aws_lambda"));
-            attributes.Add(new KeyValuePair<string, object>("faas.name", functionName));
-
-            if (LambdaTelemetry.FunctionVersion is { Length: > 0 } functionVersion)
-            {
-                attributes.Add(new KeyValuePair<string, object>("faas.version", functionVersion));
-            }
-
-            if (LambdaTelemetry.MemoryLimitMib > 0)
-            {
-                attributes.Add(new KeyValuePair<string, object>(
-                    "faas.max_memory",
-                    LambdaTelemetry.MemoryLimitMib * 1024L * 1024L));
-            }
-        }
 
         var region = Environment.GetEnvironmentVariable("AWS_REGION");
         if (!string.IsNullOrEmpty(region))

@@ -145,7 +145,6 @@ deploy API shifts weights or swaps revisions through it:
 |---|---|---|
 | Kubernetes + Argo Rollouts | `honua-kubernetes-argo-rollouts` | Canary analysis |
 | AWS ECS/Fargate | `honua-aws-ecs-alb` | ALB weighted target groups |
-| AWS Lambda | `honua-gitops-aws-lambda` | Alias weighted versions |
 
 GitOps passthrough variants (`honua-gitops-kubernetes`, `honua-gitops-aws-ecs`) hand off to your GitOps repository instead of acting directly;
 they report `rollbackSupported: false`, because Honua cannot revert a workload it does not drive.
@@ -177,6 +176,6 @@ See [Authentication](../guides/secure/authentication.md) and [TLS and mTLS](../g
 - [Protocols](protocols.md) — the full protocol-to-endpoint matrix
 - [Data model](data-model.md) — connections, layers, services, and styles
 - [Docker Compose deployment](../guides/deploy/docker-compose.md) and [Kubernetes](../guides/deploy/kubernetes.md)
-- [Cloud deployment patterns](../guides/deploy/cloud-deployments.md) — ECS/Fargate, Lambda, EKS/AKS
+- [Cloud deployment patterns](../guides/deploy/cloud-deployments.md) — ECS/Fargate, EKS/AKS
 - [Upgrade and roll back](../guides/deploy/upgrade-and-rollback.md) — canary gates, rollback taxonomy
 - [Operations](../guides/deploy/backup-and-restore.md) — jobs, workflows, monitoring

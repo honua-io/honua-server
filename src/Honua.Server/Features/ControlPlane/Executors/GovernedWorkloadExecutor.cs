@@ -17,13 +17,6 @@ internal interface IGovernedWorkloadExecutor
         int desiredCount,
         string? region,
         CancellationToken cancellationToken = default);
-
-    Task RestartLambdaAliasAsync(
-        string functionName,
-        string aliasName,
-        string? region,
-        string? serviceUrl,
-        CancellationToken cancellationToken = default);
 }
 
 internal static class WorkloadExecutorCodes

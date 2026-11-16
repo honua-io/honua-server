@@ -121,8 +121,6 @@ public sealed class UniversalImportJobServiceDurableDispatchTests
 
         BackgroundImportRunnerDecision.IsFrozenBetweenRequestsHost(Config(("AWS_LAMBDA_FUNCTION_NAME", "honua-api")))
             .Should().BeTrue();
-        BackgroundImportRunnerDecision.IsFrozenBetweenRequestsHost(Config(("HONUA_CONTROL_PLANE_LAMBDA_HANDLER", "scheduled-tick")))
-            .Should().BeTrue();
         BackgroundImportRunnerDecision.IsFrozenBetweenRequestsHost(Config(("HOSTNAME", "ecs-task")))
             .Should().BeFalse();
     }

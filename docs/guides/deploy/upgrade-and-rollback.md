@@ -40,7 +40,7 @@ stop timeout. A forced kill uses the separate crash-recovery path and is not an
 exactly-once execution guarantee. Long jobs should use a worker independent of the
 serving task.
 
-On Lambda + Batch, changing the serving alias leaves the original Batch worker
+With a Batch worker, changing the serving revision leaves the original Batch worker
 running. A replacement controller uses the persisted provider identity and
 execution specification, including the original worker definition. It observes
 that job rather than submitting it again. Ambiguous submissions use the existing
@@ -103,7 +103,7 @@ and the original Batch provider ID where applicable. Exercise an incompatible
 reader separately and record `schema_reader_incompatible` as a startup refusal,
 never as successful serving. Local handoff tests use real Redis and the geometry
 executor with substituted AWS transport; they do not replace the two-candidate
-ECS and Lambda + Batch journey receipts.
+ECS and ECS + Batch journey receipts.
 Qualify the actual rollback image: it must itself contain the drain and schema-reader
 protections described here. Installing a newer image cannot add those checks to an
 older image.
@@ -284,7 +284,7 @@ trusted ingress or disposable test boundary.
 
 Proceed only when `readyForCoordinatedDeploy` is `true`, no unexpected migrations are pending, and backups are current.
 
-2. Roll out the new image. Migrations run automatically when the new version starts. To run them out of band instead, apply them first with [migrate-only mode](#run-migrations-out-of-band) and serve with `HONUA_SKIP_MIGRATIONS=true` (mandatory on serverless).
+2. Roll out the new image. Migrations run automatically when the new version starts. To run them out of band instead, apply them first with [migrate-only mode](#run-migrations-out-of-band) and serve with `HONUA_SKIP_MIGRATIONS=true`.
 
 ```bash
 # Kubernetes / Helm
@@ -311,7 +311,7 @@ Do this before serving replicas start:
 1. Run migrate-only, below. When contract scripts are pending it exits `5` and prints the nonce. Review those scripts, then re-run with `HONUA_APPROVE_CONTRACT_MIGRATIONS` set to that nonce. The raster root's script uses `CREATE TABLE IF NOT EXISTS`, so existing baseline tables are kept and then journaled as applied. Unset the nonce afterwards.
 2. Serve with `HONUA_SKIP_MIGRATIONS=true`.
 
-If a serving process with `HONUA_SKIP_MIGRATIONS=true` reaches the schema guard before that apply, and `raster_data`, `raster_statistics`, and `raster_tiles` already match the raster baseline's creation contract (columns, constraints, sequences, table properties, and the indexes that script creates), startup inserts `Honua.Postgres.Migrations.001_CreateRasterTables.sql` into `public.schema_versions` as an adoption. It does not execute the script, drop or recreate the tables, or report the script as a newly applied migration. A missing or partial raster schema is not adopted, and a baseline that does not match the creation contract is not adopted. Those stay floor failures: `MigrationNotApplied` when the baseline tables are absent (Lambda degraded start, readiness 503 `schema-floor`), and `SchemaExistsWithoutJournal` when migration-owned tables exist without a journal row. A schema-floor refusal other than `MigrationNotApplied` stops the process with exit code 1 and writes the refusal message. It does not abort the runtime. Adoption of the baseline does not apply the later contract scripts; those still need migrate-only and the nonce.
+If a serving process with `HONUA_SKIP_MIGRATIONS=true` reaches the schema guard before that apply, and `raster_data`, `raster_statistics`, and `raster_tiles` already match the raster baseline's creation contract (columns, constraints, sequences, table properties, and the indexes that script creates), startup inserts `Honua.Postgres.Migrations.001_CreateRasterTables.sql` into `public.schema_versions` as an adoption. It does not execute the script, drop or recreate the tables, or report the script as a newly applied migration. A missing or partial raster schema is not adopted, and a baseline that does not match the creation contract is not adopted. Those stay floor failures: `MigrationNotApplied` when the baseline tables are absent (degraded start, readiness 503 `schema-floor`), and `SchemaExistsWithoutJournal` when migration-owned tables exist without a journal row. A schema-floor refusal other than `MigrationNotApplied` stops the process with exit code 1 and writes the refusal message. It does not abort the runtime. Adoption of the baseline does not apply the later contract scripts; those still need migrate-only and the nonce.
 
 ```bash
 docker run --rm \
@@ -375,7 +375,7 @@ For canary/gated rollouts, Honua's control plane drives the deployment through a
 | `POST /api/v1/admin/deploy/operations/{operationId}/rollback` | Roll the operation back |
 | `POST /api/v1/admin/platform-release/converge` | Actuate the declared platform release across all server deployments in one call |
 
-Deploy targets are configured under `ControlPlane__DeployTargets__*` with a backend per platform: `honua-kubernetes-argo-rollouts` (Argo Rollouts canary), `honua-aws-ecs-alb` (ALB weighted target groups), `honua-gitops-aws-lambda` (alias weights), plus GitOps passthrough variants. `AzureContainerApps`, `AzureFunctions` and `SelfHostedRolling` are not target kinds: the server refuses to start while a `ControlPlane__DeployTargets__*__TargetKind` entry names one, so remove such entries before upgrading. The server does not read `ControlPlane__SelfHosted__*` settings; remove them too. When a target sets `telemetry.connection` (a `ControlPlane__TelemetryConnections` entry, Prometheus or CloudWatch), the reconciler gates promotion on error rate and p95 latency and triggers automatic rollback on breach. Keep environment-specific target metadata in your infrastructure-as-code repository; the public [honua-iac](https://github.com/honua-io/honua-iac) modules are the reference.
+Deploy targets are configured under `ControlPlane__DeployTargets__*` with a backend per platform: `honua-kubernetes-argo-rollouts` (Argo Rollouts canary), `honua-aws-ecs-alb` (ALB weighted target groups), plus GitOps passthrough variants. `AwsLambda`, `AzureContainerApps`, `AzureFunctions` and `SelfHostedRolling` are not target kinds: the server refuses to start while a `ControlPlane__DeployTargets__*__TargetKind` entry names one, so remove such entries before upgrading. The server does not read `ControlPlane__SelfHosted__*` settings; remove them too. When a target sets `telemetry.connection` (a `ControlPlane__TelemetryConnections` entry, Prometheus or CloudWatch), the reconciler gates promotion on error rate and p95 latency and triggers automatic rollback on breach. Keep environment-specific target metadata in your infrastructure-as-code repository; the public [honua-iac](https://github.com/honua-io/honua-iac) modules are the reference.
 
 ### Converge the whole platform release in one call
 
@@ -407,7 +407,7 @@ For an ECS image convergence target, configure `aws.ecs.stable_service` as a dis
 
 ### Governed restart and config
 
-An approved admin-config proposal can restart the registered deployment or change one allowlisted field. The action names are `workload.restart_ecs`, `workload.restart_lambda`, and `workload.set_config`. The `target` is a deploy-target id. Restart forces a new ECS deployment of that service, or publishes a new Lambda version of the alias's current image. That publish sets only the function description, and only after the unpublished configuration matches the serving version. The alias moves only when the published version is new and the image is unchanged. `workload.set_config` accepts only `ecs.desired_count` (an integer from 0 through 10) and fails if the task definition would change. Any other action or field fails before a provider write. The returned id is the durable `opsaction-…` record. Approval requires one authorized human through the [interactive review flow](../secure/authentication.md#human-operation-approval); the requester may approve.
+An approved admin-config proposal can restart the registered deployment or change one allowlisted field. The action names are `workload.restart_ecs` and `workload.set_config`. The `target` is a deploy-target id. Restart forces a new ECS deployment of that service. `workload.set_config` accepts only `ecs.desired_count` (an integer from 0 through 10) and fails if the task definition would change. Any other action or field fails before a provider write. The returned id is the durable `opsaction-…` record. Approval requires one authorized human through the [interactive review flow](../secure/authentication.md#human-operation-approval); the requester may approve.
 
 Version-to-digest resolution lives in the signed release lock published with each Honua release, not in the server. The provisioning executor writes the lock's resolved artifacts into `ControlPlane__PlatformRelease__Version`, `ControlPlane__PlatformRelease__ServingArtifactReference` and `ControlPlane__PlatformRelease__Workers__*`; to move to another release, re-provision with that release's lock and then propose convergence.
 
@@ -447,7 +447,7 @@ The telemetry gate is validated when a rollout is planned, before anything is su
 
 At runtime, a reading only counts as evidence when it is present, finite, non-negative, from a single series or row, and fresh. Empty results, `NaN`/`±Inf`, negative values, multi-series or multi-row answers, samples below the sample floor, and samples whose timestamp is further from now than the freshness bound all hold the rollout. None of them ever satisfies the gate.
 
-There is one bounded exception, for error counts. AWS publishes ALB `HTTPCode_Target_5XX_Count` / `HTTPCode_ELB_5XX_Count` and Lambda `Errors` datapoints only for periods that had errors, so a healthy candidate has no error series at all. `FILL(…, 0)` does not help, because a `SEARCH` that matches no metric returns no series to fill. For that case, set `telemetry.error_count.query` instead of `telemetry.error_rate.query`. The gate then divides the count by the sample count read for the same 300-second window and compares the ratio against `telemetry.error_rate.threshold`. When the count query completes and matches no series (CloudWatch) or no rows (Azure Monitor) **and** the sample count meets the floor, the count is read as zero. The decision message records that substitution, for example `error-count series absent for a window with 240 samples (floor 20); read as 0 errors`. Everything else still holds:
+There is one bounded exception, for error counts. AWS publishes ALB `HTTPCode_Target_5XX_Count` / `HTTPCode_ELB_5XX_Count` datapoints only for periods that had errors, so a healthy candidate has no error series at all. `FILL(…, 0)` does not help, because a `SEARCH` that matches no metric returns no series to fill. For that case, set `telemetry.error_count.query` instead of `telemetry.error_rate.query`. The gate then divides the count by the sample count read for the same 300-second window and compares the ratio against `telemetry.error_rate.threshold`. When the count query completes and matches no series (CloudWatch) or no rows (Azure Monitor) **and** the sample count meets the floor, the count is read as zero. The decision message records that substitution, for example `error-count series absent for a window with 240 samples (floor 20); read as 0 errors`. Everything else still holds:
 
 | Error-count read | Sample-count read | Decision |
 |---|---|---|
@@ -475,7 +475,7 @@ A rollout does not auto-promote (cut over to the new revision) until its **promo
 
 | Gate (`deployment.promotion_gate`) | Default for | What must pass to promote | Telemetry backend required? |
 |---|---|---|---|
-| `telemetry` | all cloud backends (ECS/ALB, Lambda, Argo Rollouts) | The configured metrics gate (`telemetry.connection` + error-rate/latency thresholds) must clear after warmup. | Yes — a reachable Prometheus/CloudWatch connection. |
+| `telemetry` | all cloud backends (ECS/ALB, Argo Rollouts) | The configured metrics gate (`telemetry.connection` + error-rate/latency thresholds) must clear after warmup. | Yes — a reachable Prometheus/CloudWatch connection. |
 | `health` | `honua-compose` (installed Compose project) | The backend's own health gate. For Compose, that is the executor's configured probe URLs. | No. |
 | `manual` | — (opt-in) | Nothing automatic. The rollout bakes and holds until an operator calls the promote endpoint. | No. |
 

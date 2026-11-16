@@ -94,23 +94,6 @@ public sealed class FeatureEventsAndStreamingRegistrationTests
     }
 
     [UnitTest]
-    public void AddHonuaFeatureEventsAndStreaming_EventHandlerHost_DoesNotHostTheRealtimeRelay()
-    {
-        var services = new ServiceCollection();
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                [ControlPlaneLambdaConnectionRelease.HandlerSelectorKey] = "scheduled-tick"
-            })
-            .Build();
-
-        services.AddHonuaFeatureEventsAndStreaming(configuration);
-
-        services.Should().NotContain(descriptor => descriptor.ImplementationFactory != null
-            && descriptor.ImplementationFactory.Method.DeclaringType == typeof(FeatureStreamRealtimeRelay));
-    }
-
-    [UnitTest]
     public async Task ResolveHostedServices_WithoutDatabaseAndDisabledWebhooks_DoesNotRequireDatabase()
     {
         var services = new ServiceCollection();

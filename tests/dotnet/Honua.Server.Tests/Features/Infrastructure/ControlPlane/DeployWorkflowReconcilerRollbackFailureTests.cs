@@ -33,7 +33,7 @@ public sealed class DeployWorkflowReconcilerRollbackFailureTests
         var store = new InMemoryWorkflowOperationStore();
         var backend = new FailingRollbackBackend(
             rollbackStatus: WorkflowOperationStatus.Failed,
-            rollbackMessage: "Lambda alias rollback failed due to a transient AWS error.");
+            rollbackMessage: "Rollback failed due to a transient AWS error.");
         var operation = CreateOperation(WorkflowOperationStatus.Reconciling);
         await store.TryCreateAsync(operation);
 
@@ -58,7 +58,7 @@ public sealed class DeployWorkflowReconcilerRollbackFailureTests
     [Fact]
     public async Task Reconciler_WhenRollbackBackendTransientlyFailsForever_RetriesThenEscalates_DoesNotStickForever()
     {
-        // The Lambda backend echoes the operation's CURRENT status (here: Reconciling) with a "will
+        // The backend echoes the operation's CURRENT status (here: Reconciling) with a "will
         // retry" message on a TRANSIENT provider error. The reconciler must NOT escalate on the first
         // blip — it retries on a bounded budget. But a rollback that transiently fails on EVERY cycle
         // is genuinely stuck: once the budget is exhausted the reconciler must escalate to a terminal
@@ -66,7 +66,7 @@ public sealed class DeployWorkflowReconcilerRollbackFailureTests
         var store = new InMemoryWorkflowOperationStore();
         var backend = new FailingRollbackBackend(
             rollbackStatus: WorkflowOperationStatus.Reconciling,
-            rollbackMessage: "Lambda alias rollback failed due to a transient AWS error.");
+            rollbackMessage: "Rollback failed due to a transient AWS error.");
         var operation = CreateOperation(WorkflowOperationStatus.Reconciling);
         await store.TryCreateAsync(operation);
 

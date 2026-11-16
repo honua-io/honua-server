@@ -278,8 +278,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         var managedStoreIdentity = isManagedStore
             ? await CaptureManagedStoreIdentityAsync(cancellationToken).ConfigureAwait(false)
             : null;
-        // This connection holds the importer session lock below. On Lambda it is unpooled, so
-        // closing it ends the RDS Proxy-pinned session (honua-server#6765).
+        // This connection holds the importer session lock below.
         await using var connection = new NpgsqlConnection(
             (sessionLockConnections?.Value ?? PostgresSessionLockConnections.Pooled).Resolve(connectionString));
         await connection.OpenAsync(cancellationToken);

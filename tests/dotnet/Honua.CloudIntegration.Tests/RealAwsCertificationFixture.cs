@@ -33,7 +33,6 @@ namespace Honua.CloudIntegration.Tests;
 ///   <item><term>gp_job_role_arn</term><description><c>HONUA_REALAWS_CERT_JOB_ROLE_ARN</c></description></item>
 ///   <item><term>gp_execution_role_arn</term><description><c>HONUA_REALAWS_CERT_EXECUTION_ROLE_ARN</c></description></item>
 ///   <item><term>cert_artifact_bucket</term><description><c>HONUA_REALAWS_CERT_ARTIFACT_BUCKET</c> (required for the S3 cell)</description></item>
-///   <item><term>(cert stack Lambda)</term><description><c>HONUA_REALAWS_CERT_LAMBDA_FUNCTION</c> + <c>HONUA_REALAWS_CERT_LAMBDA_ALIAS</c> (required for the Lambda cell)</description></item>
 ///   <item><term>(cert stack ECS/ALB)</term><description><c>HONUA_REALAWS_CERT_ECS_CLUSTER</c>, <c>HONUA_REALAWS_CERT_ECS_SERVICE</c>, <c>HONUA_REALAWS_CERT_ALB_LISTENER_ARN</c>, <c>HONUA_REALAWS_CERT_CANARY_TARGET_GROUP_ARN</c>, <c>HONUA_REALAWS_CERT_STABLE_TARGET_GROUP_ARN</c> (required for the ECS/ALB weighted-cutover cell)</description></item>
 /// </list>
 /// </summary>
@@ -68,12 +67,6 @@ public sealed class RealAwsCertificationFixture : IAsyncLifetime
 
     /// <summary><c>cert_artifact_bucket</c> stack output — the S3 bucket the artifact cell round-trips.</summary>
     public const string ArtifactBucketEnvVar = "HONUA_REALAWS_CERT_ARTIFACT_BUCKET";
-
-    /// <summary>Cert-stack Lambda function name/ARN driven by the Lambda alias-flip cell.</summary>
-    public const string LambdaFunctionEnvVar = "HONUA_REALAWS_CERT_LAMBDA_FUNCTION";
-
-    /// <summary>Cert-stack Lambda alias name the alias-flip cell reads, flips, and restores.</summary>
-    public const string LambdaAliasEnvVar = "HONUA_REALAWS_CERT_LAMBDA_ALIAS";
 
     /// <summary>Cert-stack ECS cluster the ECS/ALB weighted-cutover cell drives.</summary>
     public const string EcsClusterEnvVar = "HONUA_REALAWS_CERT_ECS_CLUSTER";
@@ -179,12 +172,6 @@ public sealed class RealAwsCertificationFixture : IAsyncLifetime
     /// <summary><c>cert_artifact_bucket</c> — null when unconfigured.</summary>
     public string? ArtifactBucket { get; private set; }
 
-    /// <summary>Cert-stack Lambda function name/ARN — null when unconfigured.</summary>
-    public string? LambdaFunctionName { get; private set; }
-
-    /// <summary>Cert-stack Lambda alias name — null when unconfigured.</summary>
-    public string? LambdaAliasName { get; private set; }
-
     /// <summary>Cert-stack ECS cluster — null when unconfigured.</summary>
     public string? EcsCluster { get; private set; }
 
@@ -210,10 +197,6 @@ public sealed class RealAwsCertificationFixture : IAsyncLifetime
     /// <summary>True when the lane is enabled AND the artifact bucket is present.</summary>
     public bool S3ArtifactConfigured
         => Enabled && !string.IsNullOrWhiteSpace(ArtifactBucket);
-
-    /// <summary>True when the lane is enabled AND both the Lambda function and alias are present.</summary>
-    public bool LambdaAliasConfigured
-        => Enabled && !string.IsNullOrWhiteSpace(LambdaFunctionName) && !string.IsNullOrWhiteSpace(LambdaAliasName);
 
     /// <summary>
     /// True when the lane is enabled AND every ECS/ALB weighted-cutover input is present: the ECS
@@ -267,8 +250,6 @@ public sealed class RealAwsCertificationFixture : IAsyncLifetime
         JobRoleArn = Read(JobRoleArnEnvVar);
         ExecutionRoleArn = Read(ExecutionRoleArnEnvVar);
         ArtifactBucket = Read(ArtifactBucketEnvVar);
-        LambdaFunctionName = Read(LambdaFunctionEnvVar);
-        LambdaAliasName = Read(LambdaAliasEnvVar);
         EcsCluster = Read(EcsClusterEnvVar);
         EcsService = Read(EcsServiceEnvVar);
         AlbListenerArn = Read(AlbListenerArnEnvVar);

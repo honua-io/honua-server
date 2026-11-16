@@ -36,8 +36,7 @@ public sealed class DeployBackendRollbackTruthfulnessTests
 
     private static readonly string[] AutomaticBackends =
     [
-        "honua-kubernetes-argo-rollouts", "honua-aws-ecs-alb", "honua-gitops-aws-lambda",
-        "honua-compose"
+        "honua-kubernetes-argo-rollouts", "honua-aws-ecs-alb", "honua-compose"
     ];
 
     [Fact]
@@ -154,11 +153,9 @@ public sealed class DeployBackendRollbackTruthfulnessTests
         services.RemoveAll<IArgoRolloutsClient>();
         services.RemoveAll<IAwsAlbClient>();
         services.RemoveAll<IAwsEcsClient>();
-        services.RemoveAll<IAwsLambdaAliasClient>();
         services.AddSingleton<IArgoRolloutsClient>(world);
         services.AddSingleton<IAwsAlbClient>(world);
         services.AddSingleton<IAwsEcsClient>(world);
-        services.AddSingleton<IAwsLambdaAliasClient>(world);
         services.AddSingleton<IRollbackDataPlaneProbe>(world);
         services.RemoveAll<IComposeExecutorClient>();
         services.AddSingleton<IComposeExecutorClient>(world);
@@ -178,7 +175,6 @@ public sealed class DeployBackendRollbackTruthfulnessTests
         var kind = backend switch
         {
             "honua-aws-ecs-alb" => DeployTargetKind.AwsEcs,
-            "honua-gitops-aws-lambda" => DeployTargetKind.AwsLambda,
             "honua-compose" => DeployTargetKind.LocalCompose,
             _ => DeployTargetKind.Kubernetes
         };
@@ -200,12 +196,6 @@ public sealed class DeployBackendRollbackTruthfulnessTests
                 ["aws.alb.listener_rule_arn"] = "listener-rule",
                 ["aws.alb.canary_target_group_arn"] = "canary-tg",
                 ["aws.alb.stable_target_group_arn"] = "stable-tg"
-            },
-            DeployTargetKind.AwsLambda => new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["aws.lambda.function_name"] = "honua",
-                ["aws.lambda.alias_name"] = "live",
-                ["aws.region"] = "us-east-1"
             },
             _ => new Dictionary<string, string>(StringComparer.Ordinal)
         };
@@ -256,7 +246,7 @@ public sealed class DeployBackendRollbackTruthfulnessTests
         string? ProviderReportedRevision, string ProviderReportedState, WorkflowOperationStatus TerminalStatus,
         IReadOnlyList<WorkflowOperationStatus> TransitionSequence, string? ReasonCode);
 
-    private sealed class ProviderWorld : IArgoRolloutsClient, IAwsAlbClient, IAwsEcsClient, IAwsLambdaAliasClient,
+    private sealed class ProviderWorld : IArgoRolloutsClient, IAwsAlbClient, IAwsEcsClient,
         IRollbackDataPlaneProbe, IComposeExecutorClient
     {
         private string _scenario = "exact-prior";
@@ -265,7 +255,6 @@ public sealed class DeployBackendRollbackTruthfulnessTests
         private AwsAlbListenerRuleState _alb = Alb(0, 100);
         private AwsEcsServiceState _ecs = Ecs(Candidate);
         private AwsEcsServiceState _stable = Ecs(Candidate);
-        private AwsLambdaAliasState _lambda = Lambda(Candidate);
         private string _composeImage = Candidate;
         private bool _composeReadback = true;
         private bool _composeOk = true;
@@ -275,7 +264,6 @@ public sealed class DeployBackendRollbackTruthfulnessTests
             {
                 "honua-kubernetes-argo-rollouts" => $"phase={_argo.Phase};aborted={_argo.IsAborted};currentHash={_argo.CurrentPodHash ?? "<missing>"};stableHash={_argo.StableRevisionHash ?? "<missing>"};image={_argo.PodTemplateImage ?? "<missing>"}",
                 "honua-aws-ecs-alb" => $"canaryTaskDefinition={_ecs.TaskDefinitionArn ?? "<missing>"};stableTaskDefinition={_stable.TaskDefinitionArn ?? "<missing>"};status={_ecs.Status ?? "<missing>"};running={_ecs.RunningCount};desired={_ecs.DesiredCount}",
-                "honua-gitops-aws-lambda" => $"alias={_lambda.AliasName ?? "<missing>"};version={_lambda.FunctionVersion ?? "<missing>"}",
                 "honua-compose" => $"image={_composeImage};readback={_composeReadback};ok={_composeOk}",
                 _ => "<unknown>"
             };
@@ -284,7 +272,6 @@ public sealed class DeployBackendRollbackTruthfulnessTests
         {
             _scenario = scenario; _rollbackCalls = 0;
             _argo = Argo(Candidate, false, "candidate-hash"); _alb = Alb(0, 100); _ecs = Ecs(Candidate); _stable = Ecs(Candidate);
-            _lambda = Lambda(Candidate);
             _composeImage = Candidate;
             _composeReadback = scenario != "ambiguous-evidence";
             _composeOk = scenario is not ("ambiguous-evidence" or "hard-no-op");
@@ -296,7 +283,7 @@ public sealed class DeployBackendRollbackTruthfulnessTests
             else if (scenario == "different-revision") SetRevision(backend, Other);
             else if (scenario == "ambiguous-evidence")
             {
-                _argo = Argo(Candidate, true, null); _ecs = Ecs(null); _lambda = Lambda(null);
+                _argo = Argo(Candidate, true, null); _ecs = Ecs(null);
             }
         }
 
@@ -315,7 +302,6 @@ public sealed class DeployBackendRollbackTruthfulnessTests
                     _stable = Ecs(revision);
                     _ecs = _scenario == "exact-prior" ? Ecs(Candidate) : Ecs(revision);
                     break;
-                case "honua-gitops-aws-lambda": _lambda = Lambda(revision); break;
                 case "honua-compose":
                     _composeImage = revision;
                     _composeReadback = true;
@@ -387,13 +373,6 @@ public sealed class DeployBackendRollbackTruthfulnessTests
             return Task.CompletedTask;
         }
 
-        public Task<AwsLambdaAliasState> GetAliasAsync(string functionName, string aliasName, string? region, string? serviceUrl = null, CancellationToken cancellationToken = default) => Task.FromResult(_lambda);
-        public Task<AwsLambdaAliasState> UpdateAliasAsync(string functionName, string aliasName, string functionVersion, IReadOnlyDictionary<string, double>? additionalVersionWeights, string? region, string? serviceUrl = null, CancellationToken cancellationToken = default)
-        {
-            if (ShouldFailTransiently()) throw new AmazonClientException("transient provider failure");
-            if (!IsNoOp()) _lambda = Lambda(Prior); return Task.FromResult(_lambda);
-        }
-
         public Task<RollbackReadinessProbeResult> ProbeReadinessAsync(RollbackReadinessProbeRequest request, CancellationToken cancellationToken = default)
             => Task.FromResult(new RollbackReadinessProbeResult { Proven = _scenario == "exact-prior" });
 
@@ -433,7 +412,6 @@ public sealed class DeployBackendRollbackTruthfulnessTests
                 Status = "PRIMARY", TaskDefinitionArn = revision, RolloutState = "COMPLETED", RunningCount = 1, DesiredCount = 1
             }]
         };
-        private static AwsLambdaAliasState Lambda(string? revision) => new() { AliasName = "live", FunctionVersion = revision };
 
         private static ArgoRolloutState ReadArgoFixture(int caseIndex)
         {

@@ -70,7 +70,7 @@ class ImmutableTagsTests(unittest.TestCase):
 
     def test_existing_sha_tags_are_preserved_but_floating_tags_can_move(self):
         tags = ['ghcr.io/honua-io/honua-server:nightly-abcdef0',
-                'ghcr.io/honua-io/honua-server:nightly-lambda-aot-abcdef0-amd64',
+                'ghcr.io/honua-io/honua-server:nightly-jit-abcdef0-amd64',
                 'ghcr.io/honua-io/honua-server:nightly-compose-executor-abcdef0',
                 'ghcr.io/honua-io/honua-server:nightly']
         with patch.object(self.module, 'inspect', return_value='sha256:' + 'a' * 64):
@@ -172,19 +172,18 @@ class ImmutableTagsTests(unittest.TestCase):
                         workflow.index('name: Require the release GitHub App'))
         self.assertIn('--commit "${CANDIDATE_SHA}" --limit 100 --json status', workflow)
         self.assertNotIn('select(.status == \"completed\" and .conclusion == \"success\"', workflow)
-        for job in ('build-aot', 'build-lambda-aot', 'build-jit', 'manifest-aot',
-                    'manifest-lambda-aot', 'manifest-jit', 'compose-executor'):
+        for job in ('build-aot', 'build-jit', 'manifest-aot',
+                    'manifest-jit', 'compose-executor'):
             with self.subTest(job=job):
                 block = re.split(r'\n  [a-z][a-z0-9-]*:', workflow.split('\n  ' + job + ':\n', 1)[1], maxsplit=1)[0]
                 self.assertIn('concurrency:', block)
                 self.assertIn('group: nightly-publish-${{ needs.select-candidate.outputs.sha }}', block)
-        self.assertEqual(workflow.count('| python3 scripts/ci/promote-verified-image.py'), 3)
-        self.assertEqual(workflow.count('scripts/ci/immutable-container-tags.py --sha "$CANDIDATE_SHA" --release-version "$RELEASE_VERSION")"'), 4)
+        self.assertEqual(workflow.count('| python3 scripts/ci/promote-verified-image.py'), 2)
+        self.assertEqual(workflow.count('scripts/ci/immutable-container-tags.py --sha "$CANDIDATE_SHA" --release-version "$RELEASE_VERSION")"'), 3)
         self.assertIn('tags: ${{ steps.immutable_tags.outputs.tags }}', workflow)
         self.assertIn("if: steps.existing_executor.outputs.digest == ''", workflow)
         self.assertIn('digest=${EXISTING_DIGEST:-$BUILT_DIGEST}', workflow)
         self.assertIn('subject_ref="${subject_name}:nightly-${{ needs.select-candidate.outputs.sha7 }}"', workflow)
-        self.assertIn('subject_ref="${subject_name}:nightly-lambda-aot-${{ needs.select-candidate.outputs.sha7 }}"', workflow)
         # Existing Git candidate refs are accepted only when their full SHA matches.
         self.assertIn('if [ "${existing}" != "${CANDIDATE_SHA}" ]; then', workflow)
         self.assertIn('if [ "$PARTIAL_PUBLICATION" = 1 ]; then', workflow)

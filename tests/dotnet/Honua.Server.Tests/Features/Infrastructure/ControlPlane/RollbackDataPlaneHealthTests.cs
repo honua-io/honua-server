@@ -166,42 +166,6 @@ public sealed class RollbackDataPlaneHealthTests
     }
 
     [UnitTest]
-    public async Task Lambda_AliasConvergedButQueryServesCandidate_CannotRollBack()
-    {
-        var probe = RollbackDataPlaneTestSupport.HealthyProbe();
-        probe.FunctionalQuery = RollbackFunctionalQueryVerdict.ServedOtherMarker;
-        var backend = new AwsLambdaGitOpsDeployBackend(
-            new FixedLambdaAlias("41"),
-            NullLogger<AwsLambdaGitOpsDeployBackend>.Instance,
-            probe);
-
-        var waiting = await backend.ObserveAsync(CreateSimpleOperation(
-            DeployTargetKind.AwsLambda,
-            "honua-gitops-aws-lambda",
-            "41",
-            expired: false,
-            extra: new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["lambda.alias_name"] = "live",
-                ["lambda.function_name"] = "honua"
-            }));
-        waiting.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
-
-        var expired = await backend.ObserveAsync(CreateSimpleOperation(
-            DeployTargetKind.AwsLambda,
-            "honua-gitops-aws-lambda",
-            "41",
-            expired: true,
-            extra: new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["lambda.alias_name"] = "live",
-                ["lambda.function_name"] = "honua"
-            }));
-        expired.Status.Should().Be(WorkflowOperationStatus.Failed);
-        expired.ObservedRevision.Should().Be("41");
-    }
-
-    [UnitTest]
     public async Task Argo_RevertedButUnhealthy_CannotRollBack()
     {
         var backend = new KubernetesArgoRolloutsDeployBackend(
@@ -370,15 +334,6 @@ public sealed class RollbackDataPlaneHealthTests
 
         public Task UpdateServiceTaskDefinitionAsync(string cluster, string serviceName, string taskDefinitionArn, string? region, CancellationToken cancellationToken = default)
             => Task.CompletedTask;
-    }
-
-    private sealed class FixedLambdaAlias(string version) : IAwsLambdaAliasClient
-    {
-        public Task<AwsLambdaAliasState> GetAliasAsync(string functionName, string aliasName, string? region, string? serviceUrl = null, CancellationToken cancellationToken = default)
-            => Task.FromResult(new AwsLambdaAliasState { AliasName = aliasName, FunctionVersion = version });
-
-        public Task<AwsLambdaAliasState> UpdateAliasAsync(string functionName, string aliasName, string functionVersion, IReadOnlyDictionary<string, double>? additionalVersionWeights, string? region, string? serviceUrl = null, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
     }
 
     private sealed class FixedArgoRollout(ArgoRolloutPhase phase) : IArgoRolloutsClient

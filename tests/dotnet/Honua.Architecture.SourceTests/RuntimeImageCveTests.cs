@@ -5,10 +5,8 @@ using FluentAssertions;
 
 namespace Honua.Architecture.Tests;
 
-/// <summary>
-/// Pins the runtime-image fixes for the open Trivy rows that a package bump or a removal can close:
-/// CVE-2026-111943 (Lambda Runtime Interface Emulator), CVE-2026-85091 (zlib1g), and CVE-2021-31879 (wget).
-/// </summary>
+// Pins the runtime-image fixes for the open Trivy rows that a package bump or a removal can close:
+// CVE-2026-85091 (zlib1g) and CVE-2021-31879 (wget).
 public sealed class RuntimeImageCveTests
 {
     [ArchitectureTest]
@@ -55,52 +53,6 @@ public sealed class RuntimeImageCveTests
         staging.Should().Contain("printf '%s\\n' tzdata >> \"$packages\"");
         project.Should().Contain("<InvariantGlobalization>false</InvariantGlobalization>",
             "JIT and full images keep ICU; only the postgis AOT publish switches it on");
-    }
-
-    [ArchitectureTest]
-    public void LambdaJitImage_DropsTheEmulatorFromThePublishedStageOnly()
-    {
-        var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
-        var dockerfile = File.ReadAllText(Path.Join(repositoryRoot, "docker", "Dockerfile.lambda"));
-
-        const string localEmulation = "FROM runtime AS local-emulation";
-        var emulationAt = dockerfile.IndexOf(localEmulation, StringComparison.Ordinal);
-        emulationAt.Should().BeGreaterThan(0);
-
-        var publishedAt = dockerfile.IndexOf("FROM runtime\n", emulationAt + localEmulation.Length, StringComparison.Ordinal);
-        publishedAt.Should().BeGreaterThan(emulationAt);
-
-        var emulationStage = dockerfile[emulationAt..publishedAt];
-        emulationStage.Should().NotContain("aws-lambda-rie",
-            "the local-emulation target keeps the base image emulator by not deleting it");
-
-        var publishedStage = dockerfile[publishedAt..];
-        publishedStage.Should().Contain("rm -f /usr/local/bin/aws-lambda-rie");
-        publishedStage.Should().NotContain("HEALTHCHECK",
-            "the Lambda image has no Docker healthcheck; do not add a package to probe it");
-    }
-
-    [ArchitectureTest]
-    public void LambdaAotRuntime_UsesChiseledWithBuildTimeNativeVerification()
-    {
-        var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
-        var dockerfile = File.ReadAllText(Path.Join(repositoryRoot, "docker", "Dockerfile.lambda.aot"));
-        var runtimeStage = dockerfile[dockerfile.LastIndexOf("AS runtime", StringComparison.Ordinal)..];
-
-        dockerfile.Should().Contain("11.0.0-resolute-chiseled-extra@sha256:");
-        dockerfile.Should().Contain("sh docker/runtime/verify-native.sh /runtime-root /var/task");
-        runtimeStage.Should().NotContain("RUN ");
-        runtimeStage.Should().NotContain("apt-get");
-        runtimeStage.Should().Contain("COPY --from=runtime-assets /runtime-additions/ /");
-        runtimeStage.Should().Contain("DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false");
-        runtimeStage.Should().Contain("USER 1001:1001");
-        runtimeStage.Should().Contain("HOME=/tmp/honua");
-        runtimeStage.Should().Contain("TMPDIR=/tmp/honua");
-        runtimeStage.Should().Contain("TemporaryFiles__StorageDirectory=/tmp/honua/temp");
-        runtimeStage.Should().Contain("FileStorage__LocalStorage__BasePath=/tmp/honua/storage");
-        runtimeStage.Should().Contain("ENTRYPOINT [\"/var/task/Honua.Server\"]");
-        runtimeStage.Should().NotContain("HEALTHCHECK",
-            "Lambda Web Adapter owns the readiness probe");
     }
 
     [ArchitectureTest]

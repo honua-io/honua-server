@@ -19,7 +19,6 @@ SERVER = 'tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj'
 ARCHITECTURE = 'tests/dotnet/Honua.Architecture.Tests/Honua.Architecture.Tests.csproj'
 SOURCE = 'tests/dotnet/Honua.Architecture.SourceTests/Honua.Architecture.SourceTests.csproj'
 STANDALONE_PROJECTS = {
-    'scripts/cloud/lambda-deploy-driver/LambdaDeployDriver.csproj',
     'scripts/conformance/mcp/manifest-gen/Honua.Mcp.ManifestGen.csproj',
 }
 PROPERTIES = ['-p:TreatWarningsAsErrors=true', '-p:RunAnalyzers=true', '-p:UseSharedCompilation=false']

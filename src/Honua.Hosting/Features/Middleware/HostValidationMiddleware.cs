@@ -13,22 +13,18 @@ internal sealed class HostValidationMiddleware(
     IHostEnvironment environment,
     ILogger<HostValidationMiddleware> logger)
 {
-    internal const string ControlPlaneLambdaHandlerKey = "HONUA_CONTROL_PLANE_LAMBDA_HANDLER";
-
     private readonly RequestDelegate _next = next ?? throw new ArgumentNullException(nameof(next));
     private readonly ILogger<HostValidationMiddleware> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     private readonly bool _enabled = ResolveEnabled(configuration, environment);
     private readonly string[] _allowedHosts = ResolveAllowedHosts(configuration);
     private readonly string? _publicBaseUrlHost = ResolvePublicBaseUrlHost(configuration);
     private readonly bool _allowNullLocalIpForLocalhost = environment.IsEnvironment("Test");
-    private readonly bool _allowLambdaAdapterLoopback = IsControlPlaneEventHandler(configuration);
 
     public async Task InvokeAsync(HttpContext context)
     {
         if (IsHealthProbeRequest(context.Request.Path) ||
             !_enabled ||
-            IsRequestHostAllowed(context, context.Request.Host) ||
-            (_allowLambdaAdapterLoopback && IsLambdaAdapterLoopbackRequest(context)))
+            IsRequestHostAllowed(context, context.Request.Host))
         {
             await _next(context).ConfigureAwait(false);
             return;
@@ -46,27 +42,6 @@ internal sealed class HostValidationMiddleware(
 
     private static bool IsHealthProbeRequest(PathString path)
         => path.StartsWithSegments("/healthz", StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsControlPlaneEventHandler(IConfiguration configuration)
-        => !string.IsNullOrWhiteSpace(configuration[ControlPlaneLambdaHandlerKey]);
-
-    // The Lambda web adapter's loopback-to-loopback request is allowed because an event invocation never carries a public Host, and any other source is still validated.
-    private static bool IsLambdaAdapterLoopbackRequest(HttpContext context)
-    {
-        if (!IsLoopbackConnection(context.Connection.RemoteIpAddress) ||
-            !IsLoopbackConnection(context.Connection.LocalIpAddress))
-        {
-            return false;
-        }
-
-        var host = context.Request.Host.Host;
-        if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        return IPAddress.TryParse(host.Trim('[', ']'), out var requestedIp) && IPAddress.IsLoopback(requestedIp);
-    }
 
     private bool IsRequestHostAllowed(HttpContext context, HostString requestHost)
     {

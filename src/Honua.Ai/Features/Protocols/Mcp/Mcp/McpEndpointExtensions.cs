@@ -365,7 +365,7 @@ internal static class McpEndpointExtensions
         // (+ Allow) so the client skips it. This is the default posture (#2537):
         // it keeps spec-compliant SDK clients — which open this stream
         // unconditionally after initialize — from hanging it at a non-streaming
-        // ingress (CloudFront → API Gateway → Lambda) and, critically, from
+        // ingress and, critically, from
         // treating the stream's teardown as a signal that the session is gone.
         if (!options.ServerInitiatedStreamEnabled)
         {

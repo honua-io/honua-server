@@ -58,7 +58,7 @@ class NativeImageImpactTests(unittest.TestCase):
         self.assertTrue(result["candidate"]["risk_classes"]["server_aot_compile"])
         self.assertEqual(
             result["candidate"]["serving_variants"],
-            {"generic": True, "lambda": True},
+            {"generic": True},
         )
         self.assertFalse(result["candidate"]["worker_build"])
 
@@ -76,30 +76,13 @@ class NativeImageImpactTests(unittest.TestCase):
     def test_default_dockerfile_selects_and_invalidates_generic_image(self) -> None:
         result = report("Dockerfile")
         for detector in ("candidate", "legacy"):
-            self.assertEqual(result[detector]["serving_variants"],
-                             {"generic": True, "lambda": False})
+            self.assertEqual(result[detector]["serving_variants"], {"generic": True})
         self.assertIn("Dockerfile", SELECTION["serving_generic"])
-        self.assertNotIn("Dockerfile", SELECTION["serving_lambda"])
 
-    def test_variant_dockerfiles_remain_independent(self) -> None:
+    def test_aot_dockerfile_selects_generic_in_both_detectors(self) -> None:
         generic = report("docker/Dockerfile.aot")
-        self.assertEqual(
-            generic["candidate"]["serving_variants"],
-            {"generic": True, "lambda": False},
-        )
-        self.assertEqual(
-            generic["legacy"]["serving_variants"],
-            {"generic": True, "lambda": False},
-        )
-        lambda_only = report("docker/Dockerfile.lambda.aot")
-        self.assertEqual(
-            lambda_only["legacy"]["serving_variants"],
-            {"generic": False, "lambda": True},
-        )
-        self.assertEqual(
-            lambda_only["candidate"]["serving_variants"],
-            lambda_only["legacy"]["serving_variants"],
-        )
+        for detector in ("candidate", "legacy"):
+            self.assertEqual(generic[detector]["serving_variants"], {"generic": True})
 
     def test_worker_rootfs_change_does_not_select_serving(self) -> None:
         result = report("docker/worker-gdal/Dockerfile")
@@ -228,8 +211,8 @@ class NativeImageImpactTests(unittest.TestCase):
             encoding="utf-8"
         )
         mutated = source.replace(
-            "docker/Dockerfile.lambda.aot)\n                lambda=true",
-            "docker/Dockerfile.lambda.aot)\n                generic=true",
+            "|Dockerfile|docker/Dockerfile.aot)\n                generic=true",
+            "|Dockerfile)\n                generic=true",
             1,
         )
         self.assertNotEqual(source, mutated)
@@ -395,8 +378,6 @@ class ImageInputContentAddressTests(unittest.TestCase):
     def test_serving_variants_are_content_isolated_from_each_other(self) -> None:
         self.assertEqual(len(set(IMAGE_INPUTS.values())), len(IMAGE_INPUTS))
         self.assertIn("docker/Dockerfile.aot", SELECTION["serving_generic"])
-        self.assertNotIn("docker/Dockerfile.aot", SELECTION["serving_lambda"])
-        self.assertNotIn("docker/Dockerfile.lambda.aot", SELECTION["serving_generic"])
         self.assertNotIn("docker/Dockerfile.aot", SELECTION["worker"])
 
     def test_selection_covers_every_routing_input_class(self) -> None:
@@ -530,13 +511,13 @@ class ImageInputContentAddressTests(unittest.TestCase):
 class PolicyDriftTests(unittest.TestCase):
     def test_variant_pattern_that_stops_resolving_fails_closed(self) -> None:
         broken = json.loads(json.dumps(POLICY))
-        broken["serving_variant_patterns"]["lambda"] = ["docker/Dockerfile.renamed.aot"]
+        broken["serving_variant_patterns"]["generic"] = ["docker/Dockerfile.renamed.aot"]
         with self.assertRaises(MODULE.PolicyError):
             MODULE.validate_policy(ROOT, broken)
 
-    def test_variant_pattern_claimed_by_two_variants_fails_closed(self) -> None:
+    def test_undeclared_variant_fails_closed(self) -> None:
         broken = json.loads(json.dumps(POLICY))
-        broken["serving_variant_patterns"]["lambda"] = ["docker/Dockerfile.aot"]
+        broken["serving_variant_patterns"]["extra"] = ["docker/Dockerfile.aot"]
         with self.assertRaises(MODULE.PolicyError):
             MODULE.validate_policy(ROOT, broken)
 

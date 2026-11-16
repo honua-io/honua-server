@@ -327,27 +327,6 @@
       "source": "src/Honua.Ai/Features/Grounding/Spec/SpecGroundingTelemetry.cs"
     },
     {
-      "instrument": "honua.lambda.cold_start",
-      "kind": "Counter",
-      "unit": "{cold_start}",
-      "series": ["honua_lambda_cold_start_total"],
-      "source": "src/Honua.ServiceDefaults/LambdaTelemetry.cs"
-    },
-    {
-      "instrument": "honua.lambda.init_duration_ms",
-      "kind": "Histogram",
-      "unit": null,
-      "series": ["honua_lambda_init_duration_ms_bucket", "honua_lambda_init_duration_ms_count", "honua_lambda_init_duration_ms_sum"],
-      "source": "src/Honua.ServiceDefaults/LambdaTelemetry.cs"
-    },
-    {
-      "instrument": "honua.lambda.memory_limit_mib",
-      "kind": "ObservableGauge",
-      "unit": null,
-      "series": ["honua_lambda_memory_limit_mib"],
-      "source": "src/Honua.ServiceDefaults/LambdaTelemetry.cs"
-    },
-    {
       "instrument": "honua.mcp.boundary.rejection",
       "kind": "Counter",
       "unit": "{rejection}",

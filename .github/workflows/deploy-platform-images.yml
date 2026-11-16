@@ -49,8 +49,8 @@ jobs:
     name: Build & Push ${{ matrix.image_name }} (${{ matrix.arch }})
     if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/trunk' || inputs.scan_only == true
     runs-on: ${{ matrix.runner }}
-    # 180, matching nightly-container-build.yml: a COLD native-AOT build (the amd64 Lambda AOT
-    # leg included) does not fit in 140 minutes once boundary verification, SBOM, two Trivy
+    # 180, matching nightly-container-build.yml: a COLD native-AOT build
+    # does not fit in 140 minutes once boundary verification, SBOM, two Trivy
     # scans and cross-registry promotion follow it, and a timeout here skips every release
     # manifest publication downstream.
     timeout-minutes: 180
@@ -94,48 +94,6 @@ jobs:
             platform: linux/arm64
             runner: ubuntu-24.04-arm
             provenance: true
-            sbom: true
-          - image_key: lambda-jit
-            image_name: Lambda Development JIT Image
-            dockerfile: docker/Dockerfile.lambda
-            tag_suffix: -lambda-jit
-            cache_scope: honua-lambda-jit
-            sarif_output: trivy-results-lambda
-            sarif_category: trivy-lambda
-            arch: arm64
-            platform: linux/arm64
-            runner: ubuntu-24.04-arm
-            provenance: false
-            sbom: false
-          - image_key: lambda-aot
-            image_name: Lambda AOT Image
-            dockerfile: docker/Dockerfile.lambda.aot
-            tag_suffix: -lambda-aot
-            cache_scope: honua-lambda-aot
-            sarif_output: trivy-results-lambda-aot
-            sarif_category: trivy-lambda-aot
-            arch: arm64
-            platform: linux/arm64
-            runner: ubuntu-24.04-arm
-            provenance: mode=max
-            sbom: true
-          # x86_64 is the release-certified Lambda architecture: the 2026.1 release
-          # manifest pins `awsLambdaArchitecture: x86_64` (honua-release
-          # platform-manifest.yaml) and the Lambda GA bill rejects any other
-          # architecture. This leg publishes `<tag>-lambda-aot-amd64`, the same
-          # per-architecture shape the nightly publishes as
-          # `nightly-lambda-aot-<sha7>-amd64`; arm64 above stays for parity with it.
-          - image_key: lambda-aot
-            image_name: Lambda AOT Image
-            dockerfile: docker/Dockerfile.lambda.aot
-            tag_suffix: -lambda-aot
-            cache_scope: honua-lambda-aot
-            sarif_output: trivy-results-lambda-aot
-            sarif_category: trivy-lambda-aot
-            arch: amd64
-            platform: linux/amd64
-            runner: ubuntu-24.04
-            provenance: mode=max
             sbom: true
     permissions:
       contents: read
@@ -308,32 +266,6 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
-      # The Lambda images COPY the AWS Lambda Web Adapter from Public ECR. Anonymous
-      # Public ECR pulls from shared runner IPs hit "429 toomanyrequests: Data limit
-      # exceeded" (scheduled runs 39228446917 and 40298273178). Nightly Container Build
-      # already mirrors the exact digest-pinned adapter into GHCR, so pull it from there
-      # by the same digest the Dockerfile pins, and fall back to the Public ECR source
-      # only when the mirror does not hold that digest. Same bytes either way.
-      - name: Resolve Lambda Web Adapter source
-        id: lambda_adapter
-        shell: bash
-        run: |
-          set -euo pipefail
-          tab="$(printf '\tX')"; tab="${tab%X}"
-          src="$(scripts/ci/base-image-mirrors.sh | awk -F"${tab}" '$1 == "lambda-adapter-0.9.1" { print $2 }')"
-          if [ -z "$src" ]; then
-            echo "::error::scripts/ci/base-image-mirrors.sh has no lambda-adapter-0.9.1 entry"
-            exit 1
-          fi
-          mirror="ghcr.io/${{ github.repository }}-base:lambda-adapter-0.9.1@${src##*@}"
-          if docker buildx imagetools inspect "$mirror" >/dev/null 2>&1; then
-            echo "Using GHCR mirror $mirror"
-            echo "image=$mirror" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::GHCR mirror $mirror is unavailable; pulling $src from Public ECR"
-            echo "image=$src" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Build native-AOT platform candidate by digest
         id: aot_candidate
         if: ${{ env.PUBLISH_IMAGES == 'true' && contains(matrix.image_key, 'aot') }}
@@ -347,7 +279,6 @@ jobs:
           build-args: |
             HONUA_GIT_SHA=${{ github.sha }}
             HONUA_STORE_PROFILE=${{ matrix.store_profile || 'postgis' }}
-            LAMBDA_ADAPTER_IMAGE=${{ steps.lambda_adapter.outputs.image }}
           outputs: type=image,name=${{ steps.targets.outputs.scan_image }},push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
           secrets: |
@@ -367,20 +298,7 @@ jobs:
         run: |
           set -euo pipefail
           docker pull "$CANDIDATE"
-          attestation_args=()
-          if [[ "${{ matrix.image_key }}" == "lambda-aot" ]]; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends skopeo
-            docker buildx imagetools inspect "$CANDIDATE"
-            attestation_args=(--require-attestations --attestation-report "${RUNNER_TEMP}/platform-attestations.json")
-          fi
-          python3 scripts/ci/verify-serving-image-boundary.py --serving-image "$CANDIDATE" "${attestation_args[@]}"
-          if [[ "${{ matrix.image_key }}" == "lambda-aot" ]]; then
-            serving_candidate="$(jq -er --arg platform "${{ matrix.platform }}" \
-              '.[] | select(.platform == $platform) | .subject | ltrimstr("oci://")' \
-              "${RUNNER_TEMP}/platform-attestations.json")"
-            echo "serving_candidate=$serving_candidate" >> "$GITHUB_OUTPUT"
-          fi
+          python3 scripts/ci/verify-serving-image-boundary.py --serving-image "$CANDIDATE"
 
       # On v* tag pushes no public tag is assigned until the exact candidate digest passes the blocking
       # Trivy gate (fixable HIGH/CRITICAL only, by design; see scripts/ci/trivy-release-gate.sh).
@@ -398,25 +316,10 @@ jobs:
         env:
           CANDIDATE: ${{ steps.targets.outputs.scan_image }}@${{ steps.aot_candidate.outputs.digest }}
           TAGS: ${{ steps.arch_tags.outputs.tags }}
-          SERVING_CANDIDATE: ${{ steps.aot_verified.outputs.serving_candidate }}
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends skopeo
-          if [[ "${{ matrix.image_key }}" == "lambda-aot" ]]; then
-            # Retain the attested parent in every target registry, but keep Lambda
-            # deployment tags as runnable, digest-preserved per-architecture child
-            # manifests (`-lambda-aot-amd64`, `-lambda-aot-arm64`).
-            evidence_tags="$(while IFS= read -r tag; do
-              [ -n "$tag" ] || continue
-              printf '%s:attested-lambda-aot-${{ matrix.arch }}-${{ github.sha }}\n' "${tag%:*}"
-            done <<< "$TAGS")"
-            printf '%s\n' "$evidence_tags" | python3 scripts/ci/promote-verified-image.py \
-              --candidate "$CANDIDATE" \
-              --staging-tag "boundary-attested-lambda-aot-${{ matrix.arch }}-${{ github.sha }}" \
-              --authfile "$HOME/.docker/config.json"
-            CANDIDATE="$SERVING_CANDIDATE"
-          fi
           printf '%s\n' "$TAGS" | python3 scripts/ci/promote-verified-image.py \
             --candidate "$CANDIDATE" \
             --staging-tag "boundary-candidate-${{ matrix.image_key }}-${{ matrix.arch }}-${{ github.sha }}" \
@@ -439,7 +342,6 @@ jobs:
           build-args: |
             HONUA_GIT_SHA=${{ github.sha }}
             HONUA_STORE_PROFILE=${{ matrix.store_profile || 'postgis' }}
-            LAMBDA_ADAPTER_IMAGE=${{ steps.lambda_adapter.outputs.image }}
           secrets: |
             github_actor=${{ github.actor }}
             github_token=${{ github.token }}
@@ -486,7 +388,6 @@ jobs:
           build-args: |
             HONUA_GIT_SHA=${{ github.sha }}
             HONUA_STORE_PROFILE=${{ matrix.store_profile || 'postgis' }}
-            LAMBDA_ADAPTER_IMAGE=${{ steps.lambda_adapter.outputs.image }}
           secrets: |
             github_actor=${{ github.actor }}
             github_token=${{ github.token }}
@@ -514,10 +415,7 @@ jobs:
         if: ${{ env.PUBLISH_IMAGES != 'true' && contains(matrix.image_key, 'aot') }}
         run: python3 scripts/ci/verify-serving-image-boundary.py --serving-image "${{ steps.scan_prep.outputs.scan_local }}"
 
-      # Always generate an SPDX SBOM artifact for every platform image, even
-      # when matrix.sbom is false (the development Lambda JIT image).
-      # Production Lambda AOT uses the per-architecture serving child digest
-      # for deployment; its OCI index also retains SBOM and provenance.
+      # Always generate an SPDX SBOM artifact for every platform image.
       - name: Generate SBOM (SPDX JSON) for ${{ matrix.image_key }} (${{ matrix.arch }})
         uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
         with:
@@ -635,18 +533,6 @@ jobs:
           - image_name: ECS AOT Image
             tag_suffix: -ecs-aot
             source_arches: "arm64"
-            publish_aot_alias: true
-          - image_name: Lambda Development JIT Image
-            tag_suffix: -lambda-jit
-            source_arches: "arm64"
-            publish_aot_alias: false
-          # The unsuffixed `-lambda-aot` (and `-lambda`) tags are a single runnable
-          # child copied with --prefer-index=false, so they name exactly one
-          # architecture: x86_64, the only certified Lambda architecture. arm64 stays
-          # reachable under its explicit `-lambda-aot-arm64` tag.
-          - image_name: Lambda AOT Image
-            tag_suffix: -lambda-aot
-            source_arches: "amd64"
             publish_aot_alias: true
     permissions:
       contents: read
@@ -779,7 +665,6 @@ jobs:
           TAGS: ${{ steps.meta.outputs.tags }}
           SOURCE_ARCHES: ${{ matrix.source_arches }}
           PUBLISH_AOT_ALIAS: ${{ matrix.publish_aot_alias }}
-          TAG_SUFFIX: ${{ matrix.tag_suffix }}
         run: |
           set -euo pipefail
           read -r -a source_arches <<< "$SOURCE_ARCHES"
@@ -799,9 +684,5 @@ jobs:
             if [[ "$PUBLISH_AOT_ALIAS" == "true" ]]; then
               targets+=(-t "${tag%-aot}")
             fi
-            if [[ "$TAG_SUFFIX" == "-lambda-aot" ]]; then
-              docker buildx imagetools create --prefer-index=false "${targets[@]}" "${refs[@]}"
-            else
-              docker buildx imagetools create "${targets[@]}" "${refs[@]}"
-            fi
+            docker buildx imagetools create "${targets[@]}" "${refs[@]}"
           done

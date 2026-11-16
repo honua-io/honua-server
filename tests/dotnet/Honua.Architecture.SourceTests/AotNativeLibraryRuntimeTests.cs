@@ -19,8 +19,7 @@ public sealed class AotNativeLibraryRuntimeTests
 {
     private static readonly string[] _publishedServerAotDockerfiles =
     [
-        "docker/Dockerfile.aot",
-        "docker/Dockerfile.lambda.aot"
+        "docker/Dockerfile.aot"
     ];
 
     private static void AssertNativeLinkGate(string runtimeStage, string relativePath)

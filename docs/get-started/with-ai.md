@@ -3,7 +3,7 @@ type: guide
 title: "Get started with AI"
 description: "Start with an agent and local Docker, verify the first dataset, then create and publish maps and apps, operate Honua, and move to cloud when ready."
 tags: [getting-started, agents, deployment, publishing, studio]
-aliases: ["setup Honua with AI", "install with an agent", "Docker or cloud", "Lambda ECS EKS Batch Redis databases", "secrets from a prompt", "AI GIS getting started"]
+aliases: ["setup Honua with AI", "install with an agent", "Docker or cloud", "ECS EKS Batch Redis databases", "secrets from a prompt", "AI GIS getting started"]
 relations:
   - predicate: uses
     target: /guides/workflows/use-workflow-language.md
@@ -115,8 +115,8 @@ The agent needs to distinguish three steps:
    or installation file. If an external credential must be supplied, use the
    host's secure entry mechanism instead of pasting it into chat.
 2. **Grant runtime access.** The server or worker identity must be able to read
-   the secret. A name in a prompt does not make it available inside a container,
-   Lambda function, or Batch worker.
+   the secret. A name in a prompt does not make it available inside a container
+   or Batch worker.
 3. **Bind the reference.** Use the selected API's actual fields and configure
    its request-reference allowlist when required. Test from the runtime that
    will consume it, retaining only a redacted result.
@@ -128,14 +128,14 @@ The formats are specific to the consuming surface:
 | Platform database connection | `ConnectionStrings__DefaultConnection` can contain a supported provider-prefixed reference. |
 | Registered PostGIS connection | `secretReference` with `secretType`, as defined by the connection API; do not also send `password`. |
 | Queued secured service import | `credentials.accessTokenSecretReference` or `passwordSecretReference`; queued imports reject inline token/password values. |
-| Lambda configuration document | `HONUA_SETTINGS_DOCUMENT=aws:secretsmanager:<name-or-arn>` points to the settings document and avoids filling the function environment with settings. |
+| Configuration document | `HONUA_SETTINGS_DOCUMENT=aws:secretsmanager:<name-or-arn>` points to the settings document and keeps settings out of the task environment. |
 
 Request-supplied secret references are refused unless permitted by
 `Security__RequestSecretReferences__*`. Use an exact allowed environment variable
 or the intended secret-reference prefix. Startup configuration references and
 request-supplied references are different mechanisms. See
 [secret references](../guides/deploy/configuration.md#secret-references) and
-[Lambda settings documents](../guides/deploy/cloud-deployments.md#keep-settings-out-of-the-4-kb-lambda-environment).
+[settings documents](../guides/deploy/cloud-deployments.md#keep-settings-in-a-secrets-manager-document).
 
 **Done when:** the actual consumer resolves the reference and its connection or
 import authentication succeeds. Conversation, reports, generated app assets,
@@ -252,7 +252,7 @@ proposal stays pending until its required separate decision occurs.
 
 An image rollback does not reverse a database migration. The old reader must
 recognize the resulting schema; otherwise use the documented recovery plan.
-During Lambda/Batch updates, retain the original durable job and provider
+During Batch updates, retain the original durable job and provider
 identity and observe that execution instead of submitting it again.
 For Compose, use its [upgrade and rollback procedure](../guides/deploy/docker-compose.md#upgrade--rollback).
 
@@ -336,31 +336,29 @@ a map to Honua; perform step 8 when publication is requested.
 
 For cloud:
 
-> Set up Honua in my authorized AWS account and region. Use Lambda for serving,
+> Set up Honua in my authorized AWS account and region. Use ECS for serving,
 > PostGIS for platform data, Redis for durable work, S3 for shared files, and
 > Batch for large imports and processing. Show the selected deployment and
 > resource scope before provisioning, then verify the complete path.
 
-Replace Lambda with ECS or EKS when that is the intended hosting model. The
+Replace ECS with EKS when that is the intended hosting model. The
 agent follows [cloud deployment](../guides/deploy/cloud-deployments.md) and the
 versioned [infrastructure operator guide](https://github.com/honua-io/honua-iac/blob/trunk/docs/operator-deployment.md).
 An existing cluster uses the [Kubernetes guide](../guides/deploy/kubernetes.md).
-Use the correct immutable artifact for the selected runtime; a generic web
-image and a Lambda image are different deployment inputs.
+Use the immutable artifact published for the selected runtime.
 
 | Component | Role in this deployment |
 | --- | --- |
 | Docker Compose | A local or single-host installation. |
 | ECS/Fargate | Long-lived serving containers behind a load balancer. |
 | EKS | Serving on an existing or provisioned Kubernetes cluster through Helm. |
-| Lambda | Request-serving instances with a target-specific image; background work must survive outside the request. |
 | AWS Batch | Separate execution for supported long-running work; it is not the map/API endpoint. |
 | PostgreSQL/PostGIS | The platform's operational database and managed spatial storage. |
 | Redis | Shared state for supported durable jobs, proposals, scheduling, and coordination; a serving-only topology can omit it with explicit capability limits. |
 | S3 or equivalent shared storage | Files and artifacts that separate API and worker processes must both reach. |
 | Existing GIS databases | Additional data sources connected for publication; these are distinct from the platform database. |
 
-For Lambda, a large file import requires a compatible durable Batch runner and
+To run a large file import on Batch, configure a compatible durable Batch runner and
 shared file storage. Large managed-layer publication also needs a compatible
 remote runner, but reads its source database directly. Configure and verify the
 API and worker together; adding Redis alone does not create a Batch executor.
@@ -370,15 +368,15 @@ See [Batch execution](../guides/deploy/geoprocessing-aws-batch.md) and
 Cloud deployment options and agent provisioning support are different facts.
 The current `honua-devops` provisioning executor supports the `aws-ecs` stack;
 its `install_handoff` and `verify_install_handoff` tools distinguish writing
-connection settings from proving authenticated MCP access. Lambda and EKS
-infrastructure guides do not imply that this executor implements those targets.
+connection settings from proving authenticated MCP access. EKS
+infrastructure guides do not imply that this executor implements that target.
 Use the selected target's actual documented deployment tools and report any
 missing automation. Day-2 health, findings, and operational proposals belong to
 the installed server's MCP surface.
 
 **Done when:** the chosen cloud artifact, identity, persistence, and workers are
 verified, followed by the same representative data and map outcomes demonstrated
-locally. An ECS receipt does not qualify Lambda, EKS, or Docker.
+locally. An ECS receipt does not qualify EKS or Docker.
 
 ## Continue with the shared workflow language
 

@@ -41,19 +41,9 @@ public sealed class ServerInstanceIdentityTests
     }
 
     [UnitTest]
-    public void Resolve_LambdaLogStream_WinsOverEcsAndHostname()
-    {
-        var identity = Resolve(configured: null, env: AllEnvironmentSources(), machineName: "machine");
-
-        identity.InstanceId.Should().Be("2026/10/10/[$LATEST]58d1c3f2a9b04e6f8a7c5d3e1f0b2a49");
-        identity.Source.Should().Be(ServerInstanceIdentitySources.AwsLambda);
-    }
-
-    [UnitTest]
     public void Resolve_EcsFargateMetadataUri_UsesTaskArnSuffix()
     {
         var env = AllEnvironmentSources();
-        env.Remove("AWS_LAMBDA_LOG_STREAM_NAME");
 
         var identity = Resolve(configured: null, env: env, machineName: "machine");
 
@@ -215,7 +205,6 @@ public sealed class ServerInstanceIdentityTests
 
     private static Dictionary<string, string?> AllEnvironmentSources() => new()
     {
-        ["AWS_LAMBDA_LOG_STREAM_NAME"] = "2026/10/10/[$LATEST]58d1c3f2a9b04e6f8a7c5d3e1f0b2a49",
         ["ECS_CONTAINER_METADATA_URI_V4"] = FargateMetadataUri,
         ["HOSTNAME"] = "ip-10-0-1-23.ec2.internal"
     };

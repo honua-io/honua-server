@@ -22,8 +22,7 @@ internal sealed class DatabaseRecoveryBackgroundService : BackgroundService
     private readonly StartupResilienceOptions _options;
     private readonly IServiceProvider _services;
     private readonly ILogger<DatabaseRecoveryBackgroundService> _logger;
-    private readonly SemaphoreSlim _attemptGate = new(1, 1);
-    private int _attempts; // guarded by _attemptGate
+    private int _attempts;
 
     public DatabaseRecoveryBackgroundService(
         DegradedStartupContext context,
@@ -41,21 +40,7 @@ internal sealed class DatabaseRecoveryBackgroundService : BackgroundService
         _options = options;
         _services = services;
         _logger = logger;
-        RecoversOnReadinessProbe = !string.IsNullOrWhiteSpace(
-            configuration[StartupDatabasePreflight.AwsLambdaFunctionNameKey]);
-        if (RecoversOnReadinessProbe)
-        {
-            // Readiness already depends on the degraded-start context. Registering here keeps the
-            // probe attempt on that context instead of adding this service as another collaborator.
-            context.RegisterReadinessProbeRecovery(async (budget, token) =>
-            {
-                await TryRecoverOnReadinessProbeAsync(budget, token);
-            });
-        }
     }
-
-    // On Lambda a readiness probe runs one recovery attempt, because the background loop cannot finish while the sandbox is frozen between invocations.
-    internal bool RecoversOnReadinessProbe { get; }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -118,84 +103,47 @@ internal sealed class DatabaseRecoveryBackgroundService : BackgroundService
         }
     }
 
-    internal async Task<bool> TryRecoverOnReadinessProbeAsync(TimeSpan budget, CancellationToken cancellationToken)
-    {
-        if (!RecoversOnReadinessProbe || !_context.IsAwaitingDatabase || _context.RecoveryFailure is not null)
-        {
-            return !_context.IsAwaitingDatabase;
-        }
-
-        using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        bounded.CancelAfter(budget);
-        try
-        {
-            await RunAttemptAsync(bounded.Token);
-        }
-        catch (OperationCanceledException) when (bounded.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-        {
-            // The budget ran out (or an attempt in flight held the gate): the next probe retries.
-        }
-
-        return !_context.IsAwaitingDatabase;
-    }
-
     private async Task<Exception?> RunAttemptAsync(CancellationToken cancellationToken)
     {
-        await _attemptGate.WaitAsync(cancellationToken);
+        if (!_context.IsAwaitingDatabase)
+        {
+            return null;
+        }
+
+        var attempt = ++_attempts;
         try
         {
-            if (!_context.IsAwaitingDatabase)
-            {
-                return null;
-            }
-
-            var attempt = ++_attempts;
-            try
-            {
-                await TryRecoverAsync(cancellationToken);
-                _context.MarkRecovered();
-                MonitoringLog.DatabaseRecoverySucceeded(_logger, attempt);
-                return null;
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            // Intentional: this is the top-level boundary of one recovery attempt; any exception
-            // type (connection, auth, migration, or otherwise) must be classified via
-            // IsTransientConnectivityError below rather than crash the background service, so
-            // retries/backoff and the terminal "give up" path both stay reachable.
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                if (IsSchemaBehindBinary(ex, out var schemaFloorReason))
-                {
-                    // The database is reachable but a required migration is not applied yet (a cold
-                    // start before the migration task ran): keep waiting, and say so on readiness.
-                    _context.UpdateReason(ReadinessReasonCodes.SchemaFloor, schemaFloorReason);
-                }
-                else if (!IsTransient(ex) && !cancellationToken.IsCancellationRequested)
-                {
-                    // (A failure surfaced by a cancelled attempt, such as a probe whose budget ran
-                    // out mid-connect, is never classified as terminal.)
-                    // A non-transient failure surfaced during recovery (e.g. the database is now
-                    // reachable but a migration script is invalid). Stop retrying; this needs an
-                    // operator, not another connection attempt.
-                    _context.MarkRecoveryAbandoned(DescribeFailure(ex));
-                }
-
-                return ex;
-            }
+            await TryRecoverAsync(cancellationToken);
+            _context.MarkRecovered();
+            MonitoringLog.DatabaseRecoverySucceeded(_logger, attempt);
+            return null;
         }
-        finally
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            _attemptGate.Release();
+            throw;
         }
-    }
+        // Intentional: this is the top-level boundary of one recovery attempt; any exception
+        // type (connection, auth, migration, or otherwise) must be classified via
+        // IsTransientConnectivityError below rather than crash the background service, so
+        // retries/backoff and the terminal "give up" path both stay reachable.
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (IsSchemaBehindBinary(ex, out var schemaFloorReason))
+            {
+                // The database is reachable but a required migration is not applied yet (a cold
+                // start before the migration task ran): keep waiting, and say so on readiness.
+                _context.UpdateReason(ReadinessReasonCodes.SchemaFloor, schemaFloorReason);
+            }
+            else if (!IsTransient(ex) && !cancellationToken.IsCancellationRequested)
+            {
+                // A non-transient failure surfaced during recovery (e.g. the database is now
+                // reachable but a migration script is invalid). Stop retrying; this needs an
+                // operator, not another connection attempt.
+                _context.MarkRecoveryAbandoned(DescribeFailure(ex));
+            }
 
-    public override void Dispose()
-    {
-        _attemptGate.Dispose();
-        base.Dispose();
+            return ex;
+        }
     }
 
     private async Task TryRecoverAsync(CancellationToken cancellationToken)

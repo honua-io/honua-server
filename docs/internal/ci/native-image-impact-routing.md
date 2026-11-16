@@ -17,7 +17,7 @@ Explicit policy covers build-wide inputs, embedded files, Docker/rootfs inputs,
 verification policy, and these independently measured risk classes:
 
 - server AOT compilation;
-- generic and Lambda final root filesystems;
+- generic final root filesystem;
 - worker managed graph and native root filesystem;
 - worker vulnerability policy.
 
@@ -38,7 +38,7 @@ Boundary, and GDAL Worker Image workflows, a digest over that fixed input
 manifest, base/head SHAs, exact project lists, graph fingerprints, normalized
 changed-path digest, per-class reason counts and digests, and `mutation: none`.
 It also binds one
-content digest per image class (`serving_generic`, `serving_lambda`,
+content digest per image class (`serving_generic`,
 `worker`) over that class's exact build-input file set, so
 two heads that would consume byte-identical inputs are recognisable without
 rebuilding either of them. Reason evidence is a count and the canonical

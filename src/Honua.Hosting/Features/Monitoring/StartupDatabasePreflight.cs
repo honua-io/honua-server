@@ -7,14 +7,12 @@ using Honua.Core.Features.Infrastructure.Domain;
 
 namespace Honua.Infrastructure.Monitoring;
 
-// A transient preflight is retried a bounded number of times, because an unbounded retry on Lambda holds a connection slot while the pool is already exhausted.
+// A transient preflight is retried a bounded number of times, because an unbounded retry holds a connection slot while the pool is already exhausted.
 internal static class StartupDatabasePreflight
 {
     internal const string DegradedStartKey = StartupResilienceOptions.SectionName + ":DegradedStartEnabled";
 
     internal const string DegradedStartEnvironmentKey = "HONUA_DB_DEGRADED_START";
-
-    internal const string AwsLambdaFunctionNameKey = "AWS_LAMBDA_FUNCTION_NAME";
 
     internal const string RunningInContainerKey = "DOTNET_RUNNING_IN_CONTAINER";
 
@@ -23,22 +21,6 @@ internal static class StartupDatabasePreflight
         TimeSpan.FromMilliseconds(500),
         TimeSpan.FromSeconds(1),
     ];
-
-    // Lambda defaults to a degraded start so an init failure does not become a crash loop; an explicit false stays fail-fast.
-    public static StartupResilienceOptions ApplyServerlessDefault(
-        StartupResilienceOptions options,
-        IConfiguration configuration)
-    {
-        ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(configuration);
-
-        if (IsExplicitlyConfigured(configuration) || string.IsNullOrWhiteSpace(configuration[AwsLambdaFunctionNameKey]))
-        {
-            return options;
-        }
-
-        return options with { DegradedStartEnabled = true };
-    }
 
     public static StartupResilienceOptions ApplyDevelopmentContainerDefault(
         StartupResilienceOptions options,

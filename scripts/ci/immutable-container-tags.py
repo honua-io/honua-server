@@ -84,14 +84,14 @@ def uses_jit_default(sha):
 
 
 def publication_state(repository, sha, release_version):
-    suffixes = ['nightly', 'nightly-aot', 'nightly-lambda-aot', 'nightly-jit', 'nightly-compose-executor']
+    suffixes = ['nightly', 'nightly-aot', 'nightly-jit', 'nightly-compose-executor']
     if repository.startswith('docker.io/'):
         suffixes.remove('nightly-compose-executor')
     tags = [f'{repository}:{suffix}-{sha[:7]}' for suffix in suffixes]
     jit_default = uses_jit_default(sha)
     architecture_default = 'nightly-aot' if jit_default else 'nightly'
     tags += [f'{repository}:{suffix}-{sha[:7]}-{arch}'
-             for suffix in (architecture_default, 'nightly-lambda-aot', 'nightly-jit') for arch in ('amd64', 'arm64')]
+             for suffix in (architecture_default, 'nightly-jit') for arch in ('amd64', 'arm64')]
     if supports_full_variant(sha):
         tags += [f'{repository}:nightly-jit-{sha[:7]}-full{suffix}'
                  for suffix in ('', '-amd64', '-arm64')]

@@ -108,14 +108,6 @@ public sealed class CloudDeploymentValidationTests
         {
             root.GetProperty("deploymentMode").GetString().Should().Be(expectedDeploymentMode);
         }
-        else
-        {
-            var platform = Environment.GetEnvironmentVariable(PlatformEnv);
-            if (string.Equals(platform, "aws-lambda", StringComparison.OrdinalIgnoreCase))
-            {
-                root.GetProperty("deploymentMode").GetString().Should().Be("SingleInstance");
-            }
-        }
 
         var expectedReady = Environment.GetEnvironmentVariable(ExpectedCoordinatedDeployReadyEnv);
         if (bool.TryParse(expectedReady, out var expectedReadyValue))
@@ -944,14 +936,6 @@ public sealed class CloudDeploymentValidationTests
         if (!string.IsNullOrWhiteSpace(configured))
         {
             return configured;
-        }
-
-        var platform = GetOptionalEnv(PlatformEnv);
-        if (string.Equals(platform, "aws-lambda", StringComparison.OrdinalIgnoreCase))
-        {
-            return !string.IsNullOrWhiteSpace(currentRevision)
-                ? currentRevision
-                : "1";
         }
 
         return "cloud-validation";

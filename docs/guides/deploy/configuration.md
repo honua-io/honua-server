@@ -11,7 +11,7 @@ You'll understand how Honua's configuration model works so you can set any optio
 
 ## Environment variables are the configuration surface
 
-Honua is configured entirely through environment variables. `appsettings.json` is for local development only; containers, Kubernetes, and serverless all receive the same flat env-var contract. There is no config file to mount and no config service to run.
+Honua is configured entirely through environment variables. `appsettings.json` is for local development only; containers and Kubernetes receive the same flat env-var contract. There is no config file to mount and no config service to run.
 
 ## The `Section__Key` convention
 
@@ -28,7 +28,7 @@ Docs that write a setting as `Section:Key` (the .NET colon form) mean the same t
 
 ## Settings document (environment-size-limited hosts)
 
-Where the environment itself is size-limited (AWS Lambda caps it at 4 KB), set one variable,
+Where the environment itself is size-limited, set one variable,
 `HONUA_SETTINGS_DOCUMENT=aws:secretsmanager:<name-or-arn>`, and keep the remaining settings in that
 secret as a JSON object. Nested objects map to `Section:Key`, arrays to `Section:0..n`, and flat
 `Section__Key` names are accepted. Configuration sources apply in this order, later winning:
@@ -41,7 +41,7 @@ secret as a JSON object. Nested objects map to `Section:Key`, arrays to `Section
 Values inside the document may be `aws:secretsmanager:` references and resolve like environment
 values. Startup refuses an unreadable, non-JSON, non-object, or larger-than-64 KB document, and
 logs only the key count and the document reference. Only `aws:secretsmanager:` documents are
-supported in this release. See [Keep settings out of the 4 KB Lambda environment](cloud-deployments.md#keep-settings-out-of-the-4-kb-lambda-environment)
+supported in this release. See [Keep settings in a Secrets Manager document](cloud-deployments.md#keep-settings-in-a-secrets-manager-document)
 for an example document and the IAM grant.
 
 ## Startup validation

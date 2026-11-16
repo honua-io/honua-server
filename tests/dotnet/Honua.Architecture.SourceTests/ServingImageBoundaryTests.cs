@@ -18,8 +18,7 @@ public sealed class ServingImageBoundaryTests
         var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
         var dockerfiles = new Dictionary<string, string>
         {
-            ["docker/Dockerfile.aot"] = "/app/Honua.Server",
-            ["docker/Dockerfile.lambda.aot"] = "/var/task/Honua.Server"
+            ["docker/Dockerfile.aot"] = "/app/Honua.Server"
         };
 
         foreach (var (relativePath, entrypoint) in dockerfiles)
@@ -50,83 +49,27 @@ public sealed class ServingImageBoundaryTests
         }
 
         var nightly = File.ReadAllText(Path.Join(repositoryRoot, ".github/workflows/nightly-container-build.yml"));
-        nightly.Should().Contain(VerifierCommand, Exactly.Twice(),
-            "the generic and Lambda AOT digests must be inspected before their manifests are "
-            + "published, with registry attestations retained for every published variant");
-        nightly.Should().Contain("id: build", Exactly.Twice(),
-            "the generic and Lambda builds expose their digest under this identifier");
-        nightly.Should().Contain("--require-attestations", Exactly.Once(),
-            "Lambda must fail before publication if registry attestations are absent or mismatched");
-        nightly.Should().Contain("provenance: mode=max", Exactly.Once());
+        nightly.Should().Contain(VerifierCommand, Exactly.Once(),
+            "the AOT digest must be inspected before its manifest is published");
+        nightly.Should().Contain("id: build", Exactly.Once(),
+            "the AOT build exposes its digest under this identifier");
         nightly.Should().NotContain("load: true", "local image stores can discard attestation manifests");
         nightly.Should().Contain("type=raw,value=nightly-aot-${{ needs.select-candidate.outputs.sha7 }}",
             "dated and SHA AOT compatibility tags must retain their established infix naming");
-        nightly.Should().Contain("actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2", Exactly.Times(5),
-            "canonical, Lambda and Compose executor indexes, and the Lambda serving child, must receive GitHub provenance");
-        nightly.Should().Contain("attestations: write", Exactly.Times(5));
-        nightly.Should().Contain("id-token: write", Exactly.Times(5));
-        nightly.Should().Contain("subject-digest: ${{ steps.manifest.outputs.subject_digest }}", Exactly.Thrice(),
+        nightly.Should().Contain("actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2", Exactly.Thrice(),
+            "canonical, AOT and Compose executor indexes must receive GitHub provenance");
+        nightly.Should().Contain("attestations: write", Exactly.Thrice());
+        nightly.Should().Contain("id-token: write", Exactly.Thrice());
+        nightly.Should().Contain("subject-digest: ${{ steps.manifest.outputs.subject_digest }}", Exactly.Twice(),
             "attestations must bind the final pushed manifest digest rather than a mutable tag");
-        nightly.Should().Contain("push-to-registry: true", Exactly.Times(6),
+        nightly.Should().Contain("push-to-registry: true", Exactly.Thrice(),
             "gh attestation verify oci://... requires the provenance and SBOM to be available with the image");
     }
 
     [ArchitectureTest]
-    public void NightlyLambda_ShouldAttestTheVerifiedServingChildForReleaseLocks()
-    {
-        // Release locks pin awsLambdaDigest, the runnable per-architecture child, and the
-        // honua-release post-gate collector looks up GitHub attestations for exactly that
-        // digest (it cannot reach the BuildKit evidence index from the child).
-        var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
-        var nightly = File.ReadAllText(Path.Join(repositoryRoot, ".github/workflows/nightly-container-build.yml"))
-            .ReplaceLineEndings("\n");
-        var start = nightly.IndexOf("\n  build-lambda-aot:\n", StringComparison.Ordinal);
-        var end = nightly.IndexOf("\n  manifest-lambda-aot:\n", StringComparison.Ordinal);
-        start.Should().BeGreaterThan(-1);
-        end.Should().BeGreaterThan(start);
-        var job = nightly[start..end];
-
-        job.Should().Contain("attestations: write");
-        job.Should().Contain("id-token: write");
-        job.Should().Contain("provenance: mode=max");
-        job.Should().Contain("sbom: true");
-        job.Should().Contain("echo \"serving_child_digest=${serving_child##*@}\" >> \"$GITHUB_OUTPUT\"",
-            "the attested subject is the child the boundary verifier inspected");
-        job.Should().Contain("subject-digest: ${{ steps.verified.outputs.serving_child_digest }}", Exactly.Twice());
-        job.Should().Contain("uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0");
-        job.Should().Contain("format: cyclonedx-json",
-            "actions/attest labels SPDX as .../Document/v2.3, which the collector does not accept");
-        var verify = job.IndexOf("--require-attestations", StringComparison.Ordinal);
-        verify.Should().BeGreaterThan(-1);
-        job.IndexOf("uses: actions/attest-build-provenance@", StringComparison.Ordinal).Should().BeGreaterThan(verify);
-        job.IndexOf("uses: actions/attest-sbom@", StringComparison.Ordinal).Should().BeGreaterThan(verify);
-    }
-
-    [ArchitectureTest]
-    public void PlatformLambdaPublisher_ShouldRetainEvidenceAndPublishTheServingChild()
+    public void NightlyProofMirrors_ShouldNotOverwriteTrunkBaseImages()
     {
         var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
-        var platform = File.ReadAllText(Path.Join(repositoryRoot, ".github/workflows/deploy-platform-images.yml"));
-
-        platform.Should().Contain("SERVING_CANDIDATE: ${{ steps.aot_verified.outputs.serving_candidate }}");
-        platform.Should().Contain("--attestation-report", "child selection must use verified registry evidence");
-        platform.Should().Contain("attested-lambda-aot-${{ matrix.arch }}-${{ github.sha }}",
-            "the parent evidence index must remain discoverable in each registry");
-        platform.Should().Contain("CANDIDATE=\"$SERVING_CANDIDATE\"",
-            "Lambda deployment tags must select the verified serving child, not the evidence index");
-        platform.Should().Contain("docker buildx imagetools create --prefer-index=false",
-            "final Lambda aliases must preserve the runnable child manifest");
-
-        // The 2026.1 release manifest pins awsLambdaArchitecture: x86_64, so v* tags must
-        // publish an amd64 Lambda AOT leg and point the unsuffixed Lambda aliases at it.
-        var normalizedPlatform = platform.ReplaceLineEndings("\n");
-        normalizedPlatform.Should().Contain(
-            "tag_suffix: -lambda-aot\n            cache_scope: honua-lambda-aot\n            sarif_output: trivy-results-lambda-aot\n            sarif_category: trivy-lambda-aot\n            arch: amd64\n            platform: linux/amd64",
-            "release tags must publish the x86_64 Lambda AOT image the release manifest consumes");
-        normalizedPlatform.Should().Contain(
-            "tag_suffix: -lambda-aot\n            source_arches: \"amd64\"",
-            "the single-child Lambda aliases must resolve to the certified x86_64 architecture");
-
         var nightly = File.ReadAllText(Path.Join(repositoryRoot, ".github/workflows/nightly-container-build.yml"));
         nightly.Should().Contain("format('/proof-{0}', github.run_id)",
             "branch proof mirrors must not overwrite shared trunk base-image tags");
@@ -157,13 +100,6 @@ public sealed class ServingImageBoundaryTests
                 Candidate: "- name: Build nightly AOT candidate by digest",
                 Verification: "- name: Verify nightly AOT candidate before registry publication",
                 Publication: "- name: Publish verified nightly AOT architecture tags",
-                Digest: "steps.build.outputs.digest",
-                CrossRegistry: true),
-            (
-                Path: ".github/workflows/nightly-container-build.yml",
-                Candidate: "- name: Build nightly Lambda AOT candidate by digest",
-                Verification: "- name: Verify nightly Lambda AOT candidate before registry publication",
-                Publication: "- name: Publish verified nightly Lambda AOT architecture tags",
                 Digest: "steps.build.outputs.digest",
                 CrossRegistry: true),
             (
@@ -396,24 +332,6 @@ public sealed class ServingImageBoundaryTests
     }
 
     [ArchitectureTest]
-    public void AuxiliaryJitDockerfiles_ShouldDeclareNonProductionProfile()
-    {
-        var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
-        var dockerfiles = new[]
-        {
-            "docker/Dockerfile.lambda"
-        };
-
-        foreach (var relativePath in dockerfiles)
-        {
-            var contents = File.ReadAllText(Path.Join(repositoryRoot, relativePath));
-            contents.Should().Contain("honua.runtime.profile=\"web-debug\"", relativePath);
-            contents.Should().Contain("honua.runtime.compilation=\"jit\"", relativePath);
-            contents.Should().Contain("honua.runtime.distribution=\"non-production\"", relativePath);
-        }
-    }
-
-    [ArchitectureTest]
     public void PublishedTags_ShouldMakeJitCanonicalAndAotExplicit()
     {
         var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
@@ -460,8 +378,7 @@ public sealed class ServingImageBoundaryTests
         }
 
         platformDeploy.Should().Contain("tag_suffix: -ecs-jit");
-        platformDeploy.Should().Contain("tag_suffix: -lambda-jit");
-        platformDeploy.Should().Contain("publish_aot_alias: true", Exactly.Twice());
+        platformDeploy.Should().Contain("publish_aot_alias: true", Exactly.Once());
         platformDeploy.Should().Contain("targets+=(-t \"${tag%-aot}\")");
     }
 
@@ -486,21 +403,11 @@ public sealed class ServingImageBoundaryTests
         var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
         var workflow = File.ReadAllText(Path.Join(repositoryRoot, ".github/workflows/serving-image-boundary.yml"));
 
-        // The canonical JIT and the platform AOT variant build as parallel matrix legs, not serial
-        // step pairs in one job: they share no artifact, cache scope, or step
-        // output, and the serial arrangement cost a ~140-minute critical path
-        // where the bound should be the slowest single build. The proof that
-        // every production variant is covered is therefore the matrix table
-        // plus one parameterised build/verify pair, asserted together here.
-        foreach (var productionVariant in new[]
-                 {
-                     "Dockerfile",
-                     "docker/Dockerfile.lambda.aot"
-                 })
-        {
-            workflow.Should().Contain($"dockerfile: {productionVariant}",
-                "the canonical JIT and platform AOT variants each need their own matrix leg");
-        }
+        // Each production variant builds as its own matrix leg. The proof that
+        // every production variant is covered is the matrix table plus one
+        // parameterised build/verify pair, asserted together here.
+        workflow.Should().Contain("dockerfile: Dockerfile",
+            "the canonical JIT variant needs its own matrix leg");
 
         workflow.Should().Contain("file: ${{ matrix.dockerfile }}",
             "the shared build step must build the Dockerfile its own leg names");
@@ -515,24 +422,11 @@ public sealed class ServingImageBoundaryTests
         // Keep the architecture explicit so amd64 and arm64 exports cannot collide.
         var nightly = File.ReadAllText(Path.Join(repositoryRoot, ".github/workflows/nightly-container-build.yml"));
         var release = File.ReadAllText(Path.Join(repositoryRoot, ".github/workflows/deploy-platform-images.yml"));
-        foreach (var cacheScope in new[]
-                 {
-                     "honua-jit-amd64",
-                     "honua-lambda-aot-amd64"
-                 })
-        {
-            workflow.Should().Contain($"cache_scope: {cacheScope}");
-            var variantScope = cacheScope[..^"-amd64".Length];
-            var nightlyScope = variantScope switch
-            {
-                "honua-jit" => "honua-jit${{ matrix.store_suffix }}-${{ matrix.arch }}",
-                _ => variantScope + "-${{ matrix.arch }}"
-            };
-            nightly.Should().Contain($"buildcache:{nightlyScope}", Exactly.Twice(),
-                "nightly must import and export the same per-variant cache as PR builds");
-            release.Should().Contain($"cache_scope: {variantScope}",
-                "release builds must share the same variant scope before appending their architecture");
-        }
+        workflow.Should().Contain("cache_scope: honua-jit-amd64");
+        nightly.Should().Contain("buildcache:honua-jit${{ matrix.store_suffix }}-${{ matrix.arch }}", Exactly.Twice(),
+            "nightly must import and export the same per-variant cache as PR builds");
+        release.Should().Contain("cache_scope: honua-jit",
+            "release builds must share the same variant scope before appending their architecture");
 
         workflow.Should().Contain("--variable HONUA_BOUNDARY_HTTP_PORT --ci-default 0",
             "concurrent runner jobs must allocate an available host port");
@@ -572,7 +466,6 @@ public sealed class ServingImageBoundaryTests
                      "'.dockerignore'",
                      "'Dockerfile'",
                      "'docker/Dockerfile.aot'",
-                     "'docker/Dockerfile.lambda.aot'",
                      "'scripts/docker/restore-dotnet-with-github-packages.sh'",
                      "'scripts/ci/verify-serving-image-boundary.py'",
                      "'scripts/ci/serving-image-reuse.py'",
@@ -608,15 +501,8 @@ public sealed class ServingImageBoundaryTests
 
         // The deferral is only safe while those lanes really do build and
         // boundary-verify every production variant post-merge.
-        foreach (var productionVariant in new[]
-                 {
-                     "docker/Dockerfile.aot",
-                     "docker/Dockerfile.lambda.aot"
-                 })
-        {
-            nightly.Should().Contain($"file: {productionVariant}",
-                "a variant with no nightly rootfs verification would lose coverage outright");
-        }
+        nightly.Should().Contain("file: docker/Dockerfile.aot",
+            "a variant with no nightly rootfs verification would lose coverage outright");
 
         var batchCi = File.ReadAllText(Path.Join(repositoryRoot, ".github/workflows/ci.yml"))
             .ReplaceLineEndings("\n");

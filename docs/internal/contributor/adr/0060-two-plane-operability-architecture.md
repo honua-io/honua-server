@@ -20,7 +20,7 @@ Operating a GIS server — deploy, upgrade, scale, run geoprocessing, tune, trou
 
 The control plane already abstracts substrates via two backend interfaces (`src/Honua.Core/Core/Features/ControlPlane/Abstractions/OperationInterfaces.cs`):
 
-- **`IDeployBackend`** (serving plane) — implemented by `AwsEcsAlbDeployBackend`, `AwsEcsGitOpsDeployBackend`, `AwsLambdaGitOpsDeployBackend`.
+- **`IDeployBackend`** (serving plane) — implemented by `AwsEcsAlbDeployBackend`, `AwsEcsGitOpsDeployBackend`.
 - **`IBatchComputeBackend`** (geoprocessing / execution plane) — implemented by `AwsBatchComputeBackend`, `AzureBatchComputeBackend`, with `IExecutionJobDefinitionRegistry` + `SubmitJobAsync` + `ExecutionJobReconciler`.
 
 GitOps reconcile lives in the server; rollback partly in iac; the AI operator (`honua-devops`) exists but is positioned as private services/implementation-partner tooling. Statelessness is ~70% there (auth/sessions/tokens Redis-backed, jobs reconciled, data in DB/object-store), with local-disk staging leaks (`SceneTilesPublishExecutor`/`SceneTilesetStaging`, `StreamingFileUploadService`, `FileSystemMigrationRunCheckpointStore`). `IDatabaseMigrationRunner` has a `PlanMigrationsAsync` step but no backward-compatibility enforcement. Observability emits OTel/Prometheus but the visualization/UX is half-baked.
@@ -50,7 +50,7 @@ since PostGIS never executes raster GP.
 Because compute is stateless, the primitive is **(statelessness) + (a Honua-owned cutover semantic: rolling replace + health-gate + keep-old-until-healthy) + (a thin executor)** — *not* AWS/K8s-native blue/green. Coupling ops to a cloud's deployment strategy breaks on-prem/air-gapped and is unnecessary given stateless compute.
 
 Executor set (semantics owned by Honua, mechanics by the executor):
-- Serving: ECS/ALB, Lambda, Argo Rollouts and the installed Compose project. The server does not embed a reverse proxy.
+- Serving: ECS/ALB, Argo Rollouts and the installed Compose project. The server does not embed a reverse proxy.
 - GP: **local process-pool** and **K8s Jobs** (neutral), plus existing AWS Batch, Azure Batch.
 
 ### Four workstreams
@@ -75,7 +75,7 @@ The `honua-devops` ops-brain (diagnose / tune / upgrade) proposes catalog diffs 
 - **Build a Splunk-equivalent** — rejected: ship curated Grafana-LGTM; differentiate in GIS-aware interpretation + remediation, not a log-search engine.
 
 ## Verification
-Real cloud e2e is the proving ground (lots of moving parts): **#2164** (real-AWS certification tier — Batch/ECS/Lambda + rollback; OIDC, ephemeral, budgeted) and **#2166** (cloud-integration & deploy-safety — emulated + real-cloud, GP + ECS/Lambda/K8s). Extend to the two-plane matrix:
+Real cloud e2e is the proving ground (lots of moving parts): **#2164** (real-AWS certification tier — Batch/ECS + rollback; OIDC, ephemeral, budgeted) and **#2166** (cloud-integration & deploy-safety — emulated + real-cloud, GP + ECS/K8s). Extend to the two-plane matrix:
 `{serving, GP} × {local, ECS/Batch, K8s, Azure} × {deploy, rolling-upgrade, expand/contract-migration, rollback, scale, cancel}`.
 
 Tracked by epic **#2457** (Operate-it-for-me — the self-driving GIS platform).

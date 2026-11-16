@@ -123,7 +123,7 @@ tenant's admin credentials. Each poll returns `jobId`, `status`,
 Do not treat acceptance as publication completion.
 
 Accepted work uses its own publication budget and survives a disconnected
-request. Small tables retain the HTTP 201 layer response. Lambda needs a
+request. Small tables retain the HTTP 201 layer response. A host that reports a serverless runtime needs a
 configured remote durable runner for large tables; without one it returns a
 typed 503 rather than accepting work that cannot finish. See
 [AWS Batch worker configuration](../deploy/geoprocessing-aws-batch.md#large-layer-publishes)

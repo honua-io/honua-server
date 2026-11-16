@@ -136,20 +136,11 @@ internal static class FeatureEventsAndStreamingRegistration
         services.AddSingleton<OutboxDispatcherBackgroundService>();
         services.AddSingleton<IOutboxHealth>(sp =>
             sp.GetRequiredService<OutboxDispatcherBackgroundService>());
-        // The dispatcher opens a database connection on each pass. On a control-plane event
-        // Lambda that exhausts the pool of 2 and pins the connection across freeze. The
-        // singleton stays so health can read it.
-        if (ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(configuration))
-        {
-            services.AddHostedService(sp =>
-                sp.GetRequiredService<OutboxDispatcherBackgroundService>());
-        }
+        services.AddHostedService(sp =>
+            sp.GetRequiredService<OutboxDispatcherBackgroundService>());
         services.AddScoped<FeatureStreamDependencies>();
         services.AddHostedService<FeatureStreamHeartbeatService>();
-        if (ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(configuration))
-        {
-            services.AddHostedService(FeatureStreamRealtimeRelay.Create);
-        }
+        services.AddHostedService(FeatureStreamRealtimeRelay.Create);
 
         // Controlled-conformance mutation workflow (#3038). Options are bound and validated
         // unconditionally so a misconfigured source fails at startup, but the lease registry,

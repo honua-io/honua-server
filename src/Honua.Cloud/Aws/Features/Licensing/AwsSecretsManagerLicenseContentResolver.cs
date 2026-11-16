@@ -77,7 +77,7 @@ internal sealed class AwsSecretsManagerLicenseContentResolver : ILicenseContentS
 
     private static AmazonSecretsManagerClient CreateClient()
     {
-        // Resolve the region from AWS_REGION / AWS_DEFAULT_REGION (set on Lambda) so the
+        // Resolve the region from AWS_REGION / AWS_DEFAULT_REGION (set by the task runtime) so the
         // SDK does not have to probe IMDS; fall back to the SDK default chain otherwise.
         var region = Environment.GetEnvironmentVariable("AWS_REGION")
             ?? Environment.GetEnvironmentVariable("AWS_DEFAULT_REGION");

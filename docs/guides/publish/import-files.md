@@ -68,12 +68,12 @@ The server that accepts the upload stages the file in its configured file storag
 
 | Deployment | Runner | `runner` |
 |---|---|---|
-| Redis on, with a batch workload (AWS Batch on `aws-serverless`) | The import becomes a durable execution job. A batch worker downloads the staged file from file storage and imports it. | `batch` |
+| Redis on, with a batch workload (AWS Batch) | The import becomes a durable execution job. A batch worker downloads the staged file from file storage and imports it. | `batch` |
 | Redis on, long-lived servers (ECS, EKS, Compose) | The import becomes a durable execution job. Any server replica's job worker runs it. | `in-process` |
 | Redis off, long-lived server | The server that accepted the upload runs the import. | `in-process` |
-| Lambda without a batch runner (Redis off, or no batch workload) | A background import is refused with `503 Background import service not available` before anything is staged. Imports below the background threshold still run synchronously. | n/a |
+| Serverless runtime without a batch runner (Redis off, or no batch workload) | A background import is refused with `503 Background import service not available` before anything is staged. Imports below the background threshold still run synchronously. | n/a |
 
-A Lambda instance is frozen as soon as it returns a response, so it never runs a background import itself. A batch runner needs shared file storage (`FileStorage__Provider=AwsS3` or `AzureBlob`): a worker on another machine cannot read the API host's local disk. `GET /api/v1/capabilities/manifest` reports the runner this deployment uses as the `import.background` capability.
+A host that reports a serverless runtime is frozen as soon as it returns a response, so it never runs a background import itself. A batch runner needs shared file storage (`FileStorage__Provider=AwsS3` or `AzureBlob`): a worker on another machine cannot read the API host's local disk. `GET /api/v1/capabilities/manifest` reports the runner this deployment uses as the `import.background` capability.
 
 ### 5. Import from a public object URL (alternative to upload)
 
@@ -189,7 +189,7 @@ When the server cannot detect a source CRS and no `sourceSrid` was supplied, the
 - **`Unsupported file format`** — the extension is not in your build's `GET /formats` list; convert to a supported format.
 - **Import fails with `import.source_srid_required`** — the file carries no CRS information, or its projected `.prj` matches no EPSG CRS (or several); re-run with `sourceSrid` set to the EPSG code of the source data.
 - **A GeoJSON feature has `"geometry": null`** — the feature is imported without geometry and the result carries an `import.geometry_missing` warning with its feature index. A feature with no `geometry` member at all is still rejected.
-- **`Background import service not available` (503)** — the file exceeds the synchronous size limit (or `forceBackground` was set) and this host has no runner for background imports: a Lambda host without Redis and a batch workload, or a host without an import job service. Check `GET /api/v1/admin/import/limits` and the `import.background` capability in `GET /api/v1/capabilities/manifest`; its `reasonCode` is `durable-runner-required` or `shared-file-storage-required`.
+- **`Background import service not available` (503)** — the file exceeds the synchronous size limit (or `forceBackground` was set) and this host has no runner for background imports: a serverless runtime without Redis and a batch workload, or a host without an import job service. Check `GET /api/v1/admin/import/limits` and the `import.background` capability in `GET /api/v1/capabilities/manifest`; its `reasonCode` is `durable-runner-required` or `shared-file-storage-required`.
 - **FileGDB import succeeds but data looks incomplete** — check the `warnings` array; advanced geodatabase constructs are not preserved.
 
 More help: [troubleshooting](../deploy/troubleshooting.md).

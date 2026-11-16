@@ -5,7 +5,7 @@ using SkiaSharp;
 
 namespace Honua.Infrastructure.Rendering;
 
-// The Lambda image uses the Skia asset that has no fontconfig lookup, so it needs an explicit font file.
+// The AOT image uses the Skia asset that has no fontconfig lookup, so it needs an explicit font file.
 internal static class RenderingTypeface
 {
     internal const string FontPathEnvironmentVariable = "HONUA_DEFAULT_FONT_PATH";

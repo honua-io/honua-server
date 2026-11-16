@@ -1,13 +1,13 @@
 ---
 type: runbook
 title: "Deploy on AWS and Azure"
-description: "You'll pick a 2026.1 deployment pattern for Honua — ECS Fargate is the only certified rc.2 production target, Compose is for local evaluation, Lambda and Kubernetes are Preview, Azure is not offered — and know which image, configuration, and rollout mechanism each one uses."
+description: "You'll pick a 2026.1 deployment pattern for Honua — ECS Fargate is the only certified rc.2 production target, Compose is for local evaluation, Kubernetes is Preview, Azure is not offered — and know which image, configuration, and rollout mechanism each one uses."
 ---
 # Deploy on AWS and Azure
 
-You'll pick a 2026.1 deployment pattern for Honua — ECS Fargate is the only certified rc.2 production target, Compose is for local evaluation, Lambda and Kubernetes are Preview, Azure is not offered — and know which image, configuration, and rollout mechanism each one uses.
+You'll pick a 2026.1 deployment pattern for Honua — ECS Fargate is the only certified rc.2 production target, Compose is for local evaluation, Kubernetes is Preview, Azure is not offered — and know which image, configuration, and rollout mechanism each one uses.
 
-**Prerequisites:** A PostGIS database (RDS or Azure Database for PostgreSQL Flexible Server), the required env vars from [Configure Honua Server](configuration.md) (`ConnectionStrings__DefaultConnection`, `HONUA_ADMIN_PASSWORD`, `Security__ConnectionEncryption__MasterKey`, `Cors__AllowedOrigins__0`), and TLS terminated at the edge (ALB, API Gateway, Front Door) — Honua does not terminate TLS.
+**Prerequisites:** A PostGIS database (RDS or Azure Database for PostgreSQL Flexible Server), the required env vars from [Configure Honua Server](configuration.md) (`ConnectionStrings__DefaultConnection`, `HONUA_ADMIN_PASSWORD`, `Security__ConnectionEncryption__MasterKey`, `Cors__AllowedOrigins__0`), and TLS terminated at the edge (ALB, Front Door) — Honua does not terminate TLS.
 
 **The infrastructure-as-code for every pattern below is [honua-iac](https://github.com/honua-io/honua-iac),
 and it is public.** Start with its
@@ -30,7 +30,7 @@ ref policy, and [deployment presets](https://github.com/honua-io/honua-iac/blob/
 
 ## Pick a pattern
 
-> **2026.1 rc.2 deployment scope:** Lambda and Kubernetes/Helm are not certified
+> **2026.1 rc.2 deployment scope:** Kubernetes/Helm is not certified
 > in this release candidate. The supported production deployment is AWS ECS
 > Fargate with RDS PostGIS, ElastiCache, and Console in S3/CloudFront.
 > Docker Compose remains the local evaluation path, not a certified production target.
@@ -39,17 +39,16 @@ ref policy, and [deployment presets](https://github.com/honua-io/honua-iac/blob/
 |---|---|---|---|---|---|
 | Docker Compose | Local evaluation | Dev/test on one host | generic web image | Recreate the container | — |
 | AWS ECS/Fargate + ALB | Certified rc.2 target | Steady production traffic | generic web image (multi-arch index; runs `x86_64`) | ALB weighted target groups (canary) | `aws-ecs` |
-| AWS Lambda | Preview | Spiky/low traffic, scale-to-zero | `*-lambda-aot` (single-arch `x86_64`/amd64) | Alias weighted versions (canary) | `aws-serverless` |
 | Kubernetes (EKS/AKS) with Helm | Preview | Existing cluster estate | generic web image (`x86_64`) | See [Deploy on Kubernetes](kubernetes.md) | `aws-eks`, `azure-aks` |
 
-2026.1 certifies `x86_64` only. arm64 images, including `*-lambda-aot-arm64`, are unsupported. Preview patterns stay available for evaluation and are outside GA operational, SLA, and scale commitments. A tier label does not remove routes or change authorization.
+2026.1 certifies `x86_64` only. arm64 images are unsupported. Preview patterns stay available for evaluation and are outside GA operational, SLA, and scale commitments. A tier label does not remove routes or change authorization.
 
 The database and observability tiers are separate modules: `aws-data` / `azure-data`
 for the managed PostGIS, and `observability-stack`.
 
 Generic web images are published to Docker Hub (`honuaio/honua-server`) and GHCR (`ghcr.io/honua-io/honua-server`). The rc.2 default is the chiseled JIT image with PostGIS as its only database store. Unsuffixed generic release and nightly tags select that image. Native AOT is a separate, optional `-aot` variant; its promotion requires suite and live-journey parity evidence. Use the matching JIT `-full` variant for additional database stores. See [choose the serving image](choose-serving-image.md) for availability, store inventory, and upgrade checks.
 
-Cloud-targeted tags select their runtime explicitly: `*-ecs-jit` and `*-ecs-jit-full` are JIT variants, while `*-ecs-aot` and `*-lambda-aot` select Native AOT. The shorter `*-ecs` and `*-lambda` compatibility aliases still resolve to the corresponding AOT images; they do not follow the generic default. A published tag does not change the platform support tier in the table above.
+Cloud-targeted tags select their runtime explicitly: `*-ecs-jit` and `*-ecs-jit-full` are JIT variants, while `*-ecs-aot` selects Native AOT. The shorter `*-ecs` compatibility alias resolves to the corresponding AOT image; it does not follow the generic default. A published tag does not change the platform support tier in the table above.
 
 The Native-AOT serving-image boundary excludes GDAL/OGR CLI, native GDAL/PROJ/GEOS libraries, and .NET GDAL bindings from the AOT web images. PostGIS may use its own database-side GDAL support, and native raster/ETL jobs may use the independently built `honua-worker-etl` image; neither dependency is copied into the web container.
 
@@ -104,8 +103,7 @@ make a deployment correct on that domain:
   the API host.
 
 The honua-iac AWS modules set `Public__BaseUrl` for you when you give them a custom domain:
-`aws-ecs` and `aws-serverless` render `https://<domain_name>` (the Lambda module also adds the
-domain to host validation), and `aws-eks` puts it in `chart_config_env` for the Helm chart's
+`aws-ecs` renders `https://<domain_name>`, and `aws-eks` puts it in `chart_config_env` for the Helm chart's
 `config.env`. Each takes a `public_base_url` input that overrides it, for example when a CDN on your
 domain fronts the service, and a `Public__BaseUrl` you already pass in `additional_env` is kept.
 On Azure, Helm, Docker Compose, and other targets, set `Public__BaseUrl` yourself (the production
@@ -144,35 +142,18 @@ aws ecs describe-services --cluster honua-prod --services honua-server \
   --query 'services[0].deployments[].{status:status,running:runningCount,taskDef:taskDefinition}'
 ```
 
-## AWS Lambda
+### Keep settings in a Secrets Manager document
 
-Lambda production images are built from [`docker/Dockerfile.lambda.aot`](../../../docker/Dockerfile.lambda.aot); the explicitly suffixed JIT debug image uses [`docker/Dockerfile.lambda`](../../../docker/Dockerfile.lambda). The published JIT image removes `/usr/local/bin/aws-lambda-rie` (CVE-2026-111943). Local emulation keeps that binary: `docker build --target local-emulation -f docker/Dockerfile.lambda .`. The Lambda host shim lives in [`docker/cloud`](../../../docker/cloud).
-
-- Use the single-architecture `x86_64` (amd64) `*-lambda-aot` image from same-region ECR behind API Gateway or a function URL, with the function's architecture set to `x86_64`. Lambda is Preview in 2026.1. The release manifest pins `awsLambdaArchitecture: x86_64`, and the 2026.1 bill rejects any other Lambda architecture.
-- Set `HONUA_SKIP_MIGRATIONS=true` and run migrations out-of-band — concurrent cold starts must not race migrations.
-- Publish numeric versions and route traffic through an alias; canary weight shifting and automatic promote/rollback use the deploy backend `honua-gitops-aws-lambda`.
-- `v*` release tags publish the Lambda AOT image as `vX.Y.Z-lambda-aot-amd64` (the `x86_64` variant, which the unsuffixed `vX.Y.Z-lambda-aot` tag also resolves to). `vX.Y.Z-lambda-aot-arm64` is unsupported in 2026.1. Nightly amd64 tags keep the `nightly-lambda-aot-<sha7>-amd64` shape.
-
-```bash
-aws lambda update-function-code --function-name honua-prod \
-  --image-uri 123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-server:v1.2.3-lambda-aot
-aws lambda publish-version --function-name honua-prod
-```
-
-### Keep settings out of the 4 KB Lambda environment
-
-AWS Lambda caps a function's environment variables at 4 KB in total. A Redis-on release cell already
-uses most of it, so move settings into a **settings document**: one Secrets Manager secret whose
-value is a JSON object of configuration keys. The function environment then carries a single
-reference:
+A deployment with many settings can move them into a **settings document**: one Secrets Manager
+secret whose value is a JSON object of configuration keys. The task environment then carries a
+single reference:
 
 ```bash
 HONUA_SETTINGS_DOCUMENT=aws:secretsmanager:honua/prod/settings
 ```
 
 `Settings__Document` is an accepted alternative spelling; setting both to different values refuses
-startup. A secret name resolves in the function's own account and region (`AWS_REGION`, which
-Lambda always sets); use the full ARN for a secret in another account or region.
+startup. A secret name resolves in the task's own account and region (`AWS_REGION`); use the full ARN for a secret in another account or region.
 
 Store the document as the secret's string value. Nested objects map to `Section:Key` exactly like
 `appsettings.json`, arrays map to `Section:0`, `Section:1`, and flat `Section__Key` names work too.
@@ -224,7 +205,7 @@ For the complete Studio assistant configuration, including Console editor enable
 How the document behaves:
 
 - **Precedence:** `appsettings*.json` < settings document < environment variables < command line.
-  Any variable still set on the function overrides the same key in the document, so a one-off
+  Any variable still set on the task overrides the same key in the document, so a one-off
   override never needs a document edit.
 - **References inside the document:** a value can itself be an `aws:secretsmanager:` reference.
   Startup resolves it exactly as if it had come from the environment (the admin password,
@@ -236,10 +217,10 @@ How the document behaves:
   refuses startup. The error names the document reference, never its content.
 - **Logging:** startup logs one Information line with the number of keys loaded and the document
   reference. Values are never logged.
-- **Reload:** the document is read once at cold start. A new version takes effect on the next
-  cold start (publish a new function version to force one).
+- **Reload:** the document is read once at startup. A new version takes effect when the process
+  next starts (force a new ECS deployment to apply it).
 
-The execution role needs read access to the document secret, and to every secret the document
+The task role needs read access to the document secret, and to every secret the document
 references:
 
 ```json
@@ -255,33 +236,21 @@ references:
 
 If the secret uses a customer-managed KMS key, also grant `kms:Decrypt` on that key.
 
-### How the control-plane event functions dispatch
-
-The three control-plane event functions run with `ControlPlane__TriggerMode=Event`, and `HONUA_CONTROL_PLANE_LAMBDA_HANDLER` picks the handler: `batch-event` (alias `reconcile`) reconciles the execution job named by an EventBridge "Batch Job State Change" event's `detail.jobId`, `backstop` runs one execution-job sweep and one workflow-operation sweep, and `scheduled-tick` runs the tick named by the schedule's `{"kind": "<ScheduledTickKind>"}` input. Schedule `{"kind": "JobStoreRetention"}` every 10 minutes: it deletes jobs, job logs, result packages and leases past their retention, which no Lambda function does on its own. By default they run the `*-lambda-aot` image. Its Lambda Web Adapter posts every non-HTTP invocation as raw JSON to `POST /events` on `127.0.0.1:8080` (the adapter's `AWS_LWA_PASS_THROUGH_PATH`, default `/events`), and the server maps that route only when `HONUA_CONTROL_PLANE_LAMBDA_HANDLER` is set. The route runs the handler in-process and answers only loopback callers, so it needs no token. On these functions host validation also accepts a loopback Host header on a connection that is loopback at both ends, because the adapter's requests never carry the public hosts in `HostValidation__AllowedHosts`. The API function sets no selector, so it keeps strict host validation and has no `/events` route. An unknown selector returns `400` with `control_plane_lambda_handler_unknown`. On a cell without Redis, `batch-event`, `backstop`, and the `WorkflowSchedule`, `JobReconciliation`, and `GeoprocessingOutputSweep` ticks answer `503` with a capability-unavailable problem that names `missingDependency: redis` (logged once per cold start at Warning), the other ticks run as usual, and any unexpected failure answers a problem+json `500` that names the exception type.
-
-### MCP sessions on Lambda
-
-A Lambda API function runs as many execution environments, and an MCP client's requests land on different ones, so the server picks the MCP session mode from the topology. With a system database, sessions are shared: any environment honours a session another minted, and `DELETE /mcp` ends it everywhere. Without one, sessions are stateless: the `Mcp-Session-Id` is a signed token carrying the negotiated workflow view and principal binding, keyed from `Mcp__SessionSigningKey` or, when that is unset, from the database connection string every environment already has. Any environment can then answer `tools/list` with the negotiated view. A stateless session lasts `Mcp__StatelessSessionLifetime` (default 8 hours) and cannot be revoked, so `DELETE /mcp` answers `405`. The `initialize` result reports the mode in `_meta["honua.io/session-mode"]` (`shared` or `stateless` on Lambda). See [Sessions across replicas](../connect/ai-agents-mcp.md#harden-the-mcp-endpoint-production).
-
 ### Background file imports run on AWS Batch
 
-A Lambda instance is frozen as soon as it returns a response, so the API function never runs a background file import itself. With Redis on and the GP Batch workload configured (`ControlPlane__ExecutionWorkloads__0__*`, `Backend=honua-aws-batch` and `TargetKind=AwsBatch`; `TargetKind` defaults to `KubernetesJob` on every workload, and the server refuses to start when the two disagree), the API stages the upload in file storage and submits a `FileImport` execution job to that same Batch queue and job definition. The job definition runs the generic server image. The batch backend starts it with `HONUA_OPERATION_ID` and `HONUA_JOB_KIND=FileImport`, so it runs in the execution-worker profile: it downloads the staged file, imports it, and exits. `GET /api/v1/admin/import/jobs/{jobId}` reports `runner: batch` and the Batch job id as `instanceId`. A dedicated `Kind=FileImport` workload takes precedence over the GP workload when one is configured. Imports larger than about 6 GiB ask for a larger job-definition tier through `batch.ephemeral_gib`.
+A background file import can run as an AWS Batch job instead of in the serving process. With Redis on and the GP Batch workload configured (`ControlPlane__ExecutionWorkloads__0__*`, `Backend=honua-aws-batch` and `TargetKind=AwsBatch`; `TargetKind` defaults to `KubernetesJob` on every workload, and the server refuses to start when the two disagree), the API stages the upload in file storage and submits a `FileImport` execution job to that same Batch queue and job definition. The job definition runs the generic server image. The batch backend starts it with `HONUA_OPERATION_ID` and `HONUA_JOB_KIND=FileImport`, so it runs in the execution-worker profile: it downloads the staged file, imports it, and exits. `GET /api/v1/admin/import/jobs/{jobId}` reports `runner: batch` and the Batch job id as `instanceId`. A dedicated `Kind=FileImport` workload takes precedence over the GP workload when one is configured. Imports larger than about 6 GiB ask for a larger job-definition tier through `batch.ephemeral_gib`.
 
-A batch worker cannot read the API instance's local disk, so this path needs shared file storage on both the API function and the Batch job definition:
+A batch worker cannot read the API instance's local disk, so this path needs shared file storage on both the serving task and the Batch job definition:
 
-- `FileStorage__Provider=AwsS3`, `FileStorage__AwsS3__BucketName` and `FileStorage__AwsS3__Region` (optionally `FileStorage__AwsS3__KeyPrefix`) on the API function and in the GP job definition's environment;
-- `s3:PutObject`, `s3:GetObject` and `s3:DeleteObject` on that bucket for the API function's role, and the same for the Batch job role (`gp_batch_data_bucket_enabled` and `gp_batch_data_bucket_arn` in the `aws-serverless` module);
+- `FileStorage__Provider=AwsS3`, `FileStorage__AwsS3__BucketName` and `FileStorage__AwsS3__Region` (optionally `FileStorage__AwsS3__KeyPrefix`) on the serving task and in the GP job definition's environment;
+- `s3:PutObject`, `s3:GetObject` and `s3:DeleteObject` on that bucket for the serving task's role, and the same for the Batch job role;
 - Redis (`ConnectionStrings__redis`) on both, as GP jobs already require.
 
-Without Redis, without a Batch workload, or with host-local file storage, the API function refuses background imports with `503 Background import service not available` before it stages anything. The `import.background` capability reports `runner: unavailable` with `reasonCode` `durable-runner-required` or `shared-file-storage-required`. Imports below the background threshold still run synchronously. On ECS and other long-lived hosts with Redis, background imports run as durable jobs on the servers' own job workers (`runner: in-process`); without Redis they run in the server that accepted the upload.
-
-### Budget database connections on Lambda
-
-Every Lambda instance has its own connection pool, and an instance that is frozen between invocations runs nothing, pool pruning included, so it keeps its idle connections open. The three control-plane event functions (`batch-event` reconcile, `backstop`, `scheduled-tick`) are invoked by EventBridge and EventBridge Scheduler every minute, often on new instances, and on a small RDS class they can use up every connection slot (`53300: remaining connection slots are reserved`, after which new instances abort at the PostGIS preflight). The event functions therefore close their pooled database connections at the end of every invocation. This is `ControlPlane:Lambda:ReleaseConnectionsAfterInvocation` (`ControlPlane__Lambda__ReleaseConnectionsAfterInvocation`). It defaults to `true` when `HONUA_CONTROL_PLANE_LAMBDA_HANDLER` is set and `false` everywhere else, including the API function, which keeps its pool warm between requests. Each function's pool is still capped by `Limits__Connections__MaxConnectionPoolSize`: the `aws-serverless` module sets 8 for the API (`lambda_db_max_pool_size`), 2 for each control-plane function (`control_plane_db_max_pool_size`), and 4 for each GP Batch job (`gp_batch_db_max_pool_size`). Reserved concurrency caps how many instances each function can run. The worst case is the sum over functions of reserved concurrency times pool size, plus the Batch workers; keep that below the instance's `max_connections`. For production, put RDS Proxy between the functions and the database so that instance churn never reaches the database's connection limit.
+Without a Batch workload or shared file storage, ECS and other long-lived hosts with Redis run background imports as durable jobs on the servers' own job workers (`runner: in-process`); without Redis they run in the server that accepted the upload. A host that reports a serverless runtime is frozen between requests and cannot do either: it refuses background imports with `503 Background import service not available` before it stages anything, and the `import.background` capability reports `runner: unavailable` with `reasonCode` `durable-runner-required` or `shared-file-storage-required`. Imports below the background threshold still run synchronously.
 
 ### Start degraded when the database is out of connections
 
-If the database is unreachable when an instance cold-starts, the instance starts in degraded mode instead of exiting. This covers no free connection slots (SQLSTATE `53300` or any other class `53` code), `57P03`, class `08` connection errors, timeouts and socket failures. Exiting would make every route return a 5xx without CORS headers and spin up more instances. The startup PostGIS preflight retries such a failure twice within about 1.5 seconds. It then reports the database as unavailable, not incompatible. Degraded start is on by default when `AWS_LAMBDA_FUNCTION_NAME` is set. An explicit `Database:StartupResilience:DegradedStartEnabled` or `HONUA_DB_DEGRADED_START` overrides that default, and `false` restores fail-fast. A degraded instance answers `/healthz/live` with 200 and `/healthz/ready` with 503 and the `X-Honua-Readiness-Reason: database-startup-degraded` header. The body names the startup phase and the failure class, for example `PostGIS preflight: SQLSTATE 53300 (class 53: insufficient resources)`, and never includes the connection string or the provider message. A background loop retries with backoff. Once a check succeeds it runs the deferred migrations, or the journal/schema guard when `HONUA_SKIP_MIGRATIONS=true`, and readiness turns ready. A database that is reachable but incompatible still stops startup, for example when the PostGIS extension is missing or the schema guard finds a schema that contradicts its journal. The API function and the control-plane event functions run the same server startup, so both behave this way. Hosts outside Lambda, GP Batch jobs included, keep the fail-fast default unless you turn degraded start on.
+With degraded start on, an instance that starts while the database is unreachable starts in degraded mode instead of exiting. This covers no free connection slots (SQLSTATE `53300` or any other class `53` code), `57P03`, class `08` connection errors, timeouts and socket failures. The startup PostGIS preflight retries such a failure twice within about 1.5 seconds. It then reports the database as unavailable, not incompatible. Degraded start is off by default outside a Development container: the process exits when the database is down. Set `Database:StartupResilience:DegradedStartEnabled` or `HONUA_DB_DEGRADED_START` to `true` to turn it on. A degraded instance answers `/healthz/live` with 200 and `/healthz/ready` with 503 and the `X-Honua-Readiness-Reason: database-startup-degraded` header. The body names the startup phase and the failure class, for example `PostGIS preflight: SQLSTATE 53300 (class 53: insufficient resources)`, and never includes the connection string or the provider message. A background loop retries with backoff. Once a check succeeds it runs the deferred migrations, or the journal/schema guard when `HONUA_SKIP_MIGRATIONS=true`, and readiness turns ready. A database that is reachable but incompatible still stops startup, for example when the PostGIS extension is missing or the schema guard finds a schema that contradicts its journal. GP Batch jobs keep the fail-fast default unless you turn degraded start on.
 
 The preflight names its cause class in the startup log line and in the readiness body:
 
@@ -293,11 +262,11 @@ The preflight names its cause class in the startup log line and in the readiness
 | `connection-unavailable` | Any other availability failure (`53300`, `57P03`, class `08`, a connect timeout) | Degrades |
 | `incompatible-database` | The database answered but this build cannot use it (PostGIS missing or mismatched, a permanent TLS or protocol failure) | Stops startup |
 
-A degraded readiness body reads, for example, `PostGIS preflight: connection-borrow-timeout (timeout)`. A fatal one logs `PostGIS preflight check failed (incompatible-database): ...`. A borrow timeout is no longer reported as `Database compatibility check failed`.
+A degraded readiness body reads, for example, `PostGIS preflight: connection-borrow-timeout (timeout)`. A fatal one logs `PostGIS preflight check failed (incompatible-database): ...`.
 
 ### Start degraded before migrations are applied
 
-When `HONUA_SKIP_MIGRATIONS=true` and an instance cold-starts before the migration task has applied this release's migrations, the journal/schema guard finds a required migration not applied. With degraded start on (the Lambda default), the instance starts instead of exiting with `DatabaseSchemaFloorException`. `/healthz/ready` answers 503 with `X-Honua-Readiness-Reason: schema-floor` and names the missing migration script. The control-plane event routes (`/events` on the event functions, `/internal/control-plane/events/batch-job-state-change`, `/internal/control-plane/backstop/sweep` and `/internal/control-plane/scheduled-tick`) answer 503 with the problem code `control_plane_not_ready` and the same readiness header, so EventBridge and Scheduler retry the event. The same 503 applies while the database itself is unreachable (`database-startup-degraded`). A background loop re-checks the schema and turns ready once the migrations land. A database whose schema is newer than this build still stops startup. So does a schema that contradicts its journal (`SchemaExistsWithoutJournal` or `JournalClaimsMissingSchema`), including a raster baseline that exists but does not match the creation contract: the process exits 1 and writes the refusal message, and does not abort the runtime. When `raster_data`, `raster_statistics`, and `raster_tiles` already match that contract, startup records the raster baseline as adopted instead of refusing; see [Upgrading a journal that stops at 091](upgrade-and-rollback.md#upgrading-a-journal-that-stops-at-091). A required migration that is simply not applied yet still degrades, as above. An August journal through 091 is not a pure expand upgrade: the pending set includes `ContractAnnotated` scripts that need the one-shot approval nonce under the default `ContractApplyPolicy=Gate`.
+When `HONUA_SKIP_MIGRATIONS=true` and an instance starts before the migration task has applied this release's migrations, the journal/schema guard finds a required migration not applied. With degraded start on, the instance starts instead of exiting with `DatabaseSchemaFloorException`. `/healthz/ready` answers 503 with `X-Honua-Readiness-Reason: schema-floor` and names the missing migration script. The control-plane event routes (`/internal/control-plane/events/batch-job-state-change`, `/internal/control-plane/backstop/sweep` and `/internal/control-plane/scheduled-tick`) answer 503 with the problem code `control_plane_not_ready` and the same readiness header, so EventBridge and Scheduler retry the event. The same 503 applies while the database itself is unreachable (`database-startup-degraded`). A background loop re-checks the schema and turns ready once the migrations land. A database whose schema is newer than this build still stops startup. So does a schema that contradicts its journal (`SchemaExistsWithoutJournal` or `JournalClaimsMissingSchema`), including a raster baseline that exists but does not match the creation contract: the process exits 1 and writes the refusal message, and does not abort the runtime. When `raster_data`, `raster_statistics`, and `raster_tiles` already match that contract, startup records the raster baseline as adopted instead of refusing; see [Upgrading a journal that stops at 091](upgrade-and-rollback.md#upgrading-a-journal-that-stops-at-091). A required migration that is simply not applied yet still degrades, as above. An August journal through 091 is not a pure expand upgrade: the pending set includes `ContractAnnotated` scripts that need the one-shot approval nonce under the default `ContractApplyPolicy=Gate`.
 
 ### Session settings behind RDS Proxy
 
@@ -317,7 +286,7 @@ To let the proxy multiplex, move the settings onto the database role and tell Ho
 
    Role defaults apply to new sessions only. RDS Proxy keeps its database connections open, so let them recycle (or reboot the proxy's target) before you rely on the new values.
 
-2. Set `Database__SessionSettings__Mode=role-defaults` on every function and job that connects through the proxy. Honua then issues no session `SET` on its main data source. The default, `connection`, keeps today's behaviour; use it for direct connections.
+2. Set `Database__SessionSettings__Mode=role-defaults` on every service and job that connects through the proxy. Honua then issues no session `SET` on its main data source. The default, `connection`, keeps today's behaviour; use it for direct connections.
 
 3. Optionally set `Database__QueryCache__EnableAutomaticCaching=false`. Honua's prepared-statement cache prepares frequently run queries on the server, and a server-side prepared statement is session state the proxy can also pin on.
 
@@ -329,7 +298,7 @@ See [Connection poolers and proxies](../../reference/configuration/data-sources/
 
 **Redis is a hard dependency for the ops control plane.** Durable jobs, queued imports, deploy workflows, and the operation gateway are all backed by Redis (ElastiCache / Azure Cache for Redis). Without it these surfaces fail closed — job/import/workflow endpoints return `503` rather than silently running node-local work — and the ops-findings recommended-action gateway reports a degraded, unavailable state. Provision Redis for any environment that runs jobs, imports, workflows, or the deploy control plane; single-host dev/test via Docker Compose is the only tier where you can skip it.
 
-**Managed Redis is supported: AWS ElastiCache, Amazon MemoryDB and Azure Cache for Redis.** Honua needs Redis to be reachable and working. A particular persistence policy is not required (owner ruling, 2026-10-10). On ECS and Lambda, point `ConnectionStrings__redis` at the ElastiCache or MemoryDB endpoint, with TLS and auth as the cluster requires.
+**Managed Redis is supported: AWS ElastiCache, Amazon MemoryDB and Azure Cache for Redis.** Honua needs Redis to be reachable and working. A particular persistence policy is not required (owner ruling, 2026-10-10). On ECS, point `ConnectionStrings__redis` at the ElastiCache or MemoryDB endpoint, with TLS and auth as the cluster requires.
 
 **Durability is a property of your Redis deployment.** Choose it to match how much acknowledged job and proposal state you can afford to lose:
 
@@ -360,8 +329,7 @@ against a deployed environment.
 
 ## Troubleshoot
 
-- **Serverless cold starts time out** — use the `-aot` image variants and confirm `HONUA_SKIP_MIGRATIONS=true`; migrations during cold start are the usual culprit.
-- **Job/import endpoints return `503`** — durable jobs, queued imports, and workflows require Redis (ElastiCache / Azure Cache for Redis); serverless patterns without Redis don't host them.
+- **Job/import endpoints return `503`** — durable jobs, queued imports, and workflows require Redis (ElastiCache / Azure Cache for Redis).
 - **Admin calls return 401** — confirm the secret store value actually reaches the container env as `HONUA_ADMIN_PASSWORD` and requests send it in the `X-API-Key` header.
 
 ## Next steps

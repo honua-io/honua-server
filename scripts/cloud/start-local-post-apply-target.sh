@@ -19,7 +19,7 @@
 # Unlike the live-cloud path this target is single-instance and local, so the lane
 # it feeds proves the post-apply CONTRACT (health, deploy preflight, admin
 # control-plane, staged-import row counts) against a real server — NOT a cloud
-# substrate. Anything that needs a real ECS/Lambda/AKS deployment stays behind the
+# substrate. Anything that needs a real ECS/AKS deployment stays behind the
 # base_url input.
 
 set -Eeuo pipefail

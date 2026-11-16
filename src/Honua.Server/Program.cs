@@ -118,7 +118,7 @@ StartupConfigurationHelpers.EnsureStaticWebAssetContentRootsExist();
 var builder = WebApplication.CreateBuilder(args);
 
 // Owner decision 6 (2026-10-10): HONUA_SETTINGS_DOCUMENT=aws:secretsmanager:<name-or-arn> loads one
-// JSON settings document so a Lambda function can keep most settings out of its 4 KB environment.
+// JSON settings document so a deployment can keep most settings out of its environment.
 // It must run before anything below reads configuration, and before the per-setting secret
 // resolution steps so aws:secretsmanager: references inside the document resolve exactly as if
 // they had come from the environment. Precedence: appsettings < document < env vars < command line.
@@ -128,7 +128,7 @@ await SettingsDocumentConfiguration.AddSettingsDocumentAsync(builder.Configurati
 // through the same runner and MigrationSafety gates as serving startup, prints one JSON summary to
 // standard output and exits with a typed code. It composes its own minimal service graph and never
 // builds this web host, so no listener, hosted service, Redis, licence or admin credential is
-// involved. Unset (the default, including every Lambda init), the switch is a no-op.
+// involved. Unset (the default), the switch is a no-op.
 if (Honua.Server.Hosting.MigrateOnly.MigrateOnlyMode.Resolve(builder.Configuration) !=
     Honua.Server.Hosting.MigrateOnly.MigrateOnlyRequest.NotRequested)
 {
@@ -166,7 +166,7 @@ await StartupConfigurationHelpers.LoadBootstrapLicenseSnapshotAsync(builder.Conf
 // Start the license hosted service before any workload execution or reconciliation service.
 builder.Services.AddHonuaLicensing(builder.Configuration, builder.Environment);
 // Per-instance identity (Honua-Instance response header, admin status) lets the release harness
-// prove a cross-replica read behind an ALB or Lambda alias.
+// prove a cross-replica read behind an ALB.
 builder.Services.AddServerInstanceIdentity();
 // Resolve aws:secretsmanager: Redis connection-string references before anything below reads
 // ConnectionStrings:redis — the multiplexer wiring a few lines down runs ahead of
@@ -338,8 +338,8 @@ if (OperationSecretKeyRingProtection.RequiresDurableChannelCertificate(
 
     // A key ring persisted beside the ciphertext it unlocks is not a boundary on its own. The
     // certificate, or a random secret where no certificate can be made, is mandatory so a database
-    // reader or backup cannot carry both halves. Lambda cannot mount the file, so a Secrets Manager
-    // bundle is written to a private temp file first.
+    // reader or backup cannot carry both halves. A host that cannot mount the file reads a Secrets
+    // Manager bundle, which is written to a private temp file first.
     OperationKeyRingProtector keyRingProtector;
     try
     {
@@ -359,7 +359,7 @@ if (OperationSecretKeyRingProtection.RequiresDurableChannelCertificate(
     catch (InvalidOperationException ex)
     {
         // A missing or unreadable certificate, or a short secret, is an operator error. Left unhandled it aborts the
-        // runtime ("signal: aborted" on Lambda, exit 139 on the AOT image) with no usable status
+        // runtime (exit 139 on the AOT image) with no usable status
         // (honua-server#6500). Report it and leave with a plain exit status.
         Honua.Server.Hosting.StartupRefusal.Exit(ex.Message);
         return;
@@ -575,7 +575,7 @@ if (hostHasSystemDatabase)
     // the owning assemblies (registered alongside each service above). Under TriggerMode=Poll the
     // in-process timers drive the ticks; under Event the timers are not hosted and EventBridge
     // Scheduler -> the scheduled-tick endpoint drives them through this dispatcher. The dispatcher
-    // itself is registered by AddHonuaControlPlaneReconcilers (AddHonuaControlPlaneLambdaEventTargets)
+    // itself is registered by AddHonuaControlPlaneReconcilers (AddHonuaScheduledTickDispatcher)
     // and again, idempotently, for every host below.
 
     var controlPlaneTriggerMode = builder.Configuration
@@ -601,27 +601,19 @@ if (hostHasSystemDatabase)
             builder.Services.AddHostedService<Honua.ControlPlane.CoordinatedReleaseReconcilerBackgroundService>();
         }
 
-        // A control-plane event-handler Lambda (HONUA_CONTROL_PLANE_LAMBDA_HANDLER set) hosts none
-        // of the loops below: EventBridge drives its backstop and ticks, it is frozen between
-        // invocations, and a loop still holding a database connection when it freezes would keep
-        // that connection open past the per-invocation pool release. The API host and long-lived
-        // hosts keep them.
-        if (!Honua.ControlPlane.ControlPlaneLambdaConnectionRelease.IsEventHandlerProfile(builder.Configuration))
-        {
-            // The workflow backstop ships in BOTH modes so a dropped/missed event (or, under poll, a
-            // wedged loop) self-heals. It covers the deploy/metadata/coordinated operations and walks
-            // any wedged staged release forward.
-            builder.Services.AddHostedService<Honua.ControlPlane.WorkflowOperationBackstopSweepService>();
+        // The workflow backstop ships in BOTH modes so a dropped/missed event (or, under poll, a
+        // wedged loop) self-heals. It covers the deploy/metadata/coordinated operations and walks
+        // any wedged staged release forward.
+        builder.Services.AddHostedService<Honua.ControlPlane.WorkflowOperationBackstopSweepService>();
 
-            // Graduated ops-findings autonomy (#2557): a leased singleton evaluator that can
-            // route auto-safe remediation findings back through the operation gateway. It is
-            // only hosted with the Redis-backed operation gateway; no-Redis hosts stay inert.
-            builder.Services.AddHostedService<Honua.Infrastructure.Monitoring.OpsFindingsAutonomyEvaluationService>();
-            if (controlPlaneTriggerMode == Honua.ControlPlane.ControlPlaneTriggerMode.Poll)
-            {
-                builder.Services.AddHostedService(static provider =>
-                    provider.GetRequiredService<Honua.Infrastructure.Monitoring.OpsNotificationReminderService>());
-            }
+        // Graduated ops-findings autonomy (#2557): a leased singleton evaluator that can
+        // route auto-safe remediation findings back through the operation gateway. It is
+        // only hosted with the Redis-backed operation gateway; no-Redis hosts stay inert.
+        builder.Services.AddHostedService<Honua.Infrastructure.Monitoring.OpsFindingsAutonomyEvaluationService>();
+        if (controlPlaneTriggerMode == Honua.ControlPlane.ControlPlaneTriggerMode.Poll)
+        {
+            builder.Services.AddHostedService(static provider =>
+                provider.GetRequiredService<Honua.Infrastructure.Monitoring.OpsNotificationReminderService>());
         }
     }
 
@@ -635,7 +627,7 @@ if (hostHasSystemDatabase)
     builder.Services.AddSingleton<Honua.Core.Features.ControlPlane.Abstractions.IOperationProposalEvidenceValidator,
         Honua.ControlPlane.OperationProposalEvidenceValidator>();
     builder.Services.AddPreMigrationRestore(builder.Configuration);
-    if (!isTestEnvironment && !Honua.ControlPlane.ControlPlaneLambdaConnectionRelease.IsEventHandlerProfile(builder.Configuration))
+    if (!isTestEnvironment)
     {
         builder.Services.AddHostedService(static provider => provider.GetRequiredService<Honua.ControlPlane.DurableRestoreWorker>());
     }
@@ -676,11 +668,8 @@ else
         Honua.Core.Features.ControlPlane.UnavailableOperationProposalStore>();
 }
 
-// The control-plane Lambda event route (POST /events) is mapped whenever
-// HONUA_CONTROL_PLANE_LAMBDA_HANDLER is set, Redis or not, so what it resolves is registered on
-// every host. Ticks whose store is absent refuse with a typed 503 that names the missing
-// dependency instead of a 500.
-builder.Services.AddHonuaControlPlaneLambdaEventTargets(builder.Configuration);
+// The scheduled-tick dispatcher is registered on every host, Redis or not.
+builder.Services.AddHonuaScheduledTickDispatcher(builder.Configuration);
 
 // Pending-approval notification channel (#1695): emitted from the gateway/store
 // boundary, not per-endpoint. Safe to register regardless of Redis availability.
@@ -708,17 +697,13 @@ Honua.Infrastructure.SharedCaching.SharedCacheExtensions.AddSharedCachePolicy(bu
 
 // Configure caching options and register cache services
 InfrastructureCompositionRoot.ConfigureCaching(builder.Services, builder.Configuration);
-if (builder.Configuration.GetValue<bool>("ExternalEdits:Enabled")
-    && Honua.ControlPlane.ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(builder.Configuration))
+if (builder.Configuration.GetValue<bool>("ExternalEdits:Enabled"))
 {
     builder.Services.AddHostedService<Honua.Server.Features.Infrastructure.Caching.ExternalLayerChangeWorker>();
 }
 
 
-if (Honua.ControlPlane.ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(builder.Configuration))
-{
-    builder.Services.AddHostedService<Honua.ControlPlane.CatalogActivationWatcher>();
-}
+builder.Services.AddHostedService<Honua.ControlPlane.CatalogActivationWatcher>();
 
 // Configure cloud file storage for imports and attachments
 builder.Services.AddCloudFileStorage(builder.Configuration);
@@ -778,10 +763,6 @@ if (builder.Configuration.GetValue<bool?>("HONUA_DB_DEGRADED_START") is { } envD
     startupResilienceOptions = startupResilienceOptions with { DegradedStartEnabled = envDegradedStart };
 }
 
-// On AWS Lambda an init-time exit is a Runtime.ExitError crash loop, so degraded start defaults
-// on there unless the operator set it explicitly (honua-server preflight 53300 crash loop).
-startupResilienceOptions = Honua.Infrastructure.Monitoring.StartupDatabasePreflight.ApplyServerlessDefault(
-    startupResilienceOptions, builder.Configuration);
 startupResilienceOptions = Honua.Infrastructure.Monitoring.StartupDatabasePreflight.ApplyDevelopmentContainerDefault(
     startupResilienceOptions, builder.Configuration, builder.Environment.IsDevelopment());
 // A recovery-enabled Development container must reject permanent startup failures too;
@@ -791,16 +772,9 @@ var failOnDatabaseStartupFailure = Honua.Infrastructure.Monitoring.StartupDataba
 
 builder.Services.AddSingleton(startupResilienceOptions);
 builder.Services.AddSingleton<Honua.Infrastructure.Monitoring.DegradedStartupContext>();
-// The recovery loop retries connects for the life of a degraded process. On an event-handler
-// Lambda that is a connect storm against RDS Proxy; EventBridge retries the invocation instead.
-if (Honua.ControlPlane.ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(builder.Configuration))
-{
-    // Also a singleton: on AWS Lambda the readiness probe drives a bounded recovery attempt itself,
-    // because the background loop only runs while an invocation is executing.
-    builder.Services.AddSingleton<Honua.Infrastructure.Monitoring.DatabaseRecoveryBackgroundService>();
-    builder.Services.AddHostedService(static sp =>
-        sp.GetRequiredService<Honua.Infrastructure.Monitoring.DatabaseRecoveryBackgroundService>());
-}
+builder.Services.AddSingleton<Honua.Infrastructure.Monitoring.DatabaseRecoveryBackgroundService>();
+builder.Services.AddHostedService(static sp =>
+    sp.GetRequiredService<Honua.Infrastructure.Monitoring.DatabaseRecoveryBackgroundService>());
 builder.Services.AddScoped<Honua.Infrastructure.Monitoring.IDeployPreflightProbe,
     Honua.Infrastructure.Monitoring.DeployPreflightProbe>();
 builder.Services.AddScoped<IReadinessCheckService,
@@ -893,16 +867,6 @@ builder.Services.AddSingleton<Honua.Infrastructure.Authentication.IOAuthClientSt
         ? new Honua.Server.Features.Infrastructure.SecurityState.PostgresOAuthClientStore(
             sp.GetRequiredService<Honua.ControlPlane.JobStoreDatabase>(), sp.GetService<TimeProvider>())
         : new Honua.Infrastructure.Authentication.InMemoryOAuthClientStore(sp.GetService<TimeProvider>()));
-// A Lambda sandbox freezes between invocations, so a host that starts stopping there stays a
-// listener-less zombie for minutes. Exit after a short drain so Lambda recycles it (#6558).
-if (Honua.Infrastructure.Hosting.LambdaHostStopExitGuard.IsAwsLambda(Environment.GetEnvironmentVariable))
-{
-    builder.Services.AddHostedService<Honua.Infrastructure.Hosting.LambdaHostStopExitGuard>();
-
-    // A thawed sandbox can find its Redis sockets dead; re-validate them before the first
-    // request after an idle gap so no Redis read path fails on the teardown (#6753).
-    Honua.Infrastructure.Redis.RedisThawProbeExtensions.AddRedisThawProbe(builder.Services);
-}
 // Embed governance (#1191): authoritative embed key issuance/scoping, policy
 // evaluation, rate accounting, and redacted analytics ingestion. In-memory stores.
 builder.Services.AddSingleton<Honua.Core.Features.EmbedGovernance.InMemoryEmbedKeyStore>(sp =>
@@ -1125,9 +1089,7 @@ builder.Services.AddHonuaFeatureEventsAndStreaming(builder.Configuration);
 
 // ---- Cross-node realtime: event log and fan-out provider (ADR-0085)
 //      (Features/Realtime/RealtimeServiceCollectionExtensions.cs)
-builder.Services.AddRealtimeFanout(
-    builder.Configuration,
-    Honua.ControlPlane.ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(builder.Configuration));
+builder.Services.AddRealtimeFanout(builder.Configuration);
 // ---- End block
 builder.Services.AddCollaborationSessionTransport();
 
@@ -1275,18 +1237,9 @@ app.UseHonuaHeadRequestMethod();
 // Data-plane writes stay closed until degraded startup has a database (#6008).
 app.UseDegradedStartupMutationFence();
 
-// Control-plane event-handler Lambdas (reconcile, backstop, scheduled tick) close their pooled
-// database connections at the end of every invocation, because a frozen Lambda instance never
-// prunes its pool. Off for the API host. Ahead of host validation so rejected requests release too.
-app.UseControlPlaneLambdaConnectionRelease(builder.Configuration);
-
 // Stamp Honua-Instance on every response, including ones short-circuited below (host
 // validation, HTTPS redirection, auth), so callers can tell which replica answered.
 app.UseServerInstanceHeader();
-
-// Lambda only: probe Redis after an idle gap (a possible freeze) ahead of authentication and
-// every other Redis reader, so a connection torn down on thaw fails the probe, not the request (#6753).
-Honua.Infrastructure.Redis.RedisThawProbeExtensions.UseRedisThawProbe(app);
 
 if (forwardedHeadersEnabled)
 {
@@ -1860,14 +1813,9 @@ app.MapGpProcessReleaseEndpoints();
 app.MapGpProcessReleaseJobEndpoints();
 Honua.Server.Features.Geoprocessing.CustomCode.CustomCodeArtifactEndpoints.MapCustomCodeArtifactEndpoints(app);
 
-// Cloud event-driven control-plane surface (TriggerMode=Event only): the EventBridge-invoked
-// reconcile Lambda + EventBridge Scheduler backstop post here. No-op under poll (on-prem).
+// Cloud event-driven control-plane surface (TriggerMode=Event only): the EventBridge reconcile
+// target and the EventBridge Scheduler backstop post here. No-op under poll (on-prem).
 app.MapControlPlaneEventEndpoints();
-
-// Control-plane event-handler Lambdas running this image behind the Lambda Web Adapter receive every
-// EventBridge / Scheduler invocation as POST /events (AWS_LWA_PASS_THROUGH_PATH) from loopback. Mapped
-// only when HONUA_CONTROL_PLANE_LAMBDA_HANDLER is set; the selector picks the handler.
-app.MapControlPlaneLambdaEventEndpoint(builder.Configuration);
 
 // Console approval surface for agent-proposed operations (#1694).
 app.MapProposalEndpoints();
@@ -2315,8 +2263,7 @@ async Task RunDatabaseMigrationsAsync()
 }
 
 // Degraded-start gate (#1632): returns true when the host should keep running despite a
-// startup database failure, rather than crashing the process (which on AWS Lambda becomes a
-// Runtime.ExitError crash loop that 500s every route, including non-database routes). Only
+// startup database failure, rather than crashing the process. Only
 // transient connectivity failures are suppressed, and only when degraded start is enabled;
 // genuine misconfiguration still fails loudly. When suppressed, the degraded context is armed
 // so the background recovery loop retries connectivity and flips readiness once recovered.

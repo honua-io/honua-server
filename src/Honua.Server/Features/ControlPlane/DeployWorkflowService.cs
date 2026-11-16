@@ -1416,16 +1416,6 @@ internal sealed partial class DeployWorkflowService
             {
                 resolvedCurrentRevision = deploymentCurrentRevision;
             }
-            else if (mergedParameters.TryGetValue("lambda.current_version", out var lambdaCurrentVersion) &&
-                     !string.IsNullOrWhiteSpace(lambdaCurrentVersion))
-            {
-                resolvedCurrentRevision = lambdaCurrentVersion;
-            }
-            else if (mergedParameters.TryGetValue("aws.lambda.alias_current_version", out var awsLambdaCurrentVersion) &&
-                     !string.IsNullOrWhiteSpace(awsLambdaCurrentVersion))
-            {
-                resolvedCurrentRevision = awsLambdaCurrentVersion;
-            }
         }
 
         return new DeployOperationSpec

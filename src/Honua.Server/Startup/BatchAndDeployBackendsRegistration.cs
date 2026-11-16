@@ -19,7 +19,6 @@ internal static class BatchAndDeployBackendsRegistration
     {
         // Cloud SDK adapter clients used by deploy + batch backends below.
 #if !HONUA_EXCLUDE_AWS
-        services.AddSingleton<IAwsLambdaAliasClient, AwsSdkLambdaAliasClient>();
         services.AddSingleton<IAwsAlbClient, AwsSdkAlbClient>();
         services.AddOptions<AwsDeploymentAlarmOptions>().BindConfiguration(AwsDeploymentAlarmOptions.SectionName);
         services.AddSingleton<IAwsDeploymentAlarmClient, AwsSdkDeploymentAlarmClient>();
@@ -27,7 +26,6 @@ internal static class BatchAndDeployBackendsRegistration
         services.AddSingleton<IAwsEcsClient, AwsSdkEcsClient>();
         services.AddScoped<IOpsExternalEventConsumer, DeploymentSettledCdnConsumer>();
         services.AddSingleton<IEcsWorkloadControl, AwsSdkEcsWorkloadControl>();
-        services.AddSingleton<ILambdaAliasRecycle, AwsSdkLambdaAliasRecycle>();
         services.AddSingleton<Honua.ControlPlane.Executors.IGovernedWorkloadExecutor, Honua.ControlPlane.Executors.AwsGovernedWorkloadExecutor>();
 #endif
 #if !HONUA_EXCLUDE_AZURE
@@ -73,14 +71,12 @@ internal static class BatchAndDeployBackendsRegistration
             sp.GetRequiredService<IAwsAlbClient>(), sp.GetRequiredService<IAwsEcsClient>(),
             sp.GetRequiredService<IRollbackDataPlaneProbe>()));
         services.AddSingleton<AwsEcsAlbDeployBackend>();
-        services.AddSingleton<AwsLambdaGitOpsDeployBackend>();
 #endif
         services.AddSingleton<IDeployBackend>(sp => sp.GetRequiredService<KubernetesGitOpsDeployBackend>());
         services.AddSingleton<IDeployBackend>(sp => sp.GetRequiredService<KubernetesArgoRolloutsDeployBackend>());
 #if !HONUA_EXCLUDE_AWS
         services.AddSingleton<IDeployBackend>(sp => sp.GetRequiredService<AwsEcsGitOpsDeployBackend>());
         services.AddSingleton<IDeployBackend>(sp => sp.GetRequiredService<AwsEcsAlbDeployBackend>());
-        services.AddSingleton<IDeployBackend>(sp => sp.GetRequiredService<AwsLambdaGitOpsDeployBackend>());
 #endif
 
         // Installed Compose project (honua-server#6811). Registered unconditionally and gated at

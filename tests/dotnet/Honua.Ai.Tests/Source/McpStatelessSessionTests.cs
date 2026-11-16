@@ -267,7 +267,6 @@ public sealed class McpStatelessSessionTests
     [UnitTest]
     public void Resolver_OnOtherMultiInstanceHosts_IsStateless()
     {
-        Resolve(env: new() { ["HONUA_CONTROL_PLANE_LAMBDA_HANDLER"] = "reconcile" }).Mode.Should().Be(McpSessionMode.Stateless);
         Resolve(env: new() { ["K_SERVICE"] = "honua" }).Mode.Should().Be(McpSessionMode.Stateless);
         Resolve(env: new() { ["FUNCTIONS_WORKER_RUNTIME"] = "dotnet-isolated" }).Mode.Should().Be(McpSessionMode.Stateless);
         Resolve(settings: new() { ["Deployment:Mode"] = "MultiNode" }).Mode.Should().Be(McpSessionMode.Stateless);

@@ -169,7 +169,7 @@ public class ConnectionLimits
     [Range(1, 3600)]
     public int ConnectionIdleLifetimeSeconds { get; set; } = 600;
 
-    // Npgsql applies this lifetime when a connection leaves the pool, including a frozen Lambda sandbox, and an unset Lambda value stays under the proxy idle-client timeout.
+    // Npgsql applies this lifetime when a connection leaves the pool.
     [Range(0, 86400)]
     public int ConnectionLifetimeSeconds { get; set; } = 3600;
 

@@ -3,7 +3,7 @@
 Maintainer runbook for vulnerabilities in published Honua images. The policy and fix
 deadlines are in [`SECURITY.md`](../../../SECURITY.md); the customer view is
 [`docs/guides/secure/container-vulnerabilities.md`](../../guides/secure/container-vulnerabilities.md).
-ECS on Fargate is the deployment target this covers; Lambda images are out of scope.
+ECS on Fargate is the deployment target this covers.
 
 ## What runs automatically
 

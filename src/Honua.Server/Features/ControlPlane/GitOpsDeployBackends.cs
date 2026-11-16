@@ -33,8 +33,8 @@ internal abstract partial class GitOpsDeployBackendBase(ILogger logger) : IDeplo
         {
             SupportsRollback = false,
             SupportsCancellation = false,
-            SupportsTrafficShifting = TargetKind is DeployTargetKind.AwsEcs or DeployTargetKind.AwsLambda,
-            RequiresOutOfBandMigrations = TargetKind is DeployTargetKind.AwsLambda,
+            SupportsTrafficShifting = TargetKind is DeployTargetKind.AwsEcs,
+            RequiresOutOfBandMigrations = false,
             SupportsProgressPolling = false,
             SupportsRevisionPinning = true
         });

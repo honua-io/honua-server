@@ -46,7 +46,7 @@ internal static class McpServiceCollectionExtensions
             var timeProvider = sp.GetService<TimeProvider>() ?? TimeProvider.System;
             var store = sp.GetService<IMcpSessionStore>();
 
-            // Without a store, a host that runs as several instances (Lambda, a
+            // Without a store, a host that runs as several instances (a serverless runtime, a
             // MultiNode deployment) mints signed self-describing session ids so any
             // instance can serve a session another minted (honua-server#5629).
             var selection = McpSessionModeResolver.Resolve(

@@ -5,7 +5,6 @@ using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Monitoring;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
@@ -24,7 +23,7 @@ public sealed class OpsSelfCheckRegistrationTests
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton(new OpsKeyRingCertificateLifetime(expiry));
         services.Configure<OidcAuthenticationOptions>(options => options.Enabled = false);
-        services.AddOpsSelfChecks(new ConfigurationBuilder().Build());
+        services.AddOpsSelfChecks();
         using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
 
         var source = provider.GetRequiredService<IOpsSelfCheckSource>();

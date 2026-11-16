@@ -2,7 +2,7 @@
 """Select the trunk sha the nightly container build images: the newest CERTIFIED one.
 
 honua-io/honua-release#376 R18 pins a server candidate only when the sha is both imaged
-(`nightly-<sha7>`, `nightly-aot-<sha7>`, `nightly-lambda-aot-<sha7>-<arch>`) and certified by
+(`nightly-<sha7>`, `nightly-aot-<sha7>`) and certified by
 a completed full-matrix `ci.yml` run. The nightly used to image HEAD-at-cron, which rarely
 had a completed full matrix, while the sha that did certify was never imaged: the two sets
 stopped intersecting on 2026-09-16 and the resolver had no qualifying candidate for 18 days.

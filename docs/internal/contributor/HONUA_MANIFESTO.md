@@ -18,14 +18,13 @@ Honua is the antidote: GIS democratized. We bring broad compatibility, cloud-nat
 
 - Broad compatibility: Esri FeatureServer + MapServer + OGC API Features + OData.
 - Minimal switching cost: Esri import and drop-in interoperability.
-- Cloud-native by design: efficient infra with optional serverless paths.
+- Cloud-native by design: efficient infra.
 - Ops-friendly: observability, predictable upgrades, reliable rollouts.
 - Cost-efficient: lean infrastructure and transparent ownership.
 
 ## Cloud-native commitments
 
 - First-class deployment options: Docker, Kubernetes (Helm), and Terraform-based cloud deployments.
-- Serverless-ready: optional deployment on AWS Lambda.
 - Efficient by default: scale down cleanly and avoid heavyweight operational overhead.
 
 ## The principles

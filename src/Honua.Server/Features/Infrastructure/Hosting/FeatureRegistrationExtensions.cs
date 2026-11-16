@@ -222,7 +222,7 @@ internal static class FeatureRegistrationExtensions
         // Durable isolated shadow-topology rebuild worker + self-healing reconciler
         // (#2718/#2720). Self-gates on the routing rebuild store (Postgres-only) and the
         // execution-job store both being registered above.
-        Honua.Server.Features.Admin.Routing.NetworkTopologyRebuildServiceCollectionExtensions.AddNetworkTopologyRebuildJobs(services, configuration);
+        Honua.Server.Features.Admin.Routing.NetworkTopologyRebuildServiceCollectionExtensions.AddNetworkTopologyRebuildJobs(services);
         services.AddAnalysisContent(configuration);
         services.AddTemporalHistory();
         services.AddAnalysisReporting(configuration);
@@ -250,7 +250,7 @@ internal static class FeatureRegistrationExtensions
         services.AddStudioPackageLifecycle(configuration);
         services.TryAddScoped<Honua.Infrastructure.Security.StudioEndpointAuthorization>();
         // Server-side deliverable export: render a Studio map/dashboard/report content version to a
-        // shareable PDF/PNG. Reuses the SkiaSharp raster/font surface (the headless Lambda
+        // shareable PDF/PNG. Reuses the SkiaSharp raster/font surface (the headless
         // fontconfig/freetype infra from #1728) and the canonical Studio lifecycle store; PDFs are
         // composed via SkiaSharp's SKDocument (no new PDF dependency).
         // Scoped (not Singleton): the exporter consumes the scoped IStudioPackageLifecycleService,

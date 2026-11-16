@@ -84,7 +84,7 @@ definition must use that implementation and share the database and
 connection-encryption key material. Advancing only the API image is insufficient.
 Use immutable images and a versioned job definition when qualifying the rollout.
 
-A Lambda host without a compatible remote durable runner returns the existing
+A host that reports a serverless runtime and has no compatible remote durable runner returns the existing
 typed 503 (`durable-runner-required`) for large publishes, including Redis-off
 deployments. A long-lived host retains the local durable runner or its in-process
 fallback. Tables at or below the threshold retain synchronous publication.

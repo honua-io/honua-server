@@ -107,7 +107,7 @@ public sealed class CloudWatchDeployTelemetryProviderEvaluatorTests
         var decision = await evaluator.EvaluateAsync(CreateOperation(new Dictionary<string, string>
         {
             ["telemetry.connection"] = "prod-cw",
-            ["telemetry.policy"] = "aws-lambda-canary",
+            ["telemetry.policy"] = "aws-alb-canary",
             ["telemetry.prometheus.canary_job"] = "honua-canary"
         }));
 

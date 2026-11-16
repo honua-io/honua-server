@@ -104,13 +104,8 @@ internal static class OperationsServiceCollectionExtensions
                     descriptor.ImplementationInstance is not Honua.Core.Features.ControlPlane.UnavailableOperationProposalStore))
             {
                 services.AddHostedService<OperationRuntimeStartupValidator>();
-                // Janitor sweeps open Redis and the database on an interval. The event-handler
-                // Lambdas are invoked to run one tick, then release their pool (honua-server#6515).
-                if (ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(configuration))
-                {
-                    services.AddHostedService<PlannedProposalReconciler>();
-                    services.AddHostedService<QueuedOperationReconciler>();
-                }
+                services.AddHostedService<PlannedProposalReconciler>();
+                services.AddHostedService<QueuedOperationReconciler>();
             }
         }
         services.TryAddSingleton<IOperationEnvelopeFactory>(sp =>

@@ -18,8 +18,6 @@ internal static class ServerInstanceIdentitySources
 {
     public const string Configuration = "configuration";
 
-    public const string AwsLambda = "aws-lambda";
-
     public const string AwsEcsTask = "aws-ecs-task";
 
     public const string AwsEcsContainer = "aws-ecs-container";
@@ -71,11 +69,6 @@ internal sealed class ServerInstanceIdentity : IServerInstanceIdentity
         if (Sanitize(configuration[ConfigurationKey]) is { } configured)
         {
             return new(configured, ServerInstanceIdentitySources.Configuration, startedAt);
-        }
-
-        if (Sanitize(environment("AWS_LAMBDA_LOG_STREAM_NAME")) is { } lambda)
-        {
-            return new(lambda, ServerInstanceIdentitySources.AwsLambda, startedAt);
         }
 
         if (TryResolveEcs(environment("ECS_CONTAINER_METADATA_URI_V4"), out var ecsId, out var ecsSource))

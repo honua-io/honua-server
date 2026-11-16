@@ -502,16 +502,6 @@ public sealed class ReleaseImageConvergenceTests
 
         var observed = await ecsGitOps.ObserveAsync(EcsOperation(Digest));
         observed.Status.Should().Be(WorkflowOperationStatus.ManualInterventionRequired);
-
-        var lambdaGitOps = new AwsLambdaGitOpsDeployBackend(
-            new DigestLambdaAliasClient(),
-            NullLogger<AwsLambdaGitOpsDeployBackend>.Instance);
-        var lambdaObserved = await lambdaGitOps.ObserveAsync(LambdaOperation("41") with
-        {
-            ProviderOperationId = null,
-            Status = WorkflowOperationStatus.Reconciling
-        });
-        lambdaObserved.Status.Should().NotBe(WorkflowOperationStatus.ManualInterventionRequired);
     }
 
     private static WorkflowOperationRecord Checkpointed(WorkflowOperationRecord operation, Honua.Core.Features.ControlPlane.Abstractions.DeployCheckpoint checkpoint)
@@ -565,31 +555,6 @@ public sealed class ReleaseImageConvergenceTests
         IReadOnlyDictionary<string, string>? parameters = null,
         string? currentRevision = CurrentTaskDef)
         => Operation(EcsSpec(desired, parameters) with { CurrentRevision = currentRevision }, "production:prod-ecs");
-
-    private static Dictionary<string, string> LambdaParameters()
-        => new(StringComparer.Ordinal)
-        {
-            ["lambda.alias_name"] = "live",
-            ["lambda.function_name"] = "honua-prod-lambda",
-            ["aws.region"] = "us-east-1"
-        };
-
-    private static DeployOperationSpec LambdaSpec(string desired, IReadOnlyDictionary<string, string>? parameters = null)
-        => new()
-        {
-            TargetId = "prod-lambda",
-            TargetKind = DeployTargetKind.AwsLambda,
-            Backend = "honua-gitops-aws-lambda",
-            Environment = "production",
-            TargetName = "honua-prod-lambda",
-            ArtifactReference = Digest,
-            DesiredRevision = desired,
-            RequiresOutOfBandMigrations = true,
-            Parameters = parameters ?? LambdaParameters()
-        };
-
-    private static WorkflowOperationRecord LambdaOperation(string desired, IReadOnlyDictionary<string, string>? parameters = null)
-        => Operation(LambdaSpec(desired, parameters) with { CurrentRevision = "41" }, "production:prod-lambda");
 
     private static WorkflowOperationRecord Operation(DeployOperationSpec spec, string partition)
         => new()
@@ -811,37 +776,4 @@ public sealed class ReleaseImageConvergenceTests
             });
         }
     }
-
-    private sealed class DigestLambdaAliasClient : IAwsLambdaAliasClient
-    {
-        public AwsLambdaAliasState CurrentState { get; set; } = new()
-        {
-            AliasName = "live",
-            AliasArn = "arn:aws:lambda:us-east-1:123456789012:function:honua:live",
-            FunctionVersion = "41"
-        };
-
-        public string? LastUpdatedVersion { get; private set; }
-
-        public int UpdateCount { get; private set; }
-
-        public Task<AwsLambdaAliasState> GetAliasAsync(string functionName, string aliasName, string? region, string? serviceUrl = null, CancellationToken cancellationToken = default)
-            => Task.FromResult(CurrentState);
-
-        public Task<AwsLambdaAliasState> UpdateAliasAsync(
-            string functionName,
-            string aliasName,
-            string functionVersion,
-            IReadOnlyDictionary<string, double>? additionalVersionWeights,
-            string? region,
-            string? serviceUrl = null,
-            CancellationToken cancellationToken = default)
-        {
-            UpdateCount++;
-            LastUpdatedVersion = functionVersion;
-            CurrentState = CurrentState with { FunctionVersion = functionVersion };
-            return Task.FromResult(CurrentState);
-        }
-    }
-
 }

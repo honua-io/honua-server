@@ -12,7 +12,6 @@ internal sealed class DegradedStartupContext
     private volatile string? _reason;
     private volatile string? _recoveryFailure;
     private volatile string? _reasonCode;
-    private volatile Func<TimeSpan, CancellationToken, Task>? _readinessProbeRecovery;
 
     public bool IsDegraded => Volatile.Read(ref _degraded) == 1;
 
@@ -62,22 +61,4 @@ internal sealed class DegradedStartupContext
     }
 
     public void MarkRecoveryAbandoned(string failure) => _recoveryFailure = failure;
-
-    // The probe attempt must not throw for a failed connect; a host that never registers one leaves the probe as a status report.
-    internal void RegisterReadinessProbeRecovery(Func<TimeSpan, CancellationToken, Task> recover)
-    {
-        ArgumentNullException.ThrowIfNull(recover);
-        _readinessProbeRecovery = recover;
-    }
-
-    internal async Task TryRecoverOnReadinessProbeAsync(TimeSpan budget, CancellationToken cancellationToken)
-    {
-        var recover = _readinessProbeRecovery;
-        if (recover is null || !IsAwaitingDatabase || RecoveryFailure is not null)
-        {
-            return;
-        }
-
-        await recover(budget, cancellationToken);
-    }
 }

@@ -88,13 +88,8 @@ internal static class AlertsServiceCollectionExtensions
         // health-state source, so the dispatch-backlog health check reads the live snapshot.
         services.AddSingleton<AlertDispatchBackgroundService>();
         services.AddSingleton<IAlertDispatchHealth>(sp => sp.GetRequiredService<AlertDispatchBackgroundService>());
-        // Evaluation, dispatch, and the audit reconciler are polling loops that each take a
-        // pooled connection. An event-handler Lambda cannot spare them from its pool of 2.
-        if (ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(configuration))
-        {
-            services.AddHostedService(sp => sp.GetRequiredService<AlertEvaluationBackgroundService>());
-            services.AddHostedService(sp => sp.GetRequiredService<AlertDispatchBackgroundService>());
-        }
+        services.AddHostedService(sp => sp.GetRequiredService<AlertEvaluationBackgroundService>());
+        services.AddHostedService(sp => sp.GetRequiredService<AlertDispatchBackgroundService>());
 
         // Alert domain audit outbox (#3865). Registered unconditionally: the operator
         // lifecycle endpoints are mapped regardless of the geofence capability flag,
@@ -104,10 +99,7 @@ internal static class AlertsServiceCollectionExtensions
         services.AddScoped<AlertAuditOutboxCompleter>();
         services.AddScoped<IAlertAuditCompleter>(sp => sp.GetRequiredService<AlertAuditOutboxCompleter>());
         services.AddSingleton<AlertAuditOutboxReconciler>();
-        if (ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(configuration))
-        {
-            services.AddHostedService(sp => sp.GetRequiredService<AlertAuditOutboxReconciler>());
-        }
+        services.AddHostedService(sp => sp.GetRequiredService<AlertAuditOutboxReconciler>());
 
         return services;
     }

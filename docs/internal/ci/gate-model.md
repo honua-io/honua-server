@@ -1071,8 +1071,8 @@ may therefore prove over 10 on the next full run; the cost is a PR shard of abou
 ### Standalone tooling in affected producer builds
 
 The affected producer keeps solution members in its managed solution filter. The
-Lambda deployment driver and MCP manifest generator are explicit standalone
-projects: when selected, each restores and builds by its own project path before
+MCP manifest generator is an explicit standalone
+project: when selected, it restores and builds by its own project path before
 managed outputs are published. Restore and build failures remain gating, with
 the same warnings, analyzers and graph-build settings as the solution build.
 Unknown projects outside the solution still fail planning; test selection is unchanged.

@@ -42,7 +42,7 @@ workflow:
     -
       phrase: "serverless"
       interpretations:
-        - "Lambda serving"
+        - "request-scoped serving"
         - "remote background execution"
         - "scale-to-zero infrastructure"
       clarify: "Which work must survive a request ending or a serving host restart?"
@@ -72,7 +72,7 @@ workflow:
       effect: "read"
       effectTarget: "observation"
       preconditions:
-        - "Identify ECS, EKS, Lambda, or local serving and any separate job backend."
+        - "Identify ECS, EKS, or local serving and any separate job backend."
         - "Before first installation, inspect the host and documented artifact requirements with its deployment tools; honua_list_capabilities applies only when a server already exists."
       authorization:
         - "Operator may inspect the named environment."
@@ -169,7 +169,7 @@ MCP binding applies to an existing deployment only; discover runtime capabilitie
 after a new server starts. A Layer is not a prerequisite to connect an
 agent or register the first service.
 
-Inspect the pinned artifact and dependency requirements before provisioning. ECS and EKS serve containers; Lambda has a target-specific artifact and request lifecycle. Batch can execute jobs for a serving host, but is not the map endpoint. Record what is actually configured rather than inferring capability from a cloud product name.
+Inspect the pinned artifact and dependency requirements before provisioning. ECS and EKS serve containers. Batch can execute jobs for a serving host, but is not the map endpoint. Record what is actually configured rather than inferring capability from a cloud product name.
 
 Apply only within the authorized environment. Preserve a configuration snapshot, revision, and ownership inventory. Verify readiness, the serving identity, and persistence through the lifecycle users expect. A restart check must retrieve previously committed state, not recreate it.
 

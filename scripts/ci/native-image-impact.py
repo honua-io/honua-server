@@ -39,18 +39,16 @@ TERMINAL_CONCLUSIONS = {
     "stale",
     "startup_failure",
 }
-SERVING_VARIANTS = ("generic", "lambda")
+SERVING_VARIANTS = ("generic",)
 IMAGE_INPUT_TREES = ("merge", "head")
 IMAGE_INPUT_CLASSES = (
     "serving_generic",
-    "serving_lambda",
     "worker",
 )
 TREE_ENTRY = re.compile(rb"^([0-7]{6}) (blob|commit) ([0-9a-f]{40})\t(.*)$", re.DOTALL)
 RISK_CLASSES = (
     "server_aot_compile",
     "generic_final_rootfs",
-    "lambda_final_rootfs",
     "worker_managed_graph",
     "worker_native_rootfs",
     "worker_vulnerability",
@@ -258,7 +256,7 @@ def _legacy_serving_routes_from_workflow(path: Path) -> dict[str, list[str]]:
     starts = [index for index, line in enumerate(lines) if line.strip() == 'case "$path" in']
     if len(starts) != 1:
         raise PolicyError("serving workflow must contain one legacy variant case")
-    routes = {name: [] for name in ("common", "generic", "lambda")}
+    routes: dict[str, list[str]] = {name: [] for name in SERVING_VARIANTS}
     current: list[str] | None = None
     outputs: set[str] = set()
     ended = False
@@ -279,19 +277,16 @@ def _legacy_serving_routes_from_workflow(path: Path) -> dict[str, list[str]]:
                     raise PolicyError("serving workflow variant case contains an unsafe pattern")
                 current.append(pattern[:-1] + "**" if pattern.endswith("/*") else pattern)
             continue
-        assignment = re.fullmatch(r"(generic|lambda)=true", value)
-        if assignment:
+        assignment = re.fullmatch(r"([a-z]+)=true", value)
+        if assignment and assignment.group(1) in routes:
             outputs.add(assignment.group(1))
             continue
         if value != ";;":
             raise PolicyError("serving workflow variant case contains an unknown action")
-        if outputs == {"generic", "lambda"}:
-            route = "common"
-        elif len(outputs) == 1:
-            route = next(iter(outputs))
-        else:
+        if not outputs:
             raise PolicyError("serving workflow variant case has an unsupported decision")
-        routes[route].extend(current)
+        for route in sorted(outputs):
+            routes[route].extend(current)
         current = None
     if not ended or current is not None or any(not patterns for patterns in routes.values()):
         raise PolicyError("serving workflow variant case is incomplete")
@@ -299,11 +294,7 @@ def _legacy_serving_routes_from_workflow(path: Path) -> dict[str, list[str]]:
 
 
 def _validate_legacy_serving_routes(path: Path, legacy: dict[str, Any]) -> None:
-    expected = {
-        "common": legacy["serving_common_patterns"],
-        **legacy["serving_variant_patterns"],
-    }
-    if _legacy_serving_routes_from_workflow(path) != expected:
+    if _legacy_serving_routes_from_workflow(path) != legacy["serving_variant_patterns"]:
         raise PolicyError("serving legacy variant routes differ from authoritative workflow")
 
 
@@ -333,8 +324,8 @@ def validate_policy(repo: Path, policy: dict[str, Any]) -> None:
     if missing:
         raise PolicyError(f"policy is missing keys: {', '.join(missing)}")
     variants = policy["serving_variant_patterns"]
-    if set(variants) != {"generic", "lambda"}:
-        raise PolicyError("serving variants must be generic and lambda")
+    if set(variants) != set(SERVING_VARIANTS):
+        raise PolicyError(f"serving variants must be {', '.join(SERVING_VARIANTS)}")
     for name, patterns in {
         "common_managed_patterns": policy["common_managed_patterns"],
         "serving_external_patterns": policy["serving_external_patterns"],
@@ -347,8 +338,8 @@ def validate_policy(repo: Path, policy: dict[str, Any]) -> None:
             raise PolicyError(f"{name} must be a non-empty duplicate-free list")
 
     # A variant pattern that stops resolving (a renamed Dockerfile, a moved
-    # host directory) would silently collapse two variants onto one input set
-    # and make one variant's image evidence look reusable for another.
+    # host directory) would silently drop that input from the variant's input
+    # set and make stale image evidence look reusable.
     routed: set[str] = set()
     for name, patterns in variants.items():
         for pattern in patterns:
@@ -370,25 +361,18 @@ def validate_policy(repo: Path, policy: dict[str, Any]) -> None:
     project_closure(repo, policy["roots"]["worker"], policy["global_projects"])
 
     legacy = policy["legacy"]
-    common = legacy.get("serving_common_patterns")
     legacy_variants = legacy.get("serving_variant_patterns")
-    if not isinstance(common, list) or not common or len(common) != len(set(common)):
-        raise PolicyError("legacy serving common patterns must be non-empty and duplicate-free")
-    if not isinstance(legacy_variants, dict) or set(legacy_variants) != {"generic", "lambda"}:
-        raise PolicyError("legacy serving variants must be generic and lambda")
+    if not isinstance(legacy_variants, dict) or set(legacy_variants) != set(SERVING_VARIANTS):
+        raise PolicyError(f"legacy serving variants must be {', '.join(SERVING_VARIANTS)}")
     for name, patterns in legacy_variants.items():
         if not isinstance(patterns, list) or not patterns or len(patterns) != len(set(patterns)):
             raise PolicyError(
                 f"legacy serving variant {name} patterns must be non-empty and duplicate-free"
             )
-    routed_patterns = common + [
-        pattern
-        for name in ("generic", "lambda")
-        for pattern in legacy_variants[name]
-    ]
-    if len(routed_patterns) != len(set(routed_patterns)):
-        raise PolicyError("legacy serving variant routes overlap")
-    if set(routed_patterns) != set(legacy["serving_patterns"]):
+    routed_patterns = {
+        pattern for name in SERVING_VARIANTS for pattern in legacy_variants[name]
+    }
+    if routed_patterns != set(legacy["serving_patterns"]):
         raise PolicyError("legacy serving variant routes do not cover the workflow trigger")
     _validate_legacy_serving_routes(repo / legacy["serving_workflow"], legacy)
     for kind in ("serving", "worker"):
@@ -630,15 +614,9 @@ def evaluate(
         risk_classes[name]
         for name in ("worker_managed_graph", "worker_native_rootfs", "worker_vulnerability")
     )
-    legacy_common = bool(
-        matching_paths(paths, policy["legacy"]["serving_common_patterns"])
-    )
     legacy_serving_variants = {
-        name: legacy_common
-        or bool(
-            matching_paths(
-                paths, policy["legacy"]["serving_variant_patterns"][name]
-            )
+        name: bool(
+            matching_paths(paths, policy["legacy"]["serving_variant_patterns"][name])
         )
         for name in SERVING_VARIANTS
     }

@@ -101,12 +101,7 @@ public sealed class PostgresSessionLockConnectionsTests
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
     public void AddPostgreSqlServices_LongLivedHost_KeepsSessionLocksPooled()
-        => ResolveRegistered(lambdaFunctionName: null).ReleaseSessionOnClose.Should().BeFalse();
-
-    [UnitTest]
-    [Operation(Operations.TestInfrastructure)]
-    public void AddPostgreSqlServices_Lambda_ReleasesSessionLocksOnClose()
-        => ResolveRegistered(lambdaFunctionName: "honua-api").ReleaseSessionOnClose.Should().BeTrue();
+        => ResolveRegistered().ReleaseSessionOnClose.Should().BeFalse();
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
@@ -135,13 +130,12 @@ public sealed class PostgresSessionLockConnectionsTests
             .SessionSettingsSql.Should().BeNull();
     }
 
-    private static PostgresSessionLockConnections ResolveRegistered(string? lambdaFunctionName)
+    private static PostgresSessionLockConnections ResolveRegistered()
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["ConnectionStrings:DefaultConnection"] = "Host=localhost;Database=honua_test;Username=honua;Password=test",
-                ["AWS_LAMBDA_FUNCTION_NAME"] = lambdaFunctionName,
             })
             .Build();
         var services = new ServiceCollection();

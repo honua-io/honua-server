@@ -11,7 +11,7 @@ lease across tasks and process restarts. Each task checks every five seconds;
 only the lease winner sends the metric. Failed database acquisition sends no
 metric. A failed CloudWatch request retains the lease until expiry so another
 task cannot flood the metric during a partial failure. Each attempt has a
-10-second deadline. Lambda background polling profiles do not start this worker.
+10-second deadline.
 
 The task role needs `cloudwatch:PutMetricData`, restricted by the
 `cloudwatch:namespace` condition to `Honua/Operations`. The regional Launch Stack

@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using Honua.ControlPlane;
 using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Infrastructure.Configuration;
 using Microsoft.Extensions.Options;
@@ -11,7 +10,7 @@ namespace Honua.Infrastructure.Monitoring;
 
 internal static class OpsSelfCheckRegistration
 {
-    public static void AddOpsSelfChecks(this IServiceCollection services, IConfiguration configuration)
+    public static void AddOpsSelfChecks(this IServiceCollection services)
     {
         services.AddHttpClient(OpsSelfCheckSource.HttpClientName)
             .ConfigurePrimaryHttpMessageHandler(PublicHealthCheckHttpHandler.Create);
@@ -23,10 +22,7 @@ internal static class OpsSelfCheckRegistration
             cancellationToken => ReadProvidersAsync(sp, cancellationToken),
             sp.GetRequiredService<OpsSelfCheckEnvironment>()));
         services.AddSingleton<OpsSelfChecks>();
-        if (ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(configuration))
-        {
-            services.AddHostedService<OpsSelfCheckSampler>();
-        }
+        services.AddHostedService<OpsSelfCheckSampler>();
     }
 
     private static async Task<IReadOnlyList<OidcProviderRegistration>> ReadProvidersAsync(

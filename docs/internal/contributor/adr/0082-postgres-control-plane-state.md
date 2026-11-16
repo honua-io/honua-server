@@ -235,8 +235,8 @@ deployment needs no Redis. 4. The rest of D. 5. E and F. The branch is coherent 
 
 The job branch registers `JobStoreDatabase` and the job stores at every host and has deleted the
 Redis job stores. Left for step 3 here: the remaining Redis block in `Program.cs`, the Redis-named
-causes and fields of `DurableJobSubstrateOptions`, and the control-plane Lambda event path
-(`ControlPlaneEventHandler`, `ControlPlaneLambdaEventTargets.RunBackstopAsync`), which resolves the
+causes and fields of `DurableJobSubstrateOptions`, and the control-plane event path
+(`ControlPlaneEventHandler`), which resolves the
 workflow operation store and must move to the PostgreSQL one in the same change that deletes
 `RedisWorkflowOperationStore`. `operations.proposals` becomes available through
 `CapabilityManifestOptionsSnapshot.ProposalStoreAvailable` once the PostgreSQL proposal store is

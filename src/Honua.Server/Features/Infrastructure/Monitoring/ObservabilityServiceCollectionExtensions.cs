@@ -4,7 +4,6 @@
 using System.IO.Compression;
 using Honua.Server.Features.Infrastructure.Monitoring;
 using Honua.Ai.Protocols.Mcp.Tools;
-using Honua.ControlPlane;
 using Honua.Core.Features.Caching.Abstractions;
 using Honua.Core.Features.Infrastructure.Monitoring;
 using Honua.Core.Features.Observability.Abstractions;
@@ -67,7 +66,7 @@ internal static class ObservabilityServiceCollectionExtensions
         ConfigureResponseCompression(services);
 
         AddOperateObservability(services);
-        services.AddOpsSelfChecks(configuration);
+        services.AddOpsSelfChecks();
 
         // Ops-health snapshot composer + deterministic ops-findings engine (ADR-0060 WS4 / #2457).
         // Both are scoped because they compose the scoped deploy-preflight probe.
@@ -121,19 +120,13 @@ internal static class ObservabilityServiceCollectionExtensions
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<OpsHealthFlushSignal>();
         services.AddScoped<OpsHealthHistoryService>();
-        // The sampler reads and writes the Postgres rollup store on an interval. An event-handler
-        // Lambda is frozen between invocations and releases its pool when the request ends, so the
-        // loop must not resume on the next thaw and hold a connection past that release.
-        if (ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(configuration))
-        {
-            services.AddHostedService<OpsHealthRollupSampler>();
+        services.AddHostedService<OpsHealthRollupSampler>();
 #if !HONUA_EXCLUDE_AWS
-            if (services.AddAwsOpsEventQueue(configuration))
-            {
-                services.AddHostedService<OpsEventIngestionService>();
-            }
-#endif
+        if (services.AddAwsOpsEventQueue(configuration))
+        {
+            services.AddHostedService<OpsEventIngestionService>();
         }
+#endif
 
         // Aggregated operate-status surface (A12): composes the ops-health snapshot + findings into
         // one server-authoritative verdict, and binds the SLO/error-budget contract.

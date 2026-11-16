@@ -23,7 +23,7 @@ A capability key names a server contract. The existing [capability concepts](../
 
 A deployment profile selects permitted capability keys; runtime licensing remains a separate check. Effective availability also depends on backend configuration and the caller's [permissions](permissions.md). A documentation page or advertised tool alone does not prove successful execution.[^contract]
 
-“Supported on Lambda” needs the specific operation and configured runner, not just the hosting label. “The tool is listed” does not prove its persistent service is composed.
+“Supported on ECS” needs the specific operation and configured runner, not just the hosting label. “The tool is listed” does not prove its persistent service is composed.
 
 Before [analysis](../../guides/workflows/analyze-features.md) or [installation](../../guides/workflows/install-configure.md), inspect the actual server's discovery and structured limitations. Preserve preview or experimental status; this knowledge graph does not promote a feature to general availability.
 

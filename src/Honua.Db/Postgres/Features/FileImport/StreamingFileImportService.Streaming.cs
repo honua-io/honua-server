@@ -35,8 +35,7 @@ internal sealed partial class StreamingFileImportService
         double? coordinateEpoch = null)
     {
         await using var lease = await OpenConnectionAsync(cancellationToken);
-        // The whole import holds the replace session lock below. On Lambda it runs on an unpooled
-        // connection, so closing it ends the RDS Proxy-pinned session (honua-server#6765).
+        // The whole import holds the replace session lock on this connection.
         await using var session = await _sessionLockConnections
             .OpenAsync(lease, cancellationToken, hasCallerTransaction: lease.Transaction is not null)
             .ConfigureAwait(false);

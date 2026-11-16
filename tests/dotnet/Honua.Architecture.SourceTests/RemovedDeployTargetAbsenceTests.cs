@@ -55,16 +55,56 @@ public sealed partial class RemovedDeployTargetAbsenceTests
     [ArchitectureTest]
     public void Projects_ShouldNotReferenceTheYarpReverseProxyPackage()
     {
-        var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
-        var projectFiles = ProjectFilePatterns
-            .SelectMany(pattern => Directory.EnumerateFiles(repositoryRoot, pattern, SearchOption.TopDirectoryOnly)
-                .Concat(ProjectRoots.SelectMany(root => Directory.EnumerateFiles(Path.Join(repositoryRoot, root), pattern, SearchOption.AllDirectories))))
-            .Where(path => !IsBuildOutput(path))
-            .ToArray();
+        var projectFiles = ProjectFiles();
 
         projectFiles.Should().NotBeEmpty();
         projectFiles.Where(path => File.ReadAllText(path).Contains("Yarp.ReverseProxy", StringComparison.OrdinalIgnoreCase))
             .Should().BeEmpty("the embedded reverse proxy package may not be referenced by any project or props file");
+    }
+
+    [ArchitectureTest]
+    public void Repository_ShouldNotShipLambdaImageAssets()
+    {
+        var docker = Path.Join(ArchitectureTestHelpers.ResolveRepositoryRoot(), "docker");
+
+        Directory.EnumerateFiles(docker, "Dockerfile.lambda*").Should().BeEmpty();
+        Directory.Exists(Path.Join(docker, "cloud", "lambda")).Should().BeFalse();
+    }
+
+    [ArchitectureTest]
+    public void Source_ShouldNotNameLambdaDeployBackendOrHostAdapterFilesOrTypes()
+    {
+        var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
+        var files = ScannedRoots
+            .SelectMany(root => Directory.EnumerateFiles(Path.Join(repositoryRoot, root), "*", SearchOption.AllDirectories))
+            .Where(path => !IsBuildOutput(path))
+            .ToArray();
+
+        files.Where(path => LambdaTargetName().IsMatch(Path.GetFileName(path)))
+            .Should().BeEmpty("no file under src/ or docker/ may be named for a Lambda deploy backend or host adapter");
+        files.Where(path => path.EndsWith(".cs", StringComparison.Ordinal))
+            .Where(path => LambdaTargetCode().IsMatch(File.ReadAllText(path)))
+            .Should().BeEmpty("no code under src/ may declare a Lambda deploy backend, host adapter or target kind");
+    }
+
+    [ArchitectureTest]
+    public void Projects_ShouldNotReferenceLambdaPackages()
+    {
+        var projectFiles = ProjectFiles();
+
+        projectFiles.Should().NotBeEmpty();
+        projectFiles.Where(path => LambdaPackage().IsMatch(File.ReadAllText(path)))
+            .Should().BeEmpty("no project or props file may reference the Lambda SDK or Lambda hosting packages");
+    }
+
+    private static string[] ProjectFiles()
+    {
+        var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
+        return ProjectFilePatterns
+            .SelectMany(pattern => Directory.EnumerateFiles(repositoryRoot, pattern, SearchOption.TopDirectoryOnly)
+                .Concat(ProjectRoots.SelectMany(root => Directory.EnumerateFiles(Path.Join(repositoryRoot, root), pattern, SearchOption.AllDirectories))))
+            .Where(path => !IsBuildOutput(path))
+            .ToArray();
     }
 
     private static bool IsBuildOutput(string path)
@@ -79,4 +119,13 @@ public sealed partial class RemovedDeployTargetAbsenceTests
 
     [GeneratedRegex(@"YarpRolling|SelfHostedRolling|SelfHostedProxy|SelfHostedDeploy", RegexOptions.CultureInvariant)]
     private static partial Regex RollingProxyName();
+
+    [GeneratedRegex(@"AwsLambda|Lambda(Alias|GitOps|TargetAddress|HostStop|Telemetry|Event|Connection)|Dockerfile\.lambda", RegexOptions.CultureInvariant)]
+    private static partial Regex LambdaTargetName();
+
+    [GeneratedRegex(@"\b(class|record|struct|interface|enum)\s+\w*(AwsLambda|Lambda(Alias|GitOps|TargetAddress|HostStop|Telemetry|Event|Connection))\w*|DeployTargetKind\.AwsLambda|\bAwsLambda\s*=", RegexOptions.CultureInvariant)]
+    private static partial Regex LambdaTargetCode();
+
+    [GeneratedRegex(@"AWSSDK\.Lambda|Amazon\.Lambda\.", RegexOptions.CultureInvariant)]
+    private static partial Regex LambdaPackage();
 }

@@ -673,7 +673,7 @@ internal static class ConfigurationValidationService
             // The PKCS#12 material carries the private key that decrypts the data-protection
             // key ring, so a literal bundle in appsettings*.json is at least as dangerous as
             // the password above. External sources only; aws/azure are allowed as well as env
-            // because the point of the key is to reference a secret bundle Lambda can read.
+            // because the point of the key is to reference a secret bundle the task role can read.
             ["Operations:SecretChannel:KeyRingCertificatePkcs12"] = _connectionSecretPrefixes,
             ["Operations:SecretChannel:KeyRingSecret"] = _resolvedAtStartupPrefixes,
             ["Monitoring:IntelligentAlerting:NotificationChannels:Email:Password"] = _envOnlyPrefixes,

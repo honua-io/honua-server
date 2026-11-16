@@ -32,33 +32,6 @@ internal sealed partial class OpsActionAdminConfigChangeApplier
         return new OpsActionOutcome("ecs-service", serviceName, $"Restarted ECS service '{serviceName}'.");
     }
 
-    private static async Task<OpsActionOutcome> RestartRegisteredLambdaAsync(
-        IServiceProvider services,
-        OpsActionRequest request,
-        CancellationToken cancellationToken)
-    {
-        RejectUnexpectedParameters(request);
-        var target = await RequireTargetAsync(services, request, cancellationToken).ConfigureAwait(false);
-        if (target.TargetKind != DeployTargetKind.AwsLambda)
-        {
-            throw new OpsActionException(WorkloadExecutorCodes.TargetKindMismatch);
-        }
-
-        var functionName = LambdaTargetAddress.ResolveFunctionName(target.TargetName, target.Parameters);
-        var aliasName = LambdaTargetAddress.ResolveAliasName(target.Parameters);
-        if (string.IsNullOrWhiteSpace(functionName))
-        {
-            throw new OpsActionException(WorkloadExecutorCodes.TargetMissing);
-        }
-
-        var region = LambdaTargetAddress.ResolveRegion(target.Parameters);
-        var serviceUrl = LambdaTargetAddress.ResolveServiceUrl(target.Parameters);
-        var executor = RequireExecutor(services);
-        await executor.RestartLambdaAliasAsync(functionName, aliasName, region, serviceUrl, cancellationToken)
-            .ConfigureAwait(false);
-        return new OpsActionOutcome("lambda-alias", $"{functionName}:{aliasName}", $"Restarted Lambda alias '{aliasName}'.");
-    }
-
     private static async Task<OpsActionOutcome> SetRegisteredConfigAsync(
         IServiceProvider services,
         OpsActionRequest request,

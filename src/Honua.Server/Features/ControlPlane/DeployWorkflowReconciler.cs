@@ -547,10 +547,10 @@ internal sealed partial class DeployWorkflowReconciler(
         // responses:
         //
         //   * TERMINAL/HARD failure — the backend returns Failed (ECS/Argo/GitOps SanitizedFailure) or
-        //     ManualInterventionRequired (e.g. Lambda when no prior version was captured). These are
-        //     deterministic; retrying cannot help. Escalate immediately so an operator is paged.
+        //     ManualInterventionRequired. These are deterministic; retrying cannot help. Escalate
+        //     immediately so an operator is paged.
         //
-        //   * TRANSIENT failure — the Lambda backend (and any backend that mirrors it) echoes the
+        //   * TRANSIENT failure — the backend echoes the
         //     operation's pre-rollback status (e.g. Reconciling/Submitted/Succeeded) with a "will
         //     retry" message on a throttle or other transient AWS error. The rollback did not take,
         //     but the next reconcile cycle can re-drive it. A single throttle must NOT abort self-

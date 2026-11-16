@@ -98,13 +98,8 @@ internal static class OrchestrationServiceCollectionExtensions
         }
 
         // Event/CDC trigger reconciler (object-store + change-feed probes). The change-feed
-        // probe reads Postgres. An event-handler Lambda must not keep that poller: it would
-        // resume on the next thaw and hold a connection after the invocation releases the pool.
-        // The scheduled-tick handler above still runs the cron tick when EventBridge asks.
-        if (ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(configuration))
-        {
-            services.AddHostedService<WorkflowEventTriggerBackgroundService>();
-        }
+        // probe reads Postgres.
+        services.AddHostedService<WorkflowEventTriggerBackgroundService>();
 
         return services;
     }

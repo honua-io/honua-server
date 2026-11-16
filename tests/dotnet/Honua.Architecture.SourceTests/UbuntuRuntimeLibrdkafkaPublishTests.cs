@@ -11,12 +11,6 @@ public sealed class UbuntuRuntimeLibrdkafkaPublishTests
     [
         "Dockerfile",
         "docker/Dockerfile.aot",
-        "docker/Dockerfile.lambda.aot",
-    ];
-
-    private static readonly string[] OtherServerPublishDockerfiles =
-    [
-        "docker/Dockerfile.lambda",
     ];
 
     [ArchitectureTest]
@@ -35,13 +29,6 @@ public sealed class UbuntuRuntimeLibrdkafkaPublishTests
             var contents = File.ReadAllText(Path.Join(repositoryRoot, relativePath));
             contents.Should().Contain("dotnet publish src/Honua.Server/Honua.Server.csproj", relativePath);
             contents.Should().Contain("-p:HonuaUbuntuRuntimePublish=true", relativePath);
-        }
-
-        foreach (var relativePath in OtherServerPublishDockerfiles)
-        {
-            var contents = File.ReadAllText(Path.Join(repositoryRoot, relativePath));
-            contents.Should().Contain("dotnet publish src/Honua.Server/Honua.Server.csproj", relativePath);
-            contents.Should().NotContain("HonuaUbuntuRuntimePublish", relativePath);
         }
     }
 }

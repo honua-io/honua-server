@@ -11,7 +11,6 @@ using Honua.Core.Features.RateLimiting.Domain;
 using Honua.Infrastructure.Authentication.ClientCertificates;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Monitoring;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Honua.Server.Tests.Infrastructure;
@@ -324,7 +323,7 @@ public sealed class PostgresConfigurationStoreTests(DatabaseFixtureAdapter datab
         services.AddSingleton<IOidcRuntimeProviderSource>(registry);
         services.AddSingleton<ConfigurationRuntimeRefresh>();
         services.Configure<OidcAuthenticationOptions>(options => options.Enabled = true);
-        services.AddOpsSelfChecks(new ConfigurationBuilder().Build());
+        services.AddOpsSelfChecks();
         using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
         var source = provider.GetRequiredService<IOpsSelfCheckSource>();
         var configured = new OidcProviderConfiguration

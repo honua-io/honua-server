@@ -76,15 +76,6 @@
       "testAttributes": 1
     },
     {
-      "original": "tests/dotnet/Honua.Architecture.Tests/LambdaAotDockerfileTests.cs",
-      "current": "tests/dotnet/Honua.Architecture.SourceTests/LambdaAotDockerfileTests.cs",
-      "namespace": "Honua.Architecture.Tests",
-      "classes": [
-        "LambdaAotDockerfileTests"
-      ],
-      "testAttributes": 3
-    },
-    {
       "original": "tests/dotnet/Honua.Architecture.Tests/SceneIsolationTests.cs",
       "current": "tests/dotnet/Honua.Architecture.SourceTests/SceneIsolationTests.cs",
       "namespace": "Honua.Architecture.Tests",
@@ -137,15 +128,6 @@
         "HonuaAiIsolationTests"
       ],
       "testAttributes": 2
-    },
-    {
-      "original": "tests/dotnet/Honua.Architecture.Tests/CloudDeploymentLambdaArchitectureTests.cs",
-      "current": "tests/dotnet/Honua.Architecture.SourceTests/CloudDeploymentLambdaArchitectureTests.cs",
-      "namespace": "Honua.Architecture.Tests",
-      "classes": [
-        "CloudDeploymentLambdaArchitectureTests"
-      ],
-      "testAttributes": 1
     },
     {
       "original": "tests/dotnet/Honua.Architecture.Tests/BasicArchitectureTests.cs",
@@ -243,15 +225,6 @@
       "namespace": "Honua.Architecture.Tests",
       "classes": [
         "PackageGovernanceTests"
-      ],
-      "testAttributes": 2
-    },
-    {
-      "original": "tests/dotnet/Honua.Architecture.Tests/LambdaJitDockerfileTests.cs",
-      "current": "tests/dotnet/Honua.Architecture.SourceTests/LambdaJitDockerfileTests.cs",
-      "namespace": "Honua.Architecture.Tests",
-      "classes": [
-        "LambdaJitDockerfileTests"
       ],
       "testAttributes": 2
     },

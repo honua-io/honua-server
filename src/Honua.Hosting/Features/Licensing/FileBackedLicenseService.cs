@@ -322,7 +322,7 @@ internal sealed partial class FileBackedLicenseService :
         }
 
         // Inline content takes precedence over a file path so the license can be
-        // delivered on a read-only/serverless filesystem (e.g. AWS Lambda).
+        // delivered on a read-only filesystem.
         if (!string.IsNullOrWhiteSpace(options.LicenseContent))
         {
             ApplyInlineLicenseContent(options.LicenseContent, options);

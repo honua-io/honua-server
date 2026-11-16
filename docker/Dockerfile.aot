@@ -11,8 +11,7 @@
 # libraries: ParquetSharp's ParquetSharpNative (the GeoParquet f=parquet encoder) and DuckDB's
 # libduckdb have no musl asset, so a musl RID publish copies the glibc binaries and
 # they cannot load. On Alpine every f=parquet request returned the typed 501, and gcompat +
-# libatomic loaded the library but segfaulted the server on the first request. The SDK digest
-# and the full-profile runtime-deps digest match docker/Dockerfile.lambda.aot.
+# libatomic loaded the library but segfaulted the server on the first request.
 ARG DOTNET_SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0.100-resolute@sha256:65f3c7c6a25a239ab3e6719f2896147e7b68242ff2d8818dd70498bde6ef8bea
 # The default (postgis) image is published with invariant globalization, so it uses the plain
 # chiseled base without ICU (about 41 MB less); stage-runtime.sh adds tzdata because IANA time
@@ -80,7 +79,7 @@ ARG HONUA_INCLUDE_ORACLE=false
 ARG HONUA_INCLUDE_SNOWFLAKE=false
 
 # SkiaSharp native asset (honua-server#4949): both RIDs publish
-# SkiaSharp.NativeAssets.Linux.NoDependencies, like docker/Dockerfile.lambda.aot. The
+# SkiaSharp.NativeAssets.Linux.NoDependencies. The
 # distro-linked linux-arm64 libSkiaSharp.so references uuid_* and FT_Get_BDF_Property but
 # declares no NEEDED entry for libuuid, libfreetype or libfontconfig, so no installed package
 # can satisfy it: the `ldd -r` gate below rejected every arm64 build. The NoDependencies asset

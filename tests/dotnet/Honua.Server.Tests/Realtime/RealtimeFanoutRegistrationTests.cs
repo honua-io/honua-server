@@ -54,7 +54,7 @@ public sealed partial class RealtimeFanoutProviderTests
     [UnitTest]
     public async Task Registration_MultiNode_ResolvesTheCrossNodeProviderAndTheTail()
     {
-        await using var provider = BuildServices(new() { ["Deployment:Mode"] = "MultiNode" }, hostsDatabasePollingLoops: true);
+        await using var provider = BuildServices(new() { ["Deployment:Mode"] = "MultiNode" });
 
         provider.GetRequiredService<IRealtimeFanoutProvider>().Capabilities.CrossNode.Should().BeTrue();
         provider.GetServices<IHostedService>().OfType<RealtimeTailBackgroundService>().Should().ContainSingle();
@@ -69,7 +69,7 @@ public sealed partial class RealtimeFanoutProviderTests
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Deployment:Mode"] = mode }).Build();
         var services = new ServiceCollection().AddLogging();
-        services.AddRealtimeFanout(configuration, hostsDatabasePollingLoops: true);
+        services.AddRealtimeFanout(configuration);
         await using var provider = services.BuildServiceProvider();
 
         var hosted = provider.GetServices<IHostedService>().ToArray();
@@ -79,15 +79,6 @@ public sealed partial class RealtimeFanoutProviderTests
             await service.StartAsync(CancellationToken.None);
             await service.StopAsync(CancellationToken.None);
         }
-    }
-
-    [UnitTest]
-    public async Task Registration_WithoutDatabasePollingLoops_RegistersNoTail()
-    {
-        await using var provider = BuildServices(new() { ["Deployment:Mode"] = "MultiNode" }, hostsDatabasePollingLoops: false);
-
-        provider.GetRequiredService<IRealtimeFanoutProvider>().Capabilities.CrossNode.Should().BeTrue();
-        provider.GetServices<IHostedService>().OfType<RealtimeTailBackgroundService>().Should().BeEmpty();
     }
 
     [UnitTest]
@@ -121,7 +112,6 @@ public sealed partial class RealtimeFanoutProviderTests
         // The raw setting is a secret reference; only the data source holds the resolved string.
         await using var provider = BuildServices(
             new() { ["Deployment:Mode"] = "MultiNode", ["ConnectionStrings:DefaultConnection"] = "secret-reference:honua/db" },
-            hostsDatabasePollingLoops: true,
             rawConnectionString: "secret-reference:honua/db");
 
         provider.GetRequiredService<RealtimeListener>().PollOnlyReason.Should().BeNull();
@@ -139,7 +129,7 @@ public sealed partial class RealtimeFanoutProviderTests
             database.ConnectionString, schemaHeadersEnabled: false, new ConnectionLimits());
         new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).Password.Should().NotBeNullOrEmpty();
         var services = new ServiceCollection().AddLogging().AddSingleton(dataSource);
-        services.AddRealtimeFanout(configuration, hostsDatabasePollingLoops: true);
+        services.AddRealtimeFanout(configuration);
         await using var provider = services.BuildServiceProvider();
         var listener = provider.GetRequiredService<RealtimeListener>();
         using var stopping = new CancellationTokenSource();
@@ -166,7 +156,7 @@ public sealed partial class RealtimeFanoutProviderTests
     {
         var configuration = new ConfigurationBuilder().Build();
         var services = new ServiceCollection().AddSingleton<IConfiguration>(configuration).AddLogging();
-        services.AddRealtimeFanout(configuration, hostsDatabasePollingLoops: false);
+        services.AddRealtimeFanout(configuration);
         await using var provider = services.BuildServiceProvider();
 
         provider.GetRequiredService<IOptionalRealtimeFanout>().Provider.Should().BeNull();
@@ -175,7 +165,7 @@ public sealed partial class RealtimeFanoutProviderTests
     [UnitTest]
     public async Task OptionalFanout_HostWithDatabase_ExposesTheProvider()
     {
-        await using var provider = BuildServices([], hostsDatabasePollingLoops: false);
+        await using var provider = BuildServices([]);
 
         provider.GetRequiredService<IOptionalRealtimeFanout>().Provider
             .Should().BeSameAs(provider.GetRequiredService<IRealtimeFanoutProvider>());
@@ -183,7 +173,6 @@ public sealed partial class RealtimeFanoutProviderTests
 
     private static ServiceProvider BuildServices(
         Dictionary<string, string?> settings,
-        bool hostsDatabasePollingLoops,
         string rawConnectionString = "Host=localhost;Database=honua;Username=u")
     {
         settings["ConnectionStrings:DefaultConnection"] = rawConnectionString;
@@ -193,7 +182,7 @@ public sealed partial class RealtimeFanoutProviderTests
             .AddLogging()
             .AddSingleton(_ => NpgsqlDataSource.Create("Host=localhost;Database=honua;Username=u"));
         services.AddSingleton(provider => new JobStoreDatabase(provider.GetRequiredService<NpgsqlDataSource>()));
-        services.AddRealtimeFanout(configuration, hostsDatabasePollingLoops);
+        services.AddRealtimeFanout(configuration);
         return services.BuildServiceProvider();
     }
 

@@ -35,7 +35,7 @@ public sealed class CollaborationRealtimeRelayTests
         {
             services.AddSingleton(dataSource);
         }
-        services.AddRealtimeFanout(new ConfigurationBuilder().Build(), hostsDatabasePollingLoops: true);
+        services.AddRealtimeFanout(new ConfigurationBuilder().Build());
         services.AddCollaborationSessionTransport();
         services.RemoveAll<NpgsqlDataSource>();
         await using var container = services.BuildServiceProvider();

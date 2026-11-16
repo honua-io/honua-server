@@ -83,9 +83,9 @@ public sealed class SchemaFloorRefusalExitTests
         start.Environment["ConnectionStrings__DefaultConnection"] = connectionString;
         start.Environment["DataSource__Provider"] = "postgis";
         start.Environment["HONUA_SKIP_MIGRATIONS"] = "true";
-        // Lambda turns degraded start on. SchemaExistsWithoutJournal must still refuse, not degrade
+        // Degraded start is on. SchemaExistsWithoutJournal must still refuse, not degrade
         // and not abort.
-        start.Environment["AWS_LAMBDA_FUNCTION_NAME"] = "honua-schema-floor";
+        start.Environment["HONUA_DB_DEGRADED_START"] = "true";
         start.Environment["HONUA_ADMIN_PASSWORD"] = "SchemaFloor-Refusal-1a";
         start.Environment["Security__ConnectionEncryption__MasterKey"] =
             "schema-floor-refusal-connection-encryption-key";

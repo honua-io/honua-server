@@ -99,8 +99,7 @@ internal sealed class BackgroundImportRunnerDecision : IBackgroundImportRunnerIn
     public static bool IsFrozenBetweenRequestsHost(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
-        return !string.IsNullOrWhiteSpace(configuration[AwsLambdaFunctionNameKey])
-            || ControlPlaneLambdaConnectionRelease.IsEventHandlerProfile(configuration);
+        return !string.IsNullOrWhiteSpace(configuration[AwsLambdaFunctionNameKey]);
     }
 
     // Custom-code and native profiles never qualify as the import workload.

@@ -111,12 +111,6 @@ internal static class OpsActionCatalog
                 CostRisk = OpsCostRisk.None,
                 SecurityRisk = OpsSecurityRisk.None,
             },
-            [OpsActionNames.RestartLambda] = HumanAction with
-            {
-                DataRisk = OpsDataRisk.None,
-                CostRisk = OpsCostRisk.None,
-                SecurityRisk = OpsSecurityRisk.None,
-            },
             [OpsActionNames.SetConfig] = HumanAction,
             ["data.delete"] = HumanAction with { DataRisk = OpsDataRisk.Irrecoverable },
             ["backup.delete"] = HumanAction with { DataRisk = OpsDataRisk.Irrecoverable },

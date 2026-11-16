@@ -19,7 +19,7 @@ Honua is configured entirely through environment variables (or the equivalent `a
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `HONUA_SETTINGS_DOCUMENT` (`Settings__Document`) | — (none) | `aws:secretsmanager:<name-or-arn>` of a secret whose value is a JSON object of configuration keys (nested objects map to `Section:Key`, arrays to `Section:0..n`, flat `Section__Key` names accepted). Loaded once at startup above `appsettings*.json` and below environment variables and the command line. Values may themselves be `aws:secretsmanager:` references. An unreadable, non-JSON, non-object or larger-than-64 KB document refuses startup; only the key count and the reference are logged. Use it to stay under the 4 KB AWS Lambda environment limit; see [Keep settings out of the 4 KB Lambda environment](../../guides/deploy/cloud-deployments.md#keep-settings-out-of-the-4-kb-lambda-environment). |
+| `HONUA_SETTINGS_DOCUMENT` (`Settings__Document`) | — (none) | `aws:secretsmanager:<name-or-arn>` of a secret whose value is a JSON object of configuration keys (nested objects map to `Section:Key`, arrays to `Section:0..n`, flat `Section__Key` names accepted). Loaded once at startup above `appsettings*.json` and below environment variables and the command line. Values may themselves be `aws:secretsmanager:` references. An unreadable, non-JSON, non-object or larger-than-64 KB document refuses startup; only the key count and the reference are logged. Use it where the environment is size-limited; see [Keep settings in a Secrets Manager document](../../guides/deploy/cloud-deployments.md#keep-settings-in-a-secrets-manager-document). |
 
 ## Ops autonomy
 
@@ -170,12 +170,12 @@ These settings bind from the `Mcp` section. See [Harden the MCP endpoint](../../
 | --- | --- | --- |
 | `Mcp__SessionIdleTimeout` | `00:30:00` | Sliding idle TTL for an MCP session. With a system database, this is also the life of the shared session record. |
 | `Mcp__StatelessSessionFallback` | `true` in Development, `false` elsewhere | Development convenience. Serves a well-formed but unknown `Mcp-Session-Id` without a session instead of returning `404`. |
-| `Mcp__SessionMode` | `Auto` | Session mode on a host without a system database: `Auto` (stateless on a multi-instance host such as Lambda, in-memory otherwise), `InMemory`, or `Stateless`. |
+| `Mcp__SessionMode` | `Auto` | Session mode on a host without a system database: `Auto` (stateless on a multi-instance host, in-memory otherwise), `InMemory`, or `Stateless`. |
 | `Mcp__SessionSigningKey` | — | Secret, shared by every instance, that keys stateless session ids and MRTR `requestState` values. When unset, `ConnectionStrings__DefaultConnection` is used. |
 | `Mcp__ApprovalConsoleUrl` | — | Absolute `https` URL of the Console that approves agent changes (`http` only on loopback). When set, a modern MCP request that declares URL-mode elicitation is sent to `<url>/inbox?proposalId=<id>` for approval. When unset, agents report the proposal and people approve in Console as before. The quickstart with Console sets `https://localhost:${HONUA_CONSOLE_PORT}/console/`. |
 | `Mcp__StatelessSessionLifetime` | `08:00:00` | Absolute lifetime of a stateless session id, counted from `initialize`. |
 
-With a system database, MCP session records are shared through the `mcp_sessions` table. A session negotiated on any instance is then honoured by every instance. Without one, a single instance keeps sessions in memory, and a multi-instance host (AWS Lambda, `Deployment__Mode=MultiNode`) issues signed stateless session ids that any instance can validate. The `initialize` result reports the mode in `_meta["honua.io/session-mode"]`.
+With a system database, MCP session records are shared through the `mcp_sessions` table. A session negotiated on any instance is then honoured by every instance. Without one, a single instance keeps sessions in memory, and a multi-instance host (a serverless runtime or `Deployment__Mode=MultiNode`) issues signed stateless session ids that any instance can validate. The `initialize` result reports the mode in `_meta["honua.io/session-mode"]`.
 
 ## File storage
 

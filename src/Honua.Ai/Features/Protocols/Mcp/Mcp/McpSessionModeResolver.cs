@@ -17,7 +17,6 @@ internal static class McpSessionModeResolver
     internal static readonly string[] MultiInstanceEnvironmentMarkers =
     [
         "AWS_LAMBDA_FUNCTION_NAME",
-        "HONUA_CONTROL_PLANE_LAMBDA_HANDLER",
         "FUNCTIONS_WORKER_RUNTIME",
         "K_SERVICE",
     ];

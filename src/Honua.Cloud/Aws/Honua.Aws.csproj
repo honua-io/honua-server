@@ -7,7 +7,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <!--
-      Honua.Cloud.Aws is the carved-out AWS SDK surface (S3, Batch, ECS, Lambda,
+      Honua.Cloud.Aws is the carved-out AWS SDK surface (S3, Batch, ECS,
       SNS, SQS, ElasticLoadBalancingV2) extracted from Honua.Server so that
       cloud-neutral consumers do not pull the heavy AWSSDK.* surface
       transitively. Namespaces preserved (Honua.Server.Features.*) so cross-
@@ -37,7 +37,6 @@
     <PackageReference Include="AWSSDK.CloudWatch" />
     <PackageReference Include="AWSSDK.ECS" />
     <PackageReference Include="AWSSDK.ElasticLoadBalancingV2" />
-    <PackageReference Include="AWSSDK.Lambda" />
     <PackageReference Include="AWSSDK.RDS" />
     <PackageReference Include="AWSSDK.SecretsManager" />
     <PackageReference Include="AWSSDK.SimpleNotificationService" />

@@ -104,11 +104,9 @@ internal static partial class ServiceCollectionExtensions
         var schemaConfiguration = PostgresSchemaConfiguration.FromConfiguration(configuration);
         services.TryAddSingleton(schemaConfiguration);
 
-        // Import and publish paths hold session advisory locks. Behind RDS Proxy those pin the
-        // proxy session, and a frozen Lambda never prunes its pool, so on Lambda they run on
-        // unpooled connections; long-lived hosts keep their pools (honua-server#6765).
+        // Import and publish paths use pooled connections on the long-lived ECS host.
         var sessionLockConnections = PostgresSessionLockConnections.ForPrimaryDataSource(
-            Honua.Core.Features.ControlPlane.Abstractions.ControlPlaneEventHandlerHost.IsLambda(configuration),
+            releaseSessionOnClose: false,
             connectionLimits,
             schemaHeadersEnabled,
             defaultSchema,
@@ -178,10 +176,6 @@ internal static partial class ServiceCollectionExtensions
                 serviceProvider.GetRequiredService<Honua.Core.Features.Infrastructure.Health.DatabaseSessionSettingsState>(),
                 serviceProvider.GetRequiredService<ILogger<PostgresSessionSettingsVerificationService>>()));
         }
-
-        // Lets a per-invocation host (the control-plane event-handler Lambdas) close its pooled
-        // connections before the instance is frozen; long-lived hosts never call it.
-        services.TryAddSingleton<IDatabaseConnectionReleaser, PostgresDatabaseConnectionReleaser>();
 
         // Saved-map collaboration operation cursors and checkpoint cursors share the same
         // restart-durable Postgres implementation (#3067). AddSavedMapOperationLog runs later
@@ -344,7 +338,7 @@ internal static partial class ServiceCollectionExtensions
                     ?? new AttachmentLimits(),
                 migrationContract: coreSchemaMigrations.Attachments,
                 schemaOptions: new AttachmentStoreSchemaOptions(schemaConfiguration.MetadataSchema, configuration["Database:Schema"])));
-        AddAttachmentUploadServices(services, configuration, schemaConfiguration);
+        AddAttachmentUploadServices(services, schemaConfiguration);
 
         services.AddScoped<ILayerFieldConfigurationStore, PostgresLayerFieldConfigurationStore>();
 
@@ -622,13 +616,8 @@ internal static partial class ServiceCollectionExtensions
         services.AddSingleton<IPreparedStatementCacheStatisticsProvider>(serviceProvider =>
             serviceProvider.GetRequiredService<PreparedStatementCache>());
 
-        // Pre-prepares known frequently-used queries. A control-plane event Lambda has a
-        // pool of 2 and is frozen between EventBridge invocations; this warmup opens a
-        // connection on every thaw and was timing out behind RDS Proxy (honua-server#6515).
-        if (!Honua.Core.Features.ControlPlane.Abstractions.ControlPlaneEventHandlerHost.IsEventHandler(configuration))
-        {
-            services.AddHostedService<HighFrequencyQueryPreparationService>();
-        }
+        // Pre-prepares known frequently-used queries.
+        services.AddHostedService<HighFrequencyQueryPreparationService>();
 
         // Register enhanced database connection provider with prepared statement caching
         // Keep construction behind a factory so DB-less hosts can remove the public
@@ -686,13 +675,8 @@ internal static partial class ServiceCollectionExtensions
                 serviceProvider.GetRequiredService<ILogger<PostgresCrsWarmupService>>(),
                 serviceProvider.GetRequiredService<IDistributedLeaderElection>()));
 
-        // The warmup loop holds a connection for the leader interval. The event-handler
-        // Lambdas must not: their pool is released at the end of the invocation.
-        if (!Honua.Core.Features.ControlPlane.Abstractions.ControlPlaneEventHandlerHost.IsEventHandler(configuration))
-        {
-            services.AddHostedService(serviceProvider =>
-                serviceProvider.GetRequiredService<PostgresCrsWarmupService>());
-        }
+        services.AddHostedService(serviceProvider =>
+            serviceProvider.GetRequiredService<PostgresCrsWarmupService>());
 
         // Register import limits configuration
         services.AddSingleton(serviceProvider =>
@@ -1083,16 +1067,13 @@ internal static partial class ServiceCollectionExtensions
     }
 
     private static void AddAttachmentUploadServices(
-        IServiceCollection services, IConfiguration configuration, PostgresSchemaConfiguration schemaConfiguration)
+        IServiceCollection services, PostgresSchemaConfiguration schemaConfiguration)
     {
         services.AddScoped<PostgresAttachmentMaintenance>(serviceProvider =>
             new PostgresAttachmentMaintenance(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(), schemaConfiguration.MetadataSchema,
                 serviceProvider.GetRequiredService<PostgresAttachmentStore>()));
-        if (!Honua.Core.Features.ControlPlane.Abstractions.ControlPlaneEventHandlerHost.IsEventHandler(configuration))
-        {
-            services.AddHostedService<PostgresAttachmentMaintenanceService>();
-        }
+        services.AddHostedService<PostgresAttachmentMaintenanceService>();
         services.AddScoped<IAttachmentStore>(serviceProvider => serviceProvider.GetRequiredService<PostgresAttachmentStore>());
         services.AddScoped<IAttachmentNativeMetadataStore>(serviceProvider => serviceProvider.GetRequiredService<PostgresAttachmentStore>());
         services.AddScoped<IFeatureAttachmentCleanup>(serviceProvider => serviceProvider.GetRequiredService<PostgresAttachmentStore>());

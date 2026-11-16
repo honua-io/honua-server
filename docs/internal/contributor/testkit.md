@@ -681,7 +681,7 @@ teardown-guaranteed:
   absent, so the lane degrades cell-by-cell and forks / credential-less runs never fail.
 - **Budgeted** — each cell is tiny and short-lived: a register/deregister smoke, two smallest-tier
   Batch jobs (one polled to `SUCCEEDED` under a hard <8-minute budget, one cancelled), one small S3
-  object, a no-op Lambda alias flip, and one same-revision ECS/ALB weighted cutover (shift → observe
+  object, and one same-revision ECS/ALB weighted cutover (shift → observe
   → promote → rollback) against the standing smallest-Fargate cert service under a hard <5-minute
   convergence budget, with the listener rule restored to `stable=100/canary=0` in a `finally`.
 - **Isolated + torn down** — `RealAwsCertificationFixture` mints a unique `honua-cert-{runId}`
@@ -696,8 +696,6 @@ teardown-guaranteed:
 `AwsBatchExecutionRealCertificationTests` (submit→`SUCCEEDED` and submit→cancel through the real
 `AwsBatchComputeBackend` + `AwsSdkBatchJobClient`), `S3ArtifactRealCertificationTests` (artifact
 round-trip through the production S3 client seam against `cert_artifact_bucket`), and
-`AwsLambdaAliasRealCertificationTests` (read→no-op-flip→restore through the production
-`AwsSdkLambdaAliasClient`, certifying the alias-flip primitive that cutover/rollback ride), and
 `AwsEcsAlbRealCertificationTests` (weighted-cutover cell — drives the real `AwsEcsAlbDeployBackend`
 with its production `AwsSdkAlbClient` + `AwsSdkEcsClient` seams: resolves the listener's default rule,
 `StartAsync` shifts a 25% canary share, `ObserveAsync` polls to `PromotionRecommended`, `PromoteAsync`
@@ -725,8 +723,6 @@ failure-of-failure / double-fault certification (#2161 — covered today by reco
 | `gp_job_role_arn` | `REALAWS_CERT_JOB_ROLE_ARN` | `HONUA_REALAWS_CERT_JOB_ROLE_ARN` |
 | `gp_execution_role_arn` | `REALAWS_CERT_EXECUTION_ROLE_ARN` | `HONUA_REALAWS_CERT_EXECUTION_ROLE_ARN` |
 | `cert_artifact_bucket` | `REALAWS_CERT_ARTIFACT_BUCKET` | `HONUA_REALAWS_CERT_ARTIFACT_BUCKET` |
-| (cert Lambda function) | `REALAWS_CERT_LAMBDA_FUNCTION` | `HONUA_REALAWS_CERT_LAMBDA_FUNCTION` |
-| (cert Lambda alias) | `REALAWS_CERT_LAMBDA_ALIAS` | `HONUA_REALAWS_CERT_LAMBDA_ALIAS` |
 | (cert ECS/ALB set) | `REALAWS_CERT_ECS_CLUSTER`, `REALAWS_CERT_ECS_SERVICE`, `REALAWS_CERT_ALB_LISTENER_ARN`, `REALAWS_CERT_CANARY_TARGET_GROUP_ARN`, `REALAWS_CERT_STABLE_TARGET_GROUP_ARN` | `HONUA_REALAWS_CERT_ECS_CLUSTER`, `HONUA_REALAWS_CERT_ECS_SERVICE`, `HONUA_REALAWS_CERT_ALB_LISTENER_ARN`, `HONUA_REALAWS_CERT_CANARY_TARGET_GROUP_ARN`, `HONUA_REALAWS_CERT_STABLE_TARGET_GROUP_ARN` |
 
 **Maintainer bootstrap:** (1) apply `honua-iac examples/aws-cert`; (2) set `REALAWS_CERT_ROLE_ARN`

@@ -29,24 +29,19 @@ internal static class RealtimeServiceCollectionExtensions
         services.TryAddSingleton(provider => new PostgresRealtimeEventLog(provider.GetRequiredService<JobStoreDatabase>()));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IExpiredRowSweep, PostgresRealtimeEventLog>(
             provider => provider.GetRequiredService<PostgresRealtimeEventLog>()));
-        if (!ControlPlaneLambdaConnectionRelease.IsEventHandlerProfile(configuration))
-        {
-            services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, RealtimeRetentionStartupService>(
-                provider => new RealtimeRetentionStartupService(
-                    provider.GetService<NpgsqlDataSource>() is null ? null : provider.GetRequiredService<PostgresRealtimeEventLog>(),
-                    provider.GetRequiredService<IOptions<RealtimeOptions>>(),
-                    provider.GetRequiredService<ILogger<RealtimeRetentionStartupService>>())));
-        }
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, RealtimeRetentionStartupService>(
+            provider => new RealtimeRetentionStartupService(
+                provider.GetService<NpgsqlDataSource>() is null ? null : provider.GetRequiredService<PostgresRealtimeEventLog>(),
+                provider.GetRequiredService<IOptions<RealtimeOptions>>(),
+                provider.GetRequiredService<ILogger<RealtimeRetentionStartupService>>())));
         return services;
     }
 
-    // The fan-out provider chosen by Realtime:Provider, and on hosts that run database polling
-    // loops the service that follows the log (with the listener for the PostgreSQL provider). A
-    // frozen serverless handler must hold no listener and follow no log.
+    // The fan-out provider chosen by Realtime:Provider, and the service that follows the log
+    // (with the listener for the PostgreSQL provider).
     public static IServiceCollection AddRealtimeFanout(
         this IServiceCollection services,
-        IConfiguration configuration,
-        bool hostsDatabasePollingLoops)
+        IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
@@ -79,11 +74,8 @@ internal static class RealtimeServiceCollectionExtensions
             AddListener(services, configuration);
         }
 
-        if (hostsDatabasePollingLoops)
-        {
-            AddTailService(services, configuration);
-            AddStreamLifecycleServices(services);
-        }
+        AddTailService(services, configuration);
+        AddStreamLifecycleServices(services);
 
         return services;
     }
