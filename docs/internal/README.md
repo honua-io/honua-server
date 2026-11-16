@@ -19,3 +19,6 @@ Key entry points:
 - [Historical evidence index](https://github.com/honua-io/honua-server/blob/213e7ef3bf243fddf30c06a4cdb4cac737b9bfc8/docs/internal/evidence/README.md) — compatibility, conformance, parity, and migration evidence
 
 Write run evidence, reports and receipts beneath the ignored `artifacts/` directory. CI uploads run output as workflow artifacts; release evidence belongs on the corresponding GitHub Release in `honua-release`.
+
+- [Audit coverage matrix](operations/audit-coverage-matrix.md)
+- [Geocode server evaluation matrix](spikes/geocode-server-matrix.md)
