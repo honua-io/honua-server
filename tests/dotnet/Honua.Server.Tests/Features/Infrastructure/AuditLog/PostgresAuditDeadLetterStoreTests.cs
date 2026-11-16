@@ -14,8 +14,8 @@ using Npgsql;
 namespace Honua.Server.Tests.Features.Infrastructure.AuditLog;
 
 [Collection("Database")]
-[Protocol(TestProtocols.Infrastructure)]
-[Operation(Operations.Security)]
+[Protocol(TestProtocols.TestQuality)]
+[Operation(Operations.TestInfrastructure)]
 public sealed class PostgresAuditDeadLetterStoreTests(DatabaseFixtureAdapter database) : IAsyncLifetime
 {
     private readonly string _schema = "audit_dead_letters_" + Guid.NewGuid().ToString("N");
