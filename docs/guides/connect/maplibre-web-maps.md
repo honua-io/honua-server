@@ -17,11 +17,17 @@ Honua serves per-layer vector tiles and metadata:
 
 ## Steps
 
-1. Confirm the layer's TileJSON responds:
+1. Enable anonymous reads on the service that contains the published layer.
+
+   The HTML below sends no credentials. A newly published service requires authentication, so its TileJSON, style, and tiles return `401` until the service permits anonymous reads (`allowAnonymous: true`). Follow [Make your first map, step 1](../../get-started/first-map.md#steps) to set the policy through MCP and confirm that the operation succeeds before continuing. That tool requires the Redis-backed operator workflow capability; a refused policy change does not enable access.
+
+   Review [access control](../secure/access-control.md) for service and layer policies. Enable anonymous reads only for data intended to be public, and keep anonymous writes disabled. For a protected map, use a read-scoped key restricted to the page's origin as described in [browser key restrictions](../secure/authentication.md#restrict-keys-used-from-browsers-or-in-urls), and send it as `?token=` on every Honua TileJSON, style, and tile request. Adding it only to the initial metadata URL does not authenticate subsequent requests. Never put an administrator key in the page.
+
+2. Confirm the layer's TileJSON responds:
 
    Open `http://localhost:8080/tiles/{layerId}/tile.json` in a browser, substituting the published layer id. The response contains the vector-tile URL template, bounds, and supported zoom range.
 
-2. Save this as `map.html` (replace the layer id if yours differs):
+3. Save this as `map.html` (replace the layer id if yours differs):
 
    ```html
    <!DOCTYPE html>
@@ -63,7 +69,7 @@ Honua serves per-layer vector tiles and metadata:
 
    Alternatively, read the TileJSON document and pass its `style` URL to MapLibre. That URL contains the graph Layer ID; do not construct it from the numeric tile selector.
 
-3. Serve the file and open it in a browser:
+4. Serve the file and open it in a browser:
 
    ```bash
    python -m http.server 8000
@@ -84,6 +90,7 @@ The page should render features over an empty background; the browser dev-tools 
 
 ## Troubleshoot
 
+- **Blank map, TileJSON, style, or tile requests return 401** — the example requires anonymous reads on the published service (step 1). Confirm the policy change succeeded for the service containing this layer and that its layer policy permits the request. If using a browser key instead, check its read permissions, origin restriction, and that every Honua request carries the token.
 - **Blank map, tile requests fail with CORS errors** — the page origin is not allowed by the server's CORS configuration; serve the page from an allowed origin or adjust the CORS settings. See [troubleshooting](../deploy/troubleshooting.md).
 - **Tiles return 404** — wrong layer id, or the layer is not tile-enabled; `/tiles/{layerId}/tile.json` should return metadata, not an error.
 - **Tiles load but nothing draws** — the style's `source-layer` must be `layer`, and the layer `type` (`circle`/`line`/`fill`) must match the geometry type; also check the TileJSON `bounds` and pan there.
