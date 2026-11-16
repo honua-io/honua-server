@@ -1,6 +1,8 @@
 # Contributor Documentation
 
-This section is for people **building or extending** Honua (core contributors, agents, and external devs).
+This section documents the Honua Geo Inc. maintainer development process.
+Outside code contributions are not accepted; see the root
+[contribution policy](../../../CONTRIBUTING.md) for issues and security reports.
 
 ## Getting Started
 

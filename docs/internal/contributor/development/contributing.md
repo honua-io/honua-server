@@ -1,6 +1,7 @@
 # Contributing
 
-Code style, architecture rules, and PR process for Honua Server. For dev environment setup, see [Getting Started](getting-started.md).
+Code style, architecture rules, and PR process for Honua Geo Inc. maintainers of Honua Server.
+Outside code contributions are not accepted; see [CONTRIBUTING.md](../../../../CONTRIBUTING.md). For dev environment setup, see [Getting Started](getting-started.md).
 
 ---
 
