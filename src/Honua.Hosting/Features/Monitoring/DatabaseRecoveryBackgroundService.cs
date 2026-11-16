@@ -128,21 +128,26 @@ internal sealed class DatabaseRecoveryBackgroundService : BackgroundService
         // retries/backoff and the terminal "give up" path both stay reachable.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (IsSchemaBehindBinary(ex, out var schemaFloorReason))
-            {
-                // The database is reachable but a required migration is not applied yet (a cold
-                // start before the migration task ran): keep waiting, and say so on readiness.
-                _context.UpdateReason(ReadinessReasonCodes.SchemaFloor, schemaFloorReason);
-            }
-            else if (!IsTransient(ex) && !cancellationToken.IsCancellationRequested)
-            {
-                // A non-transient failure surfaced during recovery (e.g. the database is now
-                // reachable but a migration script is invalid). Stop retrying; this needs an
-                // operator, not another connection attempt.
-                _context.MarkRecoveryAbandoned(DescribeFailure(ex));
-            }
+            RecordRecoveryFailure(ex, cancellationToken);
 
             return ex;
+        }
+    }
+
+    private void RecordRecoveryFailure(Exception ex, CancellationToken cancellationToken)
+    {
+        if (IsSchemaBehindBinary(ex, out var schemaFloorReason))
+        {
+            // The database is reachable but a required migration is not applied yet (a cold
+            // start before the migration task ran): keep waiting, and say so on readiness.
+            _context.UpdateReason(ReadinessReasonCodes.SchemaFloor, schemaFloorReason);
+        }
+        else if (!IsTransient(ex) && !cancellationToken.IsCancellationRequested)
+        {
+            // A non-transient failure surfaced during recovery (e.g. the database is now
+            // reachable but a migration script is invalid). Stop retrying; this needs an
+            // operator, not another connection attempt.
+            _context.MarkRecoveryAbandoned(DescribeFailure(ex));
         }
     }
 

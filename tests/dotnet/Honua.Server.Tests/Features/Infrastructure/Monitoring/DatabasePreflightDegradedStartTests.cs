@@ -114,7 +114,7 @@ public sealed class DatabasePreflightDegradedStartTests
     [Trait("Tier", "Integration")]
     public async Task Startup_BeforeMigrationsAreApplied_StartsDegradedWithSchemaFloorAndRecovers()
     {
-        // honua-server#5916: a host that starts before the migration task ran must not exit
+        // A host that starts before the migration task ran must not exit
         // with DatabaseSchemaFloorException (001_CreateRasterTables.sql MigrationNotApplied).
         var guard = new ScriptedSchemaGuard(
             new DatabaseSchemaFloorException(

@@ -636,7 +636,7 @@ internal static partial class ImportEndpoints
         var limits = importService.Limits;
         var shouldQueueBackground = request.ForceBackground || request.File.SizeBytes > limits.BackgroundJobThresholdBytes;
 
-        // honua-server#5916: decide before staging anything whether this host can run a background
+        // Decide before staging anything whether this host can run a background
         // import at all. A serverless host without a durable runner (and any host without a job
         // service) refuses with the typed 503 instead of accepting work it cannot finish.
         if (shouldQueueBackground && !CanAcceptBackgroundImports(context.RequestServices))
