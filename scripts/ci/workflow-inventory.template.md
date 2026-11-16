@@ -1211,3 +1211,24 @@ duration remain unmeasured.
 A paired build-host run passed the same 22 cases with zero skips, one process each. VSTest case time was 1 minute 41 seconds before and 2 seconds after, because the one application start is now class-fixture time. Fixture-inclusive TRX duration fell from 110.869 to 24.444 seconds, saving 86.424 seconds (1.44 test-run runner-minutes). Compilation, admission and copyback are excluded.
 
 The whole Spec Printing and Static Maps 3 filter passed the same 142 cases with zero skips in both runs. VSTest reported 4 minutes 29 seconds before and 2 minutes 7 seconds after. TRX wall time fell from 281.6 to 152.9 seconds, saving 128.7 seconds (2.15 runner-minutes) per shard run.
+
+### OData, OGC classic and STAC collection host lifetime
+
+The OData, OGC classic and STAC test assemblies serialize their database-backed
+classes in a `Database` collection that previously had no definition, so nothing
+held the reference-counted shared default host between cases. Each assembly now
+defines that collection with a collection-scoped default `WebAppFixture`, so
+default-configuration cases reuse the shared host instead of rebuilding it. The
+definition keeps default parallelization. Each case still creates its own
+`WebAppFixture` and schema; classes with private configuration keep their hosts.
+
+A build-host run of the three complete projects on trunk 47eb3bc9ba passed every
+case with no skips: OGC classic 592, STAC 149 and OData 512. Per-case fixture time
+in the affected default-host classes fell from 2.1 to 3.5 seconds in full run
+43709972683 to 0.1 to 0.5 seconds, even on the loaded build host, while private-host
+classes stayed near 3.4 seconds. Across those 18 classes this removes about 639
+seconds (10.7 runner-minutes) of fixture time per full run. Full CI job savings are
+unmeasured.
+All cases remain in their existing shards on selected PR runs and twice-daily
+full trunk runs. This changes no runner count, required check name, required
+aggregate dependency, workflow or shard definition.
