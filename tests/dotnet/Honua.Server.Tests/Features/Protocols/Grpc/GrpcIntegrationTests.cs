@@ -33,7 +33,8 @@ namespace Honua.Server.Tests.Features.Protocols.Grpc;
 /// </remarks>
 [Collection("Database")]
 [Protocol(TestProtocols.Grpc)]
-public sealed partial class GrpcIntegrationTests : IAsyncLifetime
+public sealed partial class GrpcIntegrationTests(GrpcIntegrationTests.GrpcHost host)
+    : IClassFixture<GrpcIntegrationTests.GrpcHost>
 {
     /// <summary>Rows the seed publishes on the test layer.</summary>
     private const long SeededFeatureCount = 5;
@@ -55,46 +56,53 @@ public sealed partial class GrpcIntegrationTests : IAsyncLifetime
     private const double AddedFeatureX = -157.85;
     private const double AddedFeatureY = 21.30;
 
-    private readonly WebAppFixture _fixture = new WebAppFixture()
-        .WithTestLicense(HonuaEdition.Community)
-        .ConfigureWebHost(builder => builder.ConfigureAppConfiguration((_, configuration) =>
-            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+    private readonly WebAppFixture _fixture = host.Fixture;
+    private readonly Proto.FeatureService.FeatureServiceClient _client = host.Client;
+    private readonly Metadata _headers = host.Headers;
+
+    // One host per class. The cases read the seeded layer; the one case that adds a row
+    // deletes it again.
+    public sealed class GrpcHost : IAsyncLifetime
+    {
+        private GrpcChannel? _channel;
+
+        internal WebAppFixture Fixture { get; } = new WebAppFixture()
+            .WithTestLicense(HonuaEdition.Community)
+            .ConfigureWebHost(builder => builder.ConfigureAppConfiguration((_, configuration) =>
+                configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Grpc:StreamBatchSize"] = StreamBatchSize.ToString(CultureInfo.InvariantCulture)
+                })));
+
+        internal Proto.FeatureService.FeatureServiceClient Client { get; private set; } = null!;
+        internal Metadata Headers { get; } = [];
+
+        public async Task InitializeAsync()
+        {
+            await Fixture.InitializeAsync();
+
+            // GrpcWebHandler converts gRPC to gRPC-Web (HTTP/1.1) for the test server; the
+            // server's UseGrpcWeb middleware (DefaultEnabled = true) converts it back.
+            var grpcWebHandler = new GrpcWebHandler(GrpcWebMode.GrpcWeb, Fixture.CreateHandler());
+            _channel = GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions
             {
-                ["Grpc:StreamBatchSize"] = StreamBatchSize.ToString(CultureInfo.InvariantCulture)
-            })));
+                HttpHandler = grpcWebHandler
+            });
+            Client = new Proto.FeatureService.FeatureServiceClient(_channel);
 
-    private GrpcChannel? _channel;
-    private Proto.FeatureService.FeatureServiceClient? _client;
-    private Metadata? _headers;
-
-    public async Task InitializeAsync()
-    {
-        await _fixture.InitializeAsync();
-
-        // Use GrpcWebHandler wrapping the test server's handler.
-        // This converts gRPC to gRPC-Web format (HTTP/1.1), and the server's
-        // UseGrpcWeb middleware (DefaultEnabled = true) converts back to native gRPC.
-        var testServerHandler = _fixture.CreateHandler();
-        var grpcWebHandler = new GrpcWebHandler(GrpcWebMode.GrpcWeb, testServerHandler);
-        _channel = GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions
-        {
-            HttpHandler = grpcWebHandler
-        });
-        _client = new Proto.FeatureService.FeatureServiceClient(_channel);
-
-        // The shared WebAppFixture uses X-Honua-Test-Schema headers for schema-based isolation.
-        // gRPC metadata entries become HTTP headers, so the server's schema middleware can read them.
-        _headers = new Metadata();
-        if (_fixture.CurrentSchema is not null)
-        {
-            _headers.Add("X-Honua-Test-Schema", _fixture.CurrentSchema);
+            // gRPC metadata entries become HTTP headers, so the schema middleware reads the
+            // X-Honua-Test-Schema isolation header from them.
+            if (Fixture.CurrentSchema is not null)
+            {
+                Headers.Add("X-Honua-Test-Schema", Fixture.CurrentSchema);
+            }
         }
-    }
 
-    public async Task DisposeAsync()
-    {
-        _channel?.Dispose();
-        await _fixture.DisposeAsync();
+        public async Task DisposeAsync()
+        {
+            _channel?.Dispose();
+            await Fixture.DisposeAsync();
+        }
     }
 
     [IntegrationTheory]
@@ -369,6 +377,23 @@ public sealed partial class GrpcIntegrationTests : IAsyncLifetime
             .Should().Be(AddedFeatureName);
         (await _fixture.CountStoredFeaturesAsync(WebAppFixture.TestLayerId))
             .Should().Be(SeededFeatureCount + 1, "exactly one row was added");
+
+        await RemoveAddedFeatureAsync(objectId);
+    }
+
+    // The host is shared by the class: remove the added row so the seeded counts hold.
+    private async Task RemoveAddedFeatureAsync(long objectId)
+    {
+        var cleanup = new Proto.ApplyEditsRequest
+        {
+            ServiceId = WebAppFixture.TestServiceId,
+            LayerId = WebAppFixture.TestLayerId,
+            RollbackOnFailure = true
+        };
+        cleanup.Deletes.Add(objectId);
+        (await _client.ApplyEditsAsync(cleanup, _headers)).DeleteResults.Should().ContainSingle()
+            .Which.Success.Should().BeTrue();
+        (await _fixture.CountStoredFeaturesAsync(WebAppFixture.TestLayerId)).Should().Be(SeededFeatureCount);
     }
 
     [IntegrationTest]
