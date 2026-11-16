@@ -79,7 +79,7 @@ internal static class BatchAndDeployBackendsRegistration
         services.AddSingleton<IDeployBackend>(sp => sp.GetRequiredService<AwsEcsAlbDeployBackend>());
 #endif
 
-        // Installed Compose project (honua-server#6811). Registered unconditionally and gated at
+        // Installed Compose project. Registered unconditionally and gated at
         // runtime by the executor socket. The server process does not receive the Docker socket.
         services.AddOptions<ComposeExecutorOptions>()
             .BindConfiguration(ComposeExecutorOptions.SectionName);
@@ -100,7 +100,8 @@ internal static class BatchAndDeployBackendsRegistration
         // whenever an operator targets Backend=honua-aws-batch.
 #if !HONUA_EXCLUDE_AWS
         services.AddOptions<AwsBatchExecutionOptions>()
-            .BindConfiguration(AwsBatchExecutionOptions.SectionName);
+            .BindConfiguration(AwsBatchExecutionOptions.SectionName)
+            .PostConfigure<IConfiguration>(AwsBatchExecutionOptions.ApplyStackNameFallback);
         services.AddSingleton<IAwsBatchJobClient, AwsSdkBatchJobClient>();
         services.AddSingleton<AwsBatchComputeBackend>();
         services.AddSingleton<IBatchComputeBackend>(sp => sp.GetRequiredService<AwsBatchComputeBackend>());

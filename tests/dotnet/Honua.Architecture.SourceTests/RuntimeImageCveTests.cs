@@ -5,8 +5,6 @@ using FluentAssertions;
 
 namespace Honua.Architecture.Tests;
 
-// Pins the runtime-image fixes for the open Trivy rows that a package bump or a removal can close:
-// CVE-2026-85091 (zlib1g) and CVE-2021-31879 (wget).
 public sealed class RuntimeImageCveTests
 {
     [ArchitectureTest]

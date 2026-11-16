@@ -44,7 +44,7 @@ internal sealed class SecureConnectionDataSourceCache : IDisposable, IAsyncDispo
     {
         ArgumentNullException.ThrowIfNull(configuration);
 
-        // Request-scoped schema mode covers per-test schema headers and tenant schema routing (#346).
+        // Request-scoped schema mode covers per-test schema headers and tenant schema routing.
         _schemaHeadersEnabled = RequestScopedSchemaConfiguration.IsEnabled(configuration);
         _connectionLimits = PostgresDataSourceFactory.ResolveConnectionLimits(configuration);
         // Preserve the configured default schema so named secure connections get the
@@ -52,10 +52,10 @@ internal sealed class SecureConnectionDataSourceCache : IDisposable, IAsyncDispo
         // ServiceCollectionExtensions.AddPostgreSqlServices — both call
         // PostgresDataSourceFactory.Create with this value, so the schema is applied via
         // the same RDS-Proxy-safe mechanism (physical-connection initializer SET, or the
-        // libpq `options` startup parameter under multiplexing/schema-header modes —
-        // honua-server#1638). Without this, background/service callers (where
-        // ISchemaContext.CurrentSchema is null) fall back to the PostgreSQL default
-        // search_path and miss schema-qualified tables (honua-server#2949).
+        // libpq `options` startup parameter under multiplexing/schema-header modes).
+        // Without this, background/service callers (where ISchemaContext.CurrentSchema
+        // is null) fall back to the PostgreSQL default search_path and miss
+        // schema-qualified tables.
         _defaultSchema = configuration["Database:Schema"];
         _createDataSource = createDataSource;
         _timeProvider = timeProvider ?? TimeProvider.System;
@@ -136,7 +136,7 @@ internal sealed class SecureConnectionDataSourceCache : IDisposable, IAsyncDispo
         // common limits/timeouts without inheriting the primary database's schema.
         // Named pools always apply the session settings per connection, even with
         // Database:SessionSettings:Mode=role-defaults: their role can differ from the
-        // DefaultConnection role the startup check verifies (honua-server#5870).
+        // DefaultConnection role the startup check verifies.
         var dataSource = _createDataSource?.Invoke(connectionString) ?? (preservePrimarySchema
             ? PostgresDataSourceFactory.Create(
                 connectionString, _schemaHeadersEnabled, _connectionLimits, _defaultSchema)
