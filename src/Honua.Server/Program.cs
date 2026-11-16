@@ -202,7 +202,7 @@ if (operateObservabilityFixtureEnabled &&
 var serveApiDocs = builder.Configuration.GetValue(
     "ServeApiDocs",
     builder.Configuration.GetValue("HONUA_SERVE_API_DOCS", builder.Environment.IsDevelopment()));
-// The AWS serverless module injects these values as aws:secretsmanager: references. Validate the
+// Deployment settings may supply these values as aws:secretsmanager: references. Validate the
 // admin credential while preserving its refreshable reference, and snapshot the encryption master
 // key and audit-chain key before their direct consumers can mistake the reference text for key
 // material.
@@ -696,7 +696,7 @@ var startupResilienceOptions = builder.Configuration
     .GetSection(Honua.Core.Configuration.StartupResilienceOptions.SectionName)
     .Get<Honua.Core.Configuration.StartupResilienceOptions>()
     ?? new Honua.Core.Configuration.StartupResilienceOptions();
-// Env-friendly override (HONUA_DB_DEGRADED_START=true) for serverless presets.
+// Env-friendly override (HONUA_DB_DEGRADED_START=true).
 if (builder.Configuration.GetValue<bool?>("HONUA_DB_DEGRADED_START") is { } envDegradedStart)
 {
     startupResilienceOptions = startupResilienceOptions with { DegradedStartEnabled = envDegradedStart };
