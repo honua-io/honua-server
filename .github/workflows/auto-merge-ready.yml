@@ -61,8 +61,7 @@ jobs:
               && pr.headRepository?.nameWithOwner === `${context.repo.owner}/${context.repo.repo}`
               && !pr.labels.pageInfo.hasNextPage
               && !pr.labels.nodes.some(label => ['hold', 'train:hold', 'train:escalated'].includes(label.name));
-            const mergeMethod = pr?.commits.totalCount > 1 ? 'MERGE' : 'SQUASH';
-            if (pr?.autoMergeRequest && (!eligible || pr.autoMergeRequest.mergeMethod !== mergeMethod)) {
+            if (pr?.autoMergeRequest && !eligible) {
               await github.graphql(`
                 mutation($pullRequestId: ID!) {
                   disablePullRequestAutoMerge(input: { pullRequestId: $pullRequestId }) {
@@ -70,7 +69,7 @@ jobs:
                   }
                 }`, { pullRequestId: pr.id });
             } else if (pr?.autoMergeRequest) {
-              core.notice('Auto-merge already uses the live commit-count method.');
+              core.notice('Preserving the existing auto-merge method.');
               return;
             }
             if (!eligible) {
@@ -85,6 +84,7 @@ jobs:
               core.notice('PR is already mergeable; auto-merge cannot be armed. Existing merge authority handles it.');
               return;
             }
+            const mergeMethod = pr.commits.totalCount > 1 ? 'MERGE' : 'SQUASH';
             try {
               await github.graphql(`
                 mutation($pullRequestId: ID!, $mergeMethod: PullRequestMergeMethod!) {

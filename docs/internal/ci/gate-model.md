@@ -1380,6 +1380,10 @@ the bot App to enable GitHub auto-merge. Repository rulesets and required checks
 The workflow does not override protections. Exact-head review admission must be
 configured as a required check to be enforced by GitHub auto-merge.
 
+New requests default to squash for a single commit and merge for bundles. An
+existing request retains its chosen merge method across commit-count and
+mergeability changes; eligibility checks still revoke ineligible requests.
+
 Admission requires both the triggering event and the live PR to be non-draft and
 free of `hold`, `train:hold` and `train:escalated`. A queued held/draft event cannot
 re-arm admission after its live state changes. Ineligible events may only revoke
