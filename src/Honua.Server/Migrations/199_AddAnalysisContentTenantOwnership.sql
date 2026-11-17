@@ -14,10 +14,10 @@
 -- (same item id, family 'analysis') that recorded the creating request's tenant, whatever kind of
 -- principal owned it; otherwise a tenant-qualified owner id `subject:<iss>:<sub>@tenant:<tenant>`
 -- still names the tenant.
-ALTER TABLE $HonuaSchema$.analysis_content_items
+ALTER TABLE honua.analysis_content_items
     ADD COLUMN IF NOT EXISTS tenant_id TEXT;
 
-UPDATE $HonuaSchema$.analysis_content_items AS items
+UPDATE honua.analysis_content_items AS items
 SET tenant_id = studio.tenant_id
 FROM $HonuaSchema$.studio_content_items AS studio
 WHERE items.tenant_id IS NULL
@@ -25,7 +25,7 @@ WHERE items.tenant_id IS NULL
   AND studio.tenant_id IS NOT NULL
   AND items.item_id = 'analysis-content-' || replace(studio.item_id::text, '-', '');
 
-UPDATE $HonuaSchema$.analysis_content_items
+UPDATE honua.analysis_content_items
 SET tenant_id = NULLIF(
         replace(substring(owner_id FROM '@tenant:(.*)$'), '%2F', '/'), '')
 WHERE tenant_id IS NULL
