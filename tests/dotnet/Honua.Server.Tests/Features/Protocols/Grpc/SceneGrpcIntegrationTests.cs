@@ -18,19 +18,9 @@ using Proto = Geospatial.V1;
 
 namespace Honua.Server.Tests.Features.Protocols.Grpc;
 
-/// <summary>
-/// Integration tests for the gRPC SceneService, TileService, and ElevationService
-/// (honua-server#1194 / #1195) exercised through the full ASP.NET Core pipeline
-/// with a real PostgreSQL database via <see cref="WebAppFixture"/>. A
-/// configuration-backed hosted-tiles scene (the canonical fixture tileset) is
-/// registered so scene discovery and tile delivery run against real assets.
-/// Uses gRPC-Web transport (HTTP/1.1) since the in-memory test server does not
-/// support HTTP/2.
-/// </summary>
 [Collection("Database.SceneGrpc")]
 [Protocol(TestProtocols.Grpc)]
-public sealed partial class SceneGrpcIntegrationTests(SceneGrpcIntegrationTests.SceneHost host)
-    : IClassFixture<SceneGrpcIntegrationTests.SceneHost>
+public sealed partial class SceneGrpcIntegrationTests : IAsyncLifetime, IClassFixture<SceneGrpcIntegrationTests.SharedSceneHost>
 {
     private const string FixtureSceneId = "fixture-tileset";
     private const string MissingContentSceneId = "missing-content-tileset";
@@ -59,12 +49,66 @@ public sealed partial class SceneGrpcIntegrationTests(SceneGrpcIntegrationTests.
     // discloses a deactivated record (see GetScene_ForInactiveScene_ThrowsNotFound).
     private const string InactiveSceneId = "inactive-grpc-scene";
 
-    private readonly WebAppFixture _fixture = host.Fixture;
-    private readonly string _missingContentRoot = host.MissingContentRoot;
-    private readonly Proto.SceneService.SceneServiceClient _sceneClient = host.SceneClient;
-    private readonly Proto.TileService.TileServiceClient _tileClient = host.TileClient;
-    private readonly Proto.ElevationService.ElevationServiceClient _elevationClient = host.ElevationClient;
-    private readonly Metadata _headers = host.Headers;
+    private readonly WebAppFixture _fixture;
+    private readonly string _missingContentRoot;
+    private GrpcChannel? _channel;
+    private Proto.SceneService.SceneServiceClient? _sceneClient;
+    private Proto.TileService.TileServiceClient? _tileClient;
+    private Proto.ElevationService.ElevationServiceClient? _elevationClient;
+    private Metadata? _headers;
+
+    public SceneGrpcIntegrationTests(SharedSceneHost host)
+    {
+        _fixture = host.Fixture;
+        _missingContentRoot = host.MissingContentRoot;
+    }
+
+    public async Task InitializeAsync()
+    {
+        var grpcWebHandler = new GrpcWebHandler(GrpcWebMode.GrpcWeb, _fixture.CreateHandler());
+        _channel = GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions { HttpHandler = grpcWebHandler });
+        _sceneClient = new Proto.SceneService.SceneServiceClient(_channel);
+        _tileClient = new Proto.TileService.TileServiceClient(_channel);
+        _elevationClient = new Proto.ElevationService.ElevationServiceClient(_channel);
+
+        _headers = new Metadata();
+        if (_fixture.CurrentSchema is not null)
+        {
+            _headers.Add("X-Honua-Test-Schema", _fixture.CurrentSchema);
+        }
+
+        await RegisterExtentSceneAsync();
+    }
+
+    private async Task RegisterExtentSceneAsync()
+    {
+        var registration = _fixture.GetService<ISceneRegistrationService>();
+        await registration.RegisterAsync(new SceneDatasetRecord
+        {
+            DatasetId = Guid.NewGuid(),
+            Id = ExtentSceneId,
+            Name = "Extent Scene",
+            AssetRoot = _missingContentRoot,
+            TilesetFileName = "tileset.json",
+            DatasetType = SceneDatasetType.HostedTiles,
+            Extent = new SceneExtent(ExtentXMin, ExtentYMin, ExtentXMax, ExtentYMax),
+            CachePolicy = SceneCachePolicy.Default,
+            IsPublic = true,
+            Status = SceneDatasetStatus.Active,
+            CreatedAt = DateTimeOffset.UtcNow,
+            CreatedBy = "test",
+        });
+    }
+
+    private Task DeleteRegisteredScenesAsync()
+        => _fixture.Postgres.ApplyGlobalSeedSqlAsync(
+            $"DELETE FROM honua.scene_datasets WHERE id IN ('{ExtentSceneId}', '{InactiveSceneId}');");
+
+    public async Task DisposeAsync()
+    {
+        _channel?.Dispose();
+        await DeleteRegisteredScenesAsync();
+    }
 
     [IntegrationTest]
     [Operation(Operations.GetServiceInfo)]
@@ -1086,140 +1130,9 @@ public sealed partial class SceneGrpcIntegrationTests(SceneGrpcIntegrationTests.
         return tiles;
     }
 
-    /// <summary>
-    /// Creates a temporary scene asset root containing a valid
-    /// <c>tileset.json</c> whose root content uri points at a b3dm file that
-    /// does not exist, so GetTile resolves the node but cannot read its bytes.
-    /// </summary>
-    private static string CreateMissingContentTilesetRoot()
-    {
-        // Every Path.Combine call below only ever joins a temp directory with
-        // fixed/generated relative literal segments, so no later segment can be
-        // rooted and silently discard the one before it.
-        var root = Path.Join(Path.GetTempPath(), "honua-grpc-missing-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
 
-        const string tilesetJson = """
-        {
-          "asset": { "version": "1.1" },
-          "geometricError": 100.0,
-          "root": {
-            "boundingVolume": { "region": [-1.31970, 0.69886, -1.31965, 0.69890, 0.0, 20.0] },
-            "geometricError": 100.0,
-            "refine": "REPLACE",
-            "content": { "uri": "tiles/does-not-exist.b3dm" }
-          }
-        }
-        """;
-        File.WriteAllText(Path.Join(root, "tileset.json"), tilesetJson);
-        return root;
-    }
-
-    /// <summary>
-    /// Creates a temporary scene asset root that exists but contains NO
-    /// <c>tileset.json</c>, so the catalog loader cannot resolve the tileset
-    /// document (LoadCatalogAsync NotFound branch).
-    /// </summary>
-    private static string CreateMissingTilesetRoot()
-    {
-        // Second segment is a generated relative literal, so it can never be
-        // rooted and silently discard Path.GetTempPath().
-        var root = Path.Join(Path.GetTempPath(), "honua-grpc-no-tileset-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        return root;
-    }
-
-    /// <summary>
-    /// Creates a temporary scene asset root whose <c>tileset.json</c> is the JSON
-    /// literal <c>null</c>, so deserialization yields a null document (the
-    /// LoadTilesetAsync "could not be parsed" Internal branch).
-    /// </summary>
-    private static string CreateMalformedTilesetRoot()
-    {
-        // Both Path.Combine calls below only join a temp directory with a fixed
-        // or generated relative literal segment, so neither later segment can be
-        // rooted and silently discard the one before it.
-        var root = Path.Join(Path.GetTempPath(), "honua-grpc-malformed-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        File.WriteAllText(Path.Join(root, "tileset.json"), "null");
-        return root;
-    }
-
-    /// <summary>
-    /// Creates a temporary scene asset root whose <c>tileset.json</c> root
-    /// content uri points at a file just over the gRPC tile service's
-    /// MaxTileContentBytes cap (256 MiB). The oversized payload is a sparse,
-    /// zero-filled file produced via <see cref="FileStream.SetLength"/> so it
-    /// consumes no real disk and the test stays CI-fast, exercising the
-    /// ResourceExhausted oversized-tile rejection branch.
-    /// </summary>
-    private static string CreateOversizedTileRoot()
-    {
-        // Every Path.Combine call below only joins a temp directory with fixed
-        // or generated relative literal segments, so no later segment can be
-        // rooted and silently discard the one before it.
-        var root = Path.Join(Path.GetTempPath(), "honua-grpc-oversized-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-
-        const string tilesetJson = """
-        {
-          "asset": { "version": "1.1" },
-          "geometricError": 100.0,
-          "root": {
-            "boundingVolume": { "region": [-1.31970, 0.69886, -1.31965, 0.69890, 0.0, 20.0] },
-            "geometricError": 100.0,
-            "refine": "REPLACE",
-            "content": { "uri": "tiles/oversized.b3dm" }
-          }
-        }
-        """;
-        File.WriteAllText(Path.Join(root, "tileset.json"), tilesetJson);
-
-        var tilesDir = Path.Join(root, "tiles");
-        Directory.CreateDirectory(tilesDir);
-        // 256 MiB + 1 byte: one byte over MaxTileContentBytes. SetLength on a
-        // fresh file produces a sparse extent on the platforms CI runs on, so no
-        // bytes are actually written.
-        const long oversized = (256L * 1024 * 1024) + 1;
-        using (var fs = new FileStream(Path.Join(tilesDir, "oversized.b3dm"), FileMode.CreateNew, FileAccess.Write))
-        {
-            fs.SetLength(oversized);
-        }
-
-        return root;
-    }
-
-    private static string ResolveFixtureRoot()
-    {
-        var directory = AppContext.BaseDirectory;
-        while (directory is not null)
-        {
-            // All later segments are fixed relative literals, so none can be
-            // rooted and silently discard directory.
-            var candidate = Path.Join(directory, "tests", "fixtures", "scenes", "fixture-tileset");
-            if (Directory.Exists(candidate))
-            {
-                return candidate;
-            }
-
-            directory = Path.GetDirectoryName(directory);
-        }
-
-        throw new DirectoryNotFoundException(
-            "Could not locate tests/fixtures/scenes/fixture-tileset from the test base directory.");
-    }
 }
 
-/// <summary>
-/// Authorization tests proving the gRPC scene/tile services enforce the same
-/// per-scene <c>AccessPolicy</c> the HTTP/I3S surfaces enforce
-/// (honua-server#1194 / #1195). A protected (non-public) scene must not be
-/// served — metadata or tiles — to an unauthenticated gRPC caller; it returns
-/// <see cref="StatusCode.Unauthenticated"/> (or
-/// <see cref="StatusCode.PermissionDenied"/> for an authenticated-but-unauthorized
-/// caller). Dev-auth is disabled so the anonymous caller is genuinely
-/// unauthenticated, mirroring <c>SceneAuthorizationTests</c> on the HTTP side.
-/// </summary>
 [Collection("Database")]
 [Protocol(TestProtocols.Grpc)]
 public sealed class SceneGrpcAuthorizationTests : IAsyncLifetime
@@ -1406,20 +1319,23 @@ public sealed class SceneGrpcAuthorizationTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.GetServiceInfo)]
     [Endpoint("POST /geospatial.v1.SceneService/ListScenes")]
-    public async Task ListScenes_ProtectedScene_WithoutAuth_StillListsScene()
+    public async Task ListScenes_ProtectedScene_WithoutAuth_OmitsScene()
     {
-        // Documented intentional divergence (HonuaSceneGrpcService.ListScenes):
-        // ListScenes is ungated and mirrors the public HTTP scene-discovery
-        // catalog, so it lists EVERY active scene — including protected ones —
-        // while per-scene authorization is enforced only when metadata or tiles are
-        // actually fetched (GetScene / GetTile / StreamTiles, covered above). This
-        // pins that discovery parity so a future change that filters protected
-        // scenes from the anonymous listing fails here instead of silently
-        // diverging from the HTTP surface.
         var response = await _sceneClient!.ListScenesAsync(new Proto.ListScenesRequest(), _headers);
 
-        response.Scenes.Should().Contain(scene => scene.SceneId == ProtectedSceneId,
-            "ListScenes is intentionally ungated and lists protected scenes for discovery parity.");
+        response.Scenes.Should().NotContain(scene => scene.SceneId == ProtectedSceneId,
+            "a listing shows only the scenes the caller may read, as the HTTP catalog does.");
+        response.Scenes.Should().Contain(scene => scene.SceneId == PublicSceneId);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetServiceInfo)]
+    [Endpoint("POST /geospatial.v1.SceneService/ListScenes")]
+    public async Task ListScenes_ProtectedScene_WithAuthorizedRole_ListsScene()
+    {
+        var response = await _sceneClient!.ListScenesAsync(new Proto.ListScenesRequest(), _authHeaders);
+
+        response.Scenes.Should().Contain(scene => scene.SceneId == ProtectedSceneId);
         response.Scenes.Should().Contain(scene => scene.SceneId == PublicSceneId);
     }
 
@@ -1444,16 +1360,6 @@ public sealed class SceneGrpcAuthorizationTests : IAsyncLifetime
     }
 }
 
-/// <summary>
-/// Authorization tests proving the gRPC <c>ElevationService</c> enforces the same
-/// per-layer RBAC the HTTP elevation surface enforces. The HTTP adapter validates
-/// the elevation layer through <c>LayerValidationHelpers.ValidateLayerWithAccessV2Async</c>
-/// at read scope before querying; the gRPC adapter routes through the shared
-/// <c>ElevationAccessGuard</c>/<c>EvaluateLayerReadAccessV2Async</c> seam. A
-/// protected (anonymous-denied) elevation layer must therefore be refused for an
-/// unauthenticated gRPC caller, and a public layer must remain queryable. Dev-auth
-/// is disabled so the anonymous caller is genuinely unauthenticated.
-/// </summary>
 [Collection("Database")]
 [Protocol(TestProtocols.Grpc)]
 public sealed class ElevationGrpcAuthorizationTests : IAsyncLifetime

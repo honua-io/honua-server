@@ -49,6 +49,8 @@ HONUA_ADMIN_PASSWORD=$ADMIN_PASSWORD
 
 This is the root credential for `/api/v1/admin/*` (and the JSON metrics/monitoring endpoints). Clients send it in the `X-API-Key` header; failures return `WWW-Authenticate: ApiKey`. Resolve it from a secret manager and rotate it regularly.
 
+Outside Development and Test the server refuses to start without it, unless `Oidc__Enabled=true` and an OIDC provider is fully configured; administrators then sign in through the identity provider. If you keep the password as a break-glass credential next to OIDC, set `Authentication__AdminPassword__LoopbackOnly=true`. The password is then accepted only on a direct loopback connection, from a shell on the host or in the container, on every path that takes it, including `generateToken`. A request that carries a forwarding header (`X-Forwarded-For`, `Forwarded`, `X-Real-IP` and similar) is refused even when its address reads as loopback, so a proxy on the same host must set `X-Forwarded-For`. The setting cannot be used on AWS Lambda. A refusal answers like a wrong password, counts as a failed attempt and is logged at Warning with event id `4123`. Managed API keys are not affected. Tokens and sessions minted from the password on the host stay valid from anywhere until they expire, so sign out or let them expire after break-glass use.
+
 ### 2. Create scoped API keys for automation
 
 Don't share the admin password with CI jobs — mint named keys instead:
@@ -121,20 +123,14 @@ that work and add request restrictions when you create them:
 Referrer restrictions stop other websites from using a key inside a browser; they do
 not stop a non-browser client, which can send any `Origin` or `Referer`. Treat them
 as abuse prevention, pair them with IP restrictions where the callers' networks are
-known, and keep keys used this way read-only. Restrictions are set when a key is
-created; to change them, create a replacement key and revoke the old one.
+known, and keep keys used this way read-only. Use the `PATCH` operation above to
+update restrictions while keeping the same key.
 
 Credential expiry denies authentication while preserving the managed key's
 metadata, so administrators can still inspect its expired or revoked status.
-Redis retains this metadata for 3,650 days after expiry, or after the latest
-registry write when there is no future expiry. Internal approval replay
-credentials remain short-lived and are removed at their credential expiry.
-
-After upgrading an existing Redis registry, older records retain their original
-Redis expiry until they are rewritten by successful authentication, rotation, or
-revocation. Rotate or revoke these keys before their original expiry to retain
-their metadata. Records already removed by Redis cannot be recovered by this
-change; create a replacement key if access is still needed.
+Managed keys are stored in the system PostgreSQL database; their metadata is not
+automatically deleted on expiry. Internal approval replay credentials remain
+short-lived and are removed by the expired-row cleanup after credential expiry.
 
 An empty permissions array is normalized to `admin:*` for legacy compatibility and
 therefore grants full admin access; do not use it for CI. Grant only the operations
@@ -438,7 +434,7 @@ When `Oidc:TokenValidation:EnableTokenReplayProtection` is enabled, replay regis
 
 Existing cached registrations keep their original expiration. Renew access tokens after upgrading all replay-tracking nodes to obtain the full retention window for new admissions.
 
-Redis shares replay registrations across nodes. When a configured Redis connection is disconnected or faults, the default fallback is per-node memory; `Oidc:TokenValidation:ReplayProtectionFailClosed=true` refuses that fallback. Without a Redis connection, memory tracks registrations on the current node. Independent replicas need the same shared replay store for cross-node isolation.
+The system PostgreSQL database shares replay registrations across nodes. Without a system database data source, registrations use per-node memory; independent replicas need the same system database for cross-node isolation. If the selected replay store is unavailable or faults, the default is to admit the token without recording a replay registration. Set `Oidc:TokenValidation:ReplayProtectionFailClosed=true` to refuse that admission. A PostgreSQL failure does not switch replay tracking to per-node memory.
 
 #### Human operation approval
 
@@ -530,6 +526,16 @@ For a true per-application client identity (rather than reusing a human API key)
 | Native operator clients in locked-down environments | Client certificates — [TLS and mTLS](tls-and-mtls.md) |
 
 A legacy Basic compatibility mode (`HONUA_ENABLE_BASIC_AUTH_COMPAT=true`, with `HONUA_REQUIRE_HTTPS_FOR_BASIC_AUTH=true` enforced in production) maps the Basic password to the admin API key; use it only during migrations.
+
+### SensorThings reads (Preview)
+
+`GET /sta/v1.1` and every entity read under it require a signed-in caller. Sensing
+entities carry no access policy of their own, so the rule is the one observation
+streams use: an authenticated caller inside its resolved tenant. Anonymous requests
+receive `401`, and scoped API keys receive `403` because no grant names sensing
+data. A deployment that publishes its sensing data openly sets
+`SensorThings__AllowAnonymousReads=true`; that setting does not open writes or the
+observation stream.
 
 ### SensorThings observation streams (Preview)
 
