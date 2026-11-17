@@ -12,6 +12,7 @@ using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
 using Proto = Geospatial.V1;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit.Helpers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
@@ -21,7 +22,7 @@ namespace Honua.Server.Tests.Features.Protocols.Grpc;
 [Collection("Database")]
 [Protocol(TestProtocols.Grpc)]
 public sealed partial class GrpcIntegrationTests(GrpcIntegrationTests.GrpcHost host)
-    : IClassFixture<GrpcIntegrationTests.GrpcHost>
+    : IClassFixture<GrpcIntegrationTests.GrpcHost>, IDisposable
 {
     private const long SeededFeatureCount = 5;
 
@@ -39,6 +40,17 @@ public sealed partial class GrpcIntegrationTests(GrpcIntegrationTests.GrpcHost h
     private readonly Proto.FeatureService.FeatureServiceClient _client = host.Client;
     private readonly Metadata _headers = host.Headers;
 
+    // The paired-publication cases add publications to the shared graph; put the seeded
+    // ones back so the next case reads the seed.
+    public void Dispose()
+    {
+        if (_fixture.GetCurrentV2GraphSnapshot().Graph.Revision != host.GraphRevision)
+        {
+            _fixture.MutateV2Graph(graph => graph with { Publications = host.SeededPublications });
+            host.GraphRevision = _fixture.GetCurrentV2GraphSnapshot().Graph.Revision;
+        }
+    }
+
     // One host per class. The cases read the seeded layer; the one case that adds a row
     // deletes it again.
     public sealed partial class GrpcHost : IAsyncLifetime
@@ -55,11 +67,16 @@ public sealed partial class GrpcIntegrationTests(GrpcIntegrationTests.GrpcHost h
 
         internal Proto.FeatureService.FeatureServiceClient Client { get; private set; } = null!;
         internal Metadata Headers { get; } = [];
+        internal IReadOnlyList<MetadataV2Layer> SeededPublications { get; private set; } = [];
+        internal long GraphRevision { get; set; }
 
         public async Task InitializeAsync()
         {
             ConfigureAttachmentReadServices();
             await Fixture.InitializeAsync();
+            var seeded = Fixture.GetCurrentV2GraphSnapshot().Graph;
+            SeededPublications = seeded.Publications;
+            GraphRevision = seeded.Revision;
 
             // GrpcWebHandler converts gRPC to gRPC-Web (HTTP/1.1) for the test server; the
             // server's UseGrpcWeb middleware (DefaultEnabled = true) converts it back.
