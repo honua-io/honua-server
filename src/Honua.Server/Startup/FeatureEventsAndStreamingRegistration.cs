@@ -110,15 +110,7 @@ internal static class FeatureEventsAndStreamingRegistration
         }
 
         services.AddSingleton<FeatureChangeEventSinkBroadcaster>();
-        services.AddSingleton<IFeatureChangeEventPublisher>(sp =>
-        {
-            var hasSystemDatabase = sp.GetService<NpgsqlDataSource>() is not null;
-            return new FeatureStreamPublisher(
-                hasSystemDatabase ? sp.GetRequiredService<IRealtimeWakeSignal>() : null,
-                hasSystemDatabase ? sp.GetRequiredService<PostgresFeatureChangeLog>() : null,
-                sp.GetRequiredService<ILogger<FeatureStreamPublisher>>(),
-                sp.GetRequiredService<FeatureChangeEventSinkBroadcaster>());
-        });
+        services.AddSingleton<IFeatureChangeEventPublisher>(CreateFeatureChangeEventPublisher);
         services.AddSingleton<FeatureMutationEventService>();
 
         // Feature-change transactional outbox: capability provider, dispatcher, health,
@@ -187,6 +179,16 @@ internal static class FeatureEventsAndStreamingRegistration
         }
 
         return services;
+    }
+
+    private static FeatureStreamPublisher CreateFeatureChangeEventPublisher(IServiceProvider services)
+    {
+        var hasSystemDatabase = services.GetService<NpgsqlDataSource>() is not null;
+        return new FeatureStreamPublisher(
+            hasSystemDatabase ? services.GetRequiredService<IRealtimeWakeSignal>() : null,
+            hasSystemDatabase ? services.GetRequiredService<PostgresFeatureChangeLog>() : null,
+            services.GetRequiredService<ILogger<FeatureStreamPublisher>>(),
+            services.GetRequiredService<FeatureChangeEventSinkBroadcaster>());
     }
 
 #if HONUA_EXCLUDE_EVENT_BROKERS
