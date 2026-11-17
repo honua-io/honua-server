@@ -110,7 +110,10 @@ def _oapif_crs_axis(cell: Cell, connection: str) -> None:
             dataset = _open_vector(connection, ["PREFERRED_CRS=EPSG:4326"])
             layer = dataset.GetLayerByName("0") or dataset.GetLayer(0)
             srs = layer.GetSpatialRef()
-            expect(srs is not None and srs.GetAuthorityCode(None) == "4326", "layer SRS is not EPSG:4326")
+            # GDAL matches PREFERRED_CRS with IsSame(), which treats OGC:CRS84 as EPSG:4326 apart from
+            # axis order, and takes the first listed match; the server lists its CRS84 storage CRS first.
+            code = srs.GetAuthorityCode(None) if srs is not None else None
+            expect(code in ("4326", "CRS84"), f"layer SRS {code} is not EPSG:4326 or its lon/lat equivalent OGC:CRS84")
             located = {fid: value[2] for fid, value in _features(layer).items()}
             layer.SetSpatialFilterRect(-122.47, 37.715, -122.44, 37.745)
             windowed = sorted(_features(layer))
@@ -119,8 +122,12 @@ def _oapif_crs_axis(cell: Cell, connection: str) -> None:
         bbox_requests = record.fetched_path("bbox=")
         expect(located == {fid: value[2] for fid, value in FIXTURE.items()}, f"lon/lat coordinates differ: {located}")
         expect(windowed == [3, 4], f"bbox window returned {windowed}")
-        expect(bbox_requests and "bbox-crs=http://www.opengis.net/def/crs/EPSG/0/4326" in bbox_requests[-1]
-               and "bbox=37.7" in bbox_requests[-1], f"GDAL did not send a latitude-first EPSG:4326 bbox: {bbox_requests}")
+        if code == "4326":
+            expect(bbox_requests and "bbox-crs=http://www.opengis.net/def/crs/EPSG/0/4326" in bbox_requests[-1]
+                   and "bbox=37.7" in bbox_requests[-1], f"GDAL did not send a latitude-first EPSG:4326 bbox: {bbox_requests}")
+        else:
+            expect(bbox_requests and "bbox=-122.4" in bbox_requests[-1] and "EPSG/0/4326" not in bbox_requests[-1],
+                   f"GDAL did not send a longitude-first CRS84 bbox: {bbox_requests}")
         with gdalkit.session() as projected_record:
             dataset = _open_vector(connection, ["PREFERRED_CRS=EPSG:3857"])
             layer = dataset.GetLayerByName("0") or dataset.GetLayer(0)
@@ -132,7 +139,7 @@ def _oapif_crs_axis(cell: Cell, connection: str) -> None:
                f"EPSG:3857 feature 1 {projected} != {expected}")
         expect(any("crs=http://www.opengis.net/def/crs/EPSG/0/3857" in value for value in projected_record.fetched),
                projected_record.fetched)
-        c.detail = (f"lon/lat features match the fixture; lat-first EPSG:4326 bbox {bbox_requests[-1].split('?', 1)[1]} "
+        c.detail = (f"layer SRS {code}; lon/lat features match the fixture; bbox {bbox_requests[-1].split('?', 1)[1]} "
                     f"-> features {windowed}; crs=EPSG:3857 feature 1 {projected}")
 
 
