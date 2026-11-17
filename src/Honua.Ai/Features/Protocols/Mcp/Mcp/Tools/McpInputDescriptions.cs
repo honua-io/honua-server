@@ -44,7 +44,7 @@ internal static class McpInputDescriptions
         if (operationId == "admin.import.preview" && parameter == "file")
             return "Caller-supplied base64-encoded file content. Supply fileName with its original format extension.";
         if (operationId.StartsWith("dataset.stage.", StringComparison.Ordinal) && parameter == "targetId")
-            return $"Caller-supplied replay label. {description} Reuse the same value when replaying this import.";
+            return $"Caller-supplied replay label; reuse it on retry. {description}";
         var source = ReadSource(operationId, parameter);
         if (source is not null) return $"{description} Source: {source}.";
         if (operationId is "admin.layer.display.set" or "admin.layer.spatial.set")
