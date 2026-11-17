@@ -22,7 +22,7 @@ from rosterenv import url
 CLIENT_DETAIL = f"QGIS {Qgis.version()} (PyQGIS, qgis/qgis:3.44.13)"
 OAPIF = url("/ogc/features")
 WFS = url("/wfs")
-# WFS type names are publication graph IDs (#7171, #7653): layer 0 and its protected mirror 2011.
+# WFS type names are publication graph IDs: layer 0 and its protected mirror 2011.
 WFS_TYPE = "honua:pub-test-service-feature-0"
 WFS_PROTECTED_TYPE = "honua:pub-cert-auth-vector-feature-2011"
 WMS = url("/rest/services/browser_compat/MapServer/WMS")
@@ -835,7 +835,7 @@ def mapserver() -> None:
         with qgiskit.recording() as recorder:
             layer = QgsRasterLayer(source, "ms", "arcgismapserver")
             painted, colours = qgiskit.render(layer, BROWSER_EXTENT_3857, "EPSG:3857")
-        # The service advertises its served tile cache (singleFusedMapCache, server#5504), and QGIS
+        # The service advertises its served tile cache (singleFusedMapCache), and QGIS
         # then draws from /tile instead of /export; either is the MapServer render path.
         exports = [item for item in recorder.exchanges if item.status == 200
                    and ("/MapServer/export" in item.url or "/MapServer/tile/" in item.url)]

@@ -21,7 +21,7 @@ from rosterenv import (
 CLIENT_DETAIL = gdal.VersionInfo("--version")
 OAPIF = url("/ogc/features")
 WFS = url("/wfs?SERVICE=WFS&VERSION=2.0.0")
-# WFS type names are publication graph IDs (#7171, #7653): layer 0 and its protected mirror 2011.
+# WFS type names are publication graph IDs: layer 0 and its protected mirror 2011.
 WFS_TYPE = "honua:pub-test-service-feature-0"
 WFS_PROTECTED_TYPE = "honua:pub-cert-auth-vector-feature-2011"
 WCS_PUBLIC = url("/ogc/wcs/svc-browser-compat-image")
