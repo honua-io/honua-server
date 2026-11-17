@@ -51,6 +51,23 @@ public sealed partial class GPServerDurableRuntimeTests
             await WaitForSoapJobSucceededAsync(owner, jobId, jobStore);
             var jobsBefore = (await jobStore.QueryAsync(new ExecutionJobQuery())).Items.Count;
 
+            await AssertUnauthenticatedSoapOperationsAsync(denied, jobId, area);
+
+            // No challenged submission created a job, and the refused cancel left the
+            // owner's job and its independently computed 3 by 4 area unchanged.
+            (await jobStore.QueryAsync(new ExecutionJobQuery())).Items.Count.Should().Be(jobsBefore);
+            (await jobStore.GetAsync(jobId))!.Status.Should().Be(ExecutionJobStatus.Succeeded);
+            const string outputNames = "<ParameterNames><String>outputScalar</String></ParameterNames>";
+            var result = await SendSoapAsync(owner, "GetJobResult", $"<JobID>{jobId}</JobID>{outputNames}");
+            var dataUri = result.Element("Values")!.Elements("GPValue").Should().ContainSingle().Subject.Element("Value")!.Value;
+            const string prefix = "data:application/json;base64,";
+            dataUri.Should().StartWith(prefix);
+            using var measure = JsonDocument.Parse(Convert.FromBase64String(dataUri[prefix.Length..]));
+            measure.RootElement.GetProperty("value").GetDouble().Should().Be(3 * 4);
+        }
+
+        private static async Task AssertUnauthenticatedSoapOperationsAsync(HttpClient denied, string jobId, string area)
+        {
             var outputNames = "<ParameterNames><String>outputScalar</String></ParameterNames>";
             foreach (var (operation, arguments) in new[]
             {
@@ -73,17 +90,6 @@ public sealed partial class GPServerDurableRuntimeTests
                 body.Should().NotContain("esriJob").And.NotContain("geometry.area").And.NotContain(jobId)
                     .And.NotContain("Honua_67656F6D657472792E61726561").And.NotContain("data:application/json");
             }
-
-            // No challenged submission created a job, and the refused cancel left the
-            // owner's job and its independently computed 3 by 4 area unchanged.
-            (await jobStore.QueryAsync(new ExecutionJobQuery())).Items.Count.Should().Be(jobsBefore);
-            (await jobStore.GetAsync(jobId))!.Status.Should().Be(ExecutionJobStatus.Succeeded);
-            var result = await SendSoapAsync(owner, "GetJobResult", $"<JobID>{jobId}</JobID>{outputNames}");
-            var dataUri = result.Element("Values")!.Elements("GPValue").Should().ContainSingle().Subject.Element("Value")!.Value;
-            const string prefix = "data:application/json;base64,";
-            dataUri.Should().StartWith(prefix);
-            using var measure = JsonDocument.Parse(Convert.FromBase64String(dataUri[prefix.Length..]));
-            measure.RootElement.GetProperty("value").GetDouble().Should().Be(3 * 4);
         }
     }
 
