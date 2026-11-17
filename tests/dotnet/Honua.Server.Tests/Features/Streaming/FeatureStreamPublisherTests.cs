@@ -92,6 +92,20 @@ public sealed class FeatureStreamPublisherTests
     }
 
     [UnitTest]
+    public async Task PublishStrictAsync_HostWithoutSystemDatabase_DispatchesTheRequestToTheSinks()
+    {
+        var sink = new SignalingSink();
+        var publisher = new FeatureStreamPublisher(
+            wake: null, log: null, NullLogger<FeatureStreamPublisher>.Instance, CreateBroadcaster(sink));
+
+        await publisher.PublishStrictAsync(CreateRequest(eventId: "evt-dbless"));
+
+        var received = await sink.Signal.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("evt-dbless", received.EventId);
+        Assert.Equal(0, received.Cursor);
+    }
+
+    [UnitTest]
     public async Task PublishStrictAsync_WhenChangeLogReadFails_Throws()
     {
         // The outbox dispatcher keeps the row for retry only if the failure surfaces.
