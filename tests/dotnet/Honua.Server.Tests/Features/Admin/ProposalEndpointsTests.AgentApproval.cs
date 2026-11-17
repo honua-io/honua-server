@@ -7,6 +7,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Console.Domain;
 using Honua.Server.Features.Console;
@@ -341,18 +342,17 @@ public sealed partial class ProposalEndpointsTests
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/operations/{id}/submit")]
-    public async Task SubmitOtherGatedOperation_AgentKey_IsRefusedWithAgentPolicyRef()
+    public async Task SubmitLayerFieldsOperation_AgentKey_FilesProposalForHumanApproval()
     {
         using var agent = await CreateKeyClientAsync("agent-fields-operation", AgentKeyPermissions);
         var request = new OperationInvokeRequest
         {
-            Parameters = new Dictionary<string, string?>(StringComparer.Ordinal) { ["layerId"] = "1" },
+            Parameters = new Dictionary<string, string?>(StringComparer.Ordinal) { ["storageLayerId"] = "1" },
         };
 
         var response = await agent.PostAsJsonAsync("/api/v1/operations/admin.layer.fields.set/submit", request, JsonOptions);
 
-        await AssertAgentApprovalRefusalAsync(response, ConsoleGuidance, AgentApprovalFilter.OperationRef);
-        _executor.ExecutionCount.Should().Be(0);
+        await AssertAgentApprovalProposalAsync(response);
     }
 
     [IntegrationTest]
@@ -403,13 +403,22 @@ public sealed partial class ProposalEndpointsTests
         var response = await agent.PostAsJsonAsync(
             "/api/v1/operations/admin.services.access-policy.set/submit", request, JsonOptions);
 
+        await AssertAgentApprovalProposalAsync(response);
+    }
+
+    private async Task AssertAgentApprovalProposalAsync(HttpResponseMessage response)
+    {
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
         using var document = JsonDocument.Parse(body);
         var handle = document.RootElement.GetProperty("data");
         handle.GetProperty("status").ToString().Should().BeOneOf(
             nameof(OperationHandleStatus.RequiresApproval), "requiresApproval", ((int)OperationHandleStatus.RequiresApproval).ToString(System.Globalization.CultureInfo.InvariantCulture));
-        handle.GetProperty("proposalId").GetString().Should().NotBeNullOrWhiteSpace();
+        var proposalId = handle.GetProperty("proposalId").GetString();
+        proposalId.Should().NotBeNullOrWhiteSpace();
+        var proposal = await _proposalStore.GetAsync(proposalId!);
+        proposal.Should().NotBeNull();
+        proposal!.Status.Should().Be(OperationProposalStatus.AwaitingApproval);
         _executor.ExecutionCount.Should().Be(0);
     }
 
