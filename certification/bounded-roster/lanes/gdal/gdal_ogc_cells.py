@@ -21,6 +21,9 @@ from rosterenv import (
 CLIENT_DETAIL = gdal.VersionInfo("--version")
 OAPIF = url("/ogc/features")
 WFS = url("/wfs?SERVICE=WFS&VERSION=2.0.0")
+# WFS type names are publication graph IDs (#7171, #7653): layer 0 and its protected mirror 2011.
+WFS_TYPE = "honua:pub-test-service-feature-0"
+WFS_PROTECTED_TYPE = "honua:pub-cert-auth-vector-feature-2011"
 WCS_PUBLIC = url("/ogc/wcs/svc-browser-compat-image")
 WCS_PROTECTED = url("/ogc/wcs/svc-cert-auth-raster-image")
 
@@ -421,9 +424,9 @@ def features_service() -> None:
 def _wfs_layer(dataset):
     for index in range(dataset.GetLayerCount()):
         layer = dataset.GetLayer(index)
-        if layer.GetName().endswith(":test_layer"):
+        if layer.GetName() == WFS_TYPE:
             return layer
-    raise AssertionError("test_layer not advertised")
+    raise AssertionError(f"{WFS_TYPE} not advertised")
 
 
 def _wfs_checks(cell: Cell) -> None:
@@ -458,7 +461,7 @@ def _wfs_checks(cell: Cell) -> None:
                 try:
                     dataset = _open_vector("WFS:" + WFS)
                     names = [dataset.GetLayer(i).GetName() for i in range(dataset.GetLayerCount())]
-                    protected = [name for name in names if "authenticated_test_layer" in name]
+                    protected = [name for name in names if name == WFS_PROTECTED_TYPE]
                     if protected:
                         advertised[label] = len(_features(dataset.GetLayerByName(protected[0])))
                     else:
