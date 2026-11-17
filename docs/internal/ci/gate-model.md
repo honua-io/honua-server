@@ -2154,3 +2154,19 @@ The complete class remains in OGC API Features 1 for selected PR runs and the
 existing full trunk runs. No workflow, shard filter, runner count, required check
 name or aggregate dependency changes. Paired build-host timings will distinguish
 test execution from build time; full CI job savings remain unmeasured.
+
+### Durable GP SOAP authentication host lifetime
+
+`GPServerDurableRuntimeTests.AuthenticationTests` shares one authenticated
+PostgreSQL job host across the anonymous, invalid API key and invalid bearer
+cases. Each case still creates its own owner job and clients, checks all seven
+SOAP operations for an unauthorized fault without job details, and verifies
+that job count, successful status and the independently computed area survive.
+
+The nested class keeps the existing serialized job-substrate collection and
+ends the shared worker lifetime before restart, migration and private-host
+cases clear the substrate. Those cases retain their private applications.
+The existing GPServer Durable and Aliases filter matches the parent class prefix,
+including the nested class, in selected PR and full trunk runs. No workflow,
+shard filter, required check or aggregate dependency changes; runner delta zero.
+Paired class and exact-partition build-host measurements are pending.
