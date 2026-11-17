@@ -256,10 +256,11 @@ if (tracingSection.Exists() || tracingEnabled)
     builder.AddTelemetryDefaults();
 }
 
-if (OperationSecretKeyRingProtection.RequiresDurableChannelCertificate(
-        builder.Environment.IsDevelopment(),
-        isTestEnvironment,
-        keyRingIsShared: !string.IsNullOrWhiteSpace(builder.Configuration.GetConnectionString("DefaultConnection"))))
+var durableKeyRing = OperationSecretKeyRingProtection.RequiresDurableChannelCertificate(
+    builder.Environment.IsDevelopment(),
+    isTestEnvironment,
+    keyRingIsShared: !string.IsNullOrWhiteSpace(builder.Configuration.GetConnectionString("DefaultConnection")));
+if (durableKeyRing)
 {
     // The key ring lives in the system database so that every node unprotects what any node
     // protected: an operation secret consumed on another node is deleted before it is
@@ -1262,7 +1263,16 @@ if (configurationErrors.Count > 0)
 {
     var errorDetails = string.Join(Environment.NewLine, configurationErrors);
     ConfigurationLog.ConfigurationValidationFailed(app.Logger, configurationErrors.Count, errorDetails);
-    throw new InvalidOperationException("Configuration validation failed. See logs for details.");
+    const string configurationRefusal = "Configuration validation failed. See logs for details.";
+    if (Honua.Server.Hosting.GatedBootShutdown.IsInProcessTestServer(app))
+    {
+        throw new InvalidOperationException(configurationRefusal);
+    }
+
+    // Thrown from here, the refusal leaves Main unhandled and the AOT image aborts with exit 139.
+    await Honua.Server.Hosting.GatedBootShutdown.StopRefusedHostAsync(
+        app, configurationRefusal + Environment.NewLine + errorDetails);
+    return;
 }
 
 ConfigurationLog.ConfigurationValidationSucceeded(app.Logger);
@@ -1552,6 +1562,13 @@ app.UseAuthentication();
 app.UsePortalTokenAuthentication();
 app.UseBrowserSessionSecurity();
 
+// Canonical governed-lineage headers are accepted only when accompanied by a
+// one-use, process-local attestation issued by an operation loopback executor.
+// Public callers cannot attach mutations or audit evidence to unrelated operations.
+// It runs before agent marking and authorization so a loopback hop made for an agent
+// is an agent to the authorization handlers too.
+app.UseOperationLineageAttestation();
+
 // Mark MCP callers and agent-grant API keys before authorization, so approval gates and the
 // operation policy treat them as agents on every path.
 Honua.Infrastructure.Authentication.AgentPrincipal.UseAgentPrincipalMarking(app);
@@ -1572,11 +1589,6 @@ app.UseAnonymousImportPayloadClamp();
 // Required-authentication routes must see every validated credential type. Running
 // this before the portal bridge rejects valid SensorThings subscription tokens.
 app.UseAuthorization();
-
-// Canonical governed-lineage headers are accepted only when accompanied by a
-// one-use, process-local attestation issued by an operation loopback executor.
-// Public callers cannot attach mutations or audit evidence to unrelated operations.
-app.UseOperationLineageAttestation();
 
 // MCP bearer credentials must be fully validated before tenant context, schema
 // routing, or tenant status observes the request. The endpoint filter remains
@@ -1730,6 +1742,24 @@ catch (Honua.Core.Features.FeatureStore.Domain.DataStoreProviderUnavailableExcep
     return;
 }
 #endif
+
+// The key-ring checks (every key protected, every wrapped key readable with the configured secret)
+// run when KeyManagementOptions is first built. Left to the data-protection hosted service, a
+// refusal escapes app.Run unhandled and the AOT image aborts with exit 139, so build it here.
+if (durableKeyRing)
+{
+    try
+    {
+        _ = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<
+            Microsoft.AspNetCore.DataProtection.KeyManagement.KeyManagementOptions>>().Value;
+    }
+    catch (InvalidOperationException ex)
+        when (!Honua.Server.Hosting.GatedBootShutdown.IsInProcessTestServer(app))
+    {
+        await Honua.Server.Hosting.GatedBootShutdown.StopRefusedHostAsync(app, ex.Message);
+        return;
+    }
+}
 
 // Configure health endpoints
 app.MapHealthEndpoints();
