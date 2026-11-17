@@ -25,24 +25,34 @@ namespace Honua.Server.Tests.Features.Admin;
 
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Security)]
-public sealed class ClientCertificateAdminEndpointsTests : IDisposable
+public sealed class ClientCertificateAdminEndpointsTests(ClientCertificateAdminEndpointsTests.AdminHost host)
+    : IClassFixture<ClientCertificateAdminEndpointsTests.AdminHost>
 {
     private const string AdminPassword = "client-cert-admin-key";
     private static readonly JsonSerializerOptions _jsonOptions = new(JsonSerializerDefaults.Web);
-    private readonly WebApplicationFactory<Program> _factory;
-    private readonly HttpClient _client;
+    private readonly WebApplicationFactory<Program> _factory = host.Factory;
+    private readonly HttpClient _client = host.Client;
 
-    public ClientCertificateAdminEndpointsTests()
+    // One default host per class: every case creates its own Guid-named profile, mapping, revocation
+    // or agent key. Cases that need other settings or another edition build a factory of their own.
+    public sealed class AdminHost : IDisposable
     {
-        _factory = CreateFactory();
-        _client = _factory.CreateClient();
-        _client.DefaultRequestHeaders.Add("X-API-Key", AdminPassword);
-    }
+        public AdminHost()
+        {
+            Factory = CreateFactory();
+            Client = Factory.CreateClient();
+            Client.DefaultRequestHeaders.Add("X-API-Key", AdminPassword);
+        }
 
-    public void Dispose()
-    {
-        _client.Dispose();
-        _factory.Dispose();
+        internal WebApplicationFactory<Program> Factory { get; }
+
+        internal HttpClient Client { get; }
+
+        public void Dispose()
+        {
+            Client.Dispose();
+            Factory.Dispose();
+        }
     }
 
     [IntegrationTheory]
