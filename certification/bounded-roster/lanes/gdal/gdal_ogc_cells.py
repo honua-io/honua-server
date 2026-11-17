@@ -33,7 +33,9 @@ FIXTURE = {
     9: ("iota", "active", (-122.37, 37.79)), 10: ("lambda", "inactive", None),
 }
 # Anonymous collections of the fixture: client-compat layers plus docker/cng/seed.sql's 1000.
-PUBLIC_COLLECTIONS = {"0", "10", "11", "12", "1000", "2000", "2001", "2002", "3000"}
+# client-compat layers 0, 10-12, 20-22 (attachment and related-records fixtures), 2000-2002
+# and 3000, plus docker/cng/seed.sql's CNG Features (1000).
+PUBLIC_COLLECTIONS = {"0", "10", "11", "12", "20", "21", "22", "1000", "2000", "2001", "2002", "3000"}
 PROTECTED_COLLECTION = "2011"
 
 
