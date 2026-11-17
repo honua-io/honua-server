@@ -1468,3 +1468,18 @@ class. Full CI job savings are unmeasured.
 All cases remain in their existing shard on selected PR runs and twice-daily full
 trunk runs. This changes no runner count, required check name, required aggregate
 dependency, workflow or shard definition.
+
+
+### Capability manifest composition host lifetime
+
+`CapabilityManifestEndpointTests` owns default and registry-derived manifest
+applications for the class. The file-export theory and composition-equivalence
+case reuse those applications with separate clients, preserving anonymous,
+role-scoped and byte-for-byte composition assertions. Four repeated private host
+initializations become one additional class-owned host. Other configured or
+mutable applications remain case-owned.
+
+The existing Server Features Capabilities filter still executes every case.
+No shard, workflow, required check or aggregate dependency changes; one runner
+process remains one. Paired build-host timings are reported separately from
+compilation and full GitHub job wall time.

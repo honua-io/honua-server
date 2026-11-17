@@ -2108,3 +2108,18 @@ The repair itself lands without protected generated output because the old
 trusted checker cannot admit its own replacement. Its authored workflow inventory
 template changes here; the existing trunk generator publishes that projection
 afterward. Subsequent source PRs can carry their generated inventory normally.
+
+
+### Capability manifest composition host lifetime
+
+`CapabilityManifestEndpointTests` owns default and registry-derived manifest
+applications for the class. The file-export theory and composition-equivalence
+case reuse those applications with separate clients, preserving anonymous,
+role-scoped and byte-for-byte composition assertions. Four repeated private host
+initializations become one additional class-owned host. Other configured or
+mutable applications remain case-owned.
+
+The existing Server Features Capabilities filter still executes every case.
+No shard, workflow, required check or aggregate dependency changes; one runner
+process remains one. Paired build-host timings are reported separately from
+compilation and full GitHub job wall time.

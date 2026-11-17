@@ -54,23 +54,34 @@ public sealed partial class CapabilityManifestEndpointTests
     : IClassFixture<CapabilityManifestEndpointTests.DefaultApplication>, IAsyncLifetime
 {
     private readonly WebAppFixture _fixture;
+    private readonly WebAppFixture _registryFixture;
     private HttpClient _anonymousClient = null!;
     private HttpClient _adminClient = null!;
 
     public CapabilityManifestEndpointTests(DefaultApplication defaultApplication)
     {
         _fixture = defaultApplication.Fixture;
+        _registryFixture = defaultApplication.RegistryFixture;
     }
 
-    // Read-only default application shared by the class; tests that need other configuration
-    // build and dispose their own application.
+    // Read-only default applications are class-owned; customized applications remain case-owned.
     public sealed class DefaultApplication : IAsyncLifetime
     {
         public WebAppFixture Fixture { get; } = CreateManifestFixture();
 
-        public Task InitializeAsync() => Fixture.InitializeAsync();
+        public WebAppFixture RegistryFixture { get; } = CreateManifestFixture(manifestFromRegistry: true);
 
-        public Task DisposeAsync() => Fixture.DisposeAsync();
+        public async Task InitializeAsync()
+        {
+            await Fixture.InitializeAsync();
+            await RegistryFixture.InitializeAsync();
+        }
+
+        public async Task DisposeAsync()
+        {
+            await RegistryFixture.DisposeAsync();
+            await Fixture.DisposeAsync();
+        }
     }
 
     private static WebAppFixture CreateManifestFixture(
@@ -123,8 +134,7 @@ public sealed partial class CapabilityManifestEndpointTests
     [Endpoint("GET /api/v1/capabilities/manifest")]
     public async Task GetManifest_FileExportDirections_AdvertisesOnlyThreeImplementedWriters(bool fromRegistry)
     {
-        await using var fixture = CreateManifestFixture(manifestFromRegistry: fromRegistry);
-        await fixture.InitializeAsync();
+        var fixture = fromRegistry ? _registryFixture : _fixture;
         using var client = fixture.CreateAdminClient();
         using var response = await client.GetAsync("/api/v1/capabilities/manifest");
         response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -1122,39 +1132,26 @@ public sealed partial class CapabilityManifestEndpointTests
         // resolution is unchanged.
         const string query = "/api/v1/capabilities/manifest?environment=test&workspaceId=field-team";
 
-        var legacyFixture = CreateManifestFixture();
-        var derivedFixture = CreateManifestFixture(manifestFromRegistry: true);
-        await legacyFixture.InitializeAsync();
-        await derivedFixture.InitializeAsync();
+        using var legacyClient = _fixture.CreateAdminClient();
+        using var derivedClient = _registryFixture.CreateAdminClient();
+        using var legacyResponse = await legacyClient.GetAsync(query);
+        using var derivedResponse = await derivedClient.GetAsync(query);
 
-        try
-        {
-            using var legacyClient = legacyFixture.CreateAdminClient();
-            using var derivedClient = derivedFixture.CreateAdminClient();
-            using var legacyResponse = await legacyClient.GetAsync(query);
-            using var derivedResponse = await derivedClient.GetAsync(query);
+        legacyResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        derivedResponse.StatusCode.Should().Be(HttpStatusCode.OK);
 
-            legacyResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-            derivedResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var legacyDocument = await ReadDocumentAsync(legacyResponse);
+        using var derivedDocument = await ReadDocumentAsync(derivedResponse);
 
-            using var legacyDocument = await ReadDocumentAsync(legacyResponse);
-            using var derivedDocument = await ReadDocumentAsync(derivedResponse);
+        var derivedCapabilities = derivedDocument.RootElement.GetProperty("capabilities").GetRawText();
+        var legacyCapabilities = legacyDocument.RootElement.GetProperty("capabilities").GetRawText();
+        derivedCapabilities.Should().Be(legacyCapabilities);
 
-            var derivedCapabilities = derivedDocument.RootElement.GetProperty("capabilities").GetRawText();
-            var legacyCapabilities = legacyDocument.RootElement.GetProperty("capabilities").GetRawText();
-            derivedCapabilities.Should().Be(legacyCapabilities);
-
-            var derivedFamilies = derivedDocument.RootElement
-                .GetProperty("packages").GetProperty("families").GetRawText();
-            var legacyFamilies = legacyDocument.RootElement
-                .GetProperty("packages").GetProperty("families").GetRawText();
-            derivedFamilies.Should().Be(legacyFamilies);
-        }
-        finally
-        {
-            await legacyFixture.DisposeAsync();
-            await derivedFixture.DisposeAsync();
-        }
+        var derivedFamilies = derivedDocument.RootElement
+            .GetProperty("packages").GetProperty("families").GetRawText();
+        var legacyFamilies = legacyDocument.RootElement
+            .GetProperty("packages").GetProperty("families").GetRawText();
+        derivedFamilies.Should().Be(legacyFamilies);
     }
 
     [IntegrationTest]
