@@ -18,12 +18,12 @@ END;
 $$;
 
 CREATE OR REPLACE TRIGGER trigger_notify_feature_changes
-    AFTER INSERT ON $HonuaSchema$.feature_changes
+    AFTER INSERT ON honua.feature_changes
     FOR EACH STATEMENT EXECUTE FUNCTION $HonuaSchema$.notify_feature_changes();
 
 -- Stream readers join each change to its outbox row for the service, protocol and request id.
 CREATE INDEX IF NOT EXISTS ix_fco_event_id
-    ON $HonuaSchema$.feature_change_outbox (event_id);
+    ON honua.feature_change_outbox (event_id);
 
 -- Durable positions of server-side stream consumers (the webhook dispatcher), as feature-change
 -- generations. A consumer with no row starts at the current head.
