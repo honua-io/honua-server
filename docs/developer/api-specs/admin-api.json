@@ -26700,6 +26700,12 @@
             "format": "int32",
             "description": "Layer ID"
           },
+          "layerId": {
+            "type": "integer",
+            "format": "int32",
+            "deprecated": true,
+            "description": "Same value as storageLayerId. Kept for SDK releases that read the earlier wire name; use storageLayerId."
+          },
           "layerName": {
             "type": "string",
             "description": "Layer name"

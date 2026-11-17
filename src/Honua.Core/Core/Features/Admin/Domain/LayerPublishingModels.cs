@@ -197,6 +197,10 @@ public sealed class PublishedLayerSummary
 {
     public required int StorageLayerId { get; init; }
 
+    // Pre-rename wire name, still read by published SDK releases; same value as storageLayerId.
+    [JsonPropertyName("layerId")]
+    public int LegacyLayerId => StorageLayerId;
+
     public required string LayerName { get; init; }
 
     public required string Schema { get; init; }
@@ -253,6 +257,10 @@ public sealed class LayerExtentRefreshLayerResult
 {
     public int StorageLayerId { get; init; }
 
+    // Pre-rename wire name, still read by published SDK releases; same value as storageLayerId.
+    [JsonPropertyName("layerId")]
+    public int LegacyLayerId => StorageLayerId;
+
     public required string LayerName { get; init; }
 
     public bool HasExtent { get; init; }
@@ -263,6 +271,10 @@ public sealed class LayerExtentRefreshLayerResult
 public sealed class MaterializedFeatureRefreshResult
 {
     public int StorageLayerId { get; init; }
+
+    // Pre-rename wire name, still read by published SDK releases; same value as storageLayerId.
+    [JsonPropertyName("layerId")]
+    public int LegacyLayerId => StorageLayerId;
 
     public required string LayerName { get; init; }
 

@@ -17,7 +17,7 @@ namespace Honua.Server.Tests.Admin;
 public sealed class LayerPublishWireContractTests
 {
     [UnitTest]
-    public void PublishedLayer_SourceGeneratedJson_LabelsStorageHandle()
+    public void PublishedLayer_SourceGeneratedJson_LabelsStorageHandleAndKeepsLegacyName()
     {
         var layer = new PublishedLayerSummary
         {
@@ -31,7 +31,7 @@ public sealed class LayerPublishWireContractTests
         using var document = JsonDocument.Parse(JsonSerializer.Serialize(layer, LayerPublishingJsonContext.Default.PublishedLayerSummary));
 
         Assert.Equal(741, document.RootElement.GetProperty("storageLayerId").GetInt32());
-        Assert.False(document.RootElement.TryGetProperty("layerId", out _));
+        Assert.Equal(741, document.RootElement.GetProperty("layerId").GetInt32());
     }
 
     [UnitTheory]
