@@ -154,6 +154,9 @@ public sealed class ValidateTablePublishRequest
     public string? GeometryColumn { get; init; }
 
     [StringLength(64)]
+    public string? GeometryType { get; init; }
+
+    [StringLength(64)]
     public string? PrimaryKey { get; init; }
 
     public IReadOnlyList<string> Fields { get; init; } = Array.Empty<string>();

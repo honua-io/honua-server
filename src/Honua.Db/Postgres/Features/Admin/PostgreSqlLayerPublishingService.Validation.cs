@@ -246,6 +246,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return;
         }
 
+        if (value.FamilyFilter)
+        {
+            AddSelectedFamilyHealthChecks(value, checks, allowEmptyTable);
+            return;
+        }
+
         if (value.FeatureCount == 0 && !allowEmptyTable)
         {
             checks.Add(Error("feature-count", "Source table is empty."));
@@ -290,6 +296,62 @@ internal sealed partial class PostgreSqlLayerPublishingService
         else if (value.DistinctGeometryTypeCount == 1)
         {
             checks.Add(Pass("mixed-geometry", "Source table uses a single geometry type."));
+        }
+
+        if (value.MinSrid.HasValue && value.MaxSrid.HasValue && value.MinSrid.Value != value.MaxSrid.Value)
+        {
+            checks.Add(Error(
+                "mixed-srid",
+                "Source table contains mixed geometry SRIDs.",
+                value.MinSrid.Value.ToString(CultureInfo.InvariantCulture),
+                value.MaxSrid.Value.ToString(CultureInfo.InvariantCulture)));
+        }
+    }
+
+    private static void AddSelectedFamilyHealthChecks(
+        GeometryHealth value,
+        List<TablePublishValidationCheck> checks,
+        bool allowEmptyTable)
+    {
+        if (value.FeatureCount == 0 && !allowEmptyTable)
+        {
+            checks.Add(Error(
+                "geometry-type-empty",
+                "Source table has no features of the selected geometry type.",
+                "1",
+                "0"));
+        }
+        else
+        {
+            checks.Add(Pass(
+                "feature-count",
+                $"Selected geometry type contains {value.FeatureCount.ToString(CultureInfo.InvariantCulture)} row(s)."));
+        }
+
+        if (value.InvalidGeometryCount > 0)
+        {
+            checks.Add(Error(
+                "invalid-geometries",
+                "Source table contains invalid geometries.",
+                "0",
+                value.InvalidGeometryCount.ToString(CultureInfo.InvariantCulture)));
+        }
+        else
+        {
+            checks.Add(Pass("invalid-geometries", "No invalid geometries were found."));
+        }
+
+        if (value.ExcludedRowCount > 0)
+        {
+            checks.Add(Warning(
+                "mixed-geometry",
+                "Rows with a different geometry type were excluded from this layer.",
+                "0",
+                value.ExcludedRowCount.ToString(CultureInfo.InvariantCulture)));
+        }
+        else
+        {
+            checks.Add(Pass("mixed-geometry", "Selected geometry type covers every stored geometry."));
         }
 
         if (value.MinSrid.HasValue && value.MaxSrid.HasValue && value.MinSrid.Value != value.MaxSrid.Value)
@@ -429,26 +491,38 @@ internal sealed partial class PostgreSqlLayerPublishingService
         string table,
         string geometryColumn,
         CancellationToken cancellationToken,
-        NpgsqlTransaction? transaction = null)
+        NpgsqlTransaction? transaction = null,
+        string[]? familyTokens = null)
     {
         var sourceTable = $"{SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(table)}";
         var sourceGeometry = SqlIdentifier.QuoteIdentifier(geometryColumn);
+        var familyFilter = familyTokens is { Length: > 0 };
+        var selected = familyFilter
+            ? "geom IS NOT NULL AND GeometryType(geom) = ANY(@types)"
+            : "TRUE";
+        // Unfiltered, "selected" is TRUE: every row counts and none is excluded.
         var sql = $"""
             WITH source AS (
                 SELECT {sourceGeometry}::geometry AS geom
                 FROM {sourceTable}
             )
             SELECT
-                COUNT(*)::bigint,
+                COUNT(*) FILTER (WHERE {selected})::bigint,
                 COUNT(*) FILTER (WHERE geom IS NULL)::bigint,
-                COUNT(*) FILTER (WHERE geom IS NOT NULL AND NOT ST_IsValid(geom))::bigint,
-                COUNT(DISTINCT GeometryType(geom)) FILTER (WHERE geom IS NOT NULL)::int,
-                MIN(NULLIF(ST_SRID(geom), 0)) FILTER (WHERE geom IS NOT NULL)::int,
-                MAX(NULLIF(ST_SRID(geom), 0)) FILTER (WHERE geom IS NOT NULL)::int
+                COUNT(*) FILTER (WHERE geom IS NOT NULL AND NOT ST_IsValid(geom) AND {selected})::bigint,
+                COUNT(DISTINCT GeometryType(geom)) FILTER (WHERE geom IS NOT NULL AND {selected})::int,
+                MIN(NULLIF(ST_SRID(geom), 0)) FILTER (WHERE geom IS NOT NULL AND {selected})::int,
+                MAX(NULLIF(ST_SRID(geom), 0)) FILTER (WHERE geom IS NOT NULL AND {selected})::int,
+                COUNT(*) FILTER (WHERE NOT ({selected}))::bigint
             FROM source;
             """;
 
         await using var command = new NpgsqlCommand(sql, connection, transaction);
+        if (familyFilter)
+        {
+            command.Parameters.AddWithValue("types", familyTokens!);
+        }
+
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
         {
@@ -457,11 +531,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         return new GeometryHealth(
             reader.GetInt64(0),
-            reader.GetInt64(1),
+            familyFilter ? 0 : reader.GetInt64(1),
             reader.GetInt64(2),
             reader.IsDBNull(3) ? 0 : reader.GetInt32(3),
             reader.IsDBNull(4) ? null : reader.GetInt32(4),
-            reader.IsDBNull(5) ? null : reader.GetInt32(5));
+            reader.IsDBNull(5) ? null : reader.GetInt32(5),
+            reader.GetInt64(6),
+            familyFilter);
     }
 
     private static async Task AddExistingLayerCheckAsync(

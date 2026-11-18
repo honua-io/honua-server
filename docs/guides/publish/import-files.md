@@ -169,8 +169,10 @@ and their Multi forms) and target SRID in PostGIS constraints. Table discovery a
 publication use those facts for FeatureServer geometry metadata, OGC Features
 collection `geometryType` and `storageCrs`, and MCP layer catalog/description metadata.
 Null geometries do not change the inferred family. Mixed imports remain generic
-`GEOMETRY`; the publication validator rejects mixed geometry rather than advertising
-a single type. Existing typed attribute columns and the complete properties document
+`GEOMETRY`. Publishing that table with a geometry type serves only the rows of that
+type, so each family can be its own layer; rows of another type, and null geometries,
+stay in the table. A publish that does not name a type is rejected rather than
+advertising one type for every row. Existing typed attribute columns and the complete properties document
 remain available. Older imports gain these constraints when reimported; republish
 existing layers to refresh their catalog geometry metadata.
 

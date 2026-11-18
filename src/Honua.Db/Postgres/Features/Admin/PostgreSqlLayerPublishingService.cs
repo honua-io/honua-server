@@ -11,6 +11,7 @@
 //   * PostgreSqlLayerPublishingService.LayerPersistence.cs  â€” honua.* catalog writes
 //   * PostgreSqlLayerPublishingService.ExtentRefresh.cs     â€” extent recomputation SQL
 //   * PostgreSqlLayerPublishingService.SqlHelpers.cs        â€” shared quoting / expression helpers
+//   * PostgreSqlLayerPublishingService.MixedGeometry.cs    â€” one layer per chosen geometry family
 
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
@@ -303,6 +304,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                     ServiceName = serviceName,
                     TargetSrid = request.Srid,
                     GeometryColumn = request.GeometryColumn,
+                    GeometryType = request.GeometryType,
                     PrimaryKey = request.PrimaryKey,
                     Fields = request.Fields,
                     ConnectionEndpointFingerprint = request.ConnectionEndpointFingerprint,
@@ -353,6 +355,17 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             ("Polygon", "MULTIPOLYGON") => "MultiPolygon",
             _ => geometryType
         };
+
+        // A generic column keeps every family in one table. The chosen type is published
+        // through a filtered view so the layer serves only that family.
+        var publishTable = table;
+        string? mixedGeometryView = null;
+        string[] mixedTokens = [];
+        if (TryResolveMixedGeometryFamily(tableInfo.GeometryType, request.GeometryType, out var mixedFamily, out mixedTokens)
+            && !string.IsNullOrWhiteSpace(geometryColumn))
+        {
+            mixedGeometryView = MixedGeometryViewName(table, mixedFamily);
+        }
 
         var serviceSrid = await ResolveExistingServiceSridAsync(connection, serviceName, cancellationToken)
             .ConfigureAwait(false);
@@ -455,18 +468,39 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             .ConfigureAwait(false);
 
         var serviceCreated = await EnsureServiceAsync(connection, transaction, serviceName, srid, request.ConnectionId, cancellationToken);
-        await AcquireLayerPublishLockAsync(connection, transaction, schema, table, cancellationToken);
+        if (mixedGeometryView is not null
+            && !await HasOtherGeometryFamiliesAsync(
+                connection, transaction, schema, table, geometryColumn!, mixedTokens, cancellationToken)
+                .ConfigureAwait(false))
+        {
+            // Only one family is stored, so the table itself is the layer source.
+            mixedGeometryView = null;
+        }
+
+        if (mixedGeometryView is not null)
+        {
+            await CreateMixedGeometryViewAsync(
+                connection, transaction, schema, table, mixedGeometryView, geometryColumn!, mixedTokens, cancellationToken)
+                .ConfigureAwait(false);
+            publishTable = mixedGeometryView;
+        }
+
+        await AcquireLayerPublishLockAsync(connection, transaction, schema, publishTable, cancellationToken);
 
         // A managed-store layer is an independent copy of the source rows, so the one-layer-
         // per-source-table rule that protects source-backed layers does not apply to it.
+        // A mixed-geometry family uses its own view, so another family of the same table can publish.
         if (!isManagedStore)
         {
-            var existingLayerId = await FindExistingLayerAsync(connection, transaction, schema, table, cancellationToken);
+            var existingLayerId = await FindExistingLayerAsync(connection, transaction, schema, publishTable, cancellationToken);
             if (existingLayerId.HasValue)
             {
+                var conflict = mixedGeometryView is null
+                    ? $"Layer already exists for table '{schema}.{publishTable}'."
+                    : $"A {geometryType} layer already exists for table '{schema}.{table}'.";
                 throw new LayerPublishingException(
                     LayerPublishingErrorKind.Conflict,
-                    $"Layer already exists for table '{schema}.{table}'.",
+                    conflict,
                     existingLayerId);
             }
         }
@@ -477,7 +511,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                     ?? await ResolveCanonicalFeaturesSchemaAsync(connection, transaction, cancellationToken).ConfigureAwait(false),
                 _configuredFeatureSchema,
                 srid)
-            : PublishedLayerStorage.ForSourceTable(schema, table, primaryKeyColumn!.Name, geometryColumn, storageSrid,
+            : PublishedLayerStorage.ForSourceTable(schema, publishTable, primaryKeyColumn!.Name, geometryColumn, storageSrid,
                 selectedColumns.Where(column => column.DataType.Equals("smallint", StringComparison.OrdinalIgnoreCase))
                     .Select(column => column.Name).ToArray());
 
@@ -496,7 +530,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 connection,
                 transaction,
                 schema,
-                table,
+                publishTable,
                 geometryColumn,
                 storageSrid,
                 managedLayerId: null,
@@ -527,7 +561,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             transaction,
             layerId,
             schema,
-            table,
+            publishTable,
             geometryColumn,
             srid,
             attributeColumns,
@@ -839,9 +873,21 @@ internal sealed partial class PostgreSqlLayerPublishingService(
 
         GeometryHealth? geometryHealth = null;
         long? nonSpatialRowCount = null;
+        string[]? familyTokens = null;
         if (!string.IsNullOrWhiteSpace(geometryColumn) &&
             geometryColumn!.Equals(tableInfo.GeometryColumn, StringComparison.OrdinalIgnoreCase))
         {
+            if (IsGenericGeometryColumn(tableInfo.GeometryType)
+                && !string.IsNullOrWhiteSpace(request.GeometryType)
+                && !TryResolveMixedGeometryFamily(tableInfo.GeometryType, request.GeometryType, out _, out familyTokens))
+            {
+                checks.Add(Error(
+                    "geometry-type",
+                    $"Geometry type '{request.GeometryType}' is not supported.",
+                    null,
+                    request.GeometryType));
+            }
+
             geometryHealth = await InspectGeometryHealthAsync(
                     connection,
                     schema,
@@ -850,6 +896,25 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                     cancellationToken,
                     transaction)
                 .ConfigureAwait(false);
+
+            // The chosen type filters rows only when the column really holds several families.
+            if (geometryHealth is { DistinctGeometryTypeCount: > 1 } && familyTokens is { Length: > 0 })
+            {
+                geometryHealth = await InspectGeometryHealthAsync(
+                        connection,
+                        schema,
+                        table,
+                        geometryColumn!,
+                        cancellationToken,
+                        transaction,
+                        familyTokens)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                familyTokens = null;
+            }
+
             AddGeometryHealthChecks(geometryHealth, checks, request.AllowEmptyTable);
         }
         else if (string.IsNullOrWhiteSpace(geometryColumn))
@@ -866,7 +931,10 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         // layer over the same table is not a conflict.
         if (!request.ManagedStore)
         {
-            await AddExistingLayerCheckAsync(connection, schema, table, checks, cancellationToken, transaction)
+            var conflictTable = familyTokens is { Length: > 0 }
+                ? MixedGeometryViewName(table, NormalizeGeometryType(request.GeometryType!))
+                : table;
+            await AddExistingLayerCheckAsync(connection, schema, conflictTable, checks, cancellationToken, transaction)
                 .ConfigureAwait(false);
         }
 
@@ -1209,7 +1277,9 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         long InvalidGeometryCount,
         int DistinctGeometryTypeCount,
         int? MinSrid,
-        int? MaxSrid);
+        int? MaxSrid,
+        long ExcludedRowCount = 0,
+        bool FamilyFilter = false);
 
     private readonly record struct ResolvedPublishValidation(
         string? GeometryColumn,

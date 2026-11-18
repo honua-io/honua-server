@@ -174,6 +174,7 @@ internal sealed class PostgreSqlTableDiscoveryService(
             FROM geometry_columns
             WHERE f_table_schema <> ALL(@metadataSchemas)
               AND f_table_name NOT LIKE '\_\_honua\_wfs\_stage\_%' ESCAPE '\'
+              AND f_table_name NOT LIKE 'honua\_mix\_%' ESCAPE '\'
               AND f_table_schema = ANY(@discoverySchemas)
 
             UNION ALL
@@ -188,6 +189,7 @@ internal sealed class PostgreSqlTableDiscoveryService(
             FROM geography_columns
             WHERE f_table_schema <> ALL(@metadataSchemas)
               AND f_table_name NOT LIKE '\_\_honua\_wfs\_stage\_%' ESCAPE '\'
+              AND f_table_name NOT LIKE 'honua\_mix\_%' ESCAPE '\'
               AND f_table_schema = ANY(@discoverySchemas)
 
             ORDER BY schema, table_name

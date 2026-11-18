@@ -169,6 +169,7 @@ internal sealed class ServicePublishExecutor
             ServiceName = request.ServiceName,
             TargetSrid = GetInt(request, "srid"),
             GeometryColumn = GetOptional(request, "geometryColumn"),
+            GeometryType = GetOptional(request, "geometryType"),
             PrimaryKey = GetOptional(request, "primaryKey"),
             Fields = request.Fields,
             ConnectionEndpointFingerprint = GetOptional(request, ConnectionEndpointFingerprint.MetadataKey),

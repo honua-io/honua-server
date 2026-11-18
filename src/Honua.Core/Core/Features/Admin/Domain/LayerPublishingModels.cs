@@ -112,6 +112,11 @@ public sealed class TablePublishValidationRequest
 
     public string? GeometryColumn { get; init; }
 
+    /// <summary>
+    /// Geometry family to publish from a generic geometry column. Other families stay in the table.
+    /// </summary>
+    public string? GeometryType { get; init; }
+
     public string? PrimaryKey { get; init; }
 
     public IReadOnlyList<string> Fields { get; init; } = Array.Empty<string>();
