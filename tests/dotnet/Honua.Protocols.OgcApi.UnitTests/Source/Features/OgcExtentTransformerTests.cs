@@ -24,6 +24,52 @@ public sealed class OgcExtentTransformerTests
     }
 
     [UnitTest]
+    public void ExpandCrs84Outward_ContainsRoundedWebMercatorVertices()
+    {
+        // Candidate 532565b: EPSG:3857 points whose CRS84 image, rounded to the default
+        // 8-decimal GeoJSON precision, falls outside the unpadded envelope.
+        (double X, double Y)[] storage =
+        [
+            (-8238310.24, 4970071.58),
+            (-14226.63, 6711542.47)
+        ];
+        var transformed = storage
+            .Select(point =>
+            {
+                OgcExtentTransformer.TryTransformToCrs84(point.X, point.Y, 3857, out var coordinate)
+                    .Should().BeTrue();
+                return coordinate;
+            })
+            .ToArray();
+        var minLon = transformed.Min(point => point.Lon);
+        var minLat = transformed.Min(point => point.Lat);
+        var maxLon = transformed.Max(point => point.Lon);
+        var maxLat = transformed.Max(point => point.Lat);
+
+        var roundedOutside = transformed.Any(point =>
+        {
+            var lon = Math.Round(point.Lon, 8, MidpointRounding.AwayFromZero);
+            var lat = Math.Round(point.Lat, 8, MidpointRounding.AwayFromZero);
+            return lon < minLon || lat < minLat || lon > maxLon || lat > maxLat;
+        });
+        roundedOutside.Should().BeTrue();
+
+        var padded = OgcExtentTransformer.ExpandCrs84Outward(minLon, minLat, maxLon, maxLat);
+        foreach (var point in transformed)
+        {
+            var lon = Math.Round(point.Lon, 8, MidpointRounding.AwayFromZero);
+            var lat = Math.Round(point.Lat, 8, MidpointRounding.AwayFromZero);
+            lon.Should().BeGreaterThanOrEqualTo(padded.MinLon);
+            lon.Should().BeLessThanOrEqualTo(padded.MaxLon);
+            lat.Should().BeGreaterThanOrEqualTo(padded.MinLat);
+            lat.Should().BeLessThanOrEqualTo(padded.MaxLat);
+        }
+
+        padded.MinLon.Should().BeGreaterThanOrEqualTo(-180d);
+        padded.MaxLat.Should().BeLessThanOrEqualTo(90d);
+    }
+
+    [UnitTest]
     public void TryTransformToCrs84_WithUnsupportedSrid_ReturnsFalse()
     {
         var success = OgcExtentTransformer.TryTransformToCrs84(500_000d, 4_100_000d, 26910, out var coordinate);

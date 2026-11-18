@@ -12,6 +12,22 @@ internal static class OgcExtentTransformer
     private const double EarthRadius = SpatialConstants.EarthRadius;
     private const double MaxLatitude = SpatialConstants.WebMercatorMaxLatitude;
 
+    // One unit of the default GeoJSON coordinate precision. A vertex rounded for output
+    // must still lie inside the advertised CRS84 extent, and the inverse of this pad
+    // covers a Web Mercator round trip of the storage envelope.
+    public const double Crs84RoundTripPadDegrees = 1e-8;
+
+    public static (double MinLon, double MinLat, double MaxLon, double MaxLat) ExpandCrs84Outward(
+        double minLon,
+        double minLat,
+        double maxLon,
+        double maxLat)
+        => (
+            Math.Max(-180d, minLon - Crs84RoundTripPadDegrees),
+            Math.Max(-90d, minLat - Crs84RoundTripPadDegrees),
+            Math.Min(180d, maxLon + Crs84RoundTripPadDegrees),
+            Math.Min(90d, maxLat + Crs84RoundTripPadDegrees));
+
     public static bool TryTransformToCrs84(double x, double y, int fromSrid, out (double Lon, double Lat) coordinate)
     {
         if (fromSrid == 4326)

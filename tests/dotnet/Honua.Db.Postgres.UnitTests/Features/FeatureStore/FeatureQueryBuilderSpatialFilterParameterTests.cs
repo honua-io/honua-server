@@ -110,6 +110,37 @@ public sealed class FeatureQueryBuilderSpatialFilterParameterTests
     }
 
     [Fact]
+    public void BuildSelectQuery_ReprojectedPointEnvelope_KeepsBoundaryPoints()
+    {
+        var poolProvider = new DefaultObjectPoolProvider();
+        var stringBuilderPool = poolProvider.Create(new FeatureStoreStringBuilderPooledObjectPolicy());
+        var geometryProcessor = new GeometryProcessor();
+        var queryBuilder = new FeatureQueryBuilder(stringBuilderPool, geometryProcessor);
+
+        var query = new FeatureQuery
+        {
+            GeometryType = MetadataV2GeometryType.Point,
+            SpatialReferenceSrid = 3857,
+            SpatialFilter = SpatialFilter.Create(
+                [1, 2, 3, 4],
+                SpatialRelationship.Intersects,
+                srid: 4326,
+                isSimpleEnvelope: true,
+                allowEnvelopeOnly: true,
+                envelopeMinX: -74.00600003910363,
+                envelopeMinY: 40.71280000583934,
+                envelopeMaxX: -0.12779999170513306,
+                envelopeMaxY: 51.50739996875819)
+        };
+
+        var result = queryBuilder.BuildSelectQuery(layerId: 1, query);
+
+        result.Sql.Should().Contain("ST_Expand(");
+        result.Sql.Should().Contain("ST_Intersects");
+        result.Sql.Should().Contain("ST_Transform(");
+    }
+
+    [Fact]
     public void BuildSelectGeoServicesPointQuery_WithEnvelopeIntersectsAndBounds_UsesEnvelopeOnlyPredicate()
     {
         var poolProvider = new DefaultObjectPoolProvider();

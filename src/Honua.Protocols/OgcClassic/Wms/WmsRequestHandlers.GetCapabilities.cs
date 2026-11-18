@@ -697,10 +697,10 @@ internal static partial class WmsRequestHandlers
         string indent)
     {
         sb.Append(indent).AppendLine("<EX_GeographicBoundingBox>");
-        sb.Append(indent).Append("  <westBoundLongitude>").Append(minX.ToString("F6", CultureInfo.InvariantCulture)).AppendLine("</westBoundLongitude>");
-        sb.Append(indent).Append("  <eastBoundLongitude>").Append(maxX.ToString("F6", CultureInfo.InvariantCulture)).AppendLine("</eastBoundLongitude>");
-        sb.Append(indent).Append("  <southBoundLatitude>").Append(minY.ToString("F6", CultureInfo.InvariantCulture)).AppendLine("</southBoundLatitude>");
-        sb.Append(indent).Append("  <northBoundLatitude>").Append(maxY.ToString("F6", CultureInfo.InvariantCulture)).AppendLine("</northBoundLatitude>");
+        sb.Append(indent).Append("  <westBoundLongitude>").Append(FormatOutwardFixed6(minX, lowerBound: true)).AppendLine("</westBoundLongitude>");
+        sb.Append(indent).Append("  <eastBoundLongitude>").Append(FormatOutwardFixed6(maxX, lowerBound: false)).AppendLine("</eastBoundLongitude>");
+        sb.Append(indent).Append("  <southBoundLatitude>").Append(FormatOutwardFixed6(minY, lowerBound: true)).AppendLine("</southBoundLatitude>");
+        sb.Append(indent).Append("  <northBoundLatitude>").Append(FormatOutwardFixed6(maxY, lowerBound: false)).AppendLine("</northBoundLatitude>");
         sb.Append(indent).AppendLine("</EX_GeographicBoundingBox>");
     }
 
@@ -733,13 +733,13 @@ internal static partial class WmsRequestHandlers
             .Append("=\"")
             .Append(EscapeXml(crs))
             .Append("\" minx=\"")
-            .Append(outputMinX.ToString("F6", CultureInfo.InvariantCulture))
+            .Append(FormatOutwardFixed6(outputMinX, lowerBound: true))
             .Append("\" miny=\"")
-            .Append(outputMinY.ToString("F6", CultureInfo.InvariantCulture))
+            .Append(FormatOutwardFixed6(outputMinY, lowerBound: true))
             .Append("\" maxx=\"")
-            .Append(outputMaxX.ToString("F6", CultureInfo.InvariantCulture))
+            .Append(FormatOutwardFixed6(outputMaxX, lowerBound: false))
             .Append("\" maxy=\"")
-            .Append(outputMaxY.ToString("F6", CultureInfo.InvariantCulture))
+            .Append(FormatOutwardFixed6(outputMaxY, lowerBound: false))
             .AppendLine("\" />");
     }
 
@@ -753,14 +753,30 @@ internal static partial class WmsRequestHandlers
     {
         sb.Append(indent)
             .Append("<LatLonBoundingBox minx=\"")
-            .Append(minX.ToString("F6", CultureInfo.InvariantCulture))
+            .Append(FormatOutwardFixed6(minX, lowerBound: true))
             .Append("\" miny=\"")
-            .Append(minY.ToString("F6", CultureInfo.InvariantCulture))
+            .Append(FormatOutwardFixed6(minY, lowerBound: true))
             .Append("\" maxx=\"")
-            .Append(maxX.ToString("F6", CultureInfo.InvariantCulture))
+            .Append(FormatOutwardFixed6(maxX, lowerBound: false))
             .Append("\" maxy=\"")
-            .Append(maxY.ToString("F6", CultureInfo.InvariantCulture))
+            .Append(FormatOutwardFixed6(maxY, lowerBound: false))
             .AppendLine("\" />");
+    }
+
+    // Nearest 6-decimal rounding can move a bound inward and drop a feature that sits on
+    // the envelope. Keep an already-aligned value, and step one ulp outward otherwise.
+    private static string FormatOutwardFixed6(double value, bool lowerBound)
+    {
+        var nearest = Math.Round(value, 6, MidpointRounding.AwayFromZero);
+        var roundedInward = lowerBound ? nearest > value : nearest < value;
+        if (!roundedInward)
+        {
+            return nearest.ToString("F6", CultureInfo.InvariantCulture);
+        }
+
+        const double scale = 1_000_000d;
+        var stepped = lowerBound ? Math.Floor(value * scale) : Math.Ceiling(value * scale);
+        return (stepped / scale).ToString("F6", CultureInfo.InvariantCulture);
     }
 
     private readonly record struct Wgs84Extent(double MinLon, double MinLat, double MaxLon, double MaxLat);

@@ -693,6 +693,16 @@ internal static class CollectionsEndpoints
                     min = (bbox.West, bbox.South);
                     max = (bbox.East, bbox.North);
                 }
+                else if (minTransformed.Lon <= maxTransformed.Lon && minTransformed.Lat <= maxTransformed.Lat)
+                {
+                    var padded = OgcExtentTransformer.ExpandCrs84Outward(
+                        minTransformed.Lon,
+                        minTransformed.Lat,
+                        maxTransformed.Lon,
+                        maxTransformed.Lat);
+                    min = (padded.MinLon, padded.MinLat);
+                    max = (padded.MaxLon, padded.MaxLat);
+                }
                 else
                 {
                     min = minTransformed;

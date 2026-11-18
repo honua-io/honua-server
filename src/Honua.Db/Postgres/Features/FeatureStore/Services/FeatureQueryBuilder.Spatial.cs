@@ -83,7 +83,16 @@ internal sealed partial class FeatureQueryBuilder
             case SpatialRelationship.Intersects:
                 // Use bbox operator && for fast spatial index filtering, then exact-check as needed.
                 filterGeometry = BuildSpatialFilterGeometryExpression(filter, query, ref paramIndex, parameters);
-                if (CanUseEnvelopeOnlyPointIntersects(query, filter))
+                if (NeedsReprojectedBboxSlack(query, filter))
+                {
+                    // A projected layer advertises the forward transform of its storage envelope.
+                    // Transforming that CRS84 box back lands a fraction of a unit inside the
+                    // original coordinates, and box2df's float32 && then drops the boundary
+                    // points. Grow the index probe past a float32 ulp and the exact test past
+                    // the round trip. Same-CRS envelopes stay on the tight paths below.
+                    clause = BuildReprojectedIntersectsClause(geometryOperand, filterGeometry, query);
+                }
+                else if (CanUseEnvelopeOnlyPointIntersects(query, filter))
                 {
                     clause = $"{geometryOperand} && {filterGeometry}";
                 }
@@ -235,6 +244,31 @@ internal sealed partial class FeatureQueryBuilder
         {
             sql.Append(CultureInfo.InvariantCulture, $" AND {clause}");
         }
+    }
+
+    private static bool NeedsReprojectedBboxSlack(FeatureQuery query, SpatialFilter filter)
+        => filter.IsSimpleEnvelope &&
+           !filter.AntimeridianSplit &&
+           filter.Srid is int filterSrid &&
+           query.SpatialReferenceSrid is int storageSrid &&
+           filterSrid != storageSrid;
+
+    private static string BuildReprojectedIntersectsClause(
+        string geometryOperand,
+        string filterGeometry,
+        FeatureQuery query)
+    {
+        var storageSrid = query.SpatialReferenceSrid!.Value;
+        var geographic = storageSrid == SpatialReference.WGS84.Wkid ||
+                         DistanceConversions.IsGeographicSrid(storageSrid);
+        // box2df is float32. At web-mercator magnitudes one ulp is about a metre, so the
+        // index probe has to grow by more than that or the boundary point never reaches
+        // the exact test. The exact margin covers a projection round trip.
+        var indexMargin = geographic ? 1e-4 : 2.0;
+        var exactMargin = geographic ? 1e-8 : 0.01;
+        var indexProbe = $"ST_Expand({filterGeometry}, {Sql(indexMargin)})";
+        var exactBox = $"ST_Expand({filterGeometry}, {Sql(exactMargin)})";
+        return $"{geometryOperand} && {indexProbe} AND ST_Intersects({geometryOperand}, {exactBox})";
     }
 
     private static bool CanUseEnvelopeOnlyPointIntersects(FeatureQuery query, SpatialFilter filter)
