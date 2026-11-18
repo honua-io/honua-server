@@ -3807,30 +3807,30 @@
       ]
     },
     {
-      "surfaceId": "grpc-attachment-download-link",
-      "displayName": "gRPC attachment download link",
-      "surfaceKind": "http-route",
-      "protocol": "gRPC",
+      "surfaceId": "attachment-signed-downloads",
+      "displayName": "Signed attachment download links",
+      "surfaceKind": "http-route-family",
+      "protocol": "HTTP",
       "canonicalIdentifier": "/api/v1/attachments/downloads/{token}",
       "parentSurfaceId": null,
-      "endpointPrefixes": [],
-      "endpointExactMatches": [
-        "/api/v1/attachments/downloads/{token}"
+      "endpointPrefixes": [
+        "/api/v1/attachments/downloads/"
       ],
+      "endpointExactMatches": [],
       "endpointContains": [],
       "operationKeys": [],
       "proofs": [
         {
           "proofClass": "route-coverage",
-          "proofMechanism": "EndpointRegistry coverage and gRPC-Web integration tests assert that GetAttachmentUrl on storage without presigned URLs returns a server link that downloads only that attachment with nosniff, attachment disposition and no-store, and that a tampered token gets 404.",
+          "proofMechanism": "EndpointRegistry coverage plus gRPC-Web GetAttachmentUrl integration test that downloads through the signed link for local file storage, and token unit tests (expiry, tampering, foreign key ring)",
           "executionLane": "ci:test-all+architecture",
           "evidenceLocations": [
-            "src/Honua.Server/Features/Protocols/Grpc/AttachmentDownloadLinks.cs",
-            "tests/dotnet/Honua.Server.Tests/Features/Protocols/Grpc/GrpcIntegrationTests.Attachments.cs"
+            "src/Honua.Server/EndpointRegistry.cs",
+            "tests/dotnet/Honua.Server.Tests/Features/Protocols/Grpc/GrpcIntegrationTests.Attachments.cs",
+            "tests/dotnet/Honua.Server.Tests/Features/Protocols/Grpc/AttachmentDownloadLinksTests.cs"
           ],
           "ownerRepo": "honua-server",
-          "status": "implemented",
-          "linkedTicket": "#8286"
+          "status": "implemented"
         }
       ]
     },
