@@ -6,7 +6,6 @@ using Honua.Server.Features.Admin;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
-using NSubstitute;
 
 namespace Honua.Server.Tests.Admin;
 
@@ -15,32 +14,52 @@ public sealed class LayerPublishCatalogNotificationTests
     [UnitTest]
     public async Task BroadcastAsync_PublishesBothLists()
     {
-        var notifications = Substitute.For<IMcpNotificationPublisher>();
-        notifications.BroadcastResourcesListChanged().Returns(new ValueTask<int>(1));
-        notifications.BroadcastToolsListChanged().Returns(new ValueTask<int>(1));
-        var services = new ServiceCollection()
-            .AddSingleton(notifications)
-            .BuildServiceProvider();
+        var notifications = new CountingPublisher();
+        var services = new ServiceCollection().AddSingleton<IMcpNotificationPublisher>(notifications).BuildServiceProvider();
 
         await LayerPublishCatalogNotifications.BroadcastAsync(services, NullLogger.Instance);
 
-        await notifications.Received(1).BroadcastResourcesListChanged();
-        await notifications.Received(1).BroadcastToolsListChanged();
+        Assert.Equal(1, notifications.Resources);
+        Assert.Equal(1, notifications.Tools);
     }
 
     [UnitTest]
     public async Task BroadcastAsync_ContinuesWhenOneListFails()
     {
-        var notifications = Substitute.For<IMcpNotificationPublisher>();
-        notifications.BroadcastResourcesListChanged()
-            .Returns(ValueTask.FromException<int>(new IOException("listener down")));
-        notifications.BroadcastToolsListChanged().Returns(new ValueTask<int>(1));
-        var services = new ServiceCollection()
-            .AddSingleton(notifications)
-            .BuildServiceProvider();
+        var notifications = new CountingPublisher { FailResources = true };
+        var services = new ServiceCollection().AddSingleton<IMcpNotificationPublisher>(notifications).BuildServiceProvider();
 
         await LayerPublishCatalogNotifications.BroadcastAsync(services, NullLogger.Instance);
 
-        await notifications.Received(1).BroadcastToolsListChanged();
+        Assert.Equal(1, notifications.Tools);
+    }
+
+    private sealed class CountingPublisher : IMcpNotificationPublisher
+    {
+        public int Resources { get; private set; }
+
+        public int Tools { get; private set; }
+
+        public bool FailResources { get; init; }
+
+        public ValueTask<bool> PublishProgress(string sessionId, string progressToken, double progress, double? total, string? message)
+            => new(false);
+
+        public ValueTask<int> BroadcastResourcesListChanged()
+        {
+            if (FailResources)
+            {
+                throw new IOException("listener down");
+            }
+
+            Resources++;
+            return new(1);
+        }
+
+        public ValueTask<int> BroadcastToolsListChanged()
+        {
+            Tools++;
+            return new(1);
+        }
     }
 }
