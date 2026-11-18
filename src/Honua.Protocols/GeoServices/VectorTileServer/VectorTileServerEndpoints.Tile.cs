@@ -114,8 +114,13 @@ internal static partial class VectorTileServerEndpoints
             var graphProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
             var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
 
-            var primary = await ResolvePrimaryVectorTilePublicationAsync(
+            var (primary, accessError) = await ResolvePrimaryVectorTilePublicationAsync(
                 snapshot, service, context, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false);
+            if (accessError is not null)
+            {
+                return accessError;
+            }
+
             if (primary is null)
             {
                 return StandardErrorHelpers.CreateNotFound(context,

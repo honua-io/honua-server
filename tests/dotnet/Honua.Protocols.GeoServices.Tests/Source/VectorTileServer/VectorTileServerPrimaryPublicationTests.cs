@@ -30,6 +30,7 @@ public sealed class VectorTileServerPrimaryPublicationTests :
     private const int MixedVectorStorageId = 62;
     private const int RestrictedOpenStorageId = 63;
     private const int RestrictedPrivateStorageId = 64;
+    private const int PrivateServiceStorageId = 65;
 
     private readonly Fixture _fixture;
 
@@ -83,6 +84,41 @@ public sealed class VectorTileServerPrimaryPublicationTests :
         tile.Should().Equal(TileBytes(RestrictedPrivateStorageId));
     }
 
+    [IntegrationTheory]
+    [InlineData("/rest/services/vts-private/VectorTileServer?f=json")]
+    [InlineData("/rest/services/vts-private/VectorTileServer/tile/1/0/0.pbf")]
+    [InlineData("/rest/services/vts-private/VectorTileServer/resources/styles/root.json")]
+    [Operation(Operations.Security)]
+    [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/tile/{z}/{y}/{x}.pbf")]
+    [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/resources/styles/{resourcePath}")]
+    public async Task VectorTileServer_AnonymousCallerOnPrivateService_GetsAuthenticationRequired(string path)
+    {
+        // Clients open their sign-in prompt on 499; "no tiled layer" (404) reads as a broken
+        // layer. The tiles and style must challenge exactly like the service document.
+        using var client = _fixture.App.CreateClient();
+
+        var response = await client.GetAsync(path);
+        var content = await response.Content.ReadAsStringAsync();
+
+        using var document = JsonDocument.Parse(content);
+        document.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(499, content);
+        response.Headers.WwwAuthenticate.Should().NotBeEmpty();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/tile/{z}/{y}/{x}.pbf")]
+    public async Task VectorTileServer_AuthenticatedCallerOnPrivateService_StyleAndTileServeTheLayer()
+    {
+        using var client = _fixture.App.CreateAdminClient();
+
+        var styleName = await GetRootStyleNameAsync(client, "vts-private");
+        var tile = await GetTileAsync(client, "vts-private");
+
+        styleName.Should().Be("private-service-layer-style");
+        tile.Should().Equal(TileBytes(PrivateServiceStorageId));
+    }
+
     private static async Task<string?> GetRootStyleNameAsync(HttpClient client, string serviceName)
     {
         var response = await client.GetAsync(
@@ -115,7 +151,8 @@ public sealed class VectorTileServerPrimaryPublicationTests :
             var tileProvider = Substitute.For<ITileProvider>();
             foreach (var storageLayerId in new[]
                      {
-                         MixedFeatureStorageId, MixedVectorStorageId, RestrictedOpenStorageId, RestrictedPrivateStorageId
+                         MixedFeatureStorageId, MixedVectorStorageId, RestrictedOpenStorageId, RestrictedPrivateStorageId,
+                         PrivateServiceStorageId
                      })
             {
                 tileProvider.GetMvtTileAsync(
@@ -190,6 +227,12 @@ public sealed class VectorTileServerPrimaryPublicationTests :
                 .AddPublication(
                     "pub-restricted-private", "svc-vts-restricted", "res-restricted-private",
                     layerIndex: 1, publicationType: MetadataV2LayerType.EsriVectorTileLayer)
+                .AddResource("res-private-service", "private-service-layer", accessPolicy: privatePolicy)
+                .AddStorageBinding("binding-private-service", "res-private-service", "features", storageLayerId: PrivateServiceStorageId)
+                .AddService("svc-vts-private", "vts-private", protocols: [ServiceProtocols.VectorTileServer], accessPolicy: privatePolicy)
+                .AddPublication(
+                    "pub-private-service", "svc-vts-private", "res-private-service",
+                    layerIndex: 0, publicationType: MetadataV2LayerType.EsriVectorTileLayer)
                 .BuildProvider();
         }
     }

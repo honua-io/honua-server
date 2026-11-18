@@ -158,6 +158,11 @@ internal sealed class OgcStyleProjection : IOgcStyleProjection
             return await GetCatalogStylesheetAsync(styleId, encoding, cancellationToken).ConfigureAwait(false);
         }
 
+        if (ProjectSavedDrawingInfoStylesheet(resource, storageLayerId.Value, encoding) is { } saved)
+        {
+            return saved;
+        }
+
         var stored = await _styleCatalog.GetLayerStyleAsync(storageLayerId.Value, cancellationToken).ConfigureAwait(false);
         if (stored is not null && !string.IsNullOrWhiteSpace(stored.MapLibreStyleJson))
         {
@@ -195,6 +200,11 @@ internal sealed class OgcStyleProjection : IOgcStyleProjection
             if (!storageLayerId.HasValue)
             {
                 return null;
+            }
+
+            if (ProjectSavedDrawingInfoStylesheet(resource, storageLayerId.Value, encoding) is { } saved)
+            {
+                return saved;
             }
 
             var stored = await _styleCatalog
@@ -248,6 +258,37 @@ internal sealed class OgcStyleProjection : IOgcStyleProjection
 
         var sld = DeriveSld(mapLibreJson, resource, storageLayerId, encoding);
         return sld;
+    }
+
+    // The layer's saved presentation (the Console drawing info, stored as the resource's
+    // geoservices:drawingInfo extension) is what WMS, WMTS, MapServer export and OGC Maps draw,
+    // ahead of the catalog style. The vector style documents follow the same order so a styled
+    // layer looks the same in every protocol. A saved document that converts to nothing
+    // renderable falls back to the catalog style, as the raster renderers do.
+    private OgcStylesheet? ProjectSavedDrawingInfoStylesheet(
+        MetadataV2Object resource,
+        int storageLayerId,
+        OgcStyleEncoding encoding)
+    {
+        if (!RasterMapRenderingPipeline.TryGetSavedDrawingInfo(resource, out var drawingInfo)
+            || RasterMapRenderingPipeline.ResolveSavedDrawingInfoMapLibreStyle(resource, storageLayerId, _geoServicesConverter)
+                is not { } mapLibreJson)
+        {
+            return null;
+        }
+
+        return encoding switch
+        {
+            OgcStyleEncoding.MapboxStyle => new OgcStylesheet(
+                mapLibreJson,
+                OgcStyleMediaTypes.MapboxStyle,
+                OgcStyleEncoding.MapboxStyle),
+            OgcStyleEncoding.GeoServicesDrawingInfo => new OgcStylesheet(
+                drawingInfo.GetRawText(),
+                OgcStyleMediaTypes.GeoServicesDrawingInfo,
+                OgcStyleEncoding.GeoServicesDrawingInfo),
+            _ => DeriveSld(mapLibreJson, resource, storageLayerId, encoding),
+        };
     }
 
     internal static bool PublishesLayerDefault(MetadataV2Object resource)

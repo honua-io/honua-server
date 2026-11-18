@@ -2,12 +2,14 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json;
+using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Styling.Domain;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Rendering;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.Ogc.Common;
 using Microsoft.AspNetCore.Mvc;
@@ -45,6 +47,7 @@ internal static class StyleEndpoints
         HttpContext context,
         [FromQuery(Name = ThemeQueryParameter)] string? theme,
         [FromServices] ILayerStyleService styleService,
+        [FromServices] IGeoServicesStyleConverter styleConverter,
         [FromServices] ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -68,8 +71,10 @@ internal static class StyleEndpoints
             return StandardErrorHelpers.CreateNotFound(context, $"Style for publication '{publicationId}' not found.");
         }
 
-        var snapshot = await styleService.GetStyleAsync(layerValidation.Resource, storageLayerId.Value, cancellationToken);
-        var styleElement = snapshot?.MapLibreStyle;
+        // The saved layer presentation wins over the catalog style, as it does for the raster
+        // renderers, so this style link matches what WMS, WMTS and MapServer export draw.
+        var styleElement = ResolveSavedPresentationStyle(layerValidation.Resource, storageLayerId.Value, styleConverter)
+            ?? (await styleService.GetStyleAsync(layerValidation.Resource, storageLayerId.Value, cancellationToken))?.MapLibreStyle;
 
         if (!styleElement.HasValue || styleElement.Value.ValueKind == JsonValueKind.Null)
         {
@@ -104,6 +109,15 @@ internal static class StyleEndpoints
         var resolvedThemedStyle = StyleEndpointUrlResolver.Resolve(themedElement.Value, StyleUrlContext.From(context));
         return Results.Json(resolvedThemedStyle, StyleJsonContext.Default.JsonElement, contentType: MediaTypes.Json);
     }
+
+    private static JsonElement? ResolveSavedPresentationStyle(
+        MetadataV2Object resource,
+        int storageLayerId,
+        IGeoServicesStyleConverter styleConverter)
+        => RasterMapRenderingPipeline.ResolveSavedDrawingInfoMapLibreStyle(resource, storageLayerId, styleConverter)
+            is { } mapLibreJson
+                ? StyleJsonUtilities.ParseJsonElement(mapLibreJson)
+                : null;
 
     internal static bool TryParseTheme(string? raw, out ThemeProfile theme)
     {

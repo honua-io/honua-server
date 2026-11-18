@@ -141,8 +141,13 @@ internal static partial class VectorTileServerEndpoints
 
             // Select with the tile route's operation so root.json always styles the publication the
             // tiles render, even under per-layer operation grants.
-            var primary = await ResolvePrimaryVectorTilePublicationAsync(
+            var (primary, accessError) = await ResolvePrimaryVectorTilePublicationAsync(
                 snapshot, service, context, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false);
+            if (accessError is not null)
+            {
+                return accessError;
+            }
+
             if (primary is null)
             {
                 return StandardErrorHelpers.CreateNotFound(
@@ -150,7 +155,7 @@ internal static partial class VectorTileServerEndpoints
                     "The VectorTileServer service has no accessible vector tile layer.");
             }
 
-            var (_, resource) = primary.Value;
+            var resource = primary.Value.Resource;
             var styleId = resource.Metadata.Name;
             var geometryType = resource.ReadGeometryType();
 
@@ -190,37 +195,45 @@ internal static partial class VectorTileServerEndpoints
         }
     }
 
-    private static async Task<(MetadataV2Layer Publication, MetadataV2Object Resource)?> ResolvePrimaryVectorTilePublicationAsync(
+    private readonly record struct PrimaryVectorTilePublication(
+        MetadataV2Layer Publication,
+        MetadataV2Object Resource);
+
+    /// <summary>
+    /// Picks the publication the tile and style routes serve. When the service has routable
+    /// publications but the caller may read none of them, returns the access-denied result
+    /// (code 499 for an anonymous caller) instead of a primary, matching the service document.
+    /// </summary>
+    private static async Task<(PrimaryVectorTilePublication? Primary, IResult? AccessError)> ResolvePrimaryVectorTilePublicationAsync(
         MetadataV2GraphSnapshot snapshot,
         MetadataV2Service service,
         HttpContext context,
         AuthorizationOperation operation,
         CancellationToken cancellationToken)
     {
-        (MetadataV2Layer Publication, MetadataV2Object Resource)? best = null;
-        foreach (var publication in TenantScopeHelpers.FilterVisiblePublications(
-                     context, snapshot, snapshot.Index.PublicationsByService[service.Metadata.Id]))
+        var (accessible, accessError) = await AccessPolicyHelpers.FilterAccessibleResourcesAsync(
+            context,
+            ResolveVectorTilePublications(snapshot, service, context),
+            static descriptor => descriptor.Resource,
+            service,
+            operation,
+            cancellationToken).ConfigureAwait(false);
+        if (accessError is not null)
         {
-            var resource = snapshot.ResolveResource(publication);
-            if (!snapshot.IsRoutable(publication))
-            {
-                continue;
-            }
+            return (null, accessError);
+        }
 
-            if (!await AccessPolicyHelpers.IsResourceAccessibleAsync(
-                    context, resource!, service, operation, cancellationToken).ConfigureAwait(false))
-            {
-                continue;
-            }
-
+        PrimaryVectorTilePublication? best = null;
+        foreach (var descriptor in accessible)
+        {
             if (best is null
-                || IsPreferredPublication(publication, best.Value.Publication))
+                || IsPreferredPublication(descriptor.Publication, best.Value.Publication))
             {
-                best = (publication, resource!);
+                best = new PrimaryVectorTilePublication(descriptor.Publication, descriptor.Resource);
             }
         }
 
-        return best;
+        return (best, null);
     }
 
     private static bool IsPreferredPublication(
