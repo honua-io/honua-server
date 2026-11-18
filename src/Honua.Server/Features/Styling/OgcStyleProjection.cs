@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Xml.Linq;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Styling;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Styling.Domain;
 using Honua.Infrastructure.Rendering;
@@ -15,7 +16,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Server.Features.Styling;
 
-internal sealed class OgcStyleProjection : IOgcStyleProjection
+internal sealed partial class OgcStyleProjection : IOgcStyleProjection
 {
     private readonly IMetadataV2GraphProvider _graphProvider;
     private readonly ILayerStyleService _styleService;
@@ -161,8 +162,9 @@ internal sealed class OgcStyleProjection : IOgcStyleProjection
         var stored = await _styleCatalog.GetLayerStyleAsync(storageLayerId.Value, cancellationToken).ConfigureAwait(false);
         if (stored is not null && !string.IsNullOrWhiteSpace(stored.MapLibreStyleJson))
         {
-            return await ProjectLayerStylesheetAsync(resource, storageLayerId.Value, stored.MapLibreStyleJson, encoding, cancellationToken)
-                .ConfigureAwait(false);
+            return Stamp(await ProjectLayerStylesheetAsync(
+                resource, storageLayerId.Value, stored.MapLibreStyleJson, encoding, cancellationToken)
+                .ConfigureAwait(false), stored.StyleVersion, stored.MapLibreStyleJson);
         }
 
         var catalogStylesheet = await GetCatalogStylesheetAsync(styleId, encoding, cancellationToken).ConfigureAwait(false);
@@ -202,8 +204,9 @@ internal sealed class OgcStyleProjection : IOgcStyleProjection
                 .ConfigureAwait(false);
             return stored is null || string.IsNullOrWhiteSpace(stored.MapLibreStyleJson)
                 ? null
-                : await ProjectLayerStylesheetAsync(resource, storageLayerId.Value, stored.MapLibreStyleJson, encoding, cancellationToken)
-                    .ConfigureAwait(false);
+                : Stamp(await ProjectLayerStylesheetAsync(
+                    resource, storageLayerId.Value, stored.MapLibreStyleJson, encoding, cancellationToken)
+                    .ConfigureAwait(false), stored.StyleVersion, stored.MapLibreStyleJson);
         }
 
         var isAssociatedCatalogStyle = resource.StyleResourceIds.Any(styleResourceId =>
@@ -263,7 +266,7 @@ internal sealed class OgcStyleProjection : IOgcStyleProjection
     {
         var layer = StyleLayerDescriptor.FromResource(resource, storageLayerId);
         var mapLibreJson = StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultMapLibreStyle(layer));
-        return encoding switch
+        OgcStylesheet sheet = encoding switch
         {
             OgcStyleEncoding.MapboxStyle => new OgcStylesheet(
                 mapLibreJson,
@@ -275,6 +278,7 @@ internal sealed class OgcStyleProjection : IOgcStyleProjection
                 OgcStyleEncoding.GeoServicesDrawingInfo),
             _ => DeriveSld(mapLibreJson, resource, storageLayerId, encoding),
         };
+        return sheet with { StoredVersion = 0, CanonicalMapLibreJson = mapLibreJson };
     }
 
     private async Task<OgcStylesheet?> GetCatalogStylesheetAsync(
@@ -293,9 +297,15 @@ internal sealed class OgcStyleProjection : IOgcStyleProjection
             return null;
         }
 
+        return VersionedCatalogSheet(style, encoding);
+    }
+
+    private static OgcStylesheet? VersionedCatalogSheet(StyleCatalogRecord style, OgcStyleEncoding encoding)
+    {
+        var canonical = style.MapLibreStyleJson;
         if (encoding == OgcStyleEncoding.MapboxStyle)
         {
-            return new OgcStylesheet(style.MapLibreStyleJson, OgcStyleMediaTypes.MapboxStyle, OgcStyleEncoding.MapboxStyle);
+            return Stamp(new OgcStylesheet(canonical, OgcStyleMediaTypes.MapboxStyle, encoding), style.StyleVersion, canonical);
         }
 
         if (encoding == OgcStyleEncoding.GeoServicesDrawingInfo)
@@ -304,15 +314,15 @@ internal sealed class OgcStyleProjection : IOgcStyleProjection
             // renderer is always back-generated from it here rather than served from the
             // catalog's cached drawingInfo column — a cache written by an earlier edit must
             // never shadow the canonical style a later MapLibre PUT replaced it with.
-            var descriptor = StandaloneStyleDescriptor.FromMapLibre(style.StyleId, style.MapLibreStyleJson!);
-            var drawingInfoJson = MapLibreToGeoServicesConverter.Convert(style.MapLibreStyleJson!, descriptor);
-            return new OgcStylesheet(
-                drawingInfoJson,
-                OgcStyleMediaTypes.GeoServicesDrawingInfo,
-                OgcStyleEncoding.GeoServicesDrawingInfo);
+            var descriptor = StandaloneStyleDescriptor.FromMapLibre(style.StyleId, canonical);
+            var drawingInfoJson = MapLibreToGeoServicesConverter.Convert(canonical, descriptor);
+            return Stamp(
+                new OgcStylesheet(drawingInfoJson, OgcStyleMediaTypes.GeoServicesDrawingInfo, encoding),
+                style.StyleVersion,
+                canonical);
         }
 
-        return DeriveSldFromMapLibre(style.MapLibreStyleJson, style.StyleId, encoding);
+        return Stamp(DeriveSldFromMapLibre(canonical, style.StyleId, encoding), style.StyleVersion, canonical);
     }
 
     public async Task<OgcStyleMetadata?> GetStyleMetadataAsync(

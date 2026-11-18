@@ -539,6 +539,7 @@ none GET /ogc/styles/
 none GET /ogc/styles/conformance
 none GET /ogc/styles/openapi.json
 none GET /ogc/styles/{styleId}
+none GET /ogc/styles/{styleId}/impact
 none GET /ogc/styles/{styleId}/metadata
 none GET /ogc/tiles
 none GET /ogc/tiles/collections

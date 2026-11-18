@@ -7,6 +7,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
+using Honua.Core.Features.Styling;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
@@ -26,7 +27,7 @@ using Microsoft.Net.Http.Headers;
 
 namespace Honua.Protocols.Ogc.Api.Styles;
 
-public static class OgcStylesEndpoints
+public static partial class OgcStylesEndpoints
 {
     private const string SldBaseMediaType = "application/vnd.ogc.sld+xml";
 
@@ -82,6 +83,14 @@ public static class OgcStylesEndpoints
             .Produces(StatusCodes.Status406NotAcceptable)
             .CacheOutput("OgcStylesStylesheet");
 
+        group.MapGet("/{styleId}/impact", GetSharedStyleImpact)
+            .WithDisplayName("Get Shared Style Impact")
+            .WithName("GetSharedStyleImpact")
+            .WithSummary("Get the shared-style review required before save")
+            .WithDescription("Returns the stored style version, a strong entity tag, and the associations and consumers visible to the caller. Not cached: visibility and canEdit differ by caller.")
+            .Produces<SharedStyleImpactResponse>(StatusCodes.Status200OK, MediaTypes.Json)
+            .Produces(StatusCodes.Status404NotFound);
+
         group.MapGet("/{styleId}/metadata", GetStyleMetadata)
             .WithDisplayName("Get Style Metadata")
             .WithName("GetStyleMetadata")
@@ -99,6 +108,7 @@ public static class OgcStylesEndpoints
             .Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status412PreconditionFailed)
             .Produces(StatusCodes.Status413PayloadTooLarge)
             .Produces(StatusCodes.Status415UnsupportedMediaType)
             .RequireAdminAuthorization();
@@ -261,7 +271,7 @@ public static class OgcStylesEndpoints
             ? StyleEndpointUrlResolver.Resolve(stylesheet.Content, StyleUrlContext.From(context))
             : stylesheet.Content;
 
-        return Results.Content(content, stylesheet.MediaType, Encoding.UTF8);
+        return new VersionedTextResult(content, stylesheet.MediaType, StoredStyleEntityTag(stylesheet));
     }
 
     private static async Task<IResult> GetStyleMetadata(
@@ -391,6 +401,12 @@ public static class OgcStylesEndpoints
             return StandardErrorHelpers.CreateUnsupportedMediaType(
                 context,
                 "manage-styles accepts MapLibre/Mapbox style JSON (application/vnd.mapbox.style+json or application/json) or Esri drawingInfo (application/vnd.esri.drawinginfo+json).");
+        }
+
+        var stale = await RejectStaleStyleAsync(styleId, context, projection).ConfigureAwait(false);
+        if (stale is not null)
+        {
+            return stale;
         }
 
         var bodyRead = await RequestBodySizeGuard.ReadUtf8TextAsync(
