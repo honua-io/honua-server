@@ -24350,6 +24350,210 @@
           }
         }
       }
+    },
+    "/exports": {
+      "get": {
+        "tags": [
+          "Exports"
+        ],
+        "summary": "List Exports",
+        "description": "Lists every Export with its status and current Version. An Export is a Layer published as cloud-native files: immutable Versions, each a PMTiles and a GeoParquet file described by one STAC collection document. Responses use the admin envelope `{success, data, message}`.",
+        "operationId": "listExports",
+        "responses": {
+          "200": {
+            "description": "Exports.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportListEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Exports"
+        ],
+        "summary": "Export a Layer as files",
+        "description": "Starts an export job for a Layer and returns 202 with the Export in status `running` and the job id. The Export id defaults to the Layer's name as a slug and the identity field to the Layer's object id. A new immutable Version becomes current when the job completes; earlier Versions are kept. An agent's call files a proposal that a person approves.",
+        "operationId": "createExport",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Export job started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The source is not a routable Layer of that Service.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportFailureEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The source kind cannot be exported yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportFailureEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/exports/{exportId}": {
+      "get": {
+        "tags": [
+          "Exports"
+        ],
+        "summary": "Get Export",
+        "description": "Returns one Export with its Versions, the signed-in URLs of each Version's collection document and files, and why it is not public.",
+        "operationId": "getExport",
+        "parameters": [
+          {
+            "name": "exportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{2,63}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Export.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No Export with this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportFailureEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Exports"
+        ],
+        "summary": "Unpublish Export",
+        "description": "Stops serving the Export by removing its current-Version pointer and returns it in status `unpublished`. Version files are kept. An agent's call files a proposal that a person approves.",
+        "operationId": "deleteExport",
+        "parameters": [
+          {
+            "name": "exportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{2,63}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Export unpublished.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No Export with this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportFailureEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -50131,7 +50335,7 @@
         "properties": {
           "operation": {
             "type": "string",
-            "description": "One of `seed`, `warm`, `invalidate`, `purge`, `archive`, `publish`, `paired-publish`."
+            "description": "One of `seed`, `warm`, `invalidate`, `purge`, `archive`, `publish`. Export a Layer as files with `POST /exports`."
           },
           "serviceId": {
             "type": "string",
@@ -50180,18 +50384,7 @@
           "tileCompression": {
             "type": "string",
             "nullable": true,
-            "description": "`none` or `gzip`: tile payload compression for `archive`, `publish` and `paired-publish` PMTiles output, case-insensitive. Defaults to `none`, which writes the same bytes as earlier releases. Rejected for other operations."
-          },
-          "publicationId": {
-            "type": "string",
-            "nullable": true,
-            "pattern": "^[a-z0-9][a-z0-9-]{2,63}$",
-            "description": "Required for `paired-publish`: the publication whose versions and current pointer the run writes."
-          },
-          "identityField": {
-            "type": "string",
-            "nullable": true,
-            "description": "Required for `paired-publish`: a visible text field that identifies each feature in both the PMTiles and the GeoParquet artifact."
+            "description": "`none` or `gzip`: tile payload compression for `archive` and `publish` PMTiles output, case-insensitive. Defaults to `none`, which writes the same bytes as earlier releases. Rejected for other operations."
           },
           "generationId": {
             "type": "string",
@@ -50332,9 +50525,6 @@
           "PublishedArtifact": {
             "$ref": "#/components/schemas/TileOpsPublishedArtifact"
           },
-          "PublishedPublication": {
-            "$ref": "#/components/schemas/TileOpsPublishedPublication"
-          },
           "StartedAt": {
             "type": "string",
             "format": "date-time"
@@ -50367,31 +50557,14 @@
           "Duration": {
             "type": "string",
             "description": "Elapsed time serialized as a .NET TimeSpan string (for example `00:01:23.4560000`)."
-          }
-        }
-      },
-      "TileOpsPublishedPublication": {
-        "type": "object",
-        "nullable": true,
-        "description": "The version a completed `paired-publish` activated. Property names are PascalCase.",
-        "properties": {
-          "PublicationId": {
-            "type": "string"
           },
-          "Version": {
-            "type": "string"
+          "PublishedExportVersion": {
+            "$ref": "#/components/schemas/TileOpsPublishedExportVersion"
           },
-          "CaptureId": {
+          "ExportId": {
             "type": "string",
-            "description": "Embedded in both artifacts' metadata as `honua:captureId`."
-          },
-          "DescriptorKey": {
-            "type": "string",
-            "description": "Storage key of the version's STAC collection document (collection.json)."
-          },
-          "PointerKey": {
-            "type": "string",
-            "description": "Storage key of the publication's current-version pointer."
+            "nullable": true,
+            "description": "The Export this job writes a Version of; null for tile operations."
           }
         }
       },
@@ -54030,6 +54203,279 @@
           "timestamp": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "ExportSource": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "layer"
+            ],
+            "description": "Source kind; only `layer` today."
+          },
+          "serviceId": {
+            "type": "string"
+          },
+          "layerId": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ExportCreateRequest": {
+        "type": "object",
+        "required": [
+          "source"
+        ],
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/ExportSource"
+          },
+          "exportId": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{2,63}$",
+            "description": "Defaults to the Layer's name as a slug."
+          },
+          "identityField": {
+            "type": "string",
+            "description": "Field that links a tile feature to its GeoParquet row; defaults to the Layer's object id."
+          },
+          "minZoom": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maxZoom": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ExportArtifact": {
+        "type": "object",
+        "required": [
+          "kind",
+          "href"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "collection",
+              "geoparquet",
+              "pmtiles"
+            ]
+          },
+          "href": {
+            "type": "string",
+            "format": "uri"
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          }
+        }
+      },
+      "ExportVersion": {
+        "type": "object",
+        "required": [
+          "version",
+          "artifacts"
+        ],
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "featureCount": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExportArtifact"
+            }
+          }
+        }
+      },
+      "Export": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "status",
+          "source",
+          "versions"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "ready",
+              "failed",
+              "unpublished"
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/ExportSource"
+          },
+          "currentVersion": {
+            "type": "string",
+            "nullable": true
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "collectionUrl": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true,
+            "description": "Absolute signed-in URL of the current Version's collection document."
+          },
+          "publicUrl": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true,
+            "description": "Absolute public URL of the collection document; null while the Export is signed-in only."
+          },
+          "notPublicReason": {
+            "type": "string",
+            "nullable": true
+          },
+          "jobId": {
+            "type": "string",
+            "nullable": true
+          },
+          "message": {
+            "type": "string",
+            "nullable": true,
+            "description": "The newest export job's error when it failed."
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExportVersion"
+            }
+          }
+        }
+      },
+      "ExportEnvelope": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/Export"
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ExportListEnvelope": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "type": "object",
+            "required": [
+              "items"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Export"
+                }
+              }
+            }
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ExportFailureEnvelope": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "nullable": true
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "TileOpsPublishedExportVersion": {
+        "type": "object",
+        "nullable": true,
+        "description": "The Export Version a completed export job made current. Property names are PascalCase.",
+        "properties": {
+          "ExportId": {
+            "type": "string"
+          },
+          "Version": {
+            "type": "string"
+          },
+          "CaptureId": {
+            "type": "string"
+          },
+          "CollectionKey": {
+            "type": "string",
+            "description": "Storage key of the Version's STAC collection document (collection.json)."
+          },
+          "PointerKey": {
+            "type": "string"
           }
         }
       }
