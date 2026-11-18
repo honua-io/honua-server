@@ -111,4 +111,7 @@ internal static partial class LayerPublishingLog
 
     [LoggerMessage(EventId = 9655, Level = LogLevel.Error, Message = "Layer feature refresh failed due to invalid operation")]
     public static partial void LayerFeatureRefreshInvalidOperation(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 9656, Level = LogLevel.Warning, Message = "Layer catalog notification failed")]
+    public static partial void CatalogNotificationFailed(ILogger logger, Exception exception);
 }
