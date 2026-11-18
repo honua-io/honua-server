@@ -11,6 +11,13 @@ public sealed class PluginTargetFrameworkTests
     public void PluginAndCustomCodeProjects_UseTheServerFrameworkOnly()
     {
         var root = ArchitectureTestHelpers.ResolveRepositoryRoot();
+        PluginPackagesFollowTheServer(root);
+        CustomCodeProjectsTargetNet11(root);
+        CertificationConsumersTargetNet11(root);
+    }
+
+    private static void PluginPackagesFollowTheServer(string root)
+    {
         var props = File.ReadAllText(Path.Join(root, "Directory.Build.props"));
         props.Should().Contain(
             "<HonuaPluginTargetFrameworks Condition=\"'$(HonuaPluginTargetFrameworks)' == ''\">$(HonuaTargetFramework)</HonuaPluginTargetFrameworks>");
@@ -18,7 +25,10 @@ public sealed class PluginTargetFrameworkTests
 
         File.ReadAllText(Path.Join(root, "src", "Honua.Core", "Core", "Honua.Core.csproj"))
             .Should().NotContain("ZstdSharp");
+    }
 
+    private static void CustomCodeProjectsTargetNet11(string root)
+    {
         foreach (var relative in new[]
         {
             "docker/worker-customcode-dotnet/harness/Directory.Build.props",
@@ -38,7 +48,10 @@ public sealed class PluginTargetFrameworkTests
         dockerfile.Should().Contain("dotnet/sdk:11.0.100-resolute@");
         dockerfile.Should().Contain("DOTNET_SDK_CHANNEL=11.0");
         dockerfile.Should().NotContain("net10.0");
+    }
 
+    private static void CertificationConsumersTargetNet11(string root)
+    {
         foreach (var relative in new[]
         {
             ".github/workflows/ci.yml",
