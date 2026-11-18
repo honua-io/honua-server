@@ -38,10 +38,10 @@ from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
 args = sys.argv[1:]
-assert args[0] != 'new', 'SDK 11 templates reject net10.0'
+assert args[0] != 'new', 'the consumer project is written by the workflow'
 project, = Path.cwd().glob('*.csproj')
 framework = ET.parse(project).findtext('./PropertyGroup/TargetFramework')
-assert framework in ('net10.0', 'net11.0'), framework
+assert framework == 'net11.0', framework
 assert ET.parse(project).findtext('./PropertyGroup/OutputType') == 'Exe'
 if args[0] == 'add':
     assert args == ['add', 'package', 'Honua.Core', '--version', '0.0.0-ci.42.1']
@@ -62,8 +62,7 @@ with open(os.environ['CONSUMER_CALLS'], 'a') as output:
             subprocess.run(['bash', '-euo', 'pipefail', '-c', consumer_script()],
                            cwd=root, env=environment, check=True, capture_output=True, text=True)
             self.assertEqual([json.loads(line) for line in calls.read_text().splitlines()],
-                             [['add', 'net10.0'], ['build', 'net10.0'],
-                              ['add', 'net11.0'], ['build', 'net11.0']])
+                             [['add', 'net11.0'], ['build', 'net11.0']])
 
 
 if __name__ == '__main__':

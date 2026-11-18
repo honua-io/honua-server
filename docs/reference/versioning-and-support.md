@@ -46,12 +46,12 @@ Amazon Linux 2023 provided runtime base with self-contained .NET 11. The Lambda
 AOT image uses Ubuntu 26.04 chiseled runtime dependencies. These base choices are
 defined in the `docker/Dockerfile.lambda*` files.
 
-Packages for plug-in and custom-code authors keep .NET 10 LTS working:
+Packages for plug-in and custom-code authors use the same framework as the server:
 
 | Package or template | Target frameworks |
 | --- | --- |
-| `Honua.Core` package, and the `Honua.Core.Abstractions` and `Honua.Plugins.Abstractions` libraries in the source release | `net10.0` and `net11.0` |
-| `Honua.CustomCode.Sdk` and the `gp-dotnet` process template | `net10.0` (builds with a .NET 10 or .NET 11 SDK) |
+| `Honua.Core` package, and the `Honua.Core.Abstractions` and `Honua.Plugins.Abstractions` libraries in the source release | `net11.0` |
+| `Honua.CustomCode.Sdk` and the `gp-dotnet` process template | `net11.0` |
 | `Honua.Sdk.*` client packages | `net10.0` (usable from .NET 10 and .NET 11 apps) |
 
 ## Admin API (`/api/v1/admin/*`)
