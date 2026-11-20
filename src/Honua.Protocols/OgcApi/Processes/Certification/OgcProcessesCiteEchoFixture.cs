@@ -30,6 +30,7 @@ internal static class OgcProcessesCiteEchoFixture
         Title = "CITE Echo",
         Description = "Deterministically echoes the pinned OGC API Processes ETS input families.",
         Category = "certification",
+        SupportedExecutionModes = ProcessExecutionModes.Async | ProcessExecutionModes.Sync,
         Parameters =
         [
             Parameter("literal", "Literal", "Plain string value.", required: true),

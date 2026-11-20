@@ -3,6 +3,7 @@
 
 using FluentAssertions;
 using Honua.Core.Features.Geoprocessing.Abstractions;
+using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Geoprocessing;
 using Honua.Protocols.Ogc.Api.Processes;
 using Honua.TestKit.Attributes;
@@ -30,6 +31,14 @@ public sealed class OgcProcessesCiteEchoFixtureConfigurationTests
             .Should().BeFalse("an application setting must not spoof the actual host environment");
         OgcProcessesCiteEchoFixture.IsEnabled(configuration, "Test")
             .Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void Definition_AdvertisesSyncAndAsyncExecution()
+    {
+        OgcProcessesCiteEchoFixture.Definition.SupportedExecutionModes
+            .Should().Be(ProcessExecutionModes.Async | ProcessExecutionModes.Sync,
+                "the pinned ETS exercises both synchronous and asynchronous echo execution");
     }
 
     [UnitTest]
