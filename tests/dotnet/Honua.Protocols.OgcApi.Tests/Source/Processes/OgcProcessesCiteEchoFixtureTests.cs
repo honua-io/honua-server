@@ -437,6 +437,50 @@ public sealed class OgcProcessesCiteEchoFixtureTests
         error.Should().Contain(expectedInput);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.ProcessExecution)]
+    [Endpoint("GET /ogc/processes/processes/{processId}")]
+    [Endpoint("POST /ogc/processes/processes/{processId}/execution")]
+    public async Task ExecuteProcess_EchoWithoutRespondAsync_ReturnsRawValueSynchronously()
+    {
+        var fixture = CreateFixture();
+        await PostgresJobHost.StartAsync(fixture);
+        try
+        {
+            using var client = fixture.CreateAdminClient();
+            client.Timeout = TimeSpan.FromSeconds(30);
+
+            using var descriptionResponse = await client.GetAsync(
+                "/ogc/processes/processes/honua-cite-echo");
+            using var description = JsonDocument.Parse(
+                await descriptionResponse.Content.ReadAsStringAsync());
+            description.RootElement.GetProperty("jobControlOptions").EnumerateArray()
+                .Select(option => option.GetString())
+                .Should().BeEquivalentTo("async-execute", "sync-execute");
+
+            using var content = new StringContent(
+                """
+                {
+                  "inputs": { "literal": "teststring" },
+                  "outputs": { "literal": { "transmissionMode": "value" } },
+                  "response": "raw"
+                }
+                """,
+                Encoding.UTF8,
+                "application/json");
+            using var response = await client.PostAsync(
+                "/ogc/processes/processes/honua-cite-echo/execution",
+                content);
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            (await response.Content.ReadAsStringAsync()).Should().Contain("teststring");
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
     [Theory]
     [InlineData("{\"literal\":\"ok\",\"bbox\":{\"bbox\":[1,2,3,4]}}")]
     [InlineData("{\"literal\":\"ok\",\"bbox\":{\"bbox\":[1,2,3,4,5,6]}}")]
