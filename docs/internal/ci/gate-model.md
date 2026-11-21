@@ -3853,3 +3853,17 @@ infrastructure cohort had 3,396 passes and five skips on each revision.
 The settings writer class used 5.174 and 0.172 summed case seconds before and
 after. Test-command wall time was 179.00 and 163.64 seconds, a difference of 0.26
 runner-minutes for the measured cohort. Full shard timing remains unmeasured.
+
+### Host-local managed test artifact handoff (#8701)
+
+Build-host producers and consumers can hand off verified managed test artifacts
+through a shared host-local store when `HONUA_MANAGED_ARTIFACT_LOCAL_STORE` is
+exported by the build host. Archives are stored content-addressed by
+`archiveSha256` alongside a same-run manifest index, and consumers still run
+`scripts/ci/restore-server-test-binaries.sh` with the exact same v2 identity and
+SHA-256 checks. `PR Gate / Build and tests` skips remote Actions upload for
+projects whose `affected-shard-held` consumers all land on the build host
+(even-index shards when `heavy_ready` is true on same-repo PRs); any missing or
+unwritable local store falls back to remote upload and download automatically.
+No workflow job structure, shard definition, required check name or aggregate
+`needs` changed.
