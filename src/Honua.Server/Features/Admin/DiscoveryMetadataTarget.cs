@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Text.Json;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Server.Features.Admin.Models;
@@ -10,6 +11,8 @@ namespace Honua.Server.Features.Admin;
 
 internal sealed record DiscoveryMetadataTarget(
     MetadataV2ObjectMetadata Metadata,
+    string ItemKind,
+    string HistoryItemKind,
     IReadOnlySet<string> ResourceIds,
     IReadOnlySet<string> ServiceIds,
     IReadOnlyList<DiscoveryPublicationImpact> Publications)
@@ -23,8 +26,13 @@ internal sealed record DiscoveryMetadataTarget(
         if (resource is null)
             return ResourceValidationResult.NotFound<DiscoveryMetadataTarget>("Metadata target not found.");
         var resourceIds = new HashSet<string>(StringComparer.Ordinal) { resource.Metadata.Id };
-        return ResourceValidationResult.Success(new DiscoveryMetadataTarget(resource.Metadata, resourceIds, new HashSet<string>(), Impact(snapshot,
-            snapshot.Graph.Publications.Where(publication => resourceIds.Contains(publication.ResourceId)))));
+        return ResourceValidationResult.Success(new DiscoveryMetadataTarget(
+            resource.Metadata,
+            MetadataV2CustomFieldItemKinds.Dataset,
+            "resources",
+            resourceIds,
+            new HashSet<string>(),
+            Impact(snapshot, snapshot.Graph.Publications.Where(publication => resourceIds.Contains(publication.ResourceId)))));
     }
 
     public static ResourceValidationResult<DiscoveryMetadataTarget> ForService(MetadataV2GraphSnapshot snapshot, string serviceName)
@@ -34,8 +42,13 @@ internal sealed record DiscoveryMetadataTarget(
         if (services.Length == 0)
             return ResourceValidationResult.NotFound<DiscoveryMetadataTarget>("Metadata target not found.");
         var serviceIds = services.Select(service => service.Metadata.Id).ToHashSet(StringComparer.Ordinal);
-        return ResourceValidationResult.Success(new DiscoveryMetadataTarget(services[0].Metadata, new HashSet<string>(), serviceIds, Impact(snapshot,
-            snapshot.Graph.Publications.Where(publication => serviceIds.Contains(publication.ServiceId)))));
+        return ResourceValidationResult.Success(new DiscoveryMetadataTarget(
+            services[0].Metadata,
+            MetadataV2CustomFieldItemKinds.Service,
+            "services",
+            new HashSet<string>(),
+            serviceIds,
+            Impact(snapshot, snapshot.Graph.Publications.Where(publication => serviceIds.Contains(publication.ServiceId)))));
     }
 
     public MetadataV2Graph Apply(MetadataV2Graph graph, DiscoveryMetadataUpdateRequest request) => graph with
@@ -47,13 +60,31 @@ internal sealed record DiscoveryMetadataTarget(
         Revision = graph.Revision + 1
     };
 
-    private static MetadataV2ObjectMetadata ApplyFields(MetadataV2ObjectMetadata metadata,
+    private static MetadataV2ObjectMetadata ApplyFields(
+        MetadataV2ObjectMetadata metadata,
         DiscoveryMetadataUpdateRequest request) => metadata with
         {
             Title = request.Title,
             Description = request.Description,
-            Keywords = request.Keywords
+            Keywords = request.Keywords,
+            CustomFields = request.CustomFields is null
+                ? metadata.CustomFields
+                : CleanCustomFields(request.CustomFields)
         };
+
+    private static Dictionary<string, JsonElement> CleanCustomFields(IReadOnlyDictionary<string, JsonElement> customFields)
+    {
+        var cleaned = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var (key, value) in customFields)
+        {
+            if (value.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
+            {
+                cleaned[key] = value.Clone();
+            }
+        }
+
+        return cleaned;
+    }
 
     private static DiscoveryPublicationImpact[] Impact(MetadataV2GraphSnapshot snapshot,
         IEnumerable<MetadataV2Layer> publications) => publications.Select(publication => new DiscoveryPublicationImpact(

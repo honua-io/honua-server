@@ -29,6 +29,7 @@ public sealed record MetadataV2ObjectMetadata : ExtensibleJsonRecord
     private IReadOnlyList<MetadataV2Link>? _links;
     private IReadOnlyList<string>? _topicCategories;
     private IReadOnlyList<MetadataV2ResponsibleParty>? _contacts;
+    private IReadOnlyDictionary<string, JsonElement>? _customFields;
 
     [JsonPropertyName("id")]
     public string Id { get; init; } = string.Empty;
@@ -138,6 +139,13 @@ public sealed record MetadataV2ObjectMetadata : ExtensibleJsonRecord
     [JsonPropertyName("updateFrequency")]
     public string? UpdateFrequency { get; init; }
 
+    [JsonPropertyName("customFields")]
+    public IReadOnlyDictionary<string, JsonElement> CustomFields
+    {
+        get => _customFields ?? EmptyJsonElementMap;
+        init => _customFields = value is { Count: > 0 } ? value : null;
+    }
+
     [JsonPropertyName("lineage")]
     public string? Lineage { get; init; }
 
@@ -149,6 +157,8 @@ public sealed record MetadataV2ObjectMetadata : ExtensibleJsonRecord
 
     private static readonly IReadOnlyDictionary<string, string> EmptyStringMap =
         new Dictionary<string, string>();
+    private static readonly IReadOnlyDictionary<string, JsonElement> EmptyJsonElementMap =
+        new Dictionary<string, JsonElement>();
 }
 
 [JsonConverter(typeof(MetadataV2StatusJsonConverter))]

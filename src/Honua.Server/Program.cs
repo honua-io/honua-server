@@ -874,6 +874,8 @@ if (Honua.Infrastructure.Hosting.LambdaHostStopExitGuard.IsAwsLambda(Environment
 builder.Services.AddSingleton<Honua.Core.Features.EmbedGovernance.InMemoryEmbedAnalyticsStore>(
     new Honua.Core.Features.EmbedGovernance.InMemoryEmbedAnalyticsStore());
 // Admin metadata edits go through IMetadataV2GraphStore, on the canonical MetadataV2Graph document.
+builder.Services.AddSingleton<Honua.Core.Features.Metadata.Abstractions.IMetadataWriteActorAccessor,
+    Honua.Server.Features.Admin.HttpContextMetadataWriteActorAccessor>();
 
 // Console content, share, open-data and embed-key state: in the system database when there is one,
 // otherwise in the memory of the single task.
@@ -1856,6 +1858,7 @@ app.MapAdminLayerStyleEndpoints();
 app.MapAdminLayerFieldConfigurationEndpoints();
 app.MapAdminLayerAuthoringEndpoints();
 app.MapAdminDiscoveryMetadataEndpoints();
+app.MapAdminCustomMetadataFieldsEndpoints();
 app.MapAdminLayerFilterConfigurationEndpoints();
 if (offlineSyncEnabled)
 {

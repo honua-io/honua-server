@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Text.Json;
 using Honua.Core.Features.Metadata.Domain.V2;
 
 namespace Honua.Core.Features.Metadata.Crosswalk;
@@ -125,8 +126,25 @@ public static class DescriptiveMetadataResolver
             SpatialResolution = own.Select(metadata => metadata.SpatialResolution).FirstOrDefault(value => value is not null),
             TemporalResolution = First(own, metadata => metadata.TemporalResolution),
             Links = governance.Links,
+            CustomFields = MergeCustomFields(own),
             MetadataDate = item.UpdatedAt ?? item.CreatedAt ?? graph.GeneratedAt,
         };
+    }
+
+    private static Dictionary<string, JsonElement> MergeCustomFields(MetadataV2ObjectMetadata[] own)
+    {
+        var merged = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        for (var i = own.Length - 1; i >= 0; i--)
+        {
+            foreach (var (key, value) in own[i].CustomFields)
+            {
+                if (value.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
+                {
+                    merged[key] = value.Clone();
+                }
+            }
+        }
+        return merged;
     }
 
     private static MetadataV2ObjectMetadata Fold(MetadataV2ObjectMetadata[] chain)

@@ -12,8 +12,12 @@ public static partial class EndpointRegistry
         // The layer-style, fields, filter and validation endpoints below serve v1 layer ids.
         new("GET", "/api/v1/admin/metadata/layers/{storageLayerId}/discovery"),
         new("PUT", "/api/v1/admin/metadata/layers/{storageLayerId}/discovery"),
+        new("GET", "/api/v1/admin/metadata/layers/{storageLayerId}/history"),
         new("GET", "/api/v1/admin/services/{serviceName}/discovery"),
         new("PUT", "/api/v1/admin/services/{serviceName}/discovery"),
+        new("GET", "/api/v1/admin/services/{serviceName}/history"),
+        new("GET", "/api/v1/admin/metadata/custom-fields"),
+        new("PUT", "/api/v1/admin/metadata/custom-fields"),
         new("GET", "/api/v1/admin/metadata/layers/{storageLayerId}/style"),
         new("PUT", "/api/v1/admin/metadata/layers/{storageLayerId}/style"),
         new("GET", "/api/v1/admin/metadata/layers/{storageLayerId}/fields"),

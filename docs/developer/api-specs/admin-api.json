@@ -23927,6 +23927,136 @@
         }
       }
     },
+    "/metadata/layers/{storageLayerId}/history": {
+      "get": {
+        "operationId": "getAdminLayerMetadataHistory",
+        "tags": [
+          "Metadata"
+        ],
+        "summary": "Read per-field metadata edit history for a layer",
+        "parameters": [
+          {
+            "name": "storageLayerId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Per-field metadata edit history"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin access required"
+          },
+          "404": {
+            "description": "Target not found"
+          }
+        }
+      }
+    },
+    "/services/{serviceName}/history": {
+      "get": {
+        "operationId": "getAdminServiceMetadataHistory",
+        "tags": [
+          "Metadata"
+        ],
+        "summary": "Read per-field metadata edit history for a service",
+        "parameters": [
+          {
+            "name": "serviceName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Per-field metadata edit history"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin access required"
+          },
+          "404": {
+            "description": "Target not found"
+          }
+        }
+      }
+    },
+    "/metadata/custom-fields": {
+      "get": {
+        "operationId": "getAdminMetadataCustomFields",
+        "tags": [
+          "Metadata"
+        ],
+        "summary": "Read environment custom metadata field schemas",
+        "responses": {
+          "200": {
+            "description": "Custom metadata field schemas for the environment"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin access required"
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateAdminMetadataCustomFields",
+        "tags": [
+          "Metadata"
+        ],
+        "summary": "Replace environment custom metadata field schemas",
+        "responses": {
+          "200": {
+            "description": "Updated custom metadata field schemas"
+          },
+          "400": {
+            "description": "Invalid schema definition"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin access required"
+          },
+          "409": {
+            "description": "Metadata changed; reload before saving"
+          }
+        }
+      }
+    },
     "/metadata/layers/{storageLayerId}/display": {
       "get": {
         "tags": [
@@ -53919,6 +54049,11 @@
               "minLength": 1,
               "maxLength": 256
             }
+          },
+          "customFields": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": true
           }
         }
       },

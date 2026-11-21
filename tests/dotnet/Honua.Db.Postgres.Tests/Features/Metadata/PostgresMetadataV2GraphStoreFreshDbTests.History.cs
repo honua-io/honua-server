@@ -171,6 +171,48 @@ public sealed partial class PostgresMetadataV2GraphStoreFreshDbTests
         }
     }
 
+    [IntegrationTest]
+    public async Task SaveAsync_WithWriteActorAccessor_RecordsAuthenticatedActorAndReadsItemHistory()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(SaveAsync_WithWriteActorAccessor_RecordsAuthenticatedActorAndReadsItemHistory));
+        try
+        {
+            await CoreMigrationTestFixture.ApplyMetadataV2Async(fixture, schema);
+            var actorAccessor = new MutableActorAccessor("oidc:issuer|alice");
+            var store = new PostgresMetadataV2GraphStore(
+                new TestConnectionProvider(fixture.DataSource, schema),
+                "Test",
+                FixtureBypassDatabaseSchemaGuard.Instance,
+                schema,
+                actorAccessor: actorAccessor);
+
+            var original = await store.SaveAsync(HistoryGraph("Original"), null);
+            actorAccessor.Actor = "oidc:issuer|bob";
+            _ = await store.SaveAsync(HistoryGraph("Revised", ["cadastral"]), original.Etag);
+
+            var entries = await store.GetItemHistoryAsync(new Honua.Core.Features.Metadata.Abstractions.MetadataFieldHistoryQuery("resources", "survey", 20));
+            entries.Should().Contain(entry =>
+                entry.FieldPath.SequenceEqual(new[] { "title" }) &&
+                entry.OldValueJson == "\"Original\"" &&
+                entry.NewValueJson == "\"Revised\"" &&
+                entry.Actor == "oidc:issuer|bob");
+            entries.Should().Contain(entry =>
+                entry.FieldPath.SequenceEqual(new[] { "keywords" }) &&
+                entry.NewValueJson == "[\"cadastral\"]" &&
+                entry.Actor == "oidc:issuer|bob");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    private sealed class MutableActorAccessor(string? actor) : Honua.Core.Features.Metadata.Abstractions.IMetadataWriteActorAccessor
+    {
+        public string? Actor { get; set; } = actor;
+        public string? GetCurrentActor() => Actor;
+    }
+
     private async Task<PostgresMetadataV2GraphStore> CreateHistoryStoreAsync(string schema)
     {
         await CoreMigrationTestFixture.ApplyMetadataV2Async(fixture, schema);

@@ -47,7 +47,26 @@ public static class DcatApWriter
         Add(node, "dct:temporal", Temporal(metadata.TemporalExtent));
         Add(node, "foaf:page", metadata.MetadataLink("describedby") is { } page ? Reference(page) : null);
         AddAccess(node, metadata);
+        AddCustomFields(node, metadata);
         return node;
+    }
+
+    private static void AddCustomFields(JsonObject node, DescriptiveMetadata metadata)
+    {
+        if (metadata.CustomFields.Count == 0)
+        {
+            return;
+        }
+
+        if (node["@context"] is JsonObject context)
+        {
+            context["honua"] = "https://honua.io/ns/metadata/custom#";
+        }
+
+        foreach (var (key, value) in metadata.CustomFields.OrderBy(static entry => entry.Key, StringComparer.Ordinal))
+        {
+            node[$"honua:{key}"] = JsonNode.Parse(value.GetRawText());
+        }
     }
 
     // xsd:decimal has no exponent. Values outside the decimal range are whole numbers, so they are

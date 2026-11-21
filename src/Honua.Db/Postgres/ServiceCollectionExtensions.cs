@@ -379,7 +379,11 @@ internal static partial class ServiceCollectionExtensions
                 metadataEnvironment,
                 serviceProvider.GetRequiredService<IDatabaseSchemaGuard>(),
                 configuration["Database:Schema"],
-                serviceProvider.GetRequiredService<IMetadataV2GraphCacheInvalidator>()));
+                serviceProvider.GetRequiredService<IMetadataV2GraphCacheInvalidator>(),
+                serviceProvider.GetService<IMetadataWriteActorAccessor>()));
+
+        services.AddScoped<IMetadataFieldHistoryReader>(serviceProvider =>
+            (serviceProvider.GetRequiredService<IMetadataV2GraphStore>() as IMetadataFieldHistoryReader)!);
 
         // A host that replaces or decorates IMetadataV2GraphStore has no activation journal: the watch
         // store resolves to null there, so the watcher idles and its findings source reports notConfigured.

@@ -15,7 +15,7 @@ using NpgsqlTypes;
 
 namespace Honua.Db.Postgres.Features.Metadata;
 
-internal sealed partial class PostgresMetadataV2GraphStore : IMetadataV2GraphStore, IMetadataV2GraphRevisionStager, IMetadataV2GraphWriteBaseReader, IMetadataV2GraphRevisionProbe
+internal sealed partial class PostgresMetadataV2GraphStore : IMetadataV2GraphStore, IMetadataV2GraphRevisionStager, IMetadataV2GraphWriteBaseReader, IMetadataV2GraphRevisionProbe, IMetadataFieldHistoryReader
 {
     // Shared with schema-coupled metadata publishers such as the demo STAC seed.
     // The environment hash is the second key so unrelated environments can publish concurrently.
@@ -30,10 +30,12 @@ internal sealed partial class PostgresMetadataV2GraphStore : IMetadataV2GraphSto
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
     private readonly IMetadataV2GraphCacheInvalidator? _cacheInvalidator;
     private readonly IDatabaseSchemaGuard _schemaGuard;
+    private readonly IMetadataWriteActorAccessor? _actorAccessor;
     private readonly string _environment;
     private readonly string _schemaName;
     private readonly string _snapshotsTable;
     private readonly string _currentTable;
+    private readonly string _fieldHistoryTable;
     private readonly string _resourcesIdxTable;
     private readonly string _servicesIdxTable;
     private readonly string _publicationsIdxTable;
@@ -46,7 +48,8 @@ internal sealed partial class PostgresMetadataV2GraphStore : IMetadataV2GraphSto
         string environment,
         IDatabaseSchemaGuard schemaGuard,
         string? schemaName = null,
-        IMetadataV2GraphCacheInvalidator? cacheInvalidator = null)
+        IMetadataV2GraphCacheInvalidator? cacheInvalidator = null,
+        IMetadataWriteActorAccessor? actorAccessor = null)
     {
         ArgumentNullException.ThrowIfNull(connectionProvider);
         if (string.IsNullOrWhiteSpace(environment))
@@ -56,11 +59,13 @@ internal sealed partial class PostgresMetadataV2GraphStore : IMetadataV2GraphSto
 
         _connectionProvider = connectionProvider;
         _cacheInvalidator = cacheInvalidator;
+        _actorAccessor = actorAccessor;
         _schemaGuard = schemaGuard ?? throw new ArgumentNullException(nameof(schemaGuard));
         _environment = environment;
         _schemaName = string.IsNullOrWhiteSpace(schemaName) ? "honua" : schemaName.Trim();
         _snapshotsTable = Infrastructure.SchemaSearchPath.QualifyTable("metadata_v2_snapshots", schemaName);
         _currentTable = Infrastructure.SchemaSearchPath.QualifyTable("metadata_v2_current", schemaName);
+        _fieldHistoryTable = Infrastructure.SchemaSearchPath.QualifyTable("metadata_v2_field_history", schemaName);
         _resourcesIdxTable = Infrastructure.SchemaSearchPath.QualifyTable("metadata_v2_resources_idx", schemaName);
         _servicesIdxTable = Infrastructure.SchemaSearchPath.QualifyTable("metadata_v2_services_idx", schemaName);
         _publicationsIdxTable = Infrastructure.SchemaSearchPath.QualifyTable("metadata_v2_publications_idx", schemaName);
@@ -599,6 +604,7 @@ internal sealed partial class PostgresMetadataV2GraphStore : IMetadataV2GraphSto
         string etag,
         CancellationToken cancellationToken)
     {
+        await ApplyTransactionActorAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
         var sql = $"""
             INSERT INTO {_currentTable} (environment, revision, etag)
             VALUES (@environment, @revision, @etag)

@@ -52,6 +52,7 @@ public static partial class MetadataV2GraphValidator
         ValidatePublicationPrimary(errors, graph.Publications);
         ValidateObjectMetadataUniversals(errors, graph);
         ValidateStyleResources(errors, graph);
+        MetadataV2CustomFieldValidator.ValidateGraph(errors, graph);
 
         return new MetadataV2GraphValidationResult(errors.Count == 0, errors);
     }

@@ -71,7 +71,27 @@ public static class Iso19115Part3Writer
             iso.Keywords(metadata.Keywords, type: null),
             iso.Keywords(metadata.Themes, type: "theme"),
             iso.LegalConstraints(metadata),
-            new XElement(Mri + "defaultLocale", Locale(iso, metadata.Language)));
+            new XElement(Mri + "defaultLocale", Locale(iso, metadata.Language)),
+            CustomFieldsElement(iso, metadata));
+
+    private static XElement? CustomFieldsElement(IsoXml iso, DescriptiveMetadata metadata)
+    {
+        var summary = FormatCustomFields(metadata);
+        return summary is null ? null : new XElement(Mri + "supplementalInformation", iso.Text(summary));
+    }
+
+    internal static string? FormatCustomFields(DescriptiveMetadata metadata)
+    {
+        if (metadata.CustomFields.Count == 0)
+        {
+            return null;
+        }
+
+        var parts = metadata.CustomFields
+            .OrderBy(static entry => entry.Key, StringComparer.Ordinal)
+            .Select(static entry => $"{entry.Key}={MetadataV2CustomFieldValidator.FormatFacetValue(entry.Value) ?? entry.Value.GetRawText()}");
+        return "honua:custom " + string.Join("; ", parts);
+    }
 
     private static IEnumerable<MetadataV2ResponsibleParty> Parties(DescriptiveMetadata metadata)
     {

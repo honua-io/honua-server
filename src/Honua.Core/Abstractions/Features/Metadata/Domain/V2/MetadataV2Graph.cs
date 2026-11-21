@@ -29,6 +29,7 @@ public sealed record MetadataV2Graph : ExtensibleJsonRecord, IJsonOnDeserializin
     private MetadataV2JsonAlias<IReadOnlyList<MetadataV2Object>> _resources;
     private IReadOnlyList<MetadataV2Folder>? _folders;
     private IReadOnlyList<MetadataV2ServicePathAlias>? _servicePathAliases;
+    private IReadOnlyList<MetadataV2CustomFieldDefinition>? _customFieldSchemas;
 
     [JsonPropertyName("schemaVersion")]
     public string SchemaVersion { get; init; } = MetadataV2Constants.SchemaVersion;
@@ -120,6 +121,14 @@ public sealed record MetadataV2Graph : ExtensibleJsonRecord, IJsonOnDeserializin
 
     [JsonPropertyName("extensionPoints")]
     public IReadOnlyList<MetadataV2ExtensionPoint> ExtensionPoints { get; init; } = Array.Empty<MetadataV2ExtensionPoint>();
+
+    [JsonPropertyName("customFieldSchemas")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<MetadataV2CustomFieldDefinition> CustomFieldSchemas
+    {
+        get => _customFieldSchemas ?? [];
+        init => _customFieldSchemas = value is { Count: > 0 } ? value : null;
+    }
 
     [JsonPropertyName("extensions")]
     public IReadOnlyDictionary<string, JsonElement> Extensions { get; init; } = new Dictionary<string, JsonElement>();

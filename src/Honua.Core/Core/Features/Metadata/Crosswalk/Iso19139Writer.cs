@@ -60,7 +60,10 @@ public static class Iso19139Writer
             new XElement(Gmd + "characterSet", iso.Code(Gmd + "MD_CharacterSetCode", "utf8")),
             metadata.TopicCategories.Where(MetadataV2DescriptiveCodes.Iso19139TopicCategories.Contains)
                 .Select(category => new XElement(Gmd + "topicCategory", new XElement(Gmd + "MD_TopicCategoryCode", category))),
-            iso.Extent(metadata));
+            iso.Extent(metadata),
+            Iso19115Part3Writer.FormatCustomFields(metadata) is { } custom
+                ? new XElement(Gmd + "supplementalInformation", iso.Text(custom))
+                : null);
 
     private static XElement? Distribution(IsoXml iso, DescriptiveMetadata metadata) =>
         metadata.Distributions.Count == 0
