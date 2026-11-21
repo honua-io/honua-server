@@ -388,16 +388,111 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         });
         OpsNotificationReminderRunner Runner() => new(store, findings, harness.CreateProposalStore(),
             notifications, clock, Substitute.For<IAlertDispatchHealth>());
+        // Actionable due findings are queried directly so absent episodes never starve them or need deferral.
         await Runner().RunAsync(CancellationToken.None);
-        await outbox.DidNotReceive().CommitEvaluationAsync(Arg.Any<IReadOnlyCollection<AlertStateSnapshot>>(),
-            Arg.Any<IReadOnlyList<AlertOutboxEntry>>(), Arg.Any<CancellationToken>());
-        // A restarted runner can reach the later active finding while the missing episodes remain open.
         await Runner().RunAsync(CancellationToken.None);
         await outbox.Received(1).CommitEvaluationAsync(Arg.Any<IReadOnlyCollection<AlertStateSnapshot>>(),
             Arg.Is<IReadOnlyList<AlertOutboxEntry>>(entries => entries.Count == 1 &&
                 entries[0].AlertEvent.DedupeKey.Contains("finding:finding-1:")), Arg.Any<CancellationToken>());
-        var preserved = await store.ListDueAsync(clock.Now.AddMinutes(1), 100);
-        preserved.Should().BeEquivalentTo(original, options => options.Excluding(row => row.Revision));
+        var preserved = await store.ListDueAsync(clock.Now, 100);
+        preserved.Should().BeEquivalentTo(original);
+    }
+
+    [IntegrationTest]
+    public async Task TwoReplicas_ReplicaMissingFinding_DoesNotDeferReminderForSeeingReplica()
+    {
+        await using var harness = await ControlPlaneStateHarness.CreateAsync(database, nameof(OpsNotificationReminderRunnerTests));
+        var clock = new ReminderClock(DateTimeOffset.UtcNow);
+        var storeA = harness.CreateNotificationStore();
+        var storeB = harness.CreateNotificationStore();
+        var outbox = Substitute.For<IAlertOutboxWriter>();
+        var notifications = CreateNotifications(outbox, new AlertOptions
+        {
+            Enabled = true,
+            Ops = new AlertOpsOptions { Enabled = true, Channels = ["webhook"] }
+        });
+        var findingsA = CreateFindings();
+        findingsA.EvaluateAsync(Arg.Any<CancellationToken>()).Returns(_ => new[] { Finding(clock.Now, OpsFindingSeverity.Critical) });
+        var findingsB = CreateFindings();
+        findingsB.EvaluateWithEvidenceAsync(Arg.Any<CancellationToken>()).Returns(_ => new OpsFindingsEvaluation
+        {
+            EvaluatedAt = clock.Now,
+            Findings = [],
+            Posture = EvidencePostureFactory.Build(clock.Now, [EvidencePostureFactory.Unavailable(
+                EvidencePostureVocabulary.SourceIds.FindingsWorkflowOperations,
+                EvidencePostureVocabulary.BackendKinds.DurableStore, "workflow-store",
+                EvidencePostureVocabulary.ReasonCodes.SourceUnavailable)])
+        });
+        var runnerA = new OpsNotificationReminderRunner(storeA, findingsA, harness.CreateProposalStore(),
+            notifications, clock, Substitute.For<IAlertDispatchHealth>());
+        var runnerB = new OpsNotificationReminderRunner(storeB, findingsB, harness.CreateProposalStore(),
+            notifications, clock, Substitute.For<IAlertDispatchHealth>());
+
+        // Replica A sends ordinal 0; next reminder is due in 30 minutes.
+        await runnerA.RunAsync(CancellationToken.None);
+        await outbox.Received(1).CommitEvaluationAsync(Arg.Any<IReadOnlyCollection<AlertStateSnapshot>>(),
+            Arg.Is<IReadOnlyList<AlertOutboxEntry>>(entries => entries.Count == 1 &&
+                entries[0].AlertEvent.DedupeKey.EndsWith(":Critical:0", StringComparison.Ordinal)),
+            Arg.Any<CancellationToken>());
+
+        // When ordinal 1 becomes due, replica B runs first without seeing the finding; it must not defer the row.
+        clock.Now = clock.Now.AddMinutes(30);
+        await runnerB.RunAsync(CancellationToken.None);
+        await runnerA.RunAsync(CancellationToken.None);
+        await outbox.Received(1).CommitEvaluationAsync(Arg.Any<IReadOnlyCollection<AlertStateSnapshot>>(),
+            Arg.Is<IReadOnlyList<AlertOutboxEntry>>(entries => entries.Count == 1 &&
+                entries[0].AlertEvent.DedupeKey.EndsWith(":Critical:1", StringComparison.Ordinal)),
+            Arg.Any<CancellationToken>());
+    }
+
+    [IntegrationTest]
+    public async Task TwoReplicas_ReplicaSeeingZeroFindings_StillDispatchesDueProposalWithoutDeferringAbsentFindings()
+    {
+        await using var harness = await ControlPlaneStateHarness.CreateAsync(database, nameof(OpsNotificationReminderRunnerTests));
+        var clock = new ReminderClock(DateTimeOffset.UtcNow);
+        var store = harness.CreateNotificationStore();
+        for (var index = 0; index < 100; index++)
+        {
+            await store.ObserveAsync(new("finding", $"absent-{index:D3}", OpsFindingSeverity.Critical), clock.Now);
+        }
+        var originalAbsent = await store.ListDueAsync(clock.Now, 100);
+        clock.Now = clock.Now.AddMinutes(1);
+        var proposal = new OperationProposal
+        {
+            ProposalId = Guid.NewGuid().ToString("N"),
+            TenantId = "public",
+            Kind = OperationClass.AdminConfigChange,
+            Status = OperationProposalStatus.AwaitingApproval,
+            RequestedBy = "requester",
+            Plan = new OperationProposalPlan { Summary = "Proposal under absent findings", RiskLevel = ProposalRiskLevel.Medium },
+            CreatedAt = clock.Now.AddMinutes(-2),
+            UpdatedAt = clock.Now.AddMinutes(-2)
+        };
+        await harness.CreateProposalStore().TryCreateAsync(proposal);
+        var findings = CreateFindings();
+        findings.EvaluateWithEvidenceAsync(Arg.Any<CancellationToken>()).Returns(new OpsFindingsEvaluation
+        {
+            EvaluatedAt = clock.Now,
+            Findings = [],
+            Posture = EvidencePostureFactory.Build(clock.Now, [EvidencePostureFactory.Unavailable(
+                EvidencePostureVocabulary.SourceIds.FindingsWorkflowOperations,
+                EvidencePostureVocabulary.BackendKinds.DurableStore, "workflow-store",
+                EvidencePostureVocabulary.ReasonCodes.SourceUnavailable)])
+        });
+        var outbox = Substitute.For<IAlertOutboxWriter>();
+        var notifications = CreateNotifications(outbox, new AlertOptions
+        {
+            Enabled = true,
+            Ops = new AlertOpsOptions { Enabled = true, Channels = ["webhook"] }
+        });
+        var runner = new OpsNotificationReminderRunner(store, findings, harness.CreateProposalStore(),
+            notifications, clock, Substitute.For<IAlertDispatchHealth>());
+
+        await runner.RunAsync(CancellationToken.None);
+        await outbox.Received(1).CommitEvaluationAsync(Arg.Any<IReadOnlyCollection<AlertStateSnapshot>>(),
+            Arg.Is<IReadOnlyList<AlertOutboxEntry>>(entries => entries.Single().AlertEvent.ProposalId == proposal.ProposalId),
+            Arg.Any<CancellationToken>());
+        (await store.ListDueAsync(clock.Now, 100)).Should().BeEquivalentTo(originalAbsent);
     }
 
     private static IOpsFindingsEvidenceSource CreateFindings()

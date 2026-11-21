@@ -46,7 +46,7 @@ internal sealed class OpsNotificationReminderRunner(
                 .ConfigureAwait(false);
         }
         await schedules.ObserveAwaitingAsync(100, cancellationToken).ConfigureAwait(false);
-        var due = await schedules.ListDueAsync(now, 100, cancellationToken).ConfigureAwait(false);
+        var due = await schedules.ListDueAsync(now, 100, actionable.Keys.ToArray(), cancellationToken).ConfigureAwait(false);
         foreach (var schedule in due)
         {
             await DispatchAsync(schedule, actionable, cancellationToken).ConfigureAwait(false);
@@ -70,8 +70,6 @@ internal sealed class OpsNotificationReminderRunner(
         }
         else if (!findings.ContainsKey(schedule.SubjectId))
         {
-            await schedules.TryDeferAsync(schedule, timeProvider.GetUtcNow().AddMinutes(1), cancellationToken)
-                .ConfigureAwait(false);
             return;
         }
 

@@ -165,16 +165,28 @@ internal sealed class PostgresOpsNotificationStore(
 
     public Task<IReadOnlyList<OpsNotificationSchedule>> ListDueAsync(DateTimeOffset now, int limit,
         CancellationToken cancellationToken = default)
+        => ListDueAsync(now, limit, actionableFindings: null, cancellationToken);
+
+    public Task<IReadOnlyList<OpsNotificationSchedule>> ListDueAsync(DateTimeOffset now, int limit,
+        IReadOnlyList<string>? actionableFindings, CancellationToken cancellationToken = default)
         => database.ExecuteAsync<IReadOnlyList<OpsNotificationSchedule>>(async (connection, _, token) =>
         {
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+            var filterFindings = actionableFindings is not null
+                ? " AND (source <> 'finding' OR subject_id = ANY(@actionable))"
+                : string.Empty;
             await using var command = new NpgsqlCommand($"""
                 SELECT source, subject_id, episode_id, first_seen_at, severity, notice_number, revision
-                FROM {_schedules} WHERE closed_at IS NULL AND next_notice_at <= @now
+                FROM {_schedules} WHERE closed_at IS NULL AND next_notice_at <= @now{filterFindings}
                 ORDER BY next_notice_at, source, subject_id LIMIT @limit
                 """, connection);
             command.Parameters.AddWithValue("now", now);
             command.Parameters.AddWithValue("limit", Math.Min(limit, 100));
+            if (actionableFindings is not null)
+            {
+                command.Parameters.Add(new NpgsqlParameter("actionable", NpgsqlDbType.Array | NpgsqlDbType.Text)
+                { Value = actionableFindings.ToArray() });
+            }
             var schedules = new List<OpsNotificationSchedule>();
             await using var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
             while (await reader.ReadAsync(token).ConfigureAwait(false))
