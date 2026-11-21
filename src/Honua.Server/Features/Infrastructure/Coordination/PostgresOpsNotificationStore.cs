@@ -165,16 +165,40 @@ internal sealed class PostgresOpsNotificationStore(
 
     public Task<IReadOnlyList<OpsNotificationSchedule>> ListDueAsync(DateTimeOffset now, int limit,
         CancellationToken cancellationToken = default)
+        => ListDueCoreAsync(now, activeFindingSubjects: null, limit, cancellationToken);
+
+    // Filter finding rows to subjects this replica actually observed so a replica that does not
+    // see a finding cannot defer another replica's due reminder or starve actionable rows.
+    public Task<IReadOnlyList<OpsNotificationSchedule>> ListDueForDispatchAsync(
+        DateTimeOffset now,
+        IReadOnlyList<string> activeFindingSubjects,
+        int limit,
+        CancellationToken cancellationToken = default)
+        => ListDueCoreAsync(now, activeFindingSubjects, limit, cancellationToken);
+
+    private Task<IReadOnlyList<OpsNotificationSchedule>> ListDueCoreAsync(
+        DateTimeOffset now,
+        IReadOnlyList<string>? activeFindingSubjects,
+        int limit,
+        CancellationToken cancellationToken)
         => database.ExecuteAsync<IReadOnlyList<OpsNotificationSchedule>>(async (connection, _, token) =>
         {
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+            var subjectFilter = activeFindingSubjects is null
+                ? string.Empty
+                : " AND (source = 'proposal' OR (source = 'finding' AND subject_id = ANY(@active)))";
             await using var command = new NpgsqlCommand($"""
                 SELECT source, subject_id, episode_id, first_seen_at, severity, notice_number, revision
-                FROM {_schedules} WHERE closed_at IS NULL AND next_notice_at <= @now
+                FROM {_schedules} WHERE closed_at IS NULL AND next_notice_at <= @now{subjectFilter}
                 ORDER BY next_notice_at, source, subject_id LIMIT @limit
                 """, connection);
             command.Parameters.AddWithValue("now", now);
             command.Parameters.AddWithValue("limit", Math.Min(limit, 100));
+            if (activeFindingSubjects is not null)
+            {
+                command.Parameters.Add(new NpgsqlParameter("active", NpgsqlDbType.Array | NpgsqlDbType.Text)
+                { Value = activeFindingSubjects as string[] ?? activeFindingSubjects.ToArray() });
+            }
             var schedules = new List<OpsNotificationSchedule>();
             await using var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
             while (await reader.ReadAsync(token).ConfigureAwait(false))
