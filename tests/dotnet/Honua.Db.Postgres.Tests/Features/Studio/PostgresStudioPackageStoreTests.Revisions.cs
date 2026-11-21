@@ -3,7 +3,9 @@
 
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Studio.Abstractions;
 using Honua.Core.Features.Studio.Domain;
+using Honua.Core.Features.Studio.Services;
 using Honua.Db.Postgres.Features.Studio;
 using Honua.TestKit.Attributes;
 
@@ -108,6 +110,50 @@ public sealed partial class PostgresStudioPackageStoreTests
                 .Should().ThrowAsync<Npgsql.PostgresException>();
             (await store.GetDraftAsync(draft.DraftId))!.Generation.Should().Be(draft.Generation);
             (await store.ListDraftRevisionsAsync(new(draft.DraftId))).Should().BeEmpty();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task PreviewPlanAsync_DoesNotAdvanceGenerationMutateAuditOrArchiveRevision()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("StudioPreviewReadOnly");
+        try
+        {
+            await EnsureStudioTablesAsync(schema);
+            var store = new PostgresStudioPackageStore(new TestConnectionProvider(fixture.DataSource, schema), schema);
+            var service = new StudioPackageLifecycleService(
+                store,
+                new StudioPackageFamilyRegistry(),
+                new StudioPackageValidator(TimeProvider.System),
+                TimeProvider.System);
+            var created = await service.CreateDraftAsync(new CreateStudioPackageDraftCommand
+            {
+                PackageKey = "pg-preview-readonly",
+                WorkspaceId = "studio",
+                OwnerId = "owner-a",
+                ActorId = "author-a",
+                Envelope = BuildEnvelope("1=1"),
+            });
+
+            var plan = await service.PreviewPlanAsync(created.DraftId, "reviewer-b");
+
+            plan.Should().NotBeNull();
+            plan!.Synchronous.Should().BeTrue();
+            plan.RequiresJob.Should().BeFalse();
+            plan.Validation.Status.Should().Be(StudioPackageValidationStatus.Valid);
+
+            var reloaded = await store.GetDraftAsync(created.DraftId);
+            reloaded.Should().NotBeNull();
+            reloaded!.Generation.Should().Be(created.Generation);
+            reloaded.UpdatedBy.Should().Be("author-a");
+            reloaded.UpdatedAt.Should().BeCloseTo(created.UpdatedAt, TimeSpan.FromMicroseconds(1));
+            reloaded.Validation.ValidatedAt.Should().BeCloseTo(created.Validation.ValidatedAt, TimeSpan.FromMicroseconds(1));
+            (await store.ListDraftRevisionsAsync(new(created.DraftId))).Should().BeEmpty();
+            (await service.PreviewPlanAsync(Guid.NewGuid(), "reviewer-b")).Should().BeNull();
         }
         finally
         {
