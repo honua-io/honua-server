@@ -47,7 +47,7 @@ internal sealed class OpsNotificationReminderRunner(
                 .ConfigureAwait(false);
         }
         await schedules.ObserveAwaitingAsync(100, cancellationToken).ConfigureAwait(false);
-        var due = await schedules.ListDueForDispatchAsync(now, actionableSubjects, 100, cancellationToken)
+        var due = await schedules.ListDueForDispatchAsync(new(now, 100, actionableSubjects), cancellationToken)
             .ConfigureAwait(false);
         foreach (var schedule in due)
         {
