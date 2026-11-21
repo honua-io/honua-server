@@ -248,6 +248,7 @@ internal sealed class ControlPlaneOptionsValidator : OptionsValidator<ControlPla
 
     protected override void ValidateOptions(ControlPlaneOptions options, List<string> failures)
     {
+        ValidateDeployTargets(options.DeployTargets, failures);
         ValidateCustomCodeWorkloadsAreBatchOnly(options.ExecutionWorkloads, failures);
         ValidateWorkloadTargetKindsMatchBackends(options.ExecutionWorkloads, failures);
 
@@ -308,6 +309,26 @@ internal sealed class ControlPlaneOptionsValidator : OptionsValidator<ControlPla
             if (connection.TimeoutSeconds <= 0)
             {
                 failures.Add($"{propertyPrefix}:TimeoutSeconds must be greater than 0.");
+            }
+        }
+    }
+
+    // .NET configuration binding parses arbitrary integer values into enum properties without rejecting
+    // retired or undefined values. Refuse any undefined DeployTargetKind (including retired numeric
+    // values 2, 4, and 5) at startup rather than admitting an unsupported deploy target.
+    private static void ValidateDeployTargets(
+        List<DeployTargetOptions> deployTargets,
+        List<string> failures)
+    {
+        for (var i = 0; i < deployTargets.Count; i++)
+        {
+            var target = deployTargets[i];
+            if (!Enum.IsDefined(target.TargetKind))
+            {
+                failures.Add(
+                    $"ControlPlane:DeployTargets:{i}:TargetKind value '{(int)target.TargetKind}' "
+                    + $"(TargetId '{target.TargetId}') is not a supported DeployTargetKind. "
+                    + $"Allowed values: {string.Join(", ", Enum.GetNames<DeployTargetKind>())}.");
             }
         }
     }

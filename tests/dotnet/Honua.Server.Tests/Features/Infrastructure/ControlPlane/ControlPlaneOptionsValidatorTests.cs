@@ -15,6 +15,51 @@ public sealed class ControlPlaneOptionsValidatorTests
     private readonly ControlPlaneOptionsValidator _validator = new();
 
     [UnitTest]
+    public void Validate_WithDefinedDeployTargetKinds_Succeeds()
+    {
+        foreach (var kind in Enum.GetValues<DeployTargetKind>())
+        {
+            var configuration = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["ControlPlane:DeployTargets:0:TargetId"] = $"target-{kind}",
+                    ["ControlPlane:DeployTargets:0:TargetKind"] = ((int)kind).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                })
+                .Build();
+            var options = configuration.GetSection(ControlPlaneOptions.SectionName).Get<ControlPlaneOptions>()!;
+
+            var result = _validator.Validate(null, options);
+
+            Assert.True(result.Succeeded, $"Expected {kind} ({(int)kind}) to succeed: {string.Join(" | ", result.Failures ?? [])}");
+        }
+    }
+
+    [UnitTest]
+    public void Validate_WithRetiredOrUndefinedNumericDeployTargetKind_FailsStartup()
+    {
+        // Retired numeric enum values (2=AzureContainerApps, 4=AzureFunctions, 5=SelfHostedRolling)
+        // plus out-of-range integers bind silently in .NET configuration; startup validation must reject them.
+        foreach (var retiredValue in new[] { -1, 2, 4, 5, 99 })
+        {
+            var configuration = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["ControlPlane:DeployTargets:0:TargetId"] = "removed",
+                    ["ControlPlane:DeployTargets:0:TargetKind"] = retiredValue.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                })
+                .Build();
+            var options = configuration.GetSection(ControlPlaneOptions.SectionName).Get<ControlPlaneOptions>()!;
+
+            var result = _validator.Validate(null, options);
+
+            Assert.False(result.Succeeded, $"Expected undefined TargetKind={retiredValue} to fail validation.");
+            Assert.Contains(result.Failures ?? Array.Empty<string>(), failure =>
+                failure.Contains("ControlPlane:DeployTargets:0:TargetKind", StringComparison.Ordinal) &&
+                failure.Contains($"'{retiredValue}'", StringComparison.Ordinal));
+        }
+    }
+
+    [UnitTest]
     public void Validate_WithCustomCodeWorkloadOnAwsBatch_Succeeds()
     {
         var options = new ControlPlaneOptions
