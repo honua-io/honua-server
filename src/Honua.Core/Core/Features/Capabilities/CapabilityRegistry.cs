@@ -119,6 +119,9 @@ public sealed class CapabilityRegistry : ICapabilityRegistry
             // McpGeospatialMcpSchemaConformanceTests tracks as a known gap.
             ("honua_studio_create_draft", "studio_create_draft", "lifecycle"),
             ("honua_studio_get_draft", "studio_get_draft", "lifecycle"),
+            ("honua_studio_list_draft_revisions", "studio_list_draft_revisions", "lifecycle"),
+            ("honua_studio_get_draft_revision", "studio_get_draft_revision", "lifecycle"),
+            ("honua_studio_restore_draft_revision", "studio_restore_draft_revision", "lifecycle"),
             ("honua_studio_update_draft", "studio_update_draft", "lifecycle"),
             ("honua_studio_validate_draft", "studio_validate_draft", "lifecycle"),
             ("honua_studio_preview_draft", "studio_preview_draft", "lifecycle"),

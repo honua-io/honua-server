@@ -327,7 +327,7 @@ internal abstract class StudioDraftToolBase
         }
     }
 
-    private static void ThrowMutationOutcome(OperationHandle operation)
+    protected static void ThrowMutationOutcome(OperationHandle operation)
     {
         var message = operation.Reason ?? $"Studio draft update ended as '{operation.Status}'.";
         if (operation.Status == OperationHandleStatus.RequiresApproval)

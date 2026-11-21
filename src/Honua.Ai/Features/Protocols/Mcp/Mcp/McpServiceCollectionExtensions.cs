@@ -203,6 +203,9 @@ internal static class McpServiceCollectionExtensions
         // Studio persistence at all.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, CreateStudioDraftTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, GetStudioDraftTool>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, ListStudioDraftRevisionsTool>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, GetStudioDraftRevisionTool>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, RestoreStudioDraftRevisionTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, UpdateStudioDraftTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, ValidateStudioDraftTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, PreviewStudioDraftTool>());

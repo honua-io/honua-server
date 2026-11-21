@@ -47,13 +47,14 @@ public sealed class StudioDraftMutationArchitectureTests
         {
             "src/Honua.Server/Features/Studio/StudioPackageEndpoints.cs",
             "src/Honua.Ai/Features/Protocols/Mcp/Mcp/Studio/StudioDraftLifecycleTools.cs",
+            "src/Honua.Ai/Features/Protocols/Mcp/Mcp/Studio/StudioDraftRevisionTools.cs",
             "src/Honua.Ai/Features/Protocols/Mcp/Mcp/Studio/StudioDraftToolBase.cs",
             "src/Honua.Ai/Features/Protocols/Mcp/Mcp/Studio/StudioCompositionTools.cs",
             "src/Honua.Ai/Features/Protocols/Mcp/Mcp/Studio/StudioProposePublicationTool.cs",
         };
         var mutationMethods = new[]
         {
-            "CreateDraftAsync", "UpdateDraftAsync", "DeleteDraftAsync", "ValidateDraftAsync",
+            "CreateDraftAsync", "UpdateDraftAsync", "RestoreDraftRevisionAsync", "DeleteDraftAsync", "ValidateDraftAsync",
             "PreviewPlanAsync", "SaveDraftAsVersionAsync", "SaveDraftAsCheckpointVersionAsync",
             "CreatePublicationRequestAsync", "ReopenVersionAsync", "RollbackAsync",
         };
