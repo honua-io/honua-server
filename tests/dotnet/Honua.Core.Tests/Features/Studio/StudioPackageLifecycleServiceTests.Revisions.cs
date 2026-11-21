@@ -154,4 +154,116 @@ public sealed partial class StudioPackageLifecycleServiceTests
         Assert.Equal(created.Validation.GeneratedAt, reread.Validation.GeneratedAt);
         Assert.Empty(await store.ListDraftRevisionsAsync(new(created.DraftId)));
     }
+
+    [UnitTest]
+    public async Task RestoreDraftRevisionAsync_RestoresEnvelopeAsNewGenerationWhilePreservingIdentityAndLifecycleState()
+    {
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 5, 25, 12, 0, 0, TimeSpan.Zero));
+        var store = new InMemoryStudioPackageStore();
+        var service = BuildServiceProvider(store, timeProvider: clock).GetRequiredService<IStudioPackageLifecycleService>();
+        var baseVersionId = Guid.NewGuid();
+        var created = await service.CreateDraftAsync(new CreateStudioPackageDraftCommand
+        {
+            PackageKey = "undo-composition",
+            WorkspaceId = "ws-build",
+            OwnerId = "owner-a",
+            BaseVersionId = baseVersionId,
+            Envelope = BuildEnvelope("roads = 1", "content.roads"),
+            ActorId = "owner-a",
+        });
+
+        clock.Advance(TimeSpan.FromMinutes(2));
+        var edited = (await UpdateNamedDraftAsync(service, created, BuildEnvelope("1=0", "content.empty")))!;
+
+        clock.Advance(TimeSpan.FromMinutes(3));
+        var restored = await service.RestoreDraftRevisionAsync(
+            created.DraftId,
+            new RestoreStudioDraftRevisionCommand
+            {
+                TargetGeneration = created.Generation,
+                ExpectedGeneration = edited.Generation,
+                ActorId = "restorer-b",
+            });
+
+        AssertRestoredIdentityAndContent(created, restored!, clock.GetUtcNow());
+        Assert.Equal(2, (await service.ListDraftRevisionsAsync(new(created.DraftId))).Count);
+    }
+
+    [UnitTest]
+    public async Task RestoreDraftRevisionAsync_RejectsStaleGenerationAndForeignOrMissingRevisionWithoutWrites()
+    {
+        var store = new InMemoryStudioPackageStore();
+        var service = BuildServiceProvider(store).GetRequiredService<IStudioPackageLifecycleService>();
+        var first = await CreateNamedDraftAsync(service, "draft-one", "one");
+        var second = await CreateNamedDraftAsync(service, "draft-two", "two");
+        var firstUpdated = (await UpdateNamedDraftAsync(service, first, BuildEnvelope("one-edited", "content.parcels")))!;
+        var secondUpdated = (await UpdateNamedDraftAsync(service, second, BuildEnvelope("two-edited", "content.roads")))!;
+        var secondThird = (await UpdateNamedDraftAsync(service, secondUpdated, BuildEnvelope("two-edited-again", "content.roads")))!;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RestoreDraftRevisionAsync(
+            first.DraftId,
+            new RestoreStudioDraftRevisionCommand
+            {
+                TargetGeneration = first.Generation,
+                ExpectedGeneration = first.Generation,
+                ActorId = "owner-a",
+            }));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => service.RestoreDraftRevisionAsync(
+            first.DraftId,
+            new RestoreStudioDraftRevisionCommand
+            {
+                TargetGeneration = secondThird.Generation - 1,
+                ExpectedGeneration = firstUpdated.Generation,
+                ActorId = "owner-a",
+            }));
+
+        var reread = (await store.GetDraftAsync(first.DraftId))!;
+        Assert.Equal(firstUpdated.Generation, reread.Generation);
+        Assert.Equal("one-edited", reread.Envelope.Body!.Value.GetProperty("where").GetString());
+        Assert.Single(await service.ListDraftRevisionsAsync(new(first.DraftId)));
+    }
+
+    private static Task<StudioPackageDraft> CreateNamedDraftAsync(
+        IStudioPackageLifecycleService service,
+        string packageKey,
+        string whereClause) => service.CreateDraftAsync(new CreateStudioPackageDraftCommand
+        {
+            PackageKey = packageKey,
+            WorkspaceId = "ws-build",
+            OwnerId = "owner-a",
+            Envelope = BuildEnvelope(whereClause, "content.roads"),
+            ActorId = "owner-a",
+        });
+
+    private static Task<StudioPackageDraft?> UpdateNamedDraftAsync(
+        IStudioPackageLifecycleService service,
+        StudioPackageDraft draft,
+        StudioPackageEnvelope envelope) => service.UpdateDraftAsync(draft.DraftId, new UpdateStudioPackageDraftCommand
+        {
+            PackageKey = draft.PackageKey,
+            WorkspaceId = draft.WorkspaceId,
+            OwnerId = draft.OwnerId,
+            Envelope = envelope,
+            Generation = draft.Generation,
+            ActorId = draft.OwnerId ?? "owner-a",
+        });
+
+    private static void AssertRestoredIdentityAndContent(
+        StudioPackageDraft created,
+        StudioPackageDraft restored,
+        DateTimeOffset expectedUpdatedAt)
+    {
+        Assert.Equal(3, restored.Generation);
+        Assert.Equal(created.ItemId, restored.ItemId);
+        Assert.Equal(created.PackageKey, restored.PackageKey);
+        Assert.Equal(created.WorkspaceId, restored.WorkspaceId);
+        Assert.Equal(created.OwnerId, restored.OwnerId);
+        Assert.Equal(created.TenantId, restored.TenantId);
+        Assert.Equal(created.BaseVersionId, restored.BaseVersionId);
+        Assert.Equal(created.CreatedBy, restored.CreatedBy);
+        Assert.Equal(created.CreatedAt, restored.CreatedAt);
+        Assert.Equal("restorer-b", restored.UpdatedBy);
+        Assert.Equal(expectedUpdatedAt, restored.UpdatedAt);
+        Assert.Equal("roads = 1", restored.Envelope.Body!.Value.GetProperty("where").GetString());
+    }
 }

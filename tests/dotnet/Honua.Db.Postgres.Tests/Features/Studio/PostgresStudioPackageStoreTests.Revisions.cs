@@ -3,7 +3,9 @@
 
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Studio.Abstractions;
 using Honua.Core.Features.Studio.Domain;
+using Honua.Core.Features.Studio.Services;
 using Honua.Db.Postgres.Features.Studio;
 using Honua.TestKit.Attributes;
 
@@ -113,5 +115,176 @@ public sealed partial class PostgresStudioPackageStoreTests
         {
             await fixture.DropSchemaAsync(schema);
         }
+    }
+
+    [IntegrationTest]
+    public async Task RestoreDraftRevisionAsync_RestoresStyledRemovedLayerAndRejectsConcurrentStaleWrite()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("StudioRevisionRestore");
+        try
+        {
+            await EnsureStudioTablesAsync(schema);
+            var lifecycle = CreateLifecycle(schema, TimeProvider.System);
+            var styledEnvelope = BuildStyledCompositionEnvelope();
+            var (created, removed) = await SeedRemovedLayerDraftAsync(lifecycle, styledEnvelope);
+            var restored = await RaceConcurrentRestoresAsync(lifecycle, created, removed.Generation);
+
+            restored.Generation.Should().Be(3);
+            restored.ItemId.Should().Be(created.ItemId);
+            restored.OwnerId.Should().Be(created.OwnerId);
+            restored.WorkspaceId.Should().Be(created.WorkspaceId);
+
+            var freshStore = new PostgresStudioPackageStore(new TestConnectionProvider(fixture.DataSource, schema), schema);
+            var reloaded = (await freshStore.GetDraftAsync(created.DraftId))!;
+            reloaded.Generation.Should().Be(3);
+            JsonElement.DeepEquals(reloaded.Envelope.Body!.Value, styledEnvelope.Body!.Value).Should().BeTrue();
+            reloaded.Envelope.Bindings.Should().ContainSingle(b => b.Key == "roads" && b.Ref == "services/city/layers/roads");
+            reloaded.Envelope.Dependencies.Should().ContainSingle(d => d.Kind == "style" && d.Ref == "styles/roads-styled");
+
+            await lifecycle.Invoking(s => s.RestoreDraftRevisionAsync(
+                created.DraftId,
+                new RestoreStudioDraftRevisionCommand
+                {
+                    TargetGeneration = created.Generation,
+                    ExpectedGeneration = removed.Generation,
+                    ActorId = "owner-a",
+                })).Should().ThrowAsync<InvalidOperationException>();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task PreviewPlanAsync_DoesNotMutateDraftOrArchiveRevision()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("StudioPreviewReadOnly");
+        try
+        {
+            await EnsureStudioTablesAsync(schema);
+            var clock = new SteppingTimeProvider(new DateTimeOffset(2026, 11, 21, 18, 0, 0, TimeSpan.Zero));
+            var lifecycle = CreateLifecycle(schema, clock);
+            var created = await lifecycle.CreateDraftAsync(new CreateStudioPackageDraftCommand
+            {
+                PackageKey = "preview-readonly",
+                WorkspaceId = "ws-city",
+                OwnerId = "owner-a",
+                Envelope = BuildEnvelope("1=1"),
+                ActorId = "author-a",
+            });
+
+            clock.Advance(TimeSpan.FromMinutes(5));
+            var plan = await lifecycle.PreviewPlanAsync(created.DraftId, "viewer-b");
+            plan.Should().NotBeNull();
+            plan!.Validation.Status.Should().Be(StudioPackageValidationStatus.Valid);
+            plan.Synchronous.Should().BeTrue();
+            plan.RequiresJob.Should().BeFalse();
+            (await lifecycle.PreviewPlanAsync(Guid.NewGuid(), "viewer-b")).Should().BeNull();
+
+            var freshStore = new PostgresStudioPackageStore(new TestConnectionProvider(fixture.DataSource, schema), schema);
+            await AssertDraftUnchangedAsync(freshStore, created);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    private StudioPackageLifecycleService CreateLifecycle(string schema, TimeProvider clock)
+    {
+        var store = new PostgresStudioPackageStore(new TestConnectionProvider(fixture.DataSource, schema), schema);
+        var registry = new StudioPackageFamilyRegistry(store);
+        return new StudioPackageLifecycleService(store, registry, new StudioPackageValidator(registry, clock), clock);
+    }
+
+    private static StudioPackageEnvelope BuildStyledCompositionEnvelope() => BuildCompositionRevisionEnvelope() with
+    {
+        Bindings = [new StudioPackageBinding { Key = "roads", Kind = "layer", Ref = "services/city/layers/roads" }],
+        Dependencies = [new StudioPackageDependency { Kind = "style", Ref = "styles/roads-styled" }],
+    };
+
+    private static async Task<(StudioPackageDraft Created, StudioPackageDraft Removed)> SeedRemovedLayerDraftAsync(
+        StudioPackageLifecycleService lifecycle,
+        StudioPackageEnvelope styledEnvelope)
+    {
+        var created = await lifecycle.CreateDraftAsync(new CreateStudioPackageDraftCommand
+        {
+            PackageKey = "styled-restore",
+            WorkspaceId = "ws-city",
+            OwnerId = "owner-a",
+            Envelope = styledEnvelope,
+            ActorId = "owner-a",
+        });
+        var removed = (await lifecycle.UpdateDraftAsync(created.DraftId, new UpdateStudioPackageDraftCommand
+        {
+            PackageKey = created.PackageKey,
+            WorkspaceId = created.WorkspaceId,
+            OwnerId = created.OwnerId,
+            Envelope = BuildEnvelope("removed") with { Bindings = [], Dependencies = [] },
+            Generation = created.Generation,
+            ActorId = "owner-a",
+        }))!;
+        return (created, removed);
+    }
+
+    private static async Task<StudioPackageDraft> RaceConcurrentRestoresAsync(
+        StudioPackageLifecycleService lifecycle,
+        StudioPackageDraft created,
+        long expectedGeneration)
+    {
+        var restoreA = lifecycle.RestoreDraftRevisionAsync(
+            created.DraftId,
+            new RestoreStudioDraftRevisionCommand
+            {
+                TargetGeneration = created.Generation,
+                ExpectedGeneration = expectedGeneration,
+                ActorId = "owner-a",
+            });
+        var restoreB = lifecycle.RestoreDraftRevisionAsync(
+            created.DraftId,
+            new RestoreStudioDraftRevisionCommand
+            {
+                TargetGeneration = created.Generation,
+                ExpectedGeneration = expectedGeneration,
+                ActorId = "owner-b",
+            });
+        var outcomes = await Task.WhenAll(CaptureRestoreAsync(restoreA), CaptureRestoreAsync(restoreB));
+        outcomes.Count(o => o.Draft is not null).Should().Be(1);
+        outcomes.Count(o => o.Error is InvalidOperationException).Should().Be(1);
+        return outcomes.Single(o => o.Draft is not null).Draft!;
+    }
+
+    private static async Task AssertDraftUnchangedAsync(PostgresStudioPackageStore store, StudioPackageDraft created)
+    {
+        var reloaded = (await store.GetDraftAsync(created.DraftId))!;
+        reloaded.Generation.Should().Be(created.Generation);
+        reloaded.UpdatedBy.Should().Be("author-a");
+        reloaded.UpdatedAt.Should().BeCloseTo(created.UpdatedAt, TimeSpan.FromMicroseconds(1));
+        created.Validation.GeneratedAt.Should().NotBeNull();
+        reloaded.Validation.GeneratedAt.Should().BeCloseTo(created.Validation.GeneratedAt!.Value, TimeSpan.FromMicroseconds(1));
+        (await store.ListDraftRevisionsAsync(new(created.DraftId))).Should().BeEmpty();
+    }
+
+    private static async Task<(StudioPackageDraft? Draft, Exception? Error)> CaptureRestoreAsync(
+        Task<StudioPackageDraft?> task)
+    {
+        try
+        {
+            return (await task, null);
+        }
+        catch (Exception ex)
+        {
+            return (null, ex);
+        }
+    }
+
+    private sealed class SteppingTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    {
+        private DateTimeOffset _utcNow = utcNow;
+
+        public override DateTimeOffset GetUtcNow() => _utcNow;
+
+        public void Advance(TimeSpan delta) => _utcNow = _utcNow.Add(delta);
     }
 }

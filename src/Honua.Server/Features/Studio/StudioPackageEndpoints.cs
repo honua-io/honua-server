@@ -25,7 +25,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Honua.Server.Features.Studio;
 
-internal static class StudioPackageEndpoints
+internal static partial class StudioPackageEndpoints
 {
     private const string ProblemType = "https://honua.io/problems/studio";
 
@@ -63,6 +63,8 @@ internal static class StudioPackageEndpoints
         group.MapGet("/package-drafts/{draftId:guid}", HandleGetDraft)
             .WithDisplayName("Get Studio Package Draft")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }));
+
+        MapDraftRevisionEndpoints(group);
 
         group.MapPut("/package-drafts/{draftId:guid}", HandleUpdateDraft)
             .WithDisplayName("Update Studio Package Draft")

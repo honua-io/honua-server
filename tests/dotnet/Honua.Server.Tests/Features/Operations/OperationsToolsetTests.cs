@@ -102,6 +102,7 @@ public sealed class OperationsToolsetTests
             .Should().BeEquivalentTo(
                 StudioDraftOperations.Create,
                 StudioDraftOperations.Update,
+                StudioDraftOperations.RestoreRevision,
                 StudioDraftOperations.Delete,
                 StudioDraftOperations.Validate,
                 StudioDraftOperations.PreviewPlan,

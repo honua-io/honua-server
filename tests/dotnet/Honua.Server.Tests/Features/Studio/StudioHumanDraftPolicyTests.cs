@@ -28,6 +28,8 @@ public sealed class StudioHumanDraftPolicyTests
     [InlineData(StudioDraftOperations.Create, true, OperationInitiationChannel.InteractivePassword)]
     [InlineData(StudioDraftOperations.Update, true, OperationInitiationChannel.InteractiveOidc)]
     [InlineData(StudioDraftOperations.Update, true, OperationInitiationChannel.InteractivePassword)]
+    [InlineData(StudioDraftOperations.RestoreRevision, true, OperationInitiationChannel.InteractiveOidc)]
+    [InlineData(StudioDraftOperations.RestoreRevision, true, OperationInitiationChannel.InteractivePassword)]
     [InlineData(StudioDraftOperations.Delete, true, OperationInitiationChannel.InteractiveOidc)]
     [InlineData(StudioDraftOperations.Delete, true, OperationInitiationChannel.InteractivePassword)]
     [InlineData(StudioDraftOperations.Validate, true, OperationInitiationChannel.InteractiveOidc)]
@@ -51,10 +53,13 @@ public sealed class StudioHumanDraftPolicyTests
 
     [UnitTheory]
     [InlineData(StudioDraftOperations.Update, null, "draft-owner")]
+    [InlineData(StudioDraftOperations.RestoreRevision, null, "draft-owner")]
     [InlineData(StudioDraftOperations.Delete, null, "draft-owner")]
     [InlineData(StudioDraftOperations.Update, "other-owner", "draft-owner")]
+    [InlineData(StudioDraftOperations.RestoreRevision, "other-owner", "draft-owner")]
     [InlineData(StudioDraftOperations.Delete, "other-owner", "draft-owner")]
     [InlineData(StudioDraftOperations.Update, "draft-owner", null)]
+    [InlineData(StudioDraftOperations.RestoreRevision, "draft-owner", null)]
     [InlineData(StudioDraftOperations.Delete, "draft-owner", " ")]
     public async Task EvaluateAsync_UpdateOrDeleteWithoutMatchingStoredOwner_RequiresApproval(
         string operationId, string? storedOwner, string? principalId)
