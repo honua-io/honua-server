@@ -2274,3 +2274,12 @@ application and independently configured cases keep their existing lifetimes.
 Assertions, test metadata, existing Capabilities shard selection and runner count
 are unchanged. Selected PR runs and twice-daily full trunk runs retain the cases.
 No workflow, shard definition, required check or aggregate dependency changes.
+
+This experiment was not selected for publication. Four interleaved complete
+Capabilities shard runs passed the same 103 cases without skips. Median summed
+class time increased from 40.86 to 43.36 seconds. Fixture-inclusive TRX shard time
+changed from 61.28 to 60.73 seconds (0.55 seconds, 0.009 runner minutes), with one
+runner unchanged. The individual pairs were 61.58/63.90 and 60.98/57.57 seconds;
+the small median saving and mixed results do not establish a useful speedup.
+Compilation is excluded. The separate plugin-application seed candidate retains
+its own measurements; these results are not combined.
