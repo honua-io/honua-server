@@ -20,9 +20,9 @@ internal static partial class StudioPackageEndpoints
 {
     private const string DraftResourceType = "studio-package-draft";
 
-    // Route parameters bound by StudioDraftRevisionScope ([FromRoute(Name = "draftId")]) must sit in each endpoint's
-    // own template. The API-versioning group decorator also enumerates these endpoints without the group prefix, and
-    // an explicit route binding whose name is only in the prefix then fails host startup.
+    // Route parameters bound explicitly with [FromRoute] (StudioDraftRevisionScope.DraftId) must sit in each
+    // endpoint's own template. The API-versioning decorator also enumerates these endpoints without this group's
+    // prefix, so an explicit route binding whose name is only in the prefix fails host startup.
     private static void MapStudioDraftRevisionEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/v{version:apiVersion}/studio/drafts")
