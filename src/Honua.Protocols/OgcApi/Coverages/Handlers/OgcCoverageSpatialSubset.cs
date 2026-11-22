@@ -59,13 +59,19 @@ internal static class OgcCoverageSpatialSubset
                     return false;
                 }
 
-                if (isGeographic || storageSrid == 4326)
+                var isGeographicAxis = isGeographic || storageSrid == 4326;
+                if (isGeographicAxis)
                 {
                     var limit = isX ? 180 : 90;
                     if (low < -limit || low > limit || high < -limit || high > limit)
                     {
                         return false;
                     }
+                }
+
+                if (low > high && !(isX && isGeographicAxis))
+                {
+                    return false;
                 }
 
                 if (isX)
