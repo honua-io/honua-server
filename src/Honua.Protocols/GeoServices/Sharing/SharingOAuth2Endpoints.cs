@@ -268,6 +268,14 @@ internal static class SharingOAuth2Endpoints
             return StandardErrorHelpers.CreateBadRequest(context, "redirect_uri is not registered for this deployment.");
         }
 
+        var clientCheck = await broker
+            .ValidateAuthorizeClientAsync(clientId, redirectUri, context.RequestAborted)
+            .ConfigureAwait(false);
+        if (!clientCheck.Succeeded)
+        {
+            return CreateAuthorizeClientRejection(context, clientCheck, logger);
+        }
+
         // response_type is validated only after the redirect_uri allow-list check so
         // the error redirect below can never target an unvalidated URI (RFC 6749
         // Â§4.1.2.1 requires validating redirect_uri before redirecting errors to it).
@@ -295,7 +303,10 @@ internal static class SharingOAuth2Endpoints
             CodeChallenge: ReadFirst(query["code_challenge"]),
             CodeChallengeMethod: ReadFirst(query["code_challenge_method"]),
             ProviderKey: ReadFirst(query["provider"]),
-            ExpirationMinutes: ParseExpirationMinutes(ReadFirst(query["expiration"])));
+            ExpirationMinutes: ParseExpirationMinutes(ReadFirst(query["expiration"])))
+        {
+            IsRegisteredClient = clientCheck.IsRegistered,
+        };
 
         var idpAuthorizeUrl = await broker
             .BeginAuthorizeAsync(request, path => BuildAbsoluteUri(context, path), context.RequestAborted)
@@ -595,6 +606,30 @@ internal static class SharingOAuth2Endpoints
         clientId = decoded[..separator];
         clientSecret = decoded[(separator + 1)..];
         return !string.IsNullOrWhiteSpace(clientSecret);
+    }
+
+    private static IResult CreateAuthorizeClientRejection(
+        HttpContext context,
+        PortalOAuthClientCheckResult clientCheck,
+        ILogger<SharingRestLog> logger)
+    {
+        if (clientCheck.RejectionKind == PortalOAuthClientRejectionKind.RedirectUriMismatch)
+        {
+            SharingRestLog.OAuthRedirectUriRejected(logger);
+        }
+
+        if (clientCheck.RejectionKind == PortalOAuthClientRejectionKind.UnauthorizedGrant)
+        {
+            var query = context.Request.Query;
+            return RedirectError(
+                context,
+                ReadFirst(query["redirect_uri"]),
+                ReadFirst(query["state"]),
+                clientCheck.ErrorCode!,
+                clientCheck.ErrorDescription!);
+        }
+
+        return StandardErrorHelpers.CreateBadRequest(context, clientCheck.ErrorDescription!);
     }
 
     private static IResult OAuth2Error(string error, string description)

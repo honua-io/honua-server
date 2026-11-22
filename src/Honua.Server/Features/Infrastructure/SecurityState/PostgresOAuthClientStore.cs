@@ -13,7 +13,7 @@ namespace Honua.Server.Features.Infrastructure.SecurityState;
 
 internal sealed class PostgresOAuthClientStore(JobStoreDatabase database, TimeProvider? timeProvider = null) : IOAuthClientStore
 {
-    private const string SelectColumns = "record, last_used_at";
+    private const string SelectColumns = "record, last_used_at, expires_at";
 
     // Minting a client (identifier, secret, display prefix) stays in one place until the in-memory
     // store becomes a test double and the minting moves out of it.
@@ -68,6 +68,20 @@ internal sealed class PostgresOAuthClientStore(JobStoreDatabase database, TimePr
             new NpgsqlParameter("id", NpgsqlDbType.Uuid) { Value = id },
             StatementRepeat.SafeToRepeat,
             cancellationToken);
+
+    public Task<OAuthClientRecord?> FindByClientIdAsync(string clientId, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(clientId))
+        {
+            return Task.FromResult<OAuthClientRecord?>(null);
+        }
+
+        return ReadFirstAsync(
+            $"SELECT {SelectColumns} FROM {_clients} WHERE client_id = @client_id",
+            new NpgsqlParameter("client_id", NpgsqlDbType.Text) { Value = clientId },
+            StatementRepeat.SafeToRepeat,
+            cancellationToken);
+    }
 
     public Task<OAuthClientRecord?> DeleteAsync(Guid id, CancellationToken cancellationToken)
         => ReadFirstAsync(
@@ -147,6 +161,10 @@ internal sealed class PostgresOAuthClientStore(JobStoreDatabase database, TimePr
         {
             var record = JsonSerializer.Deserialize(reader.GetString(0), OAuthClientStoreJsonContext.Default.OAuthClientRecord)
                 ?? throw new InvalidDataException("A stored OAuth client record is empty.");
+            var expiresAt = await reader.IsDBNullAsync(2, cancellationToken).ConfigureAwait(false)
+                ? (DateTimeOffset?)null
+                : reader.GetFieldValue<DateTimeOffset>(2);
+            record = record with { ExpiresAt = expiresAt };
             records.Add(await reader.IsDBNullAsync(1, cancellationToken).ConfigureAwait(false)
                 ? record
                 : record with { LastUsedAt = reader.GetFieldValue<DateTimeOffset>(1), UpdatedAt = reader.GetFieldValue<DateTimeOffset>(1) });

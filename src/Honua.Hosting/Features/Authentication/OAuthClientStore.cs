@@ -21,6 +21,10 @@ internal interface IOAuthClientStore
     // A fetched client omits the secret.
     Task<OAuthClientRecord?> GetAsync(Guid id, CancellationToken cancellationToken);
 
+    // Returns the registration even if expired or revoked so callers distinguish
+    // an inactive registered client from an unregistered app identifier.
+    Task<OAuthClientRecord?> FindByClientIdAsync(string clientId, CancellationToken cancellationToken);
+
     Task<OAuthClientRecord?> DeleteAsync(Guid id, CancellationToken cancellationToken);
 
     // Callers must not distinguish an unknown client from a bad secret.
@@ -140,6 +144,25 @@ internal sealed class InMemoryOAuthClientStore(TimeProvider? timeProvider = null
         cancellationToken.ThrowIfCancellationRequested();
         _clients.TryGetValue(id, out var record);
         return Task.FromResult(record);
+    }
+
+    public Task<OAuthClientRecord?> FindByClientIdAsync(string clientId, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(clientId))
+        {
+            return Task.FromResult<OAuthClientRecord?>(null);
+        }
+
+        foreach (var record in _clients.Values)
+        {
+            if (string.Equals(record.ClientId, clientId, StringComparison.Ordinal))
+            {
+                return Task.FromResult<OAuthClientRecord?>(record);
+            }
+        }
+
+        return Task.FromResult<OAuthClientRecord?>(null);
     }
 
     public Task<OAuthClientRecord?> DeleteAsync(Guid id, CancellationToken cancellationToken)

@@ -85,6 +85,32 @@ public sealed class PostgresOAuthClientStoreTests(DatabaseFixtureAdapter databas
         (await store.ListAsync(CancellationToken.None)).Select(client => client.Id).Should().Equal(first.Record.Id, second.Record.Id);
     }
 
+    [IntegrationTest]
+    public async Task FindByClientIdAsync_ReturnsActiveAndExpiredClientsAndNullAfterDelete()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var store = harness.CreateOAuthClientStore();
+        var created = await store.CreateAsync(Registration(OAuthClientType.Public), CancellationToken.None);
+
+        var active = await store.FindByClientIdAsync(created.Record.ClientId, CancellationToken.None);
+        active.Should().NotBeNull();
+        active!.Id.Should().Be(created.Record.Id);
+        active.ExpiresAt.Should().BeNull();
+
+        await harness.ExecuteAsync(
+            $"UPDATE {harness.Table("oauth_clients")} SET expires_at = now() - interval '1 minute' WHERE id = @id",
+            new NpgsqlParameter("id", created.Record.Id));
+
+        var expired = await store.FindByClientIdAsync(created.Record.ClientId, CancellationToken.None);
+        expired.Should().NotBeNull();
+        expired!.ExpiresAt.Should().NotBeNull();
+        expired.ExpiresAt!.Value.Should().BeBefore(DateTimeOffset.UtcNow);
+
+        await store.DeleteAsync(created.Record.Id, CancellationToken.None);
+        (await store.FindByClientIdAsync(created.Record.ClientId, CancellationToken.None)).Should().BeNull();
+        (await store.FindByClientIdAsync("client_unknown", CancellationToken.None)).Should().BeNull();
+    }
+
     private Task<ControlPlaneStateHarness> CreateHarnessAsync()
         => ControlPlaneStateHarness.CreateAsync(database, nameof(PostgresOAuthClientStoreTests));
 

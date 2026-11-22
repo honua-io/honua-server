@@ -20,12 +20,9 @@ internal sealed class PortalOAuthTokenService(
     PortalJwtAccessTokenService jwtService,
     ClientCredentialsFederationService federation,
     IOptions<PortalTokenAuthenticationOptions> tokenOptions,
-    IPrincipalMembershipSource? membershipSource = null)
+    IPrincipalMembershipSource? membershipSource = null,
+    TimeProvider? timeProvider = null)
 {
-    private const string AuthorizationCodeGrant = "authorization_code";
-    private const string RefreshTokenGrant = "refresh_token";
-    private const string ClientCredentialsGrant = "client_credentials";
-
     // ArcGIS OAuth2 refresh tokens are long lived; clamp to the portal max-token
     // lifetime so a refresh token never outlives the operator's configured ceiling
     // by an unbounded amount. 90 days mirrors the ArcGIS Online default.
@@ -40,6 +37,7 @@ internal sealed class PortalOAuthTokenService(
     private readonly ClientCredentialsFederationService _federation = federation;
     private readonly PortalTokenAuthenticationOptions _tokenOptions = tokenOptions.Value;
     private readonly IPrincipalMembershipSource? _membershipSource = membershipSource;
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
 
     // Optional JWT access-token format (ADR-0068): when enabled the issued
     // access_token is a signed JWT whose jti is the cache reference, so revocation
@@ -61,13 +59,13 @@ internal sealed class PortalOAuthTokenService(
 
         return request.GrantType switch
         {
-            AuthorizationCodeGrant => await ExchangeAuthorizationCodeAsync(request, requestBinding, cancellationToken).ConfigureAwait(false),
-            RefreshTokenGrant => await ExchangeRefreshTokenAsync(request, requestBinding, cancellationToken).ConfigureAwait(false),
+            RegisteredOAuthClientPolicy.AuthorizationCodeGrant => await ExchangeAuthorizationCodeAsync(request, requestBinding, cancellationToken).ConfigureAwait(false),
+            RegisteredOAuthClientPolicy.RefreshTokenGrant => await ExchangeRefreshTokenAsync(request, requestBinding, cancellationToken).ConfigureAwait(false),
             // client_credentials is only honored when the operator has explicitly
             // opted in (ADR-0053). With the flag off the grant falls through to
             // the unsupported_grant_type default below — byte-for-byte the prior
             // behavior — so no existing deployment gains a credential path implicitly.
-            ClientCredentialsGrant when _tokenOptions.OAuth2.EnableClientCredentials
+            RegisteredOAuthClientPolicy.ClientCredentialsGrant when _tokenOptions.OAuth2.EnableClientCredentials
                 => await ExchangeClientCredentialsAsync(request, cancellationToken).ConfigureAwait(false),
             _ => PortalOAuthTokenResult.Failure(
                 "unsupported_grant_type",
@@ -200,8 +198,7 @@ internal sealed class PortalOAuthTokenService(
         // A first-class client must be permitted to use the client_credentials grant.
         // When no grant types are registered the client is unrestricted (back-compat
         // for a registration that omitted them); otherwise the grant must be listed.
-        if (client.AllowedGrantTypes.Count > 0 &&
-            !client.AllowedGrantTypes.Contains(ClientCredentialsGrant, StringComparer.OrdinalIgnoreCase))
+        if (!RegisteredOAuthClientPolicy.IsGrantAllowed(client, RegisteredOAuthClientPolicy.ClientCredentialsGrant))
         {
             // RFC 6749 §5.2: the client is not authorized for this grant type.
             return PortalOAuthTokenResult.Failure(
@@ -341,13 +338,25 @@ internal sealed class PortalOAuthTokenService(
             return PortalOAuthTokenResult.Failure("invalid_grant", "PKCE verification failed.");
         }
 
+        var (clientFailure, includeRefreshToken, isRegistered) =
+            await ValidateCodeExchangeClientAsync(record, request, cancellationToken).ConfigureAwait(false);
+        if (clientFailure is not null)
+        {
+            return clientFailure;
+        }
+
+        var native = IsNativeRedirect(record.RedirectUri);
         return await IssueAsync(
-            record.ClientId,
-            record.Principal,
-            record.ExpirationMinutes,
-            IsNativeRedirect(record.RedirectUri) ? PortalTokenClientType.Bearer : PortalTokenClientType.Referer,
-            IsNativeRedirect(record.RedirectUri) ? string.Empty : requestBinding,
-            request.IncludeRefreshToken,
+            new PortalOAuthIssueParameters
+            {
+                ClientId = record.ClientId,
+                Principal = record.Principal,
+                RequestedMinutes = record.ExpirationMinutes,
+                ClientType = native ? PortalTokenClientType.Bearer : PortalTokenClientType.Referer,
+                RequestBinding = native ? string.Empty : requestBinding,
+                IncludeRefreshToken = includeRefreshToken,
+                IsRegisteredClient = isRegistered,
+            },
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -395,6 +404,13 @@ internal sealed class PortalOAuthTokenService(
             return PortalOAuthTokenResult.Failure("invalid_grant", "Refresh token has been revoked.");
         }
 
+        var (clientFailure, isRegisteredClient) = await ValidateRefreshClientAsync(record, cancellationToken)
+            .ConfigureAwait(false);
+        if (clientFailure is not null)
+        {
+            return clientFailure;
+        }
+
         var principal = await RevalidatePrincipalAsync(record.Principal, cancellationToken).ConfigureAwait(false);
         if (principal is null)
         {
@@ -403,45 +419,30 @@ internal sealed class PortalOAuthTokenService(
 
         if (!rotate)
         {
-            // Rotation disabled (legacy ArcGIS behavior): the token is reusable, issue
-            // without consuming it. The refresh deadline stays the original expiry.
             return await IssueAsync(
-                record.ClientId,
-                principal,
-                requestedMinutes: null,
-                record.ClientType ?? PortalTokenClientType.Referer,
-                record.BindingValue ?? requestBinding,
-                includeRefreshToken: false,
-                cancellationToken,
-                absoluteRefreshExpiresAt: record.ExpiresAt).ConfigureAwait(false);
+                CreateRefreshIssueParameters(record, principal, requestBinding) with
+                {
+                    IncludeRefreshToken = false,
+                    IsRegisteredClient = isRegisteredClient,
+                },
+                cancellationToken).ConfigureAwait(false);
         }
 
-        // BH2-023: atomically consume the refresh token so only one concurrent caller
-        // can acquire it. The non-destructive read above was for validation; this SET NX
-        // backed consume is the authoritative single-use gate. A null result means a
-        // concurrent caller already consumed the token (or it expired between the two reads).
         var consumed = await _store.ConsumeRefreshTokenAsync(request.RefreshToken, cancellationToken).ConfigureAwait(false);
         if (consumed is null)
         {
             return PortalOAuthTokenResult.Failure("invalid_grant", "Refresh token has already been used.");
         }
 
-        // BH2-024: if IssueAsync throws (transient database or network failure) after the atomic
-        // consume, restore the original token so the client can retry successfully instead
-        // of being forced to re-authenticate. Restoration is best-effort: if the store is
-        // also unavailable the client must re-authenticate, but the original exception is
-        // always re-thrown so the caller receives the correct error signal.
         try
         {
             return await IssueAsync(
-                consumed.ClientId,
-                principal,
-                requestedMinutes: null,
-                consumed.ClientType ?? PortalTokenClientType.Referer,
-                consumed.BindingValue ?? requestBinding,
-                includeRefreshToken: true,
-                cancellationToken,
-                absoluteRefreshExpiresAt: consumed.ExpiresAt).ConfigureAwait(false);
+                CreateRefreshIssueParameters(consumed, principal, requestBinding) with
+                {
+                    IncludeRefreshToken = true,
+                    IsRegisteredClient = isRegisteredClient,
+                },
+                cancellationToken).ConfigureAwait(false);
         }
         catch
         {
@@ -462,17 +463,85 @@ internal sealed class PortalOAuthTokenService(
         }
     }
 
-    private async Task<PortalOAuthTokenResult> IssueAsync(
-        string clientId,
-        PortalOAuthPrincipal principal,
-        int? requestedMinutes,
-        PortalTokenClientType clientType,
-        string requestBinding,
-        bool includeRefreshToken,
-        CancellationToken cancellationToken,
-        DateTimeOffset? absoluteRefreshExpiresAt = null)
+    private async Task<(PortalOAuthTokenResult? Failure, bool IncludeRefreshToken, bool IsRegistered)>
+        ValidateCodeExchangeClientAsync(
+            PortalOAuthAuthorizationCode record,
+            PortalOAuthTokenRequest request,
+            CancellationToken cancellationToken)
     {
-        var now = DateTimeOffset.UtcNow;
+        var registeredClient = await _clientStore
+            .FindByClientIdAsync(record.ClientId, cancellationToken)
+            .ConfigureAwait(false);
+        var clientCheck = RegisteredOAuthClientPolicy.EvaluateAuthorizationCodeExchange(
+            registeredClient,
+            record,
+            _timeProvider.GetUtcNow());
+        if (!clientCheck.Succeeded)
+        {
+            return (PortalOAuthTokenResult.Failure(clientCheck.ErrorCode!, clientCheck.ErrorDescription!), false, true);
+        }
+
+        var includeRefresh = request.IncludeRefreshToken &&
+            (registeredClient is null ||
+             RegisteredOAuthClientPolicy.IsGrantAllowed(registeredClient, RegisteredOAuthClientPolicy.RefreshTokenGrant));
+        return (null, includeRefresh, record.IsRegisteredClient || clientCheck.IsRegistered);
+    }
+
+    private async Task<(PortalOAuthTokenResult? Failure, bool IsRegistered)> ValidateRefreshClientAsync(
+        PortalOAuthRefreshToken record,
+        CancellationToken cancellationToken)
+    {
+        var registeredClient = await _clientStore
+            .FindByClientIdAsync(record.ClientId, cancellationToken)
+            .ConfigureAwait(false);
+        var clientCheck = RegisteredOAuthClientPolicy.EvaluateRefreshExchange(
+            registeredClient,
+            record,
+            _timeProvider.GetUtcNow());
+        return clientCheck.Succeeded
+            ? (null, record.IsRegisteredClient || clientCheck.IsRegistered)
+            : (PortalOAuthTokenResult.Failure(clientCheck.ErrorCode!, clientCheck.ErrorDescription!), true);
+    }
+
+    private static PortalOAuthIssueParameters CreateRefreshIssueParameters(
+        PortalOAuthRefreshToken token,
+        PortalOAuthPrincipal principal,
+        string requestBinding)
+        => new()
+        {
+            ClientId = token.ClientId,
+            Principal = principal,
+            RequestedMinutes = null,
+            ClientType = token.ClientType ?? PortalTokenClientType.Referer,
+            RequestBinding = token.BindingValue ?? requestBinding,
+            AbsoluteRefreshExpiresAt = token.ExpiresAt,
+        };
+
+    private sealed record PortalOAuthIssueParameters
+    {
+        public required string ClientId { get; init; }
+
+        public required PortalOAuthPrincipal Principal { get; init; }
+
+        public int? RequestedMinutes { get; init; }
+
+        public required PortalTokenClientType ClientType { get; init; }
+
+        public required string RequestBinding { get; init; }
+
+        public bool IncludeRefreshToken { get; init; }
+
+        public bool IsRegisteredClient { get; init; }
+
+        public DateTimeOffset? AbsoluteRefreshExpiresAt { get; init; }
+    }
+
+    private async Task<PortalOAuthTokenResult> IssueAsync(
+        PortalOAuthIssueParameters input,
+        CancellationToken cancellationToken)
+    {
+        var now = _timeProvider.GetUtcNow();
+        var principal = input.Principal;
         // The IdP token is the backing credential (SEC-9). An already-expired source
         // must not mint a portal token or a 90-day refresh token.
         if (principal.Source?.ExpiresAt is { } sourceExpiresAt && sourceExpiresAt <= now)
@@ -482,7 +551,7 @@ internal sealed class PortalOAuthTokenService(
                 "The identity provider credential has expired.");
         }
 
-        var ttlMinutes = ResolveExpirationMinutes(requestedMinutes);
+        var ttlMinutes = ResolveExpirationMinutes(input.RequestedMinutes);
         var expiresAt = now.AddMinutes(ttlMinutes);
         if (principal.Source?.ExpiresAt is { } sourceExpiry && expiresAt > sourceExpiry)
         {
@@ -497,8 +566,8 @@ internal sealed class PortalOAuthTokenService(
                 Roles: principal.Roles,
                 // Browser clients retain the redirect-origin binding. Native clients
                 // use a bearer token because their HTTP stack has no browser Referer.
-                ClientType: clientType,
-                BindingValue: requestBinding,
+                ClientType: input.ClientType,
+                BindingValue: input.RequestBinding,
                 ExpiresAt: expiresAt,
                 RolesRequireClaimsMappingEntitlement: principal.RolesRequireClaimsMappingEntitlement,
                 TenantRequiresClaimsMappingEntitlement: principal.TenantRequiresClaimsMappingEntitlement,
@@ -510,9 +579,9 @@ internal sealed class PortalOAuthTokenService(
             cancellationToken).ConfigureAwait(false);
 
         string? refreshToken = null;
-        if (includeRefreshToken)
+        if (input.IncludeRefreshToken)
         {
-            var refreshExpiresAt = absoluteRefreshExpiresAt ?? now.Add(RefreshTokenLifetime);
+            var refreshExpiresAt = input.AbsoluteRefreshExpiresAt ?? now.Add(RefreshTokenLifetime);
             if (principal.Source?.ExpiresAt is { } refreshSourceExpiry && refreshSourceExpiry < refreshExpiresAt)
             {
                 refreshExpiresAt = refreshSourceExpiry;
@@ -528,11 +597,12 @@ internal sealed class PortalOAuthTokenService(
             refreshToken = await _store.CreateRefreshTokenAsync(
                 new PortalOAuthRefreshToken
                 {
-                    ClientId = clientId,
+                    ClientId = input.ClientId,
                     Principal = principal,
-                    ClientType = clientType,
-                    BindingValue = requestBinding,
+                    ClientType = input.ClientType,
+                    BindingValue = input.RequestBinding,
                     IssuedAt = now,
+                    IsRegisteredClient = input.IsRegisteredClient,
                     ExpiresAt = refreshExpiresAt,
                 },
                 cancellationToken).ConfigureAwait(false);
@@ -540,7 +610,7 @@ internal sealed class PortalOAuthTokenService(
 
         // Esri oauth2/token reports expires_in in SECONDS (generateToken reports
         // `expires` in milliseconds); we honor the per-endpoint convention.
-        var expiresInSeconds = (long)Math.Max(0, (issuance.ExpiresAt - DateTimeOffset.UtcNow).TotalSeconds);
+        var expiresInSeconds = (long)Math.Max(0, (issuance.ExpiresAt - _timeProvider.GetUtcNow()).TotalSeconds);
 
         return PortalOAuthTokenResult.Success(issuance.Token, expiresInSeconds, refreshToken, username: principal.PrincipalId);
     }

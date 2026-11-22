@@ -18,7 +18,9 @@ internal sealed class PortalOAuthBroker(
     PortalOAuthStore store,
     IHttpClientFactory httpClientFactory,
     ILogger<PortalOAuthBroker> logger,
-    IOidcRuntimeProviderSource? runtimeProviders = null)
+    IOidcRuntimeProviderSource? runtimeProviders = null,
+    IOAuthClientStore? clientStore = null,
+    TimeProvider? timeProvider = null)
 {
     internal const string HttpClientName = "PortalOAuthOidc";
 
@@ -30,10 +32,26 @@ internal sealed class PortalOAuthBroker(
     private readonly PortalOAuthStore _store = store;
     private readonly IHttpClientFactory _httpClientFactory = httpClientFactory;
     private readonly ILogger<PortalOAuthBroker> _logger = logger;
+    private readonly IOAuthClientStore? _clientStore = clientStore;
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
 
     public bool IsConfigured =>
         _oidcOptions.Enabled &&
         OidcProviderCatalog.GetProviders(_oidcOptions, runtimeProviders).Any(static p => p.IsValid);
+
+    public async Task<PortalOAuthClientCheckResult> ValidateAuthorizeClientAsync(
+        string clientId,
+        string redirectUri,
+        CancellationToken cancellationToken)
+    {
+        if (_clientStore is null)
+        {
+            return PortalOAuthClientCheckResult.Unregistered();
+        }
+
+        var client = await _clientStore.FindByClientIdAsync(clientId, cancellationToken).ConfigureAwait(false);
+        return RegisteredOAuthClientPolicy.EvaluateAuthorize(client, redirectUri, _timeProvider.GetUtcNow());
+    }
 
     public async Task<string?> BeginAuthorizeAsync(
         PortalOAuthAuthorizeRequest request,
@@ -85,6 +103,7 @@ internal sealed class PortalOAuthBroker(
             ExpirationMinutes = request.ExpirationMinutes,
             IdpState = idpState,
             IdpCodeVerifier = idpVerifier,
+            IsRegisteredClient = request.IsRegisteredClient,
             ExpiresAt = DateTimeOffset.UtcNow.Add(BrokerSessionLifetime),
         };
 
@@ -124,28 +143,14 @@ internal sealed class PortalOAuthBroker(
             return PortalOAuthCallbackResult.Failure("invalid_request", "Missing authorization response parameters.");
         }
 
-        // Split on the LAST '.' for existing sessions whose idpState used the RFC
-        // 3986 unreserved alphabet, including '.'. Newly minted state and the
-        // brokerSessionId are lowercase hex, but accepting the earlier format
-        // avoids invalidating a login already in progress during an upgrade.
-        var separator = combinedState.LastIndexOf('.');
-        if (separator <= 0 || separator >= combinedState.Length - 1)
+        var (session, clientCheck, failure) = await ConsumeValidatedSessionAsync(combinedState, cancellationToken)
+            .ConfigureAwait(false);
+        if (failure is not null)
         {
-            PortalOAuthLog.CallbackRejected(_logger, "malformed state");
-            return PortalOAuthCallbackResult.Failure("invalid_request", "Authorization state is malformed.");
+            return failure;
         }
 
-        var idpState = combinedState[..separator];
-        var brokerSessionId = combinedState[(separator + 1)..];
-
-        var session = await _store.ConsumeBrokerSessionAsync(brokerSessionId, cancellationToken).ConfigureAwait(false);
-        if (session is null || !CryptographicEquals(session.IdpState, idpState))
-        {
-            PortalOAuthLog.CallbackRejected(_logger, "unknown or expired broker session");
-            return PortalOAuthCallbackResult.Failure("access_denied", "Authorization session is invalid or expired.");
-        }
-
-        var provider = ResolveProvider(session.ProviderKey);
+        var provider = ResolveProvider(session!.ProviderKey);
         if (provider is null)
         {
             PortalOAuthLog.CallbackRejected(_logger, "provider no longer valid");
@@ -209,6 +214,7 @@ internal sealed class PortalOAuthBroker(
             CodeChallengeMethod = session.ClientCodeChallengeMethod,
             ExpirationMinutes = session.ExpirationMinutes,
             Principal = PortalOAuthPrincipal.From(verified),
+            IsRegisteredClient = session.IsRegisteredClient || clientCheck!.IsRegistered,
             ExpiresAt = DateTimeOffset.UtcNow.Add(AuthorizationCodeLifetime),
         };
 
@@ -243,11 +249,31 @@ internal sealed class PortalOAuthBroker(
             return PortalOAuthCallbackResult.Failure("invalid_request", "Missing authorization response parameters.");
         }
 
+        var (session, _, failure) = await ConsumeValidatedSessionAsync(combinedState, cancellationToken)
+            .ConfigureAwait(false);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        return ClientRedirectFailure(
+            session!,
+            NormalizeIdpError(idpError),
+            "Authentication failed with the identity provider.");
+    }
+
+    private async Task<(PortalOAuthBrokerSession? Session, PortalOAuthClientCheckResult? ClientCheck, PortalOAuthCallbackResult? Failure)>
+        ConsumeValidatedSessionAsync(string combinedState, CancellationToken cancellationToken)
+    {
+        // Split on the LAST '.' for existing sessions whose idpState used the RFC
+        // 3986 unreserved alphabet, including '.'. Newly minted state and the
+        // brokerSessionId are lowercase hex, but accepting the earlier format
+        // avoids invalidating a login already in progress during an upgrade.
         var separator = combinedState.LastIndexOf('.');
         if (separator <= 0 || separator >= combinedState.Length - 1)
         {
             PortalOAuthLog.CallbackRejected(_logger, "malformed state");
-            return PortalOAuthCallbackResult.Failure("invalid_request", "Authorization state is malformed.");
+            return (null, null, PortalOAuthCallbackResult.Failure("invalid_request", "Authorization state is malformed."));
         }
 
         var idpState = combinedState[..separator];
@@ -256,13 +282,23 @@ internal sealed class PortalOAuthBroker(
         if (session is null || !CryptographicEquals(session.IdpState, idpState))
         {
             PortalOAuthLog.CallbackRejected(_logger, "unknown or expired broker session");
-            return PortalOAuthCallbackResult.Failure("access_denied", "Authorization session is invalid or expired.");
+            return (null, null, PortalOAuthCallbackResult.Failure("access_denied", "Authorization session is invalid or expired."));
         }
 
-        return ClientRedirectFailure(
-            session,
-            NormalizeIdpError(idpError),
-            "Authentication failed with the identity provider.");
+        var client = _clientStore is null
+            ? null
+            : await _clientStore.FindByClientIdAsync(session.ClientId, cancellationToken).ConfigureAwait(false);
+        var clientCheck = RegisteredOAuthClientPolicy.EvaluateCallback(client, session, _timeProvider.GetUtcNow());
+        if (!clientCheck.Succeeded)
+        {
+            PortalOAuthLog.CallbackRejected(_logger, clientCheck.ErrorCode ?? "invalid_client");
+            var failure = clientCheck.RejectionKind == PortalOAuthClientRejectionKind.UnauthorizedGrant
+                ? ClientRedirectFailure(session, clientCheck.ErrorCode!, clientCheck.ErrorDescription!)
+                : PortalOAuthCallbackResult.Failure(clientCheck.ErrorCode!, clientCheck.ErrorDescription!);
+            return (null, null, failure);
+        }
+
+        return (session, clientCheck, null);
     }
 
     private static string NormalizeIdpError(string? idpError)
@@ -436,7 +472,10 @@ internal sealed record PortalOAuthAuthorizeRequest(
     string? CodeChallenge,
     string? CodeChallengeMethod,
     string? ProviderKey,
-    int? ExpirationMinutes);
+    int? ExpirationMinutes)
+{
+    public bool IsRegisteredClient { get; init; }
+}
 
 internal sealed record PortalOAuthCallbackResult(
     bool Succeeded,

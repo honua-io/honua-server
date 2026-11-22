@@ -30,9 +30,11 @@ public sealed class SharingOAuth2CallbackE2ETests : IAsyncLifetime
 
     // Mock IdP coordinates. The broker derives the discovery URL from the provider
     // Authority; the stub serves discovery + token regardless of host.
-    private const string IdpAuthority = "https://oidc.test";
-    private const string IdpClientId = "honua-confidential-client";
-    private const string IdpSigningKey = "OidcCallbackE2ESymmetricSigningKey-0123456789-abcdef";
+    internal const string IdpAuthority = "https://oidc.test";
+    internal const string IdpClientId = "honua-confidential-client";
+    internal const string IdpSigningKey = "OidcCallbackE2ESymmetricSigningKey-0123456789-abcdef";
+
+    internal static HttpMessageHandler CreateMockOidcHandler() => new MockOidcProviderHandler();
 
     private readonly WebAppFixture _fixture;
 

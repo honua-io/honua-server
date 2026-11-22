@@ -259,6 +259,8 @@ internal sealed class PortalOAuthBrokerSession : PortalOAuthRecord
     public required string IdpState { get; init; }
 
     public required string IdpCodeVerifier { get; init; }
+
+    public bool IsRegisteredClient { get; init; }
 }
 
 internal sealed class PortalOAuthAuthorizationCode : PortalOAuthRecord
@@ -275,6 +277,8 @@ internal sealed class PortalOAuthAuthorizationCode : PortalOAuthRecord
     public int? ExpirationMinutes { get; init; }
 
     public required PortalOAuthPrincipal Principal { get; init; }
+
+    public bool IsRegisteredClient { get; init; }
 }
 
 internal sealed class PortalOAuthRefreshToken : PortalOAuthRecord
@@ -289,6 +293,8 @@ internal sealed class PortalOAuthRefreshToken : PortalOAuthRecord
     public required PortalOAuthPrincipal Principal { get; init; }
 
     public DateTimeOffset IssuedAt { get; init; }
+
+    public bool IsRegisteredClient { get; init; }
 }
 
 internal sealed class PortalOAuthRefreshRevocation : PortalOAuthRecord
