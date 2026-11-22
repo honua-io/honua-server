@@ -214,9 +214,12 @@ public static partial class OgcMapsEndpoints
             return errorResult!;
         }
 
-        var result = await handler.GetConformanceAsync(cancellationToken);
+        var result = await handler.GetConformanceAsync(cancellationToken).ConfigureAwait(false);
         return OgcCommonUtilities.FormatMetadataResponse(
-            result, OgcMapsJsonContext.Default.OgcMapsConformance, outputFormat, "Conformance");
+            result,
+            OgcMapsJsonContext.Default.OgcMapsConformance,
+            outputFormat,
+            "Conformance");
     }
 
     private static async Task<IResult> GetOpenApiSpec(
