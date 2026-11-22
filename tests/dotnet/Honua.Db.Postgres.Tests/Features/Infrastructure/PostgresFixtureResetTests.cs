@@ -96,7 +96,7 @@ public sealed class PostgresFixtureResetTests
         await fixture.DisposeAsync();
 
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
-        while (state.SharedInitialized && DateTime.UtcNow < deadline)
+        while ((state.SharedInitialized || container.DisposeCalls == 0) && DateTime.UtcNow < deadline)
         {
             await Task.Delay(25);
         }
@@ -107,11 +107,13 @@ public sealed class PostgresFixtureResetTests
 
     private sealed class CleanupResource(bool failCleanup) : IAsyncDisposable
     {
-        internal int DisposeCalls { get; private set; }
+        private int _disposeCalls;
+
+        internal int DisposeCalls => Volatile.Read(ref _disposeCalls);
 
         public ValueTask DisposeAsync()
         {
-            DisposeCalls++;
+            Interlocked.Increment(ref _disposeCalls);
             return failCleanup
                 ? ValueTask.FromException(new InvalidOperationException("cleanup failed"))
                 : ValueTask.CompletedTask;
