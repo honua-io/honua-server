@@ -105,13 +105,9 @@ internal static class CollectionEndpoints
             var visible = await StacV2Lookups.ResolveVisibleStacPublicationsAsync(context, cancellationToken)
                 .ConfigureAwait(false);
 
-            var collections = await OgcCommonUtilities.ProjectWithLimitedConcurrencyAsync(
-                visible,
-                (resolved, ct) => StacMappingService.MapResourceToCollectionAsync(
-                    resolved,
-                    new(featureReader, baseUrl, coordinateTransformService),
-                    ct),
-                cancellationToken).ConfigureAwait(false);
+            var collections = await new StacCollectionListing(context, logger).MapVisibleAsync(
+                visible, new(featureReader, baseUrl, coordinateTransformService), cancellationToken)
+                .ConfigureAwait(false);
 
             var links = ImmutableArray.Create(
                 Link.Create(
