@@ -165,7 +165,7 @@ public class OgcMapsConformanceHandlerTests
             out var pointBounds,
             out var pointError).Should().BeTrue(pointError);
         pointBounds.MinY.Should().Be(45);
-        pointBounds.MaxY.Should().Be(45);
+        pointBounds.MaxY.Should().Be(47.8125);
         pointBounds.MinX.Should().Be(-180);
         pointBounds.MaxX.Should().Be(180);
 

@@ -95,7 +95,7 @@ public sealed class OgcRecordsItemsLinkTests
     }
 
     [UnitTest]
-    public void OgcCoverageSpatialSubset_SupportsPointSliceEqualBoundsAndAntimeridianWrap()
+    public void OgcCoverageSpatialSubset_ExpandsPointSlicesAndSupportsAntimeridianWrap()
     {
         var raster = new RasterInfo
         {
@@ -113,9 +113,9 @@ public sealed class OgcRecordsItemsLinkTests
         OgcCoverageSpatialSubset.TryParse(new StringValues("Lon(10),Lat(20)"), raster, 4326, out var pointBounds, out _)
             .Should().BeTrue();
         pointBounds.MinX.Should().Be(10);
-        pointBounds.MaxX.Should().Be(10);
+        pointBounds.MaxX.Should().Be(11);
         pointBounds.MinY.Should().Be(20);
-        pointBounds.MaxY.Should().Be(20);
+        pointBounds.MaxY.Should().Be(21);
 
         OgcCoverageSpatialSubset.TryParse(new StringValues("Lon(170:-170),Lat(-10:10)"), raster, 4326, out var wrappedBounds, out _)
             .Should().BeTrue();
