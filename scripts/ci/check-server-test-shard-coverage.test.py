@@ -569,7 +569,7 @@ def test_raster_serving_shard_owns_the_raster_serving_namespaces() -> None:
                 if entry["csproj"] in csprojs[name] and MODULE._eval(node, fqn)
             ]
             assert len(owners) == 1, (fqn, owners)
-            assert owners[0].startswith("Raster Serving Scene Geometry and Terrain "), (fqn, owners)
+            assert owners[0] == "Raster Serving Scene Geometry and Terrain", (fqn, owners)
 
 
 def test_studio_dashboard_mcp_integration_has_one_server_assembly_owner() -> None:
@@ -609,8 +609,8 @@ def test_core_capacity_moves_have_exactly_one_server_assembly_owner() -> None:
         # 24.6m FeatureServerEndpointTests alone on the parent.
         ("AdvancedSpatialQueryTests", "Core Spatial Query and Streaming"),
         ("StreamingFeatureServerEndpointTests", "Core Spatial Query and Streaming"),
-        ("Comprehensive.ApiSurfaceComplianceTests", "STAC and API Governance 2"),
-        ("Comprehensive.TestQualityValidationTests", "STAC and API Governance 1"),
+        ("Comprehensive.ApiSurfaceComplianceTests", "STAC and API Governance"),
+        ("Comprehensive.TestQualityValidationTests", "STAC and API Governance"),
         ("PatchConcurrencyTests", "Core Mutation Concurrency"),
     ):
         fqn = f"Honua.Server.Tests.{name}"
@@ -813,7 +813,7 @@ def test_miscellaneous_partition_detects_missing_moved_methods() -> None:
     assert methods
     assert MODULE.partition_claim_errors(partition["name"], parent, children, parsed,
         fqn, methods, partition["granularity"]) == []
-    moved = "Server Features Packages and Temporal 1"
+    moved = "Server Features Packages and Temporal"
     broken = dict(parsed)
     broken[moved] = MODULE._FilterParser(
         f"({shards[moved]['filter']})&FullyQualifiedName!~{fqn}."

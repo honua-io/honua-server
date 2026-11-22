@@ -845,13 +845,17 @@ trunk runs completed after the previous record that supplied samples, counting a
 only when its filter and project selection match the current definition
 (gate-model.md, "Measured ranks"). Scheduled run 44819335862 passed all 225
 children; every split child has 20 to 26 matching samples, so no
-split-child estimate remains. Following that measurement, 11 over-split parents
-(33 children whose combined `Run server test shard` step times on full run
-44921455496 totaled 1.20–3.30 minutes) were re-packed back into 11 single jobs
-(225 → 203 shards, saving 22 runner setups; 192 measured ranks plus 11 conservative
-estimates of 3.7–5.8 minutes; scheduling rank sum 827.1 runner-minutes, previously
-877.5; all 203 shards fit the unchanged 10-minute PR shard budget). These are
-scheduling estimates, not runtime savings.
+split-child estimate remains. Following that measurement, 11 over-split parents (33 children whose combined
+`Run server test shard` step times on full run 44921455496 totaled 1.20–3.30
+minutes) were re-packed back into 11 single jobs (225 → 203 shards, saving 22
+runner setups), and after full run 44991760272 passed all 11 in 1.85–2.65
+minutes, 26 more over-split capacity parents (78 children whose combined
+`Run server test shard` step times totaled 0.80–3.22 minutes) were re-packed
+back into 26 single jobs (203 → 151 shards, saving 52 more runner setups; 114
+measured ranks plus 37 conservative estimates of 3.3–5.8 minutes; scheduling
+rank sum 627.3 runner-minutes, previously 827.1; all 151 shards fit the
+unchanged 10-minute PR shard budget). These are scheduling estimates, not
+runtime savings.
 Temporal's explicit source override uses `prioritize: true` as a tie-breaker
 after changed-test and path-hit counts; candidate admission and caps still apply.
 Override priorities must be boolean; malformed values fail schema validation.

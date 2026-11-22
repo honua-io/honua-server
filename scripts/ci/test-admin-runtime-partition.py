@@ -79,7 +79,7 @@ def test_admin_method_name_routes_keep_exactly_one_owner() -> None:
     shards = {s["name"]: s for s in CONFIG["shards"] if PROJECT in MODULE.shard_projects(s)}
     parsed = {name: MODULE._FilterParser(s["filter"]).parse() for name, s in shards.items()}
     expected = {"Server Features Admin Integrations and Automation 4",
-                "Server Features Admin Layer Management 2"}
+                "Server Features Admin Layer Management"}
     classes = MODULE.enumerate_classes()
     for suffix in ("TileCacheJobExecutorPublishTests", "ExternalServiceDiscoveryServiceTests"):
         fqn = "Honua.Server.Tests.Features.Admin." + suffix

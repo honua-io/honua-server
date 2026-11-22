@@ -1576,7 +1576,7 @@ jobs:
           SERVER_SHARD: ${{ matrix.shard_name }}
         run: |
           images=()
-          if [[ "${SERVER_SHARD}" == 'Operator Eval Harness '[0-9]* ]]; then
+          if [[ "${SERVER_SHARD}" == 'Operator Eval Harness' || "${SERVER_SHARD}" == 'Operator Eval Harness '[0-9]* ]]; then
             images+=(postgis17)
           fi
           # These real-process/seed proofs create their own PostGIS containers.
