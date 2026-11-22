@@ -3334,3 +3334,15 @@ seconds (0.116 runner minutes), with one runner before and after. Individual
 baseline/candidate shard pairs were 55.15/41.01 and 41.76/41.99 seconds: the second
 pair was slightly slower, so the shard saving is variable. Build time is excluded;
 these results do not establish a reduction in the parallel PR Gate critical path.
+
+## Capability manifest configured-application seeds
+
+Registry and experimental-switch manifest applications retain their separate hosts
+and configuration, while sharing the first configured application's seeded feature
+schema. These applications only read manifests. They initialize lazily, and reverse
+disposal keeps the schema owner alive until every borrower has stopped. The default
+application and independently configured cases keep their existing lifetimes.
+
+Assertions, test metadata, existing Capabilities shard selection and runner count
+are unchanged. Selected PR runs and twice-daily full trunk runs retain the cases.
+No workflow, shard definition, required check or aggregate dependency changes.

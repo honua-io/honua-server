@@ -23,6 +23,11 @@ public sealed partial class CapabilityManifestEndpointTests
             }
 
             var fixture = configuration.CreateFixture();
+            if (_applications.Values.FirstOrDefault() is { } schemaOwner)
+            {
+                fixture.ShareSchemaWith(schemaOwner);
+            }
+
             try
             {
                 await fixture.InitializeAsync();
@@ -41,7 +46,7 @@ public sealed partial class CapabilityManifestEndpointTests
 
         public async Task DisposeAsync()
         {
-            foreach (var fixture in _applications.Values)
+            foreach (var fixture in _applications.Values.Reverse())
             {
                 await fixture.DisposeAsync();
             }
