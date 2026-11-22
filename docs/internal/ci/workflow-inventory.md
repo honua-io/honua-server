@@ -2239,6 +2239,20 @@ The shard filter, test selection, workflows, required check names and aggregate
 `needs` contract are unchanged. Every case still runs in its existing selected PR
 shard and full trunk runs; no assertions or gate coverage move to another schedule.
 
+### Streaming unsupported-owner seed lifetime
+
+The nine `Capabilities_UnsupportedOwner_OmitsLayer` theory rows keep private Pro
+application hosts and independently patched metadata providers while borrowing the
+already initialized class fixture's feature schema. These requests reject the
+unsupported metadata owner before reading features; they do not write features or
+read the stream event log. Each borrower is disposed within its case, before the
+class fixture drops its owned schema. The SSE and WebSocket rejection cases keep
+their existing private fixtures and all assertions and test attributes are intact.
+
+The shard filter, selected cases, workflows, required check names and aggregate
+`needs` contract are unchanged. Every case continues to run in its selected PR
+shard and full trunk runs. No test or gate coverage moves to another schedule.
+
 ## Additional workflows
 
 | Workflow file | Name | Triggers | Notes |
