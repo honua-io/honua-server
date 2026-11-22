@@ -2238,3 +2238,19 @@ end-to-end CI critical-path improvement.
 The shard filter, test selection, workflows, required check names and aggregate
 `needs` contract are unchanged. Every case still runs in its existing selected PR
 shard and full trunk runs; no assertions or gate coverage move to another schedule.
+
+### Durable GPServer feature schema lifetime
+
+Six read-only geometry and unavailable-workspace cases in
+`GPServerDurableRuntimeTests` borrow the feature schema seeded by their class
+fixture. Each case still starts and disposes its own production job host,
+clears the global job tables through `PostgresJobHost.StartAsync`, and asserts
+that the Postgres job store, queue and execution service are registered. The
+schema owner uses the default test composition without production job workers.
+The job-substrate collection remains serial. Restart, migration, ownership,
+authentication, scoped-key and node-local cases retain their existing lifetimes.
+Every assertion, request and endpoint/operation attribute is unchanged.
+
+All cases remain in the complete GeoServices GPServer Durable and Aliases shard
+on selected PR runs and full trunk runs. No workflow, shard filter, required
+check name or aggregate dependency changes.
