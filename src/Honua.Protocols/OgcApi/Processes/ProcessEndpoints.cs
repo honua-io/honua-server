@@ -200,17 +200,6 @@ internal static class ProcessEndpoints
                     "Next page"));
         }
 
-        if (offset > 0)
-        {
-            var prevOffset = limit.HasValue ? Math.Max(0, offset - limit.Value) : 0;
-            links.Add(
-                Link.Create(
-                    BuildProcessListUrl(processListUrl, limit, prevOffset),
-                    RelationTypes.Prev,
-                    MediaTypes.Json,
-                    "Previous page"));
-        }
-
         var processList = new OgcProcessList
         {
             Processes = page,
