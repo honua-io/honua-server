@@ -74,13 +74,8 @@ public sealed class FormPackageValidator
         ArgumentNullException.ThrowIfNull(request);
 
         var issues = new List<FormValidationIssue>();
-        if (!string.Equals(packageVersion.Status, FormPackageStatus.Published, StringComparison.OrdinalIgnoreCase))
-        {
-            AddError(issues, "packageNotPublished", "Published package version is required for submissions.");
-        }
-
         var package = packageVersion.Package;
-        ValidateExpressionLanguage(package, issues);
+        ValidateSubmissionPackage(packageVersion, issues);
         var target = await ResolveTargetAsync(package, issues, cancellationToken).ConfigureAwait(false);
         if (target.Resource is null)
         {
@@ -93,6 +88,35 @@ public sealed class FormPackageValidator
         ValidateSubmittedAttachments(package, request, target.Resource, issues);
 
         return CreateResult(issues);
+    }
+
+    public async Task<FormPackageValidationResult> ValidateAnswersAsync(
+        FormPackageVersion packageVersion,
+        Dictionary<string, JsonElement> values,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(packageVersion);
+        ArgumentNullException.ThrowIfNull(values);
+
+        var issues = new List<FormValidationIssue>();
+        ValidateSubmissionPackage(packageVersion, issues);
+        var target = await ResolveTargetAsync(packageVersion.Package, issues, cancellationToken).ConfigureAwait(false);
+        if (target.Resource is not null)
+        {
+            ValidateSubmittedValues(packageVersion.Package, new FormSubmissionRequest { Values = values }, target.Resource, issues);
+        }
+
+        return CreateResult(issues);
+    }
+
+    private static void ValidateSubmissionPackage(FormPackageVersion packageVersion, List<FormValidationIssue> issues)
+    {
+        if (!string.Equals(packageVersion.Status, FormPackageStatus.Published, StringComparison.OrdinalIgnoreCase))
+        {
+            AddError(issues, "packageNotPublished", "Published package version is required for submissions.");
+        }
+
+        ValidateExpressionLanguage(packageVersion.Package, issues);
     }
 
     public async Task<FormTargetMetadataResolution> ResolveTargetAsync(

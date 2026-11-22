@@ -78,7 +78,7 @@ internal static class AssetTestData
         return assets;
     }
 
-    public static async Task<WorkTaskFormReference> PublishFormAsync(WebAppFixture fixture)
+    public static async Task<WorkTaskFormReference> PublishFormAsync(WebAppFixture fixture, FormFieldDefinition[]? fields = null)
     {
         using var scope = fixture.Services.CreateScope();
         var store = scope.ServiceProvider.GetRequiredService<IFormPackageStore>();
@@ -87,6 +87,7 @@ internal static class AssetTestData
             {
                 Title = "Asset work " + Guid.NewGuid().ToString("N"),
                 Target = new FormTargetDefinition { ServiceId = WebAppFixture.TestServiceId, LayerId = WebAppFixture.TestLayerId },
+                Fields = fields ?? [],
                 Sections = [new FormSectionDefinition { SectionId = "main", Label = "Main", FieldIds = ["name"] }],
             },
             "test-admin");

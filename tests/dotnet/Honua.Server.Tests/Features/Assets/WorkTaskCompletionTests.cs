@@ -6,6 +6,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Assets;
+using Honua.Core.Features.Forms.Packages;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 
@@ -29,7 +30,19 @@ public sealed class WorkTaskCompletionTests : IAsyncLifetime
     {
         await _fixture.InitializeAsync();
         await AssetTestData.ResetAsync(_fixture);
-        _form = await AssetTestData.PublishFormAsync(_fixture);
+        _form = await AssetTestData.PublishFormAsync(_fixture,
+        [
+            new FormFieldDefinition
+            {
+                FieldId = "name", Label = "Name", Type = "text", TargetField = "name", SectionId = "main", Required = true,
+                Domain = new FormFieldDomainDefinition
+                {
+                    Type = "codedValue",
+                    Choices = [new FormDomainChoice { Code = JsonElement.Parse("\"Sign\""), Label = "Sign" }]
+                }
+            },
+            new FormFieldDefinition { FieldId = "observation", Label = "Observation", Type = "text", SectionId = "main" }
+        ]);
         _assets = await AssetTestData.DiscoverAssetsAsync(_fixture);
         _profileId = await AssetTestData.CreateActiveProfileAsync(_fixture, _form);
     }
@@ -191,6 +204,50 @@ public sealed class WorkTaskCompletionTests : IAsyncLifetime
         (await SummaryAsync(_assets[1].AssetId)).Revision.Should().Be(1L);
     }
 
+    [IntegrationTheory]
+    [InlineData(null)]
+    [InlineData("{}")]
+    [InlineData("{\"name\":null}")]
+    [InlineData("{\"name\":true}")]
+    [InlineData("{\"name\":\"Unknown\"}")]
+    [InlineData("{\"name\":\"Sign\",\"observation\":[\"bad\\u0000value\"]}")]
+    [InlineData("{\"name\":\"Sign\",\"observation\":{\"bad\\u0000key\":true}}")]
+    [Operation(Operations.Update)]
+    [Endpoint("POST /api/v1/tasks/{taskId}/completion")]
+    public async Task Complete_InvalidAnswers_LeavesTaskInProgress(string? answers)
+    {
+        var taskId = await StartedInspectionAsync(_assets[0].AssetId);
+        var request = Completion(3, Later, condition: 3) with
+        {
+            Answers = answers is null ? null : JsonElement.Parse(answers)
+        };
+
+        var response = await CompleteAsync(taskId, request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await AssetTestData.CountAsync(_fixture, "asset_inspections")).Should().Be(0);
+        (await AssetTestData.CountAsync(_fixture, "asset_summaries")).Should().Be(0);
+        (await AssetTestData.ScalarAsync(_fixture, $"SELECT status FROM honua.work_tasks WHERE task_id = '{taskId}'"))
+            .Should().Be(WorkTaskStatus.InProgress);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Endpoint("POST /api/v1/tasks/{taskId}/completion")]
+    public async Task Complete_LiteralUnicodeEscapeInAnswers_Succeeds()
+    {
+        var taskId = await StartedInspectionAsync(_assets[0].AssetId);
+        var request = Completion(3, Later, condition: 3) with
+        {
+            Answers = JsonElement.Parse("""{"name":"Sign","observation":"\\u0000"}""")
+        };
+
+        var response = await CompleteAsync(taskId, request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        (await AssetTestData.CountAsync(_fixture, "asset_inspections")).Should().Be(1);
+    }
+
     private Task<Guid> StartedInspectionAsync(string assetId) => StartedTaskAsync(assetId, WorkTaskType.Inspection);
 
     private async Task<Guid> StartedTaskAsync(string assetId, string type)
@@ -240,7 +297,7 @@ public sealed class WorkTaskCompletionTests : IAsyncLifetime
         ObservedAt = observedAt,
         Form = _form,
         Condition = condition,
-        Answers = JsonElement.Parse("""{"faceLegible":true}"""),
+        Answers = JsonElement.Parse("""{"name":"Sign"}"""),
         Notes = "Post leaning slightly.",
     };
 

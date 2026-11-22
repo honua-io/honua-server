@@ -11,7 +11,8 @@ namespace Honua.Server.Features.Tasks;
 internal sealed class WorkTaskCompletionService(
     IWorkTaskStore tasks,
     IWorkTaskCompletionStore completions,
-    TimeProvider clock)
+    TimeProvider clock,
+    WorkTaskCompletionFormValidator forms)
 {
     private const int MaxNotesLength = 4000;
     private const int MinCondition = 1;
@@ -49,6 +50,12 @@ internal sealed class WorkTaskCompletionService(
             return AssetCommandHttp.Rejected(context, [invalid]);
         }
 
+        var errors = await forms.ValidateAsync(request, task, context.RequestAborted).ConfigureAwait(false);
+        if (errors.Length > 0)
+        {
+            return AssetCommandHttp.Rejected(context, errors);
+        }
+
         var actor = AssetCommandHttp.ResolveTaskActor(context);
         var completion = new WorkTaskCompletionCommand { TaskId = taskId, Request = request, Actor = actor, Command = command, AuthorizedProfileId = task.ProfileId };
         return AssetCommandHttp.ToResult(
@@ -79,7 +86,7 @@ internal sealed class WorkTaskCompletionService(
             return new AssetFieldError("answers", "answers must be a JSON object.");
         }
 
-        if (request.Answers is { } answers && answers.GetRawText().Contains("\\u0000", StringComparison.OrdinalIgnoreCase))
+        if (request.Answers is { } answers && ContainsNul(answers))
         {
             return new AssetFieldError("answers", "answers cannot contain NUL characters.");
         }
@@ -88,4 +95,13 @@ internal sealed class WorkTaskCompletionService(
             ? new AssetFieldError("notes", $"notes are at most {MaxNotesLength} characters and cannot contain NUL characters.")
             : null;
     }
+
+    private static bool ContainsNul(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.String => value.GetString()?.Contains('\0', StringComparison.Ordinal) == true,
+        JsonValueKind.Object => value.EnumerateObject().Any(property =>
+            property.Name.Contains('\0', StringComparison.Ordinal) || ContainsNul(property.Value)),
+        JsonValueKind.Array => value.EnumerateArray().Any(ContainsNul),
+        _ => false
+    };
 }
