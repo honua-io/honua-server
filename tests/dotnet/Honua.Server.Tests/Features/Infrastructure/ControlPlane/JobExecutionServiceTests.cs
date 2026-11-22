@@ -1411,9 +1411,12 @@ public sealed partial class JobExecutionServiceTests
         await InvokeProcessJobAsync(service, provisioning.OperationId,
             provisioning.ClaimedBy!, stoppingCts.Token);
 
+        Assert.True(stoppingCts.IsCancellationRequested);
+
         // The job must be terminally failed (timeout), not requeued.
         await jobStore.Received().TrySetAsync(
-            Arg.Is<ExecutionJobRecord>(j => j.Status == ExecutionJobStatus.Failed),
+            Arg.Is<ExecutionJobRecord>(j => j.Status == ExecutionJobStatus.Failed &&
+                j.ErrorMessage == $"Execution timed out after {provisioning.TimeoutPolicy.MaxDuration}."),
             Arg.Any<TimeSpan?>(),
             Arg.Any<CancellationToken>());
 
