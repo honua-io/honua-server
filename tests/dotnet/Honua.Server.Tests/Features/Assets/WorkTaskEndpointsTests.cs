@@ -156,6 +156,57 @@ public sealed partial class WorkTaskEndpointsTests : IAsyncLifetime
         missing.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.GetById)]
+    [Endpoint("GET /api/v1/tasks")]
+    public async Task ListTasks_FilteredCursorPages_ReturnMatchingTasksOnce()
+    {
+        var firstId = await CreateRepairAsync();
+        await CreateRepairAsync();
+        var lastId = await CreateRepairAsync();
+        foreach (var taskId in new[] { firstId, lastId })
+        {
+            var assigned = await PostAsync($"{TasksPath}/{taskId}/transitions",
+                Transition(WorkTaskAction.Assign, 1) with { Assignee = "crew-a" });
+            assigned.StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+
+        var path = $"{TasksPath}?serviceId={WebAppFixture.TestServiceId}&assignee=crew-a&limit=1";
+        var firstPage = await _fixture.Client.GetFromJsonAsync(path, AssetsJsonContext.Default.WorkTaskListResult);
+
+        firstPage!.Items.Select(item => item.TaskId).Should().Equal(firstId);
+        firstPage.NextCursor.Should().NotBeNullOrWhiteSpace();
+
+        var lastPage = await _fixture.Client.GetFromJsonAsync($"{path}&cursor={Uri.EscapeDataString(firstPage.NextCursor!)}",
+            AssetsJsonContext.Default.WorkTaskListResult);
+
+        lastPage!.Items.Select(item => item.TaskId).Should().Equal(lastId);
+        lastPage.NextCursor.Should().BeNull();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetById)]
+    [Endpoint("GET /api/v1/tasks/{taskId}/history")]
+    public async Task ListTaskHistory_CursorPages_ReturnEventsInOrderOnce()
+    {
+        var taskId = await CreateRepairAsync();
+        var assigned = await PostAsync($"{TasksPath}/{taskId}/transitions",
+            Transition(WorkTaskAction.Assign, 1) with { Assignee = "crew-a" });
+        assigned.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var path = $"{TasksPath}/{taskId}/history?limit=1";
+        var firstPage = await _fixture.Client.GetFromJsonAsync(path, AssetsJsonContext.Default.WorkTaskHistoryResult);
+
+        firstPage!.Items.Select(item => (item.Action, item.NewVersion)).Should().Equal(("create", 1L));
+        firstPage.NextCursor.Should().NotBeNullOrWhiteSpace();
+
+        var lastPage = await _fixture.Client.GetFromJsonAsync($"{path}&cursor={Uri.EscapeDataString(firstPage.NextCursor!)}",
+            AssetsJsonContext.Default.WorkTaskHistoryResult);
+
+        lastPage!.Items.Select(item => (item.Action, item.NewVersion)).Should().Equal(("assign", 2L));
+        lastPage.NextCursor.Should().BeNull();
+    }
+
     private async Task<Guid> CreateRepairAsync()
     {
         var response = await PostAsync(TasksPath, RepairRequest());
