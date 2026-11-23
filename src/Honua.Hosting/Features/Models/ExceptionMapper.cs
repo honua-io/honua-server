@@ -251,25 +251,18 @@ internal static class ExceptionMapper
     }
 
     // Provider exceptions only: a TimeoutException or socket error from a non-database
-    // dependency keeps its own mapping.
-    private static bool IsTransientDatabaseFailure(Exception exception)
+    // dependency keeps its own mapping. An aggregate at any depth is transient only when every
+    // inner failure is, so a permanent sibling is never reported as retryable.
+    private static bool IsTransientDatabaseFailure(Exception? exception) => exception switch
     {
-        if (exception is AggregateException aggregate && aggregate.InnerExceptions.Count > 0)
-        {
-            return aggregate.InnerExceptions.All(IsTransientDatabaseFailure);
-        }
-
-        for (var current = exception; current is not null; current = current.InnerException)
-        {
-            if (current is System.Data.Common.DbException dbException
-                && (dbException.IsTransient || StartupDatabaseResilience.IsTransientSqlState(dbException.SqlState)))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+        null => false,
+        AggregateException { InnerExceptions.Count: > 0 } aggregate
+            => aggregate.InnerExceptions.All(IsTransientDatabaseFailure),
+        System.Data.Common.DbException dbException
+            when dbException.IsTransient || StartupDatabaseResilience.IsTransientSqlState(dbException.SqlState)
+            => true,
+        _ => IsTransientDatabaseFailure(exception.InnerException),
+    };
 
     private static bool IsSafeException(Exception exception)
     {

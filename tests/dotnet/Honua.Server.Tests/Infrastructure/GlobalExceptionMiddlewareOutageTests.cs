@@ -7,6 +7,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Infrastructure.Middleware;
+using Honua.Infrastructure.Models;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Builder;
@@ -43,6 +44,9 @@ public sealed class GlobalExceptionMiddlewareOutageTests : IDisposable
             new NpgsqlException("Failed to connect", new SocketException((int)SocketError.ConnectionRefused))),
         ["/db-syntax"] = () => Postgres("42601", "syntax error at or near \"FROM\""),
         ["/db-unique"] = () => Postgres("23505", "duplicate key value violates unique constraint"),
+        ["/db-wrapped-mixed-aggregate"] = () => new InvalidOperationException(
+            "Batch read failed",
+            new AggregateException(Postgres("08006", "connection failure"), Postgres("42601", "syntax error"))),
         ["/circuit-open"] = () => new BrokenCircuitException("Circuit is open"),
         ["/key-not-found"] = () => new KeyNotFoundException("The given key 'layer-7' was not present in the dictionary."),
         ["/options-invalid"] = () => new OptionsValidationException("Limits", typeof(LimitsOptions), ["MaxRecordCount must be positive."]),
@@ -99,6 +103,7 @@ public sealed class GlobalExceptionMiddlewareOutageTests : IDisposable
     [Operation(Operations.ErrorHandling)]
     [InlineData("/db-syntax")]
     [InlineData("/db-unique")]
+    [InlineData("/db-wrapped-mixed-aggregate")]
     public async Task PermanentDatabaseError_StaysA500WithoutRetryHint(string path)
     {
         var response = await _client.GetAsync(path);
@@ -107,6 +112,19 @@ public sealed class GlobalExceptionMiddlewareOutageTests : IDisposable
         response.Headers.Contains("Honua-Retryable").Should().BeFalse();
         var content = await response.Content.ReadAsStringAsync();
         content.Should().Contain("An unexpected error occurred");
+    }
+
+    [UnitTest]
+    [Operation(Operations.ErrorHandling)]
+    public async Task RealRefusedConnection_FromNpgsql_MapsToRetryable503()
+    {
+        var port = UnusedLoopbackPort();
+        await using var connection = new NpgsqlConnection($"Host=127.0.0.1;Port={port};Timeout=2;Pooling=false");
+
+        var failure = await Record.ExceptionAsync(() => connection.OpenAsync());
+
+        failure.Should().BeAssignableTo<NpgsqlException>();
+        ExceptionMapper.Map(failure!).StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
     }
 
     [UnitTest]
@@ -158,6 +176,13 @@ public sealed class GlobalExceptionMiddlewareOutageTests : IDisposable
 
     private static PostgresException Postgres(string sqlState, string message)
         => new(messageText: message, severity: "FATAL", invariantSeverity: "FATAL", sqlState: sqlState);
+
+    private static int UnusedLoopbackPort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
 
     private static async Task<JsonElement> ReadProblemAsync(HttpResponseMessage response)
         => JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsStringAsync());
