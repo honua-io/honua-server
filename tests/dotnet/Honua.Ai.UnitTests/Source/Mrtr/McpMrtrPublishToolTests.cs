@@ -129,7 +129,7 @@ public sealed class McpMrtrPublishToolTests
             McpMrtrTestKit.Json("""{"sourceId":"job-1","artifactId":"artifact-1"}""")),
     };
 
-    private static DefaultHttpContext Attach(
+    internal static DefaultHttpContext Attach(
         IServiceProvider services,
         IMcpTool tool,
         JsonElement arguments,
@@ -219,7 +219,7 @@ public sealed class McpMrtrPublishToolTests
         return jobService;
     }
 
-    private sealed class AllowAll : IAuthorizationService
+    internal sealed class AllowAll : IAuthorizationService
     {
         public Task<AuthorizationResult> AuthorizeAsync(ClaimsPrincipal user, object? resource, IEnumerable<IAuthorizationRequirement> requirements)
             => Task.FromResult(AuthorizationResult.Success());

@@ -62,7 +62,8 @@ internal static class ApprovalContinuation
     public static async Task<McpToolsCallResult?> TryResumeAsync(
         HttpContext httpContext,
         ApprovalRequester requester,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<OperationHandle, CancellationToken, Task<McpToolsCallResult>>? onCompleted = null)
     {
         if (McpRequestContinuation.From(httpContext) is not { State.Kind: McpRequestStateKind.Approval } continuation)
         {
@@ -95,8 +96,23 @@ internal static class ApprovalContinuation
             : null;
         var execution = OperationProposalExecutionView.From(proposal, operation);
         var output = Project(proposal, execution);
+        if (onCompleted is not null && output.Status == OperationHandleStatus.Completed.ToString())
+        {
+            if (operation is null || operation.Status != OperationHandleStatus.Completed
+                || operation.OperationInstanceId != proposal.Audit.OperationInstanceId
+                || operation.OperationId != proposal.OperationId
+                || operation.ProposalId != proposal.ProposalId
+                || operation.TenantId != proposal.TenantId)
+            {
+                throw new GeoprocessingPreconditionFailedException("The completed approval result is unavailable.");
+            }
+
+            return await onCompleted(operation, cancellationToken).ConfigureAwait(false);
+        }
+
         var result = McpToolHelpers.SuccessResult(output, McpJsonContext.Default.McpOperationToolOutput);
-        result.IsError = output.Status == OperationHandleStatus.Failed.ToString();
+        result.IsError = output.Status is nameof(OperationHandleStatus.Failed)
+            or nameof(OperationHandleStatus.Rejected) or nameof(OperationHandleStatus.Cancelled);
         return result;
     }
 
@@ -113,7 +129,7 @@ internal static class ApprovalContinuation
 
     // A failed proposal's recorded reason says what to do next (for example, submit a fresh proposal).
     private static string Describe(OperationProposalStatus status, string? resolutionReason)
-        => status == OperationProposalStatus.Failed && !string.IsNullOrWhiteSpace(resolutionReason)
+        => !string.IsNullOrWhiteSpace(resolutionReason)
             ? resolutionReason
             : Describe(status);
 
