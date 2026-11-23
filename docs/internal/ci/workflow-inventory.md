@@ -1917,6 +1917,10 @@ use names, ids or keys unique to the class, and their assertions are scoped to
 them. The audit also rechecked the classes above and `AdminAuthEndpointsTests`
 against the shared tables and found no collision.
 
+The Server Features Identity shard runs all six entitlement cases. The read-only
+SAML and SCIM cases share a private seeded host within each license edition
+and create a fresh HTTP client per test.
+
 These stay serial: `OperationsProgressEndpointsTests` (shared server, exact
 Upload and Import counts over the shared progress table),
 `CacheOperationsEndpointsTests` (shared server; invalidates every cache),
