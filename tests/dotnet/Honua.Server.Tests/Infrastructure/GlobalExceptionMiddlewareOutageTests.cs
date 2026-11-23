@@ -151,7 +151,7 @@ public sealed class GlobalExceptionMiddlewareOutageTests : IDisposable
 
         response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
         LoggedEntries().Should().ContainSingle(entry =>
-            entry == (LogLevel.Error, UnhandledExceptionEventId));
+            entry.Level == LogLevel.Error && entry.EventId == UnhandledExceptionEventId);
         LoggedEntries().Should().NotContain(entry => entry.EventId == FastPathEventId);
     }
 
@@ -163,7 +163,7 @@ public sealed class GlobalExceptionMiddlewareOutageTests : IDisposable
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         LoggedEntries().Should().ContainSingle(entry =>
-            entry == (LogLevel.Information, FastPathEventId));
+            entry.Level == LogLevel.Information && entry.EventId == FastPathEventId);
         LoggedEntries().Should().NotContain(entry => entry.EventId == UnhandledExceptionEventId);
     }
 
