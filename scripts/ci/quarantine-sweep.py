@@ -3,6 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+import functools
 import importlib.util
 import json
 import os
@@ -28,8 +29,8 @@ INVENTORY_WORKERS = 8
 INVENTORY_ATTEMPTS = 3
 PAGE_SIZE = 100
 MAX_BATCH_RUNS = 25
-# GitHub lists at most 3,000 files of a pull request; a longer list cannot be read completely.
-MAX_PULL_FILE_PAGES = 30
+# GitHub's compare lists at most 300 files; a longer change cannot be read completely.
+MAX_COMPARE_FILES = 300
 MAX_ZIP_BYTES = 256 * 1024 * 1024
 MAX_EXPANDED_BYTES = 1024 * 1024 * 1024
 PROOF_SUFFIXES = ('.flake-candidates.json', '.first-attempt.xml', '.retry-attempt.xml')
@@ -233,37 +234,43 @@ def newest_shards(artifacts):
     return [item[1] for item in shards.values()]
 
 
-def pull_request_paths(run):
-    """Every path the source pull request changes, or None when the list cannot be read completely."""
-    numbers = {pull['number'] for pull in run.get('pull_requests') or []}
-    if not numbers:
-        # GitHub empties a run's pull_requests once its pull request closes; the head commit still names it.
-        numbers = {pull['number'] for pull in api(f'commits/{run["head_sha"]}/pulls')
-                   if pull['head']['ref'] == run.get('head_branch')
-                   and pull['base']['repo']['full_name'] == os.environ['GITHUB_REPOSITORY']}
-    if len(numbers) != 1:
+def tested_paths(run):
+    """Paths the run's head changes against the default branch, or None when they cannot be read completely."""
+    try:
+        comparison = api(f'compare/{os.environ["QUARANTINE_DEFAULT_BRANCH"]}...{run["head_sha"]}')
+    except PUBLISHER.GitHubApiError:
         return None
-    number = numbers.pop()
-    paths = set()
-    for page in range(1, MAX_PULL_FILE_PAGES + 1):
-        batch = api(f'pulls/{number}/files?per_page={PAGE_SIZE}&page={page}')
-        paths.update(item['filename'] for item in batch)
-        paths.update(item['previous_filename'] for item in batch if item.get('previous_filename'))
-        if len(batch) < PAGE_SIZE:
-            return paths
-    return None
+    files = comparison.get('files') or []
+    # A head merged by merge commit compares as behind and shows none of its own change.
+    if comparison.get('status') not in {'ahead', 'diverged'} or len(files) >= MAX_COMPARE_FILES:
+        return None
+    return {item['filename'] for item in files} | {item['previous_filename'] for item in files
+                                                  if item.get('previous_filename')}
+
+
+class PullRequestEvidence:
+    """Explains a candidate by the tested pull request head's own change; reads that change only when asked."""
+
+    def __init__(self, run):
+        self.run = run
+
+    @functools.cached_property
+    def paths(self):
+        return tested_paths(self.run)
+
+    def __call__(self, entry):
+        if self.paths is None:
+            return "the pull request's tested change cannot be read completely"
+        return 'its pull request changes the test class' if PUBLISHER.changes_test_source(entry, self.paths) else None
 
 
 def branch_explained(run):
-    """Which candidates the source branch's own change explains; those stay gating on trunk."""
+    """Why the source branch explains a candidate, which then stays gating on trunk; None when it does not."""
     if run.get('event') == 'pull_request':
-        paths = pull_request_paths(run)
-        if paths is not None:
-            return lambda entry: PUBLISHER.changes_test_source(entry, paths)
-    elif run.get('head_branch') == os.environ['QUARANTINE_DEFAULT_BRANCH']:
-        return lambda entry: False
-    # Unreadable pull request files or a non-default branch run: never relax trunk gating on its evidence.
-    return lambda entry: True
+        return PullRequestEvidence(run)
+    if run.get('head_branch') == os.environ['QUARANTINE_DEFAULT_BRANCH']:
+        return lambda entry: None
+    return lambda entry: 'it ran on a non-default branch'
 
 
 def publish_run(run, artifacts, seen):

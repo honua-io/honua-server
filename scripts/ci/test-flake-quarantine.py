@@ -487,7 +487,7 @@ class RunnerTests(unittest.TestCase):
 
 
 class PublisherTests(unittest.TestCase):
-    def publish(self, active, existing=None, explained=lambda entry: False):
+    def publish(self, active, existing=None, explained=lambda entry: None):
         candidate = dict(project=PROJECT, test='Honua.Tests.Case.Flaky')
         key = publisher.title(candidate)
         with patch.object(publisher, 'candidate_entries', return_value={key: candidate}), \
@@ -501,8 +501,8 @@ class PublisherTests(unittest.TestCase):
 
     def test_branch_that_edits_the_test_class_files_no_quarantine(self):
         with redirect_stdout(io.StringIO()) as output:
-            self.publish([], explained=lambda entry: entry['test'] == 'Honua.Tests.Case.Flaky').assert_not_called()
-        self.assertIn('Flake evidence not quarantined', output.getvalue())
+            self.publish([], explained=lambda entry: 'its pull request changes the test class').assert_not_called()
+        self.assertIn('but its pull request changes the test class; the test keeps gating', output.getvalue())
         self.assertEqual([publisher.LABEL, publisher.ACTIVE_LABEL], self.publish([]).call_args.args[1]['labels'])
 
     def test_test_source_match_is_the_owning_class_in_the_same_project(self):
@@ -513,6 +513,7 @@ class PublisherTests(unittest.TestCase):
             self.assertTrue(publisher.changes_test_source(flaky, paths))
             self.assertTrue(publisher.changes_test_source(nested, paths))
         for paths in (['tests/Honua.Tests/Streams/StreamTestsHelper.cs'], ['tests/Other/StreamTests.cs'],
+                      ['tests/Honua.Tests/Streams/StreamTests.md'], ['tests/Honua.Tests/StreamTests.verified.txt'],
                       ['src/Honua.Server/Streams/StreamTests.cs'], []):
             self.assertFalse(publisher.changes_test_source(flaky, paths))
 

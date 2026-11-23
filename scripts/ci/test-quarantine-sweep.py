@@ -214,63 +214,62 @@ class BranchEvidenceTests(unittest.TestCase):
     PROJECT = 'tests/Honua.Tests/Honua.Tests.csproj'
     FLAKY = dict(project=PROJECT, test='Honua.Tests.Streams.StreamTests.Revoked_Closes')
     OTHER = dict(project=PROJECT, test='Honua.Tests.Maps.MapTests.Renders')
+    EDIT = dict(filename='tests/Honua.Tests/Streams/StreamTests.Authorization.cs')
 
     def setUp(self):
         self.environment = patch.dict(os.environ, {'GITHUB_REPOSITORY': REPOSITORY, 'QUARANTINE_DEFAULT_BRANCH': 'trunk'})
         self.environment.start()
         self.addCleanup(self.environment.stop)
 
-    def explained(self, run, pages=()):
-        with patch.object(sweep, 'api', side_effect=list(pages)) as api:
+    def explained(self, run, comparison=None):
+        with patch.object(sweep, 'api', side_effect=[comparison] if comparison is not None else []) as api:
             predicate = sweep.branch_explained(run)
-        return predicate(self.FLAKY), predicate(self.OTHER), api
+            return predicate(self.FLAKY), predicate(self.OTHER), api
 
-    def pull(self, **changes):
-        return {**source(), 'event': 'pull_request', 'head_branch': 'feature', 'pull_requests': [dict(number=7)], **changes}
+    def pull(self):
+        return {**source(), 'event': 'pull_request', 'head_branch': 'feature', 'head_sha': 'abc'}
 
     def test_default_branch_evidence_quarantines_without_reading_files(self):
-        flaky, other, api = self.explained(source(event='schedule'))
-        self.assertEqual((False, False), (flaky, other))
+        flaky, other, api = self.explained({**source(), 'event': 'schedule'})
+        self.assertEqual((None, None), (flaky, other))
         api.assert_not_called()
 
-    def test_pull_request_that_edits_the_test_class_keeps_only_that_test_gating(self):
-        files = [dict(filename='src/Streams/Stream.cs'),
-                 dict(filename='tests/Honua.Tests/Streams/StreamTests.Authorization.cs', previous_filename='x.cs')]
-        flaky, other, api = self.explained(self.pull(), [files])
-        self.assertEqual((True, False), (flaky, other))
-        self.assertEqual('pulls/7/files?per_page=100&page=1', api.call_args.args[0])
+    def test_tested_head_that_edits_the_test_class_keeps_only_that_test_gating(self):
+        comparison = dict(status='diverged', files=[dict(filename='src/Streams/Stream.cs'), self.EDIT])
+        flaky, other, api = self.explained(self.pull(), comparison)
+        self.assertEqual(('its pull request changes the test class', None), (flaky, other))
+        self.assertEqual(['compare/trunk...abc'], [call.args[0] for call in api.call_args_list])
 
     def test_renamed_away_test_class_still_counts_as_a_branch_change(self):
-        renamed = [dict(filename='tests/Honua.Tests/Streams/Moved.cs',
-                        previous_filename='tests/Honua.Tests/Streams/StreamTests.cs')]
-        self.assertEqual((True, False), self.explained(self.pull(), [renamed])[:2])
+        renamed = dict(filename='tests/Honua.Tests/Streams/Moved.cs',
+                       previous_filename='tests/Honua.Tests/Streams/StreamTests.cs')
+        flaky, other, _ = self.explained(self.pull(), dict(status='ahead', files=[renamed]))
+        self.assertEqual((True, None), (bool(flaky), other))
 
-    def test_closed_pull_request_is_found_from_its_head_commit(self):
-        pulls = [dict(number=7, head=dict(ref='feature'), base=dict(repo=dict(full_name=REPOSITORY))),
-                 dict(number=9, head=dict(ref='other'), base=dict(repo=dict(full_name=REPOSITORY)))]
-        files = [dict(filename='tests/Honua.Tests/Streams/StreamTests.cs')]
-        flaky, other, api = self.explained(self.pull(pull_requests=[], head_sha='abc'), [pulls, files])
-        self.assertEqual((True, False), (flaky, other))
-        self.assertEqual(['commits/abc/pulls', 'pulls/7/files?per_page=100&page=1'],
-                         [call.args[0] for call in api.call_args_list])
+    def test_change_is_read_only_when_a_candidate_needs_it(self):
+        with patch.object(sweep, 'api') as api:
+            sweep.branch_explained(self.pull())
+        api.assert_not_called()
 
     def test_unreadable_or_unbounded_branch_evidence_never_relaxes_gating(self):
-        full = [dict(filename=f'docs/{index}.md') for index in range(sweep.PAGE_SIZE)]
-        cases = [(self.pull(pull_requests=[], head_sha='abc'), [[]]),
-                 (self.pull(pull_requests=[dict(number=7), dict(number=8)]), []),
-                 (self.pull(), [full] * sweep.MAX_PULL_FILE_PAGES),
-                 ({**source(), 'event': 'workflow_dispatch', 'head_branch': 'feature'}, [])]
-        for run, pages in cases:
-            with self.subTest(run=run.get('pull_requests'), branch=run['head_branch']):
-                self.assertEqual((True, True), self.explained(run, pages)[:2])
+        full = [dict(filename=f'docs/{index}.md') for index in range(sweep.MAX_COMPARE_FILES)]
+        for comparison in (dict(status='behind', files=[self.EDIT]), dict(status='identical', files=[]),
+                           dict(status='ahead', files=full)):
+            with self.subTest(status=comparison['status'], files=len(comparison['files'])):
+                flaky, other, _ = self.explained(self.pull(), comparison)
+                self.assertTrue(flaky and other and 'cannot be read completely' in other)
+        with patch.object(sweep, 'api', side_effect=sweep.PUBLISHER.GitHubApiError('404')):
+            self.assertIn('cannot be read completely', sweep.branch_explained(self.pull())(self.OTHER))
+        dispatched = sweep.branch_explained({**source(), 'event': 'workflow_dispatch', 'head_branch': 'feature'})
+        self.assertEqual('it ran on a non-default branch', dispatched(self.OTHER))
 
     def test_publication_passes_the_branch_predicate_to_the_publisher(self):
-        files = [dict(filename='tests/Honua.Tests/Streams/StreamTests.cs')]
-        with patch.object(sweep, 'download'), patch.object(sweep, 'api', return_value=files), \
+        comparison = dict(status='ahead', files=[self.EDIT])
+        with patch.object(sweep, 'download'), patch.object(sweep, 'api', return_value=comparison), \
                 patch.object(sweep.PUBLISHER, 'publish') as publish:
             sweep.publish_run(self.pull(), [artifact(42)], set())
-        explained = publish.call_args.args[1]
-        self.assertEqual((True, False), (explained(self.FLAKY), explained(self.OTHER)))
+            explained = publish.call_args.args[1]
+            self.assertEqual((True, None), (bool(explained(self.FLAKY)), explained(self.OTHER)))
 
 
 class CheckpointTests(unittest.TestCase):

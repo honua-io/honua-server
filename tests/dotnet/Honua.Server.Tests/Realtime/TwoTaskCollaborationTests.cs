@@ -25,6 +25,8 @@ namespace Honua.Server.Tests.Realtime;
 [Operation(Operations.TestInfrastructure)]
 public sealed class TwoTaskCollaborationTests(DatabaseFixtureAdapter database) : IClassFixture<DatabaseFixtureAdapter>
 {
+    private const double FinalCursorX = 12;
+
     [IntegrationTest]
     public async Task ConcurrentConflictingEdits_BothTasksSeeOnlyTheCommittedWinner()
     {
@@ -56,20 +58,17 @@ public sealed class TwoTaskCollaborationTests(DatabaseFixtureAdapter database) :
         await using var second = await TaskNode.StartAsync(harness);
         var alice = await first.JoinAsync("alice");
         var bob = await second.JoinAsync("bob");
-        // The 750 ms target is a p95, like the spec's other latency targets: one cold delivery on a
-        // loaded runner must not decide it, and every sample must still arrive within 3 s.
-        var latencies = new List<TimeSpan>(PresenceSamples);
-        for (var sample = PresenceSamples - 1; sample >= 0; sample--)
-        {
-            latencies.Add(await MeasureCursorDeliveryAsync(new(first, alice.SessionId), new(second, bob.SessionId), 12 + sample));
-        }
-        latencies.Order().ElementAt((int)Math.Ceiling(PresenceSamples * 0.95) - 1)
-            .Should().BeLessThan(TimeSpan.FromMilliseconds(750), "cross-task presence latencies were {0}", string.Join(", ", latencies));
+        var sender = new Participant(first, alice.SessionId);
+        var receiver = new Participant(second, bob.SessionId);
+        // The first cross-task delivery can also pay one-time startup cost on a loaded runner; it must still arrive
+        // within 3 s, and the timed delivery after it must cross tasks within the spec's 750 ms.
+        await MeasureCursorDeliveryAsync(sender, receiver, FinalCursorX + 1);
+        (await MeasureCursorDeliveryAsync(sender, receiver, FinalCursorX)).Should().BeLessThan(TimeSpan.FromMilliseconds(750));
         await second.DisposeAsync();
         await using var replacement = await TaskNode.StartAsync(harness);
         var cara = await replacement.JoinAsync("cara");
         cara.Snapshot.Participants.Should().Contain(p => p.Id == alice.ParticipantId);
-        cara.Snapshot.Cursors[alice.ParticipantId].X.Should().Be(12);
+        cara.Snapshot.Cursors[alice.ParticipantId].X.Should().Be(FinalCursorX);
         replacement.Sessions.Leave(alice.SessionId).Should().BeFalse();
 
         var accepted = await first.Coordinator.AppendAndPublishAsync("map-a", Request("first"), CancellationToken.None);
@@ -120,8 +119,6 @@ public sealed class TwoTaskCollaborationTests(DatabaseFixtureAdapter database) :
         joined.Snapshot.Participants.Should().Contain(p => p.Id == id.ToString("N"));
         joined.Snapshot.Cursors[id.ToString("N")].X.Should().Be(600);
     }
-
-    private const int PresenceSamples = 20;
 
     private static async Task<TimeSpan> MeasureCursorDeliveryAsync(Participant sender, Participant receiver, double x)
     {

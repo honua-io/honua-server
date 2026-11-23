@@ -161,15 +161,14 @@ def repeats_evidence(issue, run_url):
 
 
 def changes_test_source(entry, paths):
-    """True when a changed path is a source file of the test's own class in its project."""
+    """True when a changed path is `<Class>.cs` or a partial `<Class>.*.cs` in the test's project."""
     directory = posixpath.dirname(entry['project']) + '/'
     owner = re.split(r'[+`]', entry['test'].rsplit('.', 2)[-2])[0]
-    return any(path.startswith(directory) and (posixpath.basename(path) == owner + '.cs'
-                                               or posixpath.basename(path).startswith(owner + '.'))
-               for path in paths)
+    return any(path.startswith(directory) and path.endswith('.cs')
+               and posixpath.basename(path).startswith(owner + '.') for path in paths)
 
 
-def publish(directory, explained_by_branch=lambda entry: False):
+def publish(directory, explained_by_branch=lambda entry: None):
     candidates = candidate_entries(directory)
     if not candidates:
         return
@@ -184,10 +183,11 @@ def publish(directory, explained_by_branch=lambda entry: False):
         existing = known.get(key)
         if key in active_keys or (existing and repeats_evidence(existing, run_url)):
             continue
-        if explained_by_branch(entry):
-            # A branch that edits the test's own class can fail it for its own reasons; it stays gating.
+        reason = explained_by_branch(entry)
+        if reason:
+            # Branch evidence that its own change may explain never relaxes trunk gating.
             print(f'::notice title=Flake evidence not quarantined::{key} passed on retry in {run_url}, '
-                  'whose branch changes its test class; the branch owns it and the test keeps gating')
+                  f'but {reason}; the test keeps gating')
             continue
         labels = [LABEL]
         if len(active_keys) < MAX_QUARANTINED:
