@@ -54,9 +54,13 @@ const added = await layer.applyEdits({
   ],
 });
 
-const objectId = added.addFeatureResults[0].objectId;
+const [addResult] = added.addFeatureResults;
+if (addResult?.error || addResult?.objectId == null) {
+  throw new Error(addResult?.error?.message ?? "The insert returned no object ID.");
+}
+const objectId = addResult.objectId;
 
-await layer.applyEdits({
+const updated = await layer.applyEdits({
   updateFeatures: [
     new Graphic({
       attributes: {
@@ -66,20 +70,48 @@ await layer.applyEdits({
     }),
   ],
 });
+const [updateResult] = updated.updateFeatureResults;
+if (updateResult?.error || updateResult?.objectId !== objectId) {
+  throw new Error(updateResult?.error?.message ?? "The update did not return the feature ID.");
+}
 ```
 
 Attributes you omit are left unchanged, and you may include a `geometry` to move the feature.
 
-### 3. Delete the feature
+### 3. Verify the update
 
-Pass a graphic carrying the object id to the same SDK method:
+Query by the object ID returned by the insert. Confirm that the stored feature has the updated name and the original point geometry.
 
 ```javascript
-await layer.applyEdits({
+const { features } = await layer.queryFeatures({
+  objectIds: [objectId],
+  outFields: [objectIdField, "name"],
+  returnGeometry: true,
+});
+if (features.length !== 1 || features[0].attributes.name !== "Honolulu Hale") {
+  throw new Error("The query did not return the updated feature.");
+}
+console.log(features[0].geometry);
+```
+
+### 4. Delete the feature and verify removal
+
+Pass a graphic carrying the same object ID to the SDK, then query the ID again.
+
+```javascript
+const deleted = await layer.applyEdits({
   deleteFeatures: [
     new Graphic({ attributes: { [objectIdField]: objectId } }),
   ],
 });
+const [deleteResult] = deleted.deleteFeatureResults;
+if (deleteResult?.error || deleteResult?.objectId !== objectId) {
+  throw new Error(deleteResult?.error?.message ?? "The delete did not return the feature ID.");
+}
+const remainingIds = await layer.queryObjectIds({ objectIds: [objectId] });
+if (remainingIds.length !== 0) {
+  throw new Error("The deleted feature is still present.");
+}
 ```
 
 `applyEdits` also accepts `addFeatures`, `updateFeatures`, and `deleteFeatures` together. The server applies a batch all-or-nothing unless the request says `rollbackOnFailure=false`; set `rollbackOnFailureEnabled` in the SDK options to state which you want.
@@ -97,16 +129,6 @@ await layer.applyEdits({
 OGC API Features takes `Content-Type: application/geo+json` bodies for `POST` and `PUT`, and `application/merge-patch+json` for `PATCH` (another type returns `415`); a successful insert returns `201 Created` with a `Location` header pointing at the new item. `PUT` replaces the feature: in OGC API Features and OData an attribute you leave out becomes null, and an OData `PUT` without `Geometry` clears the geometry. `updateFeatures` and `PATCH` leave omitted attributes unchanged. OData follows standard v4 semantics, including atomicity groups inside `$batch`. WFS 2.0 `Transaction` (`POST /wfs`) is also supported for XML-based clients.
 
 > SDK: the Honua and ArcGIS Maps SDKs call `applyEdits` for you; point them at `/rest/services/{service}/FeatureServer` on the deployment origin.
-
-## Verify
-
-Query the layer and confirm your edit round-trips:
-
-Open `http://localhost:8080/rest/services/parks/FeatureServer/{layerIndex}/query?where=name%3D%27Honolulu%20Hale%27&outFields=*&f=json` in a browser, replacing `{layerIndex}` with the [layer index](../../reference/protocols/geoservices-rest.md#layer-index) used above, and compare it with the expected response (the object id is the one `addFeatures` returned):
-
-```json
-{ "features": [ { "attributes": { "objectid": 70052, "name": "Honolulu Hale" }, "geometry": { "x": -157.8583, "y": 21.3069 } } ] }
-```
 
 ## Troubleshoot
 
