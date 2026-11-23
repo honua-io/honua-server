@@ -22,7 +22,7 @@ public static partial class GeoParquetFeatureWriter
         private readonly Envelope _extent = new();
         public ScratchBudget Scratch { get; } = new(encoding.Limits.MaxScratchBytes);
 
-        public async Task PrepareAsync(IAsyncEnumerable<Feature> source, Action<Feature> inspect, CancellationToken cancellationToken)
+        public async Task PrepareAsync(IAsyncEnumerable<Feature> source, StreamingParquetSession session, CancellationToken cancellationToken)
         {
             _features = Scratch.Create();
             _index = Scratch.Create();
@@ -36,7 +36,7 @@ public static partial class GeoParquetFeatureWriter
                 {
                     throw new GeoParquetLimitExceededException();
                 }
-                inspect(feature);
+                session.InspectSpillFeature(feature);
                 var envelope = EnvelopeFor(feature);
                 if (HasFiniteEnvelope(envelope))
                 {
@@ -48,6 +48,10 @@ public static partial class GeoParquetFeatureWriter
             writer.Flush();
             BuildSortedRuns(cancellationToken);
             MergeRuns(cancellationToken);
+            await foreach (var feature in ReadOrderedAsync(cancellationToken).ConfigureAwait(false))
+            {
+                session.InspectOrderedFeature(feature);
+            }
         }
 
         private Envelope? EnvelopeFor(Feature feature)

@@ -51,7 +51,7 @@ public static partial class GeoParquetFeatureWriter
         {
             if (ordering is not null)
             {
-                await ordering.PrepareAsync(features, session.InspectSpillFeature, cancellationToken).ConfigureAwait(false);
+                await ordering.PrepareAsync(features, session, cancellationToken).ConfigureAwait(false);
                 features = ordering.ReadOrderedAsync(cancellationToken);
             }
 

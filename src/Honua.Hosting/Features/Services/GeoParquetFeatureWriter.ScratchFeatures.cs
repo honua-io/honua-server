@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
-using System.Globalization;
 using System.Text.Json;
 using Apache.Arrow;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -15,7 +14,7 @@ public static partial class GeoParquetFeatureWriter
     {
         Null, String, Boolean, Byte, SByte, Int16, UInt16, Int32, UInt32, Int64, UInt64,
         Single, Double, Decimal, DateTime, DateTimeOffset, DateOnly, TimeOnly, TimeSpan,
-        Guid, Binary, Json, Undefined, Char, DbNull, Opaque,
+        Guid, Binary, Json, Undefined, Char, DbNull, Opaque, Enum,
     }
 
     private static void WriteScratchFeature(BinaryWriter writer, Feature feature, StreamingEncoding encoding)
@@ -59,7 +58,7 @@ public static partial class GeoParquetFeatureWriter
         {
             if (value is Enum enumeration)
             {
-                return Convert.ChangeType(enumeration, Enum.GetUnderlyingType(enumeration.GetType()), CultureInfo.InvariantCulture);
+                return ScratchEnum.From(enumeration);
             }
             // Unknown runtime types do not participate in schema inference, but their
             // string representation can still fill a string column discovered elsewhere.
@@ -106,6 +105,7 @@ public static partial class GeoParquetFeatureWriter
             case char v: writer.Write((byte)ScratchValue.Char); writer.Write((ushort)v); break;
             case DBNull: writer.Write((byte)ScratchValue.DbNull); break;
             case ScratchOpaque v: writer.Write((byte)ScratchValue.Opaque); writer.Write(v.Text); break;
+            case ScratchEnum v: writer.Write((byte)ScratchValue.Enum); writer.Write(v.Name); WriteScratchValue(writer, v.Number); break;
             case bool v: writer.Write((byte)ScratchValue.Boolean); writer.Write(v); break;
             case byte v: writer.Write((byte)ScratchValue.Byte); writer.Write(v); break;
             case sbyte v: writer.Write((byte)ScratchValue.SByte); writer.Write(v); break;
@@ -139,6 +139,7 @@ public static partial class GeoParquetFeatureWriter
         ScratchValue.Char => (char)reader.ReadUInt16(),
         ScratchValue.DbNull => DBNull.Value,
         ScratchValue.Opaque => new ScratchOpaque(reader.ReadString()),
+        ScratchValue.Enum => new ScratchEnum(reader.ReadString(), (IConvertible)ReadScratchValue(reader)!),
         ScratchValue.Boolean => reader.ReadBoolean(),
         ScratchValue.Byte => reader.ReadByte(),
         ScratchValue.SByte => reader.ReadSByte(),

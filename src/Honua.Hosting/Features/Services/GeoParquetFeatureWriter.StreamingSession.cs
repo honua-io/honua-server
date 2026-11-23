@@ -126,8 +126,12 @@ public static partial class GeoParquetFeatureWriter
         }
 
         // The spill pass sees every feature before output starts, so the complete schema
-        // is available without any large-spool schema rewrites.
-        public void InspectSpillFeature(Feature feature) => InspectBatch([feature]);
+        // is available without any large-spool schema rewrites. Geometry metadata is
+        // order-independent; runtime columns take the first inferable value, so they are
+        // inferred in Hilbert order, as the materialized writer does after sorting.
+        public void InspectSpillFeature(Feature feature) => InspectGeometry([feature]);
+
+        public void InspectOrderedFeature(Feature feature) => MergeRuntimeFields([feature]);
 
         private async Task FlushBatchAsync(List<Feature> batch, CancellationToken cancellationToken)
         {
@@ -149,7 +153,13 @@ public static partial class GeoParquetFeatureWriter
 
         private bool InspectBatch(ImmutableArray<Feature> batchFeatures)
         {
-            var changed = MergeRuntimeFields(batchFeatures);
+            var runtimeChanged = MergeRuntimeFields(batchFeatures);
+            return InspectGeometry(batchFeatures) || runtimeChanged;
+        }
+
+        private bool InspectGeometry(ImmutableArray<Feature> batchFeatures)
+        {
+            var changed = false;
             if (!encoding.IncludeGeometry)
             {
                 return changed;
