@@ -131,7 +131,8 @@ internal sealed class GlobalExceptionMiddleware(
             return;
         }
 
-        await StandardErrorHelpers.CreateFromException(context, exception, _includeDebugDetails).ExecuteAsync(context);
+        var mapping = ExceptionMapper.Map(exception, _includeDebugDetails);
+        await StandardErrorHelpers.CreateFromExceptionMapping(context, mapping).ExecuteAsync(context);
     }
 }
 

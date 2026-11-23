@@ -13,16 +13,17 @@ internal sealed record StandardErrorResponse(
     string? DebugInfo = null)
 {
     public static StandardErrorResponse FromException(Exception exception, bool includeDebugDetails = false)
-        => FromExceptionMapping(ExceptionMapper.Map(exception, includeDebugDetails));
+    {
+        var result = ExceptionMapper.Map(exception, includeDebugDetails);
 
-    public static StandardErrorResponse FromExceptionMapping(ExceptionMappingResult result)
-        => new(
+        return new StandardErrorResponse(
             StatusCode: result.StatusCode,
             Title: result.Title,
             Detail: result.Detail,
             AdditionalDetails: result.Details,
             DebugInfo: result.DebugInfo
         );
+    }
 
     public static StandardErrorResponse BadRequest(string detail, IReadOnlyList<string>? additionalDetails = null)
     {
@@ -147,7 +148,7 @@ internal sealed record StandardErrorResponse(
     }
 }
 
-internal sealed class ErrorResponseFormatterOptions
+internal sealed record ErrorResponseFormatterOptions
 {
     public bool IncludeAdditionalDetails { get; init; } = true;
 

@@ -340,9 +340,10 @@ internal sealed partial class FeatureServerQueryHandler(
             FeatureServerLog.QueryFailed(_logger, serviceId, layerId, ex.Message, ex);
             HonuaTelemetry.RecordException(featureActivity, ex);
 
-            if (ex is ServiceUnavailableException)
+            var mapping = ExceptionMapper.Map(ex);
+            if (mapping.StatusCode == StatusCodes.Status503ServiceUnavailable)
             {
-                return (null, StandardErrorHelpers.CreateFromException(context, ex));
+                return (null, StandardErrorHelpers.CreateFromExceptionMapping(context, mapping));
             }
 
             return IsClientSafeInvalidOperation(ex)
@@ -373,7 +374,7 @@ internal sealed partial class FeatureServerQueryHandler(
         {
             FeatureServerLog.QueryFailed(_logger, serviceId, layerId, ex.Message, ex);
             HonuaTelemetry.RecordException(featureActivity, ex);
-            return (null, StandardErrorHelpers.CreateInternalServerError(context, "Query execution failed"));
+            return (null, StandardErrorHelpers.CreateQueryFailure(context, ex, "Query execution failed"));
         }
         finally
         {
@@ -1297,9 +1298,10 @@ internal sealed partial class FeatureServerQueryHandler(
                 return _streamingResult;
             }
 
-            if (ex is ServiceUnavailableException)
+            var mapping = ExceptionMapper.Map(ex);
+            if (mapping.StatusCode == StatusCodes.Status503ServiceUnavailable)
             {
-                return StandardErrorHelpers.CreateFromException(context, ex);
+                return StandardErrorHelpers.CreateFromExceptionMapping(context, mapping);
             }
 
             if (string.Equals(ex.Message, GeoParquetFeatureWriter.CoordinateEpochOutputUnsupportedMessage, StringComparison.Ordinal))
@@ -1372,7 +1374,7 @@ internal sealed partial class FeatureServerQueryHandler(
                 return _streamingResult;
             }
 
-            return StandardErrorHelpers.CreateInternalServerError(context, "Query execution failed");
+            return StandardErrorHelpers.CreateQueryFailure(context, ex, "Query execution failed");
         }
         finally
         {

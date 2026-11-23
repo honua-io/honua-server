@@ -185,7 +185,7 @@ public sealed class StandardErrorHelpersTests : IClassFixture<StandardErrorRespo
         var exception = new InvalidOperationException("Detailed internal error message with sensitive info");
 
         // Act - with debug info enabled (Development mode)
-        var result = StandardErrorHelpers.CreateFromException(context, exception, includeDebugDetails: true);
+        var result = StandardErrorHelpers.CreateFromExceptionMapping(context, ExceptionMapper.Map(exception, includeDebugDetails: true));
         await result.ExecuteAsync(context);
 
         // Assert
@@ -211,7 +211,7 @@ public sealed class StandardErrorHelpersTests : IClassFixture<StandardErrorRespo
         var exception = new InvalidOperationException("Detailed internal error message with sensitive info");
 
         // Act - without debug info (Production mode)
-        var result = StandardErrorHelpers.CreateFromException(context, exception, includeDebugDetails: false);
+        var result = StandardErrorHelpers.CreateFromException(context, exception);
         await result.ExecuteAsync(context);
 
         // Assert

@@ -14,7 +14,7 @@ internal static class ExceptionMapper
 {
     public static ExceptionMappingResult Map(Exception exception, bool includeDebugDetails = false)
     {
-        var mapping = MapExceptionCore(exception);
+        var (statusCode, title, safeDetail, details) = MapExceptionCore(exception);
 
         // Only include exception message in debug details when explicitly enabled.
         // Oversized-body exceptions are also suppressed because their framework
@@ -26,7 +26,23 @@ internal static class ExceptionMapper
             debugInfo = exception.Message;
         }
 
-        return mapping with { DebugInfo = debugInfo };
+        if (statusCode == StatusCodes.Status500InternalServerError && IsTransientDatabaseFailure(exception))
+        {
+            return new ExceptionMappingResult(
+                StatusCodes.Status503ServiceUnavailable,
+                "Service Unavailable",
+                "The database is temporarily unavailable. Please try again later.",
+                null,
+                debugInfo)
+            {
+                RetryAfterSeconds = 5
+            };
+        }
+
+        return new ExceptionMappingResult(statusCode, title, safeDetail, details, debugInfo)
+        {
+            RetryAfterSeconds = (exception as ServiceUnavailableException)?.RetryAfterSeconds
+        };
     }
 
     public static ServiceError ToServiceError(Exception exception, bool includeDebugDetails = false)
@@ -46,7 +62,7 @@ internal static class ExceptionMapper
             details.Count > 0 ? details : null);
     }
 
-    private static ExceptionMappingResult MapExceptionCore(Exception exception)
+    private static (int StatusCode, string Title, string Detail, IReadOnlyList<string>? Details) MapExceptionCore(Exception exception)
     {
         // Oversized request bodies / form values surface as framework BadHttpRequestException
         // (request body too large) or InvalidDataException (form key/value/count limits).
@@ -54,7 +70,7 @@ internal static class ExceptionMapper
         // never leaked to clients.
         if (IsOversizedRequestException(exception))
         {
-            return new ExceptionMappingResult(
+            return (
                 StatusCodes.Status413PayloadTooLarge,
                 "Payload Too Large",
                 "The request body exceeds the maximum allowed size.",
@@ -64,7 +80,7 @@ internal static class ExceptionMapper
 
         return exception switch
         {
-            InvalidPersistedExportProgressException invalidProgress => new(
+            InvalidPersistedExportProgressException invalidProgress => (
                 StatusCodes.Status409Conflict,
                 "Invalid persisted export progress",
                 invalidProgress.Message,
@@ -72,38 +88,37 @@ internal static class ExceptionMapper
             ),
 
             // Domain exceptions with safe messages
-            ValidationException validationEx => new(
+            ValidationException validationEx => (
                 StatusCodes.Status400BadRequest,
                 "Bad Request",
                 validationEx.Message, // ValidationException messages are designed to be safe
                 validationEx.Details
             ),
 
-            ResourceNotFoundException => new(
+            ResourceNotFoundException => (
                 StatusCodes.Status404NotFound,
                 "Not Found",
                 "The requested resource was not found.",
                 null
             ),
 
-            ResourceConflictException => new(
+            ResourceConflictException => (
                 StatusCodes.Status409Conflict,
                 "Conflict",
                 "The request could not be completed due to a conflict with the current state.",
                 null
             ),
 
-            ServiceUnavailableException serviceEx => new(
+            ServiceUnavailableException serviceEx => (
                 StatusCodes.Status503ServiceUnavailable,
                 "Service Unavailable",
                 "The service is temporarily unavailable. Please try again later.",
                 serviceEx.RetryAfterSeconds.HasValue
                     ? [$"Retry-After: {serviceEx.RetryAfterSeconds}s"]
-                    : null,
-                RetryAfterSeconds: serviceEx.RetryAfterSeconds
+                    : null
             ),
 
-            BrokenCircuitException => new(
+            BrokenCircuitException => (
                 StatusCodes.Status503ServiceUnavailable,
                 "Service Unavailable",
                 "The service is temporarily unavailable. Please try again later.",
@@ -111,28 +126,28 @@ internal static class ExceptionMapper
             ),
 
             // Standard exceptions with generic safe messages
-            ArgumentNullException => new(
+            ArgumentNullException => (
                 StatusCodes.Status400BadRequest,
                 "Bad Request",
                 "A required parameter was not provided.",
                 null
             ),
 
-            ArgumentException argEx when IsQueryParameterException(argEx) => new(
+            ArgumentException argEx when IsQueryParameterException(argEx) => (
                 StatusCodes.Status400BadRequest,
                 "Bad Request",
                 SanitizeQueryParameterMessage(argEx.Message),
                 null
             ),
 
-            ArgumentException => new(
+            ArgumentException => (
                 StatusCodes.Status400BadRequest,
                 "Bad Request",
                 "Invalid request parameters.",
                 null
             ),
 
-            InvalidOperationException invalidOperationEx when IsAuthenticationInvalidOperation(invalidOperationEx) => new(
+            InvalidOperationException invalidOperationEx when IsAuthenticationInvalidOperation(invalidOperationEx) => (
                 StatusCodes.Status401Unauthorized,
                 "Unauthorized",
                 "Authentication is required to access this resource.",
@@ -141,72 +156,71 @@ internal static class ExceptionMapper
 
             // Shared progress state is transiently unreachable (the type's contract): the
             // caller must retry, so answer 503 rather than a server-bug 500.
-            Honua.Infrastructure.Progress.DistributedProgressStateUnavailableException => new(
+            Honua.Infrastructure.Progress.DistributedProgressStateUnavailableException => (
                 StatusCodes.Status503ServiceUnavailable,
                 "Service Unavailable",
                 "The service is temporarily unavailable. Please try again later.",
                 null
             ),
 
-            BadHttpRequestException => new(
+            InvalidOperationException => (
+                StatusCodes.Status500InternalServerError,
+                "Internal Server Error",
+                "An unexpected error occurred while processing the request.",
+                null
+            ),
+
+            BadHttpRequestException => (
                 StatusCodes.Status400BadRequest,
                 "Bad Request",
                 "Invalid request body.",
                 null
             ),
 
-            JsonException => new(
+            JsonException => (
                 StatusCodes.Status400BadRequest,
                 "Bad Request",
                 "Invalid JSON payload.",
                 null
             ),
 
-            ResourceAccessDeniedException => new(
+            ResourceAccessDeniedException => (
                 StatusCodes.Status403Forbidden,
                 "Forbidden",
                 "The operation is not permitted for this resource.",
                 null
             ),
 
-            UnauthorizedAccessException => new(
+            UnauthorizedAccessException => (
                 StatusCodes.Status401Unauthorized,
                 "Unauthorized",
                 "Authentication is required to access this resource.",
                 null
             ),
 
-            NotSupportedException => new(
+            NotSupportedException => (
                 StatusCodes.Status405MethodNotAllowed,
                 "Method Not Allowed",
                 "The requested operation is not supported.",
                 null
             ),
 
-            OperationCanceledException => new(
+            OperationCanceledException => (
                 StatusCodes.Status408RequestTimeout,
                 "Request Timeout",
                 "The request was cancelled or timed out.",
                 null
             ),
 
-            TimeoutException => new(
+            TimeoutException => (
                 StatusCodes.Status408RequestTimeout,
                 "Request Timeout",
                 "The request timed out.",
                 null
             ),
 
-            _ when IsTransientDatabaseFailure(exception) => new(
-                StatusCodes.Status503ServiceUnavailable,
-                "Service Unavailable",
-                "The database is temporarily unavailable. Please try again later.",
-                null,
-                RetryAfterSeconds: 5
-            ),
-
             // Default - hide all internal details
-            _ => new(
+            _ => (
                 StatusCodes.Status500InternalServerError,
                 "Internal Server Error",
                 "An unexpected error occurred while processing the request.",
@@ -356,5 +370,7 @@ internal readonly record struct ExceptionMappingResult(
     string Title,
     string Detail,
     IReadOnlyList<string>? Details,
-    string? DebugInfo = null,
-    int? RetryAfterSeconds = null);
+    string? DebugInfo)
+{
+    public int? RetryAfterSeconds { get; init; }
+}

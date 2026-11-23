@@ -74,9 +74,12 @@ internal static class StandardErrorHelpers
     // handler (a field the caller's policy hides) or backpressure keeps its own status; anything
     // else is a generic 500 with the given detail.
     internal static IResult CreateQueryFailure(HttpContext context, Exception exception, string internalErrorDetail)
-        => exception is ServiceUnavailableException or MaskedFieldReferenceException
-            ? CreateFromException(context, exception)
+    {
+        var mapping = ExceptionMapper.Map(exception);
+        return mapping.StatusCode == StatusCodes.Status503ServiceUnavailable || exception is MaskedFieldReferenceException
+            ? CreateFromExceptionMapping(context, mapping)
             : CreateInternalServerError(context, internalErrorDetail);
+    }
 
     internal static IResult CreateMethodNotAllowed(HttpContext context, string detail, IReadOnlyList<string>? additionalDetails = null)
     {
@@ -176,31 +179,22 @@ internal static class StandardErrorHelpers
         return StandardErrorResponseFormatter.FormatError(context, errorResponse);
     }
 
-    internal static IResult CreateFromException(HttpContext context, Exception exception, bool includeDebugDetails = false)
-    {
-        var mapping = ExceptionMapper.Map(exception, includeDebugDetails);
-        return CreateFromExceptionMapping(context, mapping, includeDebugDetails);
-    }
+    internal static IResult CreateFromException(HttpContext context, Exception exception)
+        => CreateFromExceptionMapping(context, ExceptionMapper.Map(exception));
 
-    internal static IResult CreateFromExceptionMapping(
-        HttpContext context, ExceptionMappingResult mapping, bool includeDebugDetails = false)
+    internal static IResult CreateFromExceptionMapping(HttpContext context, ExceptionMappingResult mapping)
     {
-        var errorResponse = StandardErrorResponse.FromExceptionMapping(mapping);
-        ErrorResponseFormatterOptions options = new()
-        {
-            IncludeDebugInfo = includeDebugDetails
-        };
-
-        if (errorResponse.StatusCode == StatusCodes.Status503ServiceUnavailable)
-        {
-            options = CreateBackpressureOptions(
+        var errorResponse = new StandardErrorResponse(
+            mapping.StatusCode, mapping.Title, mapping.Detail, mapping.Details, mapping.DebugInfo);
+        var includeDebugInfo = mapping.DebugInfo is not null;
+        var options = mapping.StatusCode == StatusCodes.Status503ServiceUnavailable
+            ? CreateBackpressureOptions(
                 context,
                 BackpressureMetadata.ServiceUnavailableCode,
                 mapping.RetryAfterSeconds,
                 retryable: true,
-                includeDebugInfo: includeDebugDetails,
-                geoServicesUseHttpStatus: true);
-        }
+                includeDebugInfo: includeDebugInfo) with { GeoServicesUseHttpStatus = true }
+            : new ErrorResponseFormatterOptions { IncludeDebugInfo = includeDebugInfo };
 
         return StandardErrorResponseFormatter.FormatError(context, errorResponse, options);
     }
@@ -218,7 +212,7 @@ internal static class StandardErrorHelpers
     {
         // Use ExceptionMapper's sanitization logic for query parameter errors
         var argumentException = new ArgumentException(errorMessage, parameterName);
-        return CreateFromException(context, argumentException, false);
+        return CreateFromException(context, argumentException);
     }
 
     public static IResult CreateCqlFilterError(HttpContext context, string cqlError)
@@ -241,8 +235,7 @@ internal static class StandardErrorHelpers
         string machineCode,
         int? retryAfterSeconds,
         bool retryable,
-        bool includeDebugInfo = false,
-        bool geoServicesUseHttpStatus = false)
+        bool includeDebugInfo = false)
     {
         var headers = new Dictionary<string, string>
         {
@@ -258,7 +251,6 @@ internal static class StandardErrorHelpers
         return new ErrorResponseFormatterOptions
         {
             IncludeDebugInfo = includeDebugInfo,
-            GeoServicesUseHttpStatus = geoServicesUseHttpStatus,
             AdditionalHeaders = headers,
             MachineCode = machineCode,
             ODataErrorCode = machineCode,
