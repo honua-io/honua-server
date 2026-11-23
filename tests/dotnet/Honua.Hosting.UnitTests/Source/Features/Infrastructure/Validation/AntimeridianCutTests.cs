@@ -237,6 +237,50 @@ public sealed class AntimeridianCutTests
         result.Geometry.Should().BeSameAs(input);
     }
 
+    [UnitTheory]
+    [InlineData("POLYGON ((999 0, 1000 0, 1000 1, 999 1, 999 0))", "Coordinate (999, 0)")]
+    [InlineData("POLYGON ((0 95, 1 95, 1 96, 0 96, 0 95))", "Coordinate (0, 95)")]
+    [InlineData("POLYGON ((-13600000 5700000, -13590000 5700000, -13590000 5710000, -13600000 5700000))", "Coordinate (-13600000, 5700000)")]
+    public async Task ApplyEdits_GeographicLayer_RejectsCoordinateOutsideTheCrsRange(string wkt, string expectedCoordinate)
+    {
+        var validator = CreateValidator(GeometryValidationResult.Success());
+        var input = new WKBWriter().Write(new WKTReader().Read(wkt));
+
+        var result = await validator.ValidateGeometryAsync(
+            Resource(MetadataV2SpatialReference.Wgs84), input, CancellationToken.None);
+
+        result.IsValid.Should().BeFalse();
+        result.ErrorMessage.Should().StartWith(expectedCoordinate).And.Contain("EPSG:4326");
+    }
+
+    [UnitTheory]
+    [InlineData(Touching)]
+    [InlineData(TouchingWest)]
+    [InlineData("POLYGON ((-10 -90, 10 -90, 10 90, -10 90, -10 -90))")]
+    public async Task ApplyEdits_GeographicLayer_AcceptsCoordinatesOnTheCrsBounds(string wkt)
+    {
+        var validator = CreateValidator(GeometryValidationResult.Success());
+        var input = new WKBWriter().Write(new WKTReader().Read(wkt));
+
+        var result = await validator.ValidateGeometryAsync(
+            Resource(MetadataV2SpatialReference.Wgs84), input, CancellationToken.None);
+
+        result.IsValid.Should().BeTrue(result.ErrorMessage);
+    }
+
+    [UnitTest]
+    public async Task ApplyEdits_ProjectedLayer_AcceptsCoordinatesBeyondGeographicRange()
+    {
+        var validator = CreateValidator(GeometryValidationResult.Success());
+        var input = new WKBWriter().Write(new WKTReader().Read(
+            "POLYGON ((-13600000 5700000, -13590000 5700000, -13590000 5710000, -13600000 5700000))"));
+
+        var result = await validator.ValidateGeometryAsync(
+            Resource(MetadataV2SpatialReference.WebMercator), input, CancellationToken.None);
+
+        result.IsValid.Should().BeTrue(result.ErrorMessage);
+    }
+
     [UnitTest]
     public void Cut_MultiPolygonWithCrossingAndGreenwichSibling_PreservesGreenwichPolygon()
     {
