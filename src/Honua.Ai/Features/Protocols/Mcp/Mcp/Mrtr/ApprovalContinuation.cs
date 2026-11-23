@@ -35,9 +35,13 @@ internal static class ApprovalContinuation
 
     public static McpToolsCallResult? TryRequest(HttpContext httpContext, OperationHandle handle)
     {
+        return handle.Status == OperationHandleStatus.RequiresApproval && handle.ProposalId is { Length: > 0 } proposalId
+            ? Request(httpContext, proposalId, ConsentNotice) : null;
+    }
+
+    private static McpToolsCallResult? Request(HttpContext httpContext, string proposalId, string message)
+    {
         if (McpRequestContinuation.From(httpContext) is not { Modes.Url: true } continuation
-            || handle.Status != OperationHandleStatus.RequiresApproval
-            || handle.ProposalId is not { Length: > 0 } proposalId
             || httpContext.RequestServices.GetService<McpMrtrRuntime>()?.ApprovalUrl(proposalId) is not { } url)
         {
             return null;
@@ -48,7 +52,7 @@ internal static class ApprovalContinuation
         {
             writer.WriteStartObject();
             writer.WriteString("mode", "url");
-            writer.WriteString("message", ConsentNotice);
+            writer.WriteString("message", message);
             writer.WriteString("url", url.AbsoluteUri);
             writer.WriteString("elicitationId", proposalId);
             writer.WriteEndObject();
@@ -95,9 +99,20 @@ internal static class ApprovalContinuation
             return await onCompleted(operation!, cancellationToken).ConfigureAwait(false);
         }
 
+        if (requester.OnCompleted is not null
+            && output.Status is nameof(OperationHandleStatus.RequiresApproval) or nameof(OperationHandleStatus.Running)
+                or nameof(OperationHandleStatus.Queued) or nameof(OperationHandleStatus.Accepted))
+        {
+            // The same proposal remains the only approval request. A status retry is not
+            // a completed tool result and must not masquerade as the tool's success schema.
+            return Request(httpContext, proposal.ProposalId, output.Message ?? ConsentNotice)
+                ?? throw new GeoprocessingPreconditionFailedException(output.Message ?? "The proposal is still pending.");
+        }
+
         var result = McpToolHelpers.SuccessResult(output, McpJsonContext.Default.McpOperationToolOutput);
         result.IsError = output.Status is nameof(OperationHandleStatus.Failed)
-            or nameof(OperationHandleStatus.Rejected) or nameof(OperationHandleStatus.Cancelled);
+            or nameof(OperationHandleStatus.Rejected) or nameof(OperationHandleStatus.Cancelled)
+            or nameof(OperationHandleStatus.Denied) or nameof(OperationHandleStatus.Indeterminate);
         return result;
     }
 

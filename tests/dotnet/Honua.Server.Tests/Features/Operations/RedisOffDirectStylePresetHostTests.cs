@@ -114,6 +114,12 @@ public sealed class RedisOffDirectStylePresetHostTests : IAsyncLifetime
         handle.GetProperty("policyDecision").GetString().Should().Be("Allow");
         handle.GetProperty("evidenceRefs").EnumerateArray().Select(item => item.GetString())
             .Should().NotContain(NonDurableDirectOperationInstanceStore.NonDurableEvidenceRef);
+        var details = handle.GetProperty("result").GetProperty("details");
+        details.GetProperty("styleId").GetString().Should().Be(StyleId);
+        details.GetProperty("styleTitle").GetString().Should().Be("Flood depth");
+        details.GetProperty("styleVersion").GetString().Should().Be("1");
+        details.GetProperty("expectedPublicationId").GetString().Should().Be("pub-redis-off-style");
+        details.GetProperty("expectedStorageLayerId").GetString().Should().Be(StorageLayerId.ToString(System.Globalization.CultureInfo.InvariantCulture));
         await _catalog.Received(1).AssociateLayerAsync(StorageLayerId, StyleId, 0, Arg.Any<CancellationToken>());
         await _graphSync.Received(1).SyncLayerStylesAsync(StorageLayerId, Arg.Any<CancellationToken>());
     }

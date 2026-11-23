@@ -106,6 +106,24 @@ public sealed class McpMrtrStudioToolTests
         await _mutations.DidNotReceiveWithAnyArgs().UpdateAsync(default, default!, default!, default);
     }
 
+    [UnitTheory]
+    [InlineData(OperationProposalStatus.AwaitingApproval)]
+    [InlineData(OperationProposalStatus.Executing)]
+    [InlineData(OperationProposalStatus.Submitted)]
+    public async Task PendingRetry_KeepsTheExistingProposalInMrtr(OperationProposalStatus status)
+    {
+        _proposals.GetAsync("prop-publish-1", Arg.Any<CancellationToken>()).Returns(Proposal(status));
+        await using var services = Services();
+        var context = McpMrtrPublishToolTests.Attach(services, (_tool, Arguments), ("accept", McpMrtrPublishToolTests.UrlCapable));
+
+        var result = await _tool.InvokeAsync(context, Arguments, CancellationToken.None);
+
+        result.StructuredContent.Should().BeNull();
+        result.InputRequired!.InputRequests[ApprovalContinuation.InputKey].GetProperty("params")
+            .GetProperty("elicitationId").GetString().Should().Be("prop-publish-1");
+        await _mutations.DidNotReceiveWithAnyArgs().UpdateAsync(default, default!, default!, default);
+    }
+
     private ServiceProvider Services()
     {
         var services = new ServiceCollection().AddLogging()

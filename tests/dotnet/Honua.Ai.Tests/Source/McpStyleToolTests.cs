@@ -685,6 +685,7 @@ public sealed partial class McpStyleToolTests
         };
         ActivitySource.AddActivityListener(listener);
         var catalog = Substitute.For<IStyleCatalog>();
+        catalog.GetStyleAsync(PresetStyleId, Arg.Any<CancellationToken>()).Returns(Preset());
         catalog.AssociateLayerAsync(StorageLayerId, PresetStyleId, 0, Arg.Any<CancellationToken>())
             .Returns(outcome != "failed");
         var sync = Substitute.For<IMetadataV2StyleGraphSync>();

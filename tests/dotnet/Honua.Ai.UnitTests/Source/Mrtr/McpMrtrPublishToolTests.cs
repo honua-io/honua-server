@@ -35,6 +35,7 @@ public sealed class McpMrtrPublishToolTests
     internal const string UrlCapable = """{"elicitation":{"url":{}}}""";
 
     private readonly IOperationProposalStore _store = Substitute.For<IOperationProposalStore>();
+    private readonly IOperationInstanceStore _operations = Substitute.For<IOperationInstanceStore>();
     private readonly IOperationInvoker _invoker = Substitute.For<IOperationInvoker>();
 
     public static TheoryData<string> Tools => new() { PublishServiceTool.ToolName, PublishResultTool.ToolName };
@@ -78,6 +79,7 @@ public sealed class McpMrtrPublishToolTests
     public async Task ApprovalRetry_ReadsTheProposalBack_AndNeverSubmitsAgain(string toolName)
     {
         _store.GetAsync(ProposalId, Arg.Any<CancellationToken>()).Returns(Proposal(OperationProposalStatus.Succeeded));
+        _operations.GetAsync("opinst-1", Arg.Any<CancellationToken>()).Returns(Completed());
         await using var services = Services();
         var (tool, arguments) = Tool(toolName);
         var context = Attach(services, (tool, arguments), ("accept", UrlCapable));
@@ -88,6 +90,13 @@ public sealed class McpMrtrPublishToolTests
         result.IsError.Should().BeFalse();
         result.StructuredContent!.Value.GetProperty("status").GetString().Should().Be("Completed");
         result.StructuredContent!.Value.GetProperty("proposalId").GetString().Should().Be(ProposalId);
+        result.StructuredContent.Value.GetProperty("serviceId").GetString().Should().Be("svc-parcels");
+        result.StructuredContent.Value.GetProperty("serviceUri").GetString().Should().NotBeNullOrWhiteSpace();
+        if (toolName == PublishResultTool.ToolName)
+        {
+            result.StructuredContent.Value.GetProperty("sourceJobId").GetString().Should().Be("job-1");
+            result.StructuredContent.Value.GetProperty("artifactId").GetString().Should().Be("artifact-1");
+        }
         await _invoker.DidNotReceiveWithAnyArgs().SubmitAsync(default!, default!, default);
     }
 
@@ -107,6 +116,42 @@ public sealed class McpMrtrPublishToolTests
         await _invoker.DidNotReceiveWithAnyArgs().SubmitAsync(default!, default!, default);
     }
 
+    [UnitTheory]
+    [MemberData(nameof(Tools))]
+    public async Task CompletedProposal_WithoutCanonicalResult_IsNotReportedAsSuccess(string toolName)
+    {
+        _store.GetAsync(ProposalId, Arg.Any<CancellationToken>()).Returns(Proposal(OperationProposalStatus.Succeeded));
+        await using var services = Services();
+        var (tool, arguments) = Tool(toolName);
+        var context = Attach(services, (tool, arguments), ("accept", UrlCapable));
+
+        var act = () => tool.InvokeAsync(context, arguments, CancellationToken.None);
+
+        await act.Should().ThrowAsync<GeoprocessingPreconditionFailedException>();
+        await _invoker.DidNotReceiveWithAnyArgs().SubmitAsync(default!, default!, default);
+    }
+
+    [UnitTheory]
+    [MemberData(nameof(Tools))]
+    public async Task QueuedRetry_KeepsTheExistingProposalInMrtr(string toolName)
+    {
+        _store.GetAsync(ProposalId, Arg.Any<CancellationToken>()).Returns(Proposal(OperationProposalStatus.Submitted));
+        _operations.GetAsync("opinst-1", Arg.Any<CancellationToken>()).Returns(Pending() with
+        {
+            Status = OperationHandleStatus.Queued,
+        });
+        await using var services = Services();
+        var (tool, arguments) = Tool(toolName);
+        var context = Attach(services, (tool, arguments), ("accept", UrlCapable));
+
+        var result = await tool.InvokeAsync(context, arguments, CancellationToken.None);
+
+        result.StructuredContent.Should().BeNull();
+        result.InputRequired!.InputRequests[ApprovalContinuation.InputKey].GetProperty("params")
+            .GetProperty("elicitationId").GetString().Should().Be(ProposalId);
+        await _invoker.DidNotReceiveWithAnyArgs().SubmitAsync(default!, default!, default);
+    }
+
     private ServiceProvider Services() => new ServiceCollection()
         .AddLogging()
         .AddSingleton(Options.Create(new McpOptions()))
@@ -115,6 +160,7 @@ public sealed class McpMrtrPublishToolTests
             new McpRequestStateCodec(McpMrtrTestKit.Secret),
             McpMrtrRuntime.ParseConsoleUrl("https://console.example")))
         .AddSingleton(_store)
+        .AddSingleton(_operations)
         .AddSingleton(_invoker)
         .AddSingleton<IAuthorizationService, AllowAll>()
         .BuildServiceProvider();
@@ -181,6 +227,20 @@ public sealed class McpMrtrPublishToolTests
         UpdatedAt = DateTimeOffset.UnixEpoch,
     };
 
+    private static OperationHandle Completed() => Pending() with
+    {
+        Status = OperationHandleStatus.Completed,
+        Result = new OperationResultSummary
+        {
+            Summary = "Published",
+            Details = new Dictionary<string, string>
+            {
+                ["serviceName"] = "svc-parcels", ["serviceLayerIndex"] = "0", ["storageLayerId"] = "42",
+                ["publishResultSourceJobId"] = "job-1", ["publishResultArtifactId"] = "artifact-1",
+            },
+        },
+    };
+
     private static OperationProposal Proposal(OperationProposalStatus status) => new()
     {
         ProposalId = ProposalId,
@@ -188,6 +248,7 @@ public sealed class McpMrtrPublishToolTests
         Kind = default,
         Status = status,
         RequestedBy = Agent,
+        Audit = new() { OperationInstanceId = "opinst-1" },
         CreatedAt = DateTimeOffset.UnixEpoch,
         UpdatedAt = DateTimeOffset.UnixEpoch,
     };

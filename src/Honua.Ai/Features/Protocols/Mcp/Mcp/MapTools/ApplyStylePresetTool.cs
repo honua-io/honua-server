@@ -22,7 +22,7 @@ using Honua.Ai.Protocols.Mcp.Tools;
 
 namespace Honua.Ai.Protocols.Mcp.MapTools;
 
-internal sealed class ApplyStylePresetTool : IMcpTool, IMcpInputRequiredTool
+internal sealed partial class ApplyStylePresetTool : IMcpTool, IMcpInputRequiredTool
 {
     public const string ToolName = "honua_apply_style_preset";
 
@@ -93,19 +93,7 @@ internal sealed class ApplyStylePresetTool : IMcpTool, IMcpInputRequiredTool
             httpContext,
             new ApprovalRequester("style.apply-preset", McpAuthorizationHelper.ResolveActorId(principal))
             {
-                OnCompleted = async (operation, token) =>
-                {
-                    var input = McpToolHelpers.ParseArguments(arguments, MapToolJsonContext.Default.McpApplyStylePresetArgument);
-                    var catalog = httpContext.RequestServices.GetRequiredService<IStyleCatalog>();
-                    var preset = await catalog.GetStyleAsync(input.StyleId!.Trim(), token).ConfigureAwait(false)
-                        ?? throw new GeoprocessingNotFoundException("The applied style preset is no longer available.");
-                    var graph = await httpContext.RequestServices.GetRequiredService<IMetadataV2GraphProvider>()
-                        .GetCurrentAsync(token).ConfigureAwait(false);
-                    var layer = await MapToolLayerResolver.ResolveForReadAsync(
-                        httpContext, graph, input.ServiceId, input.ServiceLayerIndex, AuthorizationOperation.Admin, token)
-                        .ConfigureAwait(false);
-                    return CompletedResult(operation, new(input, layer.Service.Metadata.Id, preset));
-                }
+                OnCompleted = (operation, token) => ResumeCompletedAsync(httpContext, operation, token),
             }, cancellationToken).ConfigureAwait(false);
         if (resumed is not null)
         {

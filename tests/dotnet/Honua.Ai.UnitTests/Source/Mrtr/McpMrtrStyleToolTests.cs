@@ -53,7 +53,7 @@ public sealed class McpMrtrStyleToolTests
     }
 
     [UnitFact]
-    public async Task CompletedRetry_ReturnsNormalStyleOutput_WithoutSubmittingAgain()
+    public async Task CompletedRetry_ReturnsRecordedStyleOutput_WithoutReadingLivePreset()
     {
         _proposals.GetAsync("prop-publish-1", Arg.Any<CancellationToken>()).Returns(Proposal(OperationProposalStatus.Succeeded));
         _operations.GetAsync("opinst-1", Arg.Any<CancellationToken>()).Returns(Handle(OperationHandleStatus.Completed));
@@ -66,6 +66,8 @@ public sealed class McpMrtrStyleToolTests
         result.StructuredContent!.Value.GetProperty("applied").GetBoolean().Should().BeTrue();
         result.StructuredContent.Value.GetProperty("styleId").GetString().Should().Be("parcels");
         result.StructuredContent.Value.GetProperty("title").GetString().Should().Be("Parcels");
+        result.StructuredContent.Value.GetProperty("styleVersion").GetInt32().Should().Be(3);
+        await services.GetRequiredService<IStyleCatalog>().DidNotReceiveWithAnyArgs().GetStyleAsync(default!, default);
         await _invoker.DidNotReceiveWithAnyArgs().SubmitAsync(default!, default!, default);
     }
 
@@ -84,6 +86,24 @@ public sealed class McpMrtrStyleToolTests
 
         result.IsError.Should().BeTrue();
         result.StructuredContent!.Value.GetProperty("message").GetString().Should().Be("Recorded decision");
+        await _invoker.DidNotReceiveWithAnyArgs().SubmitAsync(default!, default!, default);
+    }
+
+    [UnitTheory]
+    [InlineData(OperationProposalStatus.AwaitingApproval)]
+    [InlineData(OperationProposalStatus.Executing)]
+    [InlineData(OperationProposalStatus.Submitted)]
+    public async Task PendingRetry_KeepsTheExistingProposalInMrtr(OperationProposalStatus status)
+    {
+        _proposals.GetAsync("prop-publish-1", Arg.Any<CancellationToken>()).Returns(Proposal(status));
+        await using var services = Services();
+        var context = McpMrtrPublishToolTests.Attach(services, (_tool, Arguments), ("accept", McpMrtrPublishToolTests.UrlCapable));
+
+        var result = await _tool.InvokeAsync(context, Arguments, CancellationToken.None);
+
+        result.StructuredContent.Should().BeNull();
+        result.InputRequired!.InputRequests[ApprovalContinuation.InputKey].GetProperty("params")
+            .GetProperty("elicitationId").GetString().Should().Be("prop-publish-1");
         await _invoker.DidNotReceiveWithAnyArgs().SubmitAsync(default!, default!, default);
     }
 
@@ -115,6 +135,17 @@ public sealed class McpMrtrStyleToolTests
     {
         OperationInstanceId = "opinst-1", OperationId = "style.apply-preset", CorrelationId = "corr-1",
         Status = status, ProposalId = "prop-publish-1", CreatedAt = DateTimeOffset.UnixEpoch, UpdatedAt = DateTimeOffset.UnixEpoch,
+        Result = new OperationResultSummary
+        {
+            Summary = "Applied preset",
+            Details = new Dictionary<string, string>
+            {
+                ["styleId"] = "parcels", ["styleTitle"] = "Parcels", ["styleVersion"] = "3",
+                ["serviceId"] = "svc-parcels", ["serviceLayerIndex"] = "0",
+                ["expectedPublicationId"] = "pub-parcels", ["expectedResourceId"] = "res-parcels",
+                ["expectedStorageBindingId"] = "bind-parcels", ["expectedStorageLayerId"] = "42",
+            },
+        },
     };
 
     private static OperationProposal Proposal(OperationProposalStatus status) => new()

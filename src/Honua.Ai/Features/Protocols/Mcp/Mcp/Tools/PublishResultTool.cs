@@ -92,7 +92,10 @@ internal sealed class PublishResultTool : IMcpTool, IMcpInputRequiredTool
             .ConfigureAwait(false);
 
         // An approval retry reads the proposal back and never submits a second promotion.
-        var requester = new ApprovalRequester(PublishOperationId, McpAuthorizationHelper.ResolveActorId(principal));
+        var requester = new ApprovalRequester(PublishOperationId, McpAuthorizationHelper.ResolveActorId(principal))
+        {
+            OnCompleted = (operation, _) => Task.FromResult(CompletedApprovalResult(operation)),
+        };
         if (await ApprovalContinuation.TryResumeAsync(httpContext, requester, cancellationToken).ConfigureAwait(false) is { } resumed)
         {
             return resumed;
@@ -242,6 +245,8 @@ internal sealed class PublishResultTool : IMcpTool, IMcpInputRequiredTool
     {
         var parameters = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
+            ["publishResultSourceJobId"] = sourceJobId,
+            ["publishResultArtifactId"] = artifact.ArtifactId,
             ["schema"] = schema,
             ["table"] = table,
             ["layerName"] = string.IsNullOrWhiteSpace(argument.LayerName) ? artifact.Label : argument.LayerName,
@@ -285,6 +290,17 @@ internal sealed class PublishResultTool : IMcpTool, IMcpInputRequiredTool
             Fields = [],
             Parameters = parameters,
         };
+    }
+
+    private static McpToolsCallResult CompletedApprovalResult(OperationHandle operation)
+    {
+        if (operation.Result?.Details is not { } details
+            || !details.TryGetValue("publishResultSourceJobId", out var jobId)
+            || !details.TryGetValue("publishResultArtifactId", out var artifactId))
+        {
+            throw new GeoprocessingPreconditionFailedException("The completed publish result attribution is unavailable.");
+        }
+        return McpToolHelpers.SuccessResult(Project(operation, jobId, artifactId), McpJsonContext.Default.McpPublishResultOutput);
     }
 
     private static McpPublishResultOutput Project(OperationHandle handle, string sourceJobId, string artifactId)
