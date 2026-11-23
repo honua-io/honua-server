@@ -37,16 +37,15 @@ public sealed partial class StudioPackageEndpointsTests
         aliceSession.PrincipalId.Should().NotBe(bobSession.PrincipalId);
         aliceSession.EnvironmentId.Should().Be("default");
 
-        using var createResponse = await aliceClient.PostAsync(
-            "/api/v1/studio/package-drafts",
-            JsonContent(
-                new CreateStudioPackageDraftRequest
-                {
-                    PackageKey = $"session-owner-{Guid.NewGuid():N}",
-                    WorkspaceId = "studio",
-                    Envelope = BuildEnvelope("1=1"),
-                },
-                StudioApiJsonContext.Default.CreateStudioPackageDraftRequest));
+        using var createContent = JsonContent(
+            new CreateStudioPackageDraftRequest
+            {
+                PackageKey = $"session-owner-{Guid.NewGuid():N}",
+                WorkspaceId = "studio",
+                Envelope = BuildEnvelope("1=1"),
+            },
+            StudioApiJsonContext.Default.CreateStudioPackageDraftRequest);
+        using var createResponse = await aliceClient.PostAsync("/api/v1/studio/package-drafts", createContent);
         createResponse.StatusCode.Should().Be(HttpStatusCode.Created);
         var draft = await ReadAsync(createResponse, StudioApiJsonContext.Default.ApiResponseStudioPackageDraft);
 
@@ -76,8 +75,8 @@ public sealed partial class StudioPackageEndpointsTests
     [IntegrationTheory]
     [Endpoint("GET /api/v1/studio/session")]
     [InlineData("Studio:Session:EnvironmentId", "not a valid id")]
-    [InlineData("Studio:Session:SourcePathBase", "//evil.example/api")]
-    [InlineData("Studio:Session:SourcePathBase", "/api?redirect=x")]
+    [InlineData("Studio:Session:SourcePathBase", "api/v1")]
+    [InlineData("Studio:Session:SourcePathBase", "/api?mode=test")]
     public async Task StudioSession_Misconfigured_Returns503ProblemThatIsNotCached(string key, string value)
     {
         await using var fixture = new WebAppFixture().ConfigureWebHost(builder =>
