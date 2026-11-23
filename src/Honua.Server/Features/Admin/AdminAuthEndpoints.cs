@@ -46,15 +46,9 @@ internal static class AdminAuthEndpoints
             .CacheOutput(static policy => policy.NoCache());
 
         // Providers return the browser here after sign-out; the Console sign-in page is the landing.
+        // Routing ignores a trailing slash, so this one mapping also answers /admin/.
         _ = endpoints.MapMethods(AdminPostLogoutRedirectPath, [HttpMethods.Get, HttpMethods.Head], HandlePostLogoutLanding)
             .WithDisplayName("Land Browser Administrator After Sign Out")
-            .WithMetadata(TenantIndependentControlPlaneMetadata.Instance)
-            .AllowAnonymous()
-            .ExcludeFromDescription()
-            .CacheOutput(static policy => policy.NoCache());
-
-        _ = endpoints.MapMethods(AdminPostLogoutRedirectPath + "/", [HttpMethods.Get, HttpMethods.Head], HandlePostLogoutLanding)
-            .WithDisplayName("Land Browser Administrator After Sign Out (Trailing Slash)")
             .WithMetadata(TenantIndependentControlPlaneMetadata.Instance)
             .AllowAnonymous()
             .ExcludeFromDescription()
