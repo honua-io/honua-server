@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Tools;
@@ -86,13 +87,13 @@ internal static class ApprovalContinuation
         var proposal = await store.GetAsync(continuation.State!.Reference, cancellationToken).ConfigureAwait(false);
         RequireProposalAccess(httpContext, requester, proposal);
 
-        var operation = await ReadOperationAsync(httpContext, proposal!, cancellationToken).ConfigureAwait(false);
+        var operation = await ReadOperationAsync(httpContext, proposal, cancellationToken).ConfigureAwait(false);
         var execution = OperationProposalExecutionView.From(proposal, operation);
         var output = Project(proposal, execution);
         if (requester.OnCompleted is { } onCompleted && output.Status == OperationHandleStatus.Completed.ToString())
         {
             RequireCompletedOperation(proposal, operation);
-            return await onCompleted(operation!, cancellationToken).ConfigureAwait(false);
+            return await onCompleted(operation, cancellationToken).ConfigureAwait(false);
         }
 
         if (requester.OnCompleted is not null && IsPending(output.Status))
@@ -125,7 +126,7 @@ internal static class ApprovalContinuation
     private static bool IsPending(string status) => status is nameof(OperationHandleStatus.RequiresApproval)
         or nameof(OperationHandleStatus.Running) or nameof(OperationHandleStatus.Queued) or nameof(OperationHandleStatus.Accepted);
 
-    private static void RequireProposalAccess(HttpContext httpContext, ApprovalRequester requester, OperationProposal? proposal)
+    private static void RequireProposalAccess(HttpContext httpContext, ApprovalRequester requester, [NotNull] OperationProposal? proposal)
     {
         var tenantId = httpContext.RequestServices.GetService<ITenantContext>()?.TenantId;
         if (proposal is null
@@ -139,7 +140,7 @@ internal static class ApprovalContinuation
         }
     }
 
-    private static void RequireCompletedOperation(OperationProposal proposal, OperationHandle? operation)
+    private static void RequireCompletedOperation(OperationProposal proposal, [NotNull] OperationHandle? operation)
     {
         if (operation is null || operation.Status != OperationHandleStatus.Completed
             || operation.OperationInstanceId != proposal.Audit.OperationInstanceId
