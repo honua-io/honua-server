@@ -54,6 +54,8 @@ public sealed class ErrorHandlingPolicyTests
         // Cancellation helpers delegate error shaping to TryReconcileDurableCancelAsync
         // in the main partial; this file only bridges successful results.
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Admin", "OperationsProgressEndpoints.CancellationResults.cs"),
+        // Tenant filtering is a data reader; the query handlers in the companion partial shape errors.
+        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Admin", "OperationsProgressEndpoints.TenantScope.cs"),
         // Scene request and COPC file validation helpers return diagnostics to the
         // register and update handlers in SceneDatasetEndpoints, which shape HTTP errors.
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Admin", "SceneDatasetEndpoints.Copc.cs"),

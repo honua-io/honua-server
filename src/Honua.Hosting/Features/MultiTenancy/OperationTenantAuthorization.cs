@@ -6,6 +6,7 @@ using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Core.Features.Orchestration.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -69,17 +70,22 @@ internal static class OperationTenantAuthorization
         return CanAccess(context, owner);
     }
 
-    // The durable job's owner wins; when there is no job, or the job records no owner, the tenant the
-    // progress recorded is used.
+    // Durable ownership takes precedence over the progress snapshot.
     public static async Task<bool> CanAccessOperationAsync(
         HttpContext context,
         IOperationProgress progress,
         CancellationToken cancellationToken)
     {
         var owner = await FindJobOwnerTenantAsync(context.RequestServices, progress.OperationId, cancellationToken)
-            .ConfigureAwait(false)
-            ?? (progress as ITenantOwnedProgress)?.TenantId;
-        return CanAccess(context, owner);
+            .ConfigureAwait(false);
+        if (owner is null && progress.Type == OperationType.Orchestration &&
+            context.RequestServices.GetService<IWorkflowRunStore>() is { } runs)
+        {
+            var run = await runs.GetAsync(progress.OperationId, cancellationToken).ConfigureAwait(false);
+            owner = run is null ? null : FirstNonBlank(run.Audit.SubmitterSecurityContext?.TenantId, run.Audit.TenantId);
+        }
+
+        return CanAccess(context, owner ?? (progress as ITenantOwnedProgress)?.TenantId);
     }
 
     private static string? FirstNonBlank(string? first, string? second)

@@ -4,12 +4,15 @@
 using System.Reflection;
 using System.Security.Claims;
 using FluentAssertions;
+using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Core.Features.Orchestration.Abstractions;
+using Honua.Core.Features.Orchestration.Domain;
 using Honua.Infrastructure.MultiTenancy;
 using Honua.Infrastructure.Progress;
 using Honua.Migration;
@@ -109,6 +112,54 @@ public sealed class AdminOperationTenantScopeTests
         TenantScopeFixture.StatusOf(result).Should().Be(404);
         (await scope.Progress.GetProgressAsync("op-a"))!.Status.Should().Be(OperationStatus.Processing);
         (await scope.Jobs.GetAsync("op-a"))!.CancellationRequestedAt.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("tenant-a", 200)]
+    [InlineData("tenant-b", 404)]
+    public async Task HandleGetOperationStatus_InProcessPublishing_UsesProgressTenant(string callerTenant, int expected)
+    {
+        var scope = new TenantScopeFixture(callerTenant);
+        await scope.Progress.SetProgressAsync("publish-a", new LayerPublishJobProgress
+        {
+            OperationId = "publish-a", TenantId = "tenant-a",
+            Status = OperationStatus.Processing, StartedAt = DateTimeOffset.UtcNow
+        });
+
+        TenantScopeFixture.StatusOf(await scope.GetStatusAsync("publish-a", "admin")).Should().Be(expected);
+        var active = await OperationsProgressEndpoints.HandleListActiveOperations(scope.Context("admin"), null, CancellationToken.None);
+        OperationIds(active).Should().HaveCount(expected == 200 ? 1 : 0);
+    }
+
+    [Theory]
+    [InlineData("tenant-a", 200)]
+    [InlineData("tenant-b", 404)]
+    public async Task HandleOperation_WorkflowWithoutExecutionJob_UsesRunAudit(string callerTenant, int expected)
+    {
+        var runs = Substitute.For<IWorkflowRunStore>();
+        var coordinator = Substitute.For<IWorkflowCancellationCoordinator>();
+        coordinator.CancelRunAsync("run-a", Arg.Any<CancellationToken>()).Returns(WorkflowCancellationOutcome.CancellationRequested);
+        var now = DateTimeOffset.UtcNow;
+        runs.GetAsync("run-a", Arg.Any<CancellationToken>()).Returns(new WorkflowRun
+        {
+            RunId = "run-a", WorkflowId = "workflow-a", Status = WorkflowRunStatus.Running,
+            CreatedAt = now, UpdatedAt = now, StepStates = [],
+            Audit = new OperationAuditInfo
+            {
+                SubmitterSecurityContext = new JobSecurityContext("alice", "tenant-a", [])
+            }
+        });
+        var scope = new TenantScopeFixture(callerTenant)
+        {
+            Configure = services => services.AddSingleton(runs).AddSingleton(coordinator)
+        };
+        await scope.Progress.SetProgressAsync("run-a", WorkflowProgress.CreateForPendingRun("run-a", "workflow-a", 1, now));
+
+        TenantScopeFixture.StatusOf(await scope.GetStatusAsync("run-a", "admin")).Should().Be(expected);
+        var active = await OperationsProgressEndpoints.HandleListActiveOperations(scope.Context("admin"), null, CancellationToken.None);
+        OperationIds(active).Should().HaveCount(expected == 200 ? 1 : 0);
+        TenantScopeFixture.StatusOf(await scope.CancelAsync("run-a", "admin")).Should().Be(expected);
+        await coordinator.Received(expected == 200 ? 1 : 0).CancelRunAsync("run-a", Arg.Any<CancellationToken>());
     }
 
     private static string[] OperationIds(IResult result)

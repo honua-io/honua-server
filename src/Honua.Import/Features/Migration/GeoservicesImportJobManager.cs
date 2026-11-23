@@ -57,6 +57,7 @@ internal sealed class GeoservicesImportJobManager : IDistributedImportJobManager
             JobId = jobId,
             Request = request,
             InitialProgress = initialProgress,
+            TenantId = request.Target?.TenantId,
             WorkloadName = $"geoservices-import:{request.TableName}"
         }, cancellationToken);
     }

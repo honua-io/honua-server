@@ -20,6 +20,28 @@ namespace Honua.Server.Tests.Import;
 public sealed partial class ImportExecutionJobQueueTests
 {
     [UnitTest]
+    public async Task SubmitAsync_TenantBoundTarget_PreservesOwnerOnRetry()
+    {
+        var jobs = ImportExecutionTestJobs.Create();
+        var manager = Manager(jobs, Substitute.For<IJobQueue>());
+        var request = Request() with
+        {
+            Target = new GeoservicesImportTarget
+            {
+                ServiceName = "widgets", PublicName = "widgets", TenantId = "tenant-a"
+            }
+        };
+
+        await manager.SubmitAsync(request, Initial(request));
+        await manager.SubmitAsync(request with
+        {
+            Target = request.Target! with { TenantId = "tenant-b" }
+        }, Initial(request));
+
+        (await jobs.GetAsync(request.JobId!))!.Audit.TenantId.Should().Be("tenant-a");
+    }
+
+    [UnitTest]
     public async Task SubmitAsync_EnqueueFails_RetainsRequestForDispatchRepairAndProgressRecovery()
     {
         var jobs = ImportExecutionTestJobs.Create();

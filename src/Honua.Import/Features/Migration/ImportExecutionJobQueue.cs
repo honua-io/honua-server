@@ -31,6 +31,7 @@ internal sealed record ImportExecutionSubmission<TRequest, TProgress>
     public required TRequest Request { get; init; }
     public required TProgress InitialProgress { get; init; }
     public required string WorkloadName { get; init; }
+    public string? TenantId { get; init; }
 }
 
 internal sealed class ImportExecutionJobQueue<TRequest, TProgress>
@@ -215,6 +216,7 @@ internal sealed class ImportExecutionJobQueue<TRequest, TProgress>
             CreatedAt = now,
             UpdatedAt = now,
             CurrentPhase = "Queued",
+            Audit = new OperationAuditInfo { TenantId = submission.TenantId },
             // A large layer or a whole GeoServer catalog can outlast the one-hour default.
             TimeoutPolicy = JobTimeoutPolicy.LongRunning,
             Spec = new ExecutionJobSpec

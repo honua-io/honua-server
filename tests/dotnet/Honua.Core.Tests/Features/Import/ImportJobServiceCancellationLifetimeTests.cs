@@ -111,6 +111,55 @@ public sealed class ImportJobServiceCancellationLifetimeTests
         GetCancellationSourceCount(service).Should().Be(0);
     }
 
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task QueueImportAsync_FreshProgressReport_PreservesTenantThroughCompletion(bool universal)
+    {
+        var importer = new ReportingImportService();
+        using var provider = CreateProvider(importer);
+        using var service = universal
+            ? (IDisposable)CreateUniversal(provider, new MemoryProgressStore())
+            : CreateInMemory(importer);
+        var jobs = (IImportJobService)service;
+        var id = await jobs.QueueImportAsync(CreateRequest() with { TenantId = "tenant-a" }, 0);
+        try
+        {
+            using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            ImportProgress? progress;
+            do
+            {
+                await Task.Delay(10, budget.Token);
+                progress = await jobs.GetProgressAsync(id);
+            } while (progress?.FeaturesProcessed != 7);
+            progress.TenantId.Should().Be("tenant-a");
+        }
+        finally
+        {
+            importer.Release.TrySetResult();
+        }
+
+        await WaitUntilAsync(() => GetCancellationSourceCount(service) == 0);
+        (await jobs.GetProgressAsync(id))!.TenantId.Should().Be("tenant-a");
+    }
+
+    private sealed class ReportingImportService : ImportServiceBase
+    {
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async Task<ImportResult> ImportFileAsync(
+            ImportRequest request, IProgress<ImportProgress>? progress, CancellationToken cancellationToken = default)
+        {
+            progress!.Report(ImportProgress.CreateInitial("tick", request.TableName, SupportedFileFormat.GeoJson) with
+            {
+                FeaturesProcessed = 7
+            });
+            await Release.Task.WaitAsync(cancellationToken);
+            return ImportResult.CreateSuccess(request.TableName, SupportedFileFormat.GeoJson, 7);
+        }
+    }
+
     private static InMemoryImportJobService CreateInMemory(IFileImportService importer) =>
         new(importer, new NoopPerformanceMonitor(), NullLogger<InMemoryImportJobService>.Instance);
 

@@ -263,6 +263,7 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
             var progress = new Progress<ImportProgress>(p => progressWriter.Report(p with
             {
                 JobId = jobId,
+                TenantId = request.TenantId,
                 // Only the returned result can publish a terminal receipt.
                 Status = ImportStatus.Processing,
                 CompletedAt = null,

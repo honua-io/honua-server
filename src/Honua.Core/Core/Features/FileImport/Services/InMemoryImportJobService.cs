@@ -93,7 +93,8 @@ internal sealed partial class InMemoryImportJobService : IImportJobService, IDis
                 operationInstanceId: request.OperationInstanceId,
                 correlationId: request.CorrelationId,
                 auditId: request.AuditId,
-                proposalId: request.ProposalId) with { TenantId = request.TenantId };
+                proposalId: request.ProposalId) with
+            { TenantId = request.TenantId };
             state = new ImportJobState
             {
                 Progress = progress,
@@ -183,6 +184,7 @@ internal sealed partial class InMemoryImportJobService : IImportJobService, IDis
                     s.Progress = p with
                     {
                         JobId = jobId,
+                        TenantId = request.TenantId,
                         OperationInstanceId = request.OperationInstanceId,
                         CorrelationId = request.CorrelationId,
                         AuditId = request.AuditId,
