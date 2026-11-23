@@ -86,11 +86,7 @@ internal static class ApprovalContinuation
         var proposal = await store.GetAsync(continuation.State!.Reference, cancellationToken).ConfigureAwait(false);
         RequireProposalAccess(httpContext, requester, proposal);
 
-        var operation = proposal!.Audit.OperationInstanceId is { Length: > 0 } operationInstanceId
-            ? await (httpContext.RequestServices.GetService<IOperationInstanceStore>()
-                ?? throw new InvalidOperationException("The canonical operation instance store is unavailable."))
-                .GetAsync(operationInstanceId, cancellationToken).ConfigureAwait(false)
-            : null;
+        var operation = await ReadOperationAsync(httpContext, proposal!, cancellationToken).ConfigureAwait(false);
         var execution = OperationProposalExecutionView.From(proposal, operation);
         var output = Project(proposal, execution);
         if (requester.OnCompleted is { } onCompleted && output.Status == OperationHandleStatus.Completed.ToString())
@@ -99,12 +95,8 @@ internal static class ApprovalContinuation
             return await onCompleted(operation!, cancellationToken).ConfigureAwait(false);
         }
 
-        if (requester.OnCompleted is not null
-            && output.Status is nameof(OperationHandleStatus.RequiresApproval) or nameof(OperationHandleStatus.Running)
-                or nameof(OperationHandleStatus.Queued) or nameof(OperationHandleStatus.Accepted))
+        if (requester.OnCompleted is not null && IsPending(output.Status))
         {
-            // The same proposal remains the only approval request. A status retry is not
-            // a completed tool result and must not masquerade as the tool's success schema.
             return Request(httpContext, proposal.ProposalId, output.Message ?? ConsentNotice)
                 ?? throw new GeoprocessingPreconditionFailedException(output.Message ?? "The proposal is still pending.");
         }
@@ -115,6 +107,18 @@ internal static class ApprovalContinuation
             or nameof(OperationHandleStatus.Denied) or nameof(OperationHandleStatus.Indeterminate);
         return result;
     }
+
+    private static async Task<OperationHandle?> ReadOperationAsync(
+        HttpContext httpContext, OperationProposal proposal, CancellationToken cancellationToken)
+        => proposal.Audit.OperationInstanceId is { Length: > 0 } operationInstanceId
+            ? await (httpContext.RequestServices.GetService<IOperationInstanceStore>()
+                ?? throw new InvalidOperationException("The canonical operation instance store is unavailable."))
+                .GetAsync(operationInstanceId, cancellationToken).ConfigureAwait(false)
+            : null;
+
+    // A pending retry keeps the existing proposal in MRTR rather than returning a success body.
+    private static bool IsPending(string status) => status is nameof(OperationHandleStatus.RequiresApproval)
+        or nameof(OperationHandleStatus.Running) or nameof(OperationHandleStatus.Queued) or nameof(OperationHandleStatus.Accepted);
 
     private static void RequireProposalAccess(HttpContext httpContext, ApprovalRequester requester, OperationProposal? proposal)
     {

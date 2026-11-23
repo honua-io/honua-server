@@ -144,7 +144,20 @@ internal sealed class PublishResultTool : IMcpTool, IMcpInputRequiredTool
         }
 
         var request = BuildRequest(argument, artifact, sourceId, connectionId, schema, table);
-        var context = new OperationPolicyContext
+        var context = PolicyContext(httpContext, authorizationOutcome);
+
+        var handle = await invoker.SubmitAsync(request, context, cancellationToken).ConfigureAwait(false);
+
+        return ApprovalContinuation.TryRequest(httpContext, handle)
+            ?? McpToolHelpers.SuccessResult(
+                Project(handle, sourceId, artifact.ArtifactId),
+                McpJsonContext.Default.McpPublishResultOutput);
+    }
+
+    private static OperationPolicyContext PolicyContext(HttpContext httpContext, string authorizationOutcome)
+    {
+        var principal = httpContext.User;
+        return new OperationPolicyContext
         {
             PrincipalId = McpAuthorizationHelper.ResolveActorId(principal),
             TenantId = httpContext.RequestServices.GetService<ITenantContext>()?.TenantId,
@@ -156,12 +169,6 @@ internal sealed class PublishResultTool : IMcpTool, IMcpInputRequiredTool
                 .CollectRecognizedScopes(principal).OrderBy(scope => scope, StringComparer.Ordinal).ToArray(),
         };
 
-        var handle = await invoker.SubmitAsync(request, context, cancellationToken).ConfigureAwait(false);
-
-        return ApprovalContinuation.TryRequest(httpContext, handle)
-            ?? McpToolHelpers.SuccessResult(
-                Project(handle, sourceId, artifact.ArtifactId),
-                McpJsonContext.Default.McpPublishResultOutput);
     }
 
     private static ArtifactRef SelectArtifact(AnalysisResultPackage package, string? artifactId)
