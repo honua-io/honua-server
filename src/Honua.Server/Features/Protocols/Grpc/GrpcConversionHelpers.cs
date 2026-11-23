@@ -15,9 +15,6 @@ using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Services;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
-using DomainDistanceUnit = Honua.Core.Features.FeatureStore.Domain.DistanceUnit;
-using DomainSpatialFilter = Honua.Core.Features.FeatureStore.Domain.SpatialFilter;
-using DomainSpatialRelationship = Honua.Core.Features.FeatureStore.Domain.SpatialRelationship;
 using Proto = Geospatial.V1;
 
 namespace Honua.Server.Features.Protocols.Grpc;
@@ -738,27 +735,6 @@ internal static partial class GrpcConversionHelpers
         };
     }
 
-    private static DomainSpatialFilter? ToSpatialFilter(Proto.SpatialFilter filter)
-    {
-        if (filter.Geometry == null)
-            return null;
-
-        var geometryWkb = ProtoGeometryToWkb(filter.Geometry);
-        if (geometryWkb == null)
-            return null;
-
-        return new DomainSpatialFilter
-        {
-            Geometry = geometryWkb,
-            Srid = ResolveSpatialFilterSrid(filter.SpatialReference),
-            SpatialRelationship = ToDomainSpatialRelationship(filter.SpatialRelationship),
-            Distance = filter.Distance > 0 ? filter.Distance : null,
-            DistanceUnit = ToDomainDistanceUnit(filter.DistanceUnit),
-            NearestCount = filter.NearestCount > 0 ? filter.NearestCount : null,
-            ReturnDistance = filter.ReturnDistance
-        };
-    }
-
     private static byte[]? ProtoGeometryToWkb(Proto.Geometry geometry)
     {
         Geometry? ntsGeometry = geometry.ShapeCase switch
@@ -841,6 +817,12 @@ internal static partial class GrpcConversionHelpers
         bool hasM,
         double m)
     {
+        if (!double.IsFinite(x) || !double.IsFinite(y)
+            || (hasZ && !double.IsFinite(z)) || (hasM && !double.IsFinite(m)))
+        {
+            throw InvalidInputCoordinates("Geometry coordinates must be finite.");
+        }
+
         if (hasZ && hasM)
         {
             return new CoordinateZM(x, y, z, m);
@@ -960,39 +942,6 @@ internal static partial class GrpcConversionHelpers
 
                 yield break;
         }
-    }
-
-    private static DomainSpatialRelationship ToDomainSpatialRelationship(
-        Proto.SpatialRelationship rel)
-    {
-        return rel switch
-        {
-            Proto.SpatialRelationship.Intersects => DomainSpatialRelationship.Intersects,
-            Proto.SpatialRelationship.Within => DomainSpatialRelationship.Within,
-            Proto.SpatialRelationship.Contains => DomainSpatialRelationship.Contains,
-            Proto.SpatialRelationship.EnvelopeIntersects => DomainSpatialRelationship.EnvelopeIntersects,
-            Proto.SpatialRelationship.Crosses => DomainSpatialRelationship.Crosses,
-            Proto.SpatialRelationship.Touches => DomainSpatialRelationship.Touches,
-            Proto.SpatialRelationship.Overlaps => DomainSpatialRelationship.Overlaps,
-            Proto.SpatialRelationship.Disjoint => DomainSpatialRelationship.Disjoint,
-            Proto.SpatialRelationship.Equals => DomainSpatialRelationship.Equals,
-            Proto.SpatialRelationship.WithinDistance => DomainSpatialRelationship.WithinDistance,
-            Proto.SpatialRelationship.BeyondDistance => DomainSpatialRelationship.BeyondDistance,
-            Proto.SpatialRelationship.NearestNeighbor => DomainSpatialRelationship.NearestNeighbor,
-            _ => DomainSpatialRelationship.Intersects
-        };
-    }
-
-    private static DomainDistanceUnit ToDomainDistanceUnit(Proto.DistanceUnit unit)
-    {
-        return unit switch
-        {
-            Proto.DistanceUnit.Meters => DomainDistanceUnit.Meters,
-            Proto.DistanceUnit.Feet => DomainDistanceUnit.Feet,
-            Proto.DistanceUnit.Kilometers => DomainDistanceUnit.Kilometers,
-            Proto.DistanceUnit.Miles => DomainDistanceUnit.Miles,
-            _ => DomainDistanceUnit.Meters
-        };
     }
 
     private static StatisticDefinition ToStatisticDefinition(Proto.StatisticDefinition proto)
