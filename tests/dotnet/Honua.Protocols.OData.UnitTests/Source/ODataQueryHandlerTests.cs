@@ -35,40 +35,26 @@ namespace Honua.Server.Tests.Features.Protocols.OData;
 [Protocol(TestProtocols.ODataV4)]
 public sealed class ODataQueryHandlerTests
 {
-    [Theory]
-    [InlineData("/odata/Layers(1)/Features", false)]
-    [InlineData("/odata/Layers(1)/Features/$count", true)]
-    public async Task FeatureQueries_WhenTemporarilyUnavailable_ReturnRetryMetadata(string path, bool countOnly)
+    [UnitTest]
+    public async Task StreamFeatures_WhenTemporarilyUnavailable_ReturnsRetryMetadata()
     {
-        var graphProvider = Substitute.For<IMetadataV2GraphProvider>();
-        graphProvider.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(_ =>
-            ValueTask.FromException<MetadataV2GraphSnapshot>(new ServiceUnavailableException("Temporarily unavailable", 5)));
-        using var services = new ServiceCollection().AddLogging().AddSingleton(graphProvider).BuildServiceProvider();
+        using var services = CreateUnavailableMetadataProvider();
         var context = CreateContext(services);
-        context.Request.Path = path;
-        using var responseBody = new MemoryStream();
-        context.Response.Body = responseBody;
+        context.Request.Path = "/odata/Layers(1)/Features";
+        var result = await CreateStreamingHandler().HandleGetFeaturesAsync(context, layerId: 1);
 
-        var dependencies = new ODataQueryDependencies(
-            Substitute.For<IFeatureReader>(),
-            Substitute.For<IGeometryService>(),
-            Substitute.For<ICrsRegistry>(),
-            new ODataValidationService(new CommonQueryValidator(Options.Create(new LimitsOptions())), Options.Create(new ODataOptions())),
-            new ODataQuerySearchService(null!, null!),
-            Substitute.For<IResponseCache>(),
-            Substitute.For<IETagService>(),
-            Options.Create(new CacheOptions()));
-        var handler = new ODataStreamingQueryHandler(dependencies, Substitute.For<IStreamingFeatureStore>(),
-            NullLogger<ODataStreamingQueryHandler>.Instance);
+        await AssertRetryMetadataAsync(context, result);
+    }
 
-        var result = countOnly
-            ? await handler.HandleGetFeaturesCountAsync(context, layerId: 1)
-            : await handler.HandleGetFeaturesAsync(context, layerId: 1);
-        await result.ExecuteAsync(context);
+    [UnitTest]
+    public async Task CountFeatures_WhenTemporarilyUnavailable_ReturnsRetryMetadata()
+    {
+        using var services = CreateUnavailableMetadataProvider();
+        var context = CreateContext(services);
+        context.Request.Path = "/odata/Layers(1)/Features/$count";
+        var result = await CreateStreamingHandler().HandleGetFeaturesCountAsync(context, layerId: 1);
 
-        context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
-        context.Response.Headers.RetryAfter.ToString().Should().Be("5");
-        context.Response.Headers["Honua-Retryable"].ToString().Should().Be("true");
+        await AssertRetryMetadataAsync(context, result);
     }
 
     [UnitTest]
@@ -265,6 +251,40 @@ public sealed class ODataQueryHandlerTests
         doc.RootElement.GetProperty("value").GetArrayLength().Should().Be(0);
         doc.RootElement.GetProperty("@odata.count").GetInt64().Should().Be(1);
         doc.RootElement.TryGetProperty("@odata.nextLink", out _).Should().BeFalse();
+    }
+
+    private static ServiceProvider CreateUnavailableMetadataProvider()
+    {
+        var graphProvider = Substitute.For<IMetadataV2GraphProvider>();
+        graphProvider.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+            ValueTask.FromException<MetadataV2GraphSnapshot>(new ServiceUnavailableException("Temporarily unavailable", 5)));
+        return new ServiceCollection().AddLogging().AddSingleton(graphProvider).BuildServiceProvider();
+    }
+
+    private static ODataStreamingQueryHandler CreateStreamingHandler()
+    {
+        var dependencies = new ODataQueryDependencies(
+            Substitute.For<IFeatureReader>(),
+            Substitute.For<IGeometryService>(),
+            Substitute.For<ICrsRegistry>(),
+            new ODataValidationService(new CommonQueryValidator(Options.Create(new LimitsOptions())), Options.Create(new ODataOptions())),
+            new ODataQuerySearchService(null!, null!),
+            Substitute.For<IResponseCache>(),
+            Substitute.For<IETagService>(),
+            Options.Create(new CacheOptions()));
+        return new ODataStreamingQueryHandler(dependencies, Substitute.For<IStreamingFeatureStore>(),
+            NullLogger<ODataStreamingQueryHandler>.Instance);
+    }
+
+    private static async Task AssertRetryMetadataAsync(HttpContext context, IResult result)
+    {
+        using var responseBody = new MemoryStream();
+        context.Response.Body = responseBody;
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        context.Response.Headers.RetryAfter.ToString().Should().Be("5");
+        context.Response.Headers["Honua-Retryable"].ToString().Should().Be("true");
     }
 
     private static async Task<ServiceProvider> CreateTenantProviderAsync(string? tenantId, bool includeVisibleSibling)
