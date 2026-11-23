@@ -425,18 +425,11 @@ internal static partial class LayerValidationHelpers
                 TenantScopeHelpers.IsPublicationVisible(context, p, matchedResource, matchedService);
         }
 
-        var (numericPublication, numericAmbiguity) = TryResolveNumericCollection(
-            snapshot,
-            (collectionId, requiredProtocol),
-            (IsTenantVisible, p => IsReadablePublication(context, snapshot, p)));
-        if (TryCreateAmbiguousLayerResult(context, numericAmbiguity) is { } ambiguousResult) return ambiguousResult;
-        publication = numericPublication;
-
         // The id written into a Features or Tiles collection document
         // (service-local id, else path, else resource name) must bind that publication
         // even when another publication's title or name reuses it. A visible advertised
         // match does not fall through to an alias. Maps does not set this flag.
-        if (publication is null && preferAdvertisedCollectionId)
+        if (preferAdvertisedCollectionId)
         {
             publication = SelectMatchingCollectionPublication(
                 snapshot.Graph.Publications,
@@ -450,6 +443,18 @@ internal static partial class LayerValidationHelpers
                      MetadataV2ServiceProtocols.IsProtocolEnabled(serviceForProtocol, requiredProtocol)),
                 publication => !string.IsNullOrWhiteSpace(requiredProtocol) &&
                     MetadataV2ServiceProtocols.IsPreferredPublicationType(requiredProtocol, publication.PublicationType));
+        }
+
+        // A numeric id that is not an advertised collection id resolves by storage layer id first,
+        // then by a layer index that only one readable publication carries.
+        if (publication is null)
+        {
+            var (numericPublication, numericAmbiguity) = TryResolveNumericCollection(
+                snapshot,
+                (collectionId, requiredProtocol),
+                (IsTenantVisible, p => IsReadablePublication(context, snapshot, p)));
+            if (TryCreateAmbiguousLayerResult(context, numericAmbiguity) is { } ambiguousResult) return ambiguousResult;
+            publication = numericPublication;
         }
 
         // Stable IDs must remain addressable even when another publication's display

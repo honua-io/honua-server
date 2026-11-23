@@ -131,6 +131,30 @@ public sealed class StacStorageLayerResolutionTests
         remaining.Should().Equal(healthy);
     }
 
+    [UnitTest]
+    public void SelectSearchTargets_AliasOfAPublicationSharingStorage_StaysSearchable()
+    {
+        var snapshot = Snapshot();
+        var primary = Target(snapshot, "pub.parcels", "resource.parcels");
+        var alias = primary with
+        {
+            Publication = primary.Publication with
+            {
+                Metadata = new MetadataV2ObjectMetadata { Id = "pub.parcels-alias", Name = "parcels-alias" },
+                LayerIndex = CollectionLayerIndex + 1,
+            },
+            LayerIndex = CollectionLayerIndex + 1,
+        };
+
+        var byAlias = SearchEndpoints.SelectSearchTargets([primary, alias], ["parcels-alias"]);
+        var unfiltered = SearchEndpoints.SelectSearchTargets([primary, alias], []);
+
+        alias.StorageLayerId.Should().Be(ParcelsStorageLayerId);
+        byAlias.AmbiguityError.Should().BeNull();
+        byAlias.Targets.Should().Equal(alias);
+        unfiltered.Targets.Should().Equal(primary);
+    }
+
     // Both targets carry the same service layer index, as two services that each publish layer 3 would.
     private static StacV2Lookups.ResolvedStacPublication Target(
         MetadataV2GraphSnapshot snapshot, string publicationId, string resourceId)

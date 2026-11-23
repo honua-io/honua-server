@@ -76,7 +76,26 @@ public sealed class LayerValidationHelpersV2Tests
         primaryByResource["res-b"].Metadata.Id.Should().Be("svc-b");
     }
 
-    private static DefaultHttpContext BuildTwoServiceLayerZeroContext()
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task ValidateCollectionWithAccessV2_AdvertisedIdEqualToAnotherStorageId_BindsTheAdvertisedCollection()
+    {
+        // pub-a advertises collection "11" while res-b's storage layer id is 11.
+        var context = BuildTwoServiceLayerZeroContext(graph => graph with
+        {
+            Publications = graph.Publications
+                .Select(p => p.Metadata.Id == "pub-a-0" ? p with { ServiceLocalId = "11" } : p)
+                .ToArray(),
+        });
+
+        var advertised = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
+            context, "11", AccessScope.Read, ServiceProtocols.OgcFeatures, preferAdvertisedCollectionId: true);
+
+        advertised.IsValid.Should().BeTrue();
+        advertised.Resource!.Metadata.Id.Should().Be("res-a");
+    }
+
+    private static DefaultHttpContext BuildTwoServiceLayerZeroContext(Func<MetadataV2Graph, MetadataV2Graph>? adjust = null)
     {
         var policy = new AccessPolicy { AllowAnonymous = true };
         var graph = new TestMetadataV2GraphBuilder()
@@ -94,6 +113,7 @@ public sealed class LayerValidationHelpersV2Tests
             Services = graph.Services.Select(s => s with { AccessPolicy = policy }).ToArray(),
             Resources = graph.Resources.Select(r => r with { AccessPolicy = policy }).ToArray(),
         };
+        graph = adjust?.Invoke(graph) ?? graph;
 
         var services = new ServiceCollection();
         services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
