@@ -29,6 +29,7 @@ internal sealed class FeatureCacheManager : IFeatureCacheManager
     private static readonly SemaphoreSlim _layerCatalogInitLock = new(1, 1);
     private static readonly ConcurrentDictionary<string, int> _geometryStorageTypeCache = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, int> _hasLayerCatalogCache = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, string> _layerCatalogTableCache = new(StringComparer.Ordinal);
 
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
     private readonly ILogger<FeatureCacheManager> _logger;
@@ -135,7 +136,8 @@ internal sealed class FeatureCacheManager : IFeatureCacheManager
         var stopwatch = Stopwatch.StartNew();
         try
         {
-            var sql = $"SELECT srid FROM {_layerCatalogTable} WHERE layer_id = $1";
+            var catalogTable = _layerCatalogTableCache.GetValueOrDefault(_cacheIdentity, _layerCatalogTable);
+            var sql = $"SELECT srid FROM {catalogTable} WHERE layer_id = $1";
 
             await using var command = new NpgsqlCommand(sql, connection);
             command.Parameters.AddWithValue(layerId);
@@ -288,20 +290,28 @@ internal sealed class FeatureCacheManager : IFeatureCacheManager
     {
         try
         {
+            // The configured schema holds the registry once it has been adopted there; feature tables in a
+            // schema without its own registry keep reading the default honua catalog.
             const string sql = """
-                SELECT EXISTS (
-                    SELECT 1
-                    FROM information_schema.tables
-                    WHERE table_schema = @schema
-                      AND table_name = 'layers'
-                )
+                SELECT table_schema
+                FROM information_schema.tables
+                WHERE table_name = 'layers'
+                  AND table_schema IN (@schema, 'honua')
+                ORDER BY table_schema = @schema DESC
+                LIMIT 1
                 """;
 
             await using var command = new NpgsqlCommand(sql, connection);
             command.Parameters.AddWithValue("schema", _layerCatalogSchema);
 
-            var result = await command.ExecuteScalarAsync(cancellationToken);
-            var available = (bool)result!;
+            var resolvedSchema = await command.ExecuteScalarAsync(cancellationToken) as string;
+            var available = resolvedSchema is not null;
+            if (available)
+            {
+                var quotedSchema = global::Honua.Db.Postgres.Features.Infrastructure.SchemaSearchPath.ValidateAndQuote(resolvedSchema!);
+                _layerCatalogTableCache[_cacheIdentity] = $"{quotedSchema}.\"layers\"";
+            }
+
             _hasLayerCatalogCache[_cacheIdentity] = available ? 1 : 0;
 
             return available;
