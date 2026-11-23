@@ -175,7 +175,6 @@ public sealed class McpMrtrPublishToolTests
         OperationInstanceId = "opinst-1",
         OperationId = PublishServiceTool.PublishOperationId,
         CorrelationId = "corr-1",
-        HandleId = "handle-1",
         Status = OperationHandleStatus.RequiresApproval,
         ProposalId = ProposalId,
         CreatedAt = DateTimeOffset.UnixEpoch,

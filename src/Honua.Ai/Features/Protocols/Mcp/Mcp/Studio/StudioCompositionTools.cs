@@ -47,6 +47,11 @@ internal sealed class AddStudioLayerTool : StudioCompositionToolBase, IMcpTool
         var principal = await EnsureAuthorizedAsync(
                 httpContext, OperatorOperation.Create, StudioAuthorizationOperation.UpdateDraft, cancellationToken)
             .ConfigureAwait(false);
+        if (await TryResumeUpdateAsync(httpContext, principal, cancellationToken).ConfigureAwait(false) is { } resumed)
+        {
+            return resumed;
+        }
+
         var lifecycleService = RequireLifecycleService(httpContext);
 
         var argument = McpToolHelpers.ParseArguments(arguments, StudioMcpJsonContext.Default.McpStudioAddLayerArgument);
@@ -74,7 +79,7 @@ internal sealed class AddStudioLayerTool : StudioCompositionToolBase, IMcpTool
             body => StudioCompositionBodyEditor.AddLayer(body, layer, argument.BeforeId),
             cancellationToken).ConfigureAwait(false);
 
-        return McpToolHelpers.SuccessResult(updated, StudioJsonContext.Default.StudioPackageDraft);
+        return updated.ToMcpResult();
     }
 
     internal static long RequireGeneration(long? generation) => generation
@@ -118,6 +123,11 @@ internal sealed class RemoveStudioLayerTool : StudioCompositionToolBase, IMcpToo
         var principal = await EnsureAuthorizedAsync(
                 httpContext, OperatorOperation.Create, StudioAuthorizationOperation.UpdateDraft, cancellationToken)
             .ConfigureAwait(false);
+        if (await TryResumeUpdateAsync(httpContext, principal, cancellationToken).ConfigureAwait(false) is { } resumed)
+        {
+            return resumed;
+        }
+
         var lifecycleService = RequireLifecycleService(httpContext);
 
         var argument = McpToolHelpers.ParseArguments(arguments, StudioMcpJsonContext.Default.McpStudioRemoveLayerArgument);
@@ -133,7 +143,7 @@ internal sealed class RemoveStudioLayerTool : StudioCompositionToolBase, IMcpToo
             envelope => StudioCompositionDocumentEditor.RemoveLayer(envelope, argument.LayerId!),
             cancellationToken).ConfigureAwait(false);
 
-        return McpToolHelpers.SuccessResult(updated, StudioJsonContext.Default.StudioPackageDraft);
+        return updated.ToMcpResult();
     }
 }
 
@@ -174,6 +184,11 @@ internal sealed class SetStudioLayerStyleTool : StudioCompositionToolBase, IMcpT
         var principal = await EnsureAuthorizedAsync(
                 httpContext, OperatorOperation.Create, StudioAuthorizationOperation.UpdateDraft, cancellationToken)
             .ConfigureAwait(false);
+        if (await TryResumeUpdateAsync(httpContext, principal, cancellationToken).ConfigureAwait(false) is { } resumed)
+        {
+            return resumed;
+        }
+
         var lifecycleService = RequireLifecycleService(httpContext);
 
         var argument = McpToolHelpers.ParseArguments(arguments, StudioMcpJsonContext.Default.McpStudioSetLayerStyleArgument);
@@ -195,7 +210,7 @@ internal sealed class SetStudioLayerStyleTool : StudioCompositionToolBase, IMcpT
                 body => StudioCompositionBodyEditor.SetLayerStyleRef(body, argument.LayerId!, argument.StyleRef),
                 cancellationToken).ConfigureAwait(false);
 
-        return McpToolHelpers.SuccessResult(updated, StudioJsonContext.Default.StudioPackageDraft);
+        return updated.ToMcpResult();
     }
 
     private static bool RequestsInlineStyle(McpStudioSetLayerStyleArgument argument)
@@ -251,6 +266,11 @@ internal sealed class SetStudioLayerVisibilityTool : StudioCompositionToolBase, 
         var principal = await EnsureAuthorizedAsync(
                 httpContext, OperatorOperation.Create, StudioAuthorizationOperation.UpdateDraft, cancellationToken)
             .ConfigureAwait(false);
+        if (await TryResumeUpdateAsync(httpContext, principal, cancellationToken).ConfigureAwait(false) is { } resumed)
+        {
+            return resumed;
+        }
+
         var lifecycleService = RequireLifecycleService(httpContext);
 
         var argument = McpToolHelpers.ParseArguments(
@@ -273,7 +293,7 @@ internal sealed class SetStudioLayerVisibilityTool : StudioCompositionToolBase, 
             body => StudioCompositionBodyEditor.SetLayerVisibility(body, argument.LayerId!, visible),
             cancellationToken).ConfigureAwait(false);
 
-        return McpToolHelpers.SuccessResult(updated, StudioJsonContext.Default.StudioPackageDraft);
+        return updated.ToMcpResult();
     }
 }
 
@@ -312,6 +332,11 @@ internal sealed class SetStudioViewTool : StudioCompositionToolBase, IMcpTool
         var principal = await EnsureAuthorizedAsync(
                 httpContext, OperatorOperation.Create, StudioAuthorizationOperation.UpdateDraft, cancellationToken)
             .ConfigureAwait(false);
+        if (await TryResumeUpdateAsync(httpContext, principal, cancellationToken).ConfigureAwait(false) is { } resumed)
+        {
+            return resumed;
+        }
+
         var lifecycleService = RequireLifecycleService(httpContext);
 
         var argument = McpToolHelpers.ParseArguments(arguments, StudioMcpJsonContext.Default.McpStudioSetViewArgument);
@@ -334,7 +359,7 @@ internal sealed class SetStudioViewTool : StudioCompositionToolBase, IMcpTool
             body => StudioCompositionViewEditor.MergeView(body, view),
             cancellationToken).ConfigureAwait(false);
 
-        return McpToolHelpers.SuccessResult(updated, StudioJsonContext.Default.StudioPackageDraft);
+        return updated.ToMcpResult();
     }
 }
 
@@ -373,6 +398,11 @@ internal sealed class AddStudioWidgetTool : StudioCompositionToolBase, IMcpTool
         var principal = await EnsureAuthorizedAsync(
                 httpContext, OperatorOperation.Create, StudioAuthorizationOperation.UpdateDraft, cancellationToken)
             .ConfigureAwait(false);
+        if (await TryResumeUpdateAsync(httpContext, principal, cancellationToken).ConfigureAwait(false) is { } resumed)
+        {
+            return resumed;
+        }
+
         var lifecycleService = RequireLifecycleService(httpContext);
 
         var argument = McpToolHelpers.ParseArguments(arguments, StudioMcpJsonContext.Default.McpStudioAddWidgetArgument);
@@ -403,7 +433,7 @@ internal sealed class AddStudioWidgetTool : StudioCompositionToolBase, IMcpTool
             body => StudioCompositionBodyEditor.AddWidget(body, widget),
             cancellationToken).ConfigureAwait(false);
 
-        return McpToolHelpers.SuccessResult(updated, StudioJsonContext.Default.StudioPackageDraft);
+        return updated.ToMcpResult();
     }
 }
 
@@ -442,6 +472,11 @@ internal sealed class RemoveStudioWidgetTool : StudioCompositionToolBase, IMcpTo
         var principal = await EnsureAuthorizedAsync(
                 httpContext, OperatorOperation.Create, StudioAuthorizationOperation.UpdateDraft, cancellationToken)
             .ConfigureAwait(false);
+        if (await TryResumeUpdateAsync(httpContext, principal, cancellationToken).ConfigureAwait(false) is { } resumed)
+        {
+            return resumed;
+        }
+
         var lifecycleService = RequireLifecycleService(httpContext);
 
         var argument = McpToolHelpers.ParseArguments(arguments, StudioMcpJsonContext.Default.McpStudioRemoveWidgetArgument);
@@ -457,7 +492,7 @@ internal sealed class RemoveStudioWidgetTool : StudioCompositionToolBase, IMcpTo
             body => StudioCompositionBodyEditor.RemoveWidget(body, argument.WidgetId!),
             cancellationToken).ConfigureAwait(false);
 
-        return McpToolHelpers.SuccessResult(updated, StudioJsonContext.Default.StudioPackageDraft);
+        return updated.ToMcpResult();
     }
 }
 
@@ -502,6 +537,11 @@ internal sealed class BindStudioInteractionTool : StudioCompositionToolBase, IMc
         var principal = await EnsureAuthorizedAsync(
                 httpContext, OperatorOperation.Create, StudioAuthorizationOperation.UpdateDraft, cancellationToken)
             .ConfigureAwait(false);
+        if (await TryResumeUpdateAsync(httpContext, principal, cancellationToken).ConfigureAwait(false) is { } resumed)
+        {
+            return resumed;
+        }
+
         var lifecycleService = RequireLifecycleService(httpContext);
 
         var argument = McpToolHelpers.ParseArguments(arguments, StudioMcpJsonContext.Default.McpStudioBindInteractionArgument);
@@ -514,7 +554,7 @@ internal sealed class BindStudioInteractionTool : StudioCompositionToolBase, IMc
             body => StudioCompositionBodyEditor.BindInteraction(body, interaction),
             cancellationToken).ConfigureAwait(false);
 
-        return McpToolHelpers.SuccessResult(updated, StudioJsonContext.Default.StudioPackageDraft);
+        return updated.ToMcpResult();
     }
 
     private static StudioInteraction BuildInteraction(McpStudioInteractionInput? input)
@@ -621,6 +661,11 @@ internal sealed class RemoveStudioInteractionTool : StudioCompositionToolBase, I
         var principal = await EnsureAuthorizedAsync(
                 httpContext, OperatorOperation.Create, StudioAuthorizationOperation.UpdateDraft, cancellationToken)
             .ConfigureAwait(false);
+        if (await TryResumeUpdateAsync(httpContext, principal, cancellationToken).ConfigureAwait(false) is { } resumed)
+        {
+            return resumed;
+        }
+
         var lifecycleService = RequireLifecycleService(httpContext);
 
         var argument = McpToolHelpers.ParseArguments(arguments, StudioMcpJsonContext.Default.McpStudioRemoveInteractionArgument);
@@ -642,7 +687,7 @@ internal sealed class RemoveStudioInteractionTool : StudioCompositionToolBase, I
             body => StudioCompositionBodyEditor.RemoveInteraction(body, argument.InteractionId!),
             cancellationToken).ConfigureAwait(false);
 
-        return McpToolHelpers.SuccessResult(updated, StudioJsonContext.Default.StudioPackageDraft);
+        return updated.ToMcpResult();
     }
 }
 
@@ -687,6 +732,11 @@ internal sealed class AddStudioControlTool : StudioCompositionToolBase, IMcpTool
         var principal = await EnsureAuthorizedAsync(
                 httpContext, OperatorOperation.Create, StudioAuthorizationOperation.UpdateDraft, cancellationToken)
             .ConfigureAwait(false);
+        if (await TryResumeUpdateAsync(httpContext, principal, cancellationToken).ConfigureAwait(false) is { } resumed)
+        {
+            return resumed;
+        }
+
         var lifecycleService = RequireLifecycleService(httpContext);
 
         var argument = McpToolHelpers.ParseArguments(arguments, StudioMcpJsonContext.Default.McpStudioAddControlArgument);
@@ -699,7 +749,7 @@ internal sealed class AddStudioControlTool : StudioCompositionToolBase, IMcpTool
             body => StudioCompositionBodyEditor.AddControl(body, control),
             cancellationToken).ConfigureAwait(false);
 
-        return McpToolHelpers.SuccessResult(updated, StudioJsonContext.Default.StudioPackageDraft);
+        return updated.ToMcpResult();
     }
 
     private static StudioCompositionControl BuildControl(McpStudioControlInput? input)
@@ -788,6 +838,11 @@ internal sealed class RemoveStudioControlTool : StudioCompositionToolBase, IMcpT
         var principal = await EnsureAuthorizedAsync(
                 httpContext, OperatorOperation.Create, StudioAuthorizationOperation.UpdateDraft, cancellationToken)
             .ConfigureAwait(false);
+        if (await TryResumeUpdateAsync(httpContext, principal, cancellationToken).ConfigureAwait(false) is { } resumed)
+        {
+            return resumed;
+        }
+
         var lifecycleService = RequireLifecycleService(httpContext);
 
         var argument = McpToolHelpers.ParseArguments(arguments, StudioMcpJsonContext.Default.McpStudioRemoveControlArgument);
@@ -810,6 +865,6 @@ internal sealed class RemoveStudioControlTool : StudioCompositionToolBase, IMcpT
             body => StudioCompositionBodyEditor.RemoveControl(body, argument.ControlId!, cascade),
             cancellationToken).ConfigureAwait(false);
 
-        return McpToolHelpers.SuccessResult(updated, StudioJsonContext.Default.StudioPackageDraft);
+        return updated.ToMcpResult();
     }
 }

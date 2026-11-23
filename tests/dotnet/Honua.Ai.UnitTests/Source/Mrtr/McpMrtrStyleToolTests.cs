@@ -113,7 +113,7 @@ public sealed class McpMrtrStyleToolTests
 
     private static OperationHandle Handle(OperationHandleStatus status) => new()
     {
-        OperationInstanceId = "opinst-1", OperationId = "style.apply-preset", CorrelationId = "corr-1", HandleId = "handle-1",
+        OperationInstanceId = "opinst-1", OperationId = "style.apply-preset", CorrelationId = "corr-1",
         Status = status, ProposalId = "prop-publish-1", CreatedAt = DateTimeOffset.UnixEpoch, UpdatedAt = DateTimeOffset.UnixEpoch,
     };
 
