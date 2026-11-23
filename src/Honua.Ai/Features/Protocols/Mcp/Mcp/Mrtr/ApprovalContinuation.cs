@@ -101,6 +101,11 @@ internal static class ApprovalContinuation
                 ?? throw new GeoprocessingPreconditionFailedException(output.Message ?? "The proposal is still pending.");
         }
 
+        return StatusResult(output);
+    }
+
+    private static McpToolsCallResult StatusResult(McpOperationToolOutput output)
+    {
         var result = McpToolHelpers.SuccessResult(output, McpJsonContext.Default.McpOperationToolOutput);
         result.IsError = output.Status is nameof(OperationHandleStatus.Failed)
             or nameof(OperationHandleStatus.Rejected) or nameof(OperationHandleStatus.Cancelled)
