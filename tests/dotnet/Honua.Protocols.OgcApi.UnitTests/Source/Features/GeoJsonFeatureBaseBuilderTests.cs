@@ -247,4 +247,40 @@ public sealed class GeoJsonFeatureBaseBuilderTests(ITestOutputHelper output)
         declared.Should().BeLessThanOrEqualTo(200_000,
             "the ordinary declared-only response should avoid optional attribute bookkeeping");
     }
+
+    [Fact]
+    public void Create_ExplicitNullIdentifier_StaysNullForOgc()
+    {
+        var result = BuildWithNullIdentifier(new GeoJsonFeatureBuildOptions(IncludeObjectIdProperty: true));
+
+        result.Properties["public_id"].Should().BeNull(
+            "OGC CSV must tell an explicitly stored null from a missing identifier");
+    }
+
+    [Fact]
+    public void Create_ExplicitNullIdentifier_UsesCanonicalIdForFeatureServer()
+    {
+        var result = BuildWithNullIdentifier(
+            new GeoJsonFeatureBuildOptions(IncludeObjectIdProperty: true, ResolveIdFromProperties: true));
+
+        result.Properties["public_id"].Should().Be(902L);
+    }
+
+    private static GeoJsonFeatureBase BuildWithNullIdentifier(GeoJsonFeatureBuildOptions options)
+    {
+        var resource = new MetadataV2Object
+        {
+            SchemaFields =
+            [
+                new() { Name = "public_id", Type = MetadataV2FieldType.String, SemanticRoles = ["id.primary"] },
+                new() { Name = "name", Type = MetadataV2FieldType.String },
+            ]
+        };
+        var attributes = new Dictionary<string, object?>
+        {
+            ["public_id"] = null,
+            ["name"] = "null identifier",
+        }.ToImmutableDictionary();
+        return GeoJsonFeatureBaseBuilder.Create(Feature.Create(902, null, attributes), resource, options);
+    }
 }

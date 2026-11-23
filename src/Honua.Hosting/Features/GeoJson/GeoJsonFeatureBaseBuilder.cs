@@ -85,6 +85,9 @@ internal static partial class GeoJsonFeatureBaseBuilder
         var properties = new Dictionary<string, object?>(capacity, StringComparer.Ordinal);
         var shouldProjectAll = projectedProperties is null;
         var shouldIncludeObjectId = options.IncludeObjectIdProperty;
+        // Only FeatureServer resolves identity from properties and needs a null OID replaced;
+        // OGC and WFS keep an explicitly stored null so CSV can tell it from a missing key.
+        var canonicalizeNullObjectId = options.ResolveIdFromProperties;
 
         var declaredAttributeFields = schema.DeclaredAttributeFields;
         var visibleAttributeFields = schema.VisibleAttributeFields;
@@ -107,7 +110,7 @@ internal static partial class GeoJsonFeatureBaseBuilder
 
             if (attributes.TryGetValue(fieldName, out var value))
             {
-                properties[fieldName] = isObjectIdField && shouldIncludeObjectId
+                properties[fieldName] = isObjectIdField && shouldIncludeObjectId && canonicalizeNullObjectId
                     ? UseCanonicalIdForNull(value, featureId)
                     : CoerceProperty(fieldName, value, schema);
             }
@@ -125,7 +128,9 @@ internal static partial class GeoJsonFeatureBaseBuilder
                 {
                     if (shouldIncludeObjectId && !properties.ContainsKey(fieldName))
                     {
-                        properties[fieldName] = UseCanonicalIdForNull(value, featureId);
+                        properties[fieldName] = canonicalizeNullObjectId
+                            ? UseCanonicalIdForNull(value, featureId)
+                            : value ?? featureId;
                     }
 
                     continue;
