@@ -430,7 +430,7 @@ public sealed class StacFilterHelpersTests
     [UnitTest]
     public void IsValidDatetimeSyntax_WithSingleOpenInterval_ReturnsTrue()
     {
-        foreach (var datetime in new[] { "../2023-01-02T00:00:00Z", "2023-01-02T00:00:00Z/.." })
+        foreach (var datetime in new[] { "../2023-01-02T00:00:00Z", "2023-01-02T00:00:00Z/..", "/2023-01-02T00:00:00Z", "2023-01-02T00:00:00Z/" })
         {
             StacFilterHelpers.IsValidDatetimeSyntax(datetime)
                 .Should().BeTrue("'{0}' is a valid half-bounded interval", datetime);
@@ -446,7 +446,7 @@ public sealed class StacFilterHelpersTests
                 new MetadataV2Field { Name = "timestamp", Type = MetadataV2FieldType.DateTime }
             ]);
 
-        var filter = StacFilterHelpers.ParseDatetime("../2023-01-02T00:00:00Z", resource);
+        var filter = StacFilterHelpers.ParseDatetime("/2023-01-02T00:00:00Z", resource);
 
         filter.Should().NotBeNull();
         var value = filter!.Value;
@@ -463,12 +463,29 @@ public sealed class StacFilterHelpersTests
                 new MetadataV2Field { Name = "timestamp", Type = MetadataV2FieldType.DateTime }
             ]);
 
-        var filter = StacFilterHelpers.ParseDatetime("2023-01-02T00:00:00Z/..", resource);
+        var filter = StacFilterHelpers.ParseDatetime("2023-01-02T00:00:00Z/", resource);
 
         filter.Should().NotBeNull();
         var value = filter!.Value;
         value.Start.Should().Be(DateTimeOffset.Parse("2023-01-02T00:00:00Z", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal));
         value.End.Should().BeNull();
+    }
+
+    [UnitTest]
+    public void ResolveTemporalField_WithExactTimestampFallbackFields_ReturnsStartAndEnd()
+    {
+        // exactTypes layers declare TIMESTAMPTZ columns as TimestampOffset.
+        var resource = CreateResource(
+            [
+                new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, Nullable = false },
+                new MetadataV2Field { Name = "start_datetime", Type = MetadataV2FieldType.TimestampOffset },
+                new MetadataV2Field { Name = "end_datetime", Type = MetadataV2FieldType.TimestampOffset }
+            ]);
+
+        var startField = StacFilterHelpers.ResolveTemporalField(resource, out var endField);
+
+        startField.Should().Be("start_datetime");
+        endField.Should().Be("end_datetime");
     }
 
     private static MetadataV2Object CreateResource(MetadataV2Field[] fields)

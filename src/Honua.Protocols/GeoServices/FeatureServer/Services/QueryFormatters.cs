@@ -59,11 +59,13 @@ internal sealed class QueryFormatter
     {
         ArgumentNullException.ThrowIfNull(resource);
 
-        var effectiveLimits = GeometryOutputProcessor.CreateEffectiveLimits(
-            _geometryLimits,
-            geometryPrecision,
-            maxAllowableOffset,
-            forceSimplify: maxAllowableOffset is > 0);
+        var effectiveLimits = GeometryOutputProcessor.ForGeometrySrid(
+            GeometryOutputProcessor.CreateEffectiveLimits(
+                _geometryLimits,
+                geometryPrecision,
+                maxAllowableOffset,
+                forceSimplify: maxAllowableOffset is > 0),
+            outputSrid ?? resource.ReadSrid() ?? SpatialReference.WGS84.Wkid);
 
         return format.ToLowerInvariant() switch
         {
@@ -72,6 +74,7 @@ internal sealed class QueryFormatter
                 {
                     ReturnGeometry = returnGeometry,
                     OutputSrid = outputSrid,
+                    RequestedOutputSrid = requestedOutputSrid,
                     ReturnZ = returnZ,
                     ReturnM = returnM,
                     GeometryPrecision = geometryPrecision,
@@ -356,7 +359,7 @@ internal sealed class QueryFormatter
             // returnDistinctValues has no stable OID; do not force-append it.
             if (!suppressObjectId)
             {
-                if (!all.ContainsKey(objectIdFieldName))
+                if (!all.TryGetValue(objectIdFieldName, out var storedObjectId) || storedObjectId is null)
                 {
                     all[objectIdFieldName] = objectIdValue;
                 }
@@ -373,7 +376,7 @@ internal sealed class QueryFormatter
         if (!suppressObjectId)
         {
             filtered[objectIdFieldName] = attributes.TryGetValue(objectIdFieldName, out object? objectIdFromAttributes)
-                ? GeoServicesAttributeProjection.ToEsriValue(objectIdFromAttributes)
+                ? GeoServicesAttributeProjection.ToEsriValue(objectIdFromAttributes) ?? objectIdValue
                 : objectIdValue;
         }
 
@@ -400,6 +403,11 @@ internal sealed class QueryFormatter
                 filtered[name] = GeoServicesAttributeProjection.ToEsriValue(value);
                 break;
             }
+        }
+
+        if (!suppressObjectId && filtered[objectIdFieldName] is null)
+        {
+            filtered[objectIdFieldName] = objectIdValue;
         }
 
         return filtered;
@@ -952,7 +960,14 @@ internal sealed class StreamingQueryFormatter
     {
         _geometryLimits = limitsOptions?.Value?.Geometry ?? new GeometryLimits();
         _geoParquetLimits = (limitsOptions?.Value?.GeoParquet ?? new GeoParquetLimits()).ForQuery();
+        PbfFormatter = new PbfQueryFormatter(limitsOptions!);
     }
+
+    internal PbfQueryFormatter PbfFormatter { get; }
+
+    internal GeometryLimits GeometryLimits => _geometryLimits;
+
+    internal GeoParquetLimits GeoParquetLimits => _geoParquetLimits;
 
     public Task StreamAsGeoServicesJsonAsync(
         IAsyncEnumerable<Feature> features,
@@ -1057,11 +1072,13 @@ internal sealed class StreamingQueryFormatter
             }
         }
 
-        var effectiveLimits = GeometryOutputProcessor.CreateEffectiveLimits(
-            _geometryLimits,
-            geometryPrecision,
-            maxAllowableOffset,
-            forceSimplify: maxAllowableOffset is > 0);
+        var effectiveLimits = GeometryOutputProcessor.ForGeometrySrid(
+            GeometryOutputProcessor.CreateEffectiveLimits(
+                _geometryLimits,
+                geometryPrecision,
+                maxAllowableOffset,
+                forceSimplify: maxAllowableOffset is > 0),
+            srid);
 
         writer.WriteStartArray("features");
         var featuresSinceFlush = 0;
@@ -1166,11 +1183,13 @@ internal sealed class StreamingQueryFormatter
 
         writer.WriteStartArray("features");
 
-        var effectiveLimits = GeometryOutputProcessor.CreateEffectiveLimits(
-            _geometryLimits,
-            geometryPrecision,
-            maxAllowableOffset,
-            forceSimplify: maxAllowableOffset is > 0);
+        var effectiveLimits = GeometryOutputProcessor.ForGeometrySrid(
+            GeometryOutputProcessor.CreateEffectiveLimits(
+                _geometryLimits,
+                geometryPrecision,
+                maxAllowableOffset,
+                forceSimplify: maxAllowableOffset is > 0),
+            SpatialReference.WGS84.Wkid);
         var featuresSinceFlush = 0;
 
         while (hasFeature)
@@ -1257,6 +1276,11 @@ internal sealed class StreamingQueryFormatter
                 if (string.Equals(fieldName, objectIdFieldName, StringComparison.OrdinalIgnoreCase))
                 {
                     objectIdWritten = true;
+                    var objectId = kvp.Value is null or JsonElement { ValueKind: JsonValueKind.Null }
+                        ? GeoServicesObjectIdFieldResolver.ResolveObjectIdValue(feature, objectIdFieldName)
+                        : kvp.Value;
+                    WriteJsonValue(writer, fieldName, objectId, stringifyComplexValues: true, temporalFieldTypes, cancellationToken);
+                    continue;
                 }
 
                 WriteJsonValue(writer, fieldName, kvp.Value, stringifyComplexValues: true, temporalFieldTypes, cancellationToken);
@@ -1392,7 +1416,8 @@ internal sealed class StreamingQueryFormatter
 
     private static HashSet<string>? CreateFieldLookup(string[]? outFields)
     {
-        if (outFields == null || outFields.Length == 0)
+        if (outFields == null || outFields.Length == 0 ||
+            (outFields.Length == 1 && outFields[0].Equals("*", StringComparison.Ordinal)))
         {
             return null;
         }

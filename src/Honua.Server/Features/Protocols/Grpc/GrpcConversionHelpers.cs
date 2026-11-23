@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Globalization;
+using System.Text.Json;
 using Google.Protobuf;
 using Grpc.Core;
 using Google.Protobuf.Collections;
@@ -164,29 +166,33 @@ internal static class GrpcConversionHelpers
             return null;
         }
 
-        if (spatialReference.Wkid > 0)
-        {
-            return spatialReference.Wkid;
-        }
-
         if (spatialReference.LatestWkid > 0)
         {
             return spatialReference.LatestWkid;
         }
 
+        if (spatialReference.Wkid > 0)
+        {
+            return spatialReference.Wkid;
+        }
+
         return null;
     }
 
-    public static GeometryLimits CreateEffectiveGeometryLimits(GeometryLimits baseLimits, Proto.QueryFeaturesRequest request)
+    // geometrySrid is the SRID the response geometries are in (out_sr, else the layer's).
+    public static GeometryLimits CreateEffectiveGeometryLimits(
+        GeometryLimits baseLimits, Proto.QueryFeaturesRequest request, int? geometrySrid = null)
     {
         var precisionOverride = request.GeometryPrecision > 0 ? (int?)request.GeometryPrecision : null;
         var simplifyToleranceOverride = request.MaxAllowableOffset > 0 ? (double?)request.MaxAllowableOffset : null;
 
-        return GeometryOutputProcessor.CreateEffectiveLimits(
-            baseLimits,
-            precisionOverride,
-            simplifyToleranceOverride,
-            forceSimplify: simplifyToleranceOverride.HasValue);
+        return GeometryOutputProcessor.ForGeometrySrid(
+            GeometryOutputProcessor.CreateEffectiveLimits(
+                baseLimits,
+                precisionOverride,
+                simplifyToleranceOverride,
+                forceSimplify: simplifyToleranceOverride.HasValue),
+            geometrySrid);
     }
 
     public static Proto.Feature ToProtoFeature(
@@ -359,10 +365,54 @@ internal static class GrpcConversionHelpers
                 av.BoolValue = b;
                 break;
             case DateTime dt:
-                av.DatetimeValue = new DateTimeOffset(dt, TimeSpan.Zero).ToUnixTimeMilliseconds();
+                av.DatetimeValue = ToUnixMilliseconds(dt);
                 break;
             case DateTimeOffset dto:
                 av.DatetimeValue = dto.ToUnixTimeMilliseconds();
+                break;
+            case DateOnly dateOnly:
+                av.StringValue = GrpcTypedValues.FormatDate(dateOnly);
+                break;
+            case TimeOnly timeOnly:
+                av.StringValue = GrpcTypedValues.FormatTime(timeOnly);
+                break;
+            case Guid guid:
+                av.StringValue = guid.ToString("D", CultureInfo.InvariantCulture);
+                break;
+            case JsonElement jsonElement:
+                switch (jsonElement.ValueKind)
+                {
+                    case JsonValueKind.Null:
+                    case JsonValueKind.Undefined:
+                        av.NullValue = Proto.NullValue.NullValue;
+                        break;
+                    case JsonValueKind.String:
+                        av.StringValue = jsonElement.GetString() ?? string.Empty;
+                        break;
+                    case JsonValueKind.Number:
+                        if (jsonElement.TryGetInt64(out var lVal))
+                        {
+                            av.Int64Value = lVal;
+                        }
+                        else if (jsonElement.TryGetDouble(out var dVal))
+                        {
+                            av.DoubleValue = dVal;
+                        }
+                        else
+                        {
+                            av.StringValue = jsonElement.GetRawText();
+                        }
+                        break;
+                    case JsonValueKind.True:
+                        av.BoolValue = true;
+                        break;
+                    case JsonValueKind.False:
+                        av.BoolValue = false;
+                        break;
+                    default:
+                        av.StringValue = jsonElement.GetRawText();
+                        break;
+                }
                 break;
             case byte[] bytes:
                 av.BytesValue = ByteString.CopyFrom(bytes);
@@ -373,11 +423,40 @@ internal static class GrpcConversionHelpers
             case decimal dec:
                 av.DoubleValue = (double)dec;
                 break;
+            case IFormattable formattable:
+                av.StringValue = formattable.ToString(null, CultureInfo.InvariantCulture);
+                break;
             default:
                 av.StringValue = GrpcTypedValues.ToInvariantText(value);
                 break;
         }
         return av;
+    }
+
+    // Local times are converted; unspecified ones are stored UTC, as every other read path treats them.
+    internal static long ToUnixMilliseconds(DateTime value) => new DateTimeOffset(
+        value.Kind == DateTimeKind.Local ? value.ToUniversalTime() : DateTime.SpecifyKind(value, DateTimeKind.Utc))
+        .ToUnixTimeMilliseconds();
+
+    // Features carry the object ID as their id, so its field is declared unless the caller passes
+    // none (distinct rows have no object ID, as on FeatureServer).
+    internal static IReadOnlyList<MetadataV2Field> SelectResponseFields(
+        IReadOnlyList<MetadataV2Field> schemaFields,
+        ImmutableArray<string>? outFields,
+        string? objectIdFieldName)
+    {
+        if (outFields is not { IsDefaultOrEmpty: false } requested)
+        {
+            return schemaFields;
+        }
+
+        var names = new HashSet<string>(requested, StringComparer.OrdinalIgnoreCase);
+        if (objectIdFieldName is { Length: > 0 })
+        {
+            names.Add(objectIdFieldName);
+        }
+
+        return schemaFields.Where(field => names.Contains(field.Name)).ToArray();
     }
 
     private static Feature ToDomainFeature(Proto.Feature feature, bool requireId)
@@ -513,7 +592,20 @@ internal static class GrpcConversionHelpers
         return proto;
     }
 
-    private static Proto.Geometry ToProtoGeometry(byte[] wkb, GeometryLimits? geometryLimits)
+    internal static Proto.Geometry ToProtoGeometry(byte[] wkb, GeometryLimits? geometryLimits)
+    {
+        // Without simplification the stored WKB maps straight onto the response geometry.
+        if (geometryLimits is not { SimplifyTolerance: > 0 }
+            && GrpcWkbProjection.Project(wkb, geometryLimits?.MaxCoordinatePrecision ?? -1) is { } projected)
+        {
+            return projected;
+        }
+
+        return ToProtoGeometryThroughNts(wkb, geometryLimits);
+    }
+
+    // The general path: decode, apply simplification and precision limits, then project.
+    internal static Proto.Geometry ToProtoGeometryThroughNts(byte[] wkb, GeometryLimits? geometryLimits)
     {
         var geometry = WkbReader.Read(wkb);
         if (geometryLimits != null)
@@ -763,19 +855,7 @@ internal static class GrpcConversionHelpers
     }
 
     private static int? ResolveSpatialFilterSrid(Proto.SpatialReference? spatialReference)
-    {
-        if (spatialReference == null)
-        {
-            return null;
-        }
-
-        if (spatialReference.Wkid > 0)
-        {
-            return spatialReference.Wkid;
-        }
-
-        return spatialReference.LatestWkid > 0 ? spatialReference.LatestWkid : null;
-    }
+        => TryResolveOutputSrid(spatialReference);
 
     private static void TryProjectGeometryCollection(GeometryCollection collection, Proto.Geometry proto)
     {

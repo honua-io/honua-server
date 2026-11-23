@@ -5,6 +5,7 @@ using System.ComponentModel.DataAnnotations;
 using Asp.Versioning.Builder;
 using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.Identity.Domain;
+using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Server.Features.Admin.Models;
 using Honua.Infrastructure.Authentication;
@@ -15,6 +16,7 @@ using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using Honua.Server.Features.Admin.Services;
 using Honua.Server.Features.Infrastructure.Configuration;
+using Honua.Server.Features.Operations;
 
 namespace Honua.Server.Features.Admin;
 
@@ -62,54 +64,54 @@ internal static partial class OidcProviderEndpoints
             // already-configured providers keeps working regardless of edition.
             .AddEndpointFilter(ApplyProviderEntitlementGatesAsync);
 
-        group.MapGet("/", HandleListProviders)
-            .WithDisplayName("List OIDC Providers")
-            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }));
+        var list = AdminHttpOperationRouteBinding.ForAccess("admin.oidc-provider.list", "/oidc/providers");
+        group.MapMethods(list.RoutePattern, list.Methods, HandleListProviders)
+            .WithAdminOperation(list.Definition).WithDisplayName("List OIDC Providers");
 
-        group.MapPost("/", HandleCreateProvider)
-            .WithDisplayName("Create OIDC Provider")
+        var create = AdminHttpOperationRouteBinding.ForAccess("admin.oidc-provider.create", "/oidc/providers");
+        group.MapMethods(create.RoutePattern, create.Methods, HandleCreateProvider)
+            .WithAdminOperation(create.Definition).WithDisplayName("Create OIDC Provider")
             .Produces<ApiResponse<OidcProviderResponse>>(StatusCodes.Status201Created)
             .Produces<ApiResponse<object>>(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status500InternalServerError)
             .RequireAdminCredentialManagementAuthorization()
             .RefuseWhenProcessLocalOnSeveralTasks<IOidcProviderStore, InMemoryOidcProviderStore>(ProviderSettingsName)
-            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }))
             .WithMetadata(CreateProviderRoute.Instance);
 
-        group.MapGet("/{id:guid}", HandleGetProvider)
-            .WithDisplayName("Get OIDC Provider")
-            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }));
+        var get = AdminHttpOperationRouteBinding.ForAccess("admin.oidc-provider.get", "/oidc/providers", "/{id:guid}");
+        group.MapMethods(get.RoutePattern, get.Methods, HandleGetProvider)
+            .WithAdminOperation(get.Definition).WithDisplayName("Get OIDC Provider");
 
-        group.MapPut("/{id:guid}", HandleUpdateProvider)
-            .WithDisplayName("Update OIDC Provider")
+        var update = AdminHttpOperationRouteBinding.ForAccess("admin.oidc-provider.update", "/oidc/providers", "/{id:guid}");
+        group.MapMethods(update.RoutePattern, update.Methods, HandleUpdateProvider)
+            .WithAdminOperation(update.Definition).WithDisplayName("Update OIDC Provider")
             .RequireAdminCredentialManagementAuthorization()
-            .RefuseWhenProcessLocalOnSeveralTasks<IOidcProviderStore, InMemoryOidcProviderStore>(ProviderSettingsName)
-            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Put }));
+            .RefuseWhenProcessLocalOnSeveralTasks<IOidcProviderStore, InMemoryOidcProviderStore>(ProviderSettingsName);
 
-        group.MapDelete("/{id:guid}", HandleDeleteProvider)
-            .WithDisplayName("Delete OIDC Provider")
+        var delete = AdminHttpOperationRouteBinding.ForAccess("admin.oidc-provider.delete", "/oidc/providers", "/{id:guid}");
+        group.MapMethods(delete.RoutePattern, delete.Methods, HandleDeleteProvider)
+            .WithAdminOperation(delete.Definition).WithDisplayName("Delete OIDC Provider")
             .RequireAdminCredentialManagementAuthorization()
-            .RefuseWhenProcessLocalOnSeveralTasks<IOidcProviderStore, InMemoryOidcProviderStore>(ProviderSettingsName)
-            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Delete }));
+            .RefuseWhenProcessLocalOnSeveralTasks<IOidcProviderStore, InMemoryOidcProviderStore>(ProviderSettingsName);
 
-        group.MapPost("/{id:guid}/test", HandleTestProvider)
-            .WithDisplayName("Test OIDC Provider Connection")
-            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }));
+        var test = AdminHttpOperationRouteBinding.ForAccess("admin.oidc-provider.test", "/oidc/providers", "/{id:guid}/test");
+        group.MapMethods(test.RoutePattern, test.Methods, HandleTestProvider)
+            .WithAdminOperation(test.Definition).WithDisplayName("Test OIDC Provider Connection");
 
         MapProviderHistory(group);
     }
 
     private static void MapProviderHistory(IVersionedEndpointRouteBuilder group)
     {
-        group.MapGet("/{id:guid}/revisions", HandleListProviderRevisions)
-            .WithDisplayName("List OIDC Provider Revisions")
-            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }));
+        var revisions = AdminHttpOperationRouteBinding.ForAccess("admin.oidc-provider.revisions", "/oidc/providers", "/{id:guid}/revisions");
+        group.MapMethods(revisions.RoutePattern, revisions.Methods, HandleListProviderRevisions)
+            .WithAdminOperation(revisions.Definition).WithDisplayName("List OIDC Provider Revisions");
 
-        group.MapPost("/{id:guid}/undo", HandleUndoProviderChange)
-            .WithDisplayName("Undo OIDC Provider Change")
+        var undo = AdminHttpOperationRouteBinding.ForAccess("admin.oidc-provider.undo", "/oidc/providers", "/{id:guid}/undo");
+        group.MapMethods(undo.RoutePattern, undo.Methods, HandleUndoProviderChange)
+            .WithAdminOperation(undo.Definition).WithDisplayName("Undo OIDC Provider Change")
             .RequireAdminCredentialManagementAuthorization()
-            .RefuseWhenProcessLocalOnSeveralTasks<IOidcProviderStore, InMemoryOidcProviderStore>(ProviderSettingsName)
-            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }));
+            .RefuseWhenProcessLocalOnSeveralTasks<IOidcProviderStore, InMemoryOidcProviderStore>(ProviderSettingsName);
     }
 
     // The create route is marked in endpoint metadata because a trailing-slash test path still matches and a path-suffix check would classify it as a create.
@@ -177,6 +179,67 @@ internal static partial class OidcProviderEndpoints
         HandleUndoProviderChange(Guid id, UndoSettingsChangeRequest request, HttpContext context)
         => SettingsRevisionHandlers.UndoAsync(new(ProviderDocument(id), DeletedDocumentUndo.Refuse), request, context);
 
+    private static async Task<string?> ValidateCreateProviderAsync(
+        CreateOidcProviderRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (ValidateDataAnnotations(request) is { } annotationError)
+        {
+            return annotationError;
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Name) || request.Name.Any(char.IsControl))
+        {
+            return "Validation failed: name must not be empty or contain control characters.";
+        }
+
+        return await ValidateAuthorityAsync(request.Authority, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<string?> ValidateUpdateProviderAsync(
+        UpdateOidcProviderRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (ValidateDataAnnotations(request) is { } annotationError)
+        {
+            return annotationError;
+        }
+
+        if (request.Name is not null && (string.IsNullOrWhiteSpace(request.Name) || request.Name.Any(char.IsControl)))
+        {
+            return "Validation failed: name must not be empty or contain control characters.";
+        }
+
+        return request.Authority is null
+            ? null
+            : await ValidateAuthorityAsync(request.Authority, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static string? ValidateDataAnnotations(object request)
+    {
+        var validationResults = new List<ValidationResult>();
+        if (!Validator.TryValidateObject(request, new ValidationContext(request), validationResults, true))
+        {
+            var errors = string.Join(", ", validationResults.Select(r => r.ErrorMessage));
+            return $"Validation failed: {errors}";
+        }
+
+        return null;
+    }
+
+    private static async Task<string?> ValidateAuthorityAsync(string? authority, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(authority) || authority.Any(char.IsControl))
+        {
+            return "Validation failed: authority must be a valid HTTPS URL without control characters.";
+        }
+
+        var ssrf = await OutboundHttpUrlValidator.ValidateAsync(authority, cancellationToken).ConfigureAwait(false);
+        return !ssrf.IsValid && !ssrf.IsHostResolutionUnavailable
+            ? $"Validation failed: authority {ssrf.ErrorMessage}"
+            : null;
+    }
+
     private static ConfigurationDocumentKey ProviderDocument(Guid id) => new(PostgresOidcProviderStore.DocumentKind, id.ToString("D"));
 
     private static OidcProviderResponse ToResponse(OidcProviderConfiguration p) => new()
@@ -228,11 +291,10 @@ internal static partial class OidcProviderEndpoints
     {
         try
         {
-            var validationResults = new List<ValidationResult>();
-            if (!Validator.TryValidateObject(request, new ValidationContext(request), validationResults, true))
+            var validationError = await ValidateCreateProviderAsync(request, context.RequestAborted);
+            if (validationError is not null)
             {
-                var errors = string.Join(", ", validationResults.Select(r => r.ErrorMessage));
-                return TypedResults.BadRequest(ApiResponse<object>.Failure($"Validation failed: {errors}"));
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(validationError));
             }
 
             var provider = new OidcProviderConfiguration
@@ -315,11 +377,10 @@ internal static partial class OidcProviderEndpoints
     {
         try
         {
-            var validationResults = new List<ValidationResult>();
-            if (!Validator.TryValidateObject(request, new ValidationContext(request), validationResults, true))
+            var validationError = await ValidateUpdateProviderAsync(request, context.RequestAborted);
+            if (validationError is not null)
             {
-                var errors = string.Join(", ", validationResults.Select(r => r.ErrorMessage));
-                return TypedResults.BadRequest(ApiResponse<object>.Failure($"Validation failed: {errors}"));
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(validationError));
             }
 
             var result = await store.UpdateProviderAsync(id, existing => new OidcProviderConfiguration

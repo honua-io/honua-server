@@ -20,10 +20,12 @@ using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Monitoring;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Services;
+using Honua.Infrastructure.SharedCaching;
 using Honua.Infrastructure.Validation;
 using Honua.Infrastructure.Rendering;
 using Honua.Protocols.Ogc.Classic;
@@ -167,18 +169,24 @@ internal static partial class WmsRequestHandlers
                 }
 
                 OgcClassicLog.WmsRequested(logger, serviceId, "GetCapabilities");
-                var metadataService = svcDef with { Metadata = PublishedMetadataProjection.ForCapabilities(snapshot.Graph, svcDef) };
-                var capabilities = PooledTextBuilder.Rent();
-                try
+                var cacheKey = CapabilitiesDocumentCacheHelper.BuildWmsKey(
+                    new WmsCapabilitiesCacheRequest { Context = context, SnapshotEtag = snapshot.Etag, ServiceId = svcDef.Metadata.Id, Version = capabilitiesVersion },
+                    Array.ConvertAll(accessibleLayers, static l => new CachedLayerIdentity(l.StorageLayerId, l.Resource, l.Publication)),
+                    Array.ConvertAll(challengeLayers, static l => new CachedLayerIdentity(l.StorageLayerId, l.Resource, l.Publication)));
+                return await CapabilitiesDocumentCacheHelper.GetOrBuildAsync(context, cacheKey, async () =>
                 {
-                    await BuildWmsCapabilities(capabilities, context, metadataService, new(accessibleLayers, challengeLayers), capabilitiesVersion).ConfigureAwait(false);
-                    return PooledTextBuilder.ToUtf8Result(
-                        capabilities, GetWmsCapabilitiesUtf8ContentType(capabilitiesVersion));
-                }
-                finally
-                {
-                    PooledTextBuilder.Return(capabilities);
-                }
+                    var metadataService = svcDef with { Metadata = PublishedMetadataProjection.ForCapabilities(snapshot.Graph, svcDef) };
+                    var capabilities = PooledTextBuilder.Rent();
+                    try
+                    {
+                        await BuildWmsCapabilities(capabilities, context, metadataService, new(accessibleLayers, challengeLayers), capabilitiesVersion).ConfigureAwait(false);
+                        return PooledTextBuilder.ToUtf8Result(capabilities, GetWmsCapabilitiesUtf8ContentType(capabilitiesVersion));
+                    }
+                    finally
+                    {
+                        PooledTextBuilder.Return(capabilities);
+                    }
+                }).ConfigureAwait(false);
             }
 
             if (string.Equals(requestType, "GetMap", StringComparison.OrdinalIgnoreCase))
@@ -248,7 +256,7 @@ internal static partial class WmsRequestHandlers
         foreach (var publication in snapshot.Index.PublicationsByService[service.Metadata.Id])
         {
             var resource = snapshot.ResolveResource(publication);
-            if (!snapshot.IsRoutable(publication) || !ResourceHasGeometry(resource!)
+            if (!snapshot.IsRoutable(publication) || !OgcClassicRasterSupport.IsRenderableResource(resource!)
                 || !TenantScopeHelpers.IsPublicationVisible(context, publication, resource, service))
             {
                 continue;
@@ -314,19 +322,6 @@ internal static partial class WmsRequestHandlers
         => service.SpatialReference?.ResolveSrid()
             ?? resource.ReadSrid()
             ?? 4326;
-
-    private static bool ResourceHasGeometry(MetadataV2Object resource)
-    {
-        if (resource.ReadGeometryType() != MetadataV2GeometryType.None)
-        {
-            return true;
-        }
-
-        // V2 graphs that don't fill in the typed Spatial slot still surface geometry through
-        // the schema (Geometry/Geography field). Match the WCS/WMTS V2 ports — both are
-        // treated as "this layer is renderable".
-        return resource.FindPrimaryGeometryField() is not null;
-    }
 
     private static string GetWmsLayerDisplayName(WmsLayer layer)
         => layer.Identifier;
@@ -444,7 +439,8 @@ internal static partial class WmsRequestHandlers
         var hasTemporalLayer = false;
         for (var i = 0; i < layers.Length; i++)
         {
-            if (!HasDeclaredTimeDimension(layers[i]) &&
+            if (!OgcClassicRasterSupport.IsRasterResource(layers[i].Resource) &&
+                !HasDeclaredTimeDimension(layers[i]) &&
                 TemporalExtentHelpers.TryResolveOptInTemporalFieldsV2(layers[i].Resource, out var selection))
             {
                 // Match GetCapabilities' effective gate, not just the presence of
@@ -745,6 +741,12 @@ internal static partial class WmsRequestHandlers
                 continue;
             }
 
+            if (OgcClassicRasterSupport.IsRasterResource(layers[i].Resource))
+            {
+                return (null, CreateWmsServiceException(context, "InvalidParameterValue",
+                    "FILTER is not supported for raster layers."));
+            }
+
             var (filter, error) = TranslateWmsLayerFilter(
                 context,
                 filterExpressionService,
@@ -810,7 +812,7 @@ internal static partial class WmsRequestHandlers
         return (translation.SqlFilter, null);
     }
 
-    private static bool TryParseWmsBbox(
+    internal static bool TryParseWmsBbox(
         string? bbox,
         string normalizedCrs,
         string version,
@@ -846,7 +848,7 @@ internal static partial class WmsRequestHandlers
         return true;
     }
 
-    private static bool TryParseWmsCrs(string? crs, out int srid, out string normalizedCrs)
+    internal static bool TryParseWmsCrs(string? crs, out int srid, out string normalizedCrs)
     {
         srid = 0;
         normalizedCrs = string.Empty;
@@ -857,7 +859,16 @@ internal static partial class WmsRequestHandlers
 
         var trimmed = crs.Trim();
         normalizedCrs = trimmed.ToUpperInvariant();
-        if (string.Equals(trimmed, "CRS:84", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(trimmed, "CRS:84", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "CRS84", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "OGC:CRS84", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "urn:ogc:def:crs:OGC:1.3:CRS84", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "urn:ogc:def:crs:OGC:2:84", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "http://www.opengis.net/def/crs/OGC/1.3/CRS84", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "http://www.opengis.net/def/crs/OGC/0/CRS84", StringComparison.OrdinalIgnoreCase) ||
+            (SpatialReferenceHelpers.TryParseCrsDefinition(trimmed, out var crsDefinition) &&
+             crsDefinition.Srid == 4326 &&
+             crsDefinition.AxisOrder == AxisOrder.EastNorth))
         {
             srid = 4326;
             normalizedCrs = "CRS:84";
@@ -1026,10 +1037,21 @@ internal static partial class WmsRequestHandlers
             return true;
         }
 
+        return IsSupportedWmsXmlExceptionFormat(exceptionsValue) ||
+               IsWmsImageExceptionFormat(exceptionsValue);
+    }
+
+    private static bool IsSupportedWmsXmlExceptionFormat(string? exceptionsValue)
+    {
+        if (string.IsNullOrWhiteSpace(exceptionsValue))
+        {
+            return true;
+        }
+
         return string.Equals(exceptionsValue, "XML", StringComparison.OrdinalIgnoreCase) ||
                string.Equals(exceptionsValue, "text/xml", StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(exceptionsValue, WmsSeXmlExceptionMimeType, StringComparison.OrdinalIgnoreCase) ||
-               IsWmsImageExceptionFormat(exceptionsValue);
+               string.Equals(exceptionsValue, "application/xml", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(exceptionsValue, WmsSeXmlExceptionMimeType, StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsWmsImageExceptionFormat(string? exceptionsValue)
@@ -1159,35 +1181,6 @@ internal static partial class WmsRequestHandlers
         return true;
     }
 
-    private static bool TryParseWmsFeatureInfoPixel(
-        IQueryCollection query,
-        string version,
-        int imageWidth,
-        int imageHeight,
-        out int pixelX,
-        out int pixelY)
-    {
-        pixelX = 0;
-        pixelY = 0;
-
-        var isWms111 = IsWms111Version(version);
-        var xValue = GetQueryValue(query, isWms111 ? "X" : "I");
-        var yValue = GetQueryValue(query, isWms111 ? "Y" : "J");
-        if (string.IsNullOrWhiteSpace(xValue) || string.IsNullOrWhiteSpace(yValue))
-        {
-            return false;
-        }
-
-        if (!int.TryParse(xValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out pixelX) ||
-            !int.TryParse(yValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out pixelY))
-        {
-            return false;
-        }
-
-        return pixelX >= 0 && pixelX < imageWidth &&
-               pixelY >= 0 && pixelY < imageHeight;
-    }
-
     private static string[] SplitWmsFilterTokens(string filterParam)
     {
         var tokens = new List<string>();
@@ -1285,8 +1278,15 @@ internal static partial class WmsRequestHandlers
         }
 
         var exceptionsValue = context is null ? null : GetQueryValue(context.Request.Query, "EXCEPTIONS");
-        if (IsWmsImageExceptionFormat(exceptionsValue))
+        var requestType = context is null ? null : NormalizeWmsRequestType(GetQueryValue(context.Request.Query, "REQUEST"));
+        if (IsWmsImageExceptionFormat(exceptionsValue) &&
+            string.Equals(requestType, "GetMap", StringComparison.OrdinalIgnoreCase))
         {
+            if (context is not null)
+            {
+                SharedCacheResponse.DoNotShare(context);
+            }
+
             return CreateWmsImageException(context, code, message, exceptionsValue);
         }
 

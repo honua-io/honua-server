@@ -42,6 +42,39 @@ public sealed class GeometryOutputProcessorTests
     }
 
     [UnitTest]
+    public void ApplyLimits_WithHighLatitudeWgs84Geometry_ScalesToleranceWithCosineLatitude()
+    {
+        var limits = new GeometryLimits
+        {
+            MaxVerticesPerGeometry = 0,
+            MaxCoordinatePrecision = -1,
+            SimplifyTolerance = 100d
+        };
+
+        // At equator (lat=0), 100m is ~0.000898 deg (< 0.0012 deg offset), so all 3 vertices are kept.
+        var equatorLine = new GeometryFactory(new PrecisionModel(), 4326).CreateLineString(
+        [
+            new Coordinate(0d, 0d),
+            new Coordinate(0.1d, 0.0012d),
+            new Coordinate(0.2d, 0d)
+        ]);
+        // At lat=75 deg, cos(75 deg) ~ 0.2588, so geometric-mean meters/deg is ~56,593 m/deg and
+        // 100m is ~0.001767 deg (> 0.0012 deg offset), simplifying the middle vertex.
+        var highLatLine = new GeometryFactory(new PrecisionModel(), 4326).CreateLineString(
+        [
+            new Coordinate(0d, 75d),
+            new Coordinate(0.1d, 75.0012d),
+            new Coordinate(0.2d, 75d)
+        ]);
+
+        var equatorResult = GeometryOutputProcessor.ApplyLimits(equatorLine, limits);
+        var highLatResult = GeometryOutputProcessor.ApplyLimits(highLatLine, limits);
+
+        equatorResult!.NumPoints.Should().Be(3);
+        highLatResult!.NumPoints.Should().Be(2);
+    }
+
+    [UnitTest]
     public void ApplyLimits_WithUnsupportedProjectedGeometry_SkipsSimplification()
     {
         var geometry = new GeometryFactory(new PrecisionModel(), 2230).CreateLineString(
@@ -70,6 +103,43 @@ public sealed class GeometryOutputProcessorTests
         var result = GeometryOutputProcessor.ApplyLimits(geometry, _simplifyLimits);
 
         result.Should().NotBeNull();
+        result!.NumPoints.Should().Be(2);
+    }
+
+    [UnitTest]
+    public void ApplyLimits_WithSridlessGeometryAndRequestSrid_SimplifiesInThatSrid()
+    {
+        var limits = GeometryOutputProcessor.ForGeometrySrid(GeometryOutputProcessor.CreateEffectiveLimits(
+            _simplifyLimits, precisionOverride: null, simplifyToleranceOverride: 100d, forceSimplify: true), 4326);
+
+        var result = GeometryOutputProcessor.ApplyLimits(WiggleWithoutSrid(), limits);
+
+        result!.NumPoints.Should().Be(2);
+    }
+
+    [UnitTest]
+    public void ApplyLimits_WithSridlessGeometryAndNoRequestSrid_SkipsSimplification()
+    {
+        var limits = GeometryOutputProcessor.CreateEffectiveLimits(
+            _simplifyLimits, precisionOverride: null, simplifyToleranceOverride: 100d, forceSimplify: true);
+
+        var result = GeometryOutputProcessor.ApplyLimits(WiggleWithoutSrid(), limits);
+
+        result!.NumPoints.Should().Be(20);
+    }
+
+    [UnitTest]
+    public void ApplyLimits_WithExplicitGeometrySrid_UsesGeometrySridOverRequestSrid()
+    {
+        // A 20-vertex line in EPSG:3857 (metres) whose 10 m wiggle simplifies under 100 m in 3857,
+        // whereas interpreting those metre coordinates as 4326 degrees would not simplify at 100 m.
+        var line = new GeometryFactory(new PrecisionModel(), 3857).CreateLineString(
+            Enumerable.Range(0, 20).Select(static i => new Coordinate(i * 100d, (i % 2) * 10d)).ToArray());
+        var limits = GeometryOutputProcessor.ForGeometrySrid(GeometryOutputProcessor.CreateEffectiveLimits(
+            _simplifyLimits, precisionOverride: null, simplifyToleranceOverride: 100d, forceSimplify: true), 4326);
+
+        var result = GeometryOutputProcessor.ApplyLimits(line, limits);
+
         result!.NumPoints.Should().Be(2);
     }
 
@@ -120,6 +190,35 @@ public sealed class GeometryOutputProcessorTests
         double.IsNaN(owned.Coordinate.Z).Should().BeTrue();
     }
 
+    [UnitTest]
+    public void GeoParquetFeatureWriter_ProcessGeometry_With3DPoint_EmitsStrictIsoSqlMmWkb()
+    {
+        var point3D = CreatePrecisePointZ();
+        point3D.SRID = 4326;
+        var inputEwkb = new NetTopologySuite.IO.WKBWriter(
+            NetTopologySuite.IO.ByteOrder.LittleEndian,
+            handleSRID: true,
+            emitZ: true,
+            emitM: false)
+        { Strict = false }.Write(point3D);
+
+        var outputWkb = GeoParquetFeatureWriter.ProcessGeometry(
+            inputEwkb,
+            outputSrid: 4326,
+            geometryLimits: new GeometryLimits(),
+            returnZ: true,
+            returnM: false);
+
+        outputWkb.Should().NotBeNull();
+        // ISO SQL/MM Point Z type code is 1001 (not PostGIS EWKB 0x80000001).
+        var typeCode = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(outputWkb.AsSpan(1, 4));
+        typeCode.Should().Be(1001u);
+    }
+
     private static Point CreatePrecisePointZ()
         => new GeometryFactory().CreatePoint(new CoordinateZ(1.123456, 2.987654, 7.5));
+
+    // Decoded OGC WKB carries no SRID; a 20-vertex line that wiggles by about 10 m.
+    private static LineString WiggleWithoutSrid() => new GeometryFactory().CreateLineString(
+        Enumerable.Range(0, 20).Select(static i => new Coordinate(i * 0.001d, (i % 2) * 0.0001d)).ToArray());
 }

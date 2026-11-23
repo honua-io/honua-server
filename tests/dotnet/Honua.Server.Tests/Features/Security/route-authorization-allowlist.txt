@@ -98,6 +98,7 @@ anonymous GET /rest/services/{id:int}/ImageServer/{rasterId:long}/info/histogram
 anonymous GET /rest/services/{id:int}/ImageServer/{rasterId:long}/info/keyProperties
 anonymous GET /rest/services/{id:int}/ImageServer/{rasterId:long}/rasterFile
 anonymous GET /rest/services/{id:int}/ImageServer/{rasterId:long}/thumbnail
+anonymous GET /rest/services/{sceneId}/SceneServer/layers/{layerId:int}/nodes/root/geometries/{geometryId:int}
 anonymous GET /rest/services/{serviceId:regex(^(?!\d+$).+$)}/ImageServer/
 anonymous GET /rest/services/{serviceId:regex(^(?!\d+$).+$)}/ImageServer/WMTS
 anonymous GET /rest/services/{serviceId:regex(^(?!\d+$).+$)}/ImageServer/WMTS/{**restPath}
@@ -165,6 +166,8 @@ anonymous GET /rest/services/{serviceId}/VersionManagementServer/versions/{versi
 anonymous GET /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/jobs/{jobId}
 anonymous GET /saml/login
 anonymous GET /saml/metadata
+anonymous GET /scenes/{sceneId}/SceneServer/layers/{layerId:int}/nodes/root/geometries/{geometryId:int}
+anonymous GET /scenes/{sceneId}/copc
 anonymous GET /scim/v2/Groups/
 anonymous GET /scim/v2/Groups/{id}
 anonymous GET /scim/v2/ResourceTypes
@@ -192,6 +195,7 @@ anonymous GET /sharing/rest/portals/self
 anonymous GET /sharing/rest/search
 anonymous GET /wps
 anonymous GET /wps/conformance/results/{token}
+anonymous HEAD /scenes/{sceneId}/copc
 anonymous PATCH /healthz/deep
 anonymous PATCH /odata/Features(LayerId={layerId:int},ObjectId={objectId:long})
 anonymous PATCH /odata/Features({layerId:int},{objectId:long})
@@ -236,6 +240,9 @@ anonymous POST /rest/admin/{folderName}/{serviceName}.{serviceType}
 anonymous POST /rest/admin/{serviceName}.{serviceType}
 anonymous POST /rest/services/GeocodeServer
 anonymous POST /rest/services/GeocodeServer/findAddressCandidates
+anonymous POST /rest/services/GeocodeServer/geocodeAddresses
+anonymous POST /rest/services/GeocodeServer/reverseGeocode
+anonymous POST /rest/services/GeocodeServer/suggest
 anonymous POST /rest/services/Utilities/Geometry/GeometryServer
 anonymous POST /rest/services/Utilities/Geometry/GeometryServer/areasAndLengths
 anonymous POST /rest/services/Utilities/Geometry/GeometryServer/autoComplete
@@ -456,8 +463,8 @@ none GET /api/scenes
 none GET /api/scenes/{sceneId}
 none GET /api/scenes/{sceneId}/resolve
 none GET /api/styles/{publicationId}.json
-none GET /api/v1/publications/{publicationId}/current.json
-none GET /api/v1/publications/{publicationId}/{version}/{fileName}
+none GET /api/v1/exports/{exportId}/current.json
+none GET /api/v1/exports/{exportId}/{version}/{fileName}
 none GET /api/v1/rasters/cog/{*artifactId}
 none GET /api/v1/tiles/pmtiles/{*artifactId}
 none GET /api/v{version:apiVersion}/datacubes/{layerId:int}/tiles/{tileMatrixSetId}/{z:int}/{x:int}/{y:int}
@@ -649,6 +656,7 @@ none GET /rest/services/{serviceId}/GPServer/{taskName}
 none GET /rest/services/{serviceId}/GPServer/{taskName}/execute
 none GET /rest/services/{serviceId}/GPServer/{taskName}/jobs/{jobId}
 none GET /rest/services/{serviceId}/GPServer/{taskName}/jobs/{jobId}/cancel
+none GET /rest/services/{serviceId}/GPServer/{taskName}/jobs/{jobId}/messages
 none GET /rest/services/{serviceId}/GPServer/{taskName}/jobs/{jobId}/results/{paramName}
 none GET /rest/services/{serviceId}/GPServer/{taskName}/submitJob
 none GET /rest/services/{serviceId}/ImageServer/WCS
@@ -739,16 +747,18 @@ none GET /stac/search
 none GET /static/{serviceId}/bbox/{bbox}/{dimensions}.{format}
 none GET /static/{serviceId}/{center}/{dimensions}.{format}
 none GET /temp/{fileId}
+none GET /terrain/{datasetId}/layer.json
 none GET /terrain/{datasetId}/tile.json
 none GET /terrain/{datasetId}/{z:int}/{x:int}/{y:int}.png
+none GET /terrain/{datasetId}/{z:int}/{x:int}/{y:int}.terrain
 none GET /tiles/imported/{tileCacheId}
 none GET /tiles/imported/{tileCacheId}/{z:int}/{x:int}/{y:int}
 none GET /tiles/{layerId:int}/h3/{z:int}/{x:int}/{y:int}.mvt
 none GET /tiles/{layerId:int}/tile.json
 none GET /tiles/{layerId:int}/{z:int}/{x:int}/{y:int}.mvt
 none GET /wfs
-none HEAD /api/v1/publications/{publicationId}/current.json
-none HEAD /api/v1/publications/{publicationId}/{version}/{fileName}
+none HEAD /api/v1/exports/{exportId}/current.json
+none HEAD /api/v1/exports/{exportId}/{version}/{fileName}
 none HEAD /api/v1/rasters/cog/{*artifactId}
 none HEAD /api/v1/tiles/pmtiles/{*artifactId}
 none HEAD /scenes/{sceneId}/tileset.json
@@ -761,6 +771,7 @@ none POST /geospatial.v1.ElevationService/GetElevationProfile
 # Generated base handlers for unimplemented FeatureService RPCs return status Unimplemented.
 none POST /geospatial.v1.FeatureService/AbortAttachmentUpload
 none POST /geospatial.v1.FeatureService/ApplyEdits
+none POST /geospatial.v1.FeatureService/ApplyServiceEdits
 none POST /geospatial.v1.FeatureService/BeginAttachmentUpload
 none POST /geospatial.v1.FeatureService/CommitAttachmentUpload
 none POST /geospatial.v1.FeatureService/DeleteAttachment
@@ -770,6 +781,7 @@ none POST /geospatial.v1.FeatureService/GetAttachmentUrl
 none POST /geospatial.v1.FeatureService/ListAttachments
 none POST /geospatial.v1.FeatureService/QueryFeatures
 none POST /geospatial.v1.FeatureService/QueryFeaturesStream
+none POST /geospatial.v1.FeatureService/QueryRelatedRecords
 none POST /geospatial.v1.FeatureService/UploadAttachment
 none POST /geospatial.v1.FeatureService/UploadAttachmentChunk
 none POST /geospatial.v1.ProcessService/CancelJob

@@ -8,6 +8,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Infrastructure.Services;
 using Honua.Plugins.Abstractions;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 
@@ -122,6 +123,24 @@ internal sealed partial class FeatureServerQueryExecutor
             FeatureProviderReadOperation.Query,
             cancellationToken).ConfigureAwait(false);
         return await QueryObjectIdsWithValidationAsync(reader, storageLayerId, query, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<BoundedObjectIds> QueryObjectIdsWithLimitProbeAsync(
+        V2LayerQueryTarget target,
+        FeatureQuery query,
+        CancellationToken cancellationToken)
+    {
+        var reader = await ResolveReaderV2Async(
+            target.Service,
+            target.Resource,
+            target.Publication,
+            target.StorageLayerId,
+            FeatureProviderReadOperation.Query,
+            cancellationToken).ConfigureAwait(false);
+        return await QueryObjectIdsWithLimitProbeAsync(
+            reader,
+            new ObjectIdProbeQuery(target.StorageLayerId, query),
+            cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<QueryResult<Feature>> ProjectComputedFieldsAsync(
@@ -325,16 +344,23 @@ internal sealed partial class FeatureServerQueryExecutor
         {
             await StreamObjectIdsWithValidationAsync(
                 streamingReader,
-                new ObjectIdStreamRequest(storageLayerId, query, new ObjectIdResponse(objectIdFieldName, context, cancellationToken))).ConfigureAwait(false);
+                new ObjectIdStreamRequest(
+                    storageLayerId,
+                    query,
+                    new ObjectIdResponse
+                    {
+                        ObjectIdFieldName = objectIdFieldName,
+                        Context = context,
+                        CancellationToken = cancellationToken
+                    })).ConfigureAwait(false);
             return;
         }
 
-        var objectIds = await QueryObjectIdsWithValidationAsync(
+        var fallbackBounded = await QueryObjectIdsWithLimitProbeAsync(
             reader,
-            storageLayerId,
-            query,
+            new ObjectIdProbeQuery(storageLayerId, query),
             cancellationToken).ConfigureAwait(false);
-        await WriteObjectIdsAsync(objectIds, objectIdFieldName, context, cancellationToken).ConfigureAwait(false);
+        await WriteObjectIdsAsync(fallbackBounded, objectIdFieldName, context, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task StreamQueryAsync(
@@ -367,6 +393,85 @@ internal sealed partial class FeatureServerQueryExecutor
             context,
             negotiatedFormat,
             cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task StreamPbfQueryAsync(
+        PbfStreamQueryRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var streamingFeatureStore = await ResolveStreamingFeatureStoreV2Async(
+            request.Service,
+            request.Resource,
+            request.Publication,
+            request.StorageLayerId,
+            FeatureProviderReadOperation.Query,
+            cancellationToken).ConfigureAwait(false);
+
+        var preparedStream = PrepareFeatureStream(
+            streamingFeatureStore, request.StorageLayerId, request.Query, cancellationToken);
+        var streamSource = new PbfStreamSource
+        {
+            Features = preparedStream.Features,
+            HasMoreResults = preparedStream.HasMoreResults,
+            Resource = request.Resource,
+            Options = CreatePbfEncodingOptions(request)
+        };
+
+        try
+        {
+            await _streamingFormatter.PbfFormatter.StreamAsPbfAsync(
+                streamSource, request.Context, cancellationToken).ConfigureAwait(false);
+        }
+        catch when (request.Context.Response.HasStarted)
+        {
+            // A 200 is already on the wire; drop the connection so the client cannot mistake a
+            // truncated page for a complete one.
+            request.Context.Abort();
+            throw;
+        }
+
+        await request.Context.Response.CompleteAsync().ConfigureAwait(false);
+    }
+
+    private static PbfStreamEncodingOptions CreatePbfEncodingOptions(PbfStreamQueryRequest request)
+    {
+        var queryParams = request.QueryParams;
+        string[]? outFields = string.IsNullOrEmpty(queryParams.OutFields)
+            ? null
+            : [.. queryParams.OutFields.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                .Select(f => f.Trim())
+                .Where(f => f.Length > 0)];
+        if (outFields is { Length: 0 })
+        {
+            outFields = null;
+        }
+
+        return new PbfStreamEncodingOptions
+        {
+            ReturnGeometry = queryParams.ReturnGeometry,
+            OutputSrid = request.OutputSrid,
+            RequestedOutputSrid = request.RequestedOutputSrid,
+            ReturnZ = queryParams.ReturnZ,
+            ReturnM = queryParams.ReturnM,
+            GeometryPrecision = queryParams.GeometryPrecision,
+            MaxAllowableOffset = queryParams.MaxAllowableOffset,
+            OutFields = outFields,
+            QuantizationTransform = request.QuantizationTransform
+        };
+    }
+
+    internal sealed record PbfStreamQueryRequest
+    {
+        public required MetadataV2Service Service { get; init; }
+        public required MetadataV2Object Resource { get; init; }
+        public required MetadataV2Layer Publication { get; init; }
+        public required int StorageLayerId { get; init; }
+        public required FeatureQuery Query { get; init; }
+        public required QueryParameters QueryParams { get; init; }
+        public int? OutputSrid { get; init; }
+        public int? RequestedOutputSrid { get; init; }
+        public QuantizationTransform? QuantizationTransform { get; init; }
+        public required HttpContext Context { get; init; }
     }
 
     private async Task StreamQueryAsync(
@@ -537,7 +642,7 @@ internal sealed partial class FeatureServerQueryExecutor
         FeatureQuery query,
         CancellationToken cancellationToken)
     {
-        var ceiling = query.Limit is int limit && limit > 0 && limit < MaxNonStreamingObjectIds
+        var ceiling = query.Limit is int limit && limit >= 0 && limit < MaxNonStreamingObjectIds
             ? limit
             : MaxNonStreamingObjectIds;
         var ids = await reader

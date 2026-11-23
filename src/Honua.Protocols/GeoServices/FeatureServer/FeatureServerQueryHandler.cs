@@ -845,15 +845,17 @@ internal sealed partial class FeatureServerQueryHandler(
                 // f=pbf must return the ExtentCountResult arm of the FeatureCollectionPBuffer
                 // QueryResult oneof (application/x-protobuf), mirroring the count path; otherwise
                 // the extent branch silently degrades to JSON.
-                if (string.Equals(format, "pbf", StringComparison.OrdinalIgnoreCase) && extentInfo is not null)
+                if (string.Equals(format, "pbf", StringComparison.OrdinalIgnoreCase))
                 {
-                    var (extentPayload, extentContentType) = PbfQueryFormatter.FormatExtentAsPbf(
-                        extentInfo.Xmin,
-                        extentInfo.Ymin,
-                        extentInfo.Xmax,
-                        extentInfo.Ymax,
-                        extentInfo.SpatialReference.Wkid,
-                        extentCount);
+                    var (extentPayload, extentContentType) = extentInfo is not null
+                        ? PbfQueryFormatter.FormatExtentAsPbf(
+                            extentInfo.Xmin,
+                            extentInfo.Ymin,
+                            extentInfo.Xmax,
+                            extentInfo.Ymax,
+                            extentInfo.SpatialReference.Wkid,
+                            extentCount)
+                        : PbfQueryFormatter.FormatEmptyExtentAsPbf(extentCount);
                     return await CreateCachedBytesResultAsync(extentPayload, extentContentType);
                 }
 
@@ -911,14 +913,18 @@ internal sealed partial class FeatureServerQueryHandler(
                 }
                 else
                 {
-                    var result = await _queryExecutor.QueryObjectIdsWithValidationAsync(
-                        queryLayer.Service,
-                        queryLayer.Resource,
-                        queryLayer.Publication,
-                        queryLayer.StorageLayerId,
+                    var probed = await _queryExecutor.QueryObjectIdsWithLimitProbeAsync(
+                        new V2LayerQueryTarget
+                        {
+                            Service = queryLayer.Service,
+                            Resource = queryLayer.Resource,
+                            Publication = queryLayer.Publication,
+                            StorageLayerId = queryLayer.StorageLayerId
+                        },
                         query,
                         cancellationToken).ConfigureAwait(false);
-                    objectIds = result.IsDefault ? [] : result.ToArray();
+                    objectIds = probed.ObjectIds.IsDefault ? [] : probed.ObjectIds.ToArray();
+                    idsExceededTransferLimit = probed.ExceededTransferLimit;
                 }
 
                 stopwatch.Stop();
@@ -963,11 +969,13 @@ internal sealed partial class FeatureServerQueryHandler(
                 return StandardErrorHelpers.CreateBadRequest(context, quantizationError ?? "Invalid quantizationParameters.");
             }
 
-            // quantization must post-process the materialized featureSet, so route it through
-            // the materialized path instead of the streaming writer. returnExceededLimitFeatures
-            // is accept-and-ignore: Honua already returns the page plus
-            // exceededTransferLimit, so it does not change the streaming decision.
-            var useStreaming = effectiveLimit > StreamingThreshold && !isPbf && !isFgb && !isGeobuf && !isParquet && !isArrow
+            // quantization must post-process the materialized featureSet for JSON, so route JSON
+            // through the materialized path instead of the streaming writer. PBF applies
+            // quantization per feature inside PbfQueryFormatter and streams into a bounded spool
+            // whenever Z/M detection and runtime-field discovery are not needed.
+            var usePbfStreaming = isPbf && CanStreamPbf(queryLayer.Resource, validatedParams, effectiveLimit);
+            var useParquetStreaming = isParquet && CanStreamParquet(queryLayer.Resource, validatedParams, effectiveLimit);
+            var useStreaming = usePbfStreaming || useParquetStreaming || (effectiveLimit > StreamingThreshold && !isPbf && !isFgb && !isGeobuf && !isParquet && !isArrow
                 && quantizationTransform is null
                 // The materialized formatter discovers runtime fields (notably the
                 // returnDistance column) and emits pjson/102100 aliases consistently.
@@ -975,7 +983,7 @@ internal sealed partial class FeatureServerQueryHandler(
                 && requestedOutSrAlias is null
                 && !validatedParams.ReturnDistance
                 && !hasUnknownRequestedFields
-                && !validatedParams.ReturnDistinctValues;
+                && !validatedParams.ReturnDistinctValues);
 
             if (!useStreaming)
             {
@@ -1228,17 +1236,21 @@ internal sealed partial class FeatureServerQueryHandler(
                 };
             }
 
-            await _queryExecutor.StreamQueryAsync(
-                queryLayer.Service,
-                queryLayer.Resource,
-                queryLayer.Publication,
-                queryLayer.StorageLayerId,
-                query,
-                validatedParams,
-                outputSrid,
-                context,
-                format,
-                cancellationToken);
+            await ExecuteStreamingQueryAsync(
+                queryLayer,
+                new StreamingQueryDispatch
+                {
+                    UsePbfStreaming = usePbfStreaming,
+                    UseParquetStreaming = useParquetStreaming,
+                    Query = query,
+                    ValidatedParams = validatedParams,
+                    OutputSrid = outputSrid,
+                    RequestedOutputSrid = requestedOutSrAlias,
+                    QuantizationTransform = quantizationTransform,
+                    Context = context,
+                    Format = format
+                },
+                cancellationToken).ConfigureAwait(false);
 
             HonuaTelemetry.SetSuccess(featureActivity);
             return _streamingResult;
@@ -1957,8 +1969,10 @@ internal sealed partial class FeatureServerQueryHandler(
 
     // Grouped statistics default to the full transfer limit rather than the feature page default,
     // because clients read an unpaged statistics response as the complete set of groups.
-    private static int StatisticsPageSize(int? requestedRecordCount, QueryLimits queryLimits) =>
-        Math.Min(requestedRecordCount ?? queryLimits.MaxRecordCount, queryLimits.MaxRecordCount);
+    internal static int StatisticsPageSize(int? requestedRecordCount, QueryLimits queryLimits) =>
+        requestedRecordCount is > 0 and < int.MaxValue
+            ? Math.Min(requestedRecordCount.Value, queryLimits.MaxRecordCount)
+            : queryLimits.MaxRecordCount;
 
     private async Task<QueryResponse> ExecuteJsonQueryResponseAsync(
         string serviceId,
@@ -2054,7 +2068,7 @@ internal sealed partial class FeatureServerQueryHandler(
 
         var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(queryLayer.Resource);
 
-        if (validatedParams.ReturnCountOnly)
+        if (validatedParams.ReturnCountOnly && !validatedParams.ReturnExtentOnly)
         {
             var stopwatch = Stopwatch.StartNew();
             var (count, countError) = await ResolveReturnCountAsync(
@@ -2134,6 +2148,7 @@ internal sealed partial class FeatureServerQueryHandler(
                 ObjectIds = result.Items
                         .Select(feature => GeoServicesObjectIdFieldResolver.ResolveObjectIdValue(feature, objectIdFieldName))
                         .ToArray(),
+                ExceededTransferLimit = result.HasMoreResults,
                 Features = null
             };
         }
@@ -2982,8 +2997,14 @@ internal sealed partial class FeatureServerQueryHandler(
                 fieldTypes[schemaField.Name] = schemaField.Type;
             }
 
-            // Also allow objectid
-            fieldNames.Add(FieldNames.ObjectId);
+            // Also allow the layer's resolved OID field
+            var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
+            if (string.IsNullOrWhiteSpace(objectIdFieldName))
+            {
+                objectIdFieldName = FieldNames.ObjectId;
+            }
+
+            fieldNames.Add(objectIdFieldName);
 
             foreach (var element in document.RootElement.EnumerateArray())
             {
@@ -3007,6 +3028,12 @@ internal sealed partial class FeatureServerQueryHandler(
                     return false;
                 }
 
+                if (!StatisticAliasRegex().IsMatch(outAlias))
+                {
+                    error = $"outStatisticFieldName '{outAlias}' must start with a letter or underscore and contain only letters, digits and underscores, at most 63 characters.";
+                    return false;
+                }
+
                 if (!TryParseStatisticType(statisticTypeStr, out var statisticType))
                 {
                     error = $"Unsupported statisticType: '{statisticTypeStr}'. Supported types: count, sum, min, max, avg, stddev, var.";
@@ -3021,7 +3048,7 @@ internal sealed partial class FeatureServerQueryHandler(
                 // name "objectid" is not a column on those layers.
                 if (statisticType == StatisticType.Count && onField == "*")
                 {
-                    onField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
+                    onField = objectIdFieldName;
                 }
 
                 if (!fieldNames.Contains(onField))
@@ -3050,7 +3077,7 @@ internal sealed partial class FeatureServerQueryHandler(
                     OutStatisticFieldName = outAlias,
                     FieldType = fieldTypes.TryGetValue(onField, out var resolvedFieldType)
                         ? resolvedFieldType
-                        : string.Equals(onField, FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase)
+                        : string.Equals(onField, objectIdFieldName, StringComparison.OrdinalIgnoreCase)
                             ? MetadataV2FieldType.BigInteger
                             : null
                 });
@@ -3119,9 +3146,15 @@ internal sealed partial class FeatureServerQueryHandler(
                 return false;
             }
 
+            var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
+            if (string.IsNullOrWhiteSpace(objectIdFieldName))
+            {
+                objectIdFieldName = FieldNames.ObjectId;
+            }
+
             var field = match.Groups["field"].Value;
             if (!fieldTypes.ContainsKey(field) &&
-                !string.Equals(field, FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase))
+                !string.Equals(field, objectIdFieldName, StringComparison.OrdinalIgnoreCase))
             {
                 error = $"Field '{field}' referenced in having does not exist on the layer.";
                 return false;
@@ -3348,7 +3381,7 @@ internal sealed partial class FeatureServerQueryHandler(
     // layer schema, mirroring the onStatisticField/outFields/orderByFields
     // existence checks. An unvalidated groupBy column would otherwise reach the
     // database and surface as a 500 instead of a structured 400.
-    private static bool TryParseGroupByFields(
+    internal static bool TryParseGroupByFields(
         string groupByFieldsForStatistics,
         MetadataV2Object resource,
         out ImmutableArray<string> groupByFields,
@@ -3368,11 +3401,17 @@ internal sealed partial class FeatureServerQueryHandler(
             return false;
         }
 
+        var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
+        if (string.IsNullOrWhiteSpace(objectIdFieldName))
+        {
+            objectIdFieldName = FieldNames.ObjectId;
+        }
+
         var fieldNames = new HashSet<string>(
             resource.SchemaFields.Select(f => f.Name),
             StringComparer.OrdinalIgnoreCase)
         {
-            FieldNames.ObjectId
+            objectIdFieldName
         };
 
         var missingField = parsed.FirstOrDefault(field => !fieldNames.Contains(field));
@@ -3740,4 +3779,8 @@ internal sealed partial class FeatureServerQueryHandler(
         @"^(?<agg>count|sum|min|max|avg|stddev|var)\s*\(\s*(?<field>[A-Za-z_][A-Za-z0-9_]*)\s*\)\s*(?<op>!=|<>|<=|>=|=|<|>)\s*(?<value>-?\d+(?:\.\d+)?|'(?:''|[^'])*'|(?:timestamp|date|time)\s+'(?:''|[^'])*')$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex HavingTermRegex();
+
+    // The alias becomes a SQL column alias; PostgreSQL identifiers stop at 63 bytes.
+    [GeneratedRegex(@"\A[A-Za-z_][A-Za-z0-9_]{0,62}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex StatisticAliasRegex();
 }

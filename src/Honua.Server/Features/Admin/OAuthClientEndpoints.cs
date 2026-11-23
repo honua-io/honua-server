@@ -3,6 +3,7 @@
 
 using System.ComponentModel.DataAnnotations;
 using Honua.Server.Features.Admin.Models;
+using Honua.Server.Features.Operations;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
@@ -30,26 +31,31 @@ internal static partial class OAuthClientEndpoints
             .RequireAdminAuthorization()
             .RequirePlatformAdminAuthority();
 
-        clients.MapGet("/", HandleListClients)
-            .WithDisplayName("List OAuth Clients")
-            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }));
+        var listClients = AdminHttpOperationRouteBinding.ForAccess("admin.oauth-client.list", "/oauth-clients");
+        clients.MapMethods(listClients.RoutePattern, listClients.Methods, HandleListClients)
+            .WithAdminOperation(listClients.Definition).WithDisplayName("List OAuth Clients");
 
         // Registering or deleting a client issues or removes a credential, so general admin
         // write is not enough.
-        clients.MapPost("/", HandleCreateClient)
-            .WithDisplayName("Register OAuth Client")
-            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }))
+        var registerClient = AdminHttpOperationRouteBinding.ForAccess("admin.oauth-client.register", "/oauth-clients");
+        clients.MapMethods(registerClient.RoutePattern, registerClient.Methods, HandleCreateClient)
+            .WithAdminOperation(registerClient.Definition).WithDisplayName("Register OAuth Client")
             .RequireAdminCredentialManagementAuthorization();
 
-        clients.MapGet("/{id:guid}", HandleGetClient)
-            .WithDisplayName("Get OAuth Client")
-            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }));
+        var getClient = AdminHttpOperationRouteBinding.ForAccess("admin.oauth-client.get", "/oauth-clients", "/{id:guid}");
+        clients.MapMethods(getClient.RoutePattern, getClient.Methods, HandleGetClient)
+            .WithAdminOperation(getClient.Definition).WithDisplayName("Get OAuth Client");
 
-        clients.MapDelete("/{id:guid}", HandleDeleteClient)
-            .WithDisplayName("Delete OAuth Client")
-            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Delete }))
+        var deleteClient = AdminHttpOperationRouteBinding.ForAccess("admin.oauth-client.delete", "/oauth-clients", "/{id:guid}");
+        clients.MapMethods(deleteClient.RoutePattern, deleteClient.Methods, HandleDeleteClient)
+            .WithAdminOperation(deleteClient.Definition).WithDisplayName("Delete OAuth Client")
             .RequireAdminCredentialManagementAuthorization();
 
+        MapOAuthScopeEndpoints(endpoints);
+    }
+
+    private static void MapOAuthScopeEndpoints(IEndpointRouteBuilder endpoints)
+    {
         var scopes = endpoints.MapGroup("/api/v{version:apiVersion}/admin/oauth-scopes")
             .WithMetadata(TenantIndependentControlPlaneMetadata.Instance)
             .WithApiVersionSet()
@@ -58,21 +64,21 @@ internal static partial class OAuthClientEndpoints
             .RequireAdminAuthorization()
             .RequirePlatformAdminAuthority();
 
-        scopes.MapGet("/", HandleListScopes)
-            .WithDisplayName("List OAuth Scopes")
-            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }));
+        var listScopes = AdminHttpOperationRouteBinding.ForAccess("admin.oauth-scope.list", "/oauth-scopes");
+        scopes.MapMethods(listScopes.RoutePattern, listScopes.Methods, HandleListScopes)
+            .WithAdminOperation(listScopes.Definition).WithDisplayName("List OAuth Scopes");
 
         // A scope's permissions become the authority of every client token that requests it, so
         // redefining one is a credential change, like registering the client itself.
-        scopes.MapPut("/", HandleDefineScope)
-            .WithDisplayName("Define OAuth Scope")
-            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Put }))
+        var defineScope = AdminHttpOperationRouteBinding.ForAccess("admin.oauth-scope.define", "/oauth-scopes");
+        scopes.MapMethods(defineScope.RoutePattern, defineScope.Methods, HandleDefineScope)
+            .WithAdminOperation(defineScope.Definition).WithDisplayName("Define OAuth Scope")
             .AddAgentApprovalFilter(AgentApprovalFilter.AccessGrants)
             .RequireCredentialManagementAuthority();
 
-        scopes.MapDelete("/{scope}", HandleDeleteScope)
-            .WithDisplayName("Delete OAuth Scope")
-            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Delete }))
+        var deleteScope = AdminHttpOperationRouteBinding.ForAccess("admin.oauth-scope.delete", "/oauth-scopes");
+        scopes.MapMethods(deleteScope.RoutePattern, deleteScope.Methods, HandleDeleteScope)
+            .WithAdminOperation(deleteScope.Definition).WithDisplayName("Delete OAuth Scope")
             .AddAgentApprovalFilter(AgentApprovalFilter.AccessGrants)
             .RequireCredentialManagementAuthority();
     }
@@ -217,27 +223,20 @@ internal static partial class OAuthClientEndpoints
             return false;
         }
 
-        if (string.IsNullOrWhiteSpace(request.Name))
+        if (string.IsNullOrWhiteSpace(request.Name) || request.Name.Any(char.IsControl))
         {
-            validationMessage = "Validation failed: name is required";
+            validationMessage = "Validation failed: name is required and must not contain control characters";
             return false;
         }
 
-        var rawType = request.ClientType?.Trim();
-        if (string.IsNullOrWhiteSpace(rawType) ||
-            string.Equals(rawType, "confidential", StringComparison.OrdinalIgnoreCase))
-        {
-            clientType = OAuthClientType.Confidential;
-        }
-        else if (string.Equals(rawType, "public", StringComparison.OrdinalIgnoreCase))
-        {
-            clientType = OAuthClientType.Public;
-        }
-        else
+        var parsedClientType = ParseClientType(request.ClientType);
+        if (parsedClientType is null)
         {
             validationMessage = "Validation failed: clientType must be 'confidential' or 'public'";
             return false;
         }
+
+        clientType = parsedClientType.Value;
 
         if (request.AllowedGrantTypes is not null && request.AllowedGrantTypes.Any(string.IsNullOrWhiteSpace))
         {
@@ -245,13 +244,70 @@ internal static partial class OAuthClientEndpoints
             return false;
         }
 
-        if (request.AllowedScopes is not null && request.AllowedScopes.Any(string.IsNullOrWhiteSpace))
+        if (request.RedirectUris is not null && request.RedirectUris.Any(uri => !IsValidRedirectUri(uri)))
         {
-            validationMessage = "Validation failed: scope labels are required";
+            validationMessage = "Validation failed: redirectUris must be absolute HTTP(S) URIs without control characters or fragments";
+            return false;
+        }
+
+        if (request.AllowedScopes is not null && request.AllowedScopes.Any(scope => !IsValidScopeToken(scope)))
+        {
+            validationMessage = "Validation failed: scope labels must be valid RFC 6749 scope tokens";
             return false;
         }
 
         validationMessage = string.Empty;
+        return true;
+    }
+
+    private static OAuthClientType? ParseClientType(string? rawClientType)
+    {
+        var rawType = rawClientType?.Trim();
+        if (string.IsNullOrWhiteSpace(rawType) ||
+            string.Equals(rawType, "confidential", StringComparison.OrdinalIgnoreCase))
+        {
+            return OAuthClientType.Confidential;
+        }
+
+        if (string.Equals(rawType, "public", StringComparison.OrdinalIgnoreCase))
+        {
+            return OAuthClientType.Public;
+        }
+
+        return null;
+    }
+
+    private static bool IsValidRedirectUri(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Any(char.IsControl))
+        {
+            return false;
+        }
+
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+
+        return (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp)
+            && string.IsNullOrEmpty(uri.Fragment);
+    }
+
+    private static bool IsValidScopeToken(string? scope)
+    {
+        if (string.IsNullOrEmpty(scope))
+        {
+            return false;
+        }
+
+        foreach (var ch in scope)
+        {
+            if (ch < 0x21 || ch > 0x7E || ch is '"' or '\\' or '/' or '<' or '>')
+            {
+                return false;
+            }
+        }
+
         return true;
     }
 
@@ -264,9 +320,9 @@ internal static partial class OAuthClientEndpoints
             return false;
         }
 
-        if (string.IsNullOrWhiteSpace(request.Scope))
+        if (!IsValidScopeToken(request.Scope))
         {
-            validationMessage = "Validation failed: scope is required";
+            validationMessage = "Validation failed: scope must be a valid RFC 6749 scope token without whitespace, control characters, angle brackets, or path separators";
             return false;
         }
 
