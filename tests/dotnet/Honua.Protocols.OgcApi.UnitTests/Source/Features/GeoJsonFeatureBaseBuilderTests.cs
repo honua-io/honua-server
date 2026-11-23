@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.GeoJson;
 using Xunit.Abstractions;
 
