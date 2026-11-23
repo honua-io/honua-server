@@ -48,7 +48,7 @@ internal static partial class ExportEndpoints
     private static async Task<IResult> HandleExport(
         string serviceName,
         int serviceLayerIndex,
-        [FromQuery] string format,
+        [FromQuery] string? format,
         [FromQuery] string? where,
         [FromQuery] string? bbox,
         [FromQuery] string? outFields,
@@ -62,6 +62,8 @@ internal static partial class ExportEndpoints
         CancellationToken cancellationToken)
     {
         var logger = httpContext.RequestServices.GetRequiredService<ILogger<ExportEndpointsLog>>();
+        // A missing format is a bad value like any other, answered below with the valid formats.
+        format ??= string.Empty;
 
         // Validate format. Built-in formats (csv/shapefile/gpkg/geoparquet/parquet) plus any
         // active, licensed plugin-contributed output format (ADR-0067) are accepted.
@@ -72,7 +74,7 @@ internal static partial class ExportEndpoints
             && pluginFormats.TryGetFormat(format, out _);
         if (!isBuiltInFormat && !pluginFormatResolved)
         {
-            ExportLog.FormatValidationFailed(logger, format ?? "(empty)");
+            ExportLog.FormatValidationFailed(logger, format.Length == 0 ? "(empty)" : format);
             var advertised = pluginFormats.AdvertisedFormats.Count > 0
                 ? ", " + string.Join(", ", pluginFormats.AdvertisedFormats.Select(f => f.FormatId))
                 : string.Empty;

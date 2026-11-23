@@ -64,6 +64,19 @@ public sealed class ExportEndpointTests(WebAppFixture fixture) : IClassFixture<W
     [IntegrationTest]
     [Operation(Operations.Export)]
     [Endpoint("GET /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/export")]
+    public async Task Export_WithoutFormat_RejectsWithValidFormats()
+    {
+        var response = await _client.GetAsync("/api/v1/admin/services/test/layers/0/export");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        document.RootElement.GetProperty("detail").GetString().Should()
+            .Be("Invalid export format ''. Valid formats: csv, shapefile, gpkg, geoparquet");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/export")]
     public async Task Export_CsvFormat_ReturnsValidCsvWithWktGeometry()
     {
         var response = await _client.GetAsync(
