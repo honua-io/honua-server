@@ -45,6 +45,21 @@ internal static class AdminAuthEndpoints
             .AllowAnonymous()
             .CacheOutput(static policy => policy.NoCache());
 
+        // Providers return the browser here after sign-out; the Console sign-in page is the landing.
+        _ = endpoints.MapMethods(AdminPostLogoutRedirectPath, [HttpMethods.Get, HttpMethods.Head], HandlePostLogoutLanding)
+            .WithDisplayName("Land Browser Administrator After Sign Out")
+            .WithMetadata(TenantIndependentControlPlaneMetadata.Instance)
+            .AllowAnonymous()
+            .ExcludeFromDescription()
+            .CacheOutput(static policy => policy.NoCache());
+
+        _ = endpoints.MapMethods(AdminPostLogoutRedirectPath + "/", [HttpMethods.Get, HttpMethods.Head], HandlePostLogoutLanding)
+            .WithDisplayName("Land Browser Administrator After Sign Out (Trailing Slash)")
+            .WithMetadata(TenantIndependentControlPlaneMetadata.Instance)
+            .AllowAnonymous()
+            .ExcludeFromDescription()
+            .CacheOutput(static policy => policy.NoCache());
+
         var group = endpoints.MapGroup("/api/v{version:apiVersion}/admin/auth")
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
@@ -832,6 +847,12 @@ internal static class AdminAuthEndpoints
         };
 
         return QueryHelpers.AddQueryString(authorizationEndpoint, parameters);
+    }
+
+    private static IResult HandlePostLogoutLanding(HttpContext context)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        return TypedResults.Redirect(BuildAbsoluteUri(context, AdminOidcCallbackEndpoint.SignInPath));
     }
 
     private static string BuildAbsoluteUri(HttpContext context, string path)

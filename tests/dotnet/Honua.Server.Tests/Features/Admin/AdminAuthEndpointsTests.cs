@@ -730,6 +730,22 @@ public sealed partial class AdminAuthEndpointsTests : IClassFixture<AdminAuthEnd
         parameters["id_token_hint"].ToString().Should().Be("id-token");
     }
 
+    [Theory]
+    [InlineData("/admin")]
+    [InlineData("/admin/")]
+    [Endpoint("GET /admin")]
+    public async Task PostLogoutLanding_RedirectsToConsoleSignInUnderPublicBaseUrl(string path)
+    {
+        var host = await _baseHost.GetPublicBaseUrlGenericOidcHostAsync(callback: null);
+        using var client = host.Fixture.CreateClient(allowAutoRedirect: false);
+
+        var response = await client.GetAsync(path);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        response.Headers.Location.Should().Be(new Uri("https://public.example.com/honua/console/auth/signin"));
+        response.Headers.CacheControl!.NoStore.Should().BeTrue();
+    }
+
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/auth/providers/{providerKey}/logout-url")]
     public async Task GetLogoutUrl_Cognito_UsesClientAndPublicLogoutUriWithoutDiscoveryEndpoint()
