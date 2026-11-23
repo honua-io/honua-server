@@ -4,6 +4,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Infrastructure.Resilience;
 using Honua.Core.Features.Shared.Models;
 using Polly.CircuitBreaker;
 
@@ -57,6 +58,18 @@ internal static class ExceptionMapper
                 StatusCodes.Status413PayloadTooLarge,
                 "Payload Too Large",
                 "The request body exceeds the maximum allowed size.",
+                null
+            );
+        }
+
+        // A database that is stopped, failing over, refusing connections or out of pooled
+        // connections is a temporary outage the caller should retry, not a server bug.
+        if (exception is not OperationCanceledException && IsTransientDatabaseFailure(exception))
+        {
+            return (
+                StatusCodes.Status503ServiceUnavailable,
+                "Service Unavailable",
+                "The database is temporarily unavailable. Please try again later.",
                 null
             );
         }
@@ -232,6 +245,27 @@ internal static class ExceptionMapper
             invalidData.Message.Contains("exceeded", StringComparison.OrdinalIgnoreCase))
         {
             return true;
+        }
+
+        return false;
+    }
+
+    // Provider exceptions only: a TimeoutException or socket error from a non-database
+    // dependency keeps its own mapping.
+    private static bool IsTransientDatabaseFailure(Exception exception)
+    {
+        if (exception is AggregateException aggregate && aggregate.InnerExceptions.Count > 0)
+        {
+            return aggregate.InnerExceptions.All(IsTransientDatabaseFailure);
+        }
+
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is System.Data.Common.DbException dbException
+                && (dbException.IsTransient || StartupDatabaseResilience.IsTransientSqlState(dbException.SqlState)))
+            {
+                return true;
+            }
         }
 
         return false;

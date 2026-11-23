@@ -63,8 +63,11 @@ internal sealed class GlobalExceptionMiddleware(
         // WEEK 5 FIX: Categorize exception for fast-path handling
         var category = ExceptionCategorizer.CategorizeException(ex);
 
-        // WEEK 5 FIX: Fast-path for common exceptions (avoid full logging and processing)
-        if (category.IsFastPath)
+        // WEEK 5 FIX: Fast-path for common exceptions (avoid full logging and processing).
+        // The returned status, not the exception's type name, decides the tier: an exception
+        // that answers 5xx is a server fault and is logged as an unhandled error.
+        if (category.IsFastPath
+            && ExceptionMapper.Map(ex).StatusCode < StatusCodes.Status500InternalServerError)
         {
             await HandleFastPathException(context, ex, category);
             return;
@@ -138,17 +141,19 @@ internal sealed class GlobalExceptionMiddleware(
             IncludeDebugInfo = _includeDebugDetails
         };
 
-        // Temporary unavailability is retryable even without a delay hint. Keep
-        // metadata consistent when authentication fails before an endpoint runs.
-        if (exception is ServiceUnavailableException serviceEx)
+        // Temporary unavailability is retryable even without a delay hint. Every 503 carries
+        // the same metadata (open circuit, database outage, progress-state outage), and it
+        // stays consistent when authentication fails before an endpoint runs.
+        if (errorResponse.StatusCode == StatusCodes.Status503ServiceUnavailable)
         {
+            var retryAfterSeconds = (exception as ServiceUnavailableException)?.RetryAfterSeconds;
             var headers = new Dictionary<string, string>
             {
                 ["Honua-Retryable"] = "true"
             };
-            if (serviceEx.RetryAfterSeconds.HasValue)
+            if (retryAfterSeconds.HasValue)
             {
-                headers["Retry-After"] = serviceEx.RetryAfterSeconds.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                headers["Retry-After"] = retryAfterSeconds.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
             }
 
             options = new ErrorResponseFormatterOptions
@@ -159,7 +164,7 @@ internal sealed class GlobalExceptionMiddleware(
                 AdditionalHeaders = headers,
                 MachineCode = BackpressureMetadata.ServiceUnavailableCode,
                 Retryable = true,
-                RetryAfterSeconds = serviceEx.RetryAfterSeconds
+                RetryAfterSeconds = retryAfterSeconds
             };
         }
 

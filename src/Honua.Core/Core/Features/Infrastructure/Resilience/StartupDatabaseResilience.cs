@@ -9,8 +9,12 @@ namespace Honua.Core.Features.Infrastructure.Resilience;
 // A transient database outage starts degraded and retries; bad migration SQL or an incompatible PostGIS install still fails startup.
 public static class StartupDatabaseResilience
 {
+    // 57P01 admin_shutdown and 57P02 crash_shutdown end the connections of a database that is
+    // restarting or failing over; 57P03 cannot_connect_now refuses new ones while it starts.
     private static readonly string[] TransientSqlStates =
     [
+        "57P01",
+        "57P02",
         "57P03",
     ];
 

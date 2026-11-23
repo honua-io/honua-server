@@ -83,6 +83,8 @@ public sealed class StartupDatabaseResilienceTests
     [InlineData("53300", true)]  // too_many_connections (pool/slot exhaustion)
     [InlineData("53400", true)]  // configuration_limit_exceeded
     [InlineData("53000", true)]  // insufficient_resources (class 53)
+    [InlineData("57P01", true)]  // admin_shutdown (restart or failover ends the connection)
+    [InlineData("57P02", true)]  // crash_shutdown
     [InlineData("57P03", true)]  // cannot_connect_now (server starting up)
     [InlineData("08006", true)]  // connection_failure (class 08)
     [InlineData("08001", true)]  // sqlclient_unable_to_establish_sqlconnection
