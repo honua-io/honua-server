@@ -76,6 +76,11 @@ internal sealed class FeatureMutationValidator
             : geometry;
         if (geographicSrid is int layerSrid && finalGeometry is { Length: > 0 })
         {
+            if (GeographicCoordinateRange.FindViolation(finalGeometry, layerSrid) is { } rangeError)
+            {
+                return GeometryMutationResult.Failure(rangeError);
+            }
+
             var cut = CutAntimeridian(finalGeometry, layerSrid);
             if (!ReferenceEquals(cut, finalGeometry))
             {
