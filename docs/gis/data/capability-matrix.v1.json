@@ -2140,6 +2140,15 @@
           }
         },
         {
+          "clientLane": "py-owslib",
+          "protocol": "ogc-features",
+          "freshness": {
+            "state": "fresh",
+            "ageDays": 0,
+            "runDate": "2026-11-16T16:59:08.962200Z"
+          }
+        },
+        {
           "clientLane": "ci-desktop",
           "protocol": "ogc-features",
           "freshness": {
@@ -2279,7 +2288,17 @@
       "cite": [],
       "parity": [],
       "geoservicesAssess": [],
-      "interop": [],
+      "interop": [
+        {
+          "clientLane": "py-pystac",
+          "protocol": "stac",
+          "freshness": {
+            "state": "stale",
+            "ageDays": 84,
+            "runDate": "2026-08-23T21:19:17.960304Z"
+          }
+        }
+      ],
       "geobench": []
     },
     {

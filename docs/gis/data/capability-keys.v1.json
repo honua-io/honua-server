@@ -1058,6 +1058,16 @@
         "capability": "admin.control-plane"
       },
       {
+        "clientLane": "py-pystac",
+        "protocol": "stac",
+        "capability": "serve.stac"
+      },
+      {
+        "clientLane": "py-owslib",
+        "protocol": "ogc-features",
+        "capability": "serve.ogc-api-features"
+      },
+      {
         "clientLane": "ci-desktop",
         "protocol": "featureserver",
         "capability": "serve.geoservices-featureserver"
