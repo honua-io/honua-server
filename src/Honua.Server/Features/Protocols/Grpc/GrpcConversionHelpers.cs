@@ -22,7 +22,7 @@ using Proto = Geospatial.V1;
 
 namespace Honua.Server.Features.Protocols.Grpc;
 
-internal static class GrpcConversionHelpers
+internal static partial class GrpcConversionHelpers
 {
     private static readonly GeometryFactory _geoFactory = new();
 
@@ -774,7 +774,12 @@ internal static class GrpcConversionHelpers
         if (ntsGeometry == null)
             return null;
 
-        return WkbWriter.Write(ntsGeometry);
+        var coordinates = ntsGeometry.Coordinates;
+        var writer = WkbWriter;
+        writer.HandleOrdinates = Ordinates.XY
+            | (coordinates.Any(coordinate => !double.IsNaN(coordinate.Z)) ? Ordinates.Z : Ordinates.None)
+            | (coordinates.Any(coordinate => !double.IsNaN(coordinate.M)) ? Ordinates.M : Ordinates.None);
+        return writer.Write(ntsGeometry);
     }
 
     private static Polygon BuildPolygon(Proto.PolygonGeometry poly)
@@ -783,10 +788,10 @@ internal static class GrpcConversionHelpers
             return Polygon.Empty;
 
         var shell = _geoFactory.CreateLinearRing(
-            poly.Rings[0].Coords.Select(ToCoordinate).ToArray());
+            ReadInputCoordinates(poly.Rings[0]));
         var holes = poly.Rings.Skip(1)
             .Select(r => _geoFactory.CreateLinearRing(
-                r.Coords.Select(ToCoordinate).ToArray()))
+                ReadInputCoordinates(r)))
             .ToArray();
 
         return _geoFactory.CreatePolygon(shell, holes);
@@ -795,7 +800,7 @@ internal static class GrpcConversionHelpers
     private static MultiLineString BuildPolyline(Proto.PolylineGeometry polyline)
     {
         var lines = polyline.Paths.Select(p =>
-            _geoFactory.CreateLineString(p.Coords.Select(ToCoordinate).ToArray()))
+            _geoFactory.CreateLineString(ReadInputCoordinates(p)))
             .ToArray();
         return _geoFactory.CreateMultiLineString(lines);
     }
