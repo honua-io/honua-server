@@ -27,7 +27,6 @@ internal static partial class OgcClassicRasterSupport
     internal readonly record struct RasterTileRequest
     {
         public required int StorageLayerId { get; init; }
-        public int? PublicationLayerIndex { get; init; }
         public required string PublicationId { get; init; }
         public MetadataV2GraphSnapshot? Snapshot { get; init; }
         public required int TileMatrix { get; init; }
@@ -229,14 +228,14 @@ internal static partial class OgcClassicRasterSupport
         var cogResolver = context.RequestServices.GetService<ICogTileResolver>();
         if (cogResolver is null ||
             request.Snapshot is null ||
-            request.PublicationLayerIndex is not { } publicationLayerIndex ||
-            CogPublicationBinding.Resolve(request.Snapshot, publicationLayerIndex)?.Metadata.Id != request.PublicationId)
+            CogPublicationBinding.Resolve(request.Snapshot, request.StorageLayerId)?.Metadata.Id != request.PublicationId)
         {
             return null;
         }
 
+        // COG registrations are keyed by storage layer id; the service layer index can repeat across services.
         var lookup = await cogResolver.GetTileForLayerAsync(
-            publicationLayerIndex,
+            request.StorageLayerId,
             request.TileMatrix,
             request.TileRow,
             request.TileCol,

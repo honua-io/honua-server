@@ -31,9 +31,11 @@ internal static class StacSearchTargetSkip
         StacV2Lookups.ResolvedStacPublication[] targets,
         SkippedSearchTarget skipped)
     {
-        var layerIndex = skipped.Target.LayerIndex;
-        StacLog.SearchCollectionSkipped(logger, layerIndex.ToString(CultureInfo.InvariantCulture), skipped.Error);
-        return [.. targets.Where(target => target.LayerIndex != layerIndex)];
+        // Layer indexes repeat across services, so drop only the failed publication itself.
+        var collectionId = skipped.Target.StorageLayerId ?? skipped.Target.LayerIndex;
+        StacLog.SearchCollectionSkipped(logger, collectionId.ToString(CultureInfo.InvariantCulture), skipped.Error);
+        var publicationId = skipped.Target.Publication.Metadata.Id;
+        return [.. targets.Where(target => target.Publication.Metadata.Id != publicationId)];
     }
 
     // SQLSTATE 42P01 (undefined table) and 3F000 (invalid schema): the publication's storage is gone,

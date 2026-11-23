@@ -1118,7 +1118,6 @@ internal static class WmtsRequestHandlers
         var request = new OgcClassicRasterSupport.RasterTileRequest
         {
             StorageLayerId = tile.Layer.StorageLayerId,
-            PublicationLayerIndex = tile.Layer.Publication.LayerIndex,
             PublicationId = tile.Layer.Publication.Metadata.Id,
             Snapshot = tile.Layer.Snapshot,
             TileMatrix = tile.TileMatrix,

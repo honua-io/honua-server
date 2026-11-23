@@ -5,9 +5,11 @@ using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Protocols.Stac;
 using Honua.Protocols.Stac.Services;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Stac;
@@ -113,6 +115,31 @@ public sealed class StacStorageLayerResolutionTests
         await reader.DidNotReceiveWithAnyArgs().GetTemporalExtentAsync(
             default, default!, default, default);
     }
+
+    [UnitTest]
+    public void SearchTargetSkip_TwoPublicationsSharingALayerIndex_DropsOnlyTheFailedOne()
+    {
+        var snapshot = Snapshot();
+        var failed = Target(snapshot, "pub.unbound", "resource.unbound");
+        var healthy = Target(snapshot, "pub.parcels", "resource.parcels");
+
+        var remaining = StacSearchTargetSkip.Without(
+            NullLogger.Instance,
+            [failed, healthy],
+            new SkippedSearchTarget(failed, new InvalidOperationException("table missing")));
+
+        remaining.Should().Equal(healthy);
+    }
+
+    // Both targets carry the same service layer index, as two services that each publish layer 3 would.
+    private static StacV2Lookups.ResolvedStacPublication Target(
+        MetadataV2GraphSnapshot snapshot, string publicationId, string resourceId)
+        => new(
+            snapshot.Index.PublicationsById[publicationId],
+            snapshot.Index.ResourcesById[resourceId],
+            snapshot.Index.ServicesById["service.stac"],
+            CollectionLayerIndex,
+            snapshot);
 
     private static MetadataV2GraphSnapshot Snapshot()
         => new(

@@ -28,6 +28,8 @@ public sealed class WmtsRasterLayerTests : IAsyncLifetime
     private const int NonSpatialStorageLayerId = 9202;
     private const int RasterLayerIndex = 201;
     private const int NonSpatialLayerIndex = 202;
+    // Differs from RasterLayerIndex: COG registrations are looked up by storage layer id.
+    private const int CogStorageLayerId = 9299;
     private const string RasterLayerName = "wmts_ortho";
     private const string NonSpatialTableName = "wmts_lookup";
 
@@ -182,7 +184,7 @@ public sealed class WmtsRasterLayerTests : IAsyncLifetime
             await fixture.InitializeAsync();
             var original = fixture.GetCurrentV2GraphSnapshot().Graph;
             var provider = (TestMetadataV2GraphProvider)fixture.GetService<IMetadataV2GraphProvider>();
-            provider.SetGraph(WithRasterAndNonSpatialPublications(original, DefaultRasterSpatial(), rasterStorageLayerId: 9299), schema: fixture.CurrentSchema);
+            provider.SetGraph(WithRasterAndNonSpatialPublications(original, DefaultRasterSpatial(), rasterStorageLayerId: CogStorageLayerId), schema: fixture.CurrentSchema);
 
             using var response = await fixture.Client.GetAsync(
                 $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0" +
@@ -199,7 +201,7 @@ public sealed class WmtsRasterLayerTests : IAsyncLifetime
     private static ICogTileResolver CreateCogResolverStub(byte[] cogPng)
     {
         var cogResolver = Substitute.For<ICogTileResolver>();
-        cogResolver.GetTileForLayerAsync(RasterLayerIndex, 0, 0, 0, RasterFormat.PNG, Arg.Any<CancellationToken>())
+        cogResolver.GetTileForLayerAsync(CogStorageLayerId, 0, 0, 0, RasterFormat.PNG, Arg.Any<CancellationToken>())
             .Returns(new CogTileLookup(
                 new RasterResult { Data = cogPng, ContentType = "image/png", Width = 256, Height = 256, Srid = 3857 },
                 EditionGateHit: false));
