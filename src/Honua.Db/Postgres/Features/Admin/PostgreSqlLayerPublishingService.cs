@@ -37,7 +37,8 @@ internal sealed partial class PostgreSqlLayerPublishingService(
     Honua.Core.Features.MultiTenancy.Abstractions.ITenantContext? tenantContext = null,
     PostgresSchemaConfiguration? schemaConfiguration = null,
     Honua.Core.Features.Infrastructure.Abstractions.ISchemaContext? schemaContext = null,
-    Microsoft.Extensions.Options.IOptions<PostgresSessionLockConnections>? sessionLockConnections = null) : ILayerPublishingService
+    Microsoft.Extensions.Options.IOptions<PostgresSessionLockConnections>? sessionLockConnections = null,
+    Honua.Core.Features.Security.Abstractions.ISecureConnectionRegistry? connectionRegistry = null) : ILayerPublishingService
 {
     private const string DefaultServiceName = "default";
     private const int CatalogExtentSrid = 4326;
@@ -70,7 +71,9 @@ internal sealed partial class PostgreSqlLayerPublishingService(
     private string LayerFieldsTable => SchemaSearchPath.QualifyTable("layer_fields", MetadataSchemaName);
     private string ServicesTable => SchemaSearchPath.QualifyTable("services", MetadataSchemaName);
     private string ServiceLayersTable => SchemaSearchPath.QualifyTable("service_layers", MetadataSchemaName);
-    private string DataConnectionsTable => SchemaSearchPath.QualifyTable("data_connections", MetadataSchemaName);
+    // The secure connection registry keeps data_connections in honua whatever Database:Schema names
+    // (migration 006), so publish links and locks the row there, not in the metadata schema.
+    private const string DataConnectionsTable = "honua.data_connections";
     private readonly Honua.Core.Features.Infrastructure.Abstractions.ISchemaContext? _schemaContext = schemaContext;
     private readonly IMetadataV2GraphStore _metadataGraphStore = metadataGraphStore;
     private readonly Honua.Core.Features.MultiTenancy.Abstractions.ITenantContext? _tenantContext = tenantContext;
@@ -230,6 +233,21 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             ServiceName = serviceName,
         };
 
+    // The lease locks the connection's registry row in the server database (not the publish target, which
+    // an external connection points elsewhere) until this publish has committed its storage binding, so a
+    // guarded connection delete runs wholly before or after it.
+    private async Task<IAsyncDisposable> AcquireConnectionLeaseAsync(Guid? connectionId, CancellationToken cancellationToken)
+    {
+        if (connectionId is not { } id || connectionRegistry is null)
+        {
+            return Honua.Core.Features.Security.Abstractions.ConnectionPublishLease.None;
+        }
+
+        return await connectionRegistry.AcquirePublishLeaseAsync(id, cancellationToken).ConfigureAwait(false)
+            ?? throw new LayerPublishingException(LayerPublishingErrorKind.Conflict,
+                "The connection was deleted before the layer was published; nothing was published.");
+    }
+
     public async Task<PublishedLayerSummary> PublishLayerAsync(
         string connectionString,
         LayerPublishRequest request,
@@ -237,6 +255,8 @@ internal sealed partial class PostgreSqlLayerPublishingService(
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         ArgumentNullException.ThrowIfNull(request);
+        await using var connectionLease = await AcquireConnectionLeaseAsync(request.ConnectionId, cancellationToken)
+            .ConfigureAwait(false);
         using var pinnedSchema = OpenCommittedSchemaScope(
             connectionString, request.ConnectionEndpointFingerprint,
             request.CommittedSinkPublication, request.Schema, request.Table);

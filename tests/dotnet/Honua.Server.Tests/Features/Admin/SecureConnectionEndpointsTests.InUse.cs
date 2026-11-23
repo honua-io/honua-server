@@ -24,7 +24,8 @@ public partial class SecureConnectionEndpointsTests
     {
         var connectionId = Guid.NewGuid();
         var registry = Substitute.For<ISecureConnectionRegistry>();
-        registry.DeleteConnectionAsync(connectionId, Arg.Any<CancellationToken>())
+        registry.DeleteUnboundConnectionAsync(
+                connectionId, Arg.Any<Func<CancellationToken, Task<int>>>(), Arg.Any<CancellationToken>())
             .ThrowsAsync(new PostgresException(
                 "update or delete on table \"data_connections\" violates RESTRICT setting of foreign key constraint",
                 "ERROR",

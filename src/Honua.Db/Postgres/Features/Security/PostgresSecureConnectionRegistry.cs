@@ -11,7 +11,7 @@ using CoreSslMode = Honua.Core.Features.Security.Domain.SslMode;
 
 namespace Honua.Db.Postgres.Features.Security;
 
-internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegistry
+internal sealed partial class PostgresSecureConnectionRegistry : ISecureConnectionRegistry
 {
     private readonly IPrimaryDatabaseConnectionProvider _connectionProvider;
     private readonly ILogger<PostgresSecureConnectionRegistry> _logger;
@@ -318,27 +318,12 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
 
     public async Task<bool> DeleteConnectionAsync(Guid connectionId, CancellationToken cancellationToken = default)
     {
-        const string sql = "DELETE FROM honua.data_connections WHERE connection_id = @connection_id RETURNING name";
-
         try
         {
             await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken);
             await using var command = connection.CreateCommand();
-
-            command.CommandText = sql;
-            command.Parameters.Add(new NpgsqlParameter("@connection_id", connectionId));
-
-            var deletedName = await command.ExecuteScalarAsync(cancellationToken);
-
-            if (deletedName is string connectionName)
-            {
-                _dataSources.RetireConnection(connectionId, connectionName);
-                _logConnectionDeleted(_logger, connectionId, null);
-                return true;
-            }
-
-            _logConnectionNotFoundForDeletion(_logger, connectionId, null);
-            return false;
+            var deletedName = await ExecuteDeleteAsync(command, connectionId, cancellationToken);
+            return RetireDeletedConnection(connectionId, deletedName);
         }
         catch (Exception ex)
         {

@@ -44,6 +44,29 @@ public sealed partial class DatabaseMigrationTests
             "a journaled adoption must require the registry in its configured schema");
     }
 
+    // Layer publish links and locks connections in honua.data_connections, so the secure connection
+    // registry must stay there when Database:Schema moves the layer registry.
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task CanonicalRunner_OnFreshConfiguredSchema_KeepsConnectionRegistryInHonua()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["Database:Schema"] = "custom_registry" }).Build();
+        var guard = new PostgresCoreSchemaGuard(ServerCoreSchemaMigrations.Manifest, configuration);
+        var runner = new PostgresDatabaseMigrationRunner(guard, ServerCoreSchemaMigrations.Manifest,
+            configuration: configuration);
+        var result = await runner.RunMigrationsAsync(_connectionString, typeof(Program).Assembly);
+        result.Successful.Should().BeTrue(result.ErrorMessage);
+        await using var connection = new Npgsql.NpgsqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT to_regclass('honua.data_connections') IS NOT NULL
+               AND to_regclass('custom_registry.data_connections') IS NULL;
+            """;
+        ((bool)(await command.ExecuteScalarAsync())!).Should().BeTrue();
+    }
+
     [IntegrationTest]
     [Operation(Operations.TestInfrastructure)]
     public async Task CanonicalRunner_OnPopulatedRegistry_AdoptsConfiguredSchemaWithoutLosingIdentity()

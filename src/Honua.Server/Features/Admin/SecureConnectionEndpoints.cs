@@ -924,15 +924,18 @@ internal static partial class SecureConnectionEndpoints
 
     // Published layers name their connection in the metadata storage bindings; services.connection_id
     // is only set when the publish created the service, so the foreign key alone misses the rest.
-    private static async Task<int> CountBoundLayersAsync(HttpContext context, Guid connectionId)
+    // The store is read past the snapshot cache: the registry calls this under the connection row lock,
+    // after any publish that held it has committed its binding.
+    private static async Task<int> CountBoundLayersAsync(HttpContext context, Guid connectionId, CancellationToken cancellationToken)
     {
-        var graphProvider = context.RequestServices.GetService<IMetadataV2GraphProvider>();
+        var graphProvider = context.RequestServices.GetService<IMetadataV2GraphStore>()
+            ?? context.RequestServices.GetService<IMetadataV2GraphProvider>();
         if (graphProvider is null)
         {
             return 0;
         }
 
-        var snapshot = await graphProvider.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
+        var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var connectionKey = connectionId.ToString("D");
         return snapshot.Graph.StorageBindings.Count(binding =>
             string.Equals(binding.ConnectionId, connectionKey, StringComparison.OrdinalIgnoreCase));
@@ -951,14 +954,15 @@ internal static partial class SecureConnectionEndpoints
             // Capture metadata before deletion so the audit record carries the target.
             var existing = await registry.GetConnectionAsync(id, context.RequestAborted);
 
-            if (await CountBoundLayersAsync(context, id) is > 0 and var boundLayers)
+            var outcome = await registry.DeleteUnboundConnectionAsync(
+                id, cancellationToken => CountBoundLayersAsync(context, id, cancellationToken), context.RequestAborted);
+            if (outcome.Status == ConnectionDeleteStatus.InUse)
             {
                 return TypedResults.Conflict(ApiResponse<object>.Failure(
-                    $"Connection is in use by {boundLayers} published layer(s)."));
+                    $"Connection is in use by {outcome.BoundLayers} published layer(s)."));
             }
 
-            var deleted = await registry.DeleteConnectionAsync(id, context.RequestAborted);
-            if (!deleted)
+            if (outcome.Status == ConnectionDeleteStatus.NotFound)
             {
                 return TypedResults.NotFound(ApiResponse<object>.Failure("Connection not found"));
             }
@@ -980,6 +984,13 @@ internal static partial class SecureConnectionEndpoints
                 context.RequestAborted);
 
             return TypedResults.Ok(ApiResponse<object>.SuccessWithMessage("Connection deleted"));
+        }
+        // The guarded delete waits a bounded time for a publish holding the connection's lease.
+        catch (Npgsql.PostgresException ex) when (ex.SqlState == Npgsql.PostgresErrorCodes.LockNotAvailable)
+        {
+            SecureConnectionLog.SecureConnectionInUse(logger, id, ex);
+            return TypedResults.Conflict(ApiResponse<object>.Failure(
+                "A layer is being published through this connection; retry the delete when it finishes."));
         }
         // Migration 008's RESTRICT key raises restrict_violation on PostgreSQL 18 and foreign_key_violation before it.
         catch (Npgsql.PostgresException ex) when (ex.SqlState is Npgsql.PostgresErrorCodes.RestrictViolation or Npgsql.PostgresErrorCodes.ForeignKeyViolation)

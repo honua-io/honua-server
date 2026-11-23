@@ -788,14 +788,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
             SELECT EXISTS (
                 SELECT 1
                 FROM information_schema.tables
-                WHERE table_schema = @metadataSchema
+                WHERE table_schema = 'honua'
                   AND table_name = 'data_connections'
             );
             """;
 
         await using (var tableCommand = new NpgsqlCommand(tableExistsSql, connection, transaction))
         {
-            tableCommand.Parameters.AddWithValue("@metadataSchema", MetadataSchemaName);
             var tableExists = (bool?)await tableCommand.ExecuteScalarAsync(cancellationToken) ?? false;
             if (!tableExists)
             {
