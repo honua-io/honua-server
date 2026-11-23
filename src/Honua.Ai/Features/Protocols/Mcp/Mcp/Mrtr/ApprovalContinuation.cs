@@ -80,18 +80,9 @@ internal static class ApprovalContinuation
         var store = httpContext.RequestServices.GetService<IOperationProposalStore>()
             ?? throw new InvalidOperationException("The proposal store is unavailable.");
         var proposal = await store.GetAsync(continuation.State!.Reference, cancellationToken).ConfigureAwait(false);
-        var tenantId = httpContext.RequestServices.GetService<ITenantContext>()?.TenantId;
-        if (proposal is null
-            || !string.Equals(proposal.OperationId, requester.OperationId, StringComparison.Ordinal)
-            || string.IsNullOrEmpty(requester.ActorId)
-            || !string.Equals(proposal.RequestedBy, requester.ActorId, StringComparison.Ordinal)
-            || !string.Equals(proposal.TenantId, tenantId, StringComparison.Ordinal))
-        {
-            // Same answer for missing and foreign proposals, so the retry reveals nothing.
-            throw new GeoprocessingValidationException("The proposal for this approval is not available.");
-        }
+        RequireProposalAccess(httpContext, requester, proposal);
 
-        var operation = proposal.Audit.OperationInstanceId is { Length: > 0 } operationInstanceId
+        var operation = proposal!.Audit.OperationInstanceId is { Length: > 0 } operationInstanceId
             ? await (httpContext.RequestServices.GetService<IOperationInstanceStore>()
                 ?? throw new InvalidOperationException("The canonical operation instance store is unavailable."))
                 .GetAsync(operationInstanceId, cancellationToken).ConfigureAwait(false)
@@ -110,6 +101,20 @@ internal static class ApprovalContinuation
         return result;
     }
 
+    private static void RequireProposalAccess(HttpContext httpContext, ApprovalRequester requester, OperationProposal? proposal)
+    {
+        var tenantId = httpContext.RequestServices.GetService<ITenantContext>()?.TenantId;
+        if (proposal is null
+            || !string.Equals(proposal.OperationId, requester.OperationId, StringComparison.Ordinal)
+            || string.IsNullOrEmpty(requester.ActorId)
+            || !string.Equals(proposal.RequestedBy, requester.ActorId, StringComparison.Ordinal)
+            || !string.Equals(proposal.TenantId, tenantId, StringComparison.Ordinal))
+        {
+            // Same answer for missing and foreign proposals, so the retry reveals nothing.
+            throw new GeoprocessingValidationException("The proposal for this approval is not available.");
+        }
+    }
+
     private static void RequireCompletedOperation(OperationProposal proposal, OperationHandle? operation)
     {
         if (operation is null || operation.Status != OperationHandleStatus.Completed
@@ -120,7 +125,6 @@ internal static class ApprovalContinuation
         {
             throw new GeoprocessingPreconditionFailedException("The completed approval result is unavailable.");
         }
-
     }
 
     internal static OperationHandleStatus Map(OperationProposalStatus status) => status switch
