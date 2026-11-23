@@ -6,8 +6,10 @@ using System.Net.Sockets;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Configuration;
+using Honua.Core.Exceptions;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Progress;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Builder;
@@ -32,6 +34,7 @@ public sealed class GlobalExceptionMiddlewareOutageTests : IDisposable
 {
     private const int UnhandledExceptionEventId = 5005;
     private const int FastPathEventId = 5020;
+    private const string GeoServicesQueryPath = "/rest/services/roads/FeatureServer/0/query";
 
     private static readonly Dictionary<string, Func<Exception>> Throwers = new(StringComparer.Ordinal)
     {
@@ -42,11 +45,16 @@ public sealed class GlobalExceptionMiddlewareOutageTests : IDisposable
         ["/db-wrapped-refused"] = () => new InvalidOperationException(
             "Layer read failed",
             new NpgsqlException("Failed to connect", new SocketException((int)SocketError.ConnectionRefused))),
+        [GeoServicesQueryPath] = () => Postgres("57P01", "terminating connection due to administrator command"),
+        ["/db-deadlock"] = () => Postgres("40P01", "deadlock detected"),
         ["/db-syntax"] = () => Postgres("42601", "syntax error at or near \"FROM\""),
         ["/db-unique"] = () => Postgres("23505", "duplicate key value violates unique constraint"),
         ["/db-wrapped-mixed-aggregate"] = () => new InvalidOperationException(
             "Batch read failed",
             new AggregateException(Postgres("08006", "connection failure"), Postgres("42601", "syntax error"))),
+        ["/wrapped-validation"] = () => new ValidationException(
+            "The layer is invalid.", Postgres("57P01", "terminating connection due to administrator command")),
+        ["/progress-unavailable"] = () => new DistributedProgressStateUnavailableException(),
         ["/circuit-open"] = () => new BrokenCircuitException("Circuit is open"),
         ["/key-not-found"] = () => new KeyNotFoundException("The given key 'layer-7' was not present in the dictionary."),
         ["/options-invalid"] = () => new OptionsValidationException("Limits", typeof(LimitsOptions), ["MaxRecordCount must be positive."]),
@@ -91,6 +99,7 @@ public sealed class GlobalExceptionMiddlewareOutageTests : IDisposable
         var response = await _client.GetAsync(path);
 
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (response.Headers.RetryAfter?.Delta).Should().Be(TimeSpan.FromSeconds(5));
         response.Headers.GetValues("Honua-Retryable").Should().ContainSingle().Which.Should().Be("true");
         var problem = await ReadProblemAsync(response);
         problem.GetProperty("status").GetInt32().Should().Be(503);
@@ -101,6 +110,7 @@ public sealed class GlobalExceptionMiddlewareOutageTests : IDisposable
 
     [UnitTheory]
     [Operation(Operations.ErrorHandling)]
+    [InlineData("/db-deadlock")]
     [InlineData("/db-syntax")]
     [InlineData("/db-unique")]
     [InlineData("/db-wrapped-mixed-aggregate")]
@@ -110,6 +120,7 @@ public sealed class GlobalExceptionMiddlewareOutageTests : IDisposable
 
         response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
         response.Headers.Contains("Honua-Retryable").Should().BeFalse();
+        response.Headers.Contains("Retry-After").Should().BeFalse();
         var content = await response.Content.ReadAsStringAsync();
         content.Should().Contain("An unexpected error occurred");
     }
@@ -129,9 +140,36 @@ public sealed class GlobalExceptionMiddlewareOutageTests : IDisposable
 
     [UnitTest]
     [Operation(Operations.ErrorHandling)]
-    public async Task OpenCircuit_503CarriesRetryableMetadata()
+    public async Task GeoServicesDatabaseOutage_ReturnsHttp503InArcGisEnvelope()
     {
-        var response = await _client.GetAsync("/circuit-open");
+        var response = await _client.GetAsync(GeoServicesQueryPath);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (response.Headers.RetryAfter?.Delta).Should().Be(TimeSpan.FromSeconds(5));
+        response.Headers.GetValues("Honua-Retryable").Should().ContainSingle().Which.Should().Be("true");
+        var body = await ReadProblemAsync(response);
+        body.GetProperty("error").GetProperty("code").GetInt32().Should().Be(503);
+    }
+
+    [UnitTest]
+    [Operation(Operations.ErrorHandling)]
+    public async Task ValidationWithDatabaseCause_KeepsItsBadRequestMapping()
+    {
+        var response = await _client.GetAsync("/wrapped-validation");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Headers.Contains("Retry-After").Should().BeFalse();
+        var problem = await ReadProblemAsync(response);
+        problem.GetProperty("detail").GetString().Should().Contain("The layer is invalid.");
+    }
+
+    [UnitTheory]
+    [Operation(Operations.ErrorHandling)]
+    [InlineData("/circuit-open")]
+    [InlineData("/progress-unavailable")]
+    public async Task ServiceUnavailable_503CarriesRetryableMetadataWithoutRetryDelay(string path)
+    {
+        var response = await _client.GetAsync(path);
 
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
         response.Headers.GetValues("Honua-Retryable").Should().ContainSingle().Which.Should().Be("true");

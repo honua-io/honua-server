@@ -8,7 +8,6 @@ using System.Text;
 using System.Text.Json;
 using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
-using Honua.Core.Features.Infrastructure.Backpressure;
 using Honua.Infrastructure.Models;
 using Microsoft.Extensions.Options;
 using InfrastructureLog = Honua.Infrastructure.Logging.ProtocolRequestLog;
@@ -132,44 +131,7 @@ internal sealed class GlobalExceptionMiddleware(
             return;
         }
 
-        // Use standardized error handling system
-        var errorResponse = StandardErrorResponse.FromException(exception, _includeDebugDetails);
-
-        // Prepare formatter options with debug info if enabled
-        var options = new ErrorResponseFormatterOptions
-        {
-            IncludeDebugInfo = _includeDebugDetails
-        };
-
-        // Temporary unavailability is retryable even without a delay hint. Every 503 carries
-        // the same metadata (open circuit, database outage, progress-state outage), and it
-        // stays consistent when authentication fails before an endpoint runs.
-        if (errorResponse.StatusCode == StatusCodes.Status503ServiceUnavailable)
-        {
-            var retryAfterSeconds = (exception as ServiceUnavailableException)?.RetryAfterSeconds;
-            var headers = new Dictionary<string, string>
-            {
-                ["Honua-Retryable"] = "true"
-            };
-            if (retryAfterSeconds.HasValue)
-            {
-                headers["Retry-After"] = retryAfterSeconds.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            }
-
-            options = new ErrorResponseFormatterOptions
-            {
-                IncludeAdditionalDetails = options.IncludeAdditionalDetails,
-                IncludeDebugInfo = options.IncludeDebugInfo,
-                ContentType = options.ContentType,
-                AdditionalHeaders = headers,
-                MachineCode = BackpressureMetadata.ServiceUnavailableCode,
-                Retryable = true,
-                RetryAfterSeconds = retryAfterSeconds
-            };
-        }
-
-        // Use standardized error formatter for protocol-appropriate response
-        await StandardErrorResponseFormatter.WriteErrorAsync(context, errorResponse, options);
+        await StandardErrorHelpers.CreateFromException(context, exception, _includeDebugDetails).ExecuteAsync(context);
     }
 }
 

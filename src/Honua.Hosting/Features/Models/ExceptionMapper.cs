@@ -14,7 +14,7 @@ internal static class ExceptionMapper
 {
     public static ExceptionMappingResult Map(Exception exception, bool includeDebugDetails = false)
     {
-        var (statusCode, title, safeDetail, details) = MapExceptionCore(exception);
+        var mapping = MapExceptionCore(exception);
 
         // Only include exception message in debug details when explicitly enabled.
         // Oversized-body exceptions are also suppressed because their framework
@@ -26,7 +26,7 @@ internal static class ExceptionMapper
             debugInfo = exception.Message;
         }
 
-        return new ExceptionMappingResult(statusCode, title, safeDetail, details, debugInfo);
+        return mapping with { DebugInfo = debugInfo };
     }
 
     public static ServiceError ToServiceError(Exception exception, bool includeDebugDetails = false)
@@ -46,7 +46,7 @@ internal static class ExceptionMapper
             details.Count > 0 ? details : null);
     }
 
-    private static (int StatusCode, string Title, string Detail, IReadOnlyList<string>? Details) MapExceptionCore(Exception exception)
+    private static ExceptionMappingResult MapExceptionCore(Exception exception)
     {
         // Oversized request bodies / form values surface as framework BadHttpRequestException
         // (request body too large) or InvalidDataException (form key/value/count limits).
@@ -54,7 +54,7 @@ internal static class ExceptionMapper
         // never leaked to clients.
         if (IsOversizedRequestException(exception))
         {
-            return (
+            return new ExceptionMappingResult(
                 StatusCodes.Status413PayloadTooLarge,
                 "Payload Too Large",
                 "The request body exceeds the maximum allowed size.",
@@ -62,21 +62,9 @@ internal static class ExceptionMapper
             );
         }
 
-        // A database that is stopped, failing over, refusing connections or out of pooled
-        // connections is a temporary outage the caller should retry, not a server bug.
-        if (exception is not OperationCanceledException && IsTransientDatabaseFailure(exception))
-        {
-            return (
-                StatusCodes.Status503ServiceUnavailable,
-                "Service Unavailable",
-                "The database is temporarily unavailable. Please try again later.",
-                null
-            );
-        }
-
         return exception switch
         {
-            InvalidPersistedExportProgressException invalidProgress => (
+            InvalidPersistedExportProgressException invalidProgress => new(
                 StatusCodes.Status409Conflict,
                 "Invalid persisted export progress",
                 invalidProgress.Message,
@@ -84,37 +72,38 @@ internal static class ExceptionMapper
             ),
 
             // Domain exceptions with safe messages
-            ValidationException validationEx => (
+            ValidationException validationEx => new(
                 StatusCodes.Status400BadRequest,
                 "Bad Request",
                 validationEx.Message, // ValidationException messages are designed to be safe
                 validationEx.Details
             ),
 
-            ResourceNotFoundException => (
+            ResourceNotFoundException => new(
                 StatusCodes.Status404NotFound,
                 "Not Found",
                 "The requested resource was not found.",
                 null
             ),
 
-            ResourceConflictException => (
+            ResourceConflictException => new(
                 StatusCodes.Status409Conflict,
                 "Conflict",
                 "The request could not be completed due to a conflict with the current state.",
                 null
             ),
 
-            ServiceUnavailableException serviceEx => (
+            ServiceUnavailableException serviceEx => new(
                 StatusCodes.Status503ServiceUnavailable,
                 "Service Unavailable",
                 "The service is temporarily unavailable. Please try again later.",
                 serviceEx.RetryAfterSeconds.HasValue
                     ? [$"Retry-After: {serviceEx.RetryAfterSeconds}s"]
-                    : null
+                    : null,
+                RetryAfterSeconds: serviceEx.RetryAfterSeconds
             ),
 
-            BrokenCircuitException => (
+            BrokenCircuitException => new(
                 StatusCodes.Status503ServiceUnavailable,
                 "Service Unavailable",
                 "The service is temporarily unavailable. Please try again later.",
@@ -122,28 +111,28 @@ internal static class ExceptionMapper
             ),
 
             // Standard exceptions with generic safe messages
-            ArgumentNullException => (
+            ArgumentNullException => new(
                 StatusCodes.Status400BadRequest,
                 "Bad Request",
                 "A required parameter was not provided.",
                 null
             ),
 
-            ArgumentException argEx when IsQueryParameterException(argEx) => (
+            ArgumentException argEx when IsQueryParameterException(argEx) => new(
                 StatusCodes.Status400BadRequest,
                 "Bad Request",
                 SanitizeQueryParameterMessage(argEx.Message),
                 null
             ),
 
-            ArgumentException => (
+            ArgumentException => new(
                 StatusCodes.Status400BadRequest,
                 "Bad Request",
                 "Invalid request parameters.",
                 null
             ),
 
-            InvalidOperationException invalidOperationEx when IsAuthenticationInvalidOperation(invalidOperationEx) => (
+            InvalidOperationException invalidOperationEx when IsAuthenticationInvalidOperation(invalidOperationEx) => new(
                 StatusCodes.Status401Unauthorized,
                 "Unauthorized",
                 "Authentication is required to access this resource.",
@@ -152,71 +141,72 @@ internal static class ExceptionMapper
 
             // Shared progress state is transiently unreachable (the type's contract): the
             // caller must retry, so answer 503 rather than a server-bug 500.
-            Honua.Infrastructure.Progress.DistributedProgressStateUnavailableException => (
+            Honua.Infrastructure.Progress.DistributedProgressStateUnavailableException => new(
                 StatusCodes.Status503ServiceUnavailable,
                 "Service Unavailable",
                 "The service is temporarily unavailable. Please try again later.",
                 null
             ),
 
-            InvalidOperationException => (
-                StatusCodes.Status500InternalServerError,
-                "Internal Server Error",
-                "An unexpected error occurred while processing the request.",
-                null
-            ),
-
-            BadHttpRequestException => (
+            BadHttpRequestException => new(
                 StatusCodes.Status400BadRequest,
                 "Bad Request",
                 "Invalid request body.",
                 null
             ),
 
-            JsonException => (
+            JsonException => new(
                 StatusCodes.Status400BadRequest,
                 "Bad Request",
                 "Invalid JSON payload.",
                 null
             ),
 
-            ResourceAccessDeniedException => (
+            ResourceAccessDeniedException => new(
                 StatusCodes.Status403Forbidden,
                 "Forbidden",
                 "The operation is not permitted for this resource.",
                 null
             ),
 
-            UnauthorizedAccessException => (
+            UnauthorizedAccessException => new(
                 StatusCodes.Status401Unauthorized,
                 "Unauthorized",
                 "Authentication is required to access this resource.",
                 null
             ),
 
-            NotSupportedException => (
+            NotSupportedException => new(
                 StatusCodes.Status405MethodNotAllowed,
                 "Method Not Allowed",
                 "The requested operation is not supported.",
                 null
             ),
 
-            OperationCanceledException => (
+            OperationCanceledException => new(
                 StatusCodes.Status408RequestTimeout,
                 "Request Timeout",
                 "The request was cancelled or timed out.",
                 null
             ),
 
-            TimeoutException => (
+            TimeoutException => new(
                 StatusCodes.Status408RequestTimeout,
                 "Request Timeout",
                 "The request timed out.",
                 null
             ),
 
+            _ when IsTransientDatabaseFailure(exception) => new(
+                StatusCodes.Status503ServiceUnavailable,
+                "Service Unavailable",
+                "The database is temporarily unavailable. Please try again later.",
+                null,
+                RetryAfterSeconds: 5
+            ),
+
             // Default - hide all internal details
-            _ => (
+            _ => new(
                 StatusCodes.Status500InternalServerError,
                 "Internal Server Error",
                 "An unexpected error occurred while processing the request.",
@@ -258,9 +248,9 @@ internal static class ExceptionMapper
         null => false,
         AggregateException { InnerExceptions.Count: > 0 } aggregate
             => aggregate.InnerExceptions.All(IsTransientDatabaseFailure),
-        System.Data.Common.DbException dbException
-            when dbException.IsTransient || StartupDatabaseResilience.IsTransientSqlState(dbException.SqlState)
-            => true,
+        System.Data.Common.DbException { SqlState: { Length: > 0 } sqlState }
+            => StartupDatabaseResilience.IsTransientSqlState(sqlState),
+        System.Data.Common.DbException { IsTransient: true } => true,
         _ => IsTransientDatabaseFailure(exception.InnerException),
     };
 
@@ -366,4 +356,5 @@ internal readonly record struct ExceptionMappingResult(
     string Title,
     string Detail,
     IReadOnlyList<string>? Details,
-    string? DebugInfo);
+    string? DebugInfo = null,
+    int? RetryAfterSeconds = null);

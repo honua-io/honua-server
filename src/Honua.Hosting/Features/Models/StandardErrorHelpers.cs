@@ -178,8 +178,14 @@ internal static class StandardErrorHelpers
 
     internal static IResult CreateFromException(HttpContext context, Exception exception, bool includeDebugDetails = false)
     {
-        var errorResponse = StandardErrorResponse.FromException(exception, includeDebugDetails);
+        var mapping = ExceptionMapper.Map(exception, includeDebugDetails);
+        return CreateFromExceptionMapping(context, mapping, includeDebugDetails);
+    }
 
+    internal static IResult CreateFromExceptionMapping(
+        HttpContext context, ExceptionMappingResult mapping, bool includeDebugDetails = false)
+    {
+        var errorResponse = StandardErrorResponse.FromExceptionMapping(mapping);
         ErrorResponseFormatterOptions options = new()
         {
             IncludeDebugInfo = includeDebugDetails
@@ -187,13 +193,13 @@ internal static class StandardErrorHelpers
 
         if (errorResponse.StatusCode == StatusCodes.Status503ServiceUnavailable)
         {
-            var retryAfterSeconds = (exception as ServiceUnavailableException)?.RetryAfterSeconds;
             options = CreateBackpressureOptions(
                 context,
                 BackpressureMetadata.ServiceUnavailableCode,
-                retryAfterSeconds,
+                mapping.RetryAfterSeconds,
                 retryable: true,
-                includeDebugInfo: includeDebugDetails);
+                includeDebugInfo: includeDebugDetails,
+                geoServicesUseHttpStatus: true);
         }
 
         return StandardErrorResponseFormatter.FormatError(context, errorResponse, options);
@@ -235,7 +241,8 @@ internal static class StandardErrorHelpers
         string machineCode,
         int? retryAfterSeconds,
         bool retryable,
-        bool includeDebugInfo = false)
+        bool includeDebugInfo = false,
+        bool geoServicesUseHttpStatus = false)
     {
         var headers = new Dictionary<string, string>
         {
@@ -251,6 +258,7 @@ internal static class StandardErrorHelpers
         return new ErrorResponseFormatterOptions
         {
             IncludeDebugInfo = includeDebugInfo,
+            GeoServicesUseHttpStatus = geoServicesUseHttpStatus,
             AdditionalHeaders = headers,
             MachineCode = machineCode,
             ODataErrorCode = machineCode,

@@ -767,12 +767,18 @@ internal sealed partial class ODataQueryHandler(
             HonuaTelemetry.RecordException(featureActivity, ex);
             return ODataUtilityService.CreateODataError(context, "InvalidQuery", safeDetail);
         }
-        // Intentional broad catch: request-handling boundary; already logged
-        // (Log.FeaturesQueryFailed) and mapped to an OData-format 500 error.
+        // Intentional broad catch at the request boundary, where failures are logged
+        // and formatted as OData errors.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Log.FeaturesQueryFailed(_logger, layerId, ex);
             HonuaTelemetry.RecordException(featureActivity, ex);
+            var mapping = ExceptionMapper.Map(ex);
+            if (mapping.StatusCode == StatusCodes.Status503ServiceUnavailable)
+            {
+                return StandardErrorHelpers.CreateFromExceptionMapping(context, mapping);
+            }
+
             return ODataUtilityService.CreateODataError(context, "InternalServerError",
                 "An error occurred processing the OData request", 500);
         }
