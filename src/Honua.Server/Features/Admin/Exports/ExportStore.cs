@@ -103,7 +103,13 @@ internal sealed class ExportStore
     }
 
     public async Task<ExportPointer?> ReadPointerAsync(CancellationToken cancellationToken)
-        => await ReadJsonAsync(PointerKey, ExportVersionJsonContext.Default.ExportPointer, cancellationToken, rejectNull: true).ConfigureAwait(false);
+    {
+        var (exists, pointer) = await ReadJsonObjectAsync(
+            PointerKey, ExportVersionJsonContext.Default.ExportPointer, cancellationToken).ConfigureAwait(false);
+        return exists && pointer is null
+            ? throw new JsonException("Publication pointer must be a JSON object.")
+            : pointer;
+    }
 
     public async Task<string?> ReadUnpublishedETagAsync(CancellationToken cancellationToken)
     {
@@ -189,13 +195,18 @@ internal sealed class ExportStore
         }
     }
 
-    private async Task<T?> ReadJsonAsync<T>(string key, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo, CancellationToken cancellationToken, bool rejectNull = false)
+    private async Task<T?> ReadJsonAsync<T>(string key, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo, CancellationToken cancellationToken)
+        where T : class
+        => (await ReadJsonObjectAsync(key, typeInfo, cancellationToken).ConfigureAwait(false)).Document;
+
+    private async Task<(bool Exists, T? Document)> ReadJsonObjectAsync<T>(
+        string key, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo, CancellationToken cancellationToken)
         where T : class
     {
         var stream = await _storage.DownloadAsync(key, cancellationToken).ConfigureAwait(false);
         if (stream is null)
         {
-            return null;
+            return (false, null);
         }
 
         await using (stream.ConfigureAwait(false))
@@ -213,9 +224,7 @@ internal sealed class ExportStore
                 bounded.Write(buffer, 0, read);
             }
             var document = JsonSerializer.Deserialize(bounded.GetBuffer().AsSpan(0, checked((int)bounded.Length)), typeInfo);
-            return document is null && rejectNull
-                ? throw new JsonException("Publication pointer must be a JSON object.")
-                : document;
+            return (true, document);
         }
     }
 
