@@ -77,7 +77,18 @@ internal sealed class PublishServiceTool : IMcpTool, IMcpInputRequiredTool
         }
 
         var request = BuildRequest(argument);
-        var context = new OperationPolicyContext
+        var context = PolicyContext(httpContext, authorizationOutcome);
+
+        var handle = await invoker.SubmitAsync(request, context, cancellationToken).ConfigureAwait(false);
+
+        return ApprovalContinuation.TryRequest(httpContext, handle)
+            ?? McpToolHelpers.SuccessResult(Project(handle), McpJsonContext.Default.McpPublishServiceOutput);
+    }
+
+    private static OperationPolicyContext PolicyContext(HttpContext httpContext, string authorizationOutcome)
+    {
+        var principal = httpContext.User;
+        return new OperationPolicyContext
         {
             PrincipalId = McpAuthorizationHelper.ResolveActorId(principal),
             TenantId = httpContext.RequestServices.GetService<ITenantContext>()?.TenantId,
@@ -88,11 +99,6 @@ internal sealed class PublishServiceTool : IMcpTool, IMcpInputRequiredTool
             RecognizedScopes = Honua.Core.Features.Authorization.Domain.OperatorScopeCatalog
                 .CollectRecognizedScopes(principal).OrderBy(scope => scope, StringComparer.Ordinal).ToArray(),
         };
-
-        var handle = await invoker.SubmitAsync(request, context, cancellationToken).ConfigureAwait(false);
-
-        return ApprovalContinuation.TryRequest(httpContext, handle)
-            ?? McpToolHelpers.SuccessResult(Project(handle), McpJsonContext.Default.McpPublishServiceOutput);
     }
 
     private static OperationRequest BuildRequest(McpPublishServiceArgument argument)

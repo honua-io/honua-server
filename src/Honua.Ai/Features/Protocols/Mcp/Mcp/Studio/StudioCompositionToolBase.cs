@@ -62,10 +62,7 @@ internal abstract class StudioCompositionToolBase : StudioDraftToolBase, IMcpInp
                 EnvelopeOnlyUpdate(draft, envelope, edit.ExpectedGeneration, actorId),
                 cancellationToken).ConfigureAwait(false);
 
-            if (updated.Draft is { } completed)
-            {
-                Audit(edit.Principal, edit.ToolName, edit.DraftId, generationBefore: edit.ExpectedGeneration, generationAfter: completed.Generation);
-            }
+            AuditUpdate(edit, updated);
             return updated;
         }
         catch (Exception ex) when (ex is StudioCompositionFamilyException
@@ -76,6 +73,15 @@ internal abstract class StudioCompositionToolBase : StudioDraftToolBase, IMcpInp
         {
             throw TranslateCompositionError(ex);
         }
+    }
+
+    private void AuditUpdate(CompositionEdit edit, DraftUpdateResult updated)
+    {
+        if (updated.Draft is { } completed)
+        {
+            Audit(edit.Principal, edit.ToolName, edit.DraftId, generationBefore: edit.ExpectedGeneration, generationAfter: completed.Generation);
+        }
+
     }
 
     protected static Exception TranslateCompositionError(Exception exception) => exception switch

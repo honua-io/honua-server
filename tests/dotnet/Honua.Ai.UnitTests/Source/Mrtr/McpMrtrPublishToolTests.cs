@@ -32,7 +32,7 @@ public sealed class McpMrtrPublishToolTests
 {
     private const string ProposalId = "prop-publish-1";
     private const string Agent = "agent-key-1";
-    private const string UrlCapable = """{"elicitation":{"url":{}}}""";
+    internal const string UrlCapable = """{"elicitation":{"url":{}}}""";
 
     private readonly IOperationProposalStore _store = Substitute.For<IOperationProposalStore>();
     private readonly IOperationInvoker _invoker = Substitute.For<IOperationInvoker>();
@@ -47,7 +47,7 @@ public sealed class McpMrtrPublishToolTests
             .Returns(Pending());
         await using var services = Services();
         var (tool, arguments) = Tool(toolName);
-        var context = Attach(services, tool, arguments, approvalAction: null);
+        var context = Attach(services, (tool, arguments), (null, UrlCapable));
 
         var result = await tool.InvokeAsync(context, arguments, CancellationToken.None);
 
@@ -64,7 +64,7 @@ public sealed class McpMrtrPublishToolTests
             .Returns(Pending());
         await using var services = Services();
         var (tool, arguments) = Tool(toolName);
-        var context = Attach(services, tool, arguments, approvalAction: null, capabilities: """{"elicitation":{"form":{}}}""");
+        var context = Attach(services, (tool, arguments), (null, """{"elicitation":{"form":{}}}"""));
 
         var result = await tool.InvokeAsync(context, arguments, CancellationToken.None);
 
@@ -80,7 +80,7 @@ public sealed class McpMrtrPublishToolTests
         _store.GetAsync(ProposalId, Arg.Any<CancellationToken>()).Returns(Proposal(OperationProposalStatus.Succeeded));
         await using var services = Services();
         var (tool, arguments) = Tool(toolName);
-        var context = Attach(services, tool, arguments, approvalAction: "accept");
+        var context = Attach(services, (tool, arguments), ("accept", UrlCapable));
 
         var result = await tool.InvokeAsync(context, arguments, CancellationToken.None);
 
@@ -99,7 +99,7 @@ public sealed class McpMrtrPublishToolTests
             .Returns(Proposal(OperationProposalStatus.Succeeded) with { RequestedBy = "someone-else" });
         await using var services = Services();
         var (tool, arguments) = Tool(toolName);
-        var context = Attach(services, tool, arguments, approvalAction: "accept");
+        var context = Attach(services, (tool, arguments), ("accept", UrlCapable));
 
         var act = () => tool.InvokeAsync(context, arguments, CancellationToken.None);
 
@@ -131,11 +131,11 @@ public sealed class McpMrtrPublishToolTests
 
     internal static DefaultHttpContext Attach(
         IServiceProvider services,
-        IMcpTool tool,
-        JsonElement arguments,
-        string? approvalAction,
-        string capabilities = UrlCapable)
+        (IMcpTool Tool, JsonElement Arguments) call,
+        (string? Action, string Capabilities) approval)
     {
+        var (tool, arguments) = call;
+        var (approvalAction, capabilities) = approval;
         var context = new DefaultHttpContext { RequestServices = services, User = AgentUser() };
         context.Items[McpModernProtocol.RequestItemKey] = true;
         var parameters = new McpToolsCallParams
@@ -146,7 +146,7 @@ public sealed class McpMrtrPublishToolTests
         };
         if (approvalAction is not null)
         {
-            parameters.RequestState = McpMrtrTestKit.Json(JsonSerializer.Serialize(MintApproval(services, context, tool, arguments)));
+            parameters.RequestState = McpMrtrTestKit.Json(JsonSerializer.Serialize(MintApproval(services, context, call)));
             parameters.InputResponses = McpMrtrTestKit.Json($$$"""{"approve":{"action":"{{{approvalAction}}}"}}""");
         }
 
@@ -154,12 +154,12 @@ public sealed class McpMrtrPublishToolTests
         return context;
     }
 
-    private static string MintApproval(IServiceProvider services, HttpContext context, IMcpTool tool, JsonElement arguments)
+    private static string MintApproval(IServiceProvider services, HttpContext context, (IMcpTool Tool, JsonElement Arguments) call)
     {
         var key = McpAuthorizationHelper.ResolveSessionBindingKey(context)!;
         return McpMrtrTestKit.Mint(
             services,
-            new McpRequestStateBinding(key, tool.Name, arguments),
+            new McpRequestStateBinding(key, call.Tool.Name, call.Arguments),
             new(McpRequestStateKind.Approval, ProposalId, McpMrtrTestKit.InMinutes(services, 5)));
     }
 

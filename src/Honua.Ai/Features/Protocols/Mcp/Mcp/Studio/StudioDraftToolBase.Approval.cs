@@ -25,35 +25,36 @@ internal abstract partial class StudioDraftToolBase
         HttpContext httpContext, ClaimsPrincipal principal, CancellationToken cancellationToken) =>
         ApprovalContinuation.TryResumeAsync(
             httpContext,
-            new ApprovalRequester(StudioDraftMutationContext.UpdateOperationId, PolicyPrincipalId(principal, null)),
-            cancellationToken,
-            async (operation, token) =>
+            new ApprovalRequester(StudioDraftMutationContext.UpdateOperationId, PolicyPrincipalId(principal, null))
             {
-                // The canonical Studio operation stores its completed draft as the payload result.
-                // Read that result, then re-check current ownership before exposing it. The retry
-                // never calls the mutation runtime or repeats the original generation precondition.
-                if (operation.Result?.Details?.TryGetValue("payload", out var payload) != true)
+                OnCompleted = async (operation, token) =>
                 {
-                    throw new GeoprocessingPreconditionFailedException("The completed Studio draft result is unavailable.");
-                }
+                    // The canonical Studio operation stores its completed draft as the payload result.
+                    // Read that result, then re-check current ownership before exposing it. The retry
+                    // never calls the mutation runtime or repeats the original generation precondition.
+                    if (operation.Result?.Details?.TryGetValue("payload", out var payload) != true)
+                    {
+                        throw new GeoprocessingPreconditionFailedException("The completed Studio draft result is unavailable.");
+                    }
 
-                StudioPackageDraft? draft;
-                try
-                {
-                    draft = JsonSerializer.Deserialize(payload, StudioJsonContext.Default.StudioPackageDraft);
-                }
-                catch (JsonException)
-                {
-                    throw new GeoprocessingPreconditionFailedException("The completed Studio draft result is unavailable.");
-                }
-                if (draft is null)
-                {
-                    throw new GeoprocessingPreconditionFailedException("The completed Studio draft result is unavailable.");
-                }
+                    StudioPackageDraft? draft;
+                    try
+                    {
+                        draft = JsonSerializer.Deserialize(payload, StudioJsonContext.Default.StudioPackageDraft);
+                    }
+                    catch (JsonException)
+                    {
+                        throw new GeoprocessingPreconditionFailedException("The completed Studio draft result is unavailable.");
+                    }
+                    if (draft is null)
+                    {
+                        throw new GeoprocessingPreconditionFailedException("The completed Studio draft result is unavailable.");
+                    }
 
-                await RequireAuthorizedDraftAsync(
-                    httpContext, principal, RequireLifecycleService(httpContext), draft.DraftId,
-                    StudioAuthorizationOperation.UpdateDraft, OperatorOperation.Create, token).ConfigureAwait(false);
-                return McpToolHelpers.SuccessResult(draft, StudioJsonContext.Default.StudioPackageDraft);
-            });
+                    await RequireAuthorizedDraftAsync(
+                        httpContext, principal, RequireLifecycleService(httpContext), draft.DraftId,
+                        StudioAuthorizationOperation.UpdateDraft, OperatorOperation.Create, token).ConfigureAwait(false);
+                    return McpToolHelpers.SuccessResult(draft, StudioJsonContext.Default.StudioPackageDraft);
+                }
+            }, cancellationToken);
 }

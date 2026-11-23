@@ -39,7 +39,7 @@ public sealed class McpMrtrStudioToolTests
         _mutations.UpdateAsync(DraftId, Arg.Any<UpdateStudioPackageDraftCommand>(), Arg.Any<StudioDraftMutationContext>(), Arg.Any<CancellationToken>())
             .Returns(new StudioDraftMutationReceipt<StudioPackageDraft> { Operation = Handle(OperationHandleStatus.RequiresApproval) });
         await using var services = Services();
-        var context = McpMrtrPublishToolTests.Attach(services, _tool, Arguments, null);
+        var context = McpMrtrPublishToolTests.Attach(services, (_tool, Arguments), (null, McpMrtrPublishToolTests.UrlCapable));
 
         var result = await _tool.InvokeAsync(context, Arguments, CancellationToken.None);
 
@@ -55,7 +55,7 @@ public sealed class McpMrtrStudioToolTests
         _mutations.UpdateAsync(DraftId, Arg.Any<UpdateStudioPackageDraftCommand>(), Arg.Any<StudioDraftMutationContext>(), Arg.Any<CancellationToken>())
             .Returns(new StudioDraftMutationReceipt<StudioPackageDraft> { Operation = Handle(OperationHandleStatus.RequiresApproval) });
         await using var services = Services();
-        var context = McpMrtrPublishToolTests.Attach(services, _tool, Arguments, null, """{"elicitation":{"form":{}}}""");
+        var context = McpMrtrPublishToolTests.Attach(services, (_tool, Arguments), (null, """{"elicitation":{"form":{}}}"""));
 
         var act = () => _tool.InvokeAsync(context, Arguments, CancellationToken.None);
 
@@ -78,7 +78,7 @@ public sealed class McpMrtrStudioToolTests
             },
         });
         await using var services = Services();
-        var context = McpMrtrPublishToolTests.Attach(services, _tool, Arguments, "accept");
+        var context = McpMrtrPublishToolTests.Attach(services, (_tool, Arguments), ("accept", McpMrtrPublishToolTests.UrlCapable));
 
         var result = await _tool.InvokeAsync(context, Arguments, CancellationToken.None);
 
@@ -97,7 +97,7 @@ public sealed class McpMrtrStudioToolTests
     {
         _proposals.GetAsync("prop-publish-1", Arg.Any<CancellationToken>()).Returns(Proposal(status) with { ResolutionReason = "Recorded decision" });
         await using var services = Services();
-        var context = McpMrtrPublishToolTests.Attach(services, _tool, Arguments, "accept");
+        var context = McpMrtrPublishToolTests.Attach(services, (_tool, Arguments), ("accept", McpMrtrPublishToolTests.UrlCapable));
 
         var result = await _tool.InvokeAsync(context, Arguments, CancellationToken.None);
 

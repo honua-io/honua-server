@@ -91,21 +91,22 @@ internal sealed class ApplyStylePresetTool : IMcpTool, IMcpInputRequiredTool
 
         var resumed = await ApprovalContinuation.TryResumeAsync(
             httpContext,
-            new ApprovalRequester("style.apply-preset", McpAuthorizationHelper.ResolveActorId(principal)),
-            cancellationToken,
-            async (operation, token) =>
+            new ApprovalRequester("style.apply-preset", McpAuthorizationHelper.ResolveActorId(principal))
             {
-                var input = McpToolHelpers.ParseArguments(arguments, MapToolJsonContext.Default.McpApplyStylePresetArgument);
-                var catalog = httpContext.RequestServices.GetRequiredService<IStyleCatalog>();
-                var preset = await catalog.GetStyleAsync(input.StyleId!.Trim(), token).ConfigureAwait(false)
-                    ?? throw new GeoprocessingNotFoundException("The applied style preset is no longer available.");
-                var graph = await httpContext.RequestServices.GetRequiredService<IMetadataV2GraphProvider>()
-                    .GetCurrentAsync(token).ConfigureAwait(false);
-                var layer = await MapToolLayerResolver.ResolveForReadAsync(
-                    httpContext, graph, input.ServiceId, input.ServiceLayerIndex, AuthorizationOperation.Admin, token)
-                    .ConfigureAwait(false);
-                return CompletedResult(operation, input, layer.Service.Metadata.Id, preset);
-            }).ConfigureAwait(false);
+                OnCompleted = async (operation, token) =>
+                {
+                    var input = McpToolHelpers.ParseArguments(arguments, MapToolJsonContext.Default.McpApplyStylePresetArgument);
+                    var catalog = httpContext.RequestServices.GetRequiredService<IStyleCatalog>();
+                    var preset = await catalog.GetStyleAsync(input.StyleId!.Trim(), token).ConfigureAwait(false)
+                        ?? throw new GeoprocessingNotFoundException("The applied style preset is no longer available.");
+                    var graph = await httpContext.RequestServices.GetRequiredService<IMetadataV2GraphProvider>()
+                        .GetCurrentAsync(token).ConfigureAwait(false);
+                    var layer = await MapToolLayerResolver.ResolveForReadAsync(
+                        httpContext, graph, input.ServiceId, input.ServiceLayerIndex, AuthorizationOperation.Admin, token)
+                        .ConfigureAwait(false);
+                    return CompletedResult(operation, new(input, layer.Service.Metadata.Id, preset));
+                }
+            }, cancellationToken).ConfigureAwait(false);
         if (resumed is not null)
         {
             return resumed;
@@ -200,13 +201,14 @@ internal sealed class ApplyStylePresetTool : IMcpTool, IMcpInputRequiredTool
                 operation.Reason ?? "The style preset operation did not complete.");
         }
 
-        return CompletedResult(operation, argument, layer.Service.Metadata.Id, preset);
+        return CompletedResult(operation, new(argument, layer.Service.Metadata.Id, preset));
     }
 
-    private static McpToolsCallResult CompletedResult(
-        OperationHandle operation, McpApplyStylePresetArgument argument, string serviceId,
-        StyleCatalogRecord preset)
+    private sealed record StyleCompletion(McpApplyStylePresetArgument Argument, string ServiceId, StyleCatalogRecord Preset);
+
+    private static McpToolsCallResult CompletedResult(OperationHandle operation, StyleCompletion completion)
     {
+        var (argument, serviceId, preset) = completion;
         var output = new McpApplyStylePresetOutput
         {
             Status = operation.Status.ToString(),

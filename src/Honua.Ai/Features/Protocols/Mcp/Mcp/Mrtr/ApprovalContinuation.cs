@@ -14,7 +14,10 @@ using Honua.Geoprocessing;
 namespace Honua.Ai.Protocols.Mcp.Mrtr;
 
 // The operation and actor a resumed approval must belong to.
-internal sealed record ApprovalRequester(string OperationId, string? ActorId);
+internal sealed record ApprovalRequester(string OperationId, string? ActorId)
+{
+    public Func<OperationHandle, CancellationToken, Task<McpToolsCallResult>>? OnCompleted { get; init; }
+}
 
 // In-client approval over MRTR. The agent's call files the proposal as before; a client that declared
 // URL-mode elicitation is sent to the Console approval page for that proposal, where the human-session
@@ -62,8 +65,7 @@ internal static class ApprovalContinuation
     public static async Task<McpToolsCallResult?> TryResumeAsync(
         HttpContext httpContext,
         ApprovalRequester requester,
-        CancellationToken cancellationToken,
-        Func<OperationHandle, CancellationToken, Task<McpToolsCallResult>>? onCompleted = null)
+        CancellationToken cancellationToken)
     {
         if (McpRequestContinuation.From(httpContext) is not { State.Kind: McpRequestStateKind.Approval } continuation)
         {
@@ -96,24 +98,29 @@ internal static class ApprovalContinuation
             : null;
         var execution = OperationProposalExecutionView.From(proposal, operation);
         var output = Project(proposal, execution);
-        if (onCompleted is not null && output.Status == OperationHandleStatus.Completed.ToString())
+        if (requester.OnCompleted is { } onCompleted && output.Status == OperationHandleStatus.Completed.ToString())
         {
-            if (operation is null || operation.Status != OperationHandleStatus.Completed
-                || operation.OperationInstanceId != proposal.Audit.OperationInstanceId
-                || operation.OperationId != proposal.OperationId
-                || operation.ProposalId != proposal.ProposalId
-                || operation.TenantId != proposal.TenantId)
-            {
-                throw new GeoprocessingPreconditionFailedException("The completed approval result is unavailable.");
-            }
-
-            return await onCompleted(operation, cancellationToken).ConfigureAwait(false);
+            RequireCompletedOperation(proposal, operation);
+            return await onCompleted(operation!, cancellationToken).ConfigureAwait(false);
         }
 
         var result = McpToolHelpers.SuccessResult(output, McpJsonContext.Default.McpOperationToolOutput);
         result.IsError = output.Status is nameof(OperationHandleStatus.Failed)
             or nameof(OperationHandleStatus.Rejected) or nameof(OperationHandleStatus.Cancelled);
         return result;
+    }
+
+    private static void RequireCompletedOperation(OperationProposal proposal, OperationHandle? operation)
+    {
+        if (operation is null || operation.Status != OperationHandleStatus.Completed
+            || operation.OperationInstanceId != proposal.Audit.OperationInstanceId
+            || operation.OperationId != proposal.OperationId
+            || operation.ProposalId != proposal.ProposalId
+            || operation.TenantId != proposal.TenantId)
+        {
+            throw new GeoprocessingPreconditionFailedException("The completed approval result is unavailable.");
+        }
+
     }
 
     internal static OperationHandleStatus Map(OperationProposalStatus status) => status switch
