@@ -125,15 +125,23 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
     {
         var store = ExportStore.Create(storage, options.Value, exportId);
         var (serviceId, layerId) = await ResolveSourceIdentityAsync(store, cancellationToken).ConfigureAwait(false);
-        await store.WriteUnpublishedAsync(
-            new ExportUnpublishedMarker
-            {
-                ExportId = exportId,
-                ServiceId = serviceId,
-                LayerId = layerId,
-                UnpublishedAt = DateTimeOffset.UtcNow
-            },
-            cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await store.WriteUnpublishedAsync(
+                new ExportUnpublishedMarker
+                {
+                    ExportId = exportId,
+                    ServiceId = serviceId,
+                    LayerId = layerId,
+                    UnpublishedAt = DateTimeOffset.UtcNow
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (ExportException)
+        {
+            return false;
+        }
+
         if (publicRevocation is not null)
         {
             await publicRevocation.RevokeUnpublishedAsync(exportId, changeId: null, cancellationToken).ConfigureAwait(false);
@@ -151,7 +159,7 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
         }
     }
 
-    private static bool IsRetryableStorageFailure(Exception exception) => exception switch
+    internal static bool IsRetryableStorageFailure(Exception exception) => exception switch
     {
 #if !HONUA_EXCLUDE_AWS
         AmazonS3Exception ex => IsRetryableStorageStatus(ex.StatusCode),

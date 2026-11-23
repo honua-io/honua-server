@@ -99,40 +99,50 @@ internal static class ExportAdminEndpoints
     {
         var catalog = context.RequestServices.GetRequiredService<ExportCatalog>();
         var baseUrl = BaseUrl(context);
-        var previous = ExportRequestRules.IsExportId(exportId)
-            ? await catalog.GetAsync(exportId, baseUrl, cancellationToken).ConfigureAwait(false)
-            : null;
-        if (previous is null)
+        try
         {
-            return Failure($"Export '{exportId}' was not found.", StatusCodes.Status404NotFound);
-        }
-
-        if (await catalog.HasActiveJobAsync(exportId, cancellationToken).ConfigureAwait(false))
-        {
-            return Failure($"An export job is running for Export '{exportId}'; wait for it to finish before unpublishing.",
-                StatusCodes.Status409Conflict);
-        }
-
-        if (!await catalog.UnpublishAsync(exportId, cancellationToken).ConfigureAwait(false))
-        {
-            return Failure($"Could not remove the publication pointer for Export '{exportId}'; retry unpublishing.",
-                StatusCodes.Status503ServiceUnavailable);
-        }
-
-        // Removing the last pointer can leave no catalog entry to reload.
-        var export = await catalog.GetAsync(exportId, baseUrl, cancellationToken).ConfigureAwait(false)
-            ?? new ExportResponse
+            var previous = ExportRequestRules.IsExportId(exportId)
+                ? await catalog.GetAsync(exportId, baseUrl, cancellationToken).ConfigureAwait(false)
+                : null;
+            if (previous is null)
             {
-                Id = previous.Id,
-                Title = previous.Title,
-                Source = previous.Source,
-                Status = ExportResponse.Unpublished,
-                NotPublicReason = ExportCatalog.NotPublicReason
-            };
-        return Json(ApiResponse<ExportResponse>.CreateSuccess(
-            export with { Status = ExportResponse.Unpublished }, "Export unpublished; its files are no longer served."),
-            StatusCodes.Status200OK);
+                return Failure($"Export '{exportId}' was not found.", StatusCodes.Status404NotFound);
+            }
+
+            if (await catalog.HasActiveJobAsync(exportId, cancellationToken).ConfigureAwait(false))
+            {
+                return Failure($"An export job is running for Export '{exportId}'; wait for it to finish before unpublishing.",
+                    StatusCodes.Status409Conflict);
+            }
+
+            if (!await catalog.UnpublishAsync(exportId, cancellationToken).ConfigureAwait(false))
+            {
+                return UnpublishRetry(exportId);
+            }
+
+            // Removing the last pointer can leave no catalog entry to reload.
+            var export = await catalog.GetAsync(exportId, baseUrl, cancellationToken).ConfigureAwait(false)
+                ?? new ExportResponse
+                {
+                    Id = previous.Id,
+                    Title = previous.Title,
+                    Source = previous.Source,
+                    Status = ExportResponse.Unpublished,
+                    NotPublicReason = ExportCatalog.NotPublicReason
+                };
+            return Json(ApiResponse<ExportResponse>.CreateSuccess(
+                export with { Status = ExportResponse.Unpublished }, "Export unpublished; its files are no longer served."),
+                StatusCodes.Status200OK);
+        }
+        catch (Exception ex) when (ExportCatalog.IsRetryableStorageFailure(ex))
+        {
+            return UnpublishRetry(exportId);
+        }
     }
+
+    private static IResult UnpublishRetry(string exportId)
+        => Failure($"Could not unpublish Export '{exportId}' due to a storage failure; retry unpublishing.",
+            StatusCodes.Status503ServiceUnavailable);
 
     private static int? ParseIntQuery(HttpContext context, string name)
         => context.Request.Query.TryGetValue(name, out var raw)
