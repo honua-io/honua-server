@@ -145,7 +145,7 @@ internal static class ExportAdminEndpoints
             StatusCodes.Status200OK);
     }
 
-    private static IResult UnpublishRetry(string exportId)
+    private static Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<ApiResponse<object>> UnpublishRetry(string exportId)
         => Failure($"Could not unpublish Export '{exportId}' due to a storage failure; retry unpublishing.",
             StatusCodes.Status503ServiceUnavailable);
 
