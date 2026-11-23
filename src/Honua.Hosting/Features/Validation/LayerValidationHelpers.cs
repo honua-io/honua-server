@@ -313,6 +313,10 @@ internal static partial class LayerValidationHelpers
         return string.IsNullOrWhiteSpace(collectionId) ? resource?.Metadata.Id : collectionId;
     }
 
+    private static bool IsNumericLayerIndexId(MetadataV2Layer publication, string collectionId)
+        => publication.Identifier is { IsNumeric: true } identifier
+            && string.Equals(identifier.Value, collectionId, StringComparison.Ordinal);
+
     internal static MetadataV2Layer? SelectMatchingCollectionPublication(
         IEnumerable<MetadataV2Layer> publications,
         Func<MetadataV2Layer, bool> matches,
@@ -429,6 +433,8 @@ internal static partial class LayerValidationHelpers
         // (service-local id, else path, else resource name) must bind that publication
         // even when another publication's title or name reuses it. A visible advertised
         // match does not fall through to an alias. Maps does not set this flag.
+        // An id that is only the publication's numeric layer index is left to the numeric
+        // lookup below, which rejects an index shared by several services.
         if (preferAdvertisedCollectionId)
         {
             publication = SelectMatchingCollectionPublication(
@@ -436,7 +442,8 @@ internal static partial class LayerValidationHelpers
                 publication => string.Equals(
                     AdvertisedCollectionId(publication, snapshot.ResolveResource(publication)),
                     collectionId,
-                    StringComparison.OrdinalIgnoreCase),
+                    StringComparison.OrdinalIgnoreCase)
+                    && !IsNumericLayerIndexId(publication, collectionId),
                 IsTenantVisible,
                 publication => string.IsNullOrWhiteSpace(requiredProtocol) ||
                     (snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var serviceForProtocol) &&
