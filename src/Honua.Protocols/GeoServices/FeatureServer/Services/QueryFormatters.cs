@@ -470,6 +470,7 @@ internal sealed class QueryFormatter
             IncludeObjectIdAlias: false,
             IncludeAdditionalAttributes: true,
             ResolveIdFromProperties: true,
+            UseFeatureIdForNullObjectId: true,
             ExcludedAdditionalProperties: resource.SchemaFields.Any(field =>
                 !IsGeometryField(field) && field.Name.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase))
                 ? null

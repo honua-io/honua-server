@@ -18,7 +18,8 @@ internal readonly record struct GeoJsonFeatureBuildOptions(
     bool IncludeAdditionalAttributes = false,
     bool ResolveIdFromProperties = false,
     GeoJsonFeatureBaseBuilder.PreparedSchema? Schema = null,
-    IReadOnlySet<string>? ExcludedAdditionalProperties = null);
+    IReadOnlySet<string>? ExcludedAdditionalProperties = null,
+    bool UseFeatureIdForNullObjectId = false);
 
 internal static partial class GeoJsonFeatureBaseBuilder
 {
@@ -85,6 +86,9 @@ internal static partial class GeoJsonFeatureBaseBuilder
         var properties = new Dictionary<string, object?>(capacity, StringComparer.Ordinal);
         var shouldProjectAll = projectedProperties is null;
         var shouldIncludeObjectId = options.IncludeObjectIdProperty;
+        // Only callers whose identifier must never be null (GeoServices OIDs) replace a
+        // stored null with the feature id; OGC custom identifiers keep the explicit null.
+        var useFeatureIdForNull = options.UseFeatureIdForNullObjectId;
 
         var declaredAttributeFields = schema.DeclaredAttributeFields;
         var visibleAttributeFields = schema.VisibleAttributeFields;
@@ -107,7 +111,7 @@ internal static partial class GeoJsonFeatureBaseBuilder
 
             if (attributes.TryGetValue(fieldName, out var value))
             {
-                properties[fieldName] = isObjectIdField && shouldIncludeObjectId
+                properties[fieldName] = isObjectIdField && shouldIncludeObjectId && useFeatureIdForNull
                     ? UseCanonicalIdForNull(value, featureId)
                     : CoerceProperty(fieldName, value, schema);
             }
@@ -125,7 +129,9 @@ internal static partial class GeoJsonFeatureBaseBuilder
                 {
                     if (shouldIncludeObjectId && !properties.ContainsKey(fieldName))
                     {
-                        properties[fieldName] = UseCanonicalIdForNull(value, featureId);
+                        properties[fieldName] = useFeatureIdForNull
+                            ? UseCanonicalIdForNull(value, featureId)
+                            : value ?? featureId;
                     }
 
                     continue;
