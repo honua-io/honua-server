@@ -28,7 +28,7 @@ namespace Honua.Server.Tests.Features.Streaming;
 [Collection("Database")]
 [Protocol(TestProtocols.Streaming)]
 [Operation(Operations.Streaming)]
-public sealed class FeatureStreamSnapshotEndpointsTests : IAsyncLifetime
+public sealed class FeatureStreamSnapshotEndpointsTests : IAsyncLifetime, IClassFixture<FeatureStreamSnapshotReadHost>
 {
     private const string SnapshotBegin = "snapshot-begin";
     private const string SnapshotFeature = "snapshot-feature";
@@ -39,8 +39,14 @@ public sealed class FeatureStreamSnapshotEndpointsTests : IAsyncLifetime
 
     private readonly WebAppFixture _fixture = new WebAppFixture()
         .ReplaceService<ILicenseEntitlementService>(new TestLicenseEntitlementService(HonuaEdition.Pro));
+    private readonly FeatureStreamSnapshotReadHost _readHost;
     private HttpClient _client = null!;
     private bool _defaultApplicationStarted;
+
+    public FeatureStreamSnapshotEndpointsTests(FeatureStreamSnapshotReadHost readHost)
+    {
+        _readHost = readHost;
+    }
 
     public Task InitializeAsync() => Task.CompletedTask;
 
@@ -318,11 +324,11 @@ public sealed class FeatureStreamSnapshotEndpointsTests : IAsyncLifetime
     [Endpoint("GET /api/v1/streaming/features")]
     public async Task Sse_UnknownMode_Returns400ListingTheSupportedModes()
     {
-        await StartDefaultApplicationAsync();
+        using var client = await _readHost.CreateClientAsync();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 
         using var request = BuildSseRequest("/api/v1/streaming/features?layers=0&mode=snapshot-only");
-        var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest,
             "an unsupported mode must never be silently downgraded to change-only delivery");
@@ -665,9 +671,9 @@ public sealed class FeatureStreamSnapshotEndpointsTests : IAsyncLifetime
     [Endpoint("GET /api/v1/streaming/features")]
     public async Task Sse_SnapshotModeWithoutLayerScope_ReturnsBadRequest()
     {
-        await StartDefaultApplicationAsync();
+        using var client = await _readHost.CreateClientAsync();
         using var request = BuildSseRequest($"/api/v1/streaming/features?serviceId={TestServiceId}&mode=snapshot");
-        using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         var body = await response.Content.ReadAsStringAsync();
@@ -678,9 +684,9 @@ public sealed class FeatureStreamSnapshotEndpointsTests : IAsyncLifetime
     [Endpoint("GET /api/v1/streaming/features")]
     public async Task Sse_UnknownMode_ReturnsBadRequest()
     {
-        await StartDefaultApplicationAsync();
+        using var client = await _readHost.CreateClientAsync();
         using var request = BuildSseRequest("/api/v1/streaming/features?layers=0&mode=firehose");
-        using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         var body = await response.Content.ReadAsStringAsync();
@@ -997,13 +1003,13 @@ public sealed class FeatureStreamSnapshotEndpointsTests : IAsyncLifetime
     [Endpoint("GET /api/v1/streaming/features")]
     public async Task Sse_SnapshotModeScopedByLayerOnly_IsStillAccepted()
     {
-        await StartDefaultApplicationAsync();
+        using var client = await _readHost.CreateClientAsync();
         // The refusal must be scoped to value-dependent predicates: a feature cannot leave its
         // service/layer by being edited, so plain layer scoping stays convergent.
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 
         using var request = BuildSseRequest("/api/v1/streaming/features?layers=0&mode=snapshot");
-        var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
@@ -1014,20 +1020,20 @@ public sealed class FeatureStreamSnapshotEndpointsTests : IAsyncLifetime
     [Endpoint("GET /api/v1/streaming/features")]
     public async Task Sse_SnapshotMode_EveryCanSubscribeLayerInTheCapabilityDocument_ReturnsABaseline()
     {
-        await StartDefaultApplicationAsync();
+        using var client = await _readHost.CreateClientAsync();
         // Driven off the capability document rather than a hardcoded layer: the contract is
         // "every layer advertised as canSubscribe can be snapshotted", so a seed change that adds
         // a layer the baseline path cannot serve must fail here instead of shipping.
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
 
-        var layerIds = await ReadSubscribableLayerIdsAsync(_client, cts.Token);
+        var layerIds = await ReadSubscribableLayerIdsAsync(client, cts.Token);
         layerIds.Should().NotBeEmpty("the capability document must advertise at least one subscribable layer");
 
         foreach (var layerId in layerIds)
         {
             using var request = BuildSseRequest(
                 $"/api/v1/streaming/features?layers={layerId.ToString(CultureInfo.InvariantCulture)}&mode=snapshot");
-            using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
 
             response.StatusCode.Should().Be(HttpStatusCode.OK,
                 "layer {0} advertises canSubscribe: true", layerId);
@@ -1051,19 +1057,19 @@ public sealed class FeatureStreamSnapshotEndpointsTests : IAsyncLifetime
     [Endpoint("GET /api/v1/streaming/features")]
     public async Task Sse_SnapshotThenDeltaMode_EveryCanSubscribeLayerInTheCapabilityDocument_ReturnsABaseline()
     {
-        await StartDefaultApplicationAsync();
+        using var client = await _readHost.CreateClientAsync();
         // Same contract over the batched framing: the SDK conformance lane subscribes in
         // snapshot-then-delta, so the batched baseline has to be servable for the same layers.
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
 
-        var layerIds = await ReadSubscribableLayerIdsAsync(_client, cts.Token);
+        var layerIds = await ReadSubscribableLayerIdsAsync(client, cts.Token);
         layerIds.Should().NotBeEmpty();
 
         foreach (var layerId in layerIds)
         {
             using var request = BuildSseRequest(
                 $"/api/v1/streaming/features?layers={layerId.ToString(CultureInfo.InvariantCulture)}&mode=snapshot-then-delta");
-            using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
 
             response.StatusCode.Should().Be(HttpStatusCode.OK,
                 "layer {0} advertises canSubscribe: true", layerId);

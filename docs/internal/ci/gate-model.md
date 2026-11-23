@@ -3792,3 +3792,11 @@ one runner before and after. On scheduled full run 45038465540 the shard spent
 Every case remains in the same selected PR shard and twice-daily full trunk runs.
 Shard filters, workflow files, required check names and the required aggregate's
 `needs` contract are unchanged.
+
+### Streaming snapshot read-only fixture
+
+Six cases in `FeatureStreamSnapshotEndpointsTests` share one application startup.
+Each gets its own HTTP client and disposes its responses within the case. The
+host retains the default heartbeat and the same test service metadata and Pro
+entitlement. Mutation and replay cases continue to use isolated applications.
+The serial Database collection, test assertions, and shard selection are preserved.
