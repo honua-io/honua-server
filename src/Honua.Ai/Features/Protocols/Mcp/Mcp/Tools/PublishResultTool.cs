@@ -10,11 +10,12 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Geoprocessing;
 using Honua.Ai.Protocols.Mcp.Models;
+using Honua.Ai.Protocols.Mcp.Mrtr;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
 
-internal sealed class PublishResultTool : IMcpTool
+internal sealed class PublishResultTool : IMcpTool, IMcpInputRequiredTool
 {
     public const string ToolName = "honua_publish_result";
 
@@ -47,6 +48,8 @@ internal sealed class PublishResultTool : IMcpTool
     public string Name => ToolName;
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
+
+    public bool Resumes(McpRequestStateKind kind) => kind == McpRequestStateKind.Approval;
 
     public McpToolDescriptor Describe() => new()
     {
@@ -87,6 +90,13 @@ internal sealed class PublishResultTool : IMcpTool
         var authorizationOutcome = await ServicePublishMcpAuthorization
             .EnsureAuthorizedAndApprovedAsync(httpContext, principal, cancellationToken)
             .ConfigureAwait(false);
+
+        // An approval retry reads the proposal back and never submits a second promotion.
+        var requester = new ApprovalRequester(PublishOperationId, McpAuthorizationHelper.ResolveActorId(principal));
+        if (await ApprovalContinuation.TryResumeAsync(httpContext, requester, cancellationToken).ConfigureAwait(false) is { } resumed)
+        {
+            return resumed;
+        }
 
         var sourceId = argument.SourceId;
         if (string.IsNullOrWhiteSpace(sourceId))
@@ -145,9 +155,10 @@ internal sealed class PublishResultTool : IMcpTool
 
         var handle = await invoker.SubmitAsync(request, context, cancellationToken).ConfigureAwait(false);
 
-        return McpToolHelpers.SuccessResult(
-            Project(handle, sourceId, artifact.ArtifactId),
-            McpJsonContext.Default.McpPublishResultOutput);
+        return ApprovalContinuation.TryRequest(httpContext, handle)
+            ?? McpToolHelpers.SuccessResult(
+                Project(handle, sourceId, artifact.ArtifactId),
+                McpJsonContext.Default.McpPublishResultOutput);
     }
 
     private static ArtifactRef SelectArtifact(AnalysisResultPackage package, string? artifactId)
