@@ -1,7 +1,15 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Net;
+using System.Text.Json;
 using System.Text.RegularExpressions;
+#if !HONUA_EXCLUDE_AWS
+using Amazon.S3;
+#endif
+#if !HONUA_EXCLUDE_AZURE
+using Azure;
+#endif
 using Honua.Core.Features.Exports;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
@@ -40,6 +48,8 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
     internal const string NotPublicReason = "The public data path is not enabled for Exports on this installation.";
     internal const string PublicCopyWithdrawnReason =
         "The public copy of this Export was withdrawn because its Layer is no longer public or the Export was unpublished.";
+    internal const string PointerUnreadableReason =
+        "The current-version pointer of this Export is unreadable, so its public state cannot be confirmed. Unpublish the Export to repair it, then export again.";
     internal const int DefaultListLimit = 50;
     internal const int MaxListLimit = 200;
     internal const int MaxVersionsReturned = 100;
@@ -60,6 +70,15 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
         public TileOperationProgress? Job { get; init; }
 
         public PublicExportDeliveryStatus? PublicDelivery { get; init; }
+
+        public bool PointerUnreadable { get; init; }
+    }
+
+    private sealed record PointerRead
+    {
+        public ExportPointer? Pointer { get; init; }
+
+        public bool Unreadable { get; init; }
     }
 
     public async Task<bool> HasActiveJobAsync(string exportId, CancellationToken cancellationToken)
@@ -120,13 +139,40 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
             await publicRevocation.RevokeUnpublishedAsync(exportId, changeId: null, cancellationToken).ConfigureAwait(false);
         }
 
-        return await storage.DeleteAsync(store.PointerKey, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            // Providers can return false for either a missing object or a failed deletion.
+            return await storage.DeleteAsync(store.PointerKey, cancellationToken).ConfigureAwait(false)
+                || !await storage.ExistsAsync(store.PointerKey, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsRetryableStorageFailure(ex))
+        {
+            return false;
+        }
     }
+
+    private static bool IsRetryableStorageFailure(Exception exception) => exception switch
+    {
+#if !HONUA_EXCLUDE_AWS
+        AmazonS3Exception ex => IsRetryableStorageStatus(ex.StatusCode),
+#endif
+#if !HONUA_EXCLUDE_AZURE
+        RequestFailedException ex => IsRetryableStorageStatus((HttpStatusCode)ex.Status),
+#endif
+        _ => false
+    };
+
+#if !HONUA_EXCLUDE_AWS || !HONUA_EXCLUDE_AZURE
+    private static bool IsRetryableStorageStatus(HttpStatusCode status) =>
+        status is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests
+            or HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway
+            or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
+#endif
 
     private static async Task<(string ServiceId, string LayerId)> ResolveSourceIdentityAsync(
         ExportStore store, CancellationToken cancellationToken)
     {
-        var pointer = await store.ReadPointerAsync(cancellationToken).ConfigureAwait(false);
+        var pointer = (await ReadPointerAsync(store, cancellationToken).ConfigureAwait(false)).Pointer;
         var version = pointer is not null
             ? await store.ReadCollectionAsync(pointer, cancellationToken).ConfigureAwait(false)
             : await store.FindAnyStoredVersionAsync(cancellationToken).ConfigureAwait(false);
@@ -137,6 +183,21 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
 
         var existing = await store.ReadUnpublishedAsync(cancellationToken).ConfigureAwait(false);
         return existing is not null ? (existing.ServiceId, existing.LayerId) : (string.Empty, string.Empty);
+    }
+
+    // An unreadable pointer is stored damage, not a bad request: the Export is described from its
+    // stored Versions and job and says its pointer is unreadable, so one broken pointer cannot fail the
+    // list, the detail view or the unpublish that repairs it.
+    private static async Task<PointerRead> ReadPointerAsync(ExportStore store, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return new PointerRead { Pointer = await store.ReadPointerAsync(cancellationToken).ConfigureAwait(false) };
+        }
+        catch (JsonException)
+        {
+            return new PointerRead { Unreadable = true };
+        }
     }
 
     private async Task<ExportResponse?> DescribeSummaryAsync(
@@ -169,19 +230,28 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
         string exportId, CatalogSnapshot snapshot, CancellationToken cancellationToken)
     {
         var store = ExportStore.Create(storage, options.Value, exportId);
-        var pointer = await store.ReadPointerAsync(cancellationToken).ConfigureAwait(false);
+        var read = await ReadPointerAsync(store, cancellationToken).ConfigureAwait(false);
+        var pointer = read.Pointer;
         var current = pointer?.ExportId == exportId ? await store.ReadCollectionAsync(pointer, cancellationToken).ConfigureAwait(false) : null;
         var versionIds = snapshot.Files.Select(Match).Where(match => match.ExportId == exportId && match.Version is not null)
             .Select(match => match.Version!).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
             .TakeLast(MaxVersionsReturned).ToList();
         var job = snapshot.ExportJobs.Where(candidate => candidate.ExportId == exportId).MaxBy(candidate => candidate.StartedAt);
-        if (current is null && versionIds.Count == 0 && job is null)
+        if (current is null && versionIds.Count == 0 && job is null && !read.Unreadable)
         {
             return null;
         }
 
         var publicDelivery = await CurrentPublicDeliveryAsync(current, job, cancellationToken).ConfigureAwait(false);
-        return new ExportState { Store = store, Current = current, VersionIds = versionIds, Job = job, PublicDelivery = publicDelivery };
+        return new ExportState
+        {
+            Store = store,
+            Current = current,
+            VersionIds = versionIds,
+            Job = job,
+            PublicDelivery = publicDelivery,
+            PointerUnreadable = read.Unreadable,
+        };
     }
 
     // The job records the public delivery at promotion time; a later revocation deletes the promoted
@@ -221,9 +291,11 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
                 ? null
                 : FileUrl(detail.BaseUrl, exportId, VersionFilePath(state.Current.Version, ExportCollectionDocument.FileName)),
             PublicUrl = isPublic ? publicDelivery!.CollectionUrl : null,
-            NotPublicReason = isPublic ? null : publicDelivery?.Reason ?? NotPublicReason,
+            NotPublicReason = isPublic ? null : NotPublicExplanation(state),
             JobId = state.Job?.JobId,
-            Message = state.Job?.Status == OperationStatus.Failed ? state.Job.ErrorMessage : null,
+            Message = state.PointerUnreadable
+                ? PointerUnreadableReason
+                : state.Job?.Status == OperationStatus.Failed ? state.Job.ErrorMessage : null,
             Versions = detail.Versions
         };
     }
@@ -258,6 +330,9 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
 
     private static string VersionFilePath(string version, string fileName)
         => $"{Uri.EscapeDataString(version)}/{Uri.EscapeDataString(fileName)}";
+
+    private static string NotPublicExplanation(ExportState state)
+        => state.PointerUnreadable ? PointerUnreadableReason : state.PublicDelivery?.Reason ?? NotPublicReason;
 
     private static string Status(ExportVersion? current, List<string> versionIds, TileOperationProgress? job)
     {

@@ -25542,6 +25542,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The publication pointer could not be removed. Retry unpublishing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportFailureEnvelope"
+                }
+              }
+            }
           }
         }
       }

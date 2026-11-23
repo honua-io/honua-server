@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -186,6 +187,40 @@ public sealed partial class ExportEndpointTests
 
     [IntegrationTest]
     [Endpoint("DELETE /api/v1/admin/exports/{exportId}")]
+    public async Task DeleteExport_WithOnlyAnUnreadablePointer_ReturnsUnpublishedState()
+    {
+        var store = await WriteUnreadablePointerAsync();
+
+        using var deleted = await _client.DeleteAsync($"{ExportsRoute}/{_exportId}");
+
+        deleted.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var body = JsonDocument.Parse(await deleted.Content.ReadAsStringAsync());
+        var export = body.RootElement.GetProperty("data");
+        Text(export, "id").Should().Be(_exportId);
+        Text(export, "status").Should().Be(ExportResponse.Unpublished);
+        export.TryGetProperty("currentVersion", out _).Should().BeFalse();
+        (await store.ReadUnpublishedAsync(CancellationToken.None)).Should().NotBeNull();
+    }
+
+    [IntegrationTest]
+    [Endpoint("DELETE /api/v1/admin/exports/{exportId}")]
+    public async Task DeleteExport_WithUnreadablePointerAndFailedJob_ReturnsUnpublishedState()
+    {
+        var jobId = await SeedFailedExportJobAsync();
+        await WriteUnreadablePointerAsync();
+
+        using var deleted = await _client.DeleteAsync($"{ExportsRoute}/{_exportId}");
+
+        deleted.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var body = JsonDocument.Parse(await deleted.Content.ReadAsStringAsync());
+        var export = body.RootElement.GetProperty("data");
+        Text(export, "status").Should().Be(ExportResponse.Unpublished);
+        Text(export, "jobId").Should().Be(jobId);
+        export.GetProperty("versions").GetArrayLength().Should().Be(0);
+    }
+
+    [IntegrationTest]
+    [Endpoint("DELETE /api/v1/admin/exports/{exportId}")]
     [Endpoint("POST /api/v1/admin/tile-operations/jobs/{jobId}/retry")]
     [Endpoint("POST /api/v1/admin/jobs/{jobId}/retry")]
     [Endpoint("GET /api/v1/exports/{exportId}/current.json")]
@@ -212,6 +247,15 @@ public sealed partial class ExportEndpointTests
 
         using var current = await _client.GetAsync($"/api/v1/exports/{_exportId}/current.json");
         current.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    private async Task<ExportStore> WriteUnreadablePointerAsync()
+    {
+        var store = ExportStore.Create(Storage, _fixture.GetOptionalService<IOptions<CloudStorageOptions>>()!.Value, _exportId);
+        using var incompleteWrite = new MemoryStream(" "u8.ToArray());
+        await store.PutOnceAsync(store.PointerKey, incompleteWrite, "application/json",
+            ImmutableDictionary<string, string>.Empty, CancellationToken.None);
+        return store;
     }
 
     private async Task<string> SeedFailedExportJobAsync()

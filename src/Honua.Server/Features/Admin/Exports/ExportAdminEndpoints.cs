@@ -97,11 +97,14 @@ internal static class ExportAdminEndpoints
             StatusCodes.Status202Accepted);
     }
 
-    private static async Task<IResult> DeleteAsync(string exportId, HttpContext context, CancellationToken cancellationToken)
+    internal static async Task<IResult> DeleteAsync(string exportId, HttpContext context, CancellationToken cancellationToken)
     {
         var catalog = context.RequestServices.GetRequiredService<ExportCatalog>();
-        if (!ExportRequestRules.IsExportId(exportId)
-            || await catalog.GetAsync(exportId, BaseUrl(context), cancellationToken).ConfigureAwait(false) is null)
+        var baseUrl = BaseUrl(context);
+        var previous = ExportRequestRules.IsExportId(exportId)
+            ? await catalog.GetAsync(exportId, baseUrl, cancellationToken).ConfigureAwait(false)
+            : null;
+        if (previous is null)
         {
             return Failure($"Export '{exportId}' was not found.", StatusCodes.Status404NotFound);
         }
@@ -112,9 +115,25 @@ internal static class ExportAdminEndpoints
                 StatusCodes.Status409Conflict);
         }
 
-        await catalog.UnpublishAsync(exportId, cancellationToken).ConfigureAwait(false);
-        var export = await catalog.GetAsync(exportId, BaseUrl(context), cancellationToken).ConfigureAwait(false);
-        return Json(ApiResponse<ExportResponse>.CreateSuccess(export!, "Export unpublished; its files are no longer served."), StatusCodes.Status200OK);
+        if (!await catalog.UnpublishAsync(exportId, cancellationToken).ConfigureAwait(false))
+        {
+            return Failure($"Could not remove the publication pointer for Export '{exportId}'; retry unpublishing.",
+                StatusCodes.Status503ServiceUnavailable);
+        }
+
+        // Removing the last pointer can leave no catalog entry to reload.
+        var export = await catalog.GetAsync(exportId, baseUrl, cancellationToken).ConfigureAwait(false)
+            ?? new ExportResponse
+            {
+                Id = previous.Id,
+                Title = previous.Title,
+                Source = previous.Source,
+                Status = ExportResponse.Unpublished,
+                NotPublicReason = ExportCatalog.NotPublicReason
+            };
+        return Json(ApiResponse<ExportResponse>.CreateSuccess(
+            export with { Status = ExportResponse.Unpublished }, "Export unpublished; its files are no longer served."),
+            StatusCodes.Status200OK);
     }
 
     private static int? ParseIntQuery(HttpContext context, string name)
