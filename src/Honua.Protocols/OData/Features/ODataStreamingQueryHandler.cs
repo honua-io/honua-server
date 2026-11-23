@@ -627,9 +627,7 @@ internal sealed partial class ODataStreamingQueryHandler(
 
             return ODataUtilityService.CreateODataError(context, "InvalidQuery", safeDetail);
         }
-        // Intentional broad catch: request-handling boundary; already logged
-        // (Log.FeaturesQueryFailed) and mapped to an OData-format 500 error (or an abort
-        // if streaming already started).
+        // Intentional broad catch at the request boundary. Abort if streaming has started.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Log.FeaturesQueryFailed(_logger, layerId ?? 0, ex);
@@ -642,8 +640,7 @@ internal sealed partial class ODataStreamingQueryHandler(
                 return Results.Empty;
             }
 
-            return ODataUtilityService.CreateODataError(context, "InternalServerError",
-                "An error occurred processing the OData request", 500);
+            return ODataUtilityService.CreateFeatureQueryError(context, ex);
         }
         finally
         {
@@ -1132,14 +1129,12 @@ internal sealed partial class ODataStreamingQueryHandler(
             HonuaTelemetry.RecordException(featureActivity, ex);
             return ODataUtilityService.CreateODataError(context, "InvalidQuery", safeDetail);
         }
-        // Intentional broad catch: request-handling boundary; already logged
-        // (Log.FeaturesQueryFailed) and mapped to an OData-format 500 error.
+        // Intentional broad catch at the request boundary, where failures are logged and mapped.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Log.FeaturesQueryFailed(_logger, layerId ?? 0, ex);
             HonuaTelemetry.RecordException(featureActivity, ex);
-            return ODataUtilityService.CreateODataError(context, "InternalServerError",
-                "An error occurred processing the OData request", 500);
+            return ODataUtilityService.CreateFeatureQueryError(context, ex);
         }
         finally
         {

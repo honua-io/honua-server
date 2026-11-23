@@ -773,14 +773,7 @@ internal sealed partial class ODataQueryHandler(
         {
             Log.FeaturesQueryFailed(_logger, layerId, ex);
             HonuaTelemetry.RecordException(featureActivity, ex);
-            var mapping = ExceptionMapper.Map(ex);
-            if (mapping.StatusCode == StatusCodes.Status503ServiceUnavailable)
-            {
-                return StandardErrorHelpers.CreateFromExceptionMapping(context, mapping);
-            }
-
-            return ODataUtilityService.CreateODataError(context, "InternalServerError",
-                "An error occurred processing the OData request", 500);
+            return ODataUtilityService.CreateFeatureQueryError(context, ex);
         }
         finally
         {

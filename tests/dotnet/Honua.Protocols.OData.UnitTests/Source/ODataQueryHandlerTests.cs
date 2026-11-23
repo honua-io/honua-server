@@ -2,6 +2,13 @@
 
 using System.Security.Claims;
 using FluentAssertions;
+using Honua.Core.Configuration;
+using Honua.Core.Exceptions;
+using Honua.Core.Features.Caching;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.Geometry.Abstractions;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Caching;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.MultiTenancy.Abstractions;
@@ -9,6 +16,9 @@ using NSubstitute;
 using Honua.Core.Features.Security;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
+using Honua.Core.Features.Validation;
+using Honua.Infrastructure.Caching;
+using Honua.Protocols.OData;
 using Honua.Protocols.OData.Services;
 using Honua.Infrastructure.Authentication;
 using TestProtocols = Honua.TestKit.Constants.ProtocolNames;
@@ -17,12 +27,50 @@ using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Features.Protocols.OData;
 
 [Protocol(TestProtocols.ODataV4)]
 public sealed class ODataQueryHandlerTests
 {
+    [Theory]
+    [InlineData("/odata/Layers(1)/Features", false)]
+    [InlineData("/odata/Layers(1)/Features/$count", true)]
+    public async Task FeatureQueries_WhenTemporarilyUnavailable_ReturnRetryMetadata(string path, bool countOnly)
+    {
+        var graphProvider = Substitute.For<IMetadataV2GraphProvider>();
+        graphProvider.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+            ValueTask.FromException<MetadataV2GraphSnapshot>(new ServiceUnavailableException("Temporarily unavailable", 5)));
+        using var services = new ServiceCollection().AddLogging().AddSingleton(graphProvider).BuildServiceProvider();
+        var context = CreateContext(services);
+        context.Request.Path = path;
+        using var responseBody = new MemoryStream();
+        context.Response.Body = responseBody;
+
+        var dependencies = new ODataQueryDependencies(
+            Substitute.For<IFeatureReader>(),
+            Substitute.For<IGeometryService>(),
+            Substitute.For<ICrsRegistry>(),
+            new ODataValidationService(new CommonQueryValidator(Options.Create(new LimitsOptions())), Options.Create(new ODataOptions())),
+            new ODataQuerySearchService(null!, null!),
+            Substitute.For<IResponseCache>(),
+            Substitute.For<IETagService>(),
+            Options.Create(new CacheOptions()));
+        var handler = new ODataStreamingQueryHandler(dependencies, Substitute.For<IStreamingFeatureStore>(),
+            NullLogger<ODataStreamingQueryHandler>.Instance);
+
+        var result = countOnly
+            ? await handler.HandleGetFeaturesCountAsync(context, layerId: 1)
+            : await handler.HandleGetFeaturesAsync(context, layerId: 1);
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        context.Response.Headers.RetryAfter.ToString().Should().Be("5");
+        context.Response.Headers["Honua-Retryable"].ToString().Should().Be("true");
+    }
+
     [UnitTest]
     public async Task ResolveVisibleODataPublications_WithNonODataService_DoesNotUseResourceProtocolFallback()
     {

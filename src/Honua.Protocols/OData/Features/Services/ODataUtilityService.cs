@@ -118,6 +118,15 @@ internal static class ODataUtilityService
             });
     }
 
+    internal static IResult CreateFeatureQueryError(HttpContext context, Exception exception)
+    {
+        var mapping = ExceptionMapper.Map(exception);
+        return mapping.StatusCode == StatusCodes.Status503ServiceUnavailable
+            ? StandardErrorHelpers.CreateFromExceptionMapping(context, mapping)
+            : CreateODataError(context, "InternalServerError",
+                "An error occurred processing the OData request", StatusCodes.Status500InternalServerError);
+    }
+
     public static string GenerateNextLink(
         HttpRequest request,
         int nextSkip,
