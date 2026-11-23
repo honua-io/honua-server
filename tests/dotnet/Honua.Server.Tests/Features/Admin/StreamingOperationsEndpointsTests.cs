@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Net.WebSockets;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Infrastructure.Abstractions;
@@ -89,36 +90,49 @@ public sealed class StreamingOperationsEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("DELETE /api/v1/admin/operations/streaming/subscribers/{subscriberId}")]
-    public async Task DisconnectSubscriber_ExistingId_ReturnsSuccess()
+    public async Task DisconnectSubscriber_ConnectedWebSocket_ClosesAndRemovesSubscriber()
     {
+        const string clientLabel = "disconnect-test";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var client = _fixture.CreateWebSocketClient();
+        var configureRequest = client.ConfigureRequest;
+        client.ConfigureRequest = request =>
+        {
+            configureRequest?.Invoke(request);
+            request.Headers["X-API-Key"] = WebAppFixture.SharedAdminPassword;
+        };
+        using var socket = await client.ConnectAsync(
+            new Uri($"ws://localhost/api/v1/admin/operations/streaming/alerts?clientLabel={clientLabel}"), timeout.Token);
+
         var broadcaster = _fixture.GetService<Honua.Alerts.RealtimeAlertNotificationBroadcaster>();
-        using var sub = await broadcaster.SubscribeAsync(
-            (_, _, _) => Task.CompletedTask,
-            new SubscriptionOptions("disconnect-test"));
+        // The upgrade can complete before the alert subscriber has registered.
+        var subscriberId = broadcaster.GetSubscriptions().SingleOrDefault(s => s.ClientLabel == clientLabel)?.SubscriberId;
+        while (subscriberId is null)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(25), timeout.Token);
+            subscriberId = broadcaster.GetSubscriptions().SingleOrDefault(s => s.ClientLabel == clientLabel)?.SubscriberId;
+        }
 
-        // Get the subscriber ID
-        var listResponse = await _client.GetAsync("/api/v1/admin/operations/streaming/subscribers");
-        using var listDoc = JsonDocument.Parse(await listResponse.Content.ReadAsStringAsync());
-        var subscribers = listDoc.RootElement.GetProperty("data").GetProperty("subscribers");
-        var subscriberId = subscribers.EnumerateArray()
-            .First(s => s.GetProperty("clientLabel").GetString() == "disconnect-test")
-            .GetProperty("subscriberId").GetString();
-
-        // Disconnect
-        var response = await _client.DeleteAsync(
-            $"/api/v1/admin/operations/streaming/subscribers/{subscriberId}");
+        using var response = await _client.DeleteAsync(
+            $"/api/v1/admin/operations/streaming/subscribers/{subscriberId}", timeout.Token);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token));
         document.RootElement.GetProperty("success").GetBoolean().Should().BeTrue();
 
-        // Verify removed
-        var verifyResponse = await _client.GetAsync("/api/v1/admin/operations/streaming/subscribers");
-        using var verifyDoc = JsonDocument.Parse(await verifyResponse.Content.ReadAsStringAsync());
+        var close = await socket.ReceiveAsync(new ArraySegment<byte>(new byte[256]), timeout.Token);
+        close.MessageType.Should().Be(WebSocketMessageType.Close);
+        close.CloseStatus.Should().Be(WebSocketCloseStatus.NormalClosure);
+        close.CloseStatusDescription.Should().Be("Subscription disconnected.");
+        await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, timeout.Token);
+
+        using var verifyResponse = await _client.GetAsync("/api/v1/admin/operations/streaming/subscribers", timeout.Token);
+        verifyResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var verifyDoc = JsonDocument.Parse(await verifyResponse.Content.ReadAsStringAsync(timeout.Token));
         var remaining = verifyDoc.RootElement.GetProperty("data").GetProperty("subscribers");
         remaining.EnumerateArray()
-            .Any(s => s.GetProperty("subscriberId").GetString() == subscriberId)
+            .Any(s => s.GetProperty("subscriberId").GetGuid() == subscriberId.Value)
             .Should().BeFalse();
     }
 
