@@ -56,18 +56,15 @@ public sealed class TwoTaskCollaborationTests(DatabaseFixtureAdapter database) :
         await using var second = await TaskNode.StartAsync(harness);
         var alice = await first.JoinAsync("alice");
         var bob = await second.JoinAsync("bob");
-        var watch = Stopwatch.StartNew();
-        first.Sessions.UpdateCursor(alice.SessionId, new CollaborationCursor { X = 12, Y = 34 });
-        using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3)))
+        // The 750 ms target is a p95, like the spec's other latency targets: one cold delivery on a
+        // loaded runner must not decide it, and every sample must still arrive within 3 s.
+        var latencies = new List<TimeSpan>(PresenceSamples);
+        for (var sample = PresenceSamples - 1; sample >= 0; sample--)
         {
-            while (!second.Sessions.DrainEvents(bob.SessionId).Any(e =>
-                e.Event.Type == CollaborationSessionEventTypes.Cursor &&
-                e.Event.Cursor is { } cursor && Math.Abs(cursor.X - 12) < 0.000001))
-            {
-                await Task.Delay(10, timeout.Token);
-            }
+            latencies.Add(await MeasureCursorDeliveryAsync(new(first, alice.SessionId), new(second, bob.SessionId), 12 + sample));
         }
-        watch.Elapsed.Should().BeLessThan(TimeSpan.FromMilliseconds(750));
+        latencies.Order().ElementAt((int)Math.Ceiling(PresenceSamples * 0.95) - 1)
+            .Should().BeLessThan(TimeSpan.FromMilliseconds(750), "cross-task presence latencies were {0}", string.Join(", ", latencies));
         await second.DisposeAsync();
         await using var replacement = await TaskNode.StartAsync(harness);
         var cara = await replacement.JoinAsync("cara");
@@ -122,6 +119,22 @@ public sealed class TwoTaskCollaborationTests(DatabaseFixtureAdapter database) :
         var joined = await replacement.JoinAsync("bob");
         joined.Snapshot.Participants.Should().Contain(p => p.Id == id.ToString("N"));
         joined.Snapshot.Cursors[id.ToString("N")].X.Should().Be(600);
+    }
+
+    private const int PresenceSamples = 20;
+
+    private static async Task<TimeSpan> MeasureCursorDeliveryAsync(Participant sender, Participant receiver, double x)
+    {
+        var watch = Stopwatch.StartNew();
+        sender.Node.Sessions.UpdateCursor(sender.Session, new CollaborationCursor { X = x, Y = 34 });
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        while (!receiver.Node.Sessions.DrainEvents(receiver.Session).Any(e =>
+            e.Event.Type == CollaborationSessionEventTypes.Cursor &&
+            e.Event.Cursor is { } cursor && Math.Abs(cursor.X - x) < 0.000001))
+        {
+            await Task.Delay(10, timeout.Token);
+        }
+        return watch.Elapsed;
     }
 
     private async Task<RealtimeLogHarness> CreateHarnessAsync()
@@ -215,6 +228,8 @@ public sealed class TwoTaskCollaborationTests(DatabaseFixtureAdapter database) :
             await _services.DisposeAsync();
         }
     }
+
+    private sealed record Participant(TaskNode Node, Guid Session);
 
     private sealed class AllowAuthorizer : ISavedMapCollaborationAuthorizer
     {

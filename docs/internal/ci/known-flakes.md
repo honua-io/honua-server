@@ -17,8 +17,10 @@ hashes. The final TRX uses actual retry rows for the originally failed cases.
 Gate runs. It runs trusted default-branch code and treats downloaded artifacts only as
 data. Each project/method has one deterministic issue, labelled `ci-flake`; an active
 quarantine additionally carries `ci-flake-quarantine`. These bot-authored issue bodies
-are the quarantine list. Closing an issue removes its exclusion immediately on the next
-snapshot. Fix the underlying test and close its issue; do not renew an active expiry.
+are the quarantine list. A pass-after-fail on a pull request that edits the test's own
+class files proves that branch, not trunk, so it is not quarantined and the test keeps
+gating ([gate model](gate-model.md#bounded-flaky-test-quarantine)). Closing an issue removes
+its exclusion immediately on the next snapshot. Fix the underlying test and close its issue; do not renew an active expiry.
 
 `scripts/ci/validate-flake-quarantine.py` enforces at most 25 active methods, literal
 project-scoped identities, and a maximum 14-day lifetime. Expired entries automatically

@@ -487,7 +487,7 @@ class RunnerTests(unittest.TestCase):
 
 
 class PublisherTests(unittest.TestCase):
-    def publish(self, active, existing=None):
+    def publish(self, active, existing=None, explained=lambda entry: False):
         candidate = dict(project=PROJECT, test='Honua.Tests.Case.Flaky')
         key = publisher.title(candidate)
         with patch.object(publisher, 'candidate_entries', return_value={key: candidate}), \
@@ -496,8 +496,25 @@ class PublisherTests(unittest.TestCase):
                 patch.object(publisher, 'current_entries', return_value=active), \
                 patch.dict(os.environ, {'GITHUB_REPOSITORY': 'example/repo', 'QUARANTINE_EVIDENCE_URL': 'https://example.com/run'}), \
                 patch.object(publisher, 'api') as api:
-            publisher.publish(Path('.'))
+            publisher.publish(Path('.'), explained)
         return api
+
+    def test_branch_that_edits_the_test_class_files_no_quarantine(self):
+        with redirect_stdout(io.StringIO()) as output:
+            self.publish([], explained=lambda entry: entry['test'] == 'Honua.Tests.Case.Flaky').assert_not_called()
+        self.assertIn('Flake evidence not quarantined', output.getvalue())
+        self.assertEqual([publisher.LABEL, publisher.ACTIVE_LABEL], self.publish([]).call_args.args[1]['labels'])
+
+    def test_test_source_match_is_the_owning_class_in_the_same_project(self):
+        project = 'tests/Honua.Tests/Honua.Tests.csproj'
+        flaky = dict(project=project, test='Honua.Tests.Streams.StreamTests.Revoked_Closes')
+        nested = dict(project=project, test='Honua.Tests.Streams.StreamTests+Inner.Revoked_Closes')
+        for paths in (['tests/Honua.Tests/Streams/StreamTests.cs'], ['tests/Honua.Tests/StreamTests.Authorization.cs']):
+            self.assertTrue(publisher.changes_test_source(flaky, paths))
+            self.assertTrue(publisher.changes_test_source(nested, paths))
+        for paths in (['tests/Honua.Tests/Streams/StreamTestsHelper.cs'], ['tests/Other/StreamTests.cs'],
+                      ['src/Honua.Server/Streams/StreamTests.cs'], []):
+            self.assertFalse(publisher.changes_test_source(flaky, paths))
 
     def test_cap_files_issue_without_excluding_a_twenty_sixth_test(self):
         api = self.publish([entry(i) for i in range(25)])

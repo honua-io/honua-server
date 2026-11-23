@@ -210,6 +210,69 @@ class SweepTests(unittest.TestCase):
         self.assertTrue(os.environ['QUARANTINE_EVIDENCE_URL'].endswith('/runs/10/attempts/1'))
 
 
+class BranchEvidenceTests(unittest.TestCase):
+    PROJECT = 'tests/Honua.Tests/Honua.Tests.csproj'
+    FLAKY = dict(project=PROJECT, test='Honua.Tests.Streams.StreamTests.Revoked_Closes')
+    OTHER = dict(project=PROJECT, test='Honua.Tests.Maps.MapTests.Renders')
+
+    def setUp(self):
+        self.environment = patch.dict(os.environ, {'GITHUB_REPOSITORY': REPOSITORY, 'QUARANTINE_DEFAULT_BRANCH': 'trunk'})
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+
+    def explained(self, run, pages=()):
+        with patch.object(sweep, 'api', side_effect=list(pages)) as api:
+            predicate = sweep.branch_explained(run)
+        return predicate(self.FLAKY), predicate(self.OTHER), api
+
+    def pull(self, **changes):
+        return {**source(), 'event': 'pull_request', 'head_branch': 'feature', 'pull_requests': [dict(number=7)], **changes}
+
+    def test_default_branch_evidence_quarantines_without_reading_files(self):
+        flaky, other, api = self.explained(source(event='schedule'))
+        self.assertEqual((False, False), (flaky, other))
+        api.assert_not_called()
+
+    def test_pull_request_that_edits_the_test_class_keeps_only_that_test_gating(self):
+        files = [dict(filename='src/Streams/Stream.cs'),
+                 dict(filename='tests/Honua.Tests/Streams/StreamTests.Authorization.cs', previous_filename='x.cs')]
+        flaky, other, api = self.explained(self.pull(), [files])
+        self.assertEqual((True, False), (flaky, other))
+        self.assertEqual('pulls/7/files?per_page=100&page=1', api.call_args.args[0])
+
+    def test_renamed_away_test_class_still_counts_as_a_branch_change(self):
+        renamed = [dict(filename='tests/Honua.Tests/Streams/Moved.cs',
+                        previous_filename='tests/Honua.Tests/Streams/StreamTests.cs')]
+        self.assertEqual((True, False), self.explained(self.pull(), [renamed])[:2])
+
+    def test_closed_pull_request_is_found_from_its_head_commit(self):
+        pulls = [dict(number=7, head=dict(ref='feature'), base=dict(repo=dict(full_name=REPOSITORY))),
+                 dict(number=9, head=dict(ref='other'), base=dict(repo=dict(full_name=REPOSITORY)))]
+        files = [dict(filename='tests/Honua.Tests/Streams/StreamTests.cs')]
+        flaky, other, api = self.explained(self.pull(pull_requests=[], head_sha='abc'), [pulls, files])
+        self.assertEqual((True, False), (flaky, other))
+        self.assertEqual(['commits/abc/pulls', 'pulls/7/files?per_page=100&page=1'],
+                         [call.args[0] for call in api.call_args_list])
+
+    def test_unreadable_or_unbounded_branch_evidence_never_relaxes_gating(self):
+        full = [dict(filename=f'docs/{index}.md') for index in range(sweep.PAGE_SIZE)]
+        cases = [(self.pull(pull_requests=[], head_sha='abc'), [[]]),
+                 (self.pull(pull_requests=[dict(number=7), dict(number=8)]), []),
+                 (self.pull(), [full] * sweep.MAX_PULL_FILE_PAGES),
+                 ({**source(), 'event': 'workflow_dispatch', 'head_branch': 'feature'}, [])]
+        for run, pages in cases:
+            with self.subTest(run=run.get('pull_requests'), branch=run['head_branch']):
+                self.assertEqual((True, True), self.explained(run, pages)[:2])
+
+    def test_publication_passes_the_branch_predicate_to_the_publisher(self):
+        files = [dict(filename='tests/Honua.Tests/Streams/StreamTests.cs')]
+        with patch.object(sweep, 'download'), patch.object(sweep, 'api', return_value=files), \
+                patch.object(sweep.PUBLISHER, 'publish') as publish:
+            sweep.publish_run(self.pull(), [artifact(42)], set())
+        explained = publish.call_args.args[1]
+        self.assertEqual((True, False), (explained(self.FLAKY), explained(self.OTHER)))
+
+
 class CheckpointTests(unittest.TestCase):
     def test_legacy_success_reconciles_all_retained_backlog(self):
         run = source(event='workflow_run', created_at=SINCE)

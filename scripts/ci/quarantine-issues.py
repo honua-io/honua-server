@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import posixpath
 from pathlib import Path
 import re
 import subprocess
@@ -159,7 +160,16 @@ def repeats_evidence(issue, run_url):
     return already_known
 
 
-def publish(directory):
+def changes_test_source(entry, paths):
+    """True when a changed path is a source file of the test's own class in its project."""
+    directory = posixpath.dirname(entry['project']) + '/'
+    owner = re.split(r'[+`]', entry['test'].rsplit('.', 2)[-2])[0]
+    return any(path.startswith(directory) and (posixpath.basename(path) == owner + '.cs'
+                                               or posixpath.basename(path).startswith(owner + '.'))
+               for path in paths)
+
+
+def publish(directory, explained_by_branch=lambda entry: False):
     candidates = candidate_entries(directory)
     if not candidates:
         return
@@ -173,6 +183,11 @@ def publish(directory):
     for key, entry in sorted(candidates.items()):
         existing = known.get(key)
         if key in active_keys or (existing and repeats_evidence(existing, run_url)):
+            continue
+        if explained_by_branch(entry):
+            # A branch that edits the test's own class can fail it for its own reasons; it stays gating.
+            print(f'::notice title=Flake evidence not quarantined::{key} passed on retry in {run_url}, '
+                  'whose branch changes its test class; the branch owns it and the test keeps gating')
             continue
         labels = [LABEL]
         if len(active_keys) < MAX_QUARANTINED:

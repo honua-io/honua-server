@@ -1010,6 +1010,16 @@ rerun is deferred without consuming its artifacts. Its update watermark retains 
 never passes the oldest deferred run, including runs with equal timestamps. Remaining
 evidence stays discoverable for the next scheduled or manual sweep.
 
+Evidence from a branch never relaxes gating for a test that the branch itself edits. For a
+pull request source run, the publisher reads the pull request's changed files, taking the pull
+request from the run, or from its head commit once the run no longer names it. Renames count
+under both names. A pass-after-fail in a test whose class file (`<Class>.cs` or a partial
+`<Class>.*.cs` in the same test project) the pull request changes is not quarantined. It
+gets a notice, no issue, and keeps gating on trunk; the shard's own retry warning tells the
+branch owner. Evidence from a run that cannot be tied to exactly one pull request, from a pull
+request with more files than GitHub lists (3,000), or from a non-default-branch run of any
+other event never quarantines. Default-branch evidence is unchanged.
+
 Only a fully successful publication uploads its checkpoint; failed publication or checkpoint
 upload replays from the previous successful checkpoint. Successful skipped jobs are ignored
 when finding that checkpoint. Artifact IDs prevent repeat downloads, and source-attempt
