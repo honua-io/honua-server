@@ -30,7 +30,9 @@ internal sealed class LayerSpatialJoinExecutor : LayerSourcedFeatureExecutor
 
     protected override string ProcessId => HandledProcessId;
 
-    private protected override int? ResolveStatisticsLayerId(StepInputReader inputs, DagSourceRequest request)
+    private protected override string AdditionalFieldListInput => "carryFields";
+
+    private protected override int? ResolveFieldReferenceLayerId(StepInputReader inputs, DagSourceRequest request)
         => RequireLayerId(inputs, "joinLayerId");
 
     private protected override async Task<List<IFeature>> ApplyCoreAsync(

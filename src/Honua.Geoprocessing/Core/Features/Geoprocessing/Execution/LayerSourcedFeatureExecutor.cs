@@ -120,7 +120,7 @@ internal abstract partial class LayerSourcedFeatureExecutor : IProcessExecutor
 
         try
         {
-            await ValidateStatisticsAsync(scope.ServiceProvider, inputs, request, cancellationToken).ConfigureAwait(false);
+            await ValidateFieldReferencesAsync(scope.ServiceProvider, inputs, request, cancellationToken).ConfigureAwait(false);
         }
         catch (TransformInputException ex)
         {
@@ -531,23 +531,28 @@ internal abstract partial class LayerSourcedFeatureExecutor : IProcessExecutor
     private static string? ReadNonBlank(StepInputReader inputs, string key)
         => inputs.TryGet(key, out var raw) && !string.IsNullOrWhiteSpace(raw) ? raw : null;
 
-    private protected virtual int? ResolveStatisticsLayerId(StepInputReader inputs, DagSourceRequest request)
+    private protected virtual int? ResolveFieldReferenceLayerId(StepInputReader inputs, DagSourceRequest request)
         => request.LayerId;
 
-    private async Task ValidateStatisticsAsync(
+    private protected virtual string? AdditionalFieldListInput => null;
+
+    private async Task ValidateFieldReferencesAsync(
         IServiceProvider services,
         StepInputReader inputs,
         DagSourceRequest request,
         CancellationToken cancellationToken)
     {
-        if (!inputs.TryGet("outStatistics", out var raw) || string.IsNullOrWhiteSpace(raw))
+        var statistics = ReadNonBlank(inputs, "outStatistics");
+        var fieldListInput = AdditionalFieldListInput;
+        var fields = fieldListInput is null ? null : ReadNonBlank(inputs, fieldListInput);
+        if (statistics is null && fields is null)
         {
             return;
         }
 
-        var stats = StatisticsSupport.ParseOutStatistics(raw);
+        var stats = StatisticsSupport.ParseOutStatistics(statistics);
         var metadata = services.GetService<IMetadataV2GraphProvider>();
-        if (metadata is null || ResolveStatisticsLayerId(inputs, request) is not { } layerId)
+        if (metadata is null || ResolveFieldReferenceLayerId(inputs, request) is not { } layerId)
         {
             return;
         }
@@ -559,20 +564,31 @@ internal abstract partial class LayerSourcedFeatureExecutor : IProcessExecutor
             return;
         }
 
-        var primaryId = resource.FindPrimaryIdField()?.Name;
-        foreach (var field in stats.Select(spec => spec.Field).Where(field => field.Length > 0).Distinct(StringComparer.Ordinal))
+        var schemaNames = resource.SchemaFields.Select(field => field.Name).ToArray();
+        ValidateFieldNames("outStatistics", layerId, schemaNames, resource.FindPrimaryIdField()?.Name,
+            stats.Select(spec => spec.Field).Where(field => field.Length > 0));
+        if (fieldListInput is not null && fields is not null)
+        {
+            ValidateFieldNames(fieldListInput, layerId, schemaNames, resource.FindPrimaryIdField()?.Name,
+                StatisticsSupport.ParseFieldList(fields));
+        }
+    }
+
+    private static void ValidateFieldNames(
+        string inputName, int layerId, string[] schemaNames, string? primaryId, IEnumerable<string> fields)
+    {
+        foreach (var field in fields.Distinct(StringComparer.Ordinal))
         {
             if (string.Equals(field, primaryId, StringComparison.Ordinal)
-                || resource.SchemaFields.Any(schemaField => string.Equals(schemaField.Name, field, StringComparison.Ordinal)))
+                || schemaNames.Contains(field, StringComparer.Ordinal))
             {
                 continue;
             }
 
-            var caseMatch = resource.SchemaFields
-                .FirstOrDefault(schemaField => string.Equals(schemaField.Name, field, StringComparison.OrdinalIgnoreCase));
+            var caseMatch = Array.Find(schemaNames, name => string.Equals(name, field, StringComparison.OrdinalIgnoreCase));
             throw new TransformInputException(
-                $"'outStatistics' references field '{field}', which is not a field of layer {layerId}"
-                + (caseMatch is null ? "." : $"; did you mean '{caseMatch.Name}'?"));
+                $"'{inputName}' references field '{field}', which is not a field of layer {layerId}"
+                + (caseMatch is null ? "." : $"; did you mean '{caseMatch}'?"));
         }
     }
 
