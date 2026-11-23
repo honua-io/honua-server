@@ -209,6 +209,8 @@ public sealed class McpMrtrPublishToolTests
             new(McpRequestStateKind.Approval, ProposalId, McpMrtrTestKit.InMinutes(services, 5)));
     }
 
+    internal static string AgentActorId => McpAuthorizationHelper.ResolveActorId(AgentUser())!;
+
     private static ClaimsPrincipal AgentUser() => new(new ClaimsIdentity(
         [
             new Claim(ClaimTypes.NameIdentifier, Agent),
@@ -247,7 +249,7 @@ public sealed class McpMrtrPublishToolTests
         OperationId = PublishServiceTool.PublishOperationId,
         Kind = default,
         Status = status,
-        RequestedBy = Agent,
+        RequestedBy = AgentActorId,
         Audit = new() { OperationInstanceId = "opinst-1" },
         CreatedAt = DateTimeOffset.UnixEpoch,
         UpdatedAt = DateTimeOffset.UnixEpoch,

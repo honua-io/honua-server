@@ -151,7 +151,7 @@ public sealed class McpMrtrStudioToolTests
     private static OperationProposal Proposal(OperationProposalStatus status) => new()
     {
         ProposalId = "prop-publish-1", OperationId = StudioDraftMutationContext.UpdateOperationId, Kind = default,
-        Status = status, RequestedBy = "agent-key-1", CreatedAt = DateTimeOffset.UnixEpoch, UpdatedAt = DateTimeOffset.UnixEpoch,
+        Status = status, RequestedBy = McpMrtrPublishToolTests.AgentActorId, CreatedAt = DateTimeOffset.UnixEpoch, UpdatedAt = DateTimeOffset.UnixEpoch,
         Audit = new() { OperationInstanceId = "opinst-1" },
     };
 }

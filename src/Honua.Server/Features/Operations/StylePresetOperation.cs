@@ -106,12 +106,8 @@ internal sealed class StylePresetExecutor(IServiceProvider services) : IOperatio
             var catalog = services.GetRequiredService<IStyleCatalog>();
             var graphSync = services.GetRequiredService<IMetadataV2StyleGraphSync>();
             var styleId = Required(request, "styleId");
-            var preset = await catalog.GetStyleAsync(styleId, cancellationToken).ConfigureAwait(false)
-                ?? throw new InvalidOperationException("The requested style preset no longer exists.");
-            if (!await catalog.AssociateLayerAsync(storageLayerId, styleId, 0, cancellationToken).ConfigureAwait(false))
-            {
-                throw new InvalidOperationException("The style or layer no longer exists; no preset association was applied.");
-            }
+            var preset = await catalog.AssociatePrimaryLayerAsync(storageLayerId, styleId, cancellationToken).ConfigureAwait(false)
+                ?? throw new InvalidOperationException("The style or layer no longer exists; no preset association was applied.");
 
             string? warning = null;
             try

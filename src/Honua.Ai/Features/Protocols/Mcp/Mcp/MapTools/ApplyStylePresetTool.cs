@@ -189,7 +189,10 @@ internal sealed partial class ApplyStylePresetTool : IMcpTool, IMcpInputRequired
                 operation.Reason ?? "The style preset operation did not complete.");
         }
 
-        return CompletedResult(operation, new(argument, layer.Service.Metadata.Id, preset));
+        return CompletedResult(operation, argument.DryRun
+            ? new(argument, layer.Service.Metadata.Id, preset)
+            : ReadCompletion(operation.Result?.Details
+                ?? throw new GeoprocessingPreconditionFailedException("The completed style result is unavailable.")));
     }
 
     private sealed record StyleCompletion(McpApplyStylePresetArgument Argument, string ServiceId, StyleCatalogRecord Preset);
