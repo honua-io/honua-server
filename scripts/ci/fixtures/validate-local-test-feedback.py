@@ -11,7 +11,6 @@ from pathlib import Path
 import subprocess
 import tempfile
 import threading
-import time
 import unittest
 from unittest.mock import patch
 
@@ -193,36 +192,45 @@ class FeedbackTests(unittest.TestCase):
     @patch.dict(os.environ, {'HONUA_STAGE0_MAX_CPU_COUNT': '4', 'HONUA_STAGE0_TEST_PARALLELISM': '1'})
     def test_interrupt_starts_no_queued_test_command(self):
         started = []
+        test_running = threading.Event()
+        release_test = threading.Event()
+
         def run(command, **kwargs):
             started.append(command[1])
-            if command[1] not in ('restore', 'build'):
-                os.kill(os.getpid(), signal.SIGINT)  # Ctrl-C lands in the main thread while this job runs
-                time.sleep(0.5)
-        with tempfile.TemporaryDirectory() as root, self.assertRaises(KeyboardInterrupt):
+            if command[1] == 'test':
+                test_running.set()
+                self.assertTrue(release_test.wait(timeout=10), 'test command was never released')
+            self.write_trx(command, kwargs)
+
+        def interrupt_wait(*args, **kwargs):
+            try:
+                self.assertTrue(test_running.wait(timeout=10), 'test command never started')
+                signal.raise_signal(signal.SIGINT)
+            finally:
+                release_test.set()
+
+        with patch.object(feedback, 'wait', interrupt_wait), tempfile.TemporaryDirectory() as root, \
+                self.assertRaises(KeyboardInterrupt):
             feedback.execute(Path(root), self.plan([self.unit], ['Unit', 'Component']), run=run)
-        self.assertEqual(len(started), 3)
+        self.assertEqual(started, ['restore', 'build', 'test'])
 
     @patch.dict(os.environ, {'HONUA_STAGE0_MAX_CPU_COUNT': '4', 'HONUA_STAGE0_TEST_PARALLELISM': '1'})
     def test_late_interrupt_starts_no_queued_test_command(self):
         # A loaded host can run the Ctrl-C handler only after the running job returns.
-        started, interrupted, real_wait = [], threading.Event(), feedback.wait
+        started, real_wait = [], feedback.wait
+
         def run(command, **kwargs):
             started.append(command[1])
-            if command[1] not in ('restore', 'build'):
-                os.kill(os.getpid(), signal.SIGINT)
+            self.write_trx(command, kwargs)
+
         def late_wait(*args, **kwargs):
-            result = real_wait(*args, **kwargs)
-            if interrupted.is_set():
-                raise KeyboardInterrupt
-            return result
-        previous = signal.signal(signal.SIGINT, lambda *_: interrupted.set())
-        try:
-            with patch.object(feedback, 'wait', late_wait), tempfile.TemporaryDirectory() as root, \
-                    self.assertRaises(KeyboardInterrupt):
-                feedback.execute(Path(root), self.plan([self.unit], ['Unit', 'Component']), run=run)
-        finally:
-            signal.signal(signal.SIGINT, previous)
-        self.assertEqual(len(started), 3)
+            real_wait(*args, **kwargs)
+            signal.raise_signal(signal.SIGINT)
+
+        with patch.object(feedback, 'wait', late_wait), tempfile.TemporaryDirectory() as root, \
+                self.assertRaises(KeyboardInterrupt):
+            feedback.execute(Path(root), self.plan([self.unit], ['Unit', 'Component']), run=run)
+        self.assertEqual(started, ['restore', 'build', 'test'])
 
     @patch.dict(os.environ, {'HONUA_STAGE0_MAX_CPU_COUNT': '4', 'HONUA_STAGE0_TEST_PARALLELISM': '9'})
     def test_invalid_parallelism_fails_before_the_build(self):
