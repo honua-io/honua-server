@@ -130,6 +130,19 @@ internal static class ExportAdminEndpoints
             return UnpublishRetry(exportId);
         }
 
+        var export = await GetUnpublishedExportAsync(catalog, exportId, baseUrl, previous, cancellationToken).ConfigureAwait(false);
+        return Json(ApiResponse<ExportResponse>.CreateSuccess(
+            export with { Status = ExportResponse.Unpublished }, "Export unpublished; its files are no longer served."),
+            StatusCodes.Status200OK);
+    }
+
+    private static async Task<ExportResponse> GetUnpublishedExportAsync(
+        ExportCatalog catalog,
+        string exportId,
+        string baseUrl,
+        ExportResponse previous,
+        CancellationToken cancellationToken)
+    {
         // A catalog refresh is optional after unpublish has committed.
         ExportResponse? export;
         try
@@ -141,7 +154,7 @@ internal static class ExportAdminEndpoints
             export = null;
         }
 
-        export ??= new ExportResponse
+        return export ?? new ExportResponse
         {
             Id = previous.Id,
             Title = previous.Title,
@@ -149,9 +162,6 @@ internal static class ExportAdminEndpoints
             Status = ExportResponse.Unpublished,
             NotPublicReason = ExportCatalog.NotPublicReason
         };
-        return Json(ApiResponse<ExportResponse>.CreateSuccess(
-            export with { Status = ExportResponse.Unpublished }, "Export unpublished; its files are no longer served."),
-            StatusCodes.Status200OK);
     }
 
     private static Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<ApiResponse<object>> UnpublishRetry(string exportId)
