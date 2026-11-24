@@ -640,7 +640,7 @@ internal sealed partial class ODataStreamingQueryHandler(
                 return Results.Empty;
             }
 
-            return ODataUtilityService.CreateFeatureQueryError(context, ex);
+            return ODataUtilityService.CreateQueryError(context, ex);
         }
         finally
         {
@@ -1134,7 +1134,7 @@ internal sealed partial class ODataStreamingQueryHandler(
         {
             Log.FeaturesQueryFailed(_logger, layerId ?? 0, ex);
             HonuaTelemetry.RecordException(featureActivity, ex);
-            return ODataUtilityService.CreateFeatureQueryError(context, ex);
+            return ODataUtilityService.CreateQueryError(context, ex);
         }
         finally
         {

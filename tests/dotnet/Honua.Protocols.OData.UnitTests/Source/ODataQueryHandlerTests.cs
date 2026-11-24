@@ -1,5 +1,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Data.Common;
+using System.Globalization;
 using System.Security.Claims;
 using FluentAssertions;
 using Honua.Core.Configuration;
@@ -55,6 +57,36 @@ public sealed class ODataQueryHandlerTests
         var result = await CreateStreamingHandler().HandleGetFeaturesCountAsync(context, layerId: 1);
 
         await AssertRetryMetadataAsync(context, result);
+    }
+
+    [UnitTheory]
+    [InlineData("/odata/Layers", false)]
+    [InlineData("/odata/Layers", true)]
+    [InlineData("/odata/Layers(1)", false)]
+    [InlineData("/odata/Layers(1)", true)]
+    [InlineData("/odata/Layers/$count", false)]
+    [InlineData("/odata/Layers/$count", true)]
+    public async Task ReadLayerCatalog_WhenTemporarilyUnavailable_ReturnsRetryMetadata(
+        string path,
+        bool hasProviderRetryDelay)
+    {
+        Exception failure = hasProviderRetryDelay
+            ? new ServiceUnavailableException("Temporarily unavailable", 30)
+            : new TransientDatabaseException();
+        using var services = CreateUnavailableMetadataProvider(failure);
+        var context = CreateContext(services);
+        context.Request.Path = path;
+        var handler = new ODataQueryHandler(CreateQueryDependencies(), NullLogger<ODataQueryHandler>.Instance);
+
+        var result = await (path switch
+        {
+            "/odata/Layers" => handler.HandleGetLayersAsync(context),
+            "/odata/Layers(1)" => handler.HandleGetLayerAsync(context, layerId: 1),
+            "/odata/Layers/$count" => handler.HandleGetLayersCountAsync(context),
+            _ => throw new ArgumentOutOfRangeException(nameof(path))
+        });
+
+        await AssertRetryMetadataAsync(context, result, hasProviderRetryDelay ? 30 : 5);
     }
 
     [UnitTest]
@@ -253,20 +285,24 @@ public sealed class ODataQueryHandlerTests
         doc.RootElement.TryGetProperty("@odata.nextLink", out _).Should().BeFalse();
     }
 
-    private static ServiceProvider CreateUnavailableMetadataProvider()
+    private static ServiceProvider CreateUnavailableMetadataProvider(Exception? failure = null)
     {
         var graphProvider = Substitute.For<IMetadataV2GraphProvider>();
 #pragma warning disable CA2012 // NSubstitute setup for a ValueTask-returning member.
         graphProvider.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(_ =>
-            ValueTask.FromException<MetadataV2GraphSnapshot>(new ServiceUnavailableException("Temporarily unavailable", 5)));
+            ValueTask.FromException<MetadataV2GraphSnapshot>(failure ?? new ServiceUnavailableException("Temporarily unavailable", 5)));
 #pragma warning restore CA2012
         return new ServiceCollection().AddLogging().AddOData().AddSingleton(graphProvider).BuildServiceProvider();
     }
 
     private static ODataStreamingQueryHandler CreateStreamingHandler()
+        => new(CreateQueryDependencies(), Substitute.For<IStreamingFeatureStore>(),
+            NullLogger<ODataStreamingQueryHandler>.Instance);
+
+    private static ODataQueryDependencies CreateQueryDependencies()
     {
         var crsRegistry = Substitute.For<ICrsRegistry>();
-        var dependencies = new ODataQueryDependencies(
+        return new ODataQueryDependencies(
             Substitute.For<IFeatureReader>(),
             Substitute.For<IGeometryService>(),
             crsRegistry,
@@ -275,18 +311,21 @@ public sealed class ODataQueryHandlerTests
             Substitute.For<IResponseCache>(),
             Substitute.For<IETagService>(),
             Options.Create(new CacheOptions()));
-        return new ODataStreamingQueryHandler(dependencies, Substitute.For<IStreamingFeatureStore>(),
-            NullLogger<ODataStreamingQueryHandler>.Instance);
     }
 
-    private static async Task AssertRetryMetadataAsync(HttpContext context, IResult result)
+    private sealed class TransientDatabaseException : DbException
+    {
+        public override bool IsTransient => true;
+    }
+
+    private static async Task AssertRetryMetadataAsync(HttpContext context, IResult result, int retryAfterSeconds = 5)
     {
         using var responseBody = new MemoryStream();
         context.Response.Body = responseBody;
         await result.ExecuteAsync(context);
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
-        context.Response.Headers.RetryAfter.ToString().Should().Be("5");
+        context.Response.Headers.RetryAfter.ToString().Should().Be(retryAfterSeconds.ToString(CultureInfo.InvariantCulture));
         context.Response.Headers["Honua-Retryable"].ToString().Should().Be("true");
         context.Response.Headers["OData-Version"].ToString().Should().Be("4.01");
         responseBody.Position = 0;
@@ -294,7 +333,7 @@ public sealed class ODataQueryHandlerTests
         var error = document.RootElement.GetProperty("error");
         error.GetProperty("code").GetString().Should().Be("service_unavailable");
         error.GetProperty("retryable").GetBoolean().Should().BeTrue();
-        error.GetProperty("retryAfterSeconds").GetInt32().Should().Be(5);
+        error.GetProperty("retryAfterSeconds").GetInt32().Should().Be(retryAfterSeconds);
     }
 
     private static async Task<ServiceProvider> CreateTenantProviderAsync(string? tenantId, bool includeVisibleSibling)

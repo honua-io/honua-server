@@ -216,12 +216,11 @@ internal sealed partial class ODataQueryHandler(
             return ODataUtilityService.CreateODataError(context, "InvalidQuery", safeDetail);
         }
         // Intentional broad catch: request-handling boundary; already logged
-        // (Log.LayersQueryFailed) and mapped to an OData-format 500 error.
+        // (Log.LayersQueryFailed) and mapped to an OData error.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Log.LayersQueryFailed(_logger, ex);
-            return ODataUtilityService.CreateODataError(context, "InternalServerError",
-                "An error occurred processing the OData request", 500);
+            return ODataUtilityService.CreateQueryError(context, ex);
         }
     }
 
@@ -304,12 +303,11 @@ internal sealed partial class ODataQueryHandler(
             return ODataUtilityService.CreateODataError(context, "InvalidQuery", safeDetail);
         }
         // Intentional broad catch: request-handling boundary; already logged
-        // (Log.LayersQueryFailed) and mapped to an OData-format 500 error.
+        // (Log.LayersQueryFailed) and mapped to an OData error.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Log.LayersQueryFailed(_logger, ex);
-            return ODataUtilityService.CreateODataError(context, "InternalServerError",
-                "An error occurred processing the OData request", 500);
+            return ODataUtilityService.CreateQueryError(context, ex);
         }
     }
 
@@ -364,12 +362,11 @@ internal sealed partial class ODataQueryHandler(
             return ODataUtilityService.CreateODataError(context, "InvalidQuery", safeDetail);
         }
         // Intentional broad catch: request-handling boundary; already logged
-        // (Log.LayersQueryFailed) and mapped to an OData-format 500 error.
+        // (Log.LayersQueryFailed) and mapped to an OData error.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Log.LayersQueryFailed(_logger, ex);
-            return ODataUtilityService.CreateODataError(context, "InternalServerError",
-                "An error occurred processing the OData request", 500);
+            return ODataUtilityService.CreateQueryError(context, ex);
         }
     }
 
@@ -773,7 +770,7 @@ internal sealed partial class ODataQueryHandler(
         {
             Log.FeaturesQueryFailed(_logger, layerId, ex);
             HonuaTelemetry.RecordException(featureActivity, ex);
-            return ODataUtilityService.CreateFeatureQueryError(context, ex);
+            return ODataUtilityService.CreateQueryError(context, ex);
         }
         finally
         {
