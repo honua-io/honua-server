@@ -35,7 +35,8 @@ internal static class ExceptionMapper
                 null,
                 debugInfo)
             {
-                RetryAfterSeconds = 5
+                RetryAfterSeconds = 5,
+                IsTransientDatabaseFailure = true
             };
         }
 
@@ -373,4 +374,5 @@ internal readonly record struct ExceptionMappingResult(
     string? DebugInfo)
 {
     public int? RetryAfterSeconds { get; init; }
+    public bool IsTransientDatabaseFailure { get; init; }
 }

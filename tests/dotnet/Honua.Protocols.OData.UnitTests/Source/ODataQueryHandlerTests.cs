@@ -260,7 +260,7 @@ public sealed class ODataQueryHandlerTests
         graphProvider.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(_ =>
             ValueTask.FromException<MetadataV2GraphSnapshot>(new ServiceUnavailableException("Temporarily unavailable", 5)));
 #pragma warning restore CA2012
-        return new ServiceCollection().AddLogging().AddSingleton(graphProvider).BuildServiceProvider();
+        return new ServiceCollection().AddLogging().AddOData().AddSingleton(graphProvider).BuildServiceProvider();
     }
 
     private static ODataStreamingQueryHandler CreateStreamingHandler()
@@ -288,6 +288,13 @@ public sealed class ODataQueryHandlerTests
         context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
         context.Response.Headers.RetryAfter.ToString().Should().Be("5");
         context.Response.Headers["Honua-Retryable"].ToString().Should().Be("true");
+        context.Response.Headers["OData-Version"].ToString().Should().Be("4.01");
+        responseBody.Position = 0;
+        using var document = await System.Text.Json.JsonDocument.ParseAsync(responseBody);
+        var error = document.RootElement.GetProperty("error");
+        error.GetProperty("code").GetString().Should().Be("service_unavailable");
+        error.GetProperty("retryable").GetBoolean().Should().BeTrue();
+        error.GetProperty("retryAfterSeconds").GetInt32().Should().Be(5);
     }
 
     private static async Task<ServiceProvider> CreateTenantProviderAsync(string? tenantId, bool includeVisibleSibling)

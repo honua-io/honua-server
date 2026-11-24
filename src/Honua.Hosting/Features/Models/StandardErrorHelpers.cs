@@ -196,7 +196,7 @@ internal static class StandardErrorHelpers
                 BackpressureMetadata.ServiceUnavailableCode,
                 mapping.RetryAfterSeconds,
                 retryable: true,
-                includeDebugInfo: includeDebugInfo) with { GeoServicesUseHttpStatus = true }
+                includeDebugInfo: includeDebugInfo) with { GeoServicesUseHttpStatus = mapping.IsTransientDatabaseFailure }
             : new ErrorResponseFormatterOptions { IncludeDebugInfo = includeDebugInfo };
 
         if (!useProtocolMachineCodes)
