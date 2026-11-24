@@ -51,9 +51,11 @@ recovery reporting, and the independent notification path on the Launch Stack.
 ### Qualification faults
 
 Qualification gate stacks prove recovery behind a load balancer that still sees
-healthy targets. They set `Qualification__Fault` (configuration key
-`Qualification:Fault`); customer installs never carry it, and without it nothing
-changes. Any other value stops startup with an error naming the setting.
+healthy targets. The server reads `Qualification__Fault` (configuration key
+`Qualification:Fault`) only when ECS reports a Fargate task and the Launch Stack
+name passed in `Observability__Heartbeat__StackName` begins with `honua-gate-`.
+For those tasks, an absent value leaves the server running normally and an
+invalid value stops startup with an error naming the setting.
 
 | Value | `/healthz/live`, `/healthz/ready` | `/healthz/deep` | Other routes |
 | --- | --- | --- | --- |

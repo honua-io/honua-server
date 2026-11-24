@@ -15,8 +15,7 @@ internal enum QualificationFaultKind
     Wedged
 }
 
-// A fault that only qualification gate stacks set, to prove recovery behind a load balancer that
-// still sees healthy targets. Customer installs never carry the setting, and without it the fault is inert.
+// Qualification gate stacks use this to prove recovery behind a load balancer that sees healthy targets.
 internal sealed record QualificationFault(QualificationFaultKind Kind, string? Token)
 {
     internal const string ConfigurationKey = "Qualification:Fault";
@@ -27,6 +26,12 @@ internal sealed record QualificationFault(QualificationFaultKind Kind, string? T
     private const int MaximumTokenLength = 64;
 
     internal static QualificationFault None { get; } = new(QualificationFaultKind.None, null);
+
+    public static QualificationFault Read(IConfiguration configuration)
+        => Environment.GetEnvironmentVariable("AWS_EXECUTION_ENV") == "AWS_ECS_FARGATE"
+            && configuration["Observability:Heartbeat:StackName"]?.StartsWith("honua-gate-", StringComparison.Ordinal) == true
+                ? Parse(configuration[ConfigurationKey])
+                : None;
 
     public static QualificationFault Parse(string? value)
     {
