@@ -7,6 +7,8 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Infrastructure.Resilience;
+using Honua.Db.Postgres.Features.Infrastructure.Resilience;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Progress;
@@ -23,6 +25,7 @@ using Microsoft.Extensions.Options;
 using Npgsql;
 using NSubstitute;
 using Polly.CircuitBreaker;
+using Polly.Wrap;
 
 namespace Honua.Server.Tests.Infrastructure;
 
@@ -149,6 +152,36 @@ public sealed class GlobalExceptionMiddlewareOutageTests : IDisposable
         response.Headers.GetValues("Honua-Retryable").Should().ContainSingle().Which.Should().Be("true");
         var body = await ReadProblemAsync(response);
         body.GetProperty("error").GetProperty("code").GetInt32().Should().Be(503);
+    }
+
+    [UnitTest]
+    [Operation(Operations.ErrorHandling)]
+    public async Task OpenPostgresConnectionCircuit_ReturnsGeoServices503WithRetryDelay()
+    {
+        await using var dataSource = NpgsqlDataSource.Create("Host=localhost");
+        var policy = (AsyncPolicyWrap)ResiliencePolicies.GetConnectionRetryPolicy(dataSource);
+        var circuit = (AsyncCircuitBreakerPolicy)policy.Inner;
+        var settings = ResiliencePolicyOptions.Default;
+        for (var attempt = 0; attempt < settings.CircuitBreakerFailures; attempt++)
+        {
+            await Assert.ThrowsAsync<TimeoutException>(() =>
+                circuit.ExecuteAsync(() => Task.FromException(new TimeoutException("Connection timed out."))));
+        }
+
+        var failure = await Assert.ThrowsAsync<ServiceUnavailableException>(() => dataSource.OpenConnectionWithRetryAsync());
+
+        await using var body = new MemoryStream();
+        var context = new DefaultHttpContext { RequestServices = _host.Services };
+        context.Request.Path = GeoServicesQueryPath;
+        context.Response.Body = body;
+        await StandardErrorHelpers.CreateFromException(context, failure).ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        context.Response.Headers.RetryAfter.ToString().Should().Be("30");
+        context.Response.Headers["Honua-Retryable"].ToString().Should().Be("true");
+        body.Position = 0;
+        using var json = await JsonDocument.ParseAsync(body);
+        json.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(503);
     }
 
     [UnitTest]

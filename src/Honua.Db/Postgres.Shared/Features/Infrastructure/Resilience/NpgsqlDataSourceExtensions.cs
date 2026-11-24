@@ -1,8 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Exceptions;
+using Honua.Core.Features.Infrastructure.Resilience;
 using Npgsql;
 using Polly;
+using Polly.CircuitBreaker;
 
 namespace Honua.Db.Postgres.Features.Infrastructure.Resilience;
 
@@ -15,9 +18,17 @@ internal static class NpgsqlDataSourceExtensions
     {
         var context = ResiliencePolicies.CreateRetryContext(onRetry);
 
-        return await ResiliencePolicies.GetConnectionRetryPolicy(dataSource).ExecuteAsync(
-            async (_) => await dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false),
-            context).ConfigureAwait(false);
+        try
+        {
+            return await ResiliencePolicies.GetConnectionRetryPolicy(dataSource).ExecuteAsync(
+                async (_) => await dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false),
+                context).ConfigureAwait(false);
+        }
+        catch (BrokenCircuitException exception)
+        {
+            throw ServiceUnavailableException.ForDatabaseConnectionCircuit(
+                exception, ResiliencePolicyOptions.Default.RetryAfterSeconds);
+        }
     }
 
     public static async Task<T> ExecuteWithDeadlockRetryAsync<T>(

@@ -8,13 +8,11 @@ using System.Globalization;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Monitoring;
-using Honua.Core.Features.Infrastructure.Resilience;
 using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Db.Postgres.Features.Infrastructure.Monitoring;
 using Honua.Db.Postgres.Features.Infrastructure.Resilience;
 using Microsoft.Extensions.Logging;
 using Npgsql;
-using Polly.CircuitBreaker;
 
 namespace Honua.Db.Postgres.Features.Infrastructure;
 
@@ -63,17 +61,11 @@ internal sealed class PostgresDatabaseConnectionProvider(
         {
             throw;
         }
-        catch (BrokenCircuitException)
-        {
-            throw new ServiceUnavailableException(
-                "Database connection failed.",
-                ResiliencePolicyOptions.Default.RetryAfterSeconds);
-        }
         // Intentionally generic: this is the connection-open boundary, so any failure (auth,
         // network, pool exhaustion, etc.) is mapped to the shared ServiceUnavailableException
         // rather than propagated raw, giving callers/protocol adapters a consistent 503 without
         // leaking driver/connection-string internals.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not (OutOfMemoryException or ServiceUnavailableException))
         {
             throw new ServiceUnavailableException("Database connection failed.", ex);
         }

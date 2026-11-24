@@ -42,7 +42,8 @@ internal static class ExceptionMapper
 
         return new ExceptionMappingResult(statusCode, title, safeDetail, details, debugInfo)
         {
-            RetryAfterSeconds = (exception as ServiceUnavailableException)?.RetryAfterSeconds
+            RetryAfterSeconds = (exception as ServiceUnavailableException)?.RetryAfterSeconds,
+            IsTransientDatabaseFailure = exception is ServiceUnavailableException { IsDatabaseConnectionCircuitOpen: true }
         };
     }
 

@@ -6,6 +6,17 @@ namespace Honua.Core.Exceptions;
 public sealed class ServiceUnavailableException : InvalidOperationException
 {
     public int? RetryAfterSeconds { get; }
+    internal bool IsDatabaseConnectionCircuitOpen { get; }
+
+    internal static ServiceUnavailableException ForDatabaseConnectionCircuit(Exception innerException, int retryAfterSeconds)
+        => new(innerException, retryAfterSeconds);
+
+    private ServiceUnavailableException(Exception innerException, int retryAfterSeconds)
+        : base("Database connection failed.", innerException)
+    {
+        RetryAfterSeconds = retryAfterSeconds;
+        IsDatabaseConnectionCircuitOpen = true;
+    }
 
     public ServiceUnavailableException()
     {
