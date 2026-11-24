@@ -1,6 +1,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Data.Common;
+using System.Diagnostics;
 using System.Globalization;
 using System.Security.Claims;
 using FluentAssertions;
@@ -328,6 +329,7 @@ public sealed class ODataQueryHandlerTests
         return new ServiceCollection()
             .AddLogging()
             .AddRouting()
+            .AddSingleton(_ => new DiagnosticListener("Microsoft.AspNetCore"))
             .AddOData()
             .AddSingleton(graphProvider)
             .AddSingleton(new ODataQueryHandler(CreateQueryDependencies(), NullLogger<ODataQueryHandler>.Instance))
