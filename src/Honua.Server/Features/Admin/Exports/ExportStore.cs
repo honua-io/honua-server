@@ -102,7 +102,10 @@ internal sealed class ExportStore
             : pointer.ETag;
     }
 
-    public async Task<ExportPointer?> ReadPointerAsync(CancellationToken cancellationToken)
+    public Task<ExportPointer?> ReadPointerAsync(CancellationToken cancellationToken)
+        => ReadJsonAsync(PointerKey, ExportVersionJsonContext.Default.ExportPointer, cancellationToken);
+
+    public async Task<ExportPointer?> ReadPointerForCatalogAsync(CancellationToken cancellationToken)
     {
         var (exists, pointer) = await ReadJsonObjectAsync(
             PointerKey, ExportVersionJsonContext.Default.ExportPointer, cancellationToken).ConfigureAwait(false);

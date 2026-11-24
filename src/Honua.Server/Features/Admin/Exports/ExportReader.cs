@@ -31,8 +31,7 @@ internal sealed class ExportReader(
         try
         {
             var pointer = await store.ReadPointerAsync(cancellationToken).ConfigureAwait(false);
-            if (pointer is null || pointer.ExportId != exportId || !IsVersion(pointer.Version) ||
-                pointer.Collection != $"{pointer.Version}/{ExportCollectionDocument.FileName}")
+            if (pointer is null || !MatchesPointer(pointer, exportId))
             {
                 return null;
             }
@@ -148,6 +147,10 @@ internal sealed class ExportReader(
 
     private static bool HasStampValue(CloudFile file, string name)
         => file.Metadata.Any(pair => string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(pair.Value));
+
+    internal static bool MatchesPointer(ExportPointer pointer, string exportId)
+        => pointer.ExportId == exportId && IsVersion(pointer.Version) &&
+            pointer.Collection == $"{pointer.Version}/{ExportCollectionDocument.FileName}";
 
     internal static bool IsVersion(string? value)
         => value is { Length: > 0 and <= 96 } && char.IsAsciiLetterOrDigit(value[0]) &&

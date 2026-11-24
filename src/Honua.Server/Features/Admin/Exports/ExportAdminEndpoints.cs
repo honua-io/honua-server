@@ -130,16 +130,25 @@ internal static class ExportAdminEndpoints
             return UnpublishRetry(exportId);
         }
 
-        // Removing the last pointer can leave no catalog entry to reload.
-        var export = await catalog.GetAsync(exportId, baseUrl, cancellationToken).ConfigureAwait(false)
-            ?? new ExportResponse
-            {
-                Id = previous.Id,
-                Title = previous.Title,
-                Source = previous.Source,
-                Status = ExportResponse.Unpublished,
-                NotPublicReason = ExportCatalog.NotPublicReason
-            };
+        // A catalog refresh is optional after unpublish has committed.
+        ExportResponse? export;
+        try
+        {
+            export = await catalog.GetAsync(exportId, baseUrl, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ExportCatalog.IsRetryableStorageFailure(ex))
+        {
+            export = null;
+        }
+
+        export ??= new ExportResponse
+        {
+            Id = previous.Id,
+            Title = previous.Title,
+            Source = previous.Source,
+            Status = ExportResponse.Unpublished,
+            NotPublicReason = ExportCatalog.NotPublicReason
+        };
         return Json(ApiResponse<ExportResponse>.CreateSuccess(
             export with { Status = ExportResponse.Unpublished }, "Export unpublished; its files are no longer served."),
             StatusCodes.Status200OK);

@@ -124,7 +124,7 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
     public async Task<bool> UnpublishAsync(string exportId, CancellationToken cancellationToken)
     {
         var store = ExportStore.Create(storage, options.Value, exportId);
-        var (serviceId, layerId) = await ResolveSourceIdentityAsync(store, cancellationToken).ConfigureAwait(false);
+        var (serviceId, layerId) = await ResolveSourceIdentityAsync(store, exportId, cancellationToken).ConfigureAwait(false);
         try
         {
             await store.WriteUnpublishedAsync(
@@ -178,9 +178,9 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
 #endif
 
     private static async Task<(string ServiceId, string LayerId)> ResolveSourceIdentityAsync(
-        ExportStore store, CancellationToken cancellationToken)
+        ExportStore store, string exportId, CancellationToken cancellationToken)
     {
-        var pointer = (await ReadPointerAsync(store, cancellationToken).ConfigureAwait(false)).Pointer;
+        var pointer = (await ReadPointerAsync(store, exportId, cancellationToken).ConfigureAwait(false)).Pointer;
         var version = pointer is not null
             ? await store.ReadCollectionAsync(pointer, cancellationToken).ConfigureAwait(false)
             : await store.FindAnyStoredVersionAsync(cancellationToken).ConfigureAwait(false);
@@ -196,11 +196,14 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
     // An unreadable pointer is stored damage, not a bad request: the Export is described from its
     // stored Versions and job and says its pointer is unreadable, so one broken pointer cannot fail the
     // list, the detail view or the unpublish that repairs it.
-    private static async Task<PointerRead> ReadPointerAsync(ExportStore store, CancellationToken cancellationToken)
+    private static async Task<PointerRead> ReadPointerAsync(ExportStore store, string exportId, CancellationToken cancellationToken)
     {
         try
         {
-            return new PointerRead { Pointer = await store.ReadPointerAsync(cancellationToken).ConfigureAwait(false) };
+            var pointer = await store.ReadPointerForCatalogAsync(cancellationToken).ConfigureAwait(false);
+            return pointer is not null && !ExportReader.MatchesPointer(pointer, exportId)
+                ? new PointerRead { Unreadable = true }
+                : new PointerRead { Pointer = pointer };
         }
         catch (JsonException)
         {
@@ -238,7 +241,7 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
         string exportId, CatalogSnapshot snapshot, CancellationToken cancellationToken)
     {
         var store = ExportStore.Create(storage, options.Value, exportId);
-        var read = await ReadPointerAsync(store, cancellationToken).ConfigureAwait(false);
+        var read = await ReadPointerAsync(store, exportId, cancellationToken).ConfigureAwait(false);
         var pointer = read.Pointer;
         var current = pointer?.ExportId == exportId ? await store.ReadCollectionAsync(pointer, cancellationToken).ConfigureAwait(false) : null;
         var versionIds = snapshot.Files.Select(Match).Where(match => match.ExportId == exportId && match.Version is not null)
