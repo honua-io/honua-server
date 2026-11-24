@@ -193,7 +193,13 @@ internal static class StandardErrorHelpers
                 BackpressureMetadata.ServiceUnavailableCode,
                 mapping.RetryAfterSeconds,
                 retryable: true,
-                includeDebugInfo: includeDebugInfo) with { GeoServicesUseHttpStatus = true }
+                includeDebugInfo: includeDebugInfo) with
+            {
+                GeoServicesUseHttpStatus = true,
+                ODataErrorCode = null,
+                WfsExceptionCode = null,
+                WmsExceptionCode = null,
+            }
             : new ErrorResponseFormatterOptions { IncludeDebugInfo = includeDebugInfo };
 
         return StandardErrorResponseFormatter.FormatError(context, errorResponse, options);

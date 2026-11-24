@@ -256,8 +256,10 @@ public sealed class ODataQueryHandlerTests
     private static ServiceProvider CreateUnavailableMetadataProvider()
     {
         var graphProvider = Substitute.For<IMetadataV2GraphProvider>();
+#pragma warning disable CA2012 // NSubstitute setup for a ValueTask-returning member.
         graphProvider.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(_ =>
             ValueTask.FromException<MetadataV2GraphSnapshot>(new ServiceUnavailableException("Temporarily unavailable", 5)));
+#pragma warning restore CA2012
         return new ServiceCollection().AddLogging().AddSingleton(graphProvider).BuildServiceProvider();
     }
 
