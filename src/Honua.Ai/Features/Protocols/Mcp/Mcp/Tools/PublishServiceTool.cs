@@ -62,7 +62,6 @@ internal sealed class PublishServiceTool : IMcpTool, IMcpInputRequiredTool
             .EnsureAuthorizedAndApprovedAsync(httpContext, principal, cancellationToken)
             .ConfigureAwait(false);
 
-        // An approval retry reads the proposal back and never submits a second publish.
         var requester = new ApprovalRequester(PublishOperationId, McpAuthorizationHelper.ResolveActorId(principal))
         {
             OnCompleted = (operation, _) => Task.FromResult(

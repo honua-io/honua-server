@@ -91,7 +91,6 @@ internal sealed class PublishResultTool : IMcpTool, IMcpInputRequiredTool
             .EnsureAuthorizedAndApprovedAsync(httpContext, principal, cancellationToken)
             .ConfigureAwait(false);
 
-        // An approval retry reads the proposal back and never submits a second promotion.
         var requester = new ApprovalRequester(PublishOperationId, McpAuthorizationHelper.ResolveActorId(principal))
         {
             OnCompleted = (operation, _) => Task.FromResult(CompletedApprovalResult(operation)),
@@ -168,7 +167,6 @@ internal sealed class PublishResultTool : IMcpTool, IMcpInputRequiredTool
             RecognizedScopes = Honua.Core.Features.Authorization.Domain.OperatorScopeCatalog
                 .CollectRecognizedScopes(principal).OrderBy(scope => scope, StringComparer.Ordinal).ToArray(),
         };
-
     }
 
     private static ArtifactRef SelectArtifact(AnalysisResultPackage package, string? artifactId)

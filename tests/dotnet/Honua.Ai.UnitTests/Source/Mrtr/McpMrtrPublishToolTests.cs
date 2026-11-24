@@ -21,13 +21,12 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Newtonsoft.Json.Linq;
+using Newtonsoft.Json.Schema;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Mcp.Mrtr;
 
-// The hand-authored publish tools take the same one-human-approval path as honua_op_*:
-// an agent's publish from a URL-mode client is sent to the Console proposal page, and the
-// retry reads the proposal back without submitting a second publish.
 public sealed class McpMrtrPublishToolTests
 {
     private const string ProposalId = "prop-publish-1";
@@ -152,12 +151,20 @@ public sealed class McpMrtrPublishToolTests
 
         result.InputRequired.Should().BeNull();
         result.IsError.Should().BeFalse();
+        AssertMatchesOutputSchema(tool, result);
         var output = result.StructuredContent!.Value;
         output.GetProperty("status").GetString().Should().Be(nameof(OperationHandleStatus.Running));
         output.GetProperty("requiresApproval").GetBoolean().Should().BeFalse();
         output.GetProperty("proposalId").GetString().Should().Be(ProposalId);
         output.GetProperty("jobId").GetString().Should().Be(jobId);
         await _invoker.DidNotReceiveWithAnyArgs().SubmitAsync(default!, default!, default);
+    }
+
+    internal static void AssertMatchesOutputSchema(IMcpTool tool, McpToolsCallResult result)
+    {
+        var schema = JSchema.Parse(tool.Describe().OutputSchema!.Value.GetRawText());
+        JObject.Parse(result.StructuredContent!.Value.GetRawText()).IsValid(schema, out IList<string> errors)
+            .Should().BeTrue(string.Join("; ", errors));
     }
 
     private ServiceProvider Services() => new ServiceCollection()
@@ -167,9 +174,7 @@ public sealed class McpMrtrPublishToolTests
         .AddSingleton(new McpMrtrRuntime(
             new McpRequestStateCodec(McpMrtrTestKit.Secret),
             McpMrtrRuntime.ParseConsoleUrl("https://console.example")))
-        .AddSingleton(_store)
-        .AddSingleton(_operations)
-        .AddSingleton(_invoker)
+        .AddSingleton(_store).AddSingleton(_operations).AddSingleton(_invoker)
         .AddSingleton<IAuthorizationService, AllowAll>()
         .BuildServiceProvider();
 
@@ -209,21 +214,16 @@ public sealed class McpMrtrPublishToolTests
     }
 
     private static string MintApproval(IServiceProvider services, HttpContext context, (IMcpTool Tool, JsonElement Arguments) call)
-    {
-        var key = McpAuthorizationHelper.ResolveSessionBindingKey(context)!;
-        return McpMrtrTestKit.Mint(
+        => McpMrtrTestKit.Mint(
             services,
-            new McpRequestStateBinding(key, call.Tool.Name, call.Arguments),
+            new(McpAuthorizationHelper.ResolveSessionBindingKey(context)!, call.Tool.Name, call.Arguments),
             new(McpRequestStateKind.Approval, ProposalId, McpMrtrTestKit.InMinutes(services, 5)));
-    }
 
     internal static string AgentActorId => McpAuthorizationHelper.ResolveActorId(AgentUser())!;
 
     private static ClaimsPrincipal AgentUser() => new(new ClaimsIdentity(
-        [
-            new Claim(ClaimTypes.NameIdentifier, Agent),
-            new Claim(AdminApiKeyPermission.PermissionClaimType, AgentPrincipal.AgentGrant),
-        ],
+        [new(ClaimTypes.NameIdentifier, Agent),
+         new(AdminApiKeyPermission.PermissionClaimType, AgentPrincipal.AgentGrant)],
         "Test"));
 
     private static OperationHandle Pending() => new()

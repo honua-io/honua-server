@@ -84,6 +84,7 @@ public sealed class McpMrtrStudioToolTests
         var result = await _tool.InvokeAsync(context, Arguments, CancellationToken.None);
 
         result.IsError.Should().BeFalse();
+        McpMrtrPublishToolTests.AssertMatchesOutputSchema(_tool, result);
         result.StructuredContent!.Value.GetProperty("draftId").GetGuid().Should().Be(DraftId);
         result.StructuredContent.Value.GetProperty("generation").GetInt64().Should().Be(2);
         await _mutations.DidNotReceiveWithAnyArgs().UpdateAsync(default, default!, default!, default);
@@ -103,6 +104,7 @@ public sealed class McpMrtrStudioToolTests
         var result = await _tool.InvokeAsync(context, Arguments, CancellationToken.None);
 
         result.IsError.Should().BeTrue();
+        McpMrtrPublishToolTests.AssertMatchesOutputSchema(_tool, result);
         result.StructuredContent!.Value.GetProperty("message").GetString().Should().Be("Recorded decision");
         await _mutations.DidNotReceiveWithAnyArgs().UpdateAsync(default, default!, default!, default);
     }
@@ -120,6 +122,7 @@ public sealed class McpMrtrStudioToolTests
         var result = await _tool.InvokeAsync(context, Arguments, CancellationToken.None);
 
         result.InputRequired.Should().BeNull();
+        McpMrtrPublishToolTests.AssertMatchesOutputSchema(_tool, result);
         var output = result.StructuredContent!.Value;
         output.GetProperty("status").GetString().Should().Be(expectedStatus.ToString());
         output.GetProperty("proposalId").GetString().Should().Be("prop-publish-1");

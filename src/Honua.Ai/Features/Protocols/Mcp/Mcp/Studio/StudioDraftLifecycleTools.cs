@@ -220,7 +220,7 @@ internal sealed class GetStudioDraftTool : StudioDraftToolBase, IMcpTool
         Title = "Get Studio draft",
         Description = "Read a Studio draft and its current generation for the next optimistic edit.",
         InputSchema = StudioMcpSchemas.DraftIdArgumentSchema,
-        OutputSchema = McpToolOutputSchemas.StudioDraftOutputSchema,
+        OutputSchema = McpToolOutputSchemas.StudioDraftResultSchema,
         Annotations = McpToolAnnotationSets.ReadOnly("Get Studio draft")
     };
 

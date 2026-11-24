@@ -153,6 +153,20 @@ internal static class McpToolOutputSchemas
         return Parse(root.ToJsonString());
     }
 
+    private static JsonElement IncludeApprovalStatus(JsonElement completedSchema) => Parse($$"""
+        {
+          "type": "object",
+          "properties": { "status": { "type": "string" } },
+          "oneOf": [
+            {
+              "not": {{ToolErrorBranch}},
+              "anyOf": [{{completedSchema.GetRawText()}}, {{OperationToolOutputSchema.GetRawText()}}]
+            },
+            {{ToolErrorSchema}}
+          ]
+        }
+        """);
+
     private static bool AcceptsErrorEnvelope(JsonElement schema)
     {
         if (!schema.TryGetProperty("oneOf", out var branches)
@@ -892,8 +906,7 @@ internal static class McpToolOutputSchemas
         }
         """);
 
-    public static readonly JsonElement ApplyStylePresetOutputSchema = Parse(
-        """
+    private static readonly JsonElement ApplyStylePresetResultSchema = Parse("""
         {
           "type": "object",
           "required": ["serviceId", "serviceLayerIndex", "styleId", "applied", "status", "operationId", "operationInstanceId", "handleId", "correlationId", "createdAt", "updatedAt"],
@@ -982,8 +995,9 @@ internal static class McpToolOutputSchemas
         }
         """);
 
-    public static readonly JsonElement StudioDraftOutputSchema = Parse(
-        """
+    public static readonly JsonElement ApplyStylePresetOutputSchema = IncludeApprovalStatus(ApplyStylePresetResultSchema);
+
+    public static readonly JsonElement StudioDraftResultSchema = Parse("""
         {
           "type": "object",
           "required": ["draftId", "itemId", "packageKey", "family", "envelope", "generation", "createdAt", "updatedAt"],
@@ -1008,6 +1022,8 @@ internal static class McpToolOutputSchemas
           }
         }
         """);
+
+    public static readonly JsonElement StudioDraftOutputSchema = IncludeApprovalStatus(StudioDraftResultSchema);
 
     public static readonly JsonElement StudioDraftMutationOutputSchema = Parse(
         """

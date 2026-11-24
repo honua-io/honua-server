@@ -7,7 +7,6 @@ using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Mrtr;
 using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Core.Features.Authorization.Domain;
-using Honua.Core.Features.Studio.Abstractions;
 using Honua.Core.Features.Studio.Domain;
 using Honua.Geoprocessing;
 
@@ -29,24 +28,19 @@ internal abstract partial class StudioDraftToolBase
             {
                 OnCompleted = async (operation, token) =>
                 {
-                    // The canonical Studio operation stores its completed draft as the payload result.
-                    // Read that result, then re-check current ownership before exposing it. The retry
-                    // never calls the mutation runtime or repeats the original generation precondition.
+                    // Read the stored result and recheck current draft authorization.
                     if (operation.Result?.Details?.TryGetValue("payload", out var payload) != true || payload is null)
                     {
                         throw new GeoprocessingPreconditionFailedException("The completed Studio draft result is unavailable.");
                     }
 
-                    StudioPackageDraft? draft;
+                    StudioPackageDraft draft;
                     try
                     {
-                        draft = JsonSerializer.Deserialize(payload, StudioJsonContext.Default.StudioPackageDraft);
+                        draft = JsonSerializer.Deserialize(payload, StudioJsonContext.Default.StudioPackageDraft)
+                            ?? throw new GeoprocessingPreconditionFailedException("The completed Studio draft result is unavailable.");
                     }
                     catch (JsonException)
-                    {
-                        throw new GeoprocessingPreconditionFailedException("The completed Studio draft result is unavailable.");
-                    }
-                    if (draft is null)
                     {
                         throw new GeoprocessingPreconditionFailedException("The completed Studio draft result is unavailable.");
                     }
