@@ -7,6 +7,7 @@ using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Mrtr;
 using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.Studio.Abstractions;
 using Honua.Core.Features.Studio.Domain;
 using Honua.Geoprocessing;
 
@@ -28,7 +29,6 @@ internal abstract partial class StudioDraftToolBase
             {
                 OnCompleted = async (operation, token) =>
                 {
-                    // Read the stored result and recheck current draft authorization.
                     if (operation.Result?.Details?.TryGetValue("payload", out var payload) != true || payload is null)
                     {
                         throw new GeoprocessingPreconditionFailedException("The completed Studio draft result is unavailable.");
