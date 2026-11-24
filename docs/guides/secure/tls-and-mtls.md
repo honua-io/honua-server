@@ -98,7 +98,9 @@ Headers arriving from outside `TrustedProxyNetworks` are rejected with `client_c
 
 ### 6. Manage trust at runtime
 
-Profiles, mappings, and revocations are also manageable without restarts under `/api/v1/admin/security/client-certificates/*` (list/create/update/delete profiles, `.../mappings`, `.../revocations` by SHA-256 fingerprint or issuer+serial). Mirror admin mutations back into your configuration source so they survive restarts and multi-node rollout.
+Use `/api/v1/admin/security/client-certificates` to list, create, update, or disable trust profiles and their principal mappings. Revocations can match a SHA-256 fingerprint or an issuer and serial number.
+
+When Honua is configured with PostgreSQL, admin changes persist across restarts. Other tasks that share the database pick up changes as they poll the configuration generation. Without PostgreSQL, admin changes on a single task last only until restart. Multi-task deployments require PostgreSQL for admin writes to the trust store.
 
 ## Verify
 
