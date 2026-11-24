@@ -167,6 +167,7 @@ internal static class McpToolOutputSchemas
               "anyOf": [{{completedSchema.GetRawText()}}, {
                 "required": ["status", "operationId", "proposalId"],
                 "properties": {
+                  "status": { "enum": ["RequiresApproval", "Running", "Rejected", "Cancelled", "Failed", "Indeterminate"] },
                   "operationId": { "type": "string" },
                   "proposalId": { "type": "string" },
                   "jobId": { "type": ["string", "null"] }

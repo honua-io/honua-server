@@ -173,12 +173,14 @@ internal static class ApprovalContinuation
         var status = execution.Status == proposal.Status.ToString()
             ? Map(proposal.Status)
             : Enum.Parse<OperationHandleStatus>(execution.Status);
+        var instanceId = proposal.Audit.OperationInstanceId ?? string.Empty;
         return new McpOperationToolOutput
         {
             Status = status.ToString(),
             RequiresApproval = status == OperationHandleStatus.RequiresApproval,
             OperationId = proposal.OperationId ?? string.Empty,
-            OperationInstanceId = proposal.Audit.OperationInstanceId ?? string.Empty,
+            HandleId = instanceId,
+            OperationInstanceId = instanceId,
             ProposalId = proposal.ProposalId,
             CorrelationId = proposal.Audit.CorrelationId ?? string.Empty,
             CreatedAt = proposal.CreatedAt,

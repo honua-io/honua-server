@@ -48,7 +48,6 @@ public sealed class McpMrtrPublishToolTests
         await using var services = Services();
         var (tool, arguments) = Tool(toolName);
         var context = Attach(services, (tool, arguments), (null, UrlCapable));
-
         var result = await tool.InvokeAsync(context, arguments, CancellationToken.None);
 
         var input = result.InputRequired!.InputRequests[ApprovalContinuation.InputKey].GetProperty("params");
@@ -65,7 +64,6 @@ public sealed class McpMrtrPublishToolTests
         await using var services = Services();
         var (tool, arguments) = Tool(toolName);
         var context = Attach(services, (tool, arguments), (null, """{"elicitation":{"form":{}}}"""));
-
         var result = await tool.InvokeAsync(context, arguments, CancellationToken.None);
 
         result.InputRequired.Should().BeNull();
@@ -82,7 +80,6 @@ public sealed class McpMrtrPublishToolTests
         await using var services = Services();
         var (tool, arguments) = Tool(toolName);
         var context = Attach(services, (tool, arguments), ("accept", UrlCapable));
-
         var result = await tool.InvokeAsync(context, arguments, CancellationToken.None);
 
         result.InputRequired.Should().BeNull();
@@ -146,7 +143,6 @@ public sealed class McpMrtrPublishToolTests
         await using var services = Services();
         var (tool, arguments) = Tool(toolName);
         var context = Attach(services, (tool, arguments), ("accept", UrlCapable));
-
         var result = await tool.InvokeAsync(context, arguments, CancellationToken.None);
 
         result.InputRequired.Should().BeNull();
@@ -157,8 +153,14 @@ public sealed class McpMrtrPublishToolTests
         output.GetProperty("requiresApproval").GetBoolean().Should().BeFalse();
         output.GetProperty("proposalId").GetString().Should().Be(ProposalId);
         output.GetProperty("jobId").GetString().Should().Be(jobId);
+        output.GetProperty("handleId").GetString().Should().Be(output.GetProperty("operationInstanceId").GetString()).And.Be("opinst-1");
         await _invoker.DidNotReceiveWithAnyArgs().SubmitAsync(default!, default!, default);
     }
+
+    [UnitTest]
+    public void StudioCompletionSchema_RequiresTheDraft() =>
+        JObject.Parse("""{"status":"Completed","operationId":"studio.update","proposalId":"prop-1"}""")
+            .IsValid(JSchema.Parse(McpToolOutputSchemas.StudioDraftOutputSchema.GetRawText())).Should().BeFalse();
 
     internal static void AssertMatchesOutputSchema(IMcpTool tool, McpToolsCallResult result)
     {

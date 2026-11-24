@@ -45,7 +45,6 @@ public sealed class McpMrtrStyleToolTests
             .Returns(Handle(OperationHandleStatus.RequiresApproval));
         await using var services = Services();
         var context = McpMrtrPublishToolTests.Attach(services, (_tool, Arguments), (null, McpMrtrPublishToolTests.UrlCapable));
-
         var result = await _tool.InvokeAsync(context, Arguments, CancellationToken.None);
 
         result.InputRequired!.InputRequests[ApprovalContinuation.InputKey].GetProperty("params")
@@ -59,7 +58,6 @@ public sealed class McpMrtrStyleToolTests
         _operations.GetAsync("opinst-1", Arg.Any<CancellationToken>()).Returns(Handle(OperationHandleStatus.Completed));
         await using var services = Services();
         var context = McpMrtrPublishToolTests.Attach(services, (_tool, Arguments), ("accept", McpMrtrPublishToolTests.UrlCapable));
-
         var result = await _tool.InvokeAsync(context, Arguments, CancellationToken.None);
 
         result.IsError.Should().BeFalse();
@@ -82,7 +80,6 @@ public sealed class McpMrtrStyleToolTests
             .Returns(Proposal(status) with { ResolutionReason = "Recorded decision" });
         await using var services = Services();
         var context = McpMrtrPublishToolTests.Attach(services, (_tool, Arguments), ("accept", McpMrtrPublishToolTests.UrlCapable));
-
         var result = await _tool.InvokeAsync(context, Arguments, CancellationToken.None);
 
         result.IsError.Should().BeTrue();
@@ -100,7 +97,6 @@ public sealed class McpMrtrStyleToolTests
         _proposals.GetAsync("prop-publish-1", Arg.Any<CancellationToken>()).Returns(Proposal(status));
         await using var services = Services();
         var context = McpMrtrPublishToolTests.Attach(services, (_tool, Arguments), ("accept", McpMrtrPublishToolTests.UrlCapable));
-
         var result = await _tool.InvokeAsync(context, Arguments, CancellationToken.None);
 
         result.InputRequired.Should().BeNull();
