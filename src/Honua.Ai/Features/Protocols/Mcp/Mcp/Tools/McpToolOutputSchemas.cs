@@ -156,7 +156,11 @@ internal static class McpToolOutputSchemas
     private static JsonElement IncludeApprovalStatus(JsonElement completedSchema) => Parse($$"""
         {
           "type": "object",
-          "properties": { "status": { "type": "string" } },
+          "properties": {
+            "status": { "type": "string" },
+            "studioAuthorizationCode": { "type": ["string", "null"] },
+            "currentGeneration": { "type": ["integer", "null"], "minimum": 1 }
+          },
           "oneOf": [
             {
               "not": {{ToolErrorBranch}},
@@ -1032,7 +1036,6 @@ internal static class McpToolOutputSchemas
         """);
 
     public static readonly JsonElement StudioDraftOutputSchema = IncludeApprovalStatus(StudioDraftResultSchema);
-
     public static readonly JsonElement StudioDraftMutationOutputSchema = Parse(
         """
         {
