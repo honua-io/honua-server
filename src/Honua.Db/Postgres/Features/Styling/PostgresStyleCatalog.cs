@@ -350,14 +350,15 @@ internal sealed class PostgresStyleCatalog : IStyleCatalog
     }
 
     public async Task<bool> AssociateLayerAsync(int layerId, string styleId, int ordinal = 0, CancellationToken cancellationToken = default)
-        => await AssociateAndReadAsync(layerId, styleId, ordinal, cancellationToken).ConfigureAwait(false) is not null;
+        => await AssociateAndReadAsync((layerId, styleId, ordinal), cancellationToken).ConfigureAwait(false) is not null;
 
     public Task<StyleCatalogRecord?> AssociatePrimaryLayerAsync(int layerId, string styleId, CancellationToken cancellationToken = default)
-        => AssociateAndReadAsync(layerId, styleId, 0, cancellationToken);
+        => AssociateAndReadAsync((layerId, styleId, 0), cancellationToken);
 
     private async Task<StyleCatalogRecord?> AssociateAndReadAsync(
-        int layerId, string styleId, int ordinal, CancellationToken cancellationToken)
+        (int LayerId, string StyleId, int Ordinal) reference, CancellationToken cancellationToken)
     {
+        var (layerId, styleId, ordinal) = reference;
         ArgumentException.ThrowIfNullOrWhiteSpace(styleId);
 
         var sql = $"""
@@ -383,7 +384,7 @@ internal sealed class PostgresStyleCatalog : IStyleCatalog
             }
         }
 
-        var preset = await ReadLockedStyleAsync(connection, transaction, styleId, cancellationToken).ConfigureAwait(false);
+        var preset = await ReadLockedStyleAsync((connection, transaction), styleId, cancellationToken).ConfigureAwait(false);
         if (preset is null)
         {
             await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
@@ -425,11 +426,11 @@ internal sealed class PostgresStyleCatalog : IStyleCatalog
     }
 
     private async Task<StyleCatalogRecord?> ReadLockedStyleAsync(
-        NpgsqlConnection connection, NpgsqlTransaction transaction, string styleId, CancellationToken cancellationToken)
+        (NpgsqlConnection Connection, NpgsqlTransaction Transaction) database, string styleId, CancellationToken cancellationToken)
     {
         // Hold the style revision until the association and its recorded result agree.
         await using var command = new NpgsqlCommand(
-            $"SELECT {SelectColumns} FROM {_stylesTable} WHERE style_id = @styleId FOR UPDATE", connection, transaction);
+            $"SELECT {SelectColumns} FROM {_stylesTable} WHERE style_id = @styleId FOR UPDATE", database.Connection, database.Transaction);
         _ = command.Parameters.AddWithValue("@styleId", styleId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? ReadStyle(reader) : null;
