@@ -32,7 +32,7 @@ public sealed class McpMrtrStudioToolTests
     private readonly IStudioDraftMutationRuntime _mutations = Substitute.For<IStudioDraftMutationRuntime>();
     private readonly UpdateStudioDraftTool _tool = new(Substitute.For<IGeoprocessingJobService>(), NullLogger<UpdateStudioDraftTool>.Instance);
 
-    [UnitFact]
+    [UnitTest]
     public async Task InitialUpdate_OffersConsoleApproval()
     {
         _lifecycle.GetDraftAsync(DraftId, Arg.Any<CancellationToken>()).Returns(Draft(1));
@@ -48,7 +48,7 @@ public sealed class McpMrtrStudioToolTests
         await _mutations.Received(1).UpdateAsync(DraftId, Arg.Any<UpdateStudioPackageDraftCommand>(), Arg.Any<StudioDraftMutationContext>(), Arg.Any<CancellationToken>());
     }
 
-    [UnitFact]
+    [UnitTest]
     public async Task InitialUpdate_WithoutUrlMode_KeepsTheExistingPreconditionOutcome()
     {
         _lifecycle.GetDraftAsync(DraftId, Arg.Any<CancellationToken>()).Returns(Draft(1));
@@ -63,7 +63,7 @@ public sealed class McpMrtrStudioToolTests
         await _mutations.Received(1).UpdateAsync(DraftId, Arg.Any<UpdateStudioPackageDraftCommand>(), Arg.Any<StudioDraftMutationContext>(), Arg.Any<CancellationToken>());
     }
 
-    [UnitFact]
+    [UnitTest]
     public async Task CompletedRetry_ReturnsRecordedDraft_WithOriginalGeneration_WithoutAnotherUpdate()
     {
         var completed = Draft(2);
