@@ -96,12 +96,6 @@ internal static class ApprovalContinuation
             return await onCompleted(operation, cancellationToken).ConfigureAwait(false);
         }
 
-        if (requester.OnCompleted is not null && IsPending(output.Status))
-        {
-            return Request(httpContext, proposal.ProposalId, output.Message ?? ConsentNotice)
-                ?? throw new GeoprocessingPreconditionFailedException(output.Message ?? "The proposal is still pending.");
-        }
-
         return StatusResult(output);
     }
 
@@ -121,10 +115,6 @@ internal static class ApprovalContinuation
                 ?? throw new InvalidOperationException("The canonical operation instance store is unavailable."))
                 .GetAsync(operationInstanceId, cancellationToken).ConfigureAwait(false)
             : null;
-
-    // A pending retry keeps the existing proposal in MRTR rather than returning a success body.
-    private static bool IsPending(string status) => status is nameof(OperationHandleStatus.RequiresApproval)
-        or nameof(OperationHandleStatus.Running) or nameof(OperationHandleStatus.Queued) or nameof(OperationHandleStatus.Accepted);
 
     private static void RequireProposalAccess(HttpContext httpContext, ApprovalRequester requester, [NotNull] OperationProposal? proposal)
     {

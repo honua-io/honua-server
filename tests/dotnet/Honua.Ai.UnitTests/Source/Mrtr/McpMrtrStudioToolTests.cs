@@ -108,10 +108,10 @@ public sealed class McpMrtrStudioToolTests
     }
 
     [UnitTheory]
-    [InlineData(OperationProposalStatus.AwaitingApproval)]
-    [InlineData(OperationProposalStatus.Executing)]
-    [InlineData(OperationProposalStatus.Submitted)]
-    public async Task PendingRetry_KeepsTheExistingProposalInMrtr(OperationProposalStatus status)
+    [InlineData(OperationProposalStatus.AwaitingApproval, OperationHandleStatus.RequiresApproval)]
+    [InlineData(OperationProposalStatus.Executing, OperationHandleStatus.Running)]
+    [InlineData(OperationProposalStatus.Submitted, OperationHandleStatus.Running)]
+    public async Task PendingRetry_ReturnsExistingProposalStatus(OperationProposalStatus status, OperationHandleStatus expectedStatus)
     {
         _proposals.GetAsync("prop-publish-1", Arg.Any<CancellationToken>()).Returns(Proposal(status));
         await using var services = Services();
@@ -119,9 +119,10 @@ public sealed class McpMrtrStudioToolTests
 
         var result = await _tool.InvokeAsync(context, Arguments, CancellationToken.None);
 
-        result.StructuredContent.Should().BeNull();
-        result.InputRequired!.InputRequests[ApprovalContinuation.InputKey].GetProperty("params")
-            .GetProperty("elicitationId").GetString().Should().Be("prop-publish-1");
+        result.InputRequired.Should().BeNull();
+        var output = result.StructuredContent!.Value;
+        output.GetProperty("status").GetString().Should().Be(expectedStatus.ToString());
+        output.GetProperty("proposalId").GetString().Should().Be("prop-publish-1");
         await _mutations.DidNotReceiveWithAnyArgs().UpdateAsync(default, default!, default!, default);
     }
 

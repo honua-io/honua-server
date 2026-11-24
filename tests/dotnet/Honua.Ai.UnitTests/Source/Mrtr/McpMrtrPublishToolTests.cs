@@ -134,12 +134,15 @@ public sealed class McpMrtrPublishToolTests
 
     [UnitTheory]
     [MemberData(nameof(Tools))]
-    public async Task QueuedRetry_KeepsTheExistingProposalInMrtr(string toolName)
+    public async Task QueuedRetry_ReturnsPollableStatus(string toolName)
     {
-        _store.GetAsync(ProposalId, Arg.Any<CancellationToken>()).Returns(Proposal(OperationProposalStatus.Submitted));
+        const string jobId = "publish-job-1";
+        _store.GetAsync(ProposalId, Arg.Any<CancellationToken>())
+            .Returns(Proposal(OperationProposalStatus.Submitted) with { ExecutionOperationId = jobId });
         _operations.GetAsync("opinst-1", Arg.Any<CancellationToken>()).Returns(Pending() with
         {
             Status = OperationHandleStatus.Queued,
+            JobId = jobId,
         });
         await using var services = Services();
         var (tool, arguments) = Tool(toolName);
@@ -147,9 +150,13 @@ public sealed class McpMrtrPublishToolTests
 
         var result = await tool.InvokeAsync(context, arguments, CancellationToken.None);
 
-        result.StructuredContent.Should().BeNull();
-        result.InputRequired!.InputRequests[ApprovalContinuation.InputKey].GetProperty("params")
-            .GetProperty("elicitationId").GetString().Should().Be(ProposalId);
+        result.InputRequired.Should().BeNull();
+        result.IsError.Should().BeFalse();
+        var output = result.StructuredContent!.Value;
+        output.GetProperty("status").GetString().Should().Be(nameof(OperationHandleStatus.Running));
+        output.GetProperty("requiresApproval").GetBoolean().Should().BeFalse();
+        output.GetProperty("proposalId").GetString().Should().Be(ProposalId);
+        output.GetProperty("jobId").GetString().Should().Be(jobId);
         await _invoker.DidNotReceiveWithAnyArgs().SubmitAsync(default!, default!, default);
     }
 
