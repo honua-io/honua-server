@@ -192,6 +192,7 @@ class FeedbackTests(unittest.TestCase):
     @patch.dict(os.environ, {'HONUA_STAGE0_MAX_CPU_COUNT': '4', 'HONUA_STAGE0_TEST_PARALLELISM': '1'})
     def test_interrupt_starts_no_queued_test_command(self):
         started = []
+        release_results = []
         test_running = threading.Event()
         release_test = threading.Event()
 
@@ -199,7 +200,7 @@ class FeedbackTests(unittest.TestCase):
             started.append(command[1])
             if command[1] == 'test':
                 test_running.set()
-                self.assertTrue(release_test.wait(timeout=10), 'test command was never released')
+                release_results.append(release_test.wait(timeout=10))
             self.write_trx(command, kwargs)
 
         def interrupt_wait(*args, **kwargs):
@@ -213,6 +214,7 @@ class FeedbackTests(unittest.TestCase):
                 self.assertRaises(KeyboardInterrupt):
             feedback.execute(Path(root), self.plan([self.unit], ['Unit', 'Component']), run=run)
         self.assertEqual(started, ['restore', 'build', 'test'])
+        self.assertEqual(release_results, [True], 'test command timed out before SIGINT')
 
     @patch.dict(os.environ, {'HONUA_STAGE0_MAX_CPU_COUNT': '4', 'HONUA_STAGE0_TEST_PARALLELISM': '1'})
     def test_late_interrupt_starts_no_queued_test_command(self):
