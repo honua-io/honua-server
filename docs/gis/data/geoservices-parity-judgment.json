@@ -2069,9 +2069,9 @@
             "notes": "Supports numeric WKID, `EPSG:####`, OGC CRS URI/URN, bracket-safe forms (`[EPSG:####]`), `CRS84` aliases, and Esri-style spatial-reference JSON with `wkid`, `latestWkid`, `name`, or `wkt`."
           },
           {
-            "name": "datumTransformation",
-            "status": "implemented",
-            "notes": "Accepts a geotransformation WKID or a composite `{ \"geoTransforms\": [...] }` object and resolves it through the shared Esri WKID -> PROJ pipeline catalog, applying the selected pipeline via 3-argument `ST_Transform`; an unknown/inapplicable WKID returns a clear 400. Identity/no-shift WGS84-realization pairs apply the catalog default."
+            "name": "transformation, transformForward, datumTransformation",
+            "status": "partial",
+            "notes": "Accepts a catalog transformation WKID, a WKID object, a geoTransforms object, or a Honua-prefixed catalog name. The supplied transformForward must match the direction for the requested CRS pair. datumTransformation is a legacy alias for transformation. An unknown or inapplicable WKID returns HTTP 400."
           }
         ],
         "supplemental": [
@@ -2085,9 +2085,10 @@
       "knownLimitations": [
         "Only JSON-style responses are supported (json/pjson); Esri html output is not supported.",
         "clip uses the envelope of the supplied clip geometry, not the full clip shape.",
-        "findTransformations returns an empty transformation list because Honua applies CRS transformations through its PROJ-backed projection pipeline rather than exposing the discrete Esri geographic-transformation catalog; project still performs the correct datum transform and honors a client-supplied datumTransformation WKID/composite via the shared WKID -> PROJ pipeline catalog.",
+        "findTransformations returns at most one default catalog transformation. It returns an empty list when the CRS pair has no WKID-backed default. numOfResults accepts -1 or a positive integer. Extent ranking and vertical transformations are unsupported.",
+        "project applies the first geoTransforms entry. Custom WKT and multi-step composite transformations are unsupported.",
         "toGeoCoordinateString / fromGeoCoordinateString support MGRS and USNG; the remaining Esri conversion types (UTM, GARS, GEOREF, DD, DDM, DMS) return a clear 400.",
-        "trimExtend extendHow, offset simplifyResult, and project transformation/transformForward are accepted but not applied.",
+        "trimExtend extendHow, offset simplifyResult are accepted but not applied.",
         "relation rejects line-coincidence relations, and empty geometry arrays return 400 instead of operation-specific empty results."
       ]
     },

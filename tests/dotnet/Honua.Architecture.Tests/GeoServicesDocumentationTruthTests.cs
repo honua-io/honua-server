@@ -34,6 +34,8 @@ public sealed class GeoServicesDocumentationTruthTests
         parity.Should().Contain("Only `/rest/info` advertises the compatibility value `currentVersion: 10.8`");
         judgment.Should().Contain("currentVersion is intentionally omitted");
         judgment.Should().Contain("trimExtend extendHow, offset simplifyResult");
+        judgment.Should().Contain("findTransformations returns at most one default catalog transformation");
+        judgment.Should().Contain("transformForward must match the direction for the requested CRS pair");
     }
 
     [ArchitectureTest]
