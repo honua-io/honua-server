@@ -200,6 +200,7 @@ public sealed partial class ExportEndpointTests
         Text(export, "status").Should().Be(ExportResponse.Unpublished);
         export.TryGetProperty("currentVersion", out _).Should().BeFalse();
         (await store.ReadUnpublishedAsync(CancellationToken.None)).Should().NotBeNull();
+        await AssertUnpublishedOnGetAndRepeatedDeleteAsync();
     }
 
     [IntegrationTest]
@@ -217,6 +218,20 @@ public sealed partial class ExportEndpointTests
         Text(export, "status").Should().Be(ExportResponse.Unpublished);
         Text(export, "jobId").Should().Be(jobId);
         export.GetProperty("versions").GetArrayLength().Should().Be(0);
+        await AssertUnpublishedOnGetAndRepeatedDeleteAsync();
+    }
+
+    private async Task AssertUnpublishedOnGetAndRepeatedDeleteAsync()
+    {
+        using var detail = await _client.GetAsync($"{ExportsRoute}/{_exportId}");
+        detail.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var detailBody = JsonDocument.Parse(await detail.Content.ReadAsStringAsync());
+        Text(detailBody.RootElement.GetProperty("data"), "status").Should().Be(ExportResponse.Unpublished);
+
+        using var repeated = await _client.DeleteAsync($"{ExportsRoute}/{_exportId}");
+        repeated.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var repeatedBody = JsonDocument.Parse(await repeated.Content.ReadAsStringAsync());
+        Text(repeatedBody.RootElement.GetProperty("data"), "status").Should().Be(ExportResponse.Unpublished);
     }
 
     [IntegrationTest]

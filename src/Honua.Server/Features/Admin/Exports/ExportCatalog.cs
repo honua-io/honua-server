@@ -72,6 +72,8 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
         public PublicExportDeliveryStatus? PublicDelivery { get; init; }
 
         public bool PointerUnreadable { get; init; }
+
+        public bool Unpublished { get; init; }
     }
 
     private sealed record PointerRead
@@ -248,7 +250,9 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
             .Select(match => match.Version!).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
             .TakeLast(MaxVersionsReturned).ToList();
         var job = snapshot.ExportJobs.Where(candidate => candidate.ExportId == exportId).MaxBy(candidate => candidate.StartedAt);
-        if (current is null && versionIds.Count == 0 && job is null && !read.Unreadable)
+        var unpublished = pointer is null && !read.Unreadable
+            && await storage.ExistsAsync(store.UnpublishedKey, cancellationToken).ConfigureAwait(false);
+        if (current is null && versionIds.Count == 0 && job is null && !read.Unreadable && !unpublished)
         {
             return null;
         }
@@ -262,6 +266,7 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
             Job = job,
             PublicDelivery = publicDelivery,
             PointerUnreadable = read.Unreadable,
+            Unpublished = unpublished,
         };
     }
 
@@ -294,7 +299,7 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
         {
             Id = exportId,
             Title = state.Current?.Title ?? exportId,
-            Status = Status(state.Current, state.VersionIds, state.Job),
+            Status = Status(state),
             Source = Source(state.Current, state.Job),
             CurrentVersion = state.Current?.Version,
             UpdatedAt = state.Current?.PublishedAt,
@@ -345,19 +350,19 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
     private static string NotPublicExplanation(ExportState state)
         => state.PointerUnreadable ? PointerUnreadableReason : state.PublicDelivery?.Reason ?? NotPublicReason;
 
-    private static string Status(ExportVersion? current, List<string> versionIds, TileOperationProgress? job)
+    private static string Status(ExportState state)
     {
-        if (job?.Status is OperationStatus.Queued or OperationStatus.Processing)
+        if (state.Job?.Status is OperationStatus.Queued or OperationStatus.Processing)
         {
             return ExportResponse.Running;
         }
 
-        if (current is not null)
+        if (state.Current is not null)
         {
             return ExportResponse.Ready;
         }
 
-        return versionIds.Count > 0 ? ExportResponse.Unpublished : ExportResponse.Failed;
+        return state.Unpublished || state.VersionIds.Count > 0 ? ExportResponse.Unpublished : ExportResponse.Failed;
     }
 
     private static ExportSourceRequest Source(ExportVersion? current, TileOperationProgress? job) => new()
@@ -393,6 +398,6 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
         return (match.Groups["id"].Value, match.Groups["version"].Success ? match.Groups["version"].Value : null);
     }
 
-    [GeneratedRegex(@"(?:^|/)exports/(?<id>[a-z0-9][a-z0-9-]{2,63})/(?:current\.json|(?<version>[A-Za-z0-9][A-Za-z0-9-]{0,95})/collection\.json)$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:^|/)exports/(?<id>[a-z0-9][a-z0-9-]{2,63})/(?:current\.json|unpublished\.json|(?<version>[A-Za-z0-9][A-Za-z0-9-]{0,95})/collection\.json)$", RegexOptions.CultureInvariant)]
     private static partial Regex ExportFilePattern();
 }
