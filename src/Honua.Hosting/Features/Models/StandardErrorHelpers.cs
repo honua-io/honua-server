@@ -196,9 +196,13 @@ internal static class StandardErrorHelpers
                 BackpressureMetadata.ServiceUnavailableCode,
                 mapping.RetryAfterSeconds,
                 retryable: true,
-                includeDebugInfo: includeDebugInfo,
-                useProtocolMachineCodes: useProtocolMachineCodes) with { GeoServicesUseHttpStatus = true }
+                includeDebugInfo: includeDebugInfo) with { GeoServicesUseHttpStatus = true }
             : new ErrorResponseFormatterOptions { IncludeDebugInfo = includeDebugInfo };
+
+        if (!useProtocolMachineCodes)
+        {
+            options = options with { ODataErrorCode = null, WfsExceptionCode = null, WmsExceptionCode = null };
+        }
 
         return StandardErrorResponseFormatter.FormatError(context, errorResponse, options);
     }
@@ -239,10 +243,8 @@ internal static class StandardErrorHelpers
         string machineCode,
         int? retryAfterSeconds,
         bool retryable,
-        bool includeDebugInfo = false,
-        bool useProtocolMachineCodes = true)
+        bool includeDebugInfo = false)
     {
-        var protocolCode = useProtocolMachineCodes ? machineCode : null;
         var headers = new Dictionary<string, string>
         {
             ["X-Correlation-ID"] = context.TraceIdentifier,
@@ -259,9 +261,9 @@ internal static class StandardErrorHelpers
             IncludeDebugInfo = includeDebugInfo,
             AdditionalHeaders = headers,
             MachineCode = machineCode,
-            ODataErrorCode = protocolCode,
-            WfsExceptionCode = protocolCode,
-            WmsExceptionCode = protocolCode,
+            ODataErrorCode = machineCode,
+            WfsExceptionCode = machineCode,
+            WmsExceptionCode = machineCode,
             Retryable = retryable,
             RetryAfterSeconds = retryAfterSeconds,
         };
