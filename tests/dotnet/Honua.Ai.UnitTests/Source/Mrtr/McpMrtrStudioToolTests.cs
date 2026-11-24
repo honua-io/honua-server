@@ -49,7 +49,7 @@ public sealed class McpMrtrStudioToolTests
     }
 
     [UnitTest]
-    public async Task InitialUpdate_WithoutUrlMode_KeepsTheExistingPreconditionOutcome()
+    public async Task InitialUpdate_WithoutUrlMode_ReportsTheProposalRequiringApproval()
     {
         _lifecycle.GetDraftAsync(DraftId, Arg.Any<CancellationToken>()).Returns(Draft(1));
         _mutations.UpdateAsync(DraftId, Arg.Any<UpdateStudioPackageDraftCommand>(), Arg.Any<StudioDraftMutationContext>(), Arg.Any<CancellationToken>())
@@ -59,7 +59,8 @@ public sealed class McpMrtrStudioToolTests
 
         var act = () => _tool.InvokeAsync(context, Arguments, CancellationToken.None);
 
-        await act.Should().ThrowAsync<GeoprocessingPreconditionFailedException>();
+        var error = await act.Should().ThrowAsync<GeoprocessingApprovalRequiredException>();
+        error.Which.ProposalId.Should().Be("prop-publish-1");
         await _mutations.Received(1).UpdateAsync(DraftId, Arg.Any<UpdateStudioPackageDraftCommand>(), Arg.Any<StudioDraftMutationContext>(), Arg.Any<CancellationToken>());
     }
 

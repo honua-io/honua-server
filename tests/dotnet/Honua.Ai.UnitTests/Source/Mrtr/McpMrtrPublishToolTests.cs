@@ -90,7 +90,8 @@ public sealed class McpMrtrPublishToolTests
         result.IsError.Should().BeFalse();
         result.StructuredContent!.Value.GetProperty("status").GetString().Should().Be("Completed");
         result.StructuredContent!.Value.GetProperty("proposalId").GetString().Should().Be(ProposalId);
-        result.StructuredContent.Value.GetProperty("serviceId").GetString().Should().Be("svc-parcels");
+        var serviceField = toolName == PublishResultTool.ToolName ? "serviceId" : "serviceName";
+        result.StructuredContent.Value.GetProperty(serviceField).GetString().Should().Be("svc-parcels");
         result.StructuredContent.Value.GetProperty("serviceUri").GetString().Should().NotBeNullOrWhiteSpace();
         if (toolName == PublishResultTool.ToolName)
         {
