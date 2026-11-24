@@ -59,6 +59,8 @@ public sealed class SynchronousPublishIdentityTests
         handle.MetadataRevision.Should().Be(42);
         handle.Result!.Details.Should().Contain("metadataRevision", "42");
         handle.Result.Details.Should().Contain("storageLayerId", "321");
+        handle.Result.Details.Should().Contain("publishResultSourceJobId", "source-job");
+        handle.Result.Details.Should().Contain("publishResultArtifactId", "source-artifact");
         var indexText = serviceLayerIndex.ToString(System.Globalization.CultureInfo.InvariantCulture);
         handle.Result.Details.Should().Contain("serviceLayerIndex", indexText).And.NotContainKey("layerId");
         handle.ResourceIds.Should().Contain("serviceLayerIndex", indexText).And.Contain("storageLayerId", "321");
@@ -130,6 +132,8 @@ public sealed class SynchronousPublishIdentityTests
             ServiceName = "parcels",
             Parameters = new Dictionary<string, string?>
             {
+                ["publishResultSourceJobId"] = "source-job",
+                ["publishResultArtifactId"] = "source-artifact",
                 ["schema"] = "public",
                 ["table"] = "parcels",
                 ["layerName"] = "Parcels",
