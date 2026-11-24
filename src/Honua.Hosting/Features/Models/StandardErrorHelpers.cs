@@ -184,8 +184,22 @@ internal static class StandardErrorHelpers
 
     internal static IResult CreateFromExceptionMapping(
         HttpContext context,
-        ExceptionMappingResult mapping,
-        bool useProtocolMachineCodes = true)
+        ExceptionMappingResult mapping)
+    {
+        var (errorResponse, options) = CreateMappedError(context, mapping);
+        return StandardErrorResponseFormatter.FormatError(context, errorResponse, options);
+    }
+
+    internal static IResult CreateFromMiddlewareExceptionMapping(HttpContext context, ExceptionMappingResult mapping)
+    {
+        var (errorResponse, options) = CreateMappedError(context, mapping);
+        return StandardErrorResponseFormatter.FormatError(context, errorResponse,
+            options with { ODataErrorCode = null, WfsExceptionCode = null, WmsExceptionCode = null });
+    }
+
+    private static (StandardErrorResponse Response, ErrorResponseFormatterOptions Options) CreateMappedError(
+        HttpContext context,
+        ExceptionMappingResult mapping)
     {
         var errorResponse = new StandardErrorResponse(
             mapping.StatusCode, mapping.Title, mapping.Detail, mapping.Details, mapping.DebugInfo);
@@ -199,12 +213,7 @@ internal static class StandardErrorHelpers
                 includeDebugInfo: includeDebugInfo) with { GeoServicesUseHttpStatus = mapping.IsTransientDatabaseFailure }
             : new ErrorResponseFormatterOptions { IncludeDebugInfo = includeDebugInfo };
 
-        if (!useProtocolMachineCodes)
-        {
-            options = options with { ODataErrorCode = null, WfsExceptionCode = null, WmsExceptionCode = null };
-        }
-
-        return StandardErrorResponseFormatter.FormatError(context, errorResponse, options);
+        return (errorResponse, options);
     }
 
     internal static IResult CreateValidationError(HttpContext context, ValidationException validationException)

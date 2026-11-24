@@ -27,6 +27,7 @@ using TestProtocols = Honua.TestKit.Constants.ProtocolNames;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -73,6 +74,35 @@ public sealed class ODataQueryHandlerTests
     public Task ReadLayerCatalog_WhenProviderSuppliesDelay_ReturnsThatRetryDelay(string path)
         => AssertLayerCatalogRetryAsync(
             path, new ServiceUnavailableException("Temporarily unavailable", 30), retryAfterSeconds: 30);
+
+    [UnitTheory]
+    [InlineData("/odata/Layers")]
+    [InlineData("/odata/Layers(1)")]
+    [InlineData("/odata/Layers/$count")]
+    public async Task ReadLayerCatalog_WhenProviderFailsPermanently_ReturnsODataInternalError(string path)
+    {
+        using var services = CreateUnavailableMetadataProvider(new PermanentDatabaseException());
+        var app = new ApplicationBuilder(services);
+        app.UseRouting();
+        app.UseEndpoints(endpoints => endpoints.MapODataEndpoints());
+        var context = CreateContext(services);
+        context.Request.Method = HttpMethods.Get;
+        context.Request.Path = path;
+        using var responseBody = new MemoryStream();
+        context.Response.Body = responseBody;
+
+        await app.Build()(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status500InternalServerError);
+        context.Response.Headers.ContainsKey("Honua-Retryable").Should().BeFalse();
+        context.Response.Headers.ContainsKey("Retry-After").Should().BeFalse();
+        responseBody.Position = 0;
+        using var document = await System.Text.Json.JsonDocument.ParseAsync(responseBody);
+        var error = document.RootElement.GetProperty("error");
+        error.GetProperty("code").GetString().Should().Be("InternalServerError");
+        error.TryGetProperty("retryable", out _).Should().BeFalse();
+        error.TryGetProperty("retryAfterSeconds", out _).Should().BeFalse();
+    }
 
     [UnitTest]
     public async Task ResolveVisibleODataPublications_WithNonODataService_DoesNotUseResourceProtocolFallback()
@@ -295,7 +325,13 @@ public sealed class ODataQueryHandlerTests
         graphProvider.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(_ =>
             ValueTask.FromException<MetadataV2GraphSnapshot>(failure ?? new ServiceUnavailableException("Temporarily unavailable", 5)));
 #pragma warning restore CA2012
-        return new ServiceCollection().AddLogging().AddOData().AddSingleton(graphProvider).BuildServiceProvider();
+        return new ServiceCollection()
+            .AddLogging()
+            .AddRouting()
+            .AddOData()
+            .AddSingleton(graphProvider)
+            .AddSingleton(new ODataQueryHandler(CreateQueryDependencies(), NullLogger<ODataQueryHandler>.Instance))
+            .BuildServiceProvider();
     }
 
     private static ODataStreamingQueryHandler CreateStreamingHandler()
@@ -315,6 +351,8 @@ public sealed class ODataQueryHandlerTests
             Substitute.For<IETagService>(),
             Options.Create(new CacheOptions()));
     }
+
+    private sealed class PermanentDatabaseException : DbException;
 
     private sealed class TransientDatabaseException : DbException
     {

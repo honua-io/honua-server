@@ -132,7 +132,7 @@ internal sealed class GlobalExceptionMiddleware(
         }
 
         var mapping = ExceptionMapper.Map(exception, _includeDebugDetails);
-        await StandardErrorHelpers.CreateFromExceptionMapping(context, mapping, useProtocolMachineCodes: false)
+        await StandardErrorHelpers.CreateFromMiddlewareExceptionMapping(context, mapping)
             .ExecuteAsync(context);
     }
 }

@@ -54,7 +54,8 @@ internal static partial class ODataEndpoints
             .WithTags("OData")
             .Produces<Models.ODataResponse>(200, "application/json")
             .Produces(400)
-            .Produces(404);
+            .Produces(404)
+            .Produces<Models.ODataError>(StatusCodes.Status503ServiceUnavailable, "application/json");
 
         endpoints.MapGet("/odata/Layers/$count",
             (HttpContext context,
@@ -68,7 +69,8 @@ internal static partial class ODataEndpoints
             .WithTags("OData")
             .Produces<string>(200, "text/plain")
             .Produces(400)
-            .Produces(404);
+            .Produces(404)
+            .Produces<Models.ODataError>(StatusCodes.Status503ServiceUnavailable, "application/json");
 
         // OData single layer
         endpoints.MapGet("/odata/Layers({layerId:int})",
@@ -83,7 +85,8 @@ internal static partial class ODataEndpoints
             .WithSummary("Get a single layer by ID")
             .WithTags("OData")
             .Produces<Dictionary<string, object?>>(200, "application/json")
-            .Produces(404);
+            .Produces(404)
+            .Produces<Models.ODataError>(StatusCodes.Status503ServiceUnavailable, "application/json");
 
         // OData features collection (all layers requires LayerId filter)
         endpoints.MapGet("/odata/Features",
