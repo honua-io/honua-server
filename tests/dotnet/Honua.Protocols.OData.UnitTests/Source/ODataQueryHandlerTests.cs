@@ -60,34 +60,19 @@ public sealed class ODataQueryHandlerTests
     }
 
     [UnitTheory]
-    [InlineData("/odata/Layers", false)]
-    [InlineData("/odata/Layers", true)]
-    [InlineData("/odata/Layers(1)", false)]
-    [InlineData("/odata/Layers(1)", true)]
-    [InlineData("/odata/Layers/$count", false)]
-    [InlineData("/odata/Layers/$count", true)]
-    public async Task ReadLayerCatalog_WhenTemporarilyUnavailable_ReturnsRetryMetadata(
-        string path,
-        bool hasProviderRetryDelay)
-    {
-        Exception failure = hasProviderRetryDelay
-            ? new ServiceUnavailableException("Temporarily unavailable", 30)
-            : new TransientDatabaseException();
-        using var services = CreateUnavailableMetadataProvider(failure);
-        var context = CreateContext(services);
-        context.Request.Path = path;
-        var handler = new ODataQueryHandler(CreateQueryDependencies(), NullLogger<ODataQueryHandler>.Instance);
+    [InlineData("/odata/Layers")]
+    [InlineData("/odata/Layers(1)")]
+    [InlineData("/odata/Layers/$count")]
+    public Task ReadLayerCatalog_WhenProviderIsTransient_ReturnsDefaultRetryDelay(string path)
+        => AssertLayerCatalogRetryAsync(path, new TransientDatabaseException(), retryAfterSeconds: 5);
 
-        var result = await (path switch
-        {
-            "/odata/Layers" => handler.HandleGetLayersAsync(context),
-            "/odata/Layers(1)" => handler.HandleGetLayerAsync(context, layerId: 1),
-            "/odata/Layers/$count" => handler.HandleGetLayersCountAsync(context),
-            _ => throw new ArgumentOutOfRangeException(nameof(path))
-        });
-
-        await AssertRetryMetadataAsync(context, result, hasProviderRetryDelay ? 30 : 5);
-    }
+    [UnitTheory]
+    [InlineData("/odata/Layers")]
+    [InlineData("/odata/Layers(1)")]
+    [InlineData("/odata/Layers/$count")]
+    public Task ReadLayerCatalog_WhenProviderSuppliesDelay_ReturnsThatRetryDelay(string path)
+        => AssertLayerCatalogRetryAsync(
+            path, new ServiceUnavailableException("Temporarily unavailable", 30), retryAfterSeconds: 30);
 
     [UnitTest]
     public async Task ResolveVisibleODataPublications_WithNonODataService_DoesNotUseResourceProtocolFallback()
@@ -283,6 +268,24 @@ public sealed class ODataQueryHandlerTests
         doc.RootElement.GetProperty("value").GetArrayLength().Should().Be(0);
         doc.RootElement.GetProperty("@odata.count").GetInt64().Should().Be(1);
         doc.RootElement.TryGetProperty("@odata.nextLink", out _).Should().BeFalse();
+    }
+
+    private static async Task AssertLayerCatalogRetryAsync(string path, Exception failure, int retryAfterSeconds)
+    {
+        using var services = CreateUnavailableMetadataProvider(failure);
+        var context = CreateContext(services);
+        context.Request.Path = path;
+        var handler = new ODataQueryHandler(CreateQueryDependencies(), NullLogger<ODataQueryHandler>.Instance);
+
+        var result = await (path switch
+        {
+            "/odata/Layers" => handler.HandleGetLayersAsync(context),
+            "/odata/Layers(1)" => handler.HandleGetLayerAsync(context, layerId: 1),
+            "/odata/Layers/$count" => handler.HandleGetLayersCountAsync(context),
+            _ => throw new ArgumentOutOfRangeException(nameof(path))
+        });
+
+        await AssertRetryMetadataAsync(context, result, retryAfterSeconds);
     }
 
     private static ServiceProvider CreateUnavailableMetadataProvider(Exception? failure = null)
