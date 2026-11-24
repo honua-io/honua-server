@@ -160,7 +160,14 @@ internal static class McpToolOutputSchemas
           "oneOf": [
             {
               "not": {{ToolErrorBranch}},
-              "anyOf": [{{completedSchema.GetRawText()}}, {{OperationToolOutputSchema.GetRawText()}}]
+              "anyOf": [{{completedSchema.GetRawText()}}, {
+                "required": ["status", "operationId", "proposalId"],
+                "properties": {
+                  "operationId": { "type": "string" },
+                  "proposalId": { "type": "string" },
+                  "jobId": { "type": ["string", "null"] }
+                }
+              }]
             },
             {{ToolErrorSchema}}
           ]

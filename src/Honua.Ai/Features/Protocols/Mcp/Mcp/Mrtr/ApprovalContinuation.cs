@@ -36,13 +36,9 @@ internal static class ApprovalContinuation
 
     public static McpToolsCallResult? TryRequest(HttpContext httpContext, OperationHandle handle)
     {
-        return handle.Status == OperationHandleStatus.RequiresApproval && handle.ProposalId is { Length: > 0 } proposalId
-            ? Request(httpContext, proposalId, ConsentNotice) : null;
-    }
-
-    private static McpToolsCallResult? Request(HttpContext httpContext, string proposalId, string message)
-    {
         if (McpRequestContinuation.From(httpContext) is not { Modes.Url: true } continuation
+            || handle.Status != OperationHandleStatus.RequiresApproval
+            || handle.ProposalId is not { Length: > 0 } proposalId
             || httpContext.RequestServices.GetService<McpMrtrRuntime>()?.ApprovalUrl(proposalId) is not { } url)
         {
             return null;
@@ -53,7 +49,7 @@ internal static class ApprovalContinuation
         {
             writer.WriteStartObject();
             writer.WriteString("mode", "url");
-            writer.WriteString("message", message);
+            writer.WriteString("message", ConsentNotice);
             writer.WriteString("url", url.AbsoluteUri);
             writer.WriteString("elicitationId", proposalId);
             writer.WriteEndObject();
