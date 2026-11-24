@@ -305,19 +305,9 @@ internal abstract partial class StudioDraftToolBase
         }
         catch (Exception ex) when (
             ex is InvalidOperationException or GeoprocessingPreconditionFailedException
-            && string.Equals(ex.Message, "Stale draft generation; refresh and retry.", StringComparison.Ordinal))
+            && string.Equals(ex.Message, StudioDraftGenerationConflictException.ConflictMessage, StringComparison.Ordinal))
         {
-            // A writer may win the store CAS after the initial authorized read. Re-authorize
-            // the new snapshot before exposing its generation; never replay the mutation here.
-            var current = await RequireAuthorizedDraftAsync(
-                httpContext,
-                principal,
-                RequireLifecycleService(httpContext),
-                draftId,
-                StudioAuthorizationOperation.UpdateDraft,
-                OperatorOperation.Create,
-                cancellationToken).ConfigureAwait(false);
-            throw new StudioDraftGenerationConflictException(current.Generation);
+            throw await ReadGenerationConflictAsync(httpContext, principal, draftId, cancellationToken).ConfigureAwait(false);
         }
         catch (InvalidOperationException ex)
         {

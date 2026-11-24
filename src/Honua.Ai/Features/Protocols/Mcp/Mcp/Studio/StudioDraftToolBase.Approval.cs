@@ -27,6 +27,15 @@ internal abstract partial class StudioDraftToolBase
             httpContext,
             new ApprovalRequester(StudioDraftMutationContext.UpdateOperationId, PolicyPrincipalId(principal, null))
             {
+                OnFailed = async (proposal, operation, token) =>
+                {
+                    if (operation.Reason == StudioDraftGenerationConflictException.ConflictMessage
+                        && proposal.Plan.ExecutionPayload is { } payload
+                        && ReadApprovalDraftId(payload) is { } draftId)
+                    {
+                        throw await ReadGenerationConflictAsync(httpContext, principal, draftId, token).ConfigureAwait(false);
+                    }
+                },
                 OnCompleted = async (operation, token) =>
                 {
                     if (operation.Result?.Details?.TryGetValue("payload", out var payload) != true || payload is null)
@@ -45,10 +54,36 @@ internal abstract partial class StudioDraftToolBase
                         throw new GeoprocessingPreconditionFailedException("The completed Studio draft result is unavailable.");
                     }
 
-                    await RequireAuthorizedDraftAsync(
-                        httpContext, principal, RequireLifecycleService(httpContext), draft.DraftId,
-                        StudioAuthorizationOperation.UpdateDraft, OperatorOperation.Create, token).ConfigureAwait(false);
+                    await RequireAuthorizedUpdateAsync(httpContext, principal, draft.DraftId, token).ConfigureAwait(false);
                     return McpToolHelpers.SuccessResult(draft, StudioJsonContext.Default.StudioPackageDraft);
                 }
             }, cancellationToken);
+
+    private static Guid? ReadApprovalDraftId(string payload)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(payload);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("draftId", out var draftId)
+                && draftId.ValueKind == JsonValueKind.String && draftId.TryGetGuid(out var id) ? id : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static async Task<StudioDraftGenerationConflictException> ReadGenerationConflictAsync(
+        HttpContext httpContext, ClaimsPrincipal principal, Guid draftId, CancellationToken cancellationToken)
+    {
+        // Re-authorize the latest snapshot before returning its generation.
+        var draft = await RequireAuthorizedUpdateAsync(httpContext, principal, draftId, cancellationToken).ConfigureAwait(false);
+        return new StudioDraftGenerationConflictException(draft.Generation);
+    }
+
+    private static Task<StudioPackageDraft> RequireAuthorizedUpdateAsync(
+        HttpContext httpContext, ClaimsPrincipal principal, Guid draftId, CancellationToken cancellationToken) =>
+        RequireAuthorizedDraftAsync(httpContext, principal, RequireLifecycleService(httpContext), draftId,
+            StudioAuthorizationOperation.UpdateDraft, OperatorOperation.Create, cancellationToken);
 }

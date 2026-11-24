@@ -89,6 +89,27 @@ public sealed class McpMrtrStudioToolTests
         await _lifecycle.Received(1).GetDraftAsync(DraftId, Arg.Any<CancellationToken>());
     }
 
+    [UnitTest]
+    public async Task StaleApprovalRetry_ReturnsCurrentGeneration_WithoutAnotherUpdate()
+    {
+        _lifecycle.GetDraftAsync(DraftId, Arg.Any<CancellationToken>()).Returns(Draft(3));
+        _proposals.GetAsync("prop-publish-1", Arg.Any<CancellationToken>()).Returns(Proposal(OperationProposalStatus.Failed) with
+        {
+            Plan = new() { ExecutionPayload = Arguments.GetRawText() },
+        });
+        _operations.GetAsync("opinst-1", Arg.Any<CancellationToken>()).Returns(Handle(OperationHandleStatus.Failed) with
+        {
+            Reason = StudioDraftGenerationConflictException.ConflictMessage,
+        });
+        await using var services = Services();
+        var context = McpMrtrPublishToolTests.Attach(services, (_tool, Arguments), ("accept", McpMrtrPublishToolTests.UrlCapable));
+        var act = () => _tool.InvokeAsync(context, Arguments, CancellationToken.None);
+
+        var error = await act.Should().ThrowAsync<StudioDraftGenerationConflictException>();
+        error.Which.CurrentGeneration.Should().Be(3);
+        await _mutations.DidNotReceiveWithAnyArgs().UpdateAsync(default, default!, default!, default);
+    }
+
     [UnitTheory]
     [InlineData(OperationProposalStatus.Rejected)]
     [InlineData(OperationProposalStatus.Failed)]

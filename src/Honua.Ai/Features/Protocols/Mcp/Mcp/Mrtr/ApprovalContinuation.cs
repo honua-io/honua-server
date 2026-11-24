@@ -18,6 +18,7 @@ namespace Honua.Ai.Protocols.Mcp.Mrtr;
 internal sealed record ApprovalRequester(string OperationId, string? ActorId)
 {
     public Func<OperationHandle, CancellationToken, Task<McpToolsCallResult>>? OnCompleted { get; init; }
+    public Func<OperationProposal, OperationHandle, CancellationToken, Task>? OnFailed { get; init; }
 }
 
 // In-client approval over MRTR. The agent's call files the proposal as before; a client that declared
@@ -88,8 +89,18 @@ internal static class ApprovalContinuation
         var output = Project(proposal, execution);
         if (requester.OnCompleted is { } onCompleted && output.Status == OperationHandleStatus.Completed.ToString())
         {
-            RequireCompletedOperation(proposal, operation);
+            if (operation?.Status != OperationHandleStatus.Completed || !MatchesOperation(proposal, operation))
+            {
+                throw new GeoprocessingPreconditionFailedException("The completed approval result is unavailable.");
+            }
+
             return await onCompleted(operation, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (requester.OnFailed is { } onFailed && output.Status == nameof(OperationHandleStatus.Failed)
+            && operation?.Status == OperationHandleStatus.Failed && MatchesOperation(proposal, operation))
+        {
+            await onFailed(proposal, operation, cancellationToken).ConfigureAwait(false);
         }
 
         return StatusResult(output);
@@ -126,17 +137,12 @@ internal static class ApprovalContinuation
         }
     }
 
-    private static void RequireCompletedOperation(OperationProposal proposal, [NotNull] OperationHandle? operation)
-    {
-        if (operation is null || operation.Status != OperationHandleStatus.Completed
-            || operation.OperationInstanceId != proposal.Audit.OperationInstanceId
-            || operation.OperationId != proposal.OperationId
-            || operation.ProposalId != proposal.ProposalId
-            || operation.TenantId != proposal.TenantId)
-        {
-            throw new GeoprocessingPreconditionFailedException("The completed approval result is unavailable.");
-        }
-    }
+    private static bool MatchesOperation(OperationProposal proposal, [NotNullWhen(true)] OperationHandle? operation)
+        => operation is not null
+            && operation.OperationInstanceId == proposal.Audit.OperationInstanceId
+            && operation.OperationId == proposal.OperationId
+            && operation.ProposalId == proposal.ProposalId
+            && operation.TenantId == proposal.TenantId;
 
     internal static OperationHandleStatus Map(OperationProposalStatus status) => status switch
     {
