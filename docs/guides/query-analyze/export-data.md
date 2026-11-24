@@ -42,15 +42,17 @@ Which formats are available depends on the surface: OGC API Features items serve
 
    Open `/rest/services/{service}/FeatureServer/{layerIndex}/query?where=1%3D1&f=fgb` at the deployment origin and save the response as `layer.fgb`.
 
-5. Use the admin bulk export for Shapefile or GeoPackage. It accepts optional `where`, `bbox`, `outFields`, and `outSR` parameters:
+5. Use the admin bulk export for a file download. It accepts optional `where`, `bbox`, `outFields`, and `outSR` parameters.
 
-   In the authorized [API explorer](../../reference/openapi-and-explorer.md), run `GET /api/v1/admin/services/{service}/layers/{layerId}/export?format=gpkg` and save the response as `layer.gpkg`.
+   In the authorized [API explorer](../../reference/openapi-and-explorer.md), run `GET /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/export?format=gpkg`. Use the layer's index within the named service, which is the same value as `layerIndex` above.
+
+   A `200 OK` response contains the file. Save it as `layer.gpkg` for this example. A `202 Accepted` response contains an `operationId` and a `statusUrl` (`/api/v1/admin/operations/{id}`) to poll. Background exports require configured cloud storage.
 
    Shapefile downloads preserve records without geometry as null shapes with their attributes. When field names must change to fit DBF limits, the ZIP includes `export-warnings.txt` listing each change. This manifest is included in synchronous and background downloads; completed background job status also exposes `warnings` and the actual exported feature count.
 
    Shapefile records use one ordinate layout for the entire file. If a later feature introduces Z or M dimensions that this layout cannot preserve, export fails explicitly; use CSV or GeoPackage for mixed ordinate layouts.
 
-   Valid formats are `csv`, `shapefile`, and `gpkg`. Small exports stream back directly; large exports return `202 Accepted` with an `operationId` and a `statusUrl` (`/api/v1/admin/operations/{id}`) to poll — the async path requires cloud storage to be configured.
+   Built-in formats are `csv`, `shapefile`, `gpkg`, and `geoparquet` (alias `parquet`). Active licensed plugins may provide additional formats.
 
    A background export is a job in the server's PostgreSQL database. It runs once, on whichever server claims it, and still runs if the server that accepted it stops. It retains the submitting identity and resolved tenant; the worker applies current row and field policies for that identity when it reads the layer. Exports queued before an upgrade to this release are not carried over; submit those exports again.
 
