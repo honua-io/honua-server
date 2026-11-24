@@ -265,12 +265,13 @@ public sealed class ODataQueryHandlerTests
 
     private static ODataStreamingQueryHandler CreateStreamingHandler()
     {
+        var crsRegistry = Substitute.For<ICrsRegistry>();
         var dependencies = new ODataQueryDependencies(
             Substitute.For<IFeatureReader>(),
             Substitute.For<IGeometryService>(),
-            Substitute.For<ICrsRegistry>(),
+            crsRegistry,
             new ODataValidationService(new CommonQueryValidator(Options.Create(new LimitsOptions())), Options.Create(new ODataOptions())),
-            new ODataQuerySearchService(null!, null!),
+            new ODataQuerySearchService(null!, null!, crsRegistry),
             Substitute.For<IResponseCache>(),
             Substitute.For<IETagService>(),
             Options.Create(new CacheOptions()));
