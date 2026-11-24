@@ -162,8 +162,14 @@ public sealed partial class WorkTaskEndpointsTests : IAsyncLifetime
     public async Task ListTasks_FilteredCursorPages_ReturnMatchingTasksOnce()
     {
         var firstId = await CreateRepairAsync();
-        await CreateRepairAsync();
+        var otherCrewId = await CreateRepairAsync();
         var lastId = await CreateRepairAsync();
+        await CreateRepairAsync();
+
+        var assignedToOtherCrew = await PostAsync($"{TasksPath}/{otherCrewId}/transitions",
+            Transition(WorkTaskAction.Assign, 1) with { Assignee = "crew-b" });
+        assignedToOtherCrew.StatusCode.Should().Be(HttpStatusCode.OK);
+
         foreach (var taskId in new[] { firstId, lastId })
         {
             var assigned = await PostAsync($"{TasksPath}/{taskId}/transitions",
