@@ -38,7 +38,7 @@ public sealed class McpMrtrStyleToolTests
     private static readonly System.Text.Json.JsonElement Arguments = McpMrtrTestKit.Json(
         """{"serviceId":"svc-parcels","serviceLayerIndex":0,"styleId":" parcels "}""");
 
-    [UnitFact]
+    [UnitTest]
     public async Task InitialCall_OffersConsoleApproval()
     {
         _invoker.SubmitAsync(Arg.Any<OperationRequest>(), Arg.Any<OperationPolicyContext>(), Arg.Any<CancellationToken>())
@@ -52,7 +52,7 @@ public sealed class McpMrtrStyleToolTests
             .GetProperty("url").GetString().Should().Be("https://console.example/inbox?proposalId=prop-publish-1");
     }
 
-    [UnitFact]
+    [UnitTest]
     public async Task CompletedRetry_ReturnsRecordedStyleOutput_WithoutReadingLivePreset()
     {
         _proposals.GetAsync("prop-publish-1", Arg.Any<CancellationToken>()).Returns(Proposal(OperationProposalStatus.Succeeded));
