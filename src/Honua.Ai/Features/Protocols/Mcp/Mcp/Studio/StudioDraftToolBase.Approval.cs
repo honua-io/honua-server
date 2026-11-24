@@ -32,7 +32,7 @@ internal abstract partial class StudioDraftToolBase
                     // The canonical Studio operation stores its completed draft as the payload result.
                     // Read that result, then re-check current ownership before exposing it. The retry
                     // never calls the mutation runtime or repeats the original generation precondition.
-                    if (operation.Result?.Details?.TryGetValue("payload", out var payload) != true)
+                    if (operation.Result?.Details?.TryGetValue("payload", out var payload) != true || payload is null)
                     {
                         throw new GeoprocessingPreconditionFailedException("The completed Studio draft result is unavailable.");
                     }
