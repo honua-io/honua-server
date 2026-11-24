@@ -130,7 +130,8 @@ internal static class ExportAdminEndpoints
             return UnpublishRetry(exportId);
         }
 
-        var export = await GetUnpublishedExportAsync(catalog, exportId, baseUrl, previous, cancellationToken).ConfigureAwait(false);
+        var lookup = new UnpublishedExportLookup(exportId, baseUrl, previous);
+        var export = await GetUnpublishedExportAsync(catalog, lookup, cancellationToken).ConfigureAwait(false);
         return Json(ApiResponse<ExportResponse>.CreateSuccess(
             export with { Status = ExportResponse.Unpublished }, "Export unpublished; its files are no longer served."),
             StatusCodes.Status200OK);
@@ -138,16 +139,14 @@ internal static class ExportAdminEndpoints
 
     private static async Task<ExportResponse> GetUnpublishedExportAsync(
         ExportCatalog catalog,
-        string exportId,
-        string baseUrl,
-        ExportResponse previous,
+        UnpublishedExportLookup lookup,
         CancellationToken cancellationToken)
     {
         // A catalog refresh is optional after unpublish has committed.
         ExportResponse? export;
         try
         {
-            export = await catalog.GetAsync(exportId, baseUrl, cancellationToken).ConfigureAwait(false);
+            export = await catalog.GetAsync(lookup.ExportId, lookup.BaseUrl, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ExportCatalog.IsRetryableStorageFailure(ex))
         {
@@ -156,13 +155,15 @@ internal static class ExportAdminEndpoints
 
         return export ?? new ExportResponse
         {
-            Id = previous.Id,
-            Title = previous.Title,
-            Source = previous.Source,
+            Id = lookup.Previous.Id,
+            Title = lookup.Previous.Title,
+            Source = lookup.Previous.Source,
             Status = ExportResponse.Unpublished,
             NotPublicReason = ExportCatalog.NotPublicReason
         };
     }
+
+    private sealed record UnpublishedExportLookup(string ExportId, string BaseUrl, ExportResponse Previous);
 
     private static Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<ApiResponse<object>> UnpublishRetry(string exportId)
         => Failure($"Could not unpublish Export '{exportId}' due to a storage failure; retry unpublishing.",
