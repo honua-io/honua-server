@@ -56,7 +56,7 @@ internal static class QualificationFaultExtensions
     {
         services.AddSingleton(provider =>
         {
-            var fault = QualificationFault.Parse(provider.GetRequiredService<IConfiguration>()[QualificationFault.ConfigurationKey]);
+            var fault = QualificationFault.Read(provider.GetRequiredService<IConfiguration>());
             // Only the wedge needs the shared database, so installs without it never resolve the store.
             var decision = new QualificationWedgeDecision(
                 fault,

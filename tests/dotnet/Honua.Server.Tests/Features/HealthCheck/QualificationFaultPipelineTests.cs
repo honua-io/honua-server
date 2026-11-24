@@ -5,6 +5,7 @@ using System.Net;
 using FluentAssertions;
 using Honua.Core.Features.HealthCheck.Abstractions;
 using Honua.Core.Features.Infrastructure.Health;
+using Honua.Core.Features.Observability.Abstractions;
 using Honua.Server.Features.HealthCheck;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -29,7 +30,7 @@ public sealed class QualificationFaultPipelineTests(TestWebApplicationFactory fa
     public async Task ServeErrors_PublicRoutesFailWhileProbesStayHealthy()
     {
         using var host = Configure("ServeErrors");
-        using var client = host.CreateClient();
+        using var client = CreateClient(host);
 
         using var live = await client.GetAsync("/healthz/live");
         using var deep = await client.GetAsync("/healthz/deep");
@@ -61,7 +62,7 @@ public sealed class QualificationFaultPipelineTests(TestWebApplicationFactory fa
             return Task.FromResult(true);
         });
         using var host = Configure("Wedged:gate-run-0001", marker);
-        using var client = host.CreateClient();
+        using var client = CreateClient(host);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         using var live = await client.GetAsync("/healthz/live");
@@ -85,7 +86,7 @@ public sealed class QualificationFaultPipelineTests(TestWebApplicationFactory fa
     public async Task Wedged_AfterTheRecoveryRestart_ServesNormally()
     {
         using var host = Configure("Wedged:gate-run-0001", QualificationFaultTests.ConsumedMarker());
-        using var client = host.CreateClient();
+        using var client = CreateClient(host);
 
         using var deep = await client.GetAsync("/healthz/deep");
         using var query = await client.GetAsync(PublicQueryRoute);
@@ -101,7 +102,7 @@ public sealed class QualificationFaultPipelineTests(TestWebApplicationFactory fa
     public async Task SettingAbsent_FaultIsInert()
     {
         using var host = Configure(value: null);
-        using var client = host.CreateClient();
+        using var client = CreateClient(host);
 
         using var deep = await client.GetAsync("/healthz/deep");
         using var query = await client.GetAsync(PublicQueryRoute);
@@ -111,11 +112,38 @@ public sealed class QualificationFaultPipelineTests(TestWebApplicationFactory fa
         query.Headers.Contains(QualificationFaultMiddleware.FaultHeader).Should().BeFalse();
     }
 
-    private WebApplicationFactory<Program> Configure(string? value, IQualificationWedgeMarker? marker = null)
+    [IntegrationTheory]
+    [InlineData("customer-stack", "AWS_ECS_FARGATE")]
+    [InlineData(null, "AWS_ECS_FARGATE")]
+    [InlineData("honua-gate-tests", "AWS_ECS_EC2")]
+    [InlineData("honua-gate-tests", null)]
+    [Operation(Operations.ReadinessCheck)]
+    [Endpoint("GET /healthz/deep")]
+    public async Task OutsideQualificationStack_IgnoresFaultSetting(string? stackName, string? executionEnvironment)
+    {
+        using var host = Configure("invalid", stackName: stackName);
+        using var client = CreateClient(host, executionEnvironment);
+
+        using var deep = await client.GetAsync("/healthz/deep");
+        using var query = await client.GetAsync(PublicQueryRoute);
+
+        deep.StatusCode.Should().Be(HttpStatusCode.OK);
+        query.StatusCode.Should().Be(HttpStatusCode.OK);
+        query.Headers.Contains(QualificationFaultMiddleware.FaultHeader).Should().BeFalse();
+    }
+
+    private WebApplicationFactory<Program> Configure(
+        string? value,
+        IQualificationWedgeMarker? marker = null,
+        string? stackName = "honua-gate-tests")
         => factory.WithWebHostBuilder(builder =>
         {
             builder.ConfigureAppConfiguration((_, configuration) =>
-                configuration.AddInMemoryCollection(new Dictionary<string, string?> { [QualificationFault.ConfigurationKey] = value }));
+                configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    [QualificationFault.ConfigurationKey] = value,
+                    ["Observability:Heartbeat:StackName"] = stackName
+                }));
             builder.ConfigureServices(services =>
             {
                 var readiness = Substitute.For<IReadinessCheckService>();
@@ -125,10 +153,28 @@ public sealed class QualificationFaultPipelineTests(TestWebApplicationFactory fa
                 database.IsDatabaseHealthyAsync(Arg.Any<CancellationToken>()).Returns(true);
                 services.AddSingleton(database);
                 services.AddSingleton(DeepHealthEndpointFailureTests.HealthyCatalog());
+                services.AddSingleton(Substitute.For<IOpsHeartbeatPublisher>());
                 if (marker is not null)
                 {
                     services.AddSingleton(marker);
                 }
             });
         });
+
+    private static HttpClient CreateClient(
+        WebApplicationFactory<Program> host,
+        string? executionEnvironment = "AWS_ECS_FARGATE")
+    {
+        const string variable = "AWS_EXECUTION_ENV";
+        var previous = Environment.GetEnvironmentVariable(variable);
+        try
+        {
+            Environment.SetEnvironmentVariable(variable, executionEnvironment);
+            return host.CreateClient();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, previous);
+        }
+    }
 }
