@@ -182,7 +182,10 @@ internal static class StandardErrorHelpers
     internal static IResult CreateFromException(HttpContext context, Exception exception)
         => CreateFromExceptionMapping(context, ExceptionMapper.Map(exception));
 
-    internal static IResult CreateFromExceptionMapping(HttpContext context, ExceptionMappingResult mapping)
+    internal static IResult CreateFromExceptionMapping(
+        HttpContext context,
+        ExceptionMappingResult mapping,
+        bool useProtocolMachineCodes = true)
     {
         var errorResponse = new StandardErrorResponse(
             mapping.StatusCode, mapping.Title, mapping.Detail, mapping.Details, mapping.DebugInfo);
@@ -193,13 +196,8 @@ internal static class StandardErrorHelpers
                 BackpressureMetadata.ServiceUnavailableCode,
                 mapping.RetryAfterSeconds,
                 retryable: true,
-                includeDebugInfo: includeDebugInfo) with
-            {
-                GeoServicesUseHttpStatus = true,
-                ODataErrorCode = null,
-                WfsExceptionCode = null,
-                WmsExceptionCode = null,
-            }
+                includeDebugInfo: includeDebugInfo,
+                useProtocolMachineCodes: useProtocolMachineCodes) with { GeoServicesUseHttpStatus = true }
             : new ErrorResponseFormatterOptions { IncludeDebugInfo = includeDebugInfo };
 
         return StandardErrorResponseFormatter.FormatError(context, errorResponse, options);
@@ -241,8 +239,10 @@ internal static class StandardErrorHelpers
         string machineCode,
         int? retryAfterSeconds,
         bool retryable,
-        bool includeDebugInfo = false)
+        bool includeDebugInfo = false,
+        bool useProtocolMachineCodes = true)
     {
+        var protocolCode = useProtocolMachineCodes ? machineCode : null;
         var headers = new Dictionary<string, string>
         {
             ["X-Correlation-ID"] = context.TraceIdentifier,
@@ -259,9 +259,9 @@ internal static class StandardErrorHelpers
             IncludeDebugInfo = includeDebugInfo,
             AdditionalHeaders = headers,
             MachineCode = machineCode,
-            ODataErrorCode = machineCode,
-            WfsExceptionCode = machineCode,
-            WmsExceptionCode = machineCode,
+            ODataErrorCode = protocolCode,
+            WfsExceptionCode = protocolCode,
+            WmsExceptionCode = protocolCode,
             Retryable = retryable,
             RetryAfterSeconds = retryAfterSeconds,
         };
