@@ -168,8 +168,7 @@ public sealed class McpMrtrPublishToolTests
     }
 
     private ServiceProvider Services() => new ServiceCollection()
-        .AddLogging()
-        .AddSingleton(Options.Create(new McpOptions()))
+        .AddLogging().AddSingleton(Options.Create(new McpOptions()))
         .AddSingleton(_ => new McpSessionManager())
         .AddSingleton(new McpMrtrRuntime(
             new McpRequestStateCodec(McpMrtrTestKit.Secret),

@@ -906,7 +906,8 @@ internal static class McpToolOutputSchemas
         }
         """);
 
-    private static readonly JsonElement ApplyStylePresetResultSchema = Parse("""
+    private static readonly JsonElement ApplyStylePresetResultSchema = Parse(
+        """
         {
           "type": "object",
           "required": ["serviceId", "serviceLayerIndex", "styleId", "applied", "status", "operationId", "operationInstanceId", "handleId", "correlationId", "createdAt", "updatedAt"],
@@ -996,8 +997,8 @@ internal static class McpToolOutputSchemas
         """);
 
     public static readonly JsonElement ApplyStylePresetOutputSchema = IncludeApprovalStatus(ApplyStylePresetResultSchema);
-
-    public static readonly JsonElement StudioDraftResultSchema = Parse("""
+    public static readonly JsonElement StudioDraftResultSchema = Parse(
+        """
         {
           "type": "object",
           "required": ["draftId", "itemId", "packageKey", "family", "envelope", "generation", "createdAt", "updatedAt"],
