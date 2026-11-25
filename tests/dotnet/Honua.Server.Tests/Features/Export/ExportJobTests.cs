@@ -74,9 +74,12 @@ public sealed partial class ExportJobTests(DatabaseFixtureAdapter database) : IC
         var job = ExportJobTestData.CreateJob(Guid.NewGuid().ToString("N"));
         await nodes.SubmitAsync(harness, job);
         var submitted = (await harness.JobStore.GetAsync(job.JobId))!;
+        // Keep the reconciler's queue entry ineligible throughout the early-claim check.
+        var retryDelay = TimeSpan.FromMinutes(10);
         // Simulate a worker whose heartbeat pump has stopped while its export is still running.
         (await harness.JobStore.TrySetAsync(submitted with
         {
+            RetryPolicy = JobRetryPolicy.Default with { BaseDelay = retryDelay, MaxDelay = retryDelay },
             HeartbeatPolicy = JobHeartbeatPolicy.Default with { Interval = Timeout.InfiniteTimeSpan }
         })).Should().BeTrue();
         using var lostNode = harness.CreateWorker(nodes.CreateExecutor(), nodes.Terminal, harness.CreateNodeJobStore());
@@ -87,7 +90,7 @@ public sealed partial class ExportJobTests(DatabaseFixtureAdapter database) : IC
         {
             await nodes.FirstReadStarted.WaitAsync(TimeSpan.FromSeconds(60));
 
-            await ReconcileLostWorkerAsync(harness, job.JobId, lostNode);
+            await ReconcileLostWorkerAsync(harness, job.JobId, lostNode, retryDelay);
             survivor = harness.CreateWorker(nodes.CreateExecutor(), nodes.Terminal, harness.CreateNodeJobStore());
             await survivor.StartAsync(CancellationToken.None);
 
@@ -111,7 +114,8 @@ public sealed partial class ExportJobTests(DatabaseFixtureAdapter database) : IC
     private static async Task ReconcileLostWorkerAsync(
         PostgresJobSubstrateHarness harness,
         string jobId,
-        JobExecutionService lostNode)
+        JobExecutionService lostNode,
+        TimeSpan retryDelay)
     {
         // The lost node stops heartbeating; the reconciler sees its claim expire and requeues the job.
         await harness.AgeClaimAsync(jobId, TimeSpan.FromHours(1));
@@ -122,14 +126,12 @@ public sealed partial class ExportJobTests(DatabaseFixtureAdapter database) : IC
         await lostNode.StopAsync(CancellationToken.None);
         var requeued = (await harness.JobStore.GetAsync(jobId))!;
         requeued.Status.Should().Be(ExecutionJobStatus.Queued);
-        var retryDelay = JobRetryPolicy.Default.ComputeDelay(attemptNumber: 2);
         requeued.NextRetryAt.Should().Be(requeued.UpdatedAt + retryDelay);
         var visibleAt = await harness.ScalarAsync<DateTime>(
             $"SELECT queue_visible_at FROM {harness.JobsTable} WHERE operation_id = @operation_id",
             new NpgsqlParameter("operation_id", jobId));
         visibleAt.Should().BeOnOrAfter(sweepStart + retryDelay).And.BeOnOrBefore(sweepEnd + retryDelay);
 
-        await harness.Queue.RequeueAsync(jobId, requeued.Priority, TimeSpan.FromHours(1));
         (await harness.Queue.TryClaimAsync("before-retry")).Should().BeNull(
             "the queue must hide the job until the retry delay elapses");
 

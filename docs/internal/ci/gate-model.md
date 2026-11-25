@@ -3852,5 +3852,5 @@ Server Features Analytics Studio Export and Reporting 2 runs the PostgreSQL
 export takeover test on selected PRs and full trunk runs. The test verifies that
 the reconciler records the configured retry delay in both the job record and
 PostgreSQL queue visibility. It then makes the job visible and verifies
-that the surviving worker finishes the second attempt and publishes one
-artifact.
+that the surviving worker finishes the second attempt and uploads the result
+once.
