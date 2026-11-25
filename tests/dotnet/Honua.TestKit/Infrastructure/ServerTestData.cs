@@ -28,7 +28,7 @@ public static class ServerTestData
 
     public static async Task SeedAsync(PostgresFixture fixture, string schemaName)
     {
-        await fixture.ApplySeedAsync(ResolveSeedPath(), schemaName).ConfigureAwait(false);
+        await ReseedAsync(fixture, schemaName).ConfigureAwait(false);
         await EnsureObservationCaptureAsync(fixture, schemaName).ConfigureAwait(false);
 
         // server.yaml owns fixed honua raster tables, while test hosts skip application migrations.
@@ -55,6 +55,9 @@ public static class ServerTestData
             await fixture.ExecuteAsync(receiptDdl).ConfigureAwait(false);
         }).ConfigureAwait(false);
     }
+
+    internal static Task ReseedAsync(PostgresFixture fixture, string schemaName)
+        => fixture.ApplySeedAsync(ResolveSeedPath(), schemaName);
 
     internal static Task EnsureFixtureAttachmentsAsync(PostgresFixture fixture, string schemaName)
     {

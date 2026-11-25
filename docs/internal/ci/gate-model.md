@@ -1216,7 +1216,8 @@ disjoint method ownership with unchanged source triggers and budgets.
 its cases. Each case uses distinct layer, table, service, and secure-connection identities
 and cleans up its publications and source tables. Before each case the fixture reapplies
 the server seed, which deletes and recreates the seeded features and catalog metadata, and
-restores the metadata graph with a new revision.
+restores the metadata graph with a new revision. The shared host installs supplemental
+schema migrations and the canonical attachment schema during fixture initialization.
 The missing-SRID simulation creates and removes its expression index under the schema lock.
 
 ### WPS endpoint fixture lifetime

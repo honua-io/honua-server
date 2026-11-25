@@ -81,6 +81,7 @@ public sealed partial class LayerPublishingIntegrationTests
         public async Task InitializeAsync()
         {
             await Host.InitializeAsync();
+            await ServerTestData.EnsureFixtureAttachmentsAsync(Host.Postgres, "honua");
             _initialGraph = Host.GetCurrentV2GraphSnapshot().Graph;
             _revision = _initialGraph.Revision;
         }
@@ -88,8 +89,7 @@ public sealed partial class LayerPublishingIntegrationTests
         public async Task ResetAsync()
         {
             await ClearMissingSridAsync();
-            await ServerTestData.SeedAsync(Host.Postgres, Host.CurrentSchema!);
-            await ServerTestData.EnsureFixtureAttachmentsAsync(Host.Postgres, "honua");
+            await ServerTestData.ReseedAsync(Host.Postgres, Host.CurrentSchema!);
             // Reseeding clears honua.data_connections, including the fixture test connection.
             await Host.EnsureTestSecureConnectionAsync();
             using var scope = Host.Services.CreateScope();
