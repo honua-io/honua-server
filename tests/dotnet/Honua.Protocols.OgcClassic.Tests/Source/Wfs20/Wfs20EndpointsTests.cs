@@ -597,30 +597,19 @@ public sealed partial class Wfs20EndpointsTests
     [InterfaceOperation(TestProtocols.Wfs20, "DescribeFeatureType")]
     public async Task Wfs_DescribeFeatureType_LayerWithGeometryTypeButNoGeometryField_IncludesGeometryElement()
     {
-        var fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro)
-            .ReplaceService<IMetadataV2GraphProvider>(BuildGeometryFromTypeMetadataProvider())
-            .ShareSchemaWith(_fixture);
+        var fixture = await _classFixture.GetGeometryApplicationAsync();
 
-        try
-        {
-            await fixture.InitializeAsync();
+        var response = await fixture.Client.GetAsync(
+            $"/wfs?SERVICE=WFS&REQUEST=DescribeFeatureType&VERSION=2.0.0&TYPENAMES={GeometryFromTypeTypeName}");
 
-            var response = await fixture.Client.GetAsync(
-                $"/wfs?SERVICE=WFS&REQUEST=DescribeFeatureType&VERSION=2.0.0&TYPENAMES={GeometryFromTypeTypeName}");
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
 
-            var content = await response.Content.ReadAsStringAsync();
-            response.StatusCode.Should().Be(HttpStatusCode.OK, content);
-
-            // A point layer with no explicit geometry schema field must still advertise a
-            // geometry element (named after the storage binding's geometry column).
-            content.Should().Contain(
-                "<xsd:element name=\"geometry\" type=\"gml:PointPropertyType\"",
-                content);
-        }
-        finally
-        {
-            await fixture.DisposeAsync();
-        }
+        // A point layer with no explicit geometry schema field must still advertise a
+        // geometry element (named after the storage binding's geometry column).
+        content.Should().Contain(
+            "<xsd:element name=\"geometry\" type=\"gml:PointPropertyType\"",
+            content);
     }
 
     [IntegrationTest]
@@ -629,29 +618,18 @@ public sealed partial class Wfs20EndpointsTests
     [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
     public async Task Wfs_GetFeature_LayerWithGeometryTypeButNoGeometryField_ReturnsGmlGeometry()
     {
-        var fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro)
-            .ReplaceService<IMetadataV2GraphProvider>(BuildGeometryFromTypeMetadataProvider())
-            .ShareSchemaWith(_fixture);
+        var fixture = await _classFixture.GetGeometryApplicationAsync();
 
-        try
-        {
-            await fixture.InitializeAsync();
+        var response = await fixture.Client.GetAsync(
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={GeometryFromTypeTypeName}&COUNT=1");
 
-            var response = await fixture.Client.GetAsync(
-                $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={GeometryFromTypeTypeName}&COUNT=1");
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
 
-            var content = await response.Content.ReadAsStringAsync();
-            response.StatusCode.Should().Be(HttpStatusCode.OK, content);
-
-            // Geometry must be emitted in a honua:geometry property containing a gml:Point.
-            content.Should().Contain("<honua:geometry>", content);
-            content.Should().Contain("<gml:Point", content);
-            content.Should().Contain("<gml:pos", content);
-        }
-        finally
-        {
-            await fixture.DisposeAsync();
-        }
+        // Geometry must be emitted in a honua:geometry property containing a gml:Point.
+        content.Should().Contain("<honua:geometry>", content);
+        content.Should().Contain("<gml:Point", content);
+        content.Should().Contain("<gml:pos", content);
     }
 
     [IntegrationTest]
