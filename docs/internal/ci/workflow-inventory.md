@@ -1,5 +1,9 @@
 # CI Workflow Inventory
 
+The Server Features Analytics Studio Export and Reporting 2 shard exercises
+export worker takeover using PostgreSQL. It checks retry scheduling and queue
+visibility before simulating elapsed backoff and starting the surviving worker.
+
 The GeoServices protocol test project owns `GeometryServiceAdmissionEndpointTests`. The residual `GeoServices Geometry VectorTile and Versioning 6` shard runs the class.
 
 The prior-reader compatibility job was removed on 22 November 2026. Migrations are forward-only, idempotent and tested on an installed stack; CI does not certify rolling rollback to an older reader. Required check names and the remaining PR Gate dependencies are unchanged.
@@ -2689,12 +2693,3 @@ wake signal used by the server host.
 | `advisory-runner-select.yml` | Advisory heavy runner selection | `workflow_call` | |
 | `arm64-gc-benchmark.yml` | Arm64 GC Benchmark (manual) | `workflow_dispatch` | |
 | `server-nuget-locks.yml` | Server NuGet Locks | `pull_request`, `workflow_dispatch` | |
-
-### Export worker takeover retry timing
-
-Server Features Analytics Studio Export and Reporting 2 runs the PostgreSQL
-export takeover test on selected PRs and full trunk runs. The test verifies that
-the reconciler records the configured retry delay and that the real queue
-rejects a claim during that delay. It then makes the job visible and verifies
-that the surviving worker finishes the second attempt and publishes one
-artifact.
