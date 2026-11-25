@@ -22,6 +22,7 @@ using Honua.TestKit.Helpers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using Npgsql;
 
 namespace Honua.Server.Tests.Features.Export;
 
@@ -72,7 +73,8 @@ public sealed partial class ExportJobTests(DatabaseFixtureAdapter database) : IC
         using var nodes = new ExportNodes(new ComparingInMemoryProgressStore()) { HoldFirstRead = true };
         var job = ExportJobTestData.CreateJob(Guid.NewGuid().ToString("N"));
         await nodes.SubmitAsync(harness, job);
-        var lostNode = harness.CreateWorker(nodes.CreateExecutor(), nodes.Terminal, harness.CreateNodeJobStore());
+        using var lostNode = harness.CreateWorker(nodes.CreateExecutor(), nodes.Terminal, harness.CreateNodeJobStore());
+        lostNode.RequeueOnShutdown = true;
         await lostNode.StartAsync(CancellationToken.None);
         JobExecutionService? survivor = null;
         try
@@ -81,9 +83,12 @@ public sealed partial class ExportJobTests(DatabaseFixtureAdapter database) : IC
 
             // The lost node stops heartbeating; the reconciler sees its claim expire and requeues the job.
             await harness.AgeClaimAsync(job.JobId, TimeSpan.FromHours(1));
+            var sweepStart = await harness.ScalarAsync<DateTime>("SELECT clock_timestamp()");
             await harness.RunReconciliationSweepAsync(CancellationToken.None);
+            var sweepEnd = await harness.ScalarAsync<DateTime>("SELECT clock_timestamp()");
 
-            await AdvanceRetryVisibilityAsync(harness, job.JobId);
+            await lostNode.StopAsync(CancellationToken.None);
+            await AdvanceRetryVisibilityAsync(harness, job.JobId, sweepStart, sweepEnd);
             survivor = harness.CreateWorker(nodes.CreateExecutor(), nodes.Terminal, harness.CreateNodeJobStore());
             await survivor.StartAsync(CancellationToken.None);
 
@@ -104,12 +109,20 @@ public sealed partial class ExportJobTests(DatabaseFixtureAdapter database) : IC
         }
     }
 
-    private static async Task AdvanceRetryVisibilityAsync(PostgresJobSubstrateHarness harness, string jobId)
+    private static async Task AdvanceRetryVisibilityAsync(
+        PostgresJobSubstrateHarness harness,
+        string jobId,
+        DateTime sweepStart,
+        DateTime sweepEnd)
     {
         var requeued = (await harness.JobStore.GetAsync(jobId))!;
         requeued.Status.Should().Be(ExecutionJobStatus.Queued);
         var retryDelay = JobRetryPolicy.Default.ComputeDelay(attemptNumber: 2);
         requeued.NextRetryAt.Should().Be(requeued.UpdatedAt + retryDelay);
+        var visibleAt = await harness.ScalarAsync<DateTime>(
+            $"SELECT queue_visible_at FROM {harness.JobsTable} WHERE operation_id = @operation_id",
+            new NpgsqlParameter("operation_id", jobId));
+        visibleAt.Should().BeOnOrAfter(sweepStart + retryDelay).And.BeOnOrBefore(sweepEnd + retryDelay);
         (await harness.Queue.TryClaimAsync("before-retry")).Should().BeNull(
             "the queue must hide the job until the retry delay elapses");
 
