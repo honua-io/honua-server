@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers.Binary;
 using FluentAssertions;
 using Honua.Core.Features.Raster.CogParser;
 using Xunit;
@@ -9,6 +10,26 @@ namespace Honua.Core.Tests.Raster.CogParser;
 
 public class TiffIfdParserTests
 {
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void ParseIfd_BigEndianBigTiffInlineLong_ReadsDeclaredWidth()
+    {
+        byte[] header = [0x4D, 0x4D, 0, 43, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16];
+        var (parser, _) = TiffIfdParser.ParseHeader(header);
+        var data = new byte[36];
+        BinaryPrimitives.WriteInt64BigEndian(data, 1);
+        BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(8), 325);
+        BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(10), 4);
+        BinaryPrimitives.WriteInt64BigEndian(data.AsSpan(12), 1);
+        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(20), 64);
+
+        var (entries, _) = parser.ParseIfd(data);
+
+        entries.Should().ContainSingle();
+        entries[0].ValueOrOffset.Should().Be(64);
+        entries[0].IsInline.Should().BeTrue();
+    }
+
     [Trait("Tier", "Fast")]
     [Fact]
     public void ParseHeader_LittleEndianClassicTiff_ReturnsCorrectOffset()

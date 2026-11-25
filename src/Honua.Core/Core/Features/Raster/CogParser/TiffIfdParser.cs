@@ -296,7 +296,9 @@ internal sealed class TiffIfdParser
                     => data[valueFieldOffset],
                 TiffConstants.TypeShort or TiffConstants.TypeSShort
                     => ReadUInt16(data, valueFieldOffset, _isLittleEndian),
-                _ => valueOrOffset // LONG, LONG8, etc. already read correctly
+                TiffConstants.TypeLong or TiffConstants.TypeSLong
+                    => ReadUInt32(data, valueFieldOffset, _isLittleEndian),
+                _ => valueOrOffset
             };
         }
 
