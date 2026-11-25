@@ -18,7 +18,9 @@ internal sealed class QualificationEcsDeployment(
     public static async Task<string> ReadAsync(CancellationToken cancellationToken)
     {
         using var client = new AmazonECSClient();
-        var discovery = new QualificationEcsDeployment(_metadata, client.DescribeTasksAsync);
+        var discovery = new QualificationEcsDeployment(
+            _metadata,
+            (request, token) => client.DescribeTasksAsync(request, token));
         return await discovery.ReadDeploymentAsync(
             Environment.GetEnvironmentVariable("ECS_CONTAINER_METADATA_URI_V4"),
             cancellationToken).ConfigureAwait(false);
