@@ -70,7 +70,7 @@ class SubprocessCommandAdapter:
     def run(self, spec: CommandSpec) -> CommandResult:
         res = subprocess.run(
             list(spec.args), capture_output=True, text=True,
-            timeout=spec.timeout_seconds, check=False,
+            timeout=spec.timeout_seconds, check=False, input=spec.stdin,
         )
         return CommandResult(res.returncode, res.stdout, res.stderr)
 

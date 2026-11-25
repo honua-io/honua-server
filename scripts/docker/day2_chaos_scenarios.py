@@ -23,6 +23,7 @@ def utc_now_iso() -> str:
 class CommandSpec:
     args: tuple[str, ...]
     timeout_seconds: float = 60.0
+    stdin: str | None = None
 
 
 @dataclass(frozen=True)
@@ -124,8 +125,12 @@ class ChaosEnvironment:
     clock: ClockAdapter = field(default_factory=ClockAdapter)
 
 
-def compose_run(env: ChaosEnvironment, subargs: tuple[str, ...]) -> CommandResult:
-    return env.command.run(CommandSpec(("docker", "compose", "-f", env.config.compose_file, *subargs)))
+def compose_run(
+    env: ChaosEnvironment, subargs: tuple[str, ...], stdin: str | None = None,
+) -> CommandResult:
+    return env.command.run(CommandSpec(
+        ("docker", "compose", "-f", env.config.compose_file, *subargs), stdin=stdin,
+    ))
 
 
 def psql_exec(env: ChaosEnvironment, sql: str) -> CommandResult:
@@ -275,26 +280,52 @@ def scenario_live_ddl_cached_plan_invalidation(env: ChaosEnvironment) -> Scenari
     ))
 
 
+def catalog_count(response: HttpResponse) -> int:
+    payload = _load_json_dict(response.body)
+    services, folders = payload.get("services"), payload.get("folders")
+    if response.status != 200 or not isinstance(services, list) or not isinstance(folders, list):
+        return -1
+    return len(services) + len(folders)
+
+
 def scenario_backup_wipe_restore_secrets_and_layers(env: ChaosEnvironment) -> ScenarioOutcome:
     """Backup, wipe, and restore preserves encrypted connections and published layers."""
-    before_count = parse_json_int(http_get(env, f"{env.config.base_url}/rest/services?f=json").body, "count", 0)
+    name = "backup_wipe_restore_preserves_encrypted_secrets_and_layers"
+    category = "backup-restore"
+    budget = env.config.mttr_budget_seconds
+    layers_url = f"{env.config.base_url}/rest/services?f=json"
+    before_count = catalog_count(http_get(env, layers_url))
+    if before_count <= 0:
+        return evaluate_outcome(OutcomeSpec(
+            name, category, 0.0, budget, False, {"baseline_ok": False},
+            "Published catalog unavailable before backup",
+        ))
+
     backup = compose_run(env, ("exec", "-T", "postgres", "pg_dump", "-U", PG_USER, PG_DB))
-    wipe = psql_exec(env, "DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
-    restore = compose_run(env, ("exec", "-T", "postgres", "psql", "-U", PG_USER, "-d", PG_DB))
+    if backup.returncode != 0 or not backup.stdout.strip():
+        return evaluate_outcome(OutcomeSpec(
+            name, category, 0.0, budget, False, {"backup_succeeded": False},
+            "Backup unavailable before restore",
+        ))
+
+    # PostgreSQL rolls back the schema reset if applying the dump fails.
+    restore = compose_run(env, (
+        "exec", "-T", "postgres", "psql", "-X", "--single-transaction", "-v", "ON_ERROR_STOP=1",
+        "-U", PG_USER, "-d", PG_DB,
+        "--command", "DROP SCHEMA public CASCADE; CREATE SCHEMA public;", "--file=-",
+    ), stdin=backup.stdout)
     recovered = wait_for_probe(env, ProbeSpec(f"{env.config.base_url}/healthz/ready"))
-    after_layers = http_get(env, f"{env.config.base_url}/rest/services?f=json")
+    after_count = catalog_count(http_get(env, layers_url))
     secrets_probe = http_get(env, f"{env.config.base_url}/api/v1/admin/connections")
-    after_count = parse_json_int(after_layers.body, "count", -1)
     secrets_ok = secrets_probe.status == 200 and parse_json_int(secrets_probe.body, "decrypted", 0) > 0
-    layers_ok = after_layers.status == 200 and after_count >= before_count > 0
+    layers_ok = after_count >= before_count
     checks = {
-        "backup_succeeded": backup.returncode == 0, "wipe_succeeded": wipe.returncode == 0,
+        "backup_succeeded": True, "wipe_succeeded": restore.returncode == 0,
         "restore_succeeded": restore.returncode == 0, "ready_after_restore": recovered.reached,
         "layers_preserved": layers_ok, "encrypted_secrets_preserved": secrets_ok,
     }
     return evaluate_outcome(OutcomeSpec(
-        "backup_wipe_restore_preserves_encrypted_secrets_and_layers", "backup-restore",
-        recovered.elapsed_seconds, env.config.mttr_budget_seconds, not (layers_ok and secrets_ok),
+        name, category, recovered.elapsed_seconds, budget, not (layers_ok and secrets_ok),
         checks, f"layers={before_count}->{after_count}, secrets_status={secrets_probe.status}",
     ))
 

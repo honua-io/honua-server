@@ -47,9 +47,11 @@ class FakeClock:
 class FakeCommandAdapter:
     results: dict[str, HARNESS.CommandResult] = field(default_factory=dict)
     calls: list[tuple[str, ...]] = field(default_factory=list)
+    specs: list[HARNESS.CommandSpec] = field(default_factory=list)
 
     def run(self, spec) -> HARNESS.CommandResult:
         self.calls.append(spec.args)
+        self.specs.append(spec)
         joined = " ".join(spec.args)
         for token, result in self.results.items():
             if token in joined:
@@ -106,7 +108,7 @@ def _all_passing_routes() -> dict[tuple[str, str], list[HARNESS.HttpResponse]]:
             HARNESS.HttpResponse(200, "Ready"),
         ],
         ("GET", f"{rep}/healthz/ready"): [HARNESS.HttpResponse(200, "Ready")],
-        ("GET", f"{base}/rest/services?f=json"): [_ok({"count": 3, "version": "v2"})],
+        ("GET", f"{base}/rest/services?f=json"): [_ok({"count": 3, "version": "v2", "services": [{"name": "parcels"}], "folders": []})],
         ("GET", f"{rep}/rest/services?f=json"): [
             _ok({"count": 3, "version": "v1"}),
             _ok({"count": 3, "version": "v2"}),
@@ -207,14 +209,38 @@ class Day2ChaosScenarioTests(unittest.TestCase):
         base = "http://127.0.0.1:8080"
         http = _route_map(
             {
-                ("GET", f"{base}/rest/services?f=json"): [_ok({"count": 4}), _ok({"count": 4})],
+                ("GET", f"{base}/rest/services?f=json"): [_ok({"services": [{"name": "parcels"}], "folders": []})],
                 ("GET", f"{base}/healthz/ready"): [HARNESS.HttpResponse(200, "Ready")],
                 ("GET", f"{base}/api/v1/admin/connections"): [_ok({"decrypted": 3})],
             }
         )
-        outcome = HARNESS.scenario_backup_wipe_restore_secrets_and_layers(_make_env(http))
+        backup_sql = "SELECT 1;\n"
+        command = FakeCommandAdapter({"pg_dump": HARNESS.CommandResult(0, stdout=backup_sql)})
+        outcome = HARNESS.scenario_backup_wipe_restore_secrets_and_layers(_make_env(http, command))
         self.assertTrue(outcome.passed)
         self.assertFalse(outcome.data_loss)
+        restore = command.specs[-1]
+        self.assertEqual(restore.stdin, backup_sql)
+        self.assertIn("--single-transaction", restore.args)
+        self.assertIn("ON_ERROR_STOP=1", restore.args)
+        self.assertEqual(len(command.calls), 2)
+
+    def test_backup_failure_never_runs_restore(self) -> None:
+        url = "http://127.0.0.1:8080/rest/services?f=json"
+        http = _route_map({("GET", url): [_ok({"services": [{"name": "parcels"}], "folders": []})]})
+        command = FakeCommandAdapter({"pg_dump": HARNESS.CommandResult(1)})
+        outcome = HARNESS.scenario_backup_wipe_restore_secrets_and_layers(_make_env(http, command))
+        self.assertFalse(outcome.passed)
+        self.assertEqual(len(command.calls), 1)
+        self.assertIn("pg_dump", command.calls[0])
+
+    def test_backup_without_published_baseline_never_runs_commands(self) -> None:
+        url = "http://127.0.0.1:8080/rest/services?f=json"
+        http = _route_map({("GET", url): [_ok({"services": [], "folders": []})]})
+        command = FakeCommandAdapter()
+        outcome = HARNESS.scenario_backup_wipe_restore_secrets_and_layers(_make_env(http, command))
+        self.assertFalse(outcome.passed)
+        self.assertEqual(command.calls, [])
 
     def test_tmpfs_disk_full_returns_bounded_error_and_recovers(self) -> None:
         base = "http://127.0.0.1:8080"
@@ -320,7 +346,7 @@ class Day2ChaosGatingAndScorecardTests(unittest.TestCase):
         base = "http://127.0.0.1:8080"
         http = _route_map(
             {
-                ("GET", f"{base}/rest/services?f=json"): [_ok({"count": 4}), _ok({"count": 2})],
+                ("GET", f"{base}/rest/services?f=json"): [_ok({"services": [{"name": "parcels"}], "folders": []}), _ok({"services": [], "folders": []})],
                 ("GET", f"{base}/healthz/ready"): [HARNESS.HttpResponse(200, "Ready")],
                 ("GET", f"{base}/api/v1/admin/connections"): [_ok({"decrypted": 0})],
             }
