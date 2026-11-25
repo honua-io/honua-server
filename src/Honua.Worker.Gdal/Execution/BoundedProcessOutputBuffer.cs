@@ -96,6 +96,24 @@ internal sealed class BoundedProcessOutputBuffer
         }
     }
 
+    public void AppendText(string text)
+    {
+        lock (_sync)
+        {
+            if (_truncated)
+            {
+                return;
+            }
+
+            var take = Math.Min(text.Length, _maxChars - _builder.Length);
+            _builder.Append(text.AsSpan(0, take));
+            if (take < text.Length)
+            {
+                MarkTruncated();
+            }
+        }
+    }
+
     public override string ToString()
     {
         lock (_sync)

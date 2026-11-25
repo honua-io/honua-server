@@ -333,8 +333,6 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
 
         var (execution, process) = StartTrackedProcess(job, startInfo, ownedScratchDirectory);
 
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
         Log.ProcessLaunched(_logger, job.OperationId, executable, process.Id);
 
         _ = MonitorAsync(execution, process);
@@ -378,8 +376,6 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
         var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
         try
         {
-            process.OutputDataReceived += (_, e) => execution.AppendTail(e.Data);
-            process.ErrorDataReceived += (_, e) => execution.AppendTail(e.Data);
             EvictStaleTerminalExecution(job.OperationId);
 
             // Register before Start so a fast-exiting process cannot complete before it is observable.
@@ -424,9 +420,9 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
         {
             try
             {
+                await using var output = new SubprocessOutputCapture(process, execution.AppendTail, execution.AppendTail);
                 await process.WaitForExitAsync(execution.CancellationToken).ConfigureAwait(false);
-                // Ensure the async output readers flush before the tail is read.
-                await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+                await output.Completion.WaitAsync(execution.CancellationToken).ConfigureAwait(false);
                 execution.CompleteFromExit(process.ExitCode);
                 Log.ProcessExited(_logger, execution.OperationId, process.ExitCode);
             }

@@ -131,6 +131,11 @@ internal sealed class TiffIfdParser
                 : ReadUInt32(ifdData, entriesEnd, _isLittleEndian);
         }
 
+        if (nextIfdOffset < 0)
+        {
+            throw new InvalidDataException("BigTIFF next IFD offset is outside the supported range.");
+        }
+
         return (entries, nextIfdOffset);
     }
 
@@ -164,7 +169,7 @@ internal sealed class TiffIfdParser
 
     public long[] ReadLongArray(ReadOnlySpan<byte> data, int count, ushort type)
     {
-        var typeSize = TiffConstants.GetTypeSize(type);
+        var typeSize = GetArrayElementSize(type);
         ValidateArrayBounds(data.Length, count, typeSize);
         var result = new long[count];
 
@@ -173,11 +178,11 @@ internal sealed class TiffIfdParser
             var pos = i * typeSize;
             result[i] = type switch
             {
-                TiffConstants.TypeByte or TiffConstants.TypeAscii => data[pos],
+                TiffConstants.TypeByte or TiffConstants.TypeAscii or TiffConstants.TypeUndefined => data[pos],
                 TiffConstants.TypeShort => ReadUInt16(data, pos, _isLittleEndian),
                 TiffConstants.TypeLong => ReadUInt32(data, pos, _isLittleEndian),
                 TiffConstants.TypeLong8 => ReadInt64(data, pos, _isLittleEndian),
-                _ => ReadUInt32(data, pos, _isLittleEndian)
+                _ => throw new InvalidDataException("Unsupported TIFF integer array type.")
             };
         }
 
@@ -186,7 +191,7 @@ internal sealed class TiffIfdParser
 
     public int[] ReadIntArray(ReadOnlySpan<byte> data, int count, ushort type)
     {
-        var typeSize = TiffConstants.GetTypeSize(type);
+        var typeSize = GetArrayElementSize(type);
         ValidateArrayBounds(data.Length, count, typeSize);
         var result = new int[count];
 
@@ -199,7 +204,7 @@ internal sealed class TiffIfdParser
                 TiffConstants.TypeShort => ReadUInt16(data, pos, _isLittleEndian),
                 TiffConstants.TypeLong => (int)ReadUInt32(data, pos, _isLittleEndian),
                 TiffConstants.TypeLong8 => ReadBoundedInt32FromInt64(data, pos),
-                _ => (int)ReadUInt32(data, pos, _isLittleEndian)
+                _ => throw new InvalidDataException("Unsupported TIFF integer array type.")
             };
         }
 
@@ -217,6 +222,15 @@ internal sealed class TiffIfdParser
         return (int)value;
     }
 
+    private static int GetArrayElementSize(ushort type) => type switch
+    {
+        TiffConstants.TypeByte or TiffConstants.TypeAscii or TiffConstants.TypeUndefined => 1,
+        TiffConstants.TypeShort => 2,
+        TiffConstants.TypeLong => 4,
+        TiffConstants.TypeLong8 => 8,
+        _ => throw new InvalidDataException("Unsupported TIFF integer array type.")
+    };
+
     private static void ValidateArrayBounds(int dataLength, int count, int typeSize)
     {
         if (count < 0 || (long)count * typeSize > dataLength)
@@ -230,14 +244,14 @@ internal sealed class TiffIfdParser
     {
         Span<byte> inlineData = stackalloc byte[_isBigTiff ? 8 : 4];
         WriteInlineValue(inlineData, valueOrOffset);
-        return ReadLongArray(inlineData[..(count * TiffConstants.GetTypeSize(type))], count, type);
+        return ReadLongArray(inlineData, count, type);
     }
 
     public int[] ReadInlineIntArray(long valueOrOffset, int count, ushort type)
     {
         Span<byte> inlineData = stackalloc byte[_isBigTiff ? 8 : 4];
         WriteInlineValue(inlineData, valueOrOffset);
-        return ReadIntArray(inlineData[..(count * TiffConstants.GetTypeSize(type))], count, type);
+        return ReadIntArray(inlineData, count, type);
     }
 
     private IfdEntry ParseIfdEntry(ReadOnlySpan<byte> data, int offset)

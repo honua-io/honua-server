@@ -72,12 +72,9 @@ internal sealed partial class ProcessGdalCommandRunner(
             MaxOutputChars);
         var stderr = BoundedProcessOutputBuffer.CreateWithTruncationMarker();
 
-        process.OutputDataReceived += (_, e) => stdout.AppendLine(e.Data);
-        process.ErrorDataReceived += (_, e) => stderr.AppendLine(e.Data);
+        await RunCapturedProcessAsync(process,
+            new ProcessCapture(nativeEntry, stdout.AppendText, stderr.AppendText), cancellationToken).ConfigureAwait(false);
 
-        await RunProcessAsync(process, nativeEntry, cancellationToken).ConfigureAwait(false);
-
-        // Ensure async stream readers flush before the buffers are read.
         await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
 
         var result = BoundedProcessOutputBuffer.BuildCommandResult(process.ExitCode, stdout, stderr);
@@ -86,17 +83,27 @@ internal sealed partial class ProcessGdalCommandRunner(
         return result;
     }
 
-    internal static async Task RunProcessAsync(
+    private sealed record ProcessCapture(
+        NativeEntryQualification? NativeEntry,
+        Action<string> StandardOutput,
+        Action<string> StandardError);
+
+    internal static Task RunProcessAsync(
         Process process, NativeEntryQualification? nativeEntry, CancellationToken cancellationToken)
+        => RunCapturedProcessAsync(process, new ProcessCapture(nativeEntry, _ => { }, _ => { }), cancellationToken);
+
+    private static async Task RunCapturedProcessAsync(
+        Process process, ProcessCapture capture, CancellationToken cancellationToken)
     {
+        var nativeEntry = capture.NativeEntry;
         try
         {
             if (!process.Start())
             {
                 throw new InvalidOperationException("Failed to start the GDAL tool.");
             }
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
+            await using var output = new SubprocessOutputCapture(
+                process, capture.StandardOutput, capture.StandardError);
             if (nativeEntry is not null)
             {
                 await nativeEntry.WaitAsync(process, cancellationToken).ConfigureAwait(false);
@@ -106,6 +113,7 @@ internal sealed partial class ProcessGdalCommandRunner(
             cancellationToken.ThrowIfCancellationRequested();
             nativeEntry?.Release();
             await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            await output.Completion.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
         catch
         {

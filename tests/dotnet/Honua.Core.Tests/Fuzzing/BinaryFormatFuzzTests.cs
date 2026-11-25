@@ -137,6 +137,31 @@ public sealed partial class BinaryFormatFuzzTests
     }
 
     [UnitTest]
+    public void TiffArrayReaders_UnsupportedSmallElementTypes_RejectBeforeReading()
+    {
+        var (parser, _) = TiffIfdParser.ParseHeader([0x49, 0x49, 0x2A, 0x00, 8, 0, 0, 0]);
+        foreach (var type in new ushort[] { TiffConstants.TypeSByte, TiffConstants.TypeSShort })
+        {
+            Action readLong = () => parser.ReadLongArray(new byte[2], 1, type);
+            Action readInt = () => parser.ReadIntArray(new byte[2], 1, type);
+            readLong.Should().Throw<InvalidDataException>();
+            readInt.Should().Throw<InvalidDataException>();
+        }
+    }
+
+    [UnitTest]
+    public void ParseIfd_NegativeBigTiffNextOffset_RejectsInvalidChain()
+    {
+        var (parser, _) = TiffIfdParser.ParseHeader(BuildBigTiffHeaderAndIfd());
+        var ifd = new byte[16];
+        Array.Fill(ifd, (byte)0xFF, 8, 8);
+
+        Action parse = () => parser.ParseIfd(ifd);
+
+        parse.Should().Throw<InvalidDataException>();
+    }
+
+    [UnitTest]
     public async Task CogTiffParser_CyclicIfdAndMalformedHeaders_RejectWithoutInfiniteLoop()
     {
         var cyclicTiff = BuildClassicTiff(nextIfdOffset: 8);

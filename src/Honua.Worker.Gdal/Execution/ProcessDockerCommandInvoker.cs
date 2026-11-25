@@ -131,9 +131,6 @@ internal sealed partial class ProcessDockerCommandInvoker(ILogger<ProcessDockerC
             BoundedProcessOutputBuffer.DefaultStandardOutputMaxChars);
         var stderr = BoundedProcessOutputBuffer.CreateWithTruncationMarker();
 
-        process.OutputDataReceived += (_, e) => stdout.AppendLine(e.Data);
-        process.ErrorDataReceived += (_, e) => stderr.AppendLine(e.Data);
-
         if (!process.Start())
         {
             if (throwIfStartFails)
@@ -144,12 +141,12 @@ internal sealed partial class ProcessDockerCommandInvoker(ILogger<ProcessDockerC
             return (-1, "", "", false);
         }
 
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
+        await using var output = new SubprocessOutputCapture(process, stdout.AppendText, stderr.AppendText);
 
         try
         {
             await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            await output.Completion.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -176,20 +173,18 @@ internal sealed partial class ProcessDockerCommandInvoker(ILogger<ProcessDockerC
             {
                 StartInfo = CreateForceRemoveStartInfo(executable, containerName),
             };
-            rmProcess.OutputDataReceived += static (_, _) => { };
-            rmProcess.ErrorDataReceived += static (_, _) => { };
             if (!rmProcess.Start())
             {
                 return;
             }
 
-            rmProcess.BeginOutputReadLine();
-            rmProcess.BeginErrorReadLine();
+            await using var output = new SubprocessOutputCapture(rmProcess, _ => { }, _ => { });
 
             using var cleanupTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             try
             {
                 await rmProcess.WaitForExitAsync(cleanupTimeout.Token).ConfigureAwait(false);
+                await output.Completion.WaitAsync(cleanupTimeout.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {

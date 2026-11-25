@@ -1,7 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Diagnostics;
 using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Subprocesses;
 using Honua.TestKit.Attributes;
 using Honua.Worker.Gdal.Execution;
 
@@ -85,6 +87,41 @@ public sealed class BoundedProcessOutputBufferTests
         result.ExitCode.Should().Be(137);
         result.StandardOutputTruncated.Should().BeTrue();
         result.StandardError.Should().Contain("command failed");
+    }
+
+    [UnitTest]
+    public async Task Capture_LongUnterminatedOutput_DeliversBoundedChunksAndDrainsToExit()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var process = new Process
+        {
+            StartInfo = new ProcessStartInfo("/bin/sh")
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                ArgumentList = { "-c", "head -c 131072 /dev/zero | tr '\\0' x" }
+            }
+        };
+        var stdout = BoundedProcessOutputBuffer.CreateWithoutTruncationMarker(64);
+        var largestChunk = 0;
+        process.Start();
+        await using var capture = new SubprocessOutputCapture(process, chunk =>
+        {
+            largestChunk = Math.Max(largestChunk, chunk.Length);
+            stdout.AppendText(chunk);
+        }, _ => { });
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        await capture.Completion.WaitAsync(TimeSpan.FromSeconds(10));
+
+        largestChunk.Should().BeInRange(1, 4096);
+        stdout.Length.Should().Be(64);
+        stdout.IsTruncated.Should().BeTrue();
+        process.ExitCode.Should().Be(0);
     }
 
 }
