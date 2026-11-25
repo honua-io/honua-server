@@ -52,7 +52,7 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
 
         var sql = typeof(PostgresStorageMappedFeatureReader)
             .GetMethod("BuildCountSql", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(reader, [query])!
+            .Invoke(reader, [query, Type.Missing])!
             .ToString()!;
 
         sql.Should().Contain("SELECT COUNT(*)::bigint FROM (SELECT DISTINCT");
@@ -67,7 +67,7 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
         var reader = CreateReader(CreateResource());
         var sql = typeof(PostgresStorageMappedFeatureReader)
             .GetMethod("BuildCountSql", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(reader, [new FeatureQuery()])!
+            .Invoke(reader, [new FeatureQuery(), Type.Missing])!
             .ToString()!;
 
         sql.Should().Contain("SELECT COUNT(*)::bigint FROM");

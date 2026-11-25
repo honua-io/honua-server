@@ -205,7 +205,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             }
         }
 
-        var countOptions = new CountExecutionOptions(IsAssociatedFeatureRead: true, cancellationToken);
+        var countOptions = new CountExecutionOptions(CountPurpose.FeatureRead, cancellationToken);
         var totalCount = await ExecuteCountOnConnectionAsync(connection, query, countOptions).ConfigureAwait(false);
         if (!items.IsDefault)
         {
@@ -278,12 +278,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         CancellationToken cancellationToken = default)
     {
         query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
-        return await CountCoreAsync(query, isAssociatedFeatureRead: false, cancellationToken).ConfigureAwait(false);
+        return await CountCoreAsync(query, cancellationToken).ConfigureAwait(false);
     }
 
-    private SqlBuilder BuildCountSql(FeatureQuery query, bool usePointEnvelopePredicate = false)
+    private SqlBuilder BuildCountSql(FeatureQuery query, CountPredicate predicate = CountPredicate.Canonical)
     {
-        var sql = new SqlBuilder { UsePointEnvelopeCountFilter = usePointEnvelopePredicate };
+        var sql = new SqlBuilder { UsePointEnvelopeCountFilter = predicate == CountPredicate.PointEnvelope };
         if (!query.Distinct)
         {
             sql.Append(CultureInfo.InvariantCulture, $"SELECT COUNT(*)::bigint FROM {BuildFeatureSource(query, sql)}");
@@ -302,13 +302,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     }
 
     private async Task<long> CountCoreAsync(
-        FeatureQuery query, bool isAssociatedFeatureRead, CancellationToken cancellationToken)
+        FeatureQuery query, CancellationToken cancellationToken)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         return await ExecuteCountOnConnectionAsync(
             connection,
             query,
-            new CountExecutionOptions(isAssociatedFeatureRead, cancellationToken)).ConfigureAwait(false);
+            new CountExecutionOptions(CountPurpose.Standalone, cancellationToken)).ConfigureAwait(false);
     }
 
     public async Task<FeatureExtent?> GetExtentAsync(
@@ -452,7 +452,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         }
 
         await using var session = await OpenFeatureReadSessionAsync(
-            query, new FeatureReadOpenOptions(ProbeLimit: true, AllowSerialPlan: true), cancellationToken).ConfigureAwait(false);
+            query, new FeatureReadOpenOptions(ReadLimit.Probe, ReadPlanning.SerialEligible), cancellationToken).ConfigureAwait(false);
         using var rows = await ReadFeatureRowsAsync(session, cancellationToken).ConfigureAwait(false);
         if (rows.Count == 0)
         {
@@ -471,7 +471,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     {
         query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
         await using var session = await OpenFeatureReadSessionAsync(
-            query, new FeatureReadOpenOptions(ProbeLimit: false, AllowSerialPlan: false), cancellationToken).ConfigureAwait(false);
+            query, new FeatureReadOpenOptions(ReadLimit.Requested, ReadPlanning.Default), cancellationToken).ConfigureAwait(false);
         var reader = session.Reader!;
         var rowContext = new MappedFeatureRowContext
         {
@@ -522,7 +522,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     {
         await using var session = await OpenFeatureReadSessionAsync(
             query,
-            new FeatureReadOpenOptions(ProbeLimit: false, AllowSerialPlan: true, BorrowedConnection: borrowedConnection),
+            new FeatureReadOpenOptions(ReadLimit.Requested, ReadPlanning.SerialEligible, BorrowedConnection: borrowedConnection),
             cancellationToken).ConfigureAwait(false);
         using var rows = await ReadFeatureRowsAsync(session, cancellationToken).ConfigureAwait(false);
         return rows.ToImmutable(rows.Count);
@@ -834,7 +834,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         if (query.SpatialFilter.HasValue && _geometryColumn != null)
         {
-            conditions.Add(BuildSpatialFilter(query, sql));
+            conditions.Add(sql.UsePointEnvelopeCountFilter
+                ? BuildPointEnvelopeCountFilter(query, sql)
+                : BuildSpatialFilter(query, sql));
         }
 
         if (query.TemporalFilter.HasValue)
@@ -1230,11 +1232,6 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
     private string BuildSpatialFilter(FeatureQuery query, SqlBuilder sql)
     {
-        if (sql.UsePointEnvelopeCountFilter)
-        {
-            return BuildPointEnvelopeCountFilter(query, sql);
-        }
-
         var filter = query.SpatialFilter!.Value;
         var geometryColumn = $"{_geometryColumn}::geometry";
         if (filter.SpatialRelationship == SpatialRelationship.NearestNeighbor)

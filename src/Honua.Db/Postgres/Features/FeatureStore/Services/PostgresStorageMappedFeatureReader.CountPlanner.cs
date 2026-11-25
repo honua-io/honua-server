@@ -15,10 +15,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 {
     private volatile bool _hasNonPointGeometry;
 
+    private enum CountPurpose { Standalone, FeatureRead }
+    private enum CountPredicate { Canonical, PointEnvelope }
+
     private readonly record struct CountExecutionOptions(
-        bool IsAssociatedFeatureRead,
+        CountPurpose Purpose,
         CancellationToken CancellationToken,
-        bool UsePointEnvelope = false);
+        CountPredicate Predicate = CountPredicate.Canonical);
 
     private bool ShouldUseSerialSourceSpatialCount(FeatureQuery query, bool isAssociatedFeatureRead) =>
         _preferSerialSourceSpatialCounts is { } preferSerial
@@ -57,7 +60,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         !_hasNonPointGeometry &&
         !query.IncludeNullGeometry &&
         CanUseScopedSourceSpatialCount(query) &&
-        query.SpatialFilter is { AntimeridianSplit: false } filter &&
+        query.SpatialFilter is { AntimeridianSplit: false, SpatialRelationship: SpatialRelationship.Intersects } filter &&
         (filter.Srid ?? _storageSrid) == _storageSrid &&
         query.SpatialFilterDatumTransformation is null;
 
@@ -88,7 +91,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         var usePointEnvelope = connection.Transaction is null && CanUsePointEnvelopeCountPredicate(query);
         try
         {
-            return await ExecuteCountSqlAsync(connection, query, options with { UsePointEnvelope = usePointEnvelope })
+            return await ExecuteCountSqlAsync(connection, query, options with { Predicate = usePointEnvelope ? CountPredicate.PointEnvelope : CountPredicate.Canonical })
                 .ConfigureAwait(false);
         }
         catch (PostgresException ex) when (
@@ -97,7 +100,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             IsNonPointGeometryCountError(ex))
         {
             _hasNonPointGeometry = true;
-            return await ExecuteCountSqlAsync(connection, query, options with { UsePointEnvelope = false })
+            return await ExecuteCountSqlAsync(connection, query, options with { Predicate = CountPredicate.Canonical })
                 .ConfigureAwait(false);
         }
     }
@@ -107,9 +110,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         FeatureQuery query,
         CountExecutionOptions options)
     {
-        var sql = BuildCountSql(query, options.UsePointEnvelope);
+        var sql = BuildCountSql(query, options.Predicate);
         // A caller-owned transaction would retain SET LOCAL beyond this count.
-        var useSerialPlan = ShouldUseSerialSourceSpatialCount(query, options.IsAssociatedFeatureRead);
+        var useSerialPlan = ShouldUseSerialSourceSpatialCount(query, options.Purpose == CountPurpose.FeatureRead);
         var disableJit = ShouldDisableJitForSpatialCount(query);
         if (connection.Transaction is null && (useSerialPlan || disableJit))
         {

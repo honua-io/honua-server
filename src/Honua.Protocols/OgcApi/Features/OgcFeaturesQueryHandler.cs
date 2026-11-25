@@ -340,6 +340,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
             var linkTemplate = includeFeatureLinks
                 ? OgcFeatureLinkTemplate.Create(request, new(collectionId, outputFormat))
                 : null;
+            var useDirectFeatureWrite = useNativeGeoJson && linkTemplate is null;
             QueryResult<GmlFeature>? gmlResult = null;
             QueryResult<Feature>? featureResult = null;
             QueryResult<EncodedGeoJsonFeature>? encodedResult = null;
@@ -434,23 +435,11 @@ internal sealed partial class OgcFeaturesQueryHandler(
             else
             {
                 featureResult = await featureReader.QueryAsync(layerId, query, cancellationToken);
-                if (!CanUseDirectFeatureWrite(useNativeGeoJson, outputFormat, linkTemplate))
+                if (!useDirectFeatureWrite)
                 {
-                    features = featureResult.Value.Items
-                        .Select(feature =>
-                        {
-                            ImmutableArray<Link>? links = linkTemplate?.Build(
-                                OgcFeatureIdentifierResolver.FormatPublicId(feature, resource));
-                            return ToOgcFeature(
-                                feature,
-                                resource,
-                                outputAxisOrder,
-                                _geometryServices,
-                                projectedProperties,
-                                links,
-                                featureSchema ??= new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false));
-                        })
-                        .ToArray();
+                    features = MaterializeDirectFeatures(featureResult.Value.Items,
+                        new DirectFeaturePayloadContext(resource, outputAxisOrder, _geometryServices)
+                        { ProjectedProperties = projectedProperties }, linkTemplate);
                 }
             }
             stopwatch.Stop();
@@ -470,7 +459,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
             var numberReturned = pagedRawPointResult?.Items.Length
                                  ?? pagedRawResult?.Items.Length
                                  ?? gmlResult?.Items.Length
-                                 ?? (featureResult.HasValue && CanUseDirectFeatureWrite(useNativeGeoJson, outputFormat, linkTemplate)
+                                 ?? (featureResult.HasValue && useDirectFeatureWrite
                                      ? featureResult.Value.Items.Length
                                      : features.Length);
             if (gmlResult.HasValue)
@@ -526,17 +515,12 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 return await CreateRawCollectionResultAsync(context, payload, cacheTarget);
             }
 
-            if (featureResult.HasValue && CanUseDirectFeatureWrite(useNativeGeoJson, outputFormat, linkTemplate))
+            if (featureResult.HasValue && useDirectFeatureWrite)
             {
                 var payload = CreateDirectFeatureCollectionPayload(
                     featureResult.Value.Items,
-                    new DirectFeaturePayloadContext(
-                        resource,
-                        outputAxisOrder,
-                        _geometryServices,
-                        projectedProperties,
-                        links,
-                        queryTotalCount));
+                    new DirectFeaturePayloadContext(resource, outputAxisOrder, _geometryServices)
+                    { ProjectedProperties = projectedProperties, Links = links, NumberMatched = queryTotalCount });
                 return await CreateRawCollectionResultAsync(context, payload, cacheTarget);
             }
 
@@ -938,14 +922,14 @@ internal sealed partial class OgcFeaturesQueryHandler(
         ImmutableHashSet<string>? projectedProperties = null,
         ImmutableArray<Link>? links = null,
         GeoJsonFeatureBaseBuilder.PreparedSchema? schema = null)
-        => OmitHiddenIdentifierProperty(OgcGeoJsonFeatureBuilder.Create(
+        => OgcGeoJsonFeatureBuilder.Create(
             feature,
             resource,
             axisOrder,
             geometryServices,
             projectedProperties,
             links: links,
-            schema: schema), resource, schema);
+            schema: schema);
 
     private static GeoJsonFeature ToOgcFeature(
         EncodedGeoJsonFeature feature,
@@ -955,34 +939,14 @@ internal sealed partial class OgcFeaturesQueryHandler(
         ImmutableHashSet<string>? projectedProperties = null,
         ImmutableArray<Link>? links = null,
         GeoJsonFeatureBaseBuilder.PreparedSchema? schema = null)
-        => OmitHiddenIdentifierProperty(OgcGeoJsonFeatureBuilder.Create(
+        => OgcGeoJsonFeatureBuilder.Create(
             feature,
             resource,
             axisOrder,
             geometryServices,
             projectedProperties,
             links: links,
-            schema: schema), resource, schema);
-
-    private static GeoJsonFeature OmitHiddenIdentifierProperty(
-        GeoJsonFeature feature,
-        MetadataV2Object resource,
-        GeoJsonFeatureBaseBuilder.PreparedSchema? schema = null)
-    {
-        // The shared builder preserves custom identifier properties. Publisher visibility
-        // still applies to that attribute; the top-level feature identity remains intact.
-        var hiddenIdName = schema is not null
-            ? schema.HiddenPrimaryIdFieldName
-            : resource.FindPrimaryIdField() is { Hidden: true } identifier
-                ? identifier.Name
-                : null;
-        if (hiddenIdName is not null)
-        {
-            feature.Properties.Remove(hiddenIdName);
-        }
-
-        return feature;
-    }
+            schema: schema);
 
     private static ImmutableHashSet<string> GetHiddenFields(MetadataV2Object resource)
         => resource.SchemaFields.Where(field => field.Hidden)

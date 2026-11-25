@@ -18,36 +18,37 @@ internal sealed partial class OgcFeaturesQueryHandler
     private readonly record struct DirectFeaturePayloadContext(
         MetadataV2Object Resource,
         AxisOrder AxisOrder,
-        OgcFeaturesGeometryServices GeometryServices,
-        ImmutableHashSet<string>? ProjectedProperties,
-        ImmutableArray<Link> Links,
-        long? NumberMatched);
-
-    private readonly record struct DirectPropertyField(
-        string Name,
-        JsonEncodedText EncodedName,
-        bool IsObjectIdField);
+        OgcFeaturesGeometryServices GeometryServices)
+    {
+        public ImmutableHashSet<string>? ProjectedProperties { get; init; }
+        public ImmutableArray<Link> Links { get; init; }
+        public long? NumberMatched { get; init; }
+    }
 
     private sealed record DirectFeatureWritePlan(
-        GeoJsonFeatureBaseBuilder.PreparedSchema Schema,
-        DirectPropertyField[] Fields,
-        MetadataV2Object Resource,
-        AxisOrder AxisOrder,
-        OgcFeaturesGeometryServices GeometryServices);
+        GeoJsonFeatureBaseBuilder.PropertyWritePlan Properties,
+        DirectFeaturePayloadContext Context);
 
-    private static bool CanUseDirectFeatureWrite(
-        bool useNativeGeoJson,
-        string outputFormat,
-        OgcFeatureLinkTemplate? linkTemplate) =>
-        useNativeGeoJson &&
-        linkTemplate is null &&
-        !string.Equals(outputFormat, MediaTypes.Html, StringComparison.OrdinalIgnoreCase);
+    private GeoJsonFeature[] MaterializeDirectFeatures(
+        ImmutableArray<Feature> features,
+        DirectFeaturePayloadContext context,
+        OgcFeatureLinkTemplate? linkTemplate)
+    {
+        var schema = new GeoJsonFeatureBaseBuilder.PreparedSchema(context.Resource, false);
+        return features.Select(feature => ToOgcFeature(
+            feature, context.Resource, context.AxisOrder, context.GeometryServices,
+            context.ProjectedProperties,
+            linkTemplate?.Build(OgcFeatureIdentifierResolver.FormatPublicId(feature, context.Resource)),
+            schema)).ToArray();
+    }
 
     private static OgcCollectionPayload CreateDirectFeatureCollectionPayload(
         ImmutableArray<Feature> features,
         DirectFeaturePayloadContext context)
     {
-        var plan = BuildDirectFeatureWritePlan(context);
+        var schema = new GeoJsonFeatureBaseBuilder.PreparedSchema(context.Resource, includeAdditionalAttributes: false);
+        var plan = new DirectFeatureWritePlan(
+            OgcGeoJsonFeatureBuilder.PreparePropertyWritePlan(schema, context.ProjectedProperties), context);
         var estimatedCapacity = Math.Max(4096, (features.Length * 320) + 512);
         var buffer = new ArrayBufferWriter<byte>(estimatedCapacity);
         using var writer = new Utf8JsonWriter(buffer);
@@ -64,45 +65,6 @@ internal sealed partial class OgcFeaturesQueryHandler
             new CollectionFooter(features.Length, context.Links, context.NumberMatched));
     }
 
-    private static DirectFeatureWritePlan BuildDirectFeatureWritePlan(DirectFeaturePayloadContext context)
-    {
-        var schema = new GeoJsonFeatureBaseBuilder.PreparedSchema(context.Resource, includeAdditionalAttributes: false);
-        var objectIdFieldName = schema.ObjectIdFieldName;
-        var includeObjectId = !objectIdFieldName.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase) &&
-            (context.ProjectedProperties is null || context.ProjectedProperties.Contains(objectIdFieldName));
-        var hiddenIdName = schema.HiddenPrimaryIdFieldName;
-
-        var fields = new List<DirectPropertyField>(schema.VisibleFields.Length + 1);
-        var hasObjectIdField = false;
-        foreach (var field in schema.VisibleFields)
-        {
-            var fieldName = field.Name;
-            var isObjectIdField = fieldName.Equals(objectIdFieldName, StringComparison.OrdinalIgnoreCase);
-            if ((isObjectIdField && !includeObjectId) ||
-                (hiddenIdName is not null && fieldName.Equals(hiddenIdName, StringComparison.OrdinalIgnoreCase)) ||
-                (context.ProjectedProperties is not null && !context.ProjectedProperties.Contains(fieldName)))
-            {
-                continue;
-            }
-
-            hasObjectIdField |= isObjectIdField;
-            fields.Add(new DirectPropertyField(fieldName, JsonEncodedText.Encode(fieldName), isObjectIdField));
-        }
-
-        if (includeObjectId && !hasObjectIdField &&
-            (hiddenIdName is null || !objectIdFieldName.Equals(hiddenIdName, StringComparison.OrdinalIgnoreCase)))
-        {
-            fields.Add(new DirectPropertyField(objectIdFieldName, JsonEncodedText.Encode(objectIdFieldName), true));
-        }
-
-        return new DirectFeatureWritePlan(
-            schema,
-            [.. fields],
-            context.Resource,
-            context.AxisOrder,
-            context.GeometryServices);
-    }
-
     private static void WriteDirectFeature(
         Utf8JsonWriter writer,
         Feature feature,
@@ -111,7 +73,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         writer.WriteStartObject();
         writer.WriteString("type", "Feature");
         writer.WritePropertyName("id");
-        WriteDirectValue(writer, OgcFeatureIdentifierResolver.GetPublicId(feature, plan.Resource));
+        WriteDirectValue(writer, OgcFeatureIdentifierResolver.GetPublicId(feature, plan.Context.Resource));
         writer.WritePropertyName("geometry");
         WriteDirectGeometry(writer, feature.Geometry, plan);
         writer.WritePropertyName("properties");
@@ -124,12 +86,12 @@ internal sealed partial class OgcFeaturesQueryHandler
         byte[]? wkb,
         DirectFeatureWritePlan plan)
     {
-        if (plan.GeometryServices.TryWriteWkbPoint(writer, wkb, plan.AxisOrder))
+        if (plan.Context.GeometryServices.TryWriteWkbPoint(writer, wkb, plan.Context.AxisOrder))
         {
             return;
         }
 
-        var geometry = plan.GeometryServices.ConvertWkbToSimpleGeometry(wkb, plan.AxisOrder);
+        var geometry = plan.Context.GeometryServices.ConvertWkbToSimpleGeometry(wkb, plan.Context.AxisOrder);
         if (geometry is null)
         {
             writer.WriteNullValue();
@@ -145,19 +107,19 @@ internal sealed partial class OgcFeaturesQueryHandler
         DirectFeatureWritePlan plan)
     {
         writer.WriteStartObject();
-        var attributes = feature.Attributes;
-        foreach (var field in plan.Fields)
+        foreach (var field in plan.Properties.Fields)
         {
-            if (attributes.TryGetValue(field.Name, out var rawValue))
+            if (plan.Properties.Read(feature, field) is { } property)
             {
-                writer.WritePropertyName(field.EncodedName);
-                WriteDirectValue(writer, GeoJsonFeatureBaseBuilder.CoerceProperty(field.Name, rawValue, plan.Schema));
+                writer.WritePropertyName(field.JsonName);
+                WriteDirectValue(writer, property.Value);
             }
-            else if (field.IsObjectIdField)
-            {
-                writer.WritePropertyName(field.EncodedName);
-                writer.WriteNumberValue(feature.Id);
-            }
+        }
+
+        if (plan.Properties.IdentifierFallback is { } identifier)
+        {
+            writer.WritePropertyName(identifier.JsonName);
+            WriteDirectValue(writer, feature.Id);
         }
 
         writer.WriteEndObject();

@@ -62,4 +62,52 @@ public sealed class OgcGeoJsonProjectionTests
         explicitIdentifier.Properties.Should().ContainKey("public_id").WhoseValue.Should().Be(publicIdentifier);
         Create(null).Properties.Should().ContainKey("public_id").WhoseValue.Should().Be(publicIdentifier);
     }
+
+    [Fact]
+    public void CreateProperties_SparseProjectedRow_PreservesCanonicalFallbackAndCoercion()
+    {
+        var resource = new MetadataV2Object
+        {
+            SchemaFields =
+            [
+                new() { Name = "public_id", Type = MetadataV2FieldType.BigInteger, SemanticRoles = ["id.primary"] },
+                new() { Name = "date", Type = MetadataV2FieldType.Date },
+                new() { Name = "secret", Type = MetadataV2FieldType.String, Hidden = true },
+                new() { Name = "unselected", Type = MetadataV2FieldType.String }
+            ]
+        };
+        var feature = Feature.Create(7, null, new Dictionary<string, object?>
+        { ["date"] = 0L, ["secret"] = "private", ["unselected"] = "omit", ["extra"] = "omit" }.ToImmutableDictionary());
+        var schema = new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false);
+        var projection = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "public_id", "date", "secret", "extra" };
+
+        var properties = OgcGeoJsonFeatureBuilder.CreateProperties(feature, schema, projection);
+
+        properties.Should().HaveCount(2);
+        properties.Should().Contain("public_id", 7L).And.Contain("date", "1970-01-01");
+        var plan = OgcGeoJsonFeatureBuilder.PreparePropertyWritePlan(schema, projection);
+        var plannedProperties = plan.Fields.Select(field => plan.Read(feature, field)!.Value)
+            .ToDictionary(property => property.Key, property => property.Value);
+        plannedProperties.Should().BeEquivalentTo(properties);
+        plan.IdentifierFallback.Should().BeNull();
+        OgcGeoJsonFeatureBuilder.CreateProperties(feature, schema, new HashSet<string> { "date" })
+            .Should().ContainSingle().Which.Key.Should().Be("date");
+    }
+
+    [Fact]
+    public void CreateProperties_HiddenIdentifier_OmitsIdentifierFallback()
+    {
+        var resource = new MetadataV2Object
+        {
+            SchemaFields =
+            [new() { Name = "public_id", Type = MetadataV2FieldType.String, SemanticRoles = ["id.primary"], Hidden = true }]
+        };
+        var feature = Feature.Create(7, null, ImmutableDictionary<string, object?>.Empty);
+        var schema = new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false);
+
+        OgcGeoJsonFeatureBuilder.CreateProperties(feature, schema, null).Should().BeEmpty();
+        var plan = OgcGeoJsonFeatureBuilder.PreparePropertyWritePlan(schema, null);
+        plan.Fields.Should().BeEmpty();
+        plan.IdentifierFallback.Should().BeNull();
+    }
 }
