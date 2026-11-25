@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import urllib.error
 import urllib.request
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 _SCRIPT_DIR = str(Path(__file__).resolve().parent)
@@ -26,6 +27,8 @@ from day2_chaos_scenarios import (
     HttpResponse,
     ScenarioConfig,
     ScenarioOutcome,
+    compose_run,
+    validate_rotation_tokens,
     scenario_backup_wipe_restore_secrets_and_layers,
     scenario_cold_start_postgres_delayed,
     scenario_concurrent_replicas_migration_lock,
@@ -70,7 +73,8 @@ class SubprocessCommandAdapter:
     def run(self, spec: CommandSpec) -> CommandResult:
         res = subprocess.run(
             list(spec.args), capture_output=True, text=True,
-            timeout=spec.timeout_seconds, check=False,
+            timeout=spec.timeout_seconds, check=False, input=spec.stdin,
+            env={**os.environ, **spec.environment},
         )
         return CommandResult(res.returncode, res.stdout, res.stderr)
 
@@ -123,6 +127,7 @@ def build_scorecard(
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario", default="all", choices=["all", *SCENARIOS.keys()])
+    parser.add_argument("--jwks-tokens", type=Path, help="Private JSON file with rotated_token and five unknown_kid_tokens, signed by the test issuer with configured claims for its next rotation")
     parser.add_argument("--image", default="honua-server:local", help="Honua Server image tag")
     parser.add_argument("--compose-file", default="docker-compose.yml", help="Compose file path")
     parser.add_argument("--base-url", default="http://127.0.0.1:8080", help="Primary server URL")
@@ -130,6 +135,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--mttr-budget-seconds", type=float, default=30.0)
     parser.add_argument("--scorecard", type=Path, help="Optional JSON scorecard output path")
     return parser.parse_args(argv)
+
+
+def verify_deployment_image(env: ChaosEnvironment) -> None:
+    started = compose_run(env, ("up", "-d", "--no-deps", "--force-recreate", "--no-build", "honua"))
+    containers = compose_run(env, ("ps", "-q", "honua"))
+    requested = env.command.run(CommandSpec(("docker", "image", "inspect", "--format", "{{.Id}}", env.config.image)))
+    ids = containers.stdout.split()
+    if started.returncode or containers.returncode or requested.returncode or not ids or not requested.stdout.strip():
+        raise RuntimeError("Cannot verify the requested deployment image")
+    for container in ids:
+        actual = env.command.run(CommandSpec(("docker", "inspect", "--format", "{{.Image}}", container)))
+        if actual.returncode or actual.stdout.strip() != requested.stdout.strip():
+            raise RuntimeError("Running deployment does not match the requested image")
 
 
 def main(argv: list[str] | None = None, env: ChaosEnvironment | None = None) -> int:
@@ -141,9 +159,20 @@ def main(argv: list[str] | None = None, env: ChaosEnvironment | None = None) -> 
         replica_url=args.replica_url.rstrip("/"),
         mttr_budget_seconds=args.mttr_budget_seconds,
     )
+    if args.jwks_tokens:
+        tokens = json.loads(args.jwks_tokens.read_text(encoding="utf-8"))
+        config = replace(config, rotated_token=tokens["rotated_token"],
+                         unknown_kid_tokens=tuple(tokens["unknown_kid_tokens"]))
+    elif env is not None:
+        config = replace(config, rotated_token=env.config.rotated_token,
+                         unknown_kid_tokens=env.config.unknown_kid_tokens)
     active_env = env or ChaosEnvironment(
         config=config, command=SubprocessCommandAdapter(), http=UrllibHttpAdapter(),
     )
+    active_env = replace(active_env, config=config)
+    if args.scenario in {"all", "jwks_key_rotation_auto_refreshes_rate_limited"}:
+        validate_rotation_tokens(config)
+    verify_deployment_image(active_env)
     outcomes = run_suite(active_env, args.scenario)
     scorecard = build_scorecard(config, outcomes, active_env.clock.utc_iso())
     rendered = json.dumps(scorecard, indent=2, sort_keys=True)

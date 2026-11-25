@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import time
 from collections.abc import Callable
@@ -23,6 +24,8 @@ def utc_now_iso() -> str:
 class CommandSpec:
     args: tuple[str, ...]
     timeout_seconds: float = 60.0
+    stdin: str | None = None
+    environment: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -58,6 +61,8 @@ class ScenarioConfig:
     mttr_budget_seconds: float = 30.0
     poll_interval_seconds: float = 0.5
     max_wait_seconds: float = 60.0
+    rotated_token: str = ""
+    unknown_kid_tokens: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -124,12 +129,15 @@ class ChaosEnvironment:
     clock: ClockAdapter = field(default_factory=ClockAdapter)
 
 
-def compose_run(env: ChaosEnvironment, subargs: tuple[str, ...]) -> CommandResult:
-    return env.command.run(CommandSpec(("docker", "compose", "-f", env.config.compose_file, *subargs)))
+def compose_run(env: ChaosEnvironment, subargs: tuple[str, ...], stdin: str | None = None) -> CommandResult:
+    return env.command.run(CommandSpec(
+        ("docker", "compose", "-f", env.config.compose_file, *subargs),
+        stdin=stdin, environment={"HONUA_SERVER_IMAGE": env.config.image},
+    ))
 
 
 def psql_exec(env: ChaosEnvironment, sql: str) -> CommandResult:
-    return compose_run(env, ("exec", "-T", "postgres", "psql", "-U", PG_USER, "-d", PG_DB, "-Atc", sql))
+    return compose_run(env, ("exec", "-T", "postgres", "psql", "-U", PG_USER, "-d", PG_DB, "-v", "ON_ERROR_STOP=1", "-Atc", sql))
 
 
 def http_get(env: ChaosEnvironment, url: str) -> HttpResponse:
@@ -151,6 +159,19 @@ def _load_json_dict(body: str) -> dict[str, object]:
 def parse_json_int(body: str, key: str, default: int = -1) -> int:
     value = _load_json_dict(body).get(key)
     return value if isinstance(value, int) and not isinstance(value, bool) else default
+
+
+def catalog_count(body: str) -> int:
+    payload = _load_json_dict(body)
+    services, folders = payload.get("services"), payload.get("folders")
+    if not isinstance(services, list) or not isinstance(folders, list):
+        return -1
+    return len(services) + len(folders)
+
+
+def feature_count(body: str) -> int:
+    features = _load_json_dict(body).get("features")
+    return len(features) if isinstance(features, list) else -1
 
 
 def parse_json_str(body: str, key: str) -> str:
@@ -233,14 +254,14 @@ def scenario_concurrent_replicas_migration_lock(env: ChaosEnvironment) -> Scenar
 def scenario_postgres_restart_mid_traffic(env: ChaosEnvironment) -> ScenarioOutcome:
     """Postgres restarts under live read traffic and Honua auto-recovers with zero data loss."""
     baseline = http_get(env, f"{env.config.base_url}/rest/services?f=json")
-    baseline_count = parse_json_int(baseline.body, "count", default=0)
+    baseline_count = catalog_count(baseline.body)
     restarted = compose_run(env, ("restart", "postgres"))
     live_during = http_get(env, f"{env.config.base_url}/healthz/live")
     recovered = wait_for_probe(env, ProbeSpec(f"{env.config.base_url}/healthz/ready"))
     after = http_get(env, f"{env.config.base_url}/rest/services?f=json")
-    after_count = parse_json_int(after.body, "count", default=-1)
+    after_count = catalog_count(after.body)
     checks = {
-        "baseline_ok": baseline.status == 200,
+        "baseline_ok": baseline.status == 200 and baseline_count >= 0,
         "postgres_restarted": restarted.returncode == 0,
         "live_during_restart": live_during.status == 200,
         "recovered_ready_200": recovered.reached,
@@ -258,12 +279,12 @@ def scenario_live_ddl_cached_plan_invalidation(env: ChaosEnvironment) -> Scenari
     """Live ALTER TABLE invalidates cached plans and Honua self-heals queries."""
     query_url = f"{env.config.base_url}/rest/services/day2_parcels/FeatureServer/0/query?where=1%3D1&outFields=*&f=json"
     warm_1, warm_2 = http_get(env, query_url), http_get(env, query_url)
-    before_count = parse_json_int(warm_2.body, "count", default=0)
+    before_count = feature_count(warm_2.body)
     ddl = psql_exec(env, "ALTER TABLE day2_parcels ADD COLUMN IF NOT EXISTS day2_note text DEFAULT 'ok';")
     healed = wait_for_probe(env, ProbeSpec(query_url))
-    after_count = parse_json_int(healed.last_body, "count", default=-1)
+    after_count = feature_count(healed.last_body)
     checks = {
-        "warm_queries_ok": warm_1.status == 200 and warm_2.status == 200,
+        "warm_queries_ok": warm_1.status == 200 and warm_2.status == 200 and before_count >= 0,
         "live_ddl_applied": ddl.returncode == 0,
         "post_ddl_query_healed": healed.reached,
     }
@@ -277,14 +298,20 @@ def scenario_live_ddl_cached_plan_invalidation(env: ChaosEnvironment) -> Scenari
 
 def scenario_backup_wipe_restore_secrets_and_layers(env: ChaosEnvironment) -> ScenarioOutcome:
     """Backup, wipe, and restore preserves encrypted connections and published layers."""
-    before_count = parse_json_int(http_get(env, f"{env.config.base_url}/rest/services?f=json").body, "count", 0)
-    backup = compose_run(env, ("exec", "-T", "postgres", "pg_dump", "-U", PG_USER, PG_DB))
+    before_count = catalog_count(http_get(env, f"{env.config.base_url}/rest/services?f=json").body)
+    backup = compose_run(env, ("exec", "-T", "postgres", "pg_dump", "--clean", "--if-exists", "-U", PG_USER, PG_DB))
+    if backup.returncode != 0 or not backup.stdout.strip() or before_count < 0:
+        return evaluate_outcome(OutcomeSpec(
+            "backup_wipe_restore_preserves_encrypted_secrets_and_layers", "backup-restore",
+            0.0, env.config.mttr_budget_seconds, False,
+            {"backup_succeeded": False}, "Backup or baseline unavailable; database untouched",
+        ))
     wipe = psql_exec(env, "DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
-    restore = compose_run(env, ("exec", "-T", "postgres", "psql", "-U", PG_USER, "-d", PG_DB))
+    restore = compose_run(env, ("exec", "-T", "postgres", "psql", "-v", "ON_ERROR_STOP=1", "-U", PG_USER, "-d", PG_DB), backup.stdout)
     recovered = wait_for_probe(env, ProbeSpec(f"{env.config.base_url}/healthz/ready"))
     after_layers = http_get(env, f"{env.config.base_url}/rest/services?f=json")
     secrets_probe = http_get(env, f"{env.config.base_url}/api/v1/admin/connections")
-    after_count = parse_json_int(after_layers.body, "count", -1)
+    after_count = catalog_count(after_layers.body)
     secrets_ok = secrets_probe.status == 200 and parse_json_int(secrets_probe.body, "decrypted", 0) > 0
     layers_ok = after_layers.status == 200 and after_count >= before_count > 0
     checks = {
@@ -320,19 +347,43 @@ def scenario_tmpfs_disk_full_bounded_recovery(env: ChaosEnvironment) -> Scenario
     ))
 
 
+def jwt_key_id(token: str) -> str:
+    try:
+        header, claims, signature = token.split(".")
+        metadata = json.loads(base64.urlsafe_b64decode(header + "=" * (-len(header) % 4)))
+        payload = json.loads(base64.urlsafe_b64decode(claims + "=" * (-len(claims) % 4)))
+        if metadata.get("alg") not in {"RS256", "ES256", "PS256"} or not signature:
+            return ""
+        if not all(payload.get(key) for key in ("iss", "aud", "exp")):
+            return ""
+        kid = metadata.get("kid")
+        return kid if isinstance(kid, str) else ""
+    except (ValueError, TypeError, AttributeError):
+        return ""
+
+
+def validate_rotation_tokens(config: ScenarioConfig) -> str:
+    rotated_kid = jwt_key_id(config.rotated_token)
+    unknown_kids = [jwt_key_id(token) for token in config.unknown_kid_tokens]
+    if not rotated_kid or len(unknown_kids) != 5 or not all(unknown_kids) or rotated_kid in unknown_kids or len(set(unknown_kids)) != 5:
+        raise ValueError("Supply issuer-signed rotated and five distinct unknown-kid JWTs")
+    return rotated_kid
+
+
 def scenario_jwks_key_rotation_rate_limited(env: ChaosEnvironment) -> ScenarioOutcome:
     """JWKS rotation auto-refreshes valid keys while rate-limiting unknown key ID bursts."""
+    rotated_kid = validate_rotation_tokens(env.config)
     rotated = http_post(env, f"{env.config.jwks_url}/rotate")
     status_url = f"{env.config.base_url}/api/v1/admin/status"
-    accepted = wait_for_probe(env, ProbeSpec(status_url, headers={"Authorization": "Bearer rotated-kid-token"}))
+    accepted = wait_for_probe(env, ProbeSpec(status_url, headers={"Authorization": f"Bearer {env.config.rotated_token}"}))
     burst = [
-        env.http.send(HttpRequest("GET", status_url, {"Authorization": f"Bearer unknown-kid-{i}"})).status
-        for i in range(5)
+        env.http.send(HttpRequest("GET", status_url, {"Authorization": f"Bearer {token}"})).status
+        for token in env.config.unknown_kid_tokens
     ]
     metrics_body = http_get(env, f"{env.config.jwks_url}/metrics").body
     refresh_count = parse_json_int(metrics_body, "refresh_count", 99)
     checks = {
-        "jwks_rotated": rotated.status == 200,
+        "jwks_rotated": rotated.status == 200 and parse_json_str(rotated.body, "kid") == rotated_kid,
         "rotated_token_accepted": accepted.reached,
         "unknown_kids_rejected_401": all(code == 401 for code in burst),
         "jwks_refresh_rate_limited": 1 <= refresh_count <= 2,
