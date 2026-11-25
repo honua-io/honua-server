@@ -33,6 +33,8 @@ namespace Honua.Server.Tests.Features.Export;
 [Operation(Operations.Export)]
 public sealed partial class ExportJobTests(DatabaseFixtureAdapter database) : IClassFixture<DatabaseFixtureAdapter>
 {
+    private static readonly TimeSpan LostWorkerRetryDelay = TimeSpan.FromMinutes(10);
+
     [IntegrationTest]
     public async Task Export_ClaimedByTwoWorkers_RunsOnce()
     {
@@ -73,15 +75,7 @@ public sealed partial class ExportJobTests(DatabaseFixtureAdapter database) : IC
         using var nodes = new ExportNodes(new ComparingInMemoryProgressStore()) { HoldFirstRead = true };
         var job = ExportJobTestData.CreateJob(Guid.NewGuid().ToString("N"));
         await nodes.SubmitAsync(harness, job);
-        var submitted = (await harness.JobStore.GetAsync(job.JobId))!;
-        // Keep the reconciler's queue entry ineligible throughout the early-claim check.
-        var retryDelay = TimeSpan.FromMinutes(10);
-        // Simulate a worker whose heartbeat pump has stopped while its export is still running.
-        (await harness.JobStore.TrySetAsync(submitted with
-        {
-            RetryPolicy = JobRetryPolicy.Default with { BaseDelay = retryDelay, MaxDelay = retryDelay },
-            HeartbeatPolicy = JobHeartbeatPolicy.Default with { Interval = Timeout.InfiniteTimeSpan }
-        })).Should().BeTrue();
+        await ConfigureLostWorkerPoliciesAsync(harness, job.JobId);
         using var lostNode = harness.CreateWorker(nodes.CreateExecutor(), nodes.Terminal, harness.CreateNodeJobStore());
         lostNode.RequeueOnShutdown = true;
         await lostNode.StartAsync(CancellationToken.None);
@@ -90,7 +84,7 @@ public sealed partial class ExportJobTests(DatabaseFixtureAdapter database) : IC
         {
             await nodes.FirstReadStarted.WaitAsync(TimeSpan.FromSeconds(60));
 
-            await ReconcileLostWorkerAsync(harness, job.JobId, lostNode, retryDelay);
+            await ReconcileLostWorkerAsync(harness, job.JobId, lostNode);
             survivor = harness.CreateWorker(nodes.CreateExecutor(), nodes.Terminal, harness.CreateNodeJobStore());
             await survivor.StartAsync(CancellationToken.None);
 
@@ -111,11 +105,22 @@ public sealed partial class ExportJobTests(DatabaseFixtureAdapter database) : IC
         }
     }
 
+    private static async Task ConfigureLostWorkerPoliciesAsync(PostgresJobSubstrateHarness harness, string jobId)
+    {
+        var submitted = (await harness.JobStore.GetAsync(jobId))!;
+        // Give the early-claim check time to inspect the reconciler's original queue entry.
+        // Stop heartbeats while the lost worker still holds its source read open.
+        (await harness.JobStore.TrySetAsync(submitted with
+        {
+            RetryPolicy = JobRetryPolicy.Default with { BaseDelay = LostWorkerRetryDelay, MaxDelay = LostWorkerRetryDelay },
+            HeartbeatPolicy = JobHeartbeatPolicy.Default with { Interval = Timeout.InfiniteTimeSpan }
+        })).Should().BeTrue();
+    }
+
     private static async Task ReconcileLostWorkerAsync(
         PostgresJobSubstrateHarness harness,
         string jobId,
-        JobExecutionService lostNode,
-        TimeSpan retryDelay)
+        JobExecutionService lostNode)
     {
         // The lost node stops heartbeating; the reconciler sees its claim expire and requeues the job.
         await harness.AgeClaimAsync(jobId, TimeSpan.FromHours(1));
@@ -126,11 +131,11 @@ public sealed partial class ExportJobTests(DatabaseFixtureAdapter database) : IC
         await lostNode.StopAsync(CancellationToken.None);
         var requeued = (await harness.JobStore.GetAsync(jobId))!;
         requeued.Status.Should().Be(ExecutionJobStatus.Queued);
-        requeued.NextRetryAt.Should().Be(requeued.UpdatedAt + retryDelay);
+        requeued.NextRetryAt.Should().Be(requeued.UpdatedAt + LostWorkerRetryDelay);
         var visibleAt = await harness.ScalarAsync<DateTime>(
             $"SELECT queue_visible_at FROM {harness.JobsTable} WHERE operation_id = @operation_id",
             new NpgsqlParameter("operation_id", jobId));
-        visibleAt.Should().BeOnOrAfter(sweepStart + retryDelay).And.BeOnOrBefore(sweepEnd + retryDelay);
+        visibleAt.Should().BeOnOrAfter(sweepStart + LostWorkerRetryDelay).And.BeOnOrBefore(sweepEnd + LostWorkerRetryDelay);
 
         (await harness.Queue.TryClaimAsync("before-retry")).Should().BeNull(
             "the queue must hide the job until the retry delay elapses");
