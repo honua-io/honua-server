@@ -57,6 +57,22 @@ internal sealed class BoundedProcessOutputBuffer
         }
     }
 
+    public async Task CaptureAsync(StreamReader reader, CancellationToken cancellationToken)
+    {
+        using var ownedReader = reader;
+        var buffer = new char[4096];
+        int count;
+        while ((count = await reader.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            lock (_sync)
+            {
+                var take = Math.Min(count, _maxChars - _builder.Length);
+                _builder.Append(buffer.AsSpan(0, take));
+                _truncated |= take < count;
+            }
+        }
+    }
+
     public void AppendLine(string? line)
     {
         if (line is null)

@@ -120,38 +120,27 @@ internal sealed partial class ProcessGdalCommandRunner(
         Log.RunningTool(logger, tool, string.Join(' ', arguments));
 
         using var process = new Process { StartInfo = startInfo };
-        var stdout = new BoundedProcessOutputBuffer(BoundedProcessOutputBuffer.DefaultMaxOutputChars);
-        var stderr = new BoundedProcessOutputBuffer(BoundedProcessOutputBuffer.DefaultMaxErrorChars);
-
-        process.OutputDataReceived += (_, e) => stdout.AppendLine(e.Data);
-        process.ErrorDataReceived += (_, e) => stderr.AppendLine(e.Data);
-
-        await RunProcessAsync(process, nativeEntry, cancellationToken).ConfigureAwait(false);
-
-        // Ensure async stream readers flush before the buffers are read.
-        await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
-
-        var result = new GdalCommandResult
-        {
-            ExitCode = process.ExitCode,
-            StandardOutput = stdout.ToString(),
-            StandardError = stderr.ToString()
-        };
+        var result = await RunProcessAsync(process, nativeEntry, cancellationToken).ConfigureAwait(false);
 
         Log.ToolCompleted(logger, tool, result.ExitCode);
         return result;
     }
 
-    internal static async Task RunProcessAsync(
+    internal static async Task<GdalCommandResult> RunProcessAsync(
         Process process, NativeEntryQualification? nativeEntry, CancellationToken cancellationToken)
     {
+        var stdout = new BoundedProcessOutputBuffer(BoundedProcessOutputBuffer.DefaultMaxOutputChars);
+        var stderr = new BoundedProcessOutputBuffer(BoundedProcessOutputBuffer.DefaultMaxErrorChars);
+        process.ErrorDataReceived += (_, e) => stderr.AppendLine(e.Data);
+        using var captureCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var captureOutput = Task.CompletedTask;
         try
         {
             if (!process.Start())
             {
                 throw new InvalidOperationException("Failed to start the GDAL tool.");
             }
-            process.BeginOutputReadLine();
+            captureOutput = stdout.CaptureAsync(process.StandardOutput, captureCancellation.Token);
             process.BeginErrorReadLine();
             if (nativeEntry is not null)
             {
@@ -162,6 +151,8 @@ internal sealed partial class ProcessGdalCommandRunner(
             cancellationToken.ThrowIfCancellationRequested();
             nativeEntry?.Release();
             await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            await captureOutput.ConfigureAwait(false);
+            return GdalCommandResult.FromProcessOutput(process.ExitCode, stdout, stderr);
         }
         catch
         {
@@ -178,6 +169,11 @@ internal sealed partial class ProcessGdalCommandRunner(
                 // Independent observation still refuses a surviving/unreaped native child.
             }
             throw;
+        }
+        finally
+        {
+            await captureCancellation.CancelAsync().ConfigureAwait(false);
+            await captureOutput.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
 

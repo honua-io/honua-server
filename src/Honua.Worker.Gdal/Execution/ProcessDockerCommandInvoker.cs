@@ -21,16 +21,11 @@ internal sealed partial class ProcessDockerCommandInvoker(ILogger<ProcessDockerC
         var (effectiveArguments, containerName) = EnsureRunContainerName(arguments);
         Log.RunningContainer(logger, executable, string.Join(' ', effectiveArguments));
 
-        var (exitCode, stdout, stderr) = await RunProcessAsync(
+        var result = await RunProcessAsync(
             executable, effectiveArguments, environment, containerName, throwIfStartFails: true, cancellationToken).ConfigureAwait(false);
 
-        Log.ContainerCompleted(logger, executable, exitCode);
-        return new GdalCommandResult
-        {
-            ExitCode = exitCode,
-            StandardOutput = stdout,
-            StandardError = stderr,
-        };
+        Log.ContainerCompleted(logger, executable, result.ExitCode);
+        return result;
     }
 
     public async Task<bool> ImageExistsAsync(
@@ -47,14 +42,14 @@ internal sealed partial class ProcessDockerCommandInvoker(ILogger<ProcessDockerC
         // silently falls back to the in-process path instead of throwing.
         try
         {
-            var (exitCode, _, _) = await RunProcessAsync(
+            var result = await RunProcessAsync(
                 executable,
-                new[] { "image", "inspect", image },
+                new[] { "image", "inspect", "--format", "{{.Id}}", image },
                 environment: null,
                 containerName: null,
                 throwIfStartFails: false,
                 cancellationToken).ConfigureAwait(false);
-            return exitCode == 0;
+            return result.Succeeded;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -94,7 +89,7 @@ internal sealed partial class ProcessDockerCommandInvoker(ILogger<ProcessDockerC
         return (updated, containerName);
     }
 
-    private static async Task<(int ExitCode, string StandardOutput, string StandardError)> RunProcessAsync(
+    private static async Task<GdalCommandResult> RunProcessAsync(
         string executable,
         IReadOnlyList<string> arguments,
         IReadOnlyDictionary<string, string>? environment,
@@ -128,7 +123,6 @@ internal sealed partial class ProcessDockerCommandInvoker(ILogger<ProcessDockerC
         var stdout = new BoundedProcessOutputBuffer(BoundedProcessOutputBuffer.DefaultMaxOutputChars);
         var stderr = new BoundedProcessOutputBuffer(BoundedProcessOutputBuffer.DefaultMaxErrorChars);
 
-        process.OutputDataReceived += (_, e) => stdout.AppendLine(e.Data);
         process.ErrorDataReceived += (_, e) => stderr.AppendLine(e.Data);
 
         if (!process.Start())
@@ -138,15 +132,18 @@ internal sealed partial class ProcessDockerCommandInvoker(ILogger<ProcessDockerC
                 throw new InvalidOperationException($"Failed to start container runtime '{executable}'.");
             }
 
-            return (-1, "", "");
+            return new GdalCommandResult { ExitCode = -1 };
         }
 
-        process.BeginOutputReadLine();
+        using var captureCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var captureOutput = stdout.CaptureAsync(process.StandardOutput, captureCancellation.Token);
         process.BeginErrorReadLine();
 
         try
         {
             await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            await captureOutput.ConfigureAwait(false);
+            return GdalCommandResult.FromProcessOutput(process.ExitCode, stdout, stderr);
         }
         catch (OperationCanceledException)
         {
@@ -158,10 +155,11 @@ internal sealed partial class ProcessDockerCommandInvoker(ILogger<ProcessDockerC
             throw;
         }
 
-        // Ensure async stream readers flush before the buffers are read.
-        await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
-
-        return (process.ExitCode, stdout.ToString(), stderr.ToString());
+        finally
+        {
+            await captureCancellation.CancelAsync().ConfigureAwait(false);
+            await captureOutput.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
     }
 
     private static async Task TryForceRemoveContainerAsync(string executable, string containerName)
