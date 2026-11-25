@@ -2,8 +2,12 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using Amazon;
+using Amazon.ECS;
+using Amazon.Runtime;
 using Honua.Aws.Features.ControlPlane;
 using Honua.TestKit.Attributes;
+using DescribeTasksRequest = Amazon.ECS.Model.DescribeTasksRequest;
 using DescribeTasksResponse = Amazon.ECS.Model.DescribeTasksResponse;
 using EcsTask = Amazon.ECS.Model.Task;
 
@@ -28,7 +32,7 @@ public sealed class QualificationEcsDeploymentTests
             new() { Tasks = [new EcsTask { TaskArn = TaskArn, StartedBy = deployment }] }
         ]);
 
-        var discovery = new QualificationEcsDeployment(metadata, (request, token) =>
+        using var client = new FakeEcsClient((request, token) =>
         {
             Assert.Equal(ClusterArn, request.Cluster);
             Assert.Equal(TaskArn, Assert.Single(request.Tasks));
@@ -36,7 +40,7 @@ public sealed class QualificationEcsDeploymentTests
             return Task.FromResult(responses.Dequeue());
         });
 
-        var result = await discovery.ReadDeploymentAsync(MetadataEndpoint, cancellation.Token);
+        var result = await QualificationEcsDeployment.ReadDeploymentAsync(MetadataEndpoint, metadata, client, cancellation.Token);
 
         Assert.Equal(deployment, result);
         Assert.Empty(responses);
@@ -49,7 +53,7 @@ public sealed class QualificationEcsDeploymentTests
         using var cancellation = new CancellationTokenSource();
         var attempts = 0;
 
-        var discovery = new QualificationEcsDeployment(metadata, (_, token) =>
+        using var client = new FakeEcsClient((_, token) =>
         {
             attempts++;
             Assert.Equal(1, attempts);
@@ -59,9 +63,18 @@ public sealed class QualificationEcsDeploymentTests
         });
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            discovery.ReadDeploymentAsync(MetadataEndpoint, cancellation.Token));
+            QualificationEcsDeployment.ReadDeploymentAsync(MetadataEndpoint, metadata, client, cancellation.Token));
 
         Assert.Equal(1, attempts);
+    }
+
+    private sealed class FakeEcsClient(
+        Func<DescribeTasksRequest, CancellationToken, Task<DescribeTasksResponse>> describeTasks)
+        : AmazonECSClient(new AnonymousAWSCredentials(), RegionEndpoint.USEast1)
+    {
+        public override Task<DescribeTasksResponse> DescribeTasksAsync(
+            DescribeTasksRequest request, CancellationToken cancellationToken) =>
+            describeTasks(request, cancellationToken);
     }
 
     private sealed class TaskMetadataHandler : HttpMessageHandler

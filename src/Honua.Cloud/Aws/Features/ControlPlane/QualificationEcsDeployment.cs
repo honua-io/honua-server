@@ -4,13 +4,10 @@
 using System.Text.Json;
 using Amazon.ECS;
 using DescribeTasksRequest = Amazon.ECS.Model.DescribeTasksRequest;
-using DescribeTasksResponse = Amazon.ECS.Model.DescribeTasksResponse;
 
 namespace Honua.Aws.Features.ControlPlane;
 
-internal sealed class QualificationEcsDeployment(
-    HttpClient metadata,
-    Func<DescribeTasksRequest, CancellationToken, Task<DescribeTasksResponse>> describeTasks)
+internal static class QualificationEcsDeployment
 {
     private static readonly TimeSpan DiscoveryRetryDelay = TimeSpan.FromMilliseconds(150);
     private static readonly HttpClient _metadata = new(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false });
@@ -18,16 +15,17 @@ internal sealed class QualificationEcsDeployment(
     public static async Task<string> ReadAsync(CancellationToken cancellationToken)
     {
         using var client = new AmazonECSClient();
-        var discovery = new QualificationEcsDeployment(
-            _metadata,
-            (request, token) => client.DescribeTasksAsync(request, token));
-        return await discovery.ReadDeploymentAsync(
+        return await ReadDeploymentAsync(
             Environment.GetEnvironmentVariable("ECS_CONTAINER_METADATA_URI_V4"),
+            _metadata,
+            client,
             cancellationToken).ConfigureAwait(false);
     }
 
-    internal async Task<string> ReadDeploymentAsync(
+    internal static async Task<string> ReadDeploymentAsync(
         string? endpoint,
+        HttpClient metadata,
+        IAmazonECS client,
         CancellationToken cancellationToken)
     {
         if (!Uri.TryCreate(endpoint + "/task", UriKind.Absolute, out var taskEndpoint)
@@ -52,7 +50,7 @@ internal sealed class QualificationEcsDeployment(
         // A starting task can be briefly absent from the eventually consistent ECS API.
         while (true)
         {
-            var response = await describeTasks(request, cancellationToken).ConfigureAwait(false);
+            var response = await client.DescribeTasksAsync(request, cancellationToken).ConfigureAwait(false);
             var deployment = response.Tasks?.SingleOrDefault()?.StartedBy;
             if (!string.IsNullOrWhiteSpace(deployment))
             {
