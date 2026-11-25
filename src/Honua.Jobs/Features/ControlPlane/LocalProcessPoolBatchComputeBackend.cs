@@ -159,6 +159,20 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
         }
 
         var attempt = GetPersistedAttempt(job);
+        // A process can launch before its attempt count is committed. In that case
+        // prefer the launched attempt over any result from the preceding attempt.
+        if (job.Status == ExecutionJobStatus.Provisioning
+            && job.AttemptCount > 0
+            && TryObserveAttempt(job, attempt with { AttemptCount = job.AttemptCount + 1 }) is { } recovered)
+        {
+            return Task.FromResult(recovered);
+        }
+
+        return Task.FromResult(TryObserveAttempt(job, attempt) ?? ObserveUntrackedJob(job));
+    }
+
+    private BatchComputeObservation? TryObserveAttempt(ExecutionJobRecord job, ExecutionAttempt attempt)
+    {
         if (_executions.TryGetValue(job.OperationId, out var execution) && execution.Attempt == attempt)
         {
             var snapshot = execution.Snapshot();
@@ -167,17 +181,25 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
                 ReclaimTerminalExecution(execution);
             }
 
-            return Task.FromResult(CreateObservation(job, snapshot.Status, snapshot.Message));
+            return CreateTrackedObservation(job, attempt, snapshot.Status, snapshot.Message);
         }
 
         // The same outcome can be needed again when the job store rejects the transition.
-        if (_terminalOutcomes.TryGetValue(attempt, out var outcome))
-        {
-            return Task.FromResult(CreateObservation(job, outcome.Status, outcome.Message));
-        }
-
-        return Task.FromResult(ObserveUntrackedJob(job));
+        return _terminalOutcomes.TryGetValue(attempt, out var outcome)
+            ? CreateTrackedObservation(job, attempt, outcome.Status, outcome.Message)
+            : null;
     }
+
+    private static BatchComputeObservation CreateTrackedObservation(
+        ExecutionJobRecord job,
+        ExecutionAttempt attempt,
+        ExecutionJobStatus status,
+        string? message)
+        => CreateObservation(job, status, message) with
+        {
+            ProviderOperationId = LaunchedMarkerPrefix + job.OperationId,
+            RecoveredAttemptCount = attempt.AttemptCount > job.AttemptCount ? attempt.AttemptCount : null
+        };
 
     internal void AcknowledgePersistedObservation(ExecutionJobRecord job)
     {
