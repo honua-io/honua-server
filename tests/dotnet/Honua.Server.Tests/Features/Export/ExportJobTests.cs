@@ -82,11 +82,20 @@ public sealed partial class ExportJobTests(DatabaseFixtureAdapter database) : IC
             // The lost node stops heartbeating; the reconciler sees its claim expire and requeues the job.
             await harness.AgeClaimAsync(job.JobId, TimeSpan.FromHours(1));
             await harness.RunReconciliationSweepAsync(CancellationToken.None);
+
+            var requeued = (await harness.JobStore.GetAsync(job.JobId))!;
+            requeued.Status.Should().Be(ExecutionJobStatus.Queued);
+            var retryDelay = JobRetryPolicy.Default.ComputeDelay(attemptNumber: 2);
+            requeued.NextRetryAt.Should().Be(requeued.UpdatedAt + retryDelay);
+            (await harness.Queue.TryClaimAsync("before-retry")).Should().BeNull(
+                "the queue must hide the job until the retry delay elapses");
+
+            // Move queue visibility to the present to simulate elapsed backoff before starting the survivor.
+            await harness.Queue.RequeueAsync(job.JobId, requeued.Priority);
             survivor = harness.CreateWorker(nodes.CreateExecutor(), nodes.Terminal, harness.CreateNodeJobStore());
             await survivor.StartAsync(CancellationToken.None);
 
-            // The requeue waits out the retry policy's first backoff before the survivor can claim it.
-            var finished = await harness.WaitForJobAsync(job.JobId, IsEnded, TimeSpan.FromSeconds(180));
+            var finished = await harness.WaitForJobAsync(job.JobId, IsEnded, TimeSpan.FromSeconds(60));
             finished.Status.Should().Be(ExecutionJobStatus.Succeeded, finished.ErrorMessage);
             finished.AttemptCount.Should().Be(2, "the surviving node ran the second attempt");
             nodes.Streams.Should().Be(2, "the lost attempt started reading before it was taken over");

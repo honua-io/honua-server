@@ -3843,3 +3843,12 @@ infrastructure cohort had 3,396 passes and five skips on each revision.
 The settings writer class used 5.174 and 0.172 summed case seconds before and
 after. Test-command wall time was 179.00 and 163.64 seconds, a difference of 0.26
 runner-minutes for the measured cohort. Full shard timing remains unmeasured.
+
+### Export worker takeover retry timing
+
+Server Features Analytics Studio Export and Reporting 2 runs the PostgreSQL
+export takeover test on selected PRs and full trunk runs. The test verifies that
+the reconciler records the configured retry delay and that the real queue
+rejects a claim during that delay. It then makes the job visible and verifies
+that the surviving worker finishes the second attempt and publishes one
+artifact.
