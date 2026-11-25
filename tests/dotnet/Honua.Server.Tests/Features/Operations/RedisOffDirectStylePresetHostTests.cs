@@ -38,10 +38,10 @@ public sealed class RedisOffDirectStylePresetHostTests : IAsyncLifetime
     // Production enforces a complex bootstrap admin password.
     private const string AdminPassword = "Synthetic-RedisOff-Style-5940!";
     private const string ServiceId = "svc-redis-off-style";
+    private const string PublicationId = "pub-style-preset";
     private const int LayerIndex = 0;
     private const int StorageLayerId = 4242;
     private const string StyleId = "style_redis_off_flood";
-    private const string PublicationId = "pub-direct-style";
 
     private readonly IStyleCatalog _catalog = Substitute.For<IStyleCatalog>();
     private readonly IMetadataV2StyleGraphSync _graphSync = Substitute.For<IMetadataV2StyleGraphSync>();
@@ -59,17 +59,19 @@ public sealed class RedisOffDirectStylePresetHostTests : IAsyncLifetime
         _catalog.GetStyleAsync(StyleId, Arg.Any<CancellationToken>()).Returns(preset);
         _catalog.AssociatePrimaryLayerAsync(StorageLayerId, StyleId, Arg.Any<CancellationToken>()).Returns(preset);
 
+        const string resourceId = "res-style-preset";
+        const string bindingId = "bind-style-preset";
         var graph = new TestMetadataV2GraphBuilder()
-            .AddResource("res-redis-off-style", "Flood Dataset", spatial: new MetadataV2ObjectSpatial
+            .AddResource(resourceId, "Flood Dataset", spatial: new MetadataV2ObjectSpatial
             {
                 GeometryType = MetadataV2GeometryType.Polygon,
                 SpatialReference = new MetadataV2SpatialReference { Srid = 4326 },
                 Bbox = new MetadataV2Bbox { West = -10, South = -10, East = 10, North = 10 },
             })
-            .AddStorageBinding("bind-redis-off-style", "res-redis-off-style", "public.flood", storageLayerId: StorageLayerId)
+            .AddStorageBinding(bindingId, resourceId, "public.flood", storageLayerId: StorageLayerId)
             .AddService(ServiceId, "Flood")
-            .AddPublication(PublicationId, ServiceId, "res-redis-off-style",
-                layerIndex: LayerIndex, storageBindingId: "bind-redis-off-style")
+            .AddPublication(PublicationId, ServiceId, resourceId,
+                layerIndex: LayerIndex, storageBindingId: bindingId)
             .BuildProvider();
 
         _fixture

@@ -163,11 +163,7 @@ public sealed class McpMrtrStudioToolTests
         ItemId = Guid.NewGuid(),
         PackageKey = "map",
         Family = StudioPackageFamily.Map,
-        Envelope = new StudioPackageEnvelope
-        {
-            Family = StudioPackageFamily.Map,
-            SchemaVersion = "1.0",
-        },
+        Envelope = new StudioPackageEnvelope { Family = StudioPackageFamily.Map, SchemaVersion = "1.0" },
         OwnerId = "agent-key-1",
         Generation = generation,
         CreatedAt = DateTimeOffset.UnixEpoch,

@@ -27,13 +27,14 @@ internal abstract partial class StudioDraftToolBase
             httpContext,
             new ApprovalRequester(StudioDraftMutationContext.UpdateOperationId, PolicyPrincipalId(principal, null))
             {
+                ReportDeniedOutcomeAsError = true,
                 OnFailed = async (proposal, operation, token) =>
                 {
                     if (operation.Reason == StudioDraftGenerationConflictException.ConflictMessage
                         && proposal.Plan.ExecutionPayload is { } payload
                         && ReadApprovalDraftId(payload) is { } draftId)
                     {
-                        throw await ReadGenerationConflictAsync(httpContext, new(principal, draftId), token).ConfigureAwait(false);
+                        throw await ReadGenerationConflictAsync((httpContext, principal), draftId, token).ConfigureAwait(false);
                     }
                 },
                 OnCompleted = async (operation, token) =>
@@ -54,7 +55,7 @@ internal abstract partial class StudioDraftToolBase
                         throw new GeoprocessingPreconditionFailedException("The completed Studio draft result is unavailable.");
                     }
 
-                    await RequireAuthorizedUpdateAsync(httpContext, new(principal, draft.DraftId), token).ConfigureAwait(false);
+                    await RequireAuthorizedUpdateAsync((httpContext, principal), draft.DraftId, token).ConfigureAwait(false);
                     return McpToolHelpers.SuccessResult(draft, StudioJsonContext.Default.StudioPackageDraft);
                 }
             }, cancellationToken);
@@ -74,18 +75,16 @@ internal abstract partial class StudioDraftToolBase
         }
     }
 
-    private readonly record struct DraftApprovalTarget(ClaimsPrincipal Principal, Guid DraftId);
-
     private static async Task<StudioDraftGenerationConflictException> ReadGenerationConflictAsync(
-        HttpContext httpContext, DraftApprovalTarget target, CancellationToken cancellationToken)
+        (HttpContext Context, ClaimsPrincipal Principal) caller, Guid draftId, CancellationToken cancellationToken)
     {
         // Re-authorize the latest snapshot before returning its generation.
-        var draft = await RequireAuthorizedUpdateAsync(httpContext, target, cancellationToken).ConfigureAwait(false);
+        var draft = await RequireAuthorizedUpdateAsync(caller, draftId, cancellationToken).ConfigureAwait(false);
         return new StudioDraftGenerationConflictException(draft.Generation);
     }
 
     private static Task<StudioPackageDraft> RequireAuthorizedUpdateAsync(
-        HttpContext httpContext, DraftApprovalTarget target, CancellationToken cancellationToken) =>
-        RequireAuthorizedDraftAsync(httpContext, target.Principal, RequireLifecycleService(httpContext), target.DraftId,
+        (HttpContext Context, ClaimsPrincipal Principal) caller, Guid draftId, CancellationToken cancellationToken) =>
+        RequireAuthorizedDraftAsync(caller.Context, caller.Principal, RequireLifecycleService(caller.Context), draftId,
             StudioAuthorizationOperation.UpdateDraft, OperatorOperation.Create, cancellationToken);
 }

@@ -350,7 +350,10 @@ internal sealed class PostgresStyleCatalog : IStyleCatalog
     }
 
     public async Task<bool> AssociateLayerAsync(int layerId, string styleId, int ordinal = 0, CancellationToken cancellationToken = default)
-        => await AssociateAndReadAsync((layerId, styleId, ordinal), cancellationToken).ConfigureAwait(false) is not null;
+    {
+        var preset = await AssociateAndReadAsync((layerId, styleId, ordinal), cancellationToken).ConfigureAwait(false);
+        return preset is not null;
+    }
 
     public Task<StyleCatalogRecord?> AssociatePrimaryLayerAsync(int layerId, string styleId, CancellationToken cancellationToken = default)
         => AssociateAndReadAsync((layerId, styleId, 0), cancellationToken);
