@@ -419,7 +419,7 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
             }
 
             json.Dispose();
-            await Task.Delay(200);
+            await Task.Delay(50);
         }
 
         return (null, null);
