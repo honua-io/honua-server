@@ -360,6 +360,7 @@ internal sealed partial class ConsoleJobService(
         {
             if (applied.Job.Status.IsTerminal())
             {
+                (backend as LocalProcessPoolBatchComputeBackend)?.AcknowledgePersistedObservation(applied.Job);
                 await RemoveFromQueueIfPresentAsync(applied.Job.OperationId, cancellationToken).ConfigureAwait(false);
                 if (applied.TerminalTransition != null)
                 {

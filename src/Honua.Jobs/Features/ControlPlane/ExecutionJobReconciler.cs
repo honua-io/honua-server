@@ -150,6 +150,7 @@ internal sealed partial class ExecutionJobReconciler(
                     return;
                 }
 
+                (backend as LocalProcessPoolBatchComputeBackend)?.AcknowledgePersistedObservation(updated);
                 reconcileOutcome = "changed";
                 ControlPlaneTelemetry.RecordExecutionTransition(job, updated);
                 await BridgeProgressAsync(job, updated, reconciliationCancellation.Token).ConfigureAwait(false);

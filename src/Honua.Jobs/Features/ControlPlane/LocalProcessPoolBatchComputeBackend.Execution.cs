@@ -13,12 +13,14 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend
         string? Message,
         DateTimeOffset RecordedAt);
 
+    private readonly record struct ExecutionAttempt(string OperationId, long ManualRetryGeneration, int AttemptCount);
+
     private readonly record struct LaunchContext(
         ExecutionJobRecord Job,
         string Executable,
         int ExecutionAttempt);
 
-    private sealed class ProcessExecution(string operationId, string? scratchDirectory) : IDisposable
+    private sealed class ProcessExecution(ExecutionAttempt attempt, string? scratchDirectory) : IDisposable
     {
         private readonly object _sync = new();
         private readonly Queue<string> _tail = new();
@@ -26,11 +28,15 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend
         private ExecutionJobStatus _status = ExecutionJobStatus.Running;
         private string? _message;
         private DateTimeOffset? _completedAt;
-        private bool _observed;
 
-        public string OperationId { get; } = operationId;
+        public ExecutionAttempt Attempt { get; } = attempt;
+
+        public string OperationId => Attempt.OperationId;
 
         public string? ScratchDirectory { get; } = scratchDirectory;
+
+        // Shared by acknowledgement and reclamation under the execution lock.
+        public bool OutcomeAcknowledged { get; set; }
 
         public CancellationToken CancellationToken => _cts.Token;
 
@@ -99,28 +105,6 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend
             }
 
             DisposeToken();
-        }
-
-        public void MarkObserved()
-        {
-            lock (_sync)
-            {
-                _observed = true;
-            }
-        }
-
-        public TerminalOutcome? TakeUnobservedTerminalOutcome()
-        {
-            lock (_sync)
-            {
-                if (_observed || !_status.IsTerminal())
-                {
-                    return null;
-                }
-
-                _observed = true;
-                return new TerminalOutcome(_status, _message, DateTimeOffset.UtcNow);
-            }
         }
 
         public bool IsExpired(DateTimeOffset now, TimeSpan retentionTtl)
