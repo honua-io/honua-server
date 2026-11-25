@@ -40,6 +40,30 @@ public sealed partial class LocalProcessPoolBatchComputeBackendTests
     }
 
     [Fact]
+    public async Task CancelAsync_AfterTerminalObservation_ReturnsCompletedOutcome()
+    {
+        using var backend = CreateBackend();
+        var job = CreateJob("job-cancel-after-completion", new Dictionary<string, string>
+        {
+            [LocalProcessParameterKeys.Executable] = SleepPath,
+            [LocalProcessParameterKeys.ArgumentPrefix + "0"] = "0"
+        });
+        var start = await backend.StartAsync(job);
+        var running = job with
+        {
+            Status = ExecutionJobStatus.Running,
+            ProviderOperationId = start.ProviderOperationId,
+            AttemptCount = 1
+        };
+        var completed = await WaitForTerminalAsync(backend, running);
+
+        var cancelled = await backend.CancelAsync(running);
+
+        completed.Status.Should().Be(ExecutionJobStatus.Succeeded);
+        cancelled.Should().BeEquivalentTo(completed);
+    }
+
+    [Fact]
     public async Task ReconcileAsync_OutcomeWriteFails_LeavesSuccessForNextSweep()
     {
         using var backend = CreateBackend();

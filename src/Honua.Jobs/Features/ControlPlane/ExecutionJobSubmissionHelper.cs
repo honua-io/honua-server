@@ -148,7 +148,7 @@ internal static partial class ExecutionJobSubmissionHelper
             Spec = mergedSpec
         };
 
-        var (write, current) = await WriteBackendSubmissionAsync(updated, submission, new(jobStore, logger, cancellationToken)
+        var (write, currentSubmission) = await WriteBackendSubmissionAsync(updated, submission, new(jobStore, logger, cancellationToken)
         {
             LocalProcessPool = backend as LocalProcessPoolBatchComputeBackend
         }).ConfigureAwait(false);
@@ -159,13 +159,13 @@ internal static partial class ExecutionJobSubmissionHelper
 
         if (write == SubmissionWrite.Conflict)
         {
-            if (current != null)
+            if (currentSubmission != null)
             {
-                await BridgeTerminalSubmissionProgressAsync(progressStore, current, progressRetention, logger, cancellationToken)
+                await BridgeTerminalSubmissionProgressAsync(progressStore, currentSubmission, progressRetention, logger, cancellationToken)
                     .ConfigureAwait(false);
             }
 
-            return current ?? updated;
+            return currentSubmission ?? updated;
         }
 
         ControlPlaneTelemetry.RecordExecutionTransition(provisioning, updated);
