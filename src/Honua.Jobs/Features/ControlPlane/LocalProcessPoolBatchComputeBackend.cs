@@ -19,7 +19,7 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
 
     private const int MaxTailLines = 50;
 
-    private const int MaxRetainedUnobservedOutcomes = 10_000;
+    private const int MaxRetainedOutcomes = 10_000;
 
     private static readonly TimeSpan DefaultTerminalRetentionTtl = TimeSpan.FromMinutes(5);
 
@@ -48,7 +48,7 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
     private readonly LocalProcessPoolOptions _options;
     private readonly SemaphoreSlim _slots;
     private readonly ConcurrentDictionary<string, ProcessExecution> _executions = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, TerminalOutcome> _unobservedOutcomes = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<ExecutionAttempt, TerminalOutcome> _terminalOutcomes = new();
     private readonly CancellationTokenSource _disposeCts = new();
     private volatile bool _disposed;
 
@@ -153,43 +153,48 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
         cancellationToken.ThrowIfCancellationRequested();
         EvictExpiredTerminalExecutions();
 
-        if (_executions.TryGetValue(job.OperationId, out var execution))
+        if (job.Status.IsTerminal())
         {
-            return Task.FromResult(ObserveTrackedExecution(job, execution));
+            return Task.FromResult(CreateObservation(job, job.Status, "Local process already reached a terminal state."));
         }
 
-        // Preserve terminal outcomes across delayed reconciliation after scratch/process cleanup.
-        if (_unobservedOutcomes.TryRemove(job.OperationId, out var preservedOutcome))
+        var attempt = GetPersistedAttempt(job);
+        if (_executions.TryGetValue(job.OperationId, out var execution) && execution.Attempt == attempt)
         {
-            return Task.FromResult(CreateObservation(job, preservedOutcome.Status, preservedOutcome.Message));
+            var snapshot = execution.Snapshot();
+            if (snapshot.Status.IsTerminal())
+            {
+                ReclaimTerminalExecution(execution);
+            }
+
+            return Task.FromResult(CreateObservation(job, snapshot.Status, snapshot.Message));
+        }
+
+        // The same outcome can be needed again when the job store rejects the transition.
+        if (_terminalOutcomes.TryGetValue(attempt, out var outcome))
+        {
+            return Task.FromResult(CreateObservation(job, outcome.Status, outcome.Message));
         }
 
         return Task.FromResult(ObserveUntrackedJob(job));
     }
 
-    private BatchComputeObservation ObserveTrackedExecution(ExecutionJobRecord job, ProcessExecution execution)
+    internal void AcknowledgePersistedObservation(ExecutionJobRecord job)
     {
-        var snapshot = execution.Snapshot();
-        if (snapshot.Status.IsTerminal())
+        if (job.Status.IsTerminal() || job is { Status: ExecutionJobStatus.Queued, NextRetryAt: not null })
         {
-            execution.MarkObserved();
-            EvictExecution(job.OperationId, execution);
-            _unobservedOutcomes.TryRemove(job.OperationId, out _);
+            _terminalOutcomes.TryRemove(GetPersistedAttempt(job), out _);
         }
-
-        return CreateObservation(job, snapshot.Status, snapshot.Message);
     }
+
+    private static ExecutionAttempt GetPersistedAttempt(ExecutionJobRecord job)
+        => new(job.OperationId, job.ManualRetryGeneration, Math.Max(1, job.AttemptCount));
 
     private BatchComputeObservation ObserveUntrackedJob(ExecutionJobRecord job)
     {
         if (IsPendingMarker(job.ProviderOperationId))
         {
             return TryLaunchPending(job);
-        }
-
-        if (job.Status.IsTerminal())
-        {
-            return CreateObservation(job, job.Status, "Local process already reached a terminal state.");
         }
 
         Log.ProcessLost(_logger, job.OperationId, job.ProviderOperationId ?? "<none>");
@@ -315,7 +320,6 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
 
     private string Launch(ExecutionJobRecord job, string executable, int executionAttempt)
     {
-        _unobservedOutcomes.TryRemove(job.OperationId, out _);
         var (workingDirectory, ownedScratch) = ResolveWorkingDirectory(job);
         var ownedScratchDirectory = ownedScratch ? workingDirectory : null;
 
@@ -330,7 +334,8 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
             throw;
         }
 
-        var (execution, process) = StartTrackedProcess(job, startInfo, ownedScratchDirectory);
+        var attempt = new ExecutionAttempt(job.OperationId, job.ManualRetryGeneration, executionAttempt);
+        var (execution, process) = StartTrackedProcess(attempt, startInfo, ownedScratchDirectory);
 
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
@@ -369,22 +374,23 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
     }
 
     private (ProcessExecution Execution, Process Process) StartTrackedProcess(
-        ExecutionJobRecord job,
+        ExecutionAttempt attempt,
         ProcessStartInfo startInfo,
         string? ownedScratchDirectory)
     {
-        var execution = new ProcessExecution(job.OperationId, ownedScratchDirectory);
+        var operationId = attempt.OperationId;
+        var execution = new ProcessExecution(attempt, ownedScratchDirectory);
         var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
         try
         {
             process.OutputDataReceived += (_, e) => execution.AppendTail(e.Data);
             process.ErrorDataReceived += (_, e) => execution.AppendTail(e.Data);
-            EvictStaleTerminalExecution(job.OperationId);
+            EvictStaleTerminalExecution(operationId);
 
             // Register before Start so a fast-exiting process cannot complete before it is observable.
-            if (!_executions.TryAdd(job.OperationId, execution))
+            if (!_executions.TryAdd(operationId, execution))
             {
-                throw new InvalidOperationException($"A local process for job '{job.OperationId}' is already tracked.");
+                throw new InvalidOperationException($"A local process for job '{operationId}' is already tracked.");
             }
 
             if (!process.Start())
@@ -396,10 +402,10 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
         }
         catch
         {
-            _executions.TryRemove(KeyValuePair.Create(job.OperationId, execution));
+            _executions.TryRemove(KeyValuePair.Create(operationId, execution));
             execution.Dispose();
             process.Dispose();
-            DeleteScratchDirectoryBestEffort(job.OperationId, ownedScratchDirectory);
+            DeleteScratchDirectoryBestEffort(operationId, ownedScratchDirectory);
             throw;
         }
     }
@@ -409,8 +415,7 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
         // Evict a stale terminal entry so a retry launches cleanly; a still-running entry must fail.
         if (_executions.TryGetValue(operationId, out var existing) && existing.Snapshot().Status.IsTerminal())
         {
-            existing.MarkObserved();
-            EvictExecution(operationId, existing);
+            ReclaimTerminalExecution(existing);
         }
     }
 
@@ -481,7 +486,7 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
             return;
         }
 
-        ReclaimExpiredExecution(execution.OperationId, execution);
+        ReclaimTerminalExecution(execution);
     }
 
     private void EvictExpiredTerminalExecutions()
@@ -491,64 +496,59 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
         {
             if (entry.Value.IsExpired(now, TerminalRetentionTtl))
             {
-                ReclaimExpiredExecution(entry.Key, entry.Value);
+                ReclaimTerminalExecution(entry.Value);
             }
         }
     }
 
-    private void ReclaimExpiredExecution(string operationId, ProcessExecution execution)
+    private void ReclaimTerminalExecution(ProcessExecution execution)
     {
-        if (!_executions.TryRemove(KeyValuePair.Create(operationId, execution)))
+        lock (execution)
         {
-            return;
-        }
+            if (!_executions.TryGetValue(execution.OperationId, out var tracked) || tracked != execution)
+            {
+                return;
+            }
 
-        if (!_disposed && execution.TakeUnobservedTerminalOutcome() is { } outcome)
-        {
-            RetainUnobservedOutcome(operationId, outcome);
-        }
+            if (!_disposed)
+            {
+                RetainTerminalOutcome(execution.Attempt, execution.Snapshot());
+            }
 
-        var scratch = execution.ScratchDirectory;
-        execution.Dispose();
-        DeleteScratchDirectoryBestEffort(operationId, scratch);
+            EvictExecution(execution.OperationId, execution);
+        }
     }
 
-    private void RetainUnobservedOutcome(string operationId, TerminalOutcome outcome)
+    private void RetainTerminalOutcome(ExecutionAttempt attempt, (ExecutionJobStatus Status, string? Message) snapshot)
     {
-        if (_disposed || !outcome.Status.IsTerminal())
+        if (_terminalOutcomes.Count >= MaxRetainedOutcomes)
         {
-            return;
+            EvictOldestOutcome();
         }
 
-        if (_unobservedOutcomes.Count >= MaxRetainedUnobservedOutcomes
-            && !_unobservedOutcomes.ContainsKey(operationId))
-        {
-            EvictOldestUnobservedOutcome();
-        }
-
-        _unobservedOutcomes[operationId] = outcome;
+        _terminalOutcomes[attempt] = new TerminalOutcome(snapshot.Status, snapshot.Message, DateTimeOffset.UtcNow);
         if (_disposed)
         {
-            _unobservedOutcomes.TryRemove(operationId, out _);
+            _terminalOutcomes.TryRemove(attempt, out _);
         }
     }
 
-    private void EvictOldestUnobservedOutcome()
+    private void EvictOldestOutcome()
     {
-        string? oldestKey = null;
+        ExecutionAttempt? oldestAttempt = null;
         var oldestRecordedAt = DateTimeOffset.MaxValue;
-        foreach (var entry in _unobservedOutcomes)
+        foreach (var entry in _terminalOutcomes)
         {
             if (entry.Value.RecordedAt < oldestRecordedAt)
             {
                 oldestRecordedAt = entry.Value.RecordedAt;
-                oldestKey = entry.Key;
+                oldestAttempt = entry.Key;
             }
         }
 
-        if (oldestKey is not null)
+        if (oldestAttempt is { } attempt)
         {
-            _unobservedOutcomes.TryRemove(oldestKey, out _);
+            _terminalOutcomes.TryRemove(attempt, out _);
         }
     }
 
@@ -645,7 +645,7 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
             EvictExecution(entry.Key, entry.Value);
         }
 
-        _unobservedOutcomes.Clear();
+        _terminalOutcomes.Clear();
         _disposeCts.Dispose();
         _slots.Dispose();
     }

@@ -60,6 +60,7 @@ internal sealed partial class ExecutionJobReconciler(
 
         var licenseCancellation = licensePolicy?.OperationCancellation ?? CancellationToken.None;
         var persistedSuccess = false;
+        var writingLocalProcessObservation = false;
         using var reconciliationCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, licenseCancellation);
         var renewalTask = RenewLeaseUntilCancelledAsync(operationId, reconciliationCancellation);
 
@@ -140,7 +141,10 @@ internal sealed partial class ExecutionJobReconciler(
             licenseCancellation.ThrowIfCancellationRequested();
             if (!ReferenceEquals(updated, job))
             {
+                var processPool = backend as LocalProcessPoolBatchComputeBackend;
+                writingLocalProcessObservation = processPool is not null;
                 var persisted = await jobStore.TrySetAsync(updated, cancellationToken: reconciliationCancellation.Token).ConfigureAwait(false);
+                writingLocalProcessObservation = false;
                 persistedSuccess = persisted && updated.Status == ExecutionJobStatus.Succeeded;
                 licenseCancellation.ThrowIfCancellationRequested();
                 if (!persisted)
@@ -150,6 +154,7 @@ internal sealed partial class ExecutionJobReconciler(
                     return;
                 }
 
+                processPool?.AcknowledgePersistedObservation(updated);
                 reconcileOutcome = "changed";
                 ControlPlaneTelemetry.RecordExecutionTransition(job, updated);
                 await BridgeProgressAsync(job, updated, reconciliationCancellation.Token).ConfigureAwait(false);
@@ -181,12 +186,10 @@ internal sealed partial class ExecutionJobReconciler(
             Log.ExecutionJobLeaseLost(logger, operationId);
             return;
         }
-        catch (Exception ex) when (IsTransientInfrastructureFailure(ex))
+        catch (Exception ex) when (writingLocalProcessObservation || IsTransientInfrastructureFailure(ex))
         {
-            // A database timeout while observing says nothing about the job. A running
-            // worker keeps heartbeating, and stamping the record terminal Failed here makes that
-            // worker lose its lease and cancel a healthy attempt. Leave the
-            // record as it is and let the next sweep observe it again.
+            // A failed observation write or an infrastructure outage says nothing about
+            // the worker. Leave the record as it is so the next sweep can observe it again.
             reconcileOutcome = "transient_error";
             Log.ExecutionJobReconciliationDeferred(logger, operationId, ex.GetType().Name);
             throw;

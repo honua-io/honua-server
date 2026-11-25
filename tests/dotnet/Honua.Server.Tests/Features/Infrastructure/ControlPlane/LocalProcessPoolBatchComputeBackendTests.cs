@@ -4,11 +4,14 @@
 using System.Diagnostics;
 using FluentAssertions;
 using Honua.ControlPlane;
+using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Raster;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
@@ -396,6 +399,47 @@ public sealed class LocalProcessPoolBatchComputeBackendTests
 
         terminal.Status.Should().Be(ExecutionJobStatus.Succeeded);
         (await backend.ObserveAsync(running)).Should().BeEquivalentTo(terminal);
+
+        var retry = running with { ManualRetryGeneration = running.ManualRetryGeneration + 1 };
+        (await backend.ObserveAsync(retry)).Status.Should().Be(ExecutionJobStatus.Failed);
+    }
+
+    [Fact]
+    public async Task ReconcileAsync_OutcomeWriteFails_LeavesSuccessForNextSweep()
+    {
+        using var backend = CreateBackend();
+        var job = CreateJob("job-outcome-write-failed", new Dictionary<string, string>
+        {
+            [LocalProcessParameterKeys.Executable] = SleepPath,
+            [LocalProcessParameterKeys.ArgumentPrefix + "0"] = "0"
+        });
+        var start = await backend.StartAsync(job);
+        var running = job with
+        {
+            Status = ExecutionJobStatus.Running,
+            ProviderOperationId = start.ProviderOperationId,
+            AttemptCount = 1
+        };
+        (await WaitForTerminalAsync(backend, running)).Status.Should().Be(ExecutionJobStatus.Succeeded);
+
+        var store = Substitute.For<IExecutionJobStore>();
+        store.TryAcquireLeaseAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
+            .Returns(true);
+        store.GetAsync(job.OperationId, Arg.Any<CancellationToken>()).Returns(running);
+        store.TrySetAsync(Arg.Is<ExecutionJobRecord>(row => row.Status == ExecutionJobStatus.Succeeded),
+                Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<bool>(new InvalidOperationException("Write failed")), Task.FromResult(true));
+        var reconciler = new ExecutionJobReconciler(store, [backend], Substitute.For<IUniversalProgressStore>(),
+            NullLogger<ExecutionJobReconciler>.Instance);
+
+        await FluentActions.Awaiting(() => reconciler.ReconcileExecutionJobAsync(job.OperationId))
+            .Should().ThrowAsync<InvalidOperationException>().WithMessage("Write failed");
+        await reconciler.ReconcileExecutionJobAsync(job.OperationId);
+
+        await store.Received(2).TrySetAsync(Arg.Is<ExecutionJobRecord>(row => row.Status == ExecutionJobStatus.Succeeded),
+            Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>());
+        await store.DidNotReceive().TrySetAsync(Arg.Is<ExecutionJobRecord>(row => row.Status == ExecutionJobStatus.Failed),
+            Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
