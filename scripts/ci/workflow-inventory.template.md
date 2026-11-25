@@ -814,7 +814,8 @@ The `Server Features Admin Layer Publishing` shard selects 48 named
 `LayerPublishingIntegrationTests` methods through an exact-name filter, with a
 27-minute test timeout. The class's remaining 19 methods run in
 `Server Features Admin Runtime Operations` through its complementary filter.
-Each shard process builds its own instance of the shared class fixture.
+Each shard process builds its own instance of the shared class fixture and installs
+its supplemental schema migrations once. Each case reapplies the server seed.
 
 ### WPS endpoint fixture lifetime
 
