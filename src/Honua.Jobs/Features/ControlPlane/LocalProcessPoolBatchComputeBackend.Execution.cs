@@ -21,7 +21,7 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend
     private sealed class ProcessExecution(string operationId, string? scratchDirectory) : IDisposable
     {
         private readonly object _sync = new();
-        private readonly Queue<string> _tail = new();
+        private string _tail = string.Empty;
         private readonly CancellationTokenSource _cts = new();
         private ExecutionJobStatus _status = ExecutionJobStatus.Running;
         private string? _message;
@@ -55,10 +55,10 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend
 
             lock (_sync)
             {
-                _tail.Enqueue(line.Length > MaxTailChars ? line[^MaxTailChars..] : line);
-                while (_tail.Count > MaxTailLines)
+                _tail += line.Length > MaxTailChars ? line[^MaxTailChars..] : line;
+                if (_tail.Length > MaxTailChars)
                 {
-                    _tail.Dequeue();
+                    _tail = _tail[^MaxTailChars..];
                 }
             }
         }
@@ -143,18 +143,12 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend
 
         private string FormatTail()
         {
-            if (_tail.Count == 0)
+            if (_tail.Length == 0)
             {
                 return string.Empty;
             }
 
-            var tail = string.Concat(_tail);
-            if (tail.Length > MaxTailChars)
-            {
-                tail = tail[^MaxTailChars..];
-            }
-
-            return $" Output tail: {tail}";
+            return $" Output tail: {_tail}";
         }
 
         private void DisposeToken()

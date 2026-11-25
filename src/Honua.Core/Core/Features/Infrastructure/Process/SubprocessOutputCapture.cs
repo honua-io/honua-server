@@ -9,12 +9,16 @@ public sealed class SubprocessOutputCapture : IAsyncDisposable
 {
     private const int ChunkChars = 4096;
     private readonly CancellationTokenSource _stop = new();
+    private readonly StreamReader _stdout;
+    private readonly StreamReader _stderr;
 
     public SubprocessOutputCapture(Process process, Action<string> stdout, Action<string> stderr)
     {
+        _stdout = process.StandardOutput;
+        _stderr = process.StandardError;
         Completion = Task.WhenAll(
-            DrainAsync(process.StandardOutput, stdout),
-            DrainAsync(process.StandardError, stderr));
+            DrainAsync(_stdout, stdout),
+            DrainAsync(_stderr, stderr));
     }
 
     public Task Completion { get; }
@@ -42,6 +46,8 @@ public sealed class SubprocessOutputCapture : IAsyncDisposable
         }
         finally
         {
+            _stdout.Dispose();
+            _stderr.Dispose();
             _stop.Dispose();
         }
     }

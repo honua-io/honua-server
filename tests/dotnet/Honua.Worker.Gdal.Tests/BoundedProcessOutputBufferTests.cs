@@ -110,13 +110,22 @@ public sealed class BoundedProcessOutputBufferTests
         var stdout = BoundedProcessOutputBuffer.CreateWithoutTruncationMarker(64);
         var largestChunk = 0;
         process.Start();
-        await using var capture = new SubprocessOutputCapture(process, chunk =>
+        var outputReader = process.StandardOutput;
+        var errorReader = process.StandardError;
+        await using (var capture = new SubprocessOutputCapture(process, chunk =>
         {
             largestChunk = Math.Max(largestChunk, chunk.Length);
             stdout.AppendText(chunk);
-        }, _ => { });
-        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
-        await capture.Completion.WaitAsync(TimeSpan.FromSeconds(10));
+        }, _ => { }))
+        {
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            await capture.Completion.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+
+        Action readClosedOutput = () => outputReader.Peek();
+        Action readClosedError = () => errorReader.Peek();
+        readClosedOutput.Should().Throw<ObjectDisposedException>();
+        readClosedError.Should().Throw<ObjectDisposedException>();
 
         largestChunk.Should().BeInRange(1, 4096);
         stdout.Length.Should().Be(64);
