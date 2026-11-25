@@ -71,12 +71,14 @@ public sealed partial class ExportJobTests(DatabaseFixtureAdapter database) : IC
     {
         await using var harness = await PostgresJobSubstrateHarness.CreateAsync(database, nameof(ExportJobTests));
         using var nodes = new ExportNodes(new ComparingInMemoryProgressStore()) { HoldFirstRead = true };
-        var job = ExportJobTestData.CreateJob(Guid.NewGuid().ToString("N")) with
-        {
-            // Simulate a worker whose heartbeat pump has stopped while its export is still running.
-            HeartbeatPolicy = JobHeartbeatPolicy.Default with { Interval = Timeout.InfiniteTimeSpan }
-        };
+        var job = ExportJobTestData.CreateJob(Guid.NewGuid().ToString("N"));
         await nodes.SubmitAsync(harness, job);
+        var submitted = (await harness.JobStore.GetAsync(job.JobId))!;
+        // Simulate a worker whose heartbeat pump has stopped while its export is still running.
+        (await harness.JobStore.TrySetAsync(submitted with
+        {
+            HeartbeatPolicy = JobHeartbeatPolicy.Default with { Interval = Timeout.InfiniteTimeSpan }
+        })).Should().BeTrue();
         using var lostNode = harness.CreateWorker(nodes.CreateExecutor(), nodes.Terminal, harness.CreateNodeJobStore());
         lostNode.RequeueOnShutdown = true;
         await lostNode.StartAsync(CancellationToken.None);
@@ -126,6 +128,10 @@ public sealed partial class ExportJobTests(DatabaseFixtureAdapter database) : IC
             $"SELECT queue_visible_at FROM {harness.JobsTable} WHERE operation_id = @operation_id",
             new NpgsqlParameter("operation_id", jobId));
         visibleAt.Should().BeOnOrAfter(sweepStart + retryDelay).And.BeOnOrBefore(sweepEnd + retryDelay);
+
+        await harness.Queue.RequeueAsync(jobId, requeued.Priority, TimeSpan.FromHours(1));
+        (await harness.Queue.TryClaimAsync("before-retry")).Should().BeNull(
+            "the queue must hide the job until the retry delay elapses");
 
         // Move queue visibility to the present to simulate elapsed backoff before starting the survivor.
         await harness.Queue.RequeueAsync(jobId, requeued.Priority);
