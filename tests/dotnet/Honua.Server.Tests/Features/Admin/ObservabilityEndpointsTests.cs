@@ -22,15 +22,18 @@ namespace Honua.Server.Tests.Features.Admin;
 
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Configuration)]
-public sealed class ObservabilityEndpointsTests : IAsyncLifetime
+public sealed class ObservabilityEndpointsTests : IClassFixture<ObservabilityEndpointsTests.SeededSchema>, IAsyncLifetime
 {
     private readonly StubDatabaseMigrationRunner _migrationRunner = new();
+    private readonly SeededSchema _seededSchema;
     private readonly WebAppFixture _fixture;
     private HttpClient _client = null!;
 
-    public ObservabilityEndpointsTests()
+    public ObservabilityEndpointsTests(SeededSchema seededSchema)
     {
+        _seededSchema = seededSchema;
         _fixture = new WebAppFixture()
+            .ShareSchemaWith(_seededSchema.Owner)
             .ConfigureServices(services =>
             {
                 services.RemoveAll<IDatabaseMigrationRunner>();
@@ -402,8 +405,9 @@ public sealed class ObservabilityEndpointsTests : IAsyncLifetime
         }
     }
 
-    private static WebAppFixture CreateTelemetryFixture(IReadOnlyDictionary<string, string?> settings)
+    private WebAppFixture CreateTelemetryFixture(IReadOnlyDictionary<string, string?> settings)
         => new WebAppFixture()
+            .ShareSchemaWith(_seededSchema.Owner)
             .ConfigureWebHost(builder =>
             {
                 foreach (var setting in settings)
@@ -421,6 +425,15 @@ public sealed class ObservabilityEndpointsTests : IAsyncLifetime
                 services.RemoveAll<IDatabaseMigrationRunner>();
                 services.AddSingleton<IDatabaseMigrationRunner>(new StubDatabaseMigrationRunner());
             });
+
+    public sealed class SeededSchema : IAsyncLifetime
+    {
+        public WebAppFixture Owner { get; } = new();
+
+        public Task InitializeAsync() => Owner.InitializeAsync();
+
+        public Task DisposeAsync() => Owner.DisposeAsync();
+    }
 
     private sealed class StubDatabaseMigrationRunner : IDatabaseMigrationRunner
     {
