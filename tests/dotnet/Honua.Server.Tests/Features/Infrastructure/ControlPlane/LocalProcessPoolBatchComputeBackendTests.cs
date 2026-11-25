@@ -443,6 +443,49 @@ public sealed class LocalProcessPoolBatchComputeBackendTests
     }
 
     [Fact]
+    public async Task ReconcileAsync_RetrySubmissionWriteFails_RecoversLaunchedAttempt()
+    {
+        using var backend = CreateBackend();
+        var queued = CreateJob("job-retry-submission-write-failed", new Dictionary<string, string>
+        {
+            [LocalProcessParameterKeys.Executable] = SleepPath,
+            [LocalProcessParameterKeys.ArgumentPrefix + "0"] = "0"
+        }) with { AttemptCount = 1, Status = ExecutionJobStatus.Queued };
+
+        var store = Substitute.For<IExecutionJobStore>();
+        store.TryAcquireLeaseAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
+            .Returns(true);
+        var durable = queued;
+        store.GetAsync(queued.OperationId, Arg.Any<CancellationToken>()).Returns(_ => durable);
+        store.TrySetAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var update = call.Arg<ExecutionJobRecord>();
+                if (update.Status == ExecutionJobStatus.Running)
+                {
+                    return Task.FromException<bool>(new TimeoutException("Submission write failed"));
+                }
+
+                durable = update with { Version = update.Version + 1 };
+                return Task.FromResult(true);
+            });
+        var reconciler = new ExecutionJobReconciler(store, [backend], Substitute.For<IUniversalProgressStore>(),
+            NullLogger<ExecutionJobReconciler>.Instance);
+
+        await FluentActions.Awaiting(() => reconciler.ReconcileExecutionJobAsync(queued.OperationId))
+            .Should().ThrowAsync<TimeoutException>().WithMessage("Submission write failed");
+        durable.Status.Should().Be(ExecutionJobStatus.Provisioning);
+        durable.AttemptCount.Should().Be(1);
+
+        (await WaitForTerminalAsync(backend, durable)).Status.Should().Be(ExecutionJobStatus.Succeeded);
+        await reconciler.ReconcileExecutionJobAsync(queued.OperationId);
+
+        durable.Status.Should().Be(ExecutionJobStatus.Succeeded);
+        durable.AttemptCount.Should().Be(2);
+        durable.ProviderOperationId.Should().Be(LocalProcessPoolBatchComputeBackend.LaunchedMarkerPrefix + queued.OperationId);
+    }
+
+    [Fact]
     public async Task ObserveAsync_UnknownLaunchedOperation_ReturnsFailedProcessLost()
     {
         using var backend = CreateBackend();
