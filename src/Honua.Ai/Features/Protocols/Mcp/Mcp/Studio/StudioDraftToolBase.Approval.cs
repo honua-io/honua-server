@@ -27,6 +27,7 @@ internal abstract partial class StudioDraftToolBase
             httpContext,
             new ApprovalRequester(StudioDraftMutationContext.UpdateOperationId, PolicyPrincipalId(principal, null))
             {
+                ReportDeniedOutcomeAsError = true,
                 OnFailed = async (proposal, operation, token) =>
                 {
                     if (operation.Reason == StudioDraftGenerationConflictException.ConflictMessage

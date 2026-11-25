@@ -93,6 +93,7 @@ internal sealed partial class ApplyStylePresetTool : IMcpTool, IMcpInputRequired
             httpContext,
             new ApprovalRequester("style.apply-preset", McpAuthorizationHelper.ResolveActorId(principal))
             {
+                ReportDeniedOutcomeAsError = true,
                 OnCompleted = (operation, token) => ResumeCompletedAsync(httpContext, operation, token),
             }, cancellationToken).ConfigureAwait(false);
         if (resumed is not null)
