@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.TestHost;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Authorization;
+using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Exports;
 using Honua.Core.Features.Tiles.PMTiles;
 using Honua.Server.Features.Admin.Exports;
@@ -29,13 +30,14 @@ using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Logging.Abstractions;
 using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Schema;
+using Xunit.Abstractions;
 
 namespace Honua.Server.Tests.Features.Admin;
 
 [Collection(WebAppFixtureJobSubstrateExtensions.JobSubstrateCollection)]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Tile)]
-public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost host)
+public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost host, ITestOutputHelper output)
     : IClassFixture<ExportEndpointTests.ExportHost>, IAsyncLifetime
 {
     private const string JobsRoute = "/api/v1/admin/tile-operations/jobs";
@@ -403,6 +405,7 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
 
     private async Task<(OperationStatus? Status, JsonDocument? Json)> RunAsync(string identityField)
     {
+        var submittedAt = DateTimeOffset.UtcNow;
         using var response = await _client.PostAsJsonAsync(ExportsRoute, PublishBody(identityField));
         response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
         using var started = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -415,6 +418,12 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
             var status = (OperationStatus)Property(json.RootElement, "status").GetInt32();
             if (status is OperationStatus.Completed or OperationStatus.Failed)
             {
+                var observedAt = DateTimeOffset.UtcNow;
+                var store = _fixture.GetOptionalService<IExecutionJobStore>()!;
+                var job = await store.GetAsync(jobId);
+                output.WriteLine(
+                    $"Export stages: submitted={submittedAt:O} created={job?.CreatedAt:O} " +
+                    $"claimed={job?.ClaimedAt:O} completed={job?.CompletedAt:O} observed={observedAt:O}");
                 return (status, json);
             }
 
