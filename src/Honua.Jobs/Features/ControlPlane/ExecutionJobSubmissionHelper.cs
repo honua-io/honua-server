@@ -148,29 +148,24 @@ internal static partial class ExecutionJobSubmissionHelper
             Spec = mergedSpec
         };
 
-        if (!await jobStore.TrySetAsync(updated, cancellationToken: cancellationToken).ConfigureAwait(false))
+        var (write, currentSubmission) = await WriteBackendSubmissionAsync(updated, submission, new(jobStore, logger, cancellationToken)
         {
-            if (logger != null)
-            {
-                Log.PostStartCasConflict(logger, job.OperationId);
-            }
+            LocalProcessPool = backend as LocalProcessPoolBatchComputeBackend
+        }).ConfigureAwait(false);
+        if (write == SubmissionWrite.Deferred)
+        {
+            return provisioning with { Version = updated.Version };
+        }
 
-            // The provider job has already been created, so the resolved coordinates
-            // (e.g., Kubernetes namespace), provider identifier, and the attempt number
-            // the Job name was derived from must survive even when a concurrent writer
-            // (for example a cancellation-request stamp) wins the post-start CAS. Without
-            // the attempt number the retry path's "...-aN" Job name is unreachable: a
-            // later observe/cancel would re-resolve coordinates from the stale AttemptCount
-            // and target the previous attempt's Job instead of the one just created.
-            var current = await MergeSubmissionProvenanceOnCasConflictAsync(
-                jobStore, job.OperationId, submission, submittedAttemptCount, logger, cancellationToken).ConfigureAwait(false);
-            if (current != null)
+        if (write == SubmissionWrite.Conflict)
+        {
+            if (currentSubmission != null)
             {
-                await BridgeTerminalSubmissionProgressAsync(progressStore, current, progressRetention, logger, cancellationToken)
+                await BridgeTerminalSubmissionProgressAsync(progressStore, currentSubmission, progressRetention, logger, cancellationToken)
                     .ConfigureAwait(false);
             }
 
-            return current ?? updated;
+            return currentSubmission ?? updated;
         }
 
         ControlPlaneTelemetry.RecordExecutionTransition(provisioning, updated);
@@ -178,6 +173,59 @@ internal static partial class ExecutionJobSubmissionHelper
         await BridgeTerminalSubmissionProgressAsync(progressStore, updated, progressRetention, logger, cancellationToken)
             .ConfigureAwait(false);
         return updated;
+    }
+
+    private static async Task<(SubmissionWrite Status, ExecutionJobRecord? Current)> WriteBackendSubmissionAsync(
+        ExecutionJobRecord submitted,
+        BatchComputeSubmissionResult submission,
+        SubmissionStore store)
+    {
+        try
+        {
+            if (await store.Jobs.TrySetAsync(submitted, cancellationToken: store.CancellationToken).ConfigureAwait(false))
+            {
+                return (SubmissionWrite.Committed, null);
+            }
+
+            if (store.Logger != null)
+            {
+                Log.PostStartCasConflict(store.Logger, submitted.OperationId);
+            }
+
+            // The provider job already exists. Preserve its resolved coordinates,
+            // provider identifier and attempt number even if a concurrent write won
+            // the CAS so later observe and cancel calls can find the correct attempt.
+            var current = await MergeSubmissionProvenanceOnCasConflictAsync(
+                store.Jobs, submitted.OperationId, submission, submitted.AttemptCount, store.Logger, store.CancellationToken)
+                .ConfigureAwait(false);
+            return (SubmissionWrite.Conflict, current);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException
+            && store.LocalProcessPool?.HasLaunchedAttempt(submitted) == true)
+        {
+            // The worker has started. Leave the durable provisioning record for reconciliation.
+            if (store.Logger != null)
+            {
+                Log.LocalProcessSubmissionWriteDeferred(store.Logger, submitted.OperationId, exception);
+            }
+
+            return (SubmissionWrite.Deferred, null);
+        }
+    }
+
+    private enum SubmissionWrite
+    {
+        Committed,
+        Conflict,
+        Deferred
+    }
+
+    private readonly record struct SubmissionStore(
+        IExecutionJobStore Jobs,
+        ILogger? Logger,
+        CancellationToken CancellationToken)
+    {
+        public LocalProcessPoolBatchComputeBackend? LocalProcessPool { get; init; }
     }
 
     public static Task BridgeTerminalSubmissionProgressAsync(
@@ -354,5 +402,8 @@ internal static partial class ExecutionJobSubmissionHelper
 
         [LoggerMessage(9043, LogLevel.Warning, "Best-effort compensation of execution job {OperationId} failed")]
         public static partial void RollbackFailed(ILogger logger, string operationId, Exception exception);
+
+        [LoggerMessage(9044, LogLevel.Warning, "Deferring submission write for launched local process {OperationId} to reconciliation")]
+        public static partial void LocalProcessSubmissionWriteDeferred(ILogger logger, string operationId, Exception exception);
     }
 }

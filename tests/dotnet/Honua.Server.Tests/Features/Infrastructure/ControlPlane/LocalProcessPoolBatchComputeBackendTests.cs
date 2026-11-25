@@ -12,7 +12,7 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
-public sealed class LocalProcessPoolBatchComputeBackendTests
+public sealed partial class LocalProcessPoolBatchComputeBackendTests
 {
     private static string SleepPath => File.Exists("/usr/bin/sleep") ? "/usr/bin/sleep" : "/bin/sleep";
 
