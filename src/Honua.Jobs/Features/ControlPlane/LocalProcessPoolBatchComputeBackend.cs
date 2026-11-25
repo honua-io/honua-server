@@ -110,8 +110,8 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
         }
 
         var attempt = new ExecutionAttempt(job.OperationId, job.ManualRetryGeneration, job.AttemptCount + 1);
-        ForgetTerminalOutcome(attempt, requireTerminalExecution: true);
         EvictStaleTerminalExecution(attempt.OperationId);
+        _terminalOutcomes.TryRemove(attempt, out _);
 
         // Non-blocking admission: never hold the reconciliation lease waiting for a slot. When the pool
         // is saturated, defer with a pending marker so a later reconcile launches the process.
@@ -211,17 +211,13 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
         }
     }
 
-    private void ForgetTerminalOutcome(ExecutionAttempt attempt, bool requireTerminalExecution = false)
+    private void ForgetTerminalOutcome(ExecutionAttempt attempt)
     {
         if (_executions.TryGetValue(attempt.OperationId, out var execution) && execution.Attempt == attempt)
         {
             lock (execution)
             {
-                if (!requireTerminalExecution || execution.Snapshot().Status.IsTerminal())
-                {
-                    execution.OutcomeAcknowledged = true;
-                }
-
+                execution.OutcomeAcknowledged = true;
                 _terminalOutcomes.TryRemove(attempt, out _);
             }
 
