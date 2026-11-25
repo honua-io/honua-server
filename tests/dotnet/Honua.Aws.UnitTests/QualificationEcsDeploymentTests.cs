@@ -22,7 +22,8 @@ public sealed class QualificationEcsDeploymentTests
     [UnitTest]
     public async Task ReadAsync_RetriesUntilTaskReportsDeployment()
     {
-        using var metadata = new HttpClient(new TaskMetadataHandler());
+        using var handler = new TaskMetadataHandler();
+        using var metadata = new HttpClient(handler, disposeHandler: false);
         using var cancellation = new CancellationTokenSource();
         const string deployment = "ecs-svc/123456789";
         var responses = new Queue<DescribeTasksResponse>(
@@ -49,7 +50,8 @@ public sealed class QualificationEcsDeploymentTests
     [UnitTest]
     public async Task ReadAsync_CancellationStopsWaitingForTaskVisibility()
     {
-        using var metadata = new HttpClient(new TaskMetadataHandler());
+        using var handler = new TaskMetadataHandler();
+        using var metadata = new HttpClient(handler, disposeHandler: false);
         using var cancellation = new CancellationTokenSource();
         var attempts = 0;
 
