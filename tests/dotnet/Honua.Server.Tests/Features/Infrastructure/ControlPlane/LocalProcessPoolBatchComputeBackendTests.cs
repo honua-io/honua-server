@@ -376,6 +376,29 @@ public sealed class LocalProcessPoolBatchComputeBackendTests
     }
 
     [Fact]
+    public async Task ObserveAsync_TerminalOutcomeCanBeReadAgainWhileStoreRecordIsRunning()
+    {
+        using var backend = CreateBackend();
+        var job = CreateJob("job-repeated-observation", new Dictionary<string, string>
+        {
+            [LocalProcessParameterKeys.Executable] = SleepPath,
+            [LocalProcessParameterKeys.ArgumentPrefix + "0"] = "0"
+        });
+        var start = await backend.StartAsync(job);
+        var running = job with
+        {
+            Status = ExecutionJobStatus.Running,
+            ProviderOperationId = start.ProviderOperationId,
+            AttemptCount = 1
+        };
+
+        var terminal = await WaitForTerminalAsync(backend, running);
+
+        terminal.Status.Should().Be(ExecutionJobStatus.Succeeded);
+        (await backend.ObserveAsync(running)).Should().BeEquivalentTo(terminal);
+    }
+
+    [Fact]
     public async Task ObserveAsync_UnknownLaunchedOperation_ReturnsFailedProcessLost()
     {
         using var backend = CreateBackend();
