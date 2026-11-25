@@ -102,15 +102,18 @@ internal sealed class SnowflakeFeatureDataAccess
         DataConnection? dataConnection,
         CancellationToken cancellationToken)
         => RelationalFeatureStoreHelpers.ExecuteQueryOperationAsync(
-            _activitySource,
-            "snowflake.feature.count",
-            "snowflake",
-            mapping.LayerId,
-            ct => _connectionFactory.OpenAsync(dataConnection, ct),
-            conn => CreateCommand(conn, query),
-            RelationalFeatureStoreHelpers.ReadCountAsync,
-            ex => SnowflakeFeatureLog.QueryFailed(_logger, "count", mapping.LayerId, ex),
-            ex => WrapException(mapping.LayerId, "count", ex),
+            new RelationalFeatureStoreHelpers.QueryOperation<DbConnection, DbCommand, long>
+            {
+                ActivitySource = _activitySource,
+                ActivityName = "snowflake.feature.count",
+                DbSystem = "snowflake",
+                LayerId = mapping.LayerId,
+                OpenConnection = ct => _connectionFactory.OpenAsync(dataConnection, ct),
+                CreateCommand = conn => CreateCommand(conn, query),
+                Execute = RelationalFeatureStoreHelpers.ReadCountAsync,
+                LogFailure = ex => SnowflakeFeatureLog.QueryFailed(_logger, "count", mapping.LayerId, ex),
+                WrapException = ex => WrapException(mapping.LayerId, "count", ex),
+            },
             cancellationToken);
 
     public Task<FeatureExtent?> ExecuteExtentAsync(
@@ -119,15 +122,18 @@ internal sealed class SnowflakeFeatureDataAccess
         DataConnection? dataConnection,
         CancellationToken cancellationToken)
         => RelationalFeatureStoreHelpers.ExecuteQueryOperationAsync(
-            _activitySource,
-            "snowflake.feature.extent",
-            "snowflake",
-            mapping.LayerId,
-            ct => _connectionFactory.OpenAsync(dataConnection, ct),
-            conn => CreateCommand(conn, query),
-            (cmd, ct) => RelationalFeatureStoreHelpers.ReadExtentAsync(cmd, mapping.Srid ?? 0, ct),
-            ex => SnowflakeFeatureLog.QueryFailed(_logger, "extent", mapping.LayerId, ex),
-            ex => WrapException(mapping.LayerId, "extent", ex),
+            new RelationalFeatureStoreHelpers.QueryOperation<DbConnection, DbCommand, FeatureExtent?>
+            {
+                ActivitySource = _activitySource,
+                ActivityName = "snowflake.feature.extent",
+                DbSystem = "snowflake",
+                LayerId = mapping.LayerId,
+                OpenConnection = ct => _connectionFactory.OpenAsync(dataConnection, ct),
+                CreateCommand = conn => CreateCommand(conn, query),
+                Execute = (cmd, ct) => RelationalFeatureStoreHelpers.ReadExtentAsync(cmd, mapping.Srid ?? 0, ct),
+                LogFailure = ex => SnowflakeFeatureLog.QueryFailed(_logger, "extent", mapping.LayerId, ex),
+                WrapException = ex => WrapException(mapping.LayerId, "extent", ex),
+            },
             cancellationToken);
 
     public Task<ImmutableArray<IReadOnlyDictionary<string, object?>>> ExecuteStatisticsAsync(
@@ -136,15 +142,18 @@ internal sealed class SnowflakeFeatureDataAccess
         DataConnection? dataConnection,
         CancellationToken cancellationToken)
         => RelationalFeatureStoreHelpers.ExecuteQueryOperationAsync(
-            _activitySource,
-            "snowflake.feature.statistics",
-            "snowflake",
-            mapping.LayerId,
-            ct => _connectionFactory.OpenAsync(dataConnection, ct),
-            conn => CreateCommand(conn, query),
-            RelationalFeatureStoreHelpers.ReadStatisticRowsAsync,
-            ex => SnowflakeFeatureLog.QueryFailed(_logger, "statistics", mapping.LayerId, ex),
-            ex => WrapException(mapping.LayerId, "statistics", ex),
+            new RelationalFeatureStoreHelpers.QueryOperation<DbConnection, DbCommand, ImmutableArray<IReadOnlyDictionary<string, object?>>>
+            {
+                ActivitySource = _activitySource,
+                ActivityName = "snowflake.feature.statistics",
+                DbSystem = "snowflake",
+                LayerId = mapping.LayerId,
+                OpenConnection = ct => _connectionFactory.OpenAsync(dataConnection, ct),
+                CreateCommand = conn => CreateCommand(conn, query),
+                Execute = RelationalFeatureStoreHelpers.ReadStatisticRowsAsync,
+                LogFailure = ex => SnowflakeFeatureLog.QueryFailed(_logger, "statistics", mapping.LayerId, ex),
+                WrapException = ex => WrapException(mapping.LayerId, "statistics", ex),
+            },
             cancellationToken);
 
     public Task<ImmutableArray<long>> ExecuteObjectIdsAsync(
@@ -153,15 +162,18 @@ internal sealed class SnowflakeFeatureDataAccess
         DataConnection? dataConnection,
         CancellationToken cancellationToken)
         => RelationalFeatureStoreHelpers.ExecuteQueryOperationAsync(
-            _activitySource,
-            "snowflake.feature.objectids",
-            "snowflake",
-            mapping.LayerId,
-            ct => _connectionFactory.OpenAsync(dataConnection, ct),
-            conn => CreateCommand(conn, query),
-            RelationalFeatureStoreHelpers.ReadObjectIdsAsync,
-            ex => SnowflakeFeatureLog.QueryFailed(_logger, "objectids", mapping.LayerId, ex),
-            ex => WrapException(mapping.LayerId, "objectids", ex),
+            new RelationalFeatureStoreHelpers.QueryOperation<DbConnection, DbCommand, ImmutableArray<long>>
+            {
+                ActivitySource = _activitySource,
+                ActivityName = "snowflake.feature.objectids",
+                DbSystem = "snowflake",
+                LayerId = mapping.LayerId,
+                OpenConnection = ct => _connectionFactory.OpenAsync(dataConnection, ct),
+                CreateCommand = conn => CreateCommand(conn, query),
+                Execute = RelationalFeatureStoreHelpers.ReadObjectIdsAsync,
+                LogFailure = ex => SnowflakeFeatureLog.QueryFailed(_logger, "objectids", mapping.LayerId, ex),
+                WrapException = ex => WrapException(mapping.LayerId, "objectids", ex),
+            },
             cancellationToken);
 
     // ST_ASWKB returns BINARY. The Snowflake ADO.NET connector surfaces BINARY columns either as a

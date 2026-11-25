@@ -146,9 +146,14 @@ internal sealed partial class ProvisionerBuildJobService
             CancellationRequestedAt = DateTimeOffset.UtcNow,
             UpdatedAt = DateTimeOffset.UtcNow,
             Status = observation.Status,
+            AttemptCount = Math.Max(job.AttemptCount, observation.RecoveredAttemptCount ?? job.AttemptCount),
             CurrentPhase = observation.Message ?? "Cancellation requested"
         };
-        await _jobStore.TrySetAsync(cancelling, cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (await _jobStore.TrySetAsync(cancelling, cancellationToken: cancellationToken).ConfigureAwait(false)
+            && cancelling.Status.IsTerminal())
+        {
+            LocalProcessPoolBatchComputeBackend.AcknowledgeCompletedAttempt(backend, cancelling);
+        }
 
         // Bridge the geoprocessing-shaped progress so the admin status surface observes the
         // cancellation request without waiting for the reconciler.

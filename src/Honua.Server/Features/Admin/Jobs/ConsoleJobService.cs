@@ -352,9 +352,8 @@ internal sealed partial class ConsoleJobService(
         ExecutionJobRecord stampedJob, IBatchComputeBackend backend, CancellationToken cancellationToken)
     {
         var jobStore = RequireJobStore();
-        var observation = await backend.CancelAsync(stampedJob, cancellationToken).ConfigureAwait(false);
-        var applied = await ExecutionJobCancellationHelper.TryApplyBackendCancelAsync(jobStore, (stampedJob, observation), cancellationToken)
-            .ConfigureAwait(false);
+        var applied = await ExecutionJobCancellationHelper.CancelAndApplyAsync(
+            jobStore, (stampedJob, backend), cancellationToken).ConfigureAwait(false);
 
         if (applied.Outcome == BackendCancelApplyOutcome.Applied && applied.Job != null)
         {

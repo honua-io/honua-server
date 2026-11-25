@@ -164,10 +164,9 @@ internal static partial class SnowflakeFeatureQueryBuilder
         var hasOrderBy = query.OrderBy is { IsDefaultOrEmpty: false };
         RelationalFeatureStoreHelpers.AppendStatisticsOrderBy(
             sb,
-            statistics,
-            resolvedGroupByColumns,
             query,
-            SnowflakeIdentifier.QuoteAttribute);
+            new RelationalFeatureStoreHelpers.StatisticsOrderByFields(
+                statistics, resolvedGroupByColumns, SnowflakeIdentifier.QuoteAttribute));
         // LIMIT / OFFSET are inline integer literals, matching SELECT, so positional ? binds
         // stay aligned with WhereParameters. OFFSET without ORDER BY is rejected by Snowflake,
         // and the primary key is not in the grouped projection, so fall back to the first

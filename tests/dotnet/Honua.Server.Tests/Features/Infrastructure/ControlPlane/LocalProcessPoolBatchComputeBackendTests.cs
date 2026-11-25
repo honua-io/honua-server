@@ -4,11 +4,14 @@
 using System.Diagnostics;
 using FluentAssertions;
 using Honua.ControlPlane;
+using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Raster;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
@@ -336,10 +339,9 @@ public sealed class LocalProcessPoolBatchComputeBackendTests
         var terminal = await WaitForTerminalAsync(backend, running);
         terminal.Status.Should().Be(ExecutionJobStatus.Failed);
 
-        // The reconciler requeues the same OperationId. Before the eviction fix this re-entered Launch,
-        // collided on the still-tracked terminal execution ("already tracked"), and was reported as a
-        // bogus launch failure — so in-host retries never actually relaunched.
-        var resubmit = await backend.StartAsync(job with { Status = ExecutionJobStatus.Queued });
+        var requeued = job with { Status = ExecutionJobStatus.Queued, AttemptCount = 1 };
+        LocalProcessPoolBatchComputeBackend.AcknowledgeCompletedAttempt(backend, requeued);
+        var resubmit = await backend.StartAsync(requeued);
 
         resubmit.Status.Should().Be(ExecutionJobStatus.Running);
         resubmit.Message.Should().NotContain("already tracked");
@@ -349,8 +351,73 @@ public sealed class LocalProcessPoolBatchComputeBackendTests
         await WaitForTerminalAsync(backend, job with
         {
             Status = ExecutionJobStatus.Running,
-            ProviderOperationId = resubmit.ProviderOperationId
+            ProviderOperationId = resubmit.ProviderOperationId,
+            AttemptCount = 2
         });
+    }
+
+    [Fact]
+    public async Task ObserveAsync_PendingRetry_IgnoresEarlierFailure()
+    {
+        using var backend = CreateBackend();
+        var job = CreateJob("pending-retry", new Dictionary<string, string>
+        {
+            [LocalProcessParameterKeys.Executable] = SleepPath,
+            [LocalProcessParameterKeys.ArgumentPrefix + "0"] = "not-a-number"
+        });
+
+        var start = await backend.StartAsync(job);
+        (await WaitForTerminalAsync(backend, job with { ProviderOperationId = start.ProviderOperationId }))
+            .Status.Should().Be(ExecutionJobStatus.Failed);
+
+        var pending = job with
+        {
+            Status = ExecutionJobStatus.Provisioning,
+            AttemptCount = 2,
+            ProviderOperationId = LocalProcessPoolBatchComputeBackend.PendingSubmissionMarkerPrefix + job.OperationId
+        };
+
+        var next = await PollAsync(async () =>
+        {
+            var observation = await backend.ObserveAsync(pending);
+            return observation.Status == ExecutionJobStatus.Provisioning ? null : observation;
+        });
+        next.Status.Should().Be(ExecutionJobStatus.Running);
+    }
+
+    [Fact]
+    public async Task ReconcileAsync_OutcomeWriteFails_DoesNotReplaceRecoveredSuccess()
+    {
+        using var backend = CreateBackend();
+        var job = CreateJob("recovered-success", new Dictionary<string, string>
+        {
+            [LocalProcessParameterKeys.Executable] = SleepPath,
+            [LocalProcessParameterKeys.ArgumentPrefix + "0"] = "0"
+        });
+        await backend.StartAsync(job);
+        (await WaitForTerminalAsync(backend, job)).Status.Should().Be(ExecutionJobStatus.Succeeded);
+        var pending = job with
+        {
+            Status = ExecutionJobStatus.Provisioning,
+            AttemptCount = 1,
+            ProviderOperationId = LocalProcessPoolBatchComputeBackend.PendingSubmissionMarkerPrefix + job.OperationId
+        };
+
+        var store = Substitute.For<IExecutionJobStore>();
+        store.TryAcquireLeaseAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
+            .Returns(true);
+        store.GetAsync(job.OperationId, Arg.Any<CancellationToken>()).Returns(pending);
+        store.TrySetAsync(Arg.Is<ExecutionJobRecord>(row => row.Status == ExecutionJobStatus.Succeeded),
+                Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<bool>(new InvalidOperationException("Write failed")));
+        var sut = new ExecutionJobReconciler(store, [backend], Substitute.For<IUniversalProgressStore>(),
+            NullLogger<ExecutionJobReconciler>.Instance);
+
+        await FluentActions.Awaiting(() => sut.ReconcileExecutionJobAsync(job.OperationId))
+            .Should().ThrowAsync<InvalidOperationException>().WithMessage("Write failed");
+        await store.DidNotReceive().TrySetAsync(Arg.Is<ExecutionJobRecord>(row => row.Status == ExecutionJobStatus.Failed),
+            Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>());
+        (await backend.ObserveAsync(pending)).Status.Should().Be(ExecutionJobStatus.Succeeded);
     }
 
     [Fact]
@@ -364,21 +431,67 @@ public sealed class LocalProcessPoolBatchComputeBackendTests
         });
 
         var start = await backend.StartAsync(job);
-        var running = job with { Status = ExecutionJobStatus.Running, ProviderOperationId = start.ProviderOperationId };
+        var running = job with
+        {
+            Status = ExecutionJobStatus.Running,
+            ProviderOperationId = start.ProviderOperationId,
+            AttemptCount = 1
+        };
 
-        // First terminal observation reports Succeeded and evicts the tracking entry.
+        // A reconciliation conflict can leave the durable record Running after the first observation.
         var terminal = await WaitForTerminalAsync(backend, running);
         terminal.Status.Should().Be(ExecutionJobStatus.Succeeded);
+        var replayedStart = await backend.StartAsync(job);
+        replayedStart.Should().Be(start);
+        var recovered = await backend.ObserveAsync(job);
+        recovered.Status.Should().Be(ExecutionJobStatus.Succeeded);
+        recovered.RecoveredAttemptCount.Should().Be(1);
+        recovered.ProviderOperationId.Should().Be(start.ProviderOperationId);
 
-        // A later poll with the persisted terminal record must NOT flip Succeeded to a "process lost"
-        // Failed just because the execution was evicted.
-        var afterEviction = await backend.ObserveAsync(job with
-        {
-            Status = ExecutionJobStatus.Succeeded,
-            ProviderOperationId = start.ProviderOperationId
-        });
+        var persisted = running with { Status = ExecutionJobStatus.Succeeded };
+        LocalProcessPoolBatchComputeBackend.AcknowledgeCompletedAttempt(backend, persisted);
+        backend.TrackedExecutionCount.Should().Be(0);
+
+        var afterEviction = await backend.ObserveAsync(persisted);
 
         afterEviction.Status.Should().Be(ExecutionJobStatus.Succeeded);
+    }
+
+    [Fact]
+    public async Task ManualRetry_RelaunchesAfterCancellationBeforeSubmissionIsPersisted()
+    {
+        using var backend = CreateBackend();
+        var job = CreateJob("cancelled-before-write", new Dictionary<string, string>
+        {
+            [LocalProcessParameterKeys.Executable] = SleepPath,
+            [LocalProcessParameterKeys.ArgumentPrefix + "0"] = "30"
+        });
+        await backend.StartAsync(job);
+        var cancelled = await backend.CancelAsync(job);
+        cancelled.RecoveredAttemptCount.Should().Be(1);
+        (await WaitForTerminalAsync(backend, job)).Status.Should().Be(ExecutionJobStatus.Cancelled);
+
+        var retry = job with
+        {
+            ManualRetryGeneration = 1,
+            Spec = job.Spec with
+            {
+                Parameters = new Dictionary<string, string>
+                {
+                    [LocalProcessParameterKeys.Executable] = SleepPath,
+                    [LocalProcessParameterKeys.ArgumentPrefix + "0"] = "0"
+                }
+            }
+        };
+        var submission = await backend.StartAsync(retry);
+        var result = await WaitForTerminalAsync(backend, retry with
+        {
+            Status = submission.Status,
+            AttemptCount = 1,
+            ProviderOperationId = submission.ProviderOperationId
+        });
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded);
     }
 
     [Fact]
@@ -482,7 +595,7 @@ public sealed class LocalProcessPoolBatchComputeBackendTests
     }
 
     [UnitTest]
-    public async Task CancelAsync_UnobservedCancelledJob_EvictsTrackingAndDeletesScratchDirectory()
+    public async Task CancelAsync_DeletesScratchDirectory()
     {
         var workingRoot = Directory.CreateTempSubdirectory("honua-lpp-evict").FullName;
         try
@@ -502,10 +615,7 @@ public sealed class LocalProcessPoolBatchComputeBackendTests
                         }
                     ]
                 }),
-                NullLogger<LocalProcessPoolBatchComputeBackend>.Instance)
-            {
-                TerminalRetentionTtl = TimeSpan.FromMilliseconds(50)
-            };
+                NullLogger<LocalProcessPoolBatchComputeBackend>.Instance);
 
             var job = CreateJob("job-cancel-evict", new Dictionary<string, string>
             {
@@ -525,7 +635,9 @@ public sealed class LocalProcessPoolBatchComputeBackendTests
             });
             cancel.Status.Should().Be(ExecutionJobStatus.Cancelled);
 
-            // Never call ObserveAsync: deferred TTL eviction must clean up both _executions and scratch dir.
+            var persisted = ExecutionJobCancellationHelper.MergeBackendCancelObservation(job, cancel, DateTimeOffset.UtcNow);
+            persisted.AttemptCount.Should().Be(1);
+            LocalProcessPoolBatchComputeBackend.AcknowledgeCompletedAttempt(backend, persisted);
             var deadline = Stopwatch.StartNew();
             while (deadline.Elapsed < TimeSpan.FromSeconds(5)
                 && (backend.TrackedExecutionCount > 0 || Directory.Exists(scratchDir)))

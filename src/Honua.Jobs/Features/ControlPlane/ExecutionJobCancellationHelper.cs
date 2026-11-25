@@ -279,6 +279,7 @@ internal static class ExecutionJobCancellationHelper
         ArgumentNullException.ThrowIfNull(observation);
 
         var status = observation.Status;
+        var attemptCount = Math.Max(job.AttemptCount, observation.RecoveredAttemptCount ?? job.AttemptCount);
         var providerId = observation.ProviderOperationId ?? job.ProviderOperationId;
         var percent = observation.PercentComplete ?? job.PercentComplete;
         var phase = observation.Message ?? job.CurrentPhase;
@@ -291,6 +292,7 @@ internal static class ExecutionJobCancellationHelper
             : (job.CancellationRequestedAt ?? now);
 
         if (status == job.Status
+            && attemptCount == job.AttemptCount
             && string.Equals(providerId, job.ProviderOperationId, StringComparison.Ordinal)
             && Math.Abs((percent ?? 0d) - (job.PercentComplete ?? 0d)) < 0.0001
             && string.Equals(phase, job.CurrentPhase, StringComparison.Ordinal)
@@ -303,6 +305,7 @@ internal static class ExecutionJobCancellationHelper
         return job with
         {
             Status = status,
+            AttemptCount = attemptCount,
             UpdatedAt = now,
             CompletedAt = terminal ? now : job.CompletedAt,
             ProviderOperationId = providerId,
@@ -341,6 +344,23 @@ internal static class ExecutionJobCancellationHelper
         }
 
         return await RetryBackendCancelAsync(jobStore, new BackendCancelRetry(job, observation), cancellationToken).ConfigureAwait(false);
+    }
+
+    public static async Task<BackendCancelApplyResult> CancelAndApplyAsync(
+        IExecutionJobStore jobStore,
+        (ExecutionJobRecord Job, IBatchComputeBackend Backend) cancellation,
+        CancellationToken cancellationToken)
+    {
+        var (job, backend) = cancellation;
+        var observation = await backend.CancelAsync(job, cancellationToken).ConfigureAwait(false);
+        var applied = await TryApplyBackendCancelAsync(jobStore, (job, observation), cancellationToken).ConfigureAwait(false);
+        if (applied.Outcome is BackendCancelApplyOutcome.Applied or BackendCancelApplyOutcome.TerminalConflict
+            && applied.Job is { } persisted && persisted.Status.IsTerminal())
+        {
+            LocalProcessPoolBatchComputeBackend.AcknowledgeCompletedAttempt(backend, persisted);
+        }
+
+        return applied;
     }
 
     private sealed record BackendCancelRetry(ExecutionJobRecord Job, BatchComputeObservation Observation);

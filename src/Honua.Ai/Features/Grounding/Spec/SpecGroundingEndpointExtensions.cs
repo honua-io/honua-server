@@ -72,7 +72,8 @@ internal static partial class SpecGroundingEndpointExtensions
         var logger = httpContext.RequestServices.GetService<ILoggerFactory>()
             ?.CreateLogger(typeof(SpecGroundingEndpointExtensions));
 
-        if (!TryReadSpecDocument(request.Spec, logger, out var currentSpec, out var specError))
+        var (currentSpec, specError) = ReadSpecDocument(request.Spec, logger);
+        if (specError is not null)
         {
             return InvalidRequest(specError);
         }
@@ -124,13 +125,20 @@ internal static partial class SpecGroundingEndpointExtensions
         var logger = httpContext.RequestServices.GetService<ILoggerFactory>()
             ?.CreateLogger(typeof(SpecGroundingEndpointExtensions));
 
-        if (!TryReadSpecDocument(request.Spec, logger, out var document, out var specError))
+        var (document, specError) = ReadSpecDocument(request.Spec, logger);
+        if (specError is not null)
         {
             return InvalidRequest(specError);
         }
 
-        var summary = groundingService.Summarize(document);
-        var response = new SpecSummarizeResponseDto
+        return Results.Json(
+            ToSummarizeResponse(groundingService.Summarize(document)),
+            SpecGroundingJsonContext.Default.SpecSummarizeResponseDto,
+            contentType: JsonMimeType);
+    }
+
+    private static SpecSummarizeResponseDto ToSummarizeResponse(SpecSummary summary)
+        => new()
         {
             TitleSummary = summary.TitleSummary,
             SectionSummaries = summary.Sections
@@ -141,12 +149,6 @@ internal static partial class SpecGroundingEndpointExtensions
                 })
                 .ToList()
         };
-
-        return Results.Json(
-            response,
-            SpecGroundingJsonContext.Default.SpecSummarizeResponseDto,
-            contentType: JsonMimeType);
-    }
 
     private static SpecMutateResponseDto ToMutateResponse(SpecGroundingResult result)
     {
@@ -358,40 +360,24 @@ internal static partial class SpecGroundingEndpointExtensions
         return true;
     }
 
-    private static bool TryReadSpecDocument(
-        JsonElement spec,
-        ILogger? logger,
-        out SpecDocument document,
-        out string error)
+    private static (SpecDocument Document, string? Error) ReadSpecDocument(JsonElement spec, ILogger? logger)
     {
-        if (spec.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
+        var shapeError = spec.ValueKind switch
         {
-            document = CreateEmptySpecDocument();
-            error = "spec is required.";
-            return false;
-        }
-
-        if (spec.ValueKind != JsonValueKind.Object)
+            JsonValueKind.Undefined or JsonValueKind.Null => "spec is required.",
+            JsonValueKind.Object => FindWrongTypedSection(spec),
+            _ => "spec must be a canonical JSON object."
+        };
+        if (shapeError is not null)
         {
-            document = CreateEmptySpecDocument();
-            error = "spec must be a canonical JSON object.";
-            return false;
-        }
-
-        if (FindWrongTypedSection(spec) is { } sectionError)
-        {
-            document = CreateEmptySpecDocument();
-            error = sectionError;
-            return false;
+            return (CreateEmptySpecDocument(), shapeError);
         }
 
         try
         {
-            document = spec.EnumerateObject().Any()
+            return (spec.EnumerateObject().Any()
                 ? SpecJsonReader.Read(spec.GetRawText())
-                : CreateEmptySpecDocument();
-            error = string.Empty;
-            return true;
+                : CreateEmptySpecDocument(), null);
         }
         catch (JsonException ex)
         {
@@ -399,32 +385,15 @@ internal static partial class SpecGroundingEndpointExtensions
             {
                 Log.InvalidSpecJson(logger, ex);
             }
-
-            document = CreateEmptySpecDocument();
-            error = "spec is not valid canonical JSON.";
-            return false;
+            return (CreateEmptySpecDocument(), "spec is not valid canonical JSON.");
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (ex is InvalidOperationException or FormatException)
         {
             if (logger is not null)
             {
                 Log.SpecReadFailed(logger, ex);
             }
-
-            document = CreateEmptySpecDocument();
-            error = "spec could not be read.";
-            return false;
-        }
-        catch (FormatException ex)
-        {
-            if (logger is not null)
-            {
-                Log.SpecReadFailed(logger, ex);
-            }
-
-            document = CreateEmptySpecDocument();
-            error = "spec could not be read.";
-            return false;
+            return (CreateEmptySpecDocument(), "spec could not be read.");
         }
     }
 

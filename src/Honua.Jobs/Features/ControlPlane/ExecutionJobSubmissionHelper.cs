@@ -163,7 +163,7 @@ internal static partial class ExecutionJobSubmissionHelper
             // later observe/cancel would re-resolve coordinates from the stale AttemptCount
             // and target the previous attempt's Job instead of the one just created.
             var current = await MergeSubmissionProvenanceOnCasConflictAsync(
-                jobStore, job.OperationId, submission, submittedAttemptCount, logger, cancellationToken).ConfigureAwait(false);
+                jobStore, provisioning, submission, submittedAttemptCount, logger, cancellationToken).ConfigureAwait(false);
             if (current != null)
             {
                 await BridgeTerminalSubmissionProgressAsync(progressStore, current, progressRetention, logger, cancellationToken)
@@ -255,10 +255,10 @@ internal static partial class ExecutionJobSubmissionHelper
     // pre-submission AttemptCount. The winner's status, cancellation request, and
     // other mutable fields are preserved. Terminal records short-circuit: no future
     // observe/cancel/retry will consult the pinned coordinates, so there is nothing
-    // to fix.
+    // to fix. Manual retries begin a fresh generation with their own coordinates.
     private static async Task<ExecutionJobRecord?> MergeSubmissionProvenanceOnCasConflictAsync(
         IExecutionJobStore jobStore,
-        string operationId,
+        ExecutionJobRecord provisioning,
         BatchComputeSubmissionResult submission,
         int submittedAttemptCount,
         ILogger? logger,
@@ -268,8 +268,8 @@ internal static partial class ExecutionJobSubmissionHelper
         ExecutionJobRecord? current = null;
         for (var attempt = 0; attempt < maxAttempts; attempt++)
         {
-            current = await jobStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
-            if (current == null || current.Status.IsTerminal())
+            current = await jobStore.GetAsync(provisioning.OperationId, cancellationToken).ConfigureAwait(false);
+            if (current == null || current.Status.IsTerminal() || current.ManualRetryGeneration != provisioning.ManualRetryGeneration)
             {
                 return current;
             }
@@ -304,7 +304,7 @@ internal static partial class ExecutionJobSubmissionHelper
 
         if (logger != null)
         {
-            Log.PostStartProvenanceMergeExhausted(logger, operationId);
+            Log.PostStartProvenanceMergeExhausted(logger, provisioning.OperationId);
         }
 
         return current;

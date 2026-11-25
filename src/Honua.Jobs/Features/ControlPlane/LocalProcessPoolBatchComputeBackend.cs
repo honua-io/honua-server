@@ -33,8 +33,6 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
 
     private const int MaxTailLines = 50;
 
-    private static readonly TimeSpan DefaultTerminalRetentionTtl = TimeSpan.FromMinutes(5);
-
     private static readonly HashSet<string> BlockedWorkloadEnvironmentNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "DOTNET_STARTUP_HOOKS",
@@ -99,10 +97,7 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
     private readonly LocalProcessPoolOptions _options;
     private readonly SemaphoreSlim _slots;
     private readonly ConcurrentDictionary<string, ProcessExecution> _executions = new(StringComparer.Ordinal);
-    private readonly CancellationTokenSource _disposeCts = new();
     private volatile bool _disposed;
-
-    internal TimeSpan TerminalRetentionTtl { get; init; } = DefaultTerminalRetentionTtl;
 
     internal int TrackedExecutionCount => _executions.Count;
 
@@ -130,7 +125,6 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
     {
         ArgumentNullException.ThrowIfNull(job);
         cancellationToken.ThrowIfCancellationRequested();
-        EvictExpiredTerminalExecutions();
 
         string executable;
         try
@@ -159,9 +153,26 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
             });
         }
 
+        // StartAsync receives the record before the submission is counted. If its durable
+        // update failed, return the original submission so reconciliation can observe its result.
+        AcknowledgeCompletedAttempt(this, job);
+        var executionAttempt = job.AttemptCount + 1;
+        var submission = new BatchComputeSubmissionResult
+        {
+            Status = ExecutionJobStatus.Running,
+            ProviderOperationId = LaunchedMarkerPrefix + job.OperationId,
+            Message = $"Launched local process '{executable}' for job '{job.OperationId}'."
+        };
+        if (_executions.TryGetValue(job.OperationId, out var execution)
+            && execution.ManualRetryGeneration == job.ManualRetryGeneration
+            && execution.Attempt == executionAttempt)
+        {
+            return Task.FromResult(submission);
+        }
+
         // Non-blocking admission: never hold the reconciliation lease waiting for a slot. When the pool
         // is saturated, defer with a pending marker so a later reconcile launches the process.
-        if (!_slots.Wait(0, CancellationToken.None))
+        if (HasBlockingExecution(job) || !_slots.Wait(0, CancellationToken.None))
         {
             Log.PoolSaturated(_logger, job.OperationId, _options.MaxConcurrentProcesses);
             return Task.FromResult(new BatchComputeSubmissionResult
@@ -174,14 +185,8 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
 
         try
         {
-            // StartAsync receives the record before the submission is counted.
-            var providerId = Launch(job, executable, executionAttempt: job.AttemptCount + 1);
-            return Task.FromResult(new BatchComputeSubmissionResult
-            {
-                Status = ExecutionJobStatus.Running,
-                ProviderOperationId = providerId,
-                Message = $"Launched local process '{executable}' for job '{job.OperationId}'."
-            });
+            Launch(job, executable, executionAttempt);
+            return Task.FromResult(submission);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -201,28 +206,18 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
     {
         ArgumentNullException.ThrowIfNull(job);
         cancellationToken.ThrowIfCancellationRequested();
-        EvictExpiredTerminalExecutions();
 
-        if (_executions.TryGetValue(job.OperationId, out var execution))
+        if (_executions.TryGetValue(job.OperationId, out var execution)
+            && execution.ManualRetryGeneration == job.ManualRetryGeneration
+            && execution.Attempt >= job.AttemptCount)
         {
             var snapshot = execution.Snapshot();
-
-            // Report the terminal status once, then evict the tracking entry and its scratch directory.
-            // Eviction here (rather than in MonitorAsync's finally) preserves ObserveAsync's contract that
-            // a just-finished job still reports its true terminal status, while making the retry path work:
-            // once evicted, a reconciler requeue of the same OperationId re-enters StartAsync/Launch and
-            // launches cleanly instead of colliding on "already tracked". It also bounds _executions and
-            // reclaims orphaned working directories. A subsequent observe after eviction falls through to
-            // the not-tracked branch below, which echoes the persisted terminal status on the job record.
-            if (snapshot.Status.IsTerminal())
-            {
-                EvictExecution(job.OperationId, execution);
-            }
 
             return Task.FromResult(new BatchComputeObservation
             {
                 Status = snapshot.Status,
-                ProviderOperationId = job.ProviderOperationId,
+                RecoveredAttemptCount = execution.Attempt,
+                ProviderOperationId = LaunchedMarkerPrefix + job.OperationId,
                 PercentComplete = snapshot.Status == ExecutionJobStatus.Succeeded ? 100 : job.PercentComplete,
                 Message = snapshot.Message
             });
@@ -235,9 +230,7 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
             return Task.FromResult(TryLaunchPending(job));
         }
 
-        // Already-terminal record whose execution was observed and evicted on a prior poll: echo the
-        // persisted terminal status rather than declaring the process lost (which would flip a Succeeded
-        // job to Failed).
+        // The durable terminal record is authoritative once the outcome has been acknowledged.
         if (job.Status.IsTerminal())
         {
             return Task.FromResult(new BatchComputeObservation
@@ -264,9 +257,10 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
     {
         ArgumentNullException.ThrowIfNull(job);
         cancellationToken.ThrowIfCancellationRequested();
-        EvictExpiredTerminalExecutions();
 
-        if (_executions.TryGetValue(job.OperationId, out var execution))
+        if (_executions.TryGetValue(job.OperationId, out var execution)
+            && execution.ManualRetryGeneration == job.ManualRetryGeneration
+            && execution.Attempt >= job.AttemptCount)
         {
             execution.RequestCancel();
             var snapshot = execution.Snapshot();
@@ -276,7 +270,8 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
             return Task.FromResult(new BatchComputeObservation
             {
                 Status = status,
-                ProviderOperationId = job.ProviderOperationId,
+                RecoveredAttemptCount = execution.Attempt,
+                ProviderOperationId = LaunchedMarkerPrefix + job.OperationId,
                 PercentComplete = job.PercentComplete,
                 Message = "Local process cancellation requested."
             });
@@ -292,6 +287,11 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
                 : "Local process was not tracked; treating cancellation as completed."
         });
     }
+
+    private bool HasBlockingExecution(ExecutionJobRecord job)
+        => _executions.TryGetValue(job.OperationId, out var execution)
+            && (execution.ManualRetryGeneration > job.ManualRetryGeneration
+                || !execution.Snapshot().Status.IsTerminal());
 
     private BatchComputeObservation TryLaunchPending(ExecutionJobRecord job)
     {
@@ -324,7 +324,7 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
             };
         }
 
-        if (!_slots.Wait(0, CancellationToken.None))
+        if (HasBlockingExecution(job) || !_slots.Wait(0, CancellationToken.None))
         {
             return new BatchComputeObservation
             {
@@ -394,20 +394,19 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
             throw;
         }
 
-        var execution = new ProcessExecution(job.OperationId, ownedScratchDirectory);
+        var execution = new ProcessExecution(job, executionAttempt, ownedScratchDirectory);
         var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
         try
         {
             process.OutputDataReceived += (_, e) => execution.AppendTail(e.Data);
             process.ErrorDataReceived += (_, e) => execution.AppendTail(e.Data);
 
-            // A previous attempt for this OperationId that already finished may still be tracked (for
-            // example when a reconciler requeue lands before the terminal status was observed and evicted).
-            // Evict a stale terminal entry so the retry launches cleanly; a still-running entry is a genuine
-            // double-launch and must fail.
-            if (_executions.TryGetValue(job.OperationId, out var existing) && existing.Snapshot().Status.IsTerminal())
+            // A durably requeued job can supersede a finished attempt.
+            if (_executions.TryGetValue(job.OperationId, out var existing)
+                && existing.Precedes(job, executionAttempt)
+                && existing.Snapshot().Status.IsTerminal())
             {
-                EvictExecution(job.OperationId, existing);
+                EvictExecution(existing);
             }
 
             // Register before Start so a fast-exiting process cannot complete before it is observable.
@@ -451,12 +450,14 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
                 await process.WaitForExitAsync(execution.CancellationToken).ConfigureAwait(false);
                 // Ensure the async output readers flush before the tail is read.
                 await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+                DeleteScratchDirectoryBestEffort(execution.OperationId, execution.ScratchDirectory);
                 execution.CompleteFromExit(process.ExitCode);
                 Log.ProcessExited(_logger, execution.OperationId, process.ExitCode);
             }
             catch (OperationCanceledException)
             {
                 SubprocessEnvironmentScrubber.TryKill(process);
+                DeleteScratchDirectoryBestEffort(execution.OperationId, execution.ScratchDirectory);
                 execution.CompleteCancelled();
                 Log.ProcessCancelled(_logger, execution.OperationId);
             }
@@ -464,62 +465,41 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
             {
                 // Deliberately broad: this is the terminal handler for a tracked monitor task:
                 // any unexpected failure must still mark the execution Failed and release the pool slot.
+                DeleteScratchDirectoryBestEffort(execution.OperationId, execution.ScratchDirectory);
                 execution.CompleteFailed();
                 Log.ProcessMonitorFailed(_logger, execution.OperationId, ex.Message);
             }
             finally
             {
                 ReleaseSlot();
-                ScheduleDeferredEviction(execution);
+                if (execution.CanEvict)
+                {
+                    EvictExecution(execution);
+                }
             }
         }
     }
 
-    private void ScheduleDeferredEviction(ProcessExecution execution)
+    // Keep completed results available across polls and failed durable writes.
+    internal static void AcknowledgeCompletedAttempt(IBatchComputeBackend? backend, ExecutionJobRecord job)
     {
-        if (_disposed)
+        if (backend is LocalProcessPoolBatchComputeBackend pool
+            && pool._executions.TryGetValue(job.OperationId, out var execution)
+            && CanAcknowledgeAttempt(job, execution))
         {
-            EvictExecution(execution.OperationId, execution);
-            return;
-        }
-
-        _ = EvictAfterRetentionAsync(execution);
-    }
-
-    private async Task EvictAfterRetentionAsync(ProcessExecution execution)
-    {
-        try
-        {
-            if (TerminalRetentionTtl > TimeSpan.Zero)
+            execution.Acknowledge();
+            if (execution.CanEvict)
             {
-                await Task.Delay(TerminalRetentionTtl, _disposeCts.Token).ConfigureAwait(false);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            // Backend is disposing; Dispose() handles final cleanup.
-            return;
-        }
-        catch (ObjectDisposedException)
-        {
-            // Backend already disposed.
-            return;
-        }
-
-        EvictExecution(execution.OperationId, execution);
-    }
-
-    private void EvictExpiredTerminalExecutions()
-    {
-        var now = DateTimeOffset.UtcNow;
-        foreach (var entry in _executions)
-        {
-            if (entry.Value.IsExpired(now, TerminalRetentionTtl))
-            {
-                EvictExecution(entry.Key, entry.Value);
+                pool.EvictExecution(execution);
             }
         }
     }
+
+    private static bool CanAcknowledgeAttempt(ExecutionJobRecord job, ProcessExecution execution)
+        => execution.Precedes(job, job.AttemptCount)
+            || (execution.ManualRetryGeneration == job.ManualRetryGeneration
+                && execution.Attempt == job.AttemptCount
+                && (job.Status.IsTerminal() || job.Status == ExecutionJobStatus.Queued));
 
     private void ReleaseSlot()
     {
@@ -538,26 +518,12 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
         }
     }
 
-    private void EvictExecution(string operationId, ProcessExecution? expected = null)
+    private void EvictExecution(ProcessExecution execution)
     {
-        ProcessExecution? execution;
-        if (expected is not null)
+        if (_executions.TryRemove(KeyValuePair.Create(execution.OperationId, execution)))
         {
-            if (!_executions.TryRemove(KeyValuePair.Create(operationId, expected)))
-            {
-                return;
-            }
-
-            execution = expected;
+            execution.Dispose();
         }
-        else if (!_executions.TryRemove(operationId, out execution))
-        {
-            return;
-        }
-
-        var scratch = execution.ScratchDirectory;
-        execution.Dispose();
-        DeleteScratchDirectoryBestEffort(operationId, scratch);
     }
 
     private void DeleteScratchDirectoryBestEffort(string operationId, string? scratch)
@@ -810,15 +776,6 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
         // Signal disposal before cancelling monitors so a monitor draining concurrently can skip its
         // slot release fast-path; the release itself is still guarded against the disposal race.
         _disposed = true;
-        try
-        {
-            _disposeCts.Cancel();
-        }
-        catch (ObjectDisposedException)
-        {
-            // Already disposed.
-        }
-
         foreach (var entry in _executions)
         {
             entry.Value.RequestCancel();
@@ -826,27 +783,34 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
 
         foreach (var entry in _executions.ToArray())
         {
-            EvictExecution(entry.Key, entry.Value);
+            EvictExecution(entry.Value);
         }
 
-        _disposeCts.Dispose();
         _slots.Dispose();
     }
 
-    private sealed class ProcessExecution(string operationId, string? scratchDirectory) : IDisposable
+    private sealed class ProcessExecution(ExecutionJobRecord submittedJob, int submittedAttempt, string? scratchDirectory) : IDisposable
     {
         private readonly object _sync = new();
         private readonly Queue<string> _tail = new();
         private readonly CancellationTokenSource _cts = new();
         private ExecutionJobStatus _status = ExecutionJobStatus.Running;
         private string? _message;
-        private DateTimeOffset? _completedAt;
+        private volatile bool _acknowledged;
 
-        public string OperationId { get; } = operationId;
+        public string OperationId { get; } = submittedJob.OperationId;
+
+        public long ManualRetryGeneration { get; } = submittedJob.ManualRetryGeneration;
+
+        public int Attempt { get; } = submittedAttempt;
 
         public string? ScratchDirectory { get; } = scratchDirectory;
 
         public CancellationToken CancellationToken => _cts.Token;
+
+        public bool Precedes(ExecutionJobRecord job, int attempt)
+            => ManualRetryGeneration < job.ManualRetryGeneration
+                || (ManualRetryGeneration == job.ManualRetryGeneration && Attempt < attempt);
 
         public void RequestCancel()
         {
@@ -885,7 +849,6 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
                 _message = exitCode == 0
                     ? "Local process completed successfully."
                     : $"Local process exited with code {exitCode.ToString(CultureInfo.InvariantCulture)}.{FormatTail()}";
-                _completedAt = DateTimeOffset.UtcNow;
             }
 
             DisposeToken();
@@ -897,7 +860,6 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
             {
                 _status = ExecutionJobStatus.Cancelled;
                 _message = "Local process was cancelled.";
-                _completedAt = DateTimeOffset.UtcNow;
             }
 
             DisposeToken();
@@ -909,21 +871,14 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
             {
                 _status = ExecutionJobStatus.Failed;
                 _message = "Local process monitoring failed.";
-                _completedAt = DateTimeOffset.UtcNow;
             }
 
             DisposeToken();
         }
 
-        public bool IsExpired(DateTimeOffset now, TimeSpan retentionTtl)
-        {
-            lock (_sync)
-            {
-                return _status.IsTerminal()
-                    && _completedAt is { } completedAt
-                    && now - completedAt >= retentionTtl;
-            }
-        }
+        public bool CanEvict => _acknowledged && Snapshot().Status.IsTerminal();
+
+        public void Acknowledge() => _acknowledged = true;
 
         public (ExecutionJobStatus Status, string? Message) Snapshot()
         {

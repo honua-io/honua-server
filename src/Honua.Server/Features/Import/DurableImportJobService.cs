@@ -187,10 +187,16 @@ internal sealed partial class DurableImportJobService : IImportJobService, IDisp
                 CancellationRequestedAt = now,
                 UpdatedAt = now,
                 Status = observation.Status,
+                AttemptCount = Math.Max(job.AttemptCount, observation.RecoveredAttemptCount ?? job.AttemptCount),
                 CompletedAt = observation.Status.IsTerminal() ? now : job.CompletedAt,
                 CurrentPhase = observation.Message ?? "Cancellation requested",
             };
             requested = await _jobStore!.TrySetAsync(cancelling, cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (requested && cancelling.Status.IsTerminal())
+            {
+                LocalProcessPoolBatchComputeBackend.AcknowledgeCompletedAttempt(backend, cancelling);
+            }
+
             job = cancelling;
         }
 

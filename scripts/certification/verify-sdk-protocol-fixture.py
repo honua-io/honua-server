@@ -18,6 +18,9 @@ ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "tests/seed/sdk-protocol-v1/manifest.json"
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 CORE_FIXTURE_PATH = "docs/gis/data/client-certification-fixture.v1.json"
+SCENE_ID = "downtown-honolulu"
+SCENE_ASSET_ROOT = f"fixtures/scenes/{SCENE_ID}"
+SCENE_DESCRIPTION = "Minimal hosted 3D Tiles fixture for mobile live-image scene discovery and asset download tests."
 INPUT_PATHS = frozenset({
     "docker/routing/init-routing.sql",
     "tests/seed/sdk-protocol-v1/geocoder.csv",
@@ -60,11 +63,10 @@ def verify_source(root: Path = ROOT) -> dict:
 
     config = json.loads((root / "src/Honua.Server/appsettings.json").read_text(encoding="utf-8"))
     scene = manifest["scene"]
-    if not any(
-        item.get("Id") == scene["id"] and item.get("AssetRoot") == scene["assetRoot"]
-        for item in config.get("Scenes", {}).get("Datasets", [])
-    ):
-        raise ValueError("scene descriptor is absent or points at different assets")
+    if scene["id"] != SCENE_ID or scene["assetRoot"] != SCENE_ASSET_ROOT:
+        raise ValueError("scene descriptor differs from the reviewed fixture assets")
+    if config.get("Scenes", {}).get("Datasets") != []:
+        raise ValueError("scene datasets must be configured explicitly for the fixture")
     if manifest["build"] != {"HonuaProtocolProfile": "all", "HonuaIncludeScene": True}:
         raise ValueError("scene build profile is not the reviewed all-protocol profile")
     if manifest["serverConfig"] != {
@@ -76,6 +78,11 @@ def verify_source(root: Path = ROOT) -> dict:
         "Geocoding__DefaultSpatialReferenceWkid": "4326",
         "Geocoding__Providers__Local__Enabled": "true",
         "Capabilities__Experimental__scene.catalog__Enabled": "true",
+        "Scenes__Datasets__0__Id": SCENE_ID,
+        "Scenes__Datasets__0__Name": "Downtown Honolulu",
+        "Scenes__Datasets__0__Description": SCENE_DESCRIPTION,
+        "Scenes__Datasets__0__AssetRoot": SCENE_ASSET_ROOT,
+        "Scenes__Datasets__0__TilesetFileName": "tileset.json",
         "HONUA_DEV_AUTH": "false",
     }:
         raise ValueError("server configuration differs from the reviewed protocol profile")

@@ -96,15 +96,17 @@ internal sealed class SqlServerFeatureDataAccess
         DataConnection? dataConnection,
         CancellationToken cancellationToken)
         => RelationalFeatureStoreHelpers.ExecuteQueryOperationAsync(
-            _activitySource,
-            "sqlserver.feature.count",
-            dbSystem: null,
-            mapping.LayerId,
-            ct => _connectionFactory.OpenAsync(dataConnection, ct),
-            conn => CreateCommand(conn, query),
-            RelationalFeatureStoreHelpers.ReadCountAsync,
-            ex => SqlServerFeatureLog.QueryFailed(_logger, "count", mapping.LayerId, ex),
-            ex => WrapException(mapping.LayerId, "count", ex),
+            new RelationalFeatureStoreHelpers.QueryOperation<SqlConnection, SqlCommand, long>
+            {
+                ActivitySource = _activitySource,
+                ActivityName = "sqlserver.feature.count",
+                LayerId = mapping.LayerId,
+                OpenConnection = ct => _connectionFactory.OpenAsync(dataConnection, ct),
+                CreateCommand = conn => CreateCommand(conn, query),
+                Execute = RelationalFeatureStoreHelpers.ReadCountAsync,
+                LogFailure = ex => SqlServerFeatureLog.QueryFailed(_logger, "count", mapping.LayerId, ex),
+                WrapException = ex => WrapException(mapping.LayerId, "count", ex),
+            },
             cancellationToken);
 
     public Task<FeatureExtent?> ExecuteExtentAsync(
@@ -113,15 +115,17 @@ internal sealed class SqlServerFeatureDataAccess
         DataConnection? dataConnection,
         CancellationToken cancellationToken)
         => RelationalFeatureStoreHelpers.ExecuteQueryOperationAsync(
-            _activitySource,
-            "sqlserver.feature.extent",
-            dbSystem: null,
-            mapping.LayerId,
-            ct => _connectionFactory.OpenAsync(dataConnection, ct),
-            conn => CreateCommand(conn, query),
-            (cmd, ct) => RelationalFeatureStoreHelpers.ReadExtentAsync(cmd, mapping.Srid ?? 0, ct),
-            ex => SqlServerFeatureLog.QueryFailed(_logger, "extent", mapping.LayerId, ex),
-            ex => WrapException(mapping.LayerId, "extent", ex),
+            new RelationalFeatureStoreHelpers.QueryOperation<SqlConnection, SqlCommand, FeatureExtent?>
+            {
+                ActivitySource = _activitySource,
+                ActivityName = "sqlserver.feature.extent",
+                LayerId = mapping.LayerId,
+                OpenConnection = ct => _connectionFactory.OpenAsync(dataConnection, ct),
+                CreateCommand = conn => CreateCommand(conn, query),
+                Execute = (cmd, ct) => RelationalFeatureStoreHelpers.ReadExtentAsync(cmd, mapping.Srid ?? 0, ct),
+                LogFailure = ex => SqlServerFeatureLog.QueryFailed(_logger, "extent", mapping.LayerId, ex),
+                WrapException = ex => WrapException(mapping.LayerId, "extent", ex),
+            },
             cancellationToken);
 
     public Task<ImmutableArray<long>> ExecuteObjectIdsAsync(
@@ -130,15 +134,17 @@ internal sealed class SqlServerFeatureDataAccess
         DataConnection? dataConnection,
         CancellationToken cancellationToken)
         => RelationalFeatureStoreHelpers.ExecuteQueryOperationAsync(
-            _activitySource,
-            "sqlserver.feature.objectids",
-            dbSystem: null,
-            mapping.LayerId,
-            ct => _connectionFactory.OpenAsync(dataConnection, ct),
-            conn => CreateCommand(conn, query),
-            RelationalFeatureStoreHelpers.ReadObjectIdsAsync,
-            ex => SqlServerFeatureLog.QueryFailed(_logger, "objectids", mapping.LayerId, ex),
-            ex => WrapException(mapping.LayerId, "objectids", ex),
+            new RelationalFeatureStoreHelpers.QueryOperation<SqlConnection, SqlCommand, ImmutableArray<long>>
+            {
+                ActivitySource = _activitySource,
+                ActivityName = "sqlserver.feature.objectids",
+                LayerId = mapping.LayerId,
+                OpenConnection = ct => _connectionFactory.OpenAsync(dataConnection, ct),
+                CreateCommand = conn => CreateCommand(conn, query),
+                Execute = RelationalFeatureStoreHelpers.ReadObjectIdsAsync,
+                LogFailure = ex => SqlServerFeatureLog.QueryFailed(_logger, "objectids", mapping.LayerId, ex),
+                WrapException = ex => WrapException(mapping.LayerId, "objectids", ex),
+            },
             cancellationToken);
 
     private static Exception WrapException(int layerId, string operationType, Exception ex)

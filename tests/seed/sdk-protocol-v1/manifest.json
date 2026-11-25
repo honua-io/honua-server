@@ -15,7 +15,7 @@
     },
     {
       "path": "src/Honua.Server/appsettings.json",
-      "sha256": "17e3384424656cac6962fa47c391a4d0a99ce4c29c290b42d331da696cf8ccde"
+      "sha256": "10ed2dd800e32c3a6fbdbc96418fa0a2249919842681296efbc0747905119355"
     },
     {
       "path": "eng/Honua.ProtocolProfiles.props",
@@ -43,6 +43,11 @@
     "Geocoding__DefaultSpatialReferenceWkid": "4326",
     "Geocoding__Providers__Local__Enabled": "true",
     "Capabilities__Experimental__scene.catalog__Enabled": "true",
+    "Scenes__Datasets__0__Id": "downtown-honolulu",
+    "Scenes__Datasets__0__Name": "Downtown Honolulu",
+    "Scenes__Datasets__0__Description": "Minimal hosted 3D Tiles fixture for mobile live-image scene discovery and asset download tests.",
+    "Scenes__Datasets__0__AssetRoot": "fixtures/scenes/downtown-honolulu",
+    "Scenes__Datasets__0__TilesetFileName": "tileset.json",
     "HONUA_DEV_AUTH": "false"
   },
   "build": {

@@ -7,29 +7,12 @@ namespace Honua.Core.Serialization;
 
 public static class JsonElementHelpers
 {
-    public static bool TryReadStringProperty(JsonElement element, string propertyName, out string? value)
+    public static string? ReadStringProperty(JsonElement element, string propertyName)
     {
         ArgumentNullException.ThrowIfNull(propertyName);
 
-        if (!element.TryGetProperty(propertyName, out var property))
-        {
-            value = null;
-            return true;
-        }
-
-        if (property.ValueKind == JsonValueKind.Null)
-        {
-            value = null;
-            return true;
-        }
-
-        if (property.ValueKind != JsonValueKind.String)
-        {
-            value = null;
-            return false;
-        }
-
-        value = property.GetString();
-        return true;
+        return element.TryGetProperty(propertyName, out var property) && property.ValueKind == JsonValueKind.String
+            ? property.GetString()
+            : null;
     }
 }

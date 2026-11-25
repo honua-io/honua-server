@@ -586,8 +586,8 @@ internal static partial class OperationsProgressEndpoints
                     }
 
                     var stampedJob = stampResult.Job!;
-                    var observation = await backend.CancelAsync(stampedJob, cancellationToken).ConfigureAwait(false);
-                    var applyResult = await ExecutionJobCancellationHelper.TryApplyBackendCancelAsync(jobStore, (stampedJob, observation), cancellationToken).ConfigureAwait(false);
+                    var applyResult = await ExecutionJobCancellationHelper.CancelAndApplyAsync(
+                        jobStore, (stampedJob, backend), cancellationToken).ConfigureAwait(false);
 
                     if (applyResult.TerminalTransition is { Spec.Kind: ExecutionJobKind.TileCache } backendTileJob)
                     {

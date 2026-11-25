@@ -37,57 +37,16 @@ public enum StatisticType
 
 public static class StatisticTypeParser
 {
-    public static bool TryParse(string? type, out StatisticType result)
-    {
-        if (string.IsNullOrEmpty(type))
+    public static StatisticType? Parse(string? type)
+        => type switch
         {
-            result = default;
-            return false;
-        }
-
-        if (string.Equals(type, "count", StringComparison.OrdinalIgnoreCase))
-        {
-            result = StatisticType.Count;
-            return true;
-        }
-
-        if (string.Equals(type, "sum", StringComparison.OrdinalIgnoreCase))
-        {
-            result = StatisticType.Sum;
-            return true;
-        }
-
-        if (string.Equals(type, "min", StringComparison.OrdinalIgnoreCase))
-        {
-            result = StatisticType.Min;
-            return true;
-        }
-
-        if (string.Equals(type, "max", StringComparison.OrdinalIgnoreCase))
-        {
-            result = StatisticType.Max;
-            return true;
-        }
-
-        if (string.Equals(type, "avg", StringComparison.OrdinalIgnoreCase))
-        {
-            result = StatisticType.Avg;
-            return true;
-        }
-
-        if (string.Equals(type, "stddev", StringComparison.OrdinalIgnoreCase))
-        {
-            result = StatisticType.Stddev;
-            return true;
-        }
-
-        if (string.Equals(type, "var", StringComparison.OrdinalIgnoreCase))
-        {
-            result = StatisticType.Var;
-            return true;
-        }
-
-        result = default;
-        return false;
-    }
+            { } value when value.Equals("count", StringComparison.OrdinalIgnoreCase) => StatisticType.Count,
+            { } value when value.Equals("sum", StringComparison.OrdinalIgnoreCase) => StatisticType.Sum,
+            { } value when value.Equals("min", StringComparison.OrdinalIgnoreCase) => StatisticType.Min,
+            { } value when value.Equals("max", StringComparison.OrdinalIgnoreCase) => StatisticType.Max,
+            { } value when value.Equals("avg", StringComparison.OrdinalIgnoreCase) => StatisticType.Avg,
+            { } value when value.Equals("stddev", StringComparison.OrdinalIgnoreCase) => StatisticType.Stddev,
+            { } value when value.Equals("var", StringComparison.OrdinalIgnoreCase) => StatisticType.Var,
+            _ => null
+        };
 }

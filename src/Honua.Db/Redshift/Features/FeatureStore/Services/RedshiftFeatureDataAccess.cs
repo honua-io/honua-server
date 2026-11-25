@@ -102,15 +102,17 @@ internal sealed class RedshiftFeatureDataAccess
         DataConnection? dataConnection,
         CancellationToken cancellationToken)
         => RelationalFeatureStoreHelpers.ExecuteQueryOperationAsync(
-            _activitySource,
-            "redshift.feature.count",
-            dbSystem: null,
-            mapping.LayerId,
-            ct => _connectionFactory.OpenAsync(dataConnection, ct),
-            conn => CreateCommand(conn, query),
-            RelationalFeatureStoreHelpers.ReadCountAsync,
-            ex => RedshiftFeatureLog.QueryFailed(_logger, "count", mapping.LayerId, ex),
-            ex => WrapException(mapping.LayerId, "count", ex),
+            new RelationalFeatureStoreHelpers.QueryOperation<NpgsqlConnection, NpgsqlCommand, long>
+            {
+                ActivitySource = _activitySource,
+                ActivityName = "redshift.feature.count",
+                LayerId = mapping.LayerId,
+                OpenConnection = ct => _connectionFactory.OpenAsync(dataConnection, ct),
+                CreateCommand = conn => CreateCommand(conn, query),
+                Execute = RelationalFeatureStoreHelpers.ReadCountAsync,
+                LogFailure = ex => RedshiftFeatureLog.QueryFailed(_logger, "count", mapping.LayerId, ex),
+                WrapException = ex => WrapException(mapping.LayerId, "count", ex),
+            },
             cancellationToken);
 
     public Task<FeatureExtent?> ExecuteExtentAsync(
@@ -119,15 +121,17 @@ internal sealed class RedshiftFeatureDataAccess
         DataConnection? dataConnection,
         CancellationToken cancellationToken)
         => RelationalFeatureStoreHelpers.ExecuteQueryOperationAsync(
-            _activitySource,
-            "redshift.feature.extent",
-            dbSystem: null,
-            mapping.LayerId,
-            ct => _connectionFactory.OpenAsync(dataConnection, ct),
-            conn => CreateCommand(conn, query),
-            (cmd, ct) => RelationalFeatureStoreHelpers.ReadExtentAsync(cmd, mapping.Srid ?? 0, ct),
-            ex => RedshiftFeatureLog.QueryFailed(_logger, "extent", mapping.LayerId, ex),
-            ex => WrapException(mapping.LayerId, "extent", ex),
+            new RelationalFeatureStoreHelpers.QueryOperation<NpgsqlConnection, NpgsqlCommand, FeatureExtent?>
+            {
+                ActivitySource = _activitySource,
+                ActivityName = "redshift.feature.extent",
+                LayerId = mapping.LayerId,
+                OpenConnection = ct => _connectionFactory.OpenAsync(dataConnection, ct),
+                CreateCommand = conn => CreateCommand(conn, query),
+                Execute = (cmd, ct) => RelationalFeatureStoreHelpers.ReadExtentAsync(cmd, mapping.Srid ?? 0, ct),
+                LogFailure = ex => RedshiftFeatureLog.QueryFailed(_logger, "extent", mapping.LayerId, ex),
+                WrapException = ex => WrapException(mapping.LayerId, "extent", ex),
+            },
             cancellationToken);
 
     public Task<ImmutableArray<IReadOnlyDictionary<string, object?>>> ExecuteStatisticsAsync(
@@ -136,15 +140,17 @@ internal sealed class RedshiftFeatureDataAccess
         DataConnection? dataConnection,
         CancellationToken cancellationToken)
         => RelationalFeatureStoreHelpers.ExecuteQueryOperationAsync(
-            _activitySource,
-            "redshift.feature.statistics",
-            dbSystem: null,
-            mapping.LayerId,
-            ct => _connectionFactory.OpenAsync(dataConnection, ct),
-            conn => CreateCommand(conn, query),
-            RelationalFeatureStoreHelpers.ReadStatisticRowsAsync,
-            ex => RedshiftFeatureLog.QueryFailed(_logger, "statistics", mapping.LayerId, ex),
-            ex => WrapException(mapping.LayerId, "statistics", ex),
+            new RelationalFeatureStoreHelpers.QueryOperation<NpgsqlConnection, NpgsqlCommand, ImmutableArray<IReadOnlyDictionary<string, object?>>>
+            {
+                ActivitySource = _activitySource,
+                ActivityName = "redshift.feature.statistics",
+                LayerId = mapping.LayerId,
+                OpenConnection = ct => _connectionFactory.OpenAsync(dataConnection, ct),
+                CreateCommand = conn => CreateCommand(conn, query),
+                Execute = RelationalFeatureStoreHelpers.ReadStatisticRowsAsync,
+                LogFailure = ex => RedshiftFeatureLog.QueryFailed(_logger, "statistics", mapping.LayerId, ex),
+                WrapException = ex => WrapException(mapping.LayerId, "statistics", ex),
+            },
             cancellationToken);
 
     public Task<ImmutableArray<long>> ExecuteObjectIdsAsync(
@@ -153,15 +159,17 @@ internal sealed class RedshiftFeatureDataAccess
         DataConnection? dataConnection,
         CancellationToken cancellationToken)
         => RelationalFeatureStoreHelpers.ExecuteQueryOperationAsync(
-            _activitySource,
-            "redshift.feature.objectids",
-            dbSystem: null,
-            mapping.LayerId,
-            ct => _connectionFactory.OpenAsync(dataConnection, ct),
-            conn => CreateCommand(conn, query),
-            RelationalFeatureStoreHelpers.ReadObjectIdsAsync,
-            ex => RedshiftFeatureLog.QueryFailed(_logger, "objectids", mapping.LayerId, ex),
-            ex => WrapException(mapping.LayerId, "objectids", ex),
+            new RelationalFeatureStoreHelpers.QueryOperation<NpgsqlConnection, NpgsqlCommand, ImmutableArray<long>>
+            {
+                ActivitySource = _activitySource,
+                ActivityName = "redshift.feature.objectids",
+                LayerId = mapping.LayerId,
+                OpenConnection = ct => _connectionFactory.OpenAsync(dataConnection, ct),
+                CreateCommand = conn => CreateCommand(conn, query),
+                Execute = RelationalFeatureStoreHelpers.ReadObjectIdsAsync,
+                LogFailure = ex => RedshiftFeatureLog.QueryFailed(_logger, "objectids", mapping.LayerId, ex),
+                WrapException = ex => WrapException(mapping.LayerId, "objectids", ex),
+            },
             cancellationToken);
 
     private static Exception WrapException(int layerId, string operationType, Exception ex)

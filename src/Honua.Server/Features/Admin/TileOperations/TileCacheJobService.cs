@@ -301,8 +301,8 @@ internal sealed partial class TileCacheJobService : ITileCacheJobService
             return false;
         }
 
-        var observation = await backend.CancelAsync(stamp.Job!, cancellationToken).ConfigureAwait(false);
-        var applied = await ExecutionJobCancellationHelper.TryApplyBackendCancelAsync(_jobStore!, (stamp.Job!, observation), cancellationToken).ConfigureAwait(false);
+        var applied = await ExecutionJobCancellationHelper.CancelAndApplyAsync(
+            _jobStore!, (stamp.Job!, backend), cancellationToken).ConfigureAwait(false);
         if (applied.TerminalTransition != null)
         {
             TileOperationMetrics.RecordJobEnded(applied.TerminalTransition);

@@ -1797,6 +1797,38 @@ public sealed partial class ExecutionJobReconcilerTests
     }
 
     [Fact]
+    public async Task StartOnRemoteBackendAsync_PostStartCasConflict_LeavesNewManualRetryUntouched()
+    {
+        var job = CreateJobRecord(operationId: "job-cas-new-generation", status: ExecutionJobStatus.Queued,
+            backend: LocalProcessPoolBatchComputeBackend.AdapterBackendName, targetKind: BatchComputeTargetKind.LocalProcess);
+        var retry = job with
+        {
+            Version = job.Version + 3,
+            Status = ExecutionJobStatus.Provisioning,
+            ManualRetryGeneration = job.ManualRetryGeneration + 1,
+            AttemptCount = job.AttemptCount + 1,
+            NextRetryAt = DateTimeOffset.UtcNow
+        };
+        var store = Substitute.For<IExecutionJobStore>();
+        store.TrySetAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+            .Returns(true, false, true);
+        store.GetAsync(job.OperationId, Arg.Any<CancellationToken>()).Returns(retry);
+        var backend = Substitute.For<IBatchComputeBackend>();
+        backend.StartAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<CancellationToken>())
+            .Returns(new BatchComputeSubmissionResult
+            {
+                Status = ExecutionJobStatus.Running,
+                ProviderOperationId = $"launched:{job.OperationId}"
+            });
+
+        var result = await ExecutionJobSubmissionHelper.StartOnRemoteBackendAsync(
+            job, backend, store, new InMemoryProgressStore(), TimeSpan.FromDays(7), null, CancellationToken.None);
+
+        result.Should().BeSameAs(retry);
+        await store.Received(2).TrySetAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task StartOnRemoteBackendAsync_PostStartCasConflict_ExistingPinOnWinner_SkipsRedundantMerge()
     {
         // If the winner already carries a pinned namespace, provider id, and the

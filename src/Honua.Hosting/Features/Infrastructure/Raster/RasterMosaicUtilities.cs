@@ -19,8 +19,7 @@ internal static class RasterMosaicUtilities
         if (resource is not null &&
             resource.Extensions.TryGetValue("rasterMosaic", out var rasterMosaic) &&
             rasterMosaic.ValueKind == JsonValueKind.Object &&
-            TryReadStringProperty(rasterMosaic, "mergeStrategy", out var mergeStrategy) &&
-            TryParseMergeStrategy(mergeStrategy, out var resourceStrategy))
+            TryParseMergeStrategy(ReadStringProperty(rasterMosaic, "mergeStrategy"), out var resourceStrategy))
         {
             return resourceStrategy;
         }
@@ -28,18 +27,17 @@ internal static class RasterMosaicUtilities
         return RasterMergeStrategy.Newest;
     }
 
-    private static bool TryReadStringProperty(JsonElement element, string propertyName, out string? value)
+    private static string? ReadStringProperty(JsonElement element, string propertyName)
     {
         foreach (var property in element.EnumerateObject().Where(property =>
             string.Equals(property.Name, propertyName, StringComparison.OrdinalIgnoreCase) &&
             property.Value.ValueKind == JsonValueKind.String))
         {
-            value = property.Value.GetString();
-            return true;
+            var value = property.Value.GetString();
+            return string.IsNullOrWhiteSpace(value) ? null : value;
         }
 
-        value = null;
-        return false;
+        return null;
     }
 
     private static bool TryParseMergeStrategy(string? value, out RasterMergeStrategy strategy)
@@ -58,21 +56,10 @@ internal static class RasterMosaicUtilities
             {
                 using var document = JsonDocument.Parse(candidate);
                 var root = document.RootElement;
-                if (TryReadStringProperty(root, "mergeStrategy", out var mergeStrategy) &&
-                    !string.IsNullOrWhiteSpace(mergeStrategy))
-                {
-                    candidate = mergeStrategy;
-                }
-                else if (TryReadStringProperty(root, "operation", out var operation) &&
-                    !string.IsNullOrWhiteSpace(operation))
-                {
-                    candidate = operation;
-                }
-                else if (TryReadStringProperty(root, "mosaicOperation", out var mosaicOperation) &&
-                    !string.IsNullOrWhiteSpace(mosaicOperation))
-                {
-                    candidate = mosaicOperation;
-                }
+                candidate = ReadStringProperty(root, "mergeStrategy")
+                    ?? ReadStringProperty(root, "operation")
+                    ?? ReadStringProperty(root, "mosaicOperation")
+                    ?? candidate;
             }
             catch (JsonException)
             {

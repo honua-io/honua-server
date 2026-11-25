@@ -162,10 +162,9 @@ internal static partial class RedshiftFeatureQueryBuilder
         AppendStatisticsHaving(sb, mapping, attributeColumns, query, parameters);
         RelationalFeatureStoreHelpers.AppendStatisticsOrderBy(
             sb,
-            statistics,
-            resolvedGroupByColumns,
             query,
-            RedshiftIdentifier.QuoteAttribute);
+            new RelationalFeatureStoreHelpers.StatisticsOrderByFields(
+                statistics, resolvedGroupByColumns, RedshiftIdentifier.QuoteAttribute));
         // Same LIMIT / OFFSET binding as SELECT. FeatureServer sends MaxRecordCount+1 so the
         // warehouse, not the server, bounds the grouped row set.
         AppendPagination(sb, query, parameters);

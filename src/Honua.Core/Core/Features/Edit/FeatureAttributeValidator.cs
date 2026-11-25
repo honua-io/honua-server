@@ -80,7 +80,7 @@ public static partial class FeatureAttributeValidator
             {
                 normalizedValue = CoerceExactNumber(field, rawValue, normalizedValue);
             }
-            var error = ValidateAttributeValue(field, normalizedValue, _options.Profile, _index);
+            var error = ValidateAttributeValue(field, normalizedValue);
             if (error != null)
             {
                 _errors.Add(error);
@@ -94,6 +94,24 @@ public static partial class FeatureAttributeValidator
                 normalizedValue = booleanValue;
             }
             _attributes[field.Name] = normalizedValue;
+        }
+
+        private string? ValidateAttributeValue(
+            MetadataV2Field field,
+            object? value)
+        {
+            if (value == null)
+            {
+                return field.Nullable ? null : $"Field '{field.Name}' cannot be null.";
+            }
+
+            var typeError = ValidateAgainstFieldType(field, value, _options.Profile);
+            if (typeError != null)
+            {
+                return typeError;
+            }
+
+            return ValidateAgainstDomain(field, value, _index);
         }
 
         public ValidationResult<ImmutableDictionary<string, object?>> Complete()
@@ -157,35 +175,7 @@ public static partial class FeatureAttributeValidator
             _ => normalizedValue
         };
 
-    private static string? ValidateAttributeValue(
-        MetadataV2Field field,
-        object? value,
-        AttributeValidationProfile mode,
-        CompiledResourceFieldIndex index)
-    {
-        if (value == null)
-        {
-            return field.Nullable ? null : $"Field '{field.Name}' cannot be null.";
-        }
 
-        var typeError = ValidateAgainstFieldType(field, value, mode);
-        if (typeError != null)
-        {
-            return typeError;
-        }
-
-        // Domain check applies on top of type validation.
-        if (field.Domain is { } domain)
-        {
-            var domainError = ValidateAgainstDomain(field, value, domain, index);
-            if (domainError != null)
-            {
-                return domainError;
-            }
-        }
-
-        return null;
-    }
 
 }
 
@@ -253,24 +243,21 @@ internal sealed class CompiledResourceFieldIndex
 
 internal sealed class CompiledCodedValueDomain
 {
-    private readonly FrozenSet<string>? _stringCodes;
-    private readonly FrozenSet<long>? _longCodes;
-    private readonly FrozenSet<double>? _doubleCodes;
-    private readonly bool _allowTrue;
-    private readonly bool _allowFalse;
+    private FrozenSet<string>? StringCodes { get; init; }
+    private FrozenSet<long>? LongCodes { get; init; }
+    private FrozenSet<double>? DoubleCodes { get; init; }
+    private BooleanCodes AllowedBooleans { get; init; }
 
-    private CompiledCodedValueDomain(
-        FrozenSet<string>? stringCodes,
-        FrozenSet<long>? longCodes,
-        FrozenSet<double>? doubleCodes,
-        bool allowTrue,
-        bool allowFalse)
+    private CompiledCodedValueDomain()
     {
-        _stringCodes = stringCodes;
-        _longCodes = longCodes;
-        _doubleCodes = doubleCodes;
-        _allowTrue = allowTrue;
-        _allowFalse = allowFalse;
+    }
+
+    [Flags]
+    private enum BooleanCodes
+    {
+        None = 0,
+        True = 1,
+        False = 2
     }
 
     public static CompiledCodedValueDomain Build(IReadOnlyList<MetadataV2CodedValue> codedValues)
@@ -278,8 +265,7 @@ internal sealed class CompiledCodedValueDomain
         HashSet<string>? stringCodes = null;
         HashSet<long>? longCodes = null;
         HashSet<double>? doubleCodes = null;
-        var allowTrue = false;
-        var allowFalse = false;
+        var booleanCodes = BooleanCodes.None;
 
         for (var i = 0; i < codedValues.Count; i++)
         {
@@ -287,69 +273,82 @@ internal sealed class CompiledCodedValueDomain
             switch (code.ValueKind)
             {
                 case JsonValueKind.String:
-                    {
-                        var text = code.GetString();
-                        if (text is not null)
-                        {
-                            stringCodes ??= new HashSet<string>(StringComparer.Ordinal);
-                            stringCodes.Add(text);
-                        }
-                        break;
-                    }
+                    stringCodes = AddStringCode(stringCodes, code.GetString());
+                    break;
                 case JsonValueKind.Number:
-                    if (code.TryGetInt64(out var codedLong))
-                    {
-                        longCodes ??= [];
-                        longCodes.Add(codedLong);
-                    }
-                    else if (code.TryGetDouble(out var codedDouble))
-                    {
-                        doubleCodes ??= [];
-                        doubleCodes.Add(codedDouble);
-                    }
+                    (longCodes, doubleCodes) = AddNumericCode(code, longCodes, doubleCodes);
                     break;
                 case JsonValueKind.True:
-                    allowTrue = true;
+                    booleanCodes |= BooleanCodes.True;
                     break;
                 case JsonValueKind.False:
-                    allowFalse = true;
+                    booleanCodes |= BooleanCodes.False;
                     break;
             }
         }
 
-        return new CompiledCodedValueDomain(
-            stringCodes?.ToFrozenSet(StringComparer.Ordinal),
-            longCodes?.ToFrozenSet(),
-            doubleCodes?.ToFrozenSet(),
-            allowTrue,
-            allowFalse);
+        return new CompiledCodedValueDomain
+        {
+            StringCodes = stringCodes?.ToFrozenSet(StringComparer.Ordinal),
+            LongCodes = longCodes?.ToFrozenSet(),
+            DoubleCodes = doubleCodes?.ToFrozenSet(),
+            AllowedBooleans = booleanCodes
+        };
+    }
+
+    private static HashSet<string>? AddStringCode(HashSet<string>? codes, string? value)
+    {
+        if (value is not null)
+        {
+            codes ??= new HashSet<string>(StringComparer.Ordinal);
+            codes.Add(value);
+        }
+
+        return codes;
+    }
+
+    private static (HashSet<long>?, HashSet<double>?) AddNumericCode(
+        JsonElement code, HashSet<long>? longCodes, HashSet<double>? doubleCodes)
+    {
+        if (code.TryGetInt64(out var codedLong))
+        {
+            longCodes ??= [];
+            longCodes.Add(codedLong);
+        }
+        else if (code.TryGetDouble(out var codedDouble))
+        {
+            doubleCodes ??= [];
+            doubleCodes.Add(codedDouble);
+        }
+
+        return (longCodes, doubleCodes);
     }
 
     public bool Matches(object value)
     {
-        if (value is bool b && (b ? _allowTrue : _allowFalse))
+        if (value is bool b && AllowedBooleans.HasFlag(b ? BooleanCodes.True : BooleanCodes.False))
         {
             return true;
         }
 
-        if (_longCodes is not null &&
+        if (LongCodes is not null &&
             FeatureAttributeValidator.ReadInt64(value) is { } valueLong &&
-            _longCodes.Contains(valueLong))
+            LongCodes.Contains(valueLong))
         {
             return true;
         }
 
-        if (_doubleCodes is not null &&
+        if (DoubleCodes is not null &&
             FeatureAttributeValidator.ReadDouble(value) is { } valueDouble &&
-            _doubleCodes.Contains(valueDouble))
+            DoubleCodes.Contains(valueDouble))
         {
             return true;
         }
 
-        if (_stringCodes is not null)
+        if (StringCodes is not null)
         {
             var text = value as string ?? value.ToString();
-            if (text is not null && _stringCodes.Contains(text))
+            if (text is not null && StringCodes.Contains(text))
             {
                 return true;
             }

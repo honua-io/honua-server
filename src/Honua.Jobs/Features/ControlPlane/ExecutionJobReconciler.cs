@@ -60,6 +60,8 @@ internal sealed partial class ExecutionJobReconciler(
 
         var licenseCancellation = licensePolicy?.OperationCancellation ?? CancellationToken.None;
         var persistedSuccess = false;
+        var writingLocalObservation = false;
+        IBatchComputeBackend? backend = null;
         using var reconciliationCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, licenseCancellation);
         var renewalTask = RenewLeaseUntilCancelledAsync(operationId, reconciliationCancellation);
 
@@ -74,14 +76,15 @@ internal sealed partial class ExecutionJobReconciler(
 
             reconcileJobKind = job.Spec.Kind.ToString();
 
+            backend = _backends.Resolve(job.Spec.Backend, job.Spec.TargetKind);
             if (job.Status.IsTerminal())
             {
+                LocalProcessPoolBatchComputeBackend.AcknowledgeCompletedAttempt(backend, job);
                 reconcileOutcome = "terminal";
                 return;
             }
 
             licenseCancellation.ThrowIfCancellationRequested();
-            var backend = _backends.Resolve(job.Spec.Backend, job.Spec.TargetKind);
             if (backend == null)
             {
                 reconcileOutcome = "backend_missing";
@@ -140,8 +143,11 @@ internal sealed partial class ExecutionJobReconciler(
             licenseCancellation.ThrowIfCancellationRequested();
             if (!ReferenceEquals(updated, job))
             {
-                var persisted = await jobStore.TrySetAsync(updated, cancellationToken: reconciliationCancellation.Token).ConfigureAwait(false);
+                writingLocalObservation = backend is LocalProcessPoolBatchComputeBackend;
+                var persisted = await PersistObservationAsync(backend, updated, reconciliationCancellation.Token).ConfigureAwait(false);
+                writingLocalObservation = false;
                 persistedSuccess = persisted && updated.Status == ExecutionJobStatus.Succeeded;
+
                 licenseCancellation.ThrowIfCancellationRequested();
                 if (!persisted)
                 {
@@ -191,11 +197,16 @@ internal sealed partial class ExecutionJobReconciler(
             Log.ExecutionJobReconciliationDeferred(logger, operationId, ex.GetType().Name);
             throw;
         }
-        catch (Exception ex)
+        // A failed local write does not invalidate the retained process outcome.
+        catch (Exception ex) when (!writingLocalObservation)
         {
             reconcileOutcome = "error";
             var job = await jobStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
-            if (job != null && !job.Status.IsTerminal())
+            if (job?.Status.IsTerminal() == true)
+            {
+                LocalProcessPoolBatchComputeBackend.AcknowledgeCompletedAttempt(backend, job);
+            }
+            else if (job != null)
             {
                 var failedAt = DateTimeOffset.UtcNow;
                 var failed = job with
@@ -206,7 +217,7 @@ internal sealed partial class ExecutionJobReconciler(
                     CurrentPhase = "Execution-job reconciliation failed.",
                     ErrorMessage = $"Execution-job reconciliation failed due to {ex.GetType().Name}."
                 };
-                if (await jobStore.TrySetAsync(failed, cancellationToken: cancellationToken).ConfigureAwait(false))
+                if (await PersistObservationAsync(backend, failed, cancellationToken).ConfigureAwait(false))
                 {
                     ControlPlaneTelemetry.RecordExecutionTransition(job, failed);
                     await BridgeProgressAsync(job, failed, cancellationToken).ConfigureAwait(false);
@@ -225,6 +236,45 @@ internal sealed partial class ExecutionJobReconciler(
             });
 
             await StopAndReleaseLeaseAsync(operationId, reconciliationCancellation, renewalTask).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<bool> PersistObservationAsync(
+        IBatchComputeBackend? backend,
+        ExecutionJobRecord updated,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var persisted = await jobStore.TrySetAsync(updated, cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (persisted)
+            {
+                LocalProcessPoolBatchComputeBackend.AcknowledgeCompletedAttempt(backend, updated);
+            }
+            return persisted;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException && backend is LocalProcessPoolBatchComputeBackend
+            && (updated.Status.IsTerminal() || updated.Status == ExecutionJobStatus.Queued))
+        {
+            await AcknowledgePersistedOutcomeAsync(backend, updated.OperationId).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private async Task AcknowledgePersistedOutcomeAsync(IBatchComputeBackend backend, string operationId)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(LeaseCleanupTimeout);
+            var persisted = await jobStore.GetAsync(operationId, timeout.Token).ConfigureAwait(false);
+            if (persisted is not null)
+            {
+                LocalProcessPoolBatchComputeBackend.AcknowledgeCompletedAttempt(backend, persisted);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log.ExecutionJobOutcomeReadFailed(logger, operationId, ex.GetType().Name);
         }
     }
 
@@ -265,9 +315,11 @@ internal sealed partial class ExecutionJobReconciler(
             return;
         }
 
+        IBatchComputeBackend? backend = null;
+        int? recoveredAttempt = null;
         try
         {
-            var backend = _backends.Resolve(job.Spec.Backend, job.Spec.TargetKind);
+            backend = _backends.Resolve(job.Spec.Backend, job.Spec.TargetKind);
             if (backend is not null && (job.Status != ExecutionJobStatus.Queued ||
                 ExecutionJobCancellationHelper.HasSubmittedProviderMarker(job) ||
                 string.Equals(job.Spec.Backend, LocalBatchComputeBackend.BackendId, StringComparison.Ordinal)))
@@ -275,7 +327,8 @@ internal sealed partial class ExecutionJobReconciler(
                 // Cancellation of the provider workload must use a token independent of
                 // the expired license. All shipped batch backends support cancellation.
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-                await backend.CancelAsync(job, timeout.Token).ConfigureAwait(false);
+                var observation = await backend.CancelAsync(job, timeout.Token).ConfigureAwait(false);
+                recoveredAttempt = observation.RecoveredAttemptCount;
             }
         }
         finally
@@ -292,6 +345,7 @@ internal sealed partial class ExecutionJobReconciler(
                 var failed = current with
                 {
                     Status = ExecutionJobStatus.Failed,
+                    AttemptCount = Math.Max(current.AttemptCount, recoveredAttempt ?? current.AttemptCount),
                     ErrorMessage = "license expired",
                     CurrentPhase = "Failed: license expired",
                     UpdatedAt = now,
@@ -301,7 +355,7 @@ internal sealed partial class ExecutionJobReconciler(
                     PercentComplete = null,
                     NextRetryAt = null
                 };
-                if (await jobStore.TrySetAsync(failed, cancellationToken: CancellationToken.None).ConfigureAwait(false))
+                if (await PersistObservationAsync(backend, failed, CancellationToken.None).ConfigureAwait(false))
                 {
                     ControlPlaneTelemetry.RecordExecutionTransition(current, failed);
                     await BridgeProgressAsync(current, failed, CancellationToken.None).ConfigureAwait(false);
@@ -737,6 +791,9 @@ internal sealed partial class ExecutionJobReconciler(
 
         [LoggerMessage(9039, LogLevel.Warning, "Execution-job reconciliation for operation {OperationId} hit a transient infrastructure failure ({ExceptionType}); the job is left as it is for the next sweep")]
         public static partial void ExecutionJobReconciliationDeferred(ILogger logger, string operationId, string exceptionType);
+
+        [LoggerMessage(9092, LogLevel.Warning, "Execution-job outcome read failed for operation {OperationId} ({ExceptionType}) after an ambiguous write")]
+        public static partial void ExecutionJobOutcomeReadFailed(ILogger logger, string operationId, string exceptionType);
 
         [LoggerMessage(9030, LogLevel.Debug, "Reconciled execution job {OperationId} to status {Status} ({PercentComplete}%)")]
         public static partial void ExecutionJobReconciled(ILogger logger, string operationId, string status, double percentComplete);

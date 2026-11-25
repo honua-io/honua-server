@@ -149,14 +149,9 @@ internal static partial class SpatialAnalyticsRequestHandlers
                 // InvalidOperationException for numeric/boolean/object tokens,
                 // so syntactically valid JSON with the wrong value kind would
                 // otherwise surface as a 500 instead of a 400.
-                if (!JsonElementHelpers.TryReadStringProperty(element, "statisticType", out var statisticType) ||
-                    !JsonElementHelpers.TryReadStringProperty(element, "onStatisticField", out var onField) ||
-                    !JsonElementHelpers.TryReadStringProperty(element, "outStatisticFieldName", out var outFieldName))
-                {
-                    error = "Each outStatistics entry requires statisticType, onStatisticField, and outStatisticFieldName.";
-                    return false;
-                }
-
+                var statisticType = JsonElementHelpers.ReadStringProperty(element, "statisticType");
+                var onField = JsonElementHelpers.ReadStringProperty(element, "onStatisticField");
+                var outFieldName = JsonElementHelpers.ReadStringProperty(element, "outStatisticFieldName");
                 if (string.IsNullOrWhiteSpace(statisticType) ||
                     string.IsNullOrWhiteSpace(onField) ||
                     string.IsNullOrWhiteSpace(outFieldName))
@@ -171,7 +166,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
                     return false;
                 }
 
-                if (!StatisticTypeParser.TryParse(statisticType, out var parsedType))
+                if (StatisticTypeParser.Parse(statisticType) is not { } parsedType)
                 {
                     error = $"Unsupported statisticType: {LogValueRedactor.SanitizeForLog(statisticType, 64)}.";
                     return false;

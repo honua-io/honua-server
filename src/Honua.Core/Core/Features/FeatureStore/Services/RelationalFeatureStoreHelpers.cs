@@ -12,33 +12,45 @@ namespace Honua.Core.Features.FeatureStore.Services;
 
 internal static class RelationalFeatureStoreHelpers
 {
+    internal sealed class QueryOperation<TConnection, TCommand, TResult>
+        where TConnection : DbConnection
+        where TCommand : DbCommand
+    {
+        public required ActivitySource ActivitySource { get; init; }
+        public required string ActivityName { get; init; }
+        public string? DbSystem { get; init; }
+        public required int LayerId { get; init; }
+        public required Func<CancellationToken, Task<TConnection>> OpenConnection { get; init; }
+        public required Func<TConnection, TCommand> CreateCommand { get; init; }
+        public required Func<TCommand, CancellationToken, Task<TResult>> Execute { get; init; }
+        public required Action<Exception> LogFailure { get; init; }
+        public required Func<Exception, Exception> WrapException { get; init; }
+
+        public Activity? StartActivity()
+        {
+            var activity = ActivitySource.StartActivity(ActivityName);
+            if (DbSystem is not null)
+            {
+                activity?.SetTag("db.system", DbSystem);
+            }
+
+            activity?.SetTag("layer.id", LayerId);
+            return activity;
+        }
+    }
+
     public static async Task<TResult> ExecuteQueryOperationAsync<TConnection, TCommand, TResult>(
-        ActivitySource activitySource,
-        string activityName,
-        string? dbSystem,
-        int layerId,
-        Func<CancellationToken, Task<TConnection>> openConnection,
-        Func<TConnection, TCommand> createCommand,
-        Func<TCommand, CancellationToken, Task<TResult>> execute,
-        Action<Exception> logFailure,
-        Func<Exception, Exception> wrapException,
+        QueryOperation<TConnection, TCommand, TResult> operation,
         CancellationToken cancellationToken)
         where TConnection : DbConnection
         where TCommand : DbCommand
     {
-        using var activity = activitySource.StartActivity(activityName);
-        if (dbSystem is not null)
-        {
-            activity?.SetTag("db.system", dbSystem);
-        }
-
-        activity?.SetTag("layer.id", layerId);
-
+        using var activity = operation.StartActivity();
         try
         {
-            await using var connection = await openConnection(cancellationToken).ConfigureAwait(false);
-            await using var command = createCommand(connection);
-            var result = await execute(command, cancellationToken).ConfigureAwait(false);
+            await using var connection = await operation.OpenConnection(cancellationToken).ConfigureAwait(false);
+            await using var command = operation.CreateCommand(connection);
+            var result = await operation.Execute(command, cancellationToken).ConfigureAwait(false);
             activity?.SetStatus(ActivityStatusCode.Ok);
             return result;
         }
@@ -49,8 +61,8 @@ internal static class RelationalFeatureStoreHelpers
         catch (Exception ex) when (ex is DbException or TimeoutException)
         {
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-            logFailure(ex);
-            throw wrapException(ex);
+            operation.LogFailure(ex);
+            throw operation.WrapException(ex);
         }
     }
 
@@ -125,12 +137,15 @@ internal static class RelationalFeatureStoreHelpers
         return rows.ToImmutable();
     }
 
+    internal readonly record struct StatisticsOrderByFields(
+        ImmutableArray<StatisticDefinition> Statistics,
+        IReadOnlyList<string> GroupColumns,
+        Func<string, string> QuoteAttribute);
+
     public static void AppendStatisticsOrderBy(
         StringBuilder sb,
-        ImmutableArray<StatisticDefinition> statistics,
-        IReadOnlyList<string> resolvedGroupByColumns,
         FeatureQuery query,
-        Func<string, string> quoteAttribute)
+        StatisticsOrderByFields fields)
     {
         if (query.OrderBy is not { IsDefaultOrEmpty: false } orderBy)
         {
@@ -140,7 +155,7 @@ internal static class RelationalFeatureStoreHelpers
         var terms = new List<string>(orderBy.Length);
         foreach (var clause in orderBy)
         {
-            var expression = ResolveStatisticsOrderBy(clause.Field, statistics, resolvedGroupByColumns, quoteAttribute);
+            var expression = ResolveStatisticsOrderBy(clause.Field, fields);
             terms.Add($"{expression} {(clause.Ascending ? "ASC" : "DESC")}");
         }
 
@@ -149,23 +164,21 @@ internal static class RelationalFeatureStoreHelpers
 
     private static string ResolveStatisticsOrderBy(
         string field,
-        ImmutableArray<StatisticDefinition> statistics,
-        IReadOnlyList<string> resolvedGroupByColumns,
-        Func<string, string> quoteAttribute)
+        StatisticsOrderByFields fields)
     {
-        foreach (var stat in statistics)
+        foreach (var stat in fields.Statistics)
         {
             if (stat.OutStatisticFieldName.Equals(field, StringComparison.OrdinalIgnoreCase))
             {
-                return quoteAttribute(stat.OutStatisticFieldName);
+                return fields.QuoteAttribute(stat.OutStatisticFieldName);
             }
         }
 
-        foreach (var groupField in resolvedGroupByColumns)
+        foreach (var groupField in fields.GroupColumns)
         {
             if (groupField.Equals(field, StringComparison.OrdinalIgnoreCase))
             {
-                return quoteAttribute(groupField);
+                return fields.QuoteAttribute(groupField);
             }
         }
 
