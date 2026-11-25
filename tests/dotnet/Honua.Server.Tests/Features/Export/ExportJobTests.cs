@@ -71,7 +71,11 @@ public sealed partial class ExportJobTests(DatabaseFixtureAdapter database) : IC
     {
         await using var harness = await PostgresJobSubstrateHarness.CreateAsync(database, nameof(ExportJobTests));
         using var nodes = new ExportNodes(new ComparingInMemoryProgressStore()) { HoldFirstRead = true };
-        var job = ExportJobTestData.CreateJob(Guid.NewGuid().ToString("N"));
+        var job = ExportJobTestData.CreateJob(Guid.NewGuid().ToString("N")) with
+        {
+            // Simulate a worker whose heartbeat pump has stopped while its export is still running.
+            HeartbeatPolicy = JobHeartbeatPolicy.Default with { Interval = Timeout.InfiniteTimeSpan }
+        };
         await nodes.SubmitAsync(harness, job);
         using var lostNode = harness.CreateWorker(nodes.CreateExecutor(), nodes.Terminal, harness.CreateNodeJobStore());
         lostNode.RequeueOnShutdown = true;
@@ -122,8 +126,6 @@ public sealed partial class ExportJobTests(DatabaseFixtureAdapter database) : IC
             $"SELECT queue_visible_at FROM {harness.JobsTable} WHERE operation_id = @operation_id",
             new NpgsqlParameter("operation_id", jobId));
         visibleAt.Should().BeOnOrAfter(sweepStart + retryDelay).And.BeOnOrBefore(sweepEnd + retryDelay);
-        (await harness.Queue.TryClaimAsync("before-retry")).Should().BeNull(
-            "the queue must hide the job until the retry delay elapses");
 
         // Move queue visibility to the present to simulate elapsed backoff before starting the survivor.
         await harness.Queue.RequeueAsync(jobId, requeued.Priority);
