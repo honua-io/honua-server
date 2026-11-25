@@ -480,6 +480,47 @@ public sealed class LocalProcessPoolBatchComputeBackendTests
         durable.ProviderOperationId.Should().Be(LocalProcessPoolBatchComputeBackend.LaunchedMarkerPrefix + queued.OperationId);
     }
 
+    [Fact]
+    public async Task StartOnRemoteBackendAsync_LocalLaunchWriteFails_LeavesProvisioningForReconciliation()
+    {
+        using var backend = CreateBackend();
+        var queued = CreateJob("job-direct-submission-write-failed", new Dictionary<string, string>
+        {
+            [LocalProcessParameterKeys.Executable] = SleepPath,
+            [LocalProcessParameterKeys.ArgumentPrefix + "0"] = "0"
+        });
+        var store = Substitute.For<IExecutionJobStore>();
+        var progress = Substitute.For<IUniversalProgressStore>();
+        store.TryAcquireLeaseAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
+            .Returns(true);
+        var durable = queued;
+        store.GetAsync(queued.OperationId, Arg.Any<CancellationToken>()).Returns(_ => durable);
+        store.TrySetAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var update = call.Arg<ExecutionJobRecord>();
+                if (update.Status == ExecutionJobStatus.Running)
+                {
+                    return Task.FromException<bool>(new InvalidOperationException("Direct submission write failed"));
+                }
+
+                durable = update with { Version = update.Version + 1 };
+                return Task.FromResult(true);
+            });
+
+        var accepted = await ExecutionJobSubmissionHelper.StartOnRemoteBackendAsync(
+            queued, backend, store, progress, TimeSpan.FromDays(1), NullLogger.Instance, CancellationToken.None);
+
+        accepted.Should().BeEquivalentTo(durable);
+        durable.Status.Should().Be(ExecutionJobStatus.Provisioning);
+        (await WaitForTerminalAsync(backend, durable)).Status.Should().Be(ExecutionJobStatus.Succeeded);
+        var reconciler = new ExecutionJobReconciler(store, [backend], progress, NullLogger<ExecutionJobReconciler>.Instance);
+        await reconciler.ReconcileExecutionJobAsync(queued.OperationId);
+
+        durable.Status.Should().Be(ExecutionJobStatus.Succeeded);
+        durable.AttemptCount.Should().Be(1);
+    }
+
     private static ExecutionJobRecord CreateDueProcessRetry()
         => CreateJob("job-retry-submission-write-failed", new Dictionary<string, string>
         {
