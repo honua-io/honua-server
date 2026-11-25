@@ -267,19 +267,21 @@ internal ref struct WkbGeometryScanner(ReadOnlySpan<byte> wkb)
 
     private void UpdateDimensionsForVertex(int vertexOffset, WkbNodeHeader header)
     {
-        if (header.HasZ && !_state.HasZ)
+        if (header.HasZ)
         {
             var z = ReadDouble(_wkb.Slice(vertexOffset + (2 * sizeof(double)), sizeof(double)), header.Flags);
+            _state.HasInvalidCoordinates |= double.IsInfinity(z);
             if (!double.IsNaN(z))
             {
                 _state.HasZ = true;
             }
         }
 
-        if (header.HasM && !_state.HasM)
+        if (header.HasM)
         {
             var mOffset = (header.HasZ ? 3 : 2) * sizeof(double);
             var m = ReadDouble(_wkb.Slice(vertexOffset + mOffset, sizeof(double)), header.Flags);
+            _state.HasInvalidCoordinates |= double.IsInfinity(m);
             if (!double.IsNaN(m))
             {
                 _state.HasM = true;

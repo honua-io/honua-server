@@ -96,13 +96,14 @@ internal sealed partial class ProcessGdalCommandRunner(
         Process process, ProcessCapture capture, CancellationToken cancellationToken)
     {
         var nativeEntry = capture.NativeEntry;
+        SubprocessOutputCapture? output = null;
         try
         {
             if (!process.Start())
             {
                 throw new InvalidOperationException("Failed to start the GDAL tool.");
             }
-            await using var output = new SubprocessOutputCapture(
+            output = new SubprocessOutputCapture(
                 process, capture.StandardOutput, capture.StandardError);
             if (nativeEntry is not null)
             {
@@ -130,6 +131,13 @@ internal sealed partial class ProcessGdalCommandRunner(
                 // Independent observation still refuses a surviving/unreaped native child.
             }
             throw;
+        }
+        finally
+        {
+            if (output is not null)
+            {
+                await output.DisposeAsync().ConfigureAwait(false);
+            }
         }
     }
 

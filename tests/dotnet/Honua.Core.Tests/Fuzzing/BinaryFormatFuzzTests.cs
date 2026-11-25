@@ -174,6 +174,33 @@ public sealed partial class BinaryFormatFuzzTests
     }
 
     [UnitTest]
+    public async Task ReadMetadataAsync_OversizedSingletonByteCount_RejectsInvalidData()
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write((ushort)0x4949);
+        writer.Write((ushort)43);
+        writer.Write((ushort)8);
+        writer.Write((ushort)0);
+        writer.Write((long)16);
+        writer.Write((long)7);
+        foreach (var entry in new TiffTagSpec[]
+        {
+            new(256, 16, 256), new(257, 16, 256), new(259, 16, 1),
+            new(322, 16, 256), new(323, 16, 256), new(324, 16, 128),
+            new(325, 16, (1L << 32) + 64)
+        })
+        {
+            WriteBigEntry(writer, entry);
+        }
+        writer.Write((long)0);
+        var read = () => new CogMetadataExtractor().ReadMetadataAsync(
+            CreateRangeReader(stream.ToArray()), "fuzz", "byte-count.tif", CancellationToken.None);
+
+        await read.Should().ThrowAsync<InvalidDataException>();
+    }
+
+    [UnitTest]
     public async Task CogTiffParser_CyclicIfdAndMalformedHeaders_RejectWithoutInfiniteLoop()
     {
         var cyclicTiff = BuildClassicTiff(nextIfdOffset: 8);
@@ -226,6 +253,29 @@ public sealed partial class BinaryFormatFuzzTests
         var result = CreateWkbValidator().ValidateWkb(stream.ToArray());
 
         result.Errors.Should().ContainSingle(e => e.Code == ValidationErrorCode.InvalidCoordinates);
+    }
+
+    [UnitTest]
+    public void ValidateWkb_InfiniteLaterZOrM_RejectsInvalidCoordinates()
+    {
+        foreach (var type in new uint[] { 1002, 2002 })
+        {
+            using var stream = new MemoryStream();
+            using var writer = new BinaryWriter(stream);
+            writer.Write((byte)1);
+            writer.Write(type);
+            writer.Write((uint)2);
+            writer.Write(1.0);
+            writer.Write(2.0);
+            writer.Write(3.0);
+            writer.Write(4.0);
+            writer.Write(5.0);
+            writer.Write(double.PositiveInfinity);
+
+            var result = CreateWkbValidator().ValidateWkb(stream.ToArray());
+
+            result.Errors.Should().ContainSingle(e => e.Code == ValidationErrorCode.InvalidCoordinates);
+        }
     }
 
     [UnitTest]

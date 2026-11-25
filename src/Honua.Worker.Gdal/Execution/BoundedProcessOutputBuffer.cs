@@ -7,7 +7,7 @@ namespace Honua.Worker.Gdal.Execution;
 
 internal sealed class BoundedProcessOutputBuffer
 {
-    public const int DefaultMaxOutputChars = 4 * 1024 * 1024;
+    public const int DefaultMaxOutputChars = 50 * 1024 * 1024;
     public const int DefaultMaxErrorChars = 64 * 1024;
     internal const int DefaultMaxChars = DefaultMaxErrorChars;
     internal const int DefaultStandardOutputMaxChars = DefaultMaxOutputChars;

@@ -355,6 +355,11 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
         {
             if (entry.Count == 1)
             {
+                if (entry.ValueOrOffset is < 0 or > int.MaxValue)
+                {
+                    throw new InvalidDataException("TIFF array value is outside the supported byte-count range.");
+                }
+
                 return [(int)entry.ValueOrOffset];
             }
 

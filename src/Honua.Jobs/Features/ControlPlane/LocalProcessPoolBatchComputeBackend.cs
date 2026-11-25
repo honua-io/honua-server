@@ -417,9 +417,9 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
         // that ownership.
         using (process)
         {
+            await using var output = new SubprocessOutputCapture(process, execution.AppendTail, execution.AppendTail);
             try
             {
-                await using var output = new SubprocessOutputCapture(process, execution.AppendTail, execution.AppendTail);
                 await process.WaitForExitAsync(execution.CancellationToken).ConfigureAwait(false);
                 await output.Completion.WaitAsync(execution.CancellationToken).ConfigureAwait(false);
                 execution.CompleteFromExit(process.ExitCode);
@@ -435,6 +435,7 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
             {
                 // Deliberately broad: this is the terminal handler for a tracked monitor task:
                 // any unexpected failure must still mark the execution Failed and release the pool slot.
+                SubprocessEnvironmentScrubber.TryKill(process);
                 execution.CompleteFailed();
                 Log.ProcessMonitorFailed(_logger, execution.OperationId, ex.Message);
             }
