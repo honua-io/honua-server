@@ -17,6 +17,7 @@ namespace Honua.Ai.Protocols.Mcp.Mrtr;
 // The operation and actor a resumed approval must belong to.
 internal sealed record ApprovalRequester(string OperationId, string? ActorId)
 {
+    public bool ReportDeniedOutcomeAsError { get; init; }
     public Func<OperationHandle, CancellationToken, Task<McpToolsCallResult>>? OnCompleted { get; init; }
     public Func<OperationHandle, McpToolsCallResult?>? OnRunning { get; init; }
     public Func<OperationProposal, OperationHandle, CancellationToken, Task>? OnFailed { get; init; }
@@ -94,7 +95,8 @@ internal static class ApprovalContinuation
         CancellationToken cancellationToken)
     {
         var (proposal, operation) = execution;
-        var output = Project(proposal, OperationProposalExecutionView.From(proposal, operation));
+        var view = OperationProposalExecutionView.From(proposal, operation);
+        var output = Project(proposal, view);
         if (requester.OnCompleted is { } onCompleted && output.Status == nameof(OperationHandleStatus.Completed))
         {
             if (operation?.Status != OperationHandleStatus.Completed || !MatchesOperation(proposal, operation))
@@ -120,15 +122,21 @@ internal static class ApprovalContinuation
             await onFailed(proposal, operation, cancellationToken).ConfigureAwait(false);
         }
 
-        return StatusResult(output);
+        return StatusResult(output, requester, view.ResolutionReason);
     }
 
-    private static McpToolsCallResult StatusResult(McpOperationToolOutput output)
+    private static McpToolsCallResult StatusResult(
+        McpOperationToolOutput output, ApprovalRequester requester, string? resolutionReason)
     {
+        var denied = requester.ReportDeniedOutcomeAsError
+            && output.Status is nameof(OperationHandleStatus.Rejected) or nameof(OperationHandleStatus.Cancelled);
+        if (denied && !string.IsNullOrWhiteSpace(resolutionReason))
+        {
+            output.Message = resolutionReason;
+        }
+
         var result = McpToolHelpers.SuccessResult(output, McpJsonContext.Default.McpOperationToolOutput);
-        result.IsError = output.Status is nameof(OperationHandleStatus.Failed)
-            or nameof(OperationHandleStatus.Rejected)
-            or nameof(OperationHandleStatus.Cancelled);
+        result.IsError = denied || output.Status == nameof(OperationHandleStatus.Failed);
         return result;
     }
 
@@ -174,8 +182,7 @@ internal static class ApprovalContinuation
 
     // A failed proposal's recorded reason says what to do next (for example, submit a fresh proposal).
     private static string Describe(OperationProposalStatus status, string? resolutionReason)
-        => status is OperationProposalStatus.Failed or OperationProposalStatus.Rejected or OperationProposalStatus.Cancelled
-            && !string.IsNullOrWhiteSpace(resolutionReason)
+        => status == OperationProposalStatus.Failed && !string.IsNullOrWhiteSpace(resolutionReason)
             ? resolutionReason
             : Describe(status);
 
