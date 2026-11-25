@@ -222,7 +222,7 @@ internal sealed class TiffIfdParser
         return (int)value;
     }
 
-    private static int GetArrayElementSize(ushort type) => type switch
+    internal static int GetArrayElementSize(ushort type) => type switch
     {
         TiffConstants.TypeByte or TiffConstants.TypeAscii or TiffConstants.TypeUndefined => 1,
         TiffConstants.TypeShort => 2,

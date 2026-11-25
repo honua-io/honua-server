@@ -330,6 +330,7 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
         ICloudRangeReader reader, string bucket, string key,
         IfdEntry entry, TiffIfdParser parser, CancellationToken ct)
     {
+        _ = TiffIfdParser.GetArrayElementSize(entry.Type);
         if (entry.IsInline)
         {
             if (entry.Count == 1)
@@ -349,6 +350,7 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
         ICloudRangeReader reader, string bucket, string key,
         IfdEntry entry, TiffIfdParser parser, CancellationToken ct)
     {
+        _ = TiffIfdParser.GetArrayElementSize(entry.Type);
         if (entry.IsInline)
         {
             if (entry.Count == 1)

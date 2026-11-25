@@ -148,7 +148,7 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend
                 return string.Empty;
             }
 
-            var tail = string.Join(" ", _tail);
+            var tail = string.Concat(_tail);
             if (tail.Length > MaxTailChars)
             {
                 tail = tail[^MaxTailChars..];

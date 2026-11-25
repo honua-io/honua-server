@@ -162,6 +162,18 @@ public sealed partial class BinaryFormatFuzzTests
     }
 
     [UnitTest]
+    public async Task ReadMetadataAsync_UnsupportedSingletonArrayType_RejectsInvalidData()
+    {
+        var tiff = BuildClassicTiff(nextIfdOffset: 0);
+        // The tile-offset entry is the sixth twelve-byte entry after the IFD count.
+        tiff[8 + 2 + 5 * 12 + 2] = (byte)TiffConstants.TypeSShort;
+        var read = () => new CogMetadataExtractor().ReadMetadataAsync(
+            CreateRangeReader(tiff), "fuzz", "singleton.tif", CancellationToken.None);
+
+        await read.Should().ThrowAsync<InvalidDataException>();
+    }
+
+    [UnitTest]
     public async Task CogTiffParser_CyclicIfdAndMalformedHeaders_RejectWithoutInfiniteLoop()
     {
         var cyclicTiff = BuildClassicTiff(nextIfdOffset: 8);

@@ -23,6 +23,33 @@ public sealed class LocalProcessPoolBatchComputeBackendTests
         : ShPath;
 
     [Fact]
+    public async Task StartAsync_DiagnosticAcrossReads_PreservesCharacters()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var backend = CreateBackend(workerContracts:
+        [
+            new LocalProcessWorkerContractOptions { Executable = ShPath, ArgumentPrefix = ["-c"], MaxSupportedContractVersion = 1 }
+        ]);
+        var job = CreateJob("job-split-diagnostic", new Dictionary<string, string>
+        {
+            [LocalProcessParameterKeys.Executable] = ShPath,
+            [LocalProcessParameterKeys.ArgumentPrefix + "0"] = "-c",
+            [LocalProcessParameterKeys.ArgumentPrefix + "1"] = "printf diagnostic; sleep 0.2; printf continuation; exit 1"
+        });
+
+        var start = await backend.StartAsync(job);
+        var running = job with { Status = ExecutionJobStatus.Running, ProviderOperationId = start.ProviderOperationId };
+        var terminal = await WaitForTerminalAsync(backend, running);
+
+        terminal.Status.Should().Be(ExecutionJobStatus.Failed);
+        terminal.Message.Should().Contain("diagnosticcontinuation");
+    }
+
+    [Fact]
     public async Task BuildEnvironment_WorkloadCannotOverrideContractVersionGate()
     {
         using var backend = CreateBackend(workerContracts:

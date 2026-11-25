@@ -63,7 +63,7 @@ internal static partial class GdalErrorSanitizer
 
     private static string StripStackTraces(string text)
     {
-        var lines = text.Split('\n');
+        var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
         var kept = new List<string>(lines.Length);
         var skipPythonSourceLine = false;
 

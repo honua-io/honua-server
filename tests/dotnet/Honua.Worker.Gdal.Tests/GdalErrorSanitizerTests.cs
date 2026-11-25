@@ -11,6 +11,17 @@ namespace Honua.Worker.Gdal.Tests;
 public sealed class GdalErrorSanitizerTests
 {
     [UnitTest]
+    public void Sanitize_BareCarriageReturn_RemovesStackFrameAndPreservesDiagnostic()
+    {
+        const string stderr = "ERROR 1: bad input\r   at Worker.Execute()\rFinal diagnostic";
+
+        var sanitized = GdalErrorSanitizer.Sanitize(stderr, "/scratch");
+
+        sanitized.Should().Contain("ERROR 1: bad input").And.Contain("Final diagnostic");
+        sanitized.Should().NotContain("Worker.Execute");
+    }
+
+    [UnitTest]
     public void Sanitize_ReplacesWorkspacePath_WithStablePlaceholder()
     {
         var workspace = "/tmp/honua-gdal-worker/job-abc-123";
