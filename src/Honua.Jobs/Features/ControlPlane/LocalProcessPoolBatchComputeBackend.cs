@@ -181,21 +181,20 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
                 ReclaimTerminalExecution(execution);
             }
 
-            return CreateTrackedObservation(job, attempt, snapshot.Status, snapshot.Message);
+            return CreateTrackedObservation(job, attempt, snapshot);
         }
 
         // The same outcome can be needed again when the job store rejects the transition.
         return _terminalOutcomes.TryGetValue(attempt, out var outcome)
-            ? CreateTrackedObservation(job, attempt, outcome.Status, outcome.Message)
+            ? CreateTrackedObservation(job, attempt, (outcome.Status, outcome.Message))
             : null;
     }
 
     private static BatchComputeObservation CreateTrackedObservation(
         ExecutionJobRecord job,
         ExecutionAttempt attempt,
-        ExecutionJobStatus status,
-        string? message)
-        => CreateObservation(job, status, message) with
+        (ExecutionJobStatus Status, string? Message) snapshot)
+        => CreateObservation(job, snapshot.Status, snapshot.Message) with
         {
             ProviderOperationId = LaunchedMarkerPrefix + job.OperationId,
             RecoveredAttemptCount = attempt.AttemptCount > job.AttemptCount ? attempt.AttemptCount : null

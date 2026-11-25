@@ -474,8 +474,7 @@ public sealed class LocalProcessPoolBatchComputeBackendTests
 
         await FluentActions.Awaiting(() => reconciler.ReconcileExecutionJobAsync(queued.OperationId))
             .Should().ThrowAsync<TimeoutException>().WithMessage("Submission write failed");
-        durable.Status.Should().Be(ExecutionJobStatus.Provisioning);
-        durable.AttemptCount.Should().Be(1);
+        durable.Should().Match<ExecutionJobRecord>(row => row.Status == ExecutionJobStatus.Provisioning && row.AttemptCount == 1);
 
         (await WaitForTerminalAsync(backend, durable)).Status.Should().Be(ExecutionJobStatus.Succeeded);
         await reconciler.ReconcileExecutionJobAsync(queued.OperationId);
