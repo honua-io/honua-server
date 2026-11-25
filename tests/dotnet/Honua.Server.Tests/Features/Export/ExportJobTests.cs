@@ -81,14 +81,7 @@ public sealed partial class ExportJobTests(DatabaseFixtureAdapter database) : IC
         {
             await nodes.FirstReadStarted.WaitAsync(TimeSpan.FromSeconds(60));
 
-            // The lost node stops heartbeating; the reconciler sees its claim expire and requeues the job.
-            await harness.AgeClaimAsync(job.JobId, TimeSpan.FromHours(1));
-            var sweepStart = await harness.ScalarAsync<DateTime>("SELECT clock_timestamp()");
-            await harness.RunReconciliationSweepAsync(CancellationToken.None);
-            var sweepEnd = await harness.ScalarAsync<DateTime>("SELECT clock_timestamp()");
-
-            await lostNode.StopAsync(CancellationToken.None);
-            await AdvanceRetryVisibilityAsync(harness, job.JobId, sweepStart, sweepEnd);
+            await ReconcileLostWorkerAsync(harness, job.JobId, lostNode);
             survivor = harness.CreateWorker(nodes.CreateExecutor(), nodes.Terminal, harness.CreateNodeJobStore());
             await survivor.StartAsync(CancellationToken.None);
 
@@ -109,12 +102,18 @@ public sealed partial class ExportJobTests(DatabaseFixtureAdapter database) : IC
         }
     }
 
-    private static async Task AdvanceRetryVisibilityAsync(
+    private static async Task ReconcileLostWorkerAsync(
         PostgresJobSubstrateHarness harness,
         string jobId,
-        DateTime sweepStart,
-        DateTime sweepEnd)
+        JobExecutionService lostNode)
     {
+        // The lost node stops heartbeating; the reconciler sees its claim expire and requeues the job.
+        await harness.AgeClaimAsync(jobId, TimeSpan.FromHours(1));
+        var sweepStart = await harness.ScalarAsync<DateTime>("SELECT clock_timestamp()");
+        await harness.RunReconciliationSweepAsync(CancellationToken.None);
+        var sweepEnd = await harness.ScalarAsync<DateTime>("SELECT clock_timestamp()");
+
+        await lostNode.StopAsync(CancellationToken.None);
         var requeued = (await harness.JobStore.GetAsync(jobId))!;
         requeued.Status.Should().Be(ExecutionJobStatus.Queued);
         var retryDelay = JobRetryPolicy.Default.ComputeDelay(attemptNumber: 2);
