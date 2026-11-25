@@ -97,6 +97,27 @@ public sealed partial class BinaryFormatFuzzTests
     }
 
     [UnitTest]
+    public void PMTilesDirectory_OverflowingColumns_RejectWithoutWrapping()
+    {
+        ulong[][] columns =
+        [
+            [2, ulong.MaxValue, 1, 1, 1, 1, 1, 1, 0],
+            [2, 0, 1, 1, 1, 2, 1, ulong.MaxValue, 0],
+        ];
+        foreach (var values in columns)
+        {
+            using var stream = new MemoryStream();
+            foreach (var value in values)
+            {
+                PMTilesDirectory.WriteVarint(stream, value);
+            }
+
+            Action deserialize = () => PMTilesDirectory.DeserializeEntries(stream.ToArray());
+            deserialize.Should().Throw<InvalidDataException>();
+        }
+    }
+
+    [UnitTest]
     public void PMTilesDirectory_SeededMutations_NeverAllocatesUnboundedOrThrowsUnexpected()
     {
         var rng = new Random(20260302);
@@ -150,6 +171,24 @@ public sealed partial class BinaryFormatFuzzTests
             var mutated = MutatePayload(rng, baseline, maxRandomLength: 256);
             await AssertSafeCogParseAsync(extractor, mutated);
         }
+    }
+
+    [UnitTest]
+    public void ValidateWkb_NonFiniteLineStringCoordinate_RejectsInvalidCoordinates()
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write((byte)1);
+        writer.Write((uint)2);
+        writer.Write((uint)2);
+        writer.Write(1.0);
+        writer.Write(2.0);
+        writer.Write(double.PositiveInfinity);
+        writer.Write(3.0);
+
+        var result = CreateWkbValidator().ValidateWkb(stream.ToArray());
+
+        result.Errors.Should().ContainSingle(e => e.Code == ValidationErrorCode.InvalidCoordinates);
     }
 
     [UnitTest]

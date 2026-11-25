@@ -9,12 +9,16 @@ internal sealed class BoundedProcessOutputBuffer
 {
     public const int DefaultMaxOutputChars = 4 * 1024 * 1024;
     public const int DefaultMaxErrorChars = 64 * 1024;
+    internal const int DefaultMaxChars = DefaultMaxErrorChars;
+    internal const int DefaultStandardOutputMaxChars = DefaultMaxOutputChars;
+    internal const string TruncationMarker = "... [output truncated]";
     public const string StdoutOverflowMessage = "GDAL command standard output exceeded the configured buffer limit.";
 
     private readonly object _sync = new();
     private readonly StringBuilder _builder = new();
     private readonly int _maxChars;
     private bool _truncated;
+    private bool _appendTruncationMarker = true;
     private long _truncatedLineCount;
 
     public BoundedProcessOutputBuffer(int maxChars = DefaultMaxOutputChars)
@@ -22,6 +26,14 @@ internal sealed class BoundedProcessOutputBuffer
         ArgumentOutOfRangeException.ThrowIfNegative(maxChars);
         _maxChars = maxChars;
     }
+
+    public static BoundedProcessOutputBuffer CreateWithTruncationMarker(int maxChars = DefaultMaxChars)
+        => new(maxChars);
+
+    public static BoundedProcessOutputBuffer CreateWithoutTruncationMarker(int maxChars = DefaultMaxOutputChars)
+        => new(maxChars) { _appendTruncationMarker = false };
+
+    public bool Truncated => IsTruncated;
 
     public int MaxChars => _maxChars;
 
@@ -67,11 +79,16 @@ internal sealed class BoundedProcessOutputBuffer
 
         lock (_sync)
         {
+            if (_truncated)
+            {
+                _truncatedLineCount++;
+                return;
+            }
+
             var remaining = _maxChars - _builder.Length;
             if (remaining <= 0)
             {
-                _truncated = true;
-                _truncatedLineCount++;
+                MarkTruncated();
                 return;
             }
 
@@ -103,6 +120,7 @@ internal sealed class BoundedProcessOutputBuffer
                 ExitCode = 1,
                 StandardOutput = string.Empty,
                 StandardError = message,
+                StandardOutputTruncated = true,
             };
         }
 
@@ -111,6 +129,7 @@ internal sealed class BoundedProcessOutputBuffer
             ExitCode = exitCode,
             StandardOutput = stdout.ToString(),
             StandardError = stderr.ToString(),
+            StandardOutputTruncated = stdout.IsTruncated,
         };
     }
 
@@ -131,7 +150,17 @@ internal sealed class BoundedProcessOutputBuffer
             _builder.Append(line.AsSpan(0, take));
         }
 
+        MarkTruncated();
+    }
+
+    private void MarkTruncated()
+    {
         _truncated = true;
         _truncatedLineCount++;
+        if (_appendTruncationMarker && _maxChars >= TruncationMarker.Length)
+        {
+            _builder.Length = Math.Min(_builder.Length, _maxChars - TruncationMarker.Length);
+            _builder.Append(TruncationMarker);
+        }
     }
 }
