@@ -1297,6 +1297,9 @@ cancelled; failed, skipped and cancelled children do not supply timing samples.
 Every measured definition has 3 to 5 matching passing samples; refresh again
 once more full runs have completed.
 
+The Shard Rank Drift report reads the latest attempt's jobs in pages of 25.
+Smaller pages keep the report's Actions API reads reliable on large full runs.
+
 `scripts/ci/fixtures/measured-dispatch-ranks.json` records the ranks and runs;
 `test-full-run-capacity-partitions.py` rejects rank drift. Split children use
 their measured rank, else their contract estimate, else the parent's rank.

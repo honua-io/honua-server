@@ -102,6 +102,14 @@ class Sampling(unittest.TestCase):
         github = FakeGitHub(lambda path: dict(workflow_runs=pages[int(path.rsplit('page=', 1)[1])]))
         self.assertEqual([r['id'] for r in drift.full_runs(github)], [100, 200, 201])
 
+    def test_run_jobs_reads_all_pages_with_small_job_batches(self):
+        endpoint = 'actions/runs/123/jobs?filter=latest&per_page=25'
+        jobs = [dict(id=job_id) for job_id in range(52)]
+        pages = {f'{endpoint}&page=1': dict(jobs=jobs[:25]),
+                 f'{endpoint}&page=2': dict(jobs=jobs[25:50]),
+                 f'{endpoint}&page=3': dict(jobs=jobs[50:])}
+        self.assertEqual(drift.run_jobs(FakeGitHub(pages.__getitem__), 123), jobs)
+
     def test_samples_from_a_changed_definition_are_dropped(self):
         current = drift.definitions(dict(shards=[dict(name='a', filter='A'), dict(name='b', filter='B')]))
         at_head = drift.definitions(dict(shards=[dict(name='a', filter='A'), dict(name='b', filter='old')]))
