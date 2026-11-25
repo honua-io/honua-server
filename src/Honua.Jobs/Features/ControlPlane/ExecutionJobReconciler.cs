@@ -60,6 +60,9 @@ internal sealed partial class ExecutionJobReconciler(
 
         var licenseCancellation = licensePolicy?.OperationCancellation ?? CancellationToken.None;
         var persistedSuccess = false;
+        var writingLocalProcessObservation = false;
+        LocalProcessPoolBatchComputeBackend? processPool = null;
+        ExecutionJobRecord? startingJob = null;
         using var reconciliationCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, licenseCancellation);
         var renewalTask = RenewLeaseUntilCancelledAsync(operationId, reconciliationCancellation);
 
@@ -105,6 +108,7 @@ internal sealed partial class ExecutionJobReconciler(
                 return;
             }
 
+            processPool = backend as LocalProcessPoolBatchComputeBackend;
             var retryIsNotDue = job is { Status: ExecutionJobStatus.Queued, NextRetryAt: { } nextRetryAt }
                 && nextRetryAt > await _storeClock.GetUtcNowAsync(reconciliationCancellation.Token).ConfigureAwait(false);
             var updated = job.Status switch
@@ -129,7 +133,7 @@ internal sealed partial class ExecutionJobReconciler(
                     => CancelQueuedJob(job),
                 ExecutionJobStatus.Queued when retryIsNotDue
                     => job,
-                ExecutionJobStatus.Queued => await StartJobAsync(job, backend, reconciliationCancellation.Token).ConfigureAwait(false),
+                ExecutionJobStatus.Queued => await StartJobAsync(startingJob = job, backend, reconciliationCancellation.Token).ConfigureAwait(false),
                 ExecutionJobStatus.Provisioning or ExecutionJobStatus.Running when job.CancellationRequestedAt.HasValue
                     => await CancelJobAsync(job, backend, reconciliationCancellation.Token).ConfigureAwait(false),
                 ExecutionJobStatus.Provisioning or ExecutionJobStatus.Running
@@ -140,7 +144,9 @@ internal sealed partial class ExecutionJobReconciler(
             licenseCancellation.ThrowIfCancellationRequested();
             if (!ReferenceEquals(updated, job))
             {
+                writingLocalProcessObservation = processPool is not null;
                 var persisted = await jobStore.TrySetAsync(updated, cancellationToken: reconciliationCancellation.Token).ConfigureAwait(false);
+                writingLocalProcessObservation = false;
                 persistedSuccess = persisted && updated.Status == ExecutionJobStatus.Succeeded;
                 licenseCancellation.ThrowIfCancellationRequested();
                 if (!persisted)
@@ -150,6 +156,7 @@ internal sealed partial class ExecutionJobReconciler(
                     return;
                 }
 
+                processPool?.AcknowledgePersistedObservation(updated);
                 reconcileOutcome = "changed";
                 ControlPlaneTelemetry.RecordExecutionTransition(job, updated);
                 await BridgeProgressAsync(job, updated, reconciliationCancellation.Token).ConfigureAwait(false);
@@ -181,12 +188,12 @@ internal sealed partial class ExecutionJobReconciler(
             Log.ExecutionJobLeaseLost(logger, operationId);
             return;
         }
-        catch (Exception ex) when (IsTransientInfrastructureFailure(ex))
+        catch (Exception ex) when (writingLocalProcessObservation
+            || (startingJob != null && processPool?.HasLaunchedNextAttempt(startingJob) == true)
+            || IsTransientInfrastructureFailure(ex))
         {
-            // A database timeout while observing says nothing about the job. A running
-            // worker keeps heartbeating, and stamping the record terminal Failed here makes that
-            // worker lose its lease and cancel a healthy attempt. Leave the
-            // record as it is and let the next sweep observe it again.
+            // Leave the job eligible for observation if recording a launched process or its
+            // outcome fails, or if the infrastructure is temporarily unavailable.
             reconcileOutcome = "transient_error";
             Log.ExecutionJobReconciliationDeferred(logger, operationId, ex.GetType().Name);
             throw;
