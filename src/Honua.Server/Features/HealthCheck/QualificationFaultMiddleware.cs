@@ -52,11 +52,11 @@ internal sealed class QualificationFaultMiddleware(RequestDelegate next, Qualifi
 
 internal static class QualificationFaultExtensions
 {
-    public static IServiceCollection AddQualificationFault(this IServiceCollection services)
+    public static IServiceCollection AddQualificationFault(this IServiceCollection services, string? executionEnvironment)
     {
         services.AddSingleton(provider =>
         {
-            var fault = QualificationFault.Read(provider.GetRequiredService<IConfiguration>());
+            var fault = QualificationFault.Read(provider.GetRequiredService<IConfiguration>(), executionEnvironment);
             // Only the wedge needs the shared database, so installs without it never resolve the store.
             var decision = new QualificationWedgeDecision(
                 fault,

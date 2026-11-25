@@ -27,8 +27,8 @@ internal sealed record QualificationFault(QualificationFaultKind Kind, string? T
 
     internal static QualificationFault None { get; } = new(QualificationFaultKind.None, null);
 
-    public static QualificationFault Read(IConfiguration configuration)
-        => Environment.GetEnvironmentVariable("AWS_EXECUTION_ENV") == "AWS_ECS_FARGATE"
+    public static QualificationFault Read(IConfiguration configuration, string? executionEnvironment)
+        => executionEnvironment == "AWS_ECS_FARGATE"
             && configuration["Observability:Heartbeat:StackName"]?.StartsWith("honua-gate-", StringComparison.Ordinal) == true
                 ? Parse(configuration[ConfigurationKey])
                 : None;

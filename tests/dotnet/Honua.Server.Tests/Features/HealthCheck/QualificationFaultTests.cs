@@ -176,12 +176,16 @@ public sealed class QualificationFaultTests
     private static ServiceCollection Register(string? value)
     {
         var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { [QualificationFault.ConfigurationKey] = value })
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [QualificationFault.ConfigurationKey] = value,
+                ["Observability:Heartbeat:StackName"] = "honua-gate-tests"
+            })
             .Build();
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IConfiguration>(configuration);
-        services.AddQualificationFault();
+        services.AddQualificationFault("AWS_ECS_FARGATE");
         return services;
     }
 

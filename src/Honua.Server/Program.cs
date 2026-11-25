@@ -730,7 +730,8 @@ builder.Services.AddSingleton<Honua.Infrastructure.Monitoring.DeployPreflightMig
 builder.Services.AddScoped<IReadinessCheckService,
     Honua.Server.Features.HealthCheck.ReadinessCheckService>();
 builder.Services.AddSingleton<Honua.Server.Features.HealthCheck.DeepProbe>();
-Honua.Server.Features.HealthCheck.QualificationFaultExtensions.AddQualificationFault(builder.Services);
+Honua.Server.Features.HealthCheck.QualificationFaultExtensions.AddQualificationFault(
+    builder.Services, Environment.GetEnvironmentVariable("AWS_EXECUTION_ENV"));
 builder.Services.AddProductionHealthChecks(builder.Configuration);
 
 // Edition guardrail ladder: resolves DirectExecute/RequiresApproval/Blocked
