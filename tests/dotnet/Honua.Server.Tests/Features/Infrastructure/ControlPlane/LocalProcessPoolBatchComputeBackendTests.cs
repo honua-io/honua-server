@@ -447,7 +447,12 @@ public sealed class LocalProcessPoolBatchComputeBackendTests
         {
             [LocalProcessParameterKeys.Executable] = SleepPath,
             [LocalProcessParameterKeys.ArgumentPrefix + "0"] = "0"
-        }) with { AttemptCount = 1, Status = ExecutionJobStatus.Queued };
+        }) with
+        {
+            AttemptCount = 1,
+            NextRetryAt = DateTimeOffset.UtcNow.AddMinutes(-1),
+            Status = ExecutionJobStatus.Queued
+        };
 
         var store = Substitute.For<IExecutionJobStore>();
         store.TryAcquireLeaseAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
