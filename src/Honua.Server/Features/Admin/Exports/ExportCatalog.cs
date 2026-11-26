@@ -182,58 +182,40 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
         return existing is not null ? (existing.ServiceId, existing.LayerId) : (string.Empty, string.Empty);
     }
 
-    private async Task<ExportPointer?> TryReadPointerAsync(
+    private Task<ExportPointer?> TryReadPointerAsync(
         ExportStore store, string exportId, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await store.ReadPointerAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (JsonException ex)
-        {
-            LogUnreadableDocument(logger, exportId, ExportStore.PointerFileName, ex);
-            return null;
-        }
-    }
+        => TryReadDocumentAsync(
+            (exportId, ExportStore.PointerFileName),
+            () => store.ReadPointerAsync(cancellationToken));
 
-    private async Task<ExportVersion?> TryReadCollectionAsync(
+    private Task<ExportVersion?> TryReadCollectionAsync(
         ExportStore store, ExportPointer pointer, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await store.ReadCollectionAsync(pointer, cancellationToken).ConfigureAwait(false);
-        }
-        catch (JsonException ex)
-        {
-            LogUnreadableDocument(logger, pointer.ExportId, $"{pointer.Version}/{ExportCollectionDocument.FileName}", ex);
-            return null;
-        }
-    }
+        => TryReadDocumentAsync(
+            (pointer.ExportId, $"{pointer.Version}/{ExportCollectionDocument.FileName}"),
+            () => store.ReadCollectionAsync(pointer, cancellationToken));
 
-    private async Task<ExportVersion?> TryFindAnyStoredVersionAsync(
+    private Task<ExportVersion?> TryFindAnyStoredVersionAsync(
         ExportStore store, string exportId, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await store.FindAnyStoredVersionAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (JsonException ex)
-        {
-            LogUnreadableDocument(logger, exportId, ExportCollectionDocument.FileName, ex);
-            return null;
-        }
-    }
+        => TryReadDocumentAsync(
+            (exportId, ExportCollectionDocument.FileName),
+            () => store.FindAnyStoredVersionAsync(cancellationToken));
 
-    private async Task<ExportUnpublishedMarker?> TryReadUnpublishedAsync(
+    private Task<ExportUnpublishedMarker?> TryReadUnpublishedAsync(
         ExportStore store, string exportId, CancellationToken cancellationToken)
+        => TryReadDocumentAsync(
+            (exportId, ExportStore.UnpublishedFileName),
+            () => store.ReadUnpublishedAsync(cancellationToken));
+
+    private async Task<T?> TryReadDocumentAsync<T>(
+        (string ExportId, string Name) document, Func<Task<T?>> read) where T : class
     {
         try
         {
-            return await store.ReadUnpublishedAsync(cancellationToken).ConfigureAwait(false);
+            return await read().ConfigureAwait(false);
         }
         catch (JsonException ex)
         {
-            LogUnreadableDocument(logger, exportId, ExportStore.UnpublishedFileName, ex);
+            LogUnreadableDocument(logger, document.ExportId, document.Name, ex);
             return null;
         }
     }
@@ -349,19 +331,11 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
         return described;
     }
 
-    private async Task<ExportVersion?> TryReadVersionAsync(
+    private Task<ExportVersion?> TryReadVersionAsync(
         ExportState state, string versionId, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await state.Store.ReadVersionAsync(versionId, cancellationToken).ConfigureAwait(false);
-        }
-        catch (JsonException ex)
-        {
-            LogUnreadableDocument(logger, state.ExportId, $"{versionId}/{ExportCollectionDocument.FileName}", ex);
-            return null;
-        }
-    }
+        => TryReadDocumentAsync(
+            (state.ExportId, $"{versionId}/{ExportCollectionDocument.FileName}"),
+            () => state.Store.ReadVersionAsync(versionId, cancellationToken));
 
     internal static ExportVersionResponse Version(ExportVersion version, string baseUrl)
         => new()
