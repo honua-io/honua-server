@@ -1341,9 +1341,7 @@ internal sealed partial class OgcCoveragesHandler
 
             var requestedPixelSize = new PixelSize { Width = pixelWidth, Height = pixelHeight };
             var (renderSize, validationError) = await ValidateDerivedScaleSizeAsync(
-                    context,
                     raster,
-                    supportedCrs,
                     storageSrid,
                     requestedPixelSize,
                     query,
@@ -1379,9 +1377,7 @@ internal sealed partial class OgcCoveragesHandler
                 Height = nativePixelSize.Value.Height * factor
             };
             var (renderSize, validationError) = await ValidateDerivedScaleSizeAsync(
-                    context,
                     raster,
-                    supportedCrs,
                     storageSrid,
                     requestedPixelSize,
                     query,
@@ -1490,9 +1486,7 @@ internal sealed partial class OgcCoveragesHandler
     }
 
     private async ValueTask<((int Width, int Height) RenderSize, string? Error)> ValidateDerivedScaleSizeAsync(
-        HttpContext context,
         RasterInfo raster,
-        IReadOnlyDictionary<string, CrsDefinition> supportedCrs,
         int storageSrid,
         PixelSize pixelSize,
         RasterQuery query,
@@ -1504,9 +1498,7 @@ internal sealed partial class OgcCoveragesHandler
         }
 
         var scaleExtentSize = await ResolveRequestedScaleExtentSizeAsync(
-                context,
                 raster,
-                supportedCrs,
                 storageSrid,
                 query,
                 cancellationToken)
@@ -1530,53 +1522,35 @@ internal sealed partial class OgcCoveragesHandler
     }
 
     private async ValueTask<(double Width, double Height)?> ResolveRequestedScaleExtentSizeAsync(
-        HttpContext context,
         RasterInfo raster,
-        IReadOnlyDictionary<string, CrsDefinition> supportedCrs,
         int storageSrid,
         RasterQuery query,
         CancellationToken cancellationToken)
     {
-        var storageCrs = ResolveStorageCrsDefinition(storageSrid);
-        if (context.Request.Query.ContainsKey("subset") && query.ClipRegion is { } clip)
+        if (query.ClipRegion is { } clip && clip.Srid.GetValueOrDefault(storageSrid) == storageSrid &&
+            ResolveNativePixelSize(raster) is { } pixelSize)
         {
-            var envelope = new WKBReader().Read(clip.Geometry).EnvelopeInternal;
-            return await TransformExtentForScaleValidationAsync(
-                envelope.MinX, envelope.MinY, envelope.MaxX, envelope.MaxY,
-                ResolveStorageCrsDefinition(clip.Srid ?? storageSrid), storageCrs, cancellationToken)
+            var nativeWindow = await TryEstimateNativeSubsetGridAsync(
+                    (raster, storageSrid, clip), cancellationToken)
                 .ConfigureAwait(false);
-        }
-        var bbox = OgcCommonUtilities.GetQueryValue(context.Request, "bbox");
-        if (!string.IsNullOrWhiteSpace(bbox))
-        {
-            var bboxCrsValue = OgcCommonUtilities.GetQueryValue(context.Request, "bbox-crs") ?? SpatialReferenceHelpers.Crs84Uri;
-            if (!TryResolveSupportedCrs(bboxCrsValue, "bbox-crs", supportedCrs, out var bboxCrs, out _) ||
-                !RasterParsingHelpers.TryParseBoundingBox(
-                    bbox,
-                    bboxCrs.AxisOrder,
-                    bboxCrs.IsGeographic,
-                    out var minX,
-                    out var minY,
-                    out var maxX,
-                    out var maxY))
+            if (nativeWindow is { } dimensions)
             {
-                return null;
+                // Export clips to whole native pixels before rescaling, including for subpixel requests.
+                return (Math.Max(1.0, dimensions.Width) * pixelSize.Width,
+                    Math.Max(1.0, dimensions.Height) * pixelSize.Height);
             }
-
-            var scaleExtent = await TransformExtentForScaleValidationAsync(
-                    minX,
-                    minY,
-                    maxX,
-                    maxY,
-                    bboxCrs,
-                    storageCrs,
-                    cancellationToken)
-                .ConfigureAwait(false);
-            return scaleExtent.HasValue && IsFinitePositive(scaleExtent.Value.Width) && IsFinitePositive(scaleExtent.Value.Height)
-                ? scaleExtent
-                : null;
         }
 
+        // Full coverage bounds remain conservative when the clipped grid cannot be estimated.
+        return await ResolveFullScaleExtentSizeAsync(raster, storageSrid, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async ValueTask<(double Width, double Height)?> ResolveFullScaleExtentSizeAsync(
+        RasterInfo raster,
+        int storageSrid,
+        CancellationToken cancellationToken)
+    {
+        var storageCrs = ResolveStorageCrsDefinition(storageSrid);
         if (raster.Extent is { } extent)
         {
             var extentSrid = extent.Srid.GetValueOrDefault(storageSrid);
@@ -1602,6 +1576,11 @@ internal sealed partial class OgcCoveragesHandler
             }
         }
 
+        if (raster.GeoTransform is { Length: >= 6 } transform && (transform[2] != 0 || transform[4] != 0))
+        {
+            return null;
+        }
+
         var nativePixelSize = ResolveNativePixelSize(raster);
         if (nativePixelSize.HasValue && raster.Width > 0 && raster.Height > 0)
         {
@@ -1613,74 +1592,6 @@ internal sealed partial class OgcCoveragesHandler
         }
 
         return null;
-    }
-
-    private async ValueTask<(double Width, double Height)?> TransformExtentForScaleValidationAsync(
-        double minX,
-        double minY,
-        double maxX,
-        double maxY,
-        CrsDefinition sourceCrs,
-        CrsDefinition storageCrs,
-        CancellationToken cancellationToken)
-    {
-        if (sourceCrs.Srid == storageCrs.Srid)
-        {
-            return (
-                CalculateAxisSpan(minX, maxX, storageCrs.IsGeographic),
-                Math.Abs(maxY - minY));
-        }
-
-        if (sourceCrs.IsGeographic && minX > maxX)
-        {
-            var east = await _coordinateTransformService.TransformExtentAsync(
-                    minX,
-                    minY,
-                    180.0,
-                    maxY,
-                    sourceCrs.Srid,
-                    storageCrs.Srid,
-                    cancellationToken)
-                .ConfigureAwait(false);
-            var west = await _coordinateTransformService.TransformExtentAsync(
-                    -180.0,
-                    minY,
-                    maxX,
-                    maxY,
-                    sourceCrs.Srid,
-                    storageCrs.Srid,
-                    cancellationToken)
-                .ConfigureAwait(false);
-            if (!east.HasValue || !west.HasValue)
-            {
-                return null;
-            }
-
-            var eastWidth = CalculateAxisSpan(east.Value.MinX, east.Value.MaxX, storageCrs.IsGeographic);
-            var westWidth = CalculateAxisSpan(west.Value.MinX, west.Value.MaxX, storageCrs.IsGeographic);
-            var height = Math.Max(
-                Math.Abs(east.Value.MaxY - east.Value.MinY),
-                Math.Abs(west.Value.MaxY - west.Value.MinY));
-            return (eastWidth + westWidth, height);
-        }
-
-        var transformed = await _coordinateTransformService.TransformExtentAsync(
-                minX,
-                minY,
-                maxX,
-                maxY,
-                sourceCrs.Srid,
-                storageCrs.Srid,
-                cancellationToken)
-            .ConfigureAwait(false);
-        if (!transformed.HasValue)
-        {
-            return null;
-        }
-
-        return (
-            CalculateAxisSpan(transformed.Value.MinX, transformed.Value.MaxX, storageCrs.IsGeographic),
-            Math.Abs(transformed.Value.MaxY - transformed.Value.MinY));
     }
 
     private static double CalculateAxisSpan(double minX, double maxX, bool isGeographic)
