@@ -1,5 +1,7 @@
 services:
   honua-server:
+    volumes:
+      - ../../../src/Honua.Server/appsettings.Test.json:/app/appsettings.Test.json:ro
     image: honua-server:latest
     ports:
       - "${HONUA_BIND_ADDRESS:-127.0.0.1}:${HONUA_CITE_WPS20_SERVER_PORT:-8100}:8080"

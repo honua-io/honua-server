@@ -1,5 +1,7 @@
 services:
   honua-server:
+    volumes:
+      - ../../../src/Honua.Server/appsettings.Test.json:/app/appsettings.Test.json:ro
     image: honua-server:latest
     build:
       context: ../../..

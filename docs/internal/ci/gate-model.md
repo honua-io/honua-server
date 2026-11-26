@@ -1232,6 +1232,16 @@ All cases and assertions remain in the WFS 1–9 shard family on selected PR run
 and twice-daily full trunk runs. This changes no runner count, required check
 name, required aggregate dependency, workflow, or shard definition.
 
+### Server image settings boundary
+
+The JIT and Native AOT serving builds remove Development and Test settings
+before copying the published app into the final image. The serving image
+boundary check rejects either file in the exported filesystem. The PR workflow
+checks the JIT image and reuses the Native AOT image built for migration
+refusal. CI and local
+harnesses that select these environments mount the matching file from the
+checkout read-only at startup.
+
 ### ImageServer endpoint database lifetime
 
 `ImageServerEndpointsTests` retains a `PostgresFixture` reference for the class

@@ -61,6 +61,7 @@ services:
       Geoprocessing__OutputStaging__SweepGrace: 00:00:01
       Geoprocessing__OutputStaging__OrphanRetention: 00:00:02
     volumes:
+      - ../../src/Honua.Server/appsettings.Development.json:/app/appsettings.Development.json:ro
       - ${HONUA_GP_OBJECT_ROOT:-/tmp/honua-gp-reliability-objects}:/var/lib/honua/gp-outputs
       # Development hosts keep the data-protection key ring in this directory instead of the
       # PostgreSQL ring. Job submitter snapshots are sealed with it, so every server of the
@@ -80,6 +81,7 @@ services:
       - "127.0.0.1:${HONUA_GP_PEER_PORT:-18081}:8080"
     environment: *honua-environment
     volumes:
+      - ../../src/Honua.Server/appsettings.Development.json:/app/appsettings.Development.json:ro
       - ${HONUA_GP_OBJECT_ROOT:-/tmp/honua-gp-reliability-objects}:/var/lib/honua/gp-outputs
       - dataprotection-keys:/tmp/honua/.aspnet/DataProtection-Keys
     depends_on:

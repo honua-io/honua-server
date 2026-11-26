@@ -90,7 +90,11 @@ def main():
         return command("docker", "exec", "-i", postgres, "psql", "-XAt", "-v", "ON_ERROR_STOP=1",
                        "-h", "127.0.0.1", "-U", "honua", "-d", "honua", input=statement)
 
+    root = Path(__file__).resolve().parents[6]
+    development_settings = root / "src/Honua.Server/appsettings.Development.json"
+
     def start_server(name, **settings):
+        settings_mount = f"type=bind,source={development_settings},target=/app/{development_settings.name},readonly"
         return run(name, args.image, {
             "ASPNETCORE_ENVIRONMENT": "Development", "HONUA_DEV_AUTH": "false",
             "HONUA_DEV_AUTH_ALLOW_BYPASS": "false", "HONUA_ADMIN_PASSWORD": password,
@@ -101,7 +105,8 @@ def main():
             "Kestrel__Endpoints__Http__Url": "http://+:8080",
             "Kestrel__Endpoints__Http__Protocols": "Http1",
             "Capabilities__Experimental__alerts.geofence__Enabled": "true",
-            **settings}, ["--memory", "1g", "--cpus", "1", "-p", "127.0.0.1::8080"])
+            **settings}, ["--memory", "1g", "--cpus", "1", "-p", "127.0.0.1::8080",
+                          "--mount", settings_mount])
 
     def request(method, path, tenant=None, authenticated=True, body=None):
         headers = {"Content-Type": "application/json"}
@@ -142,7 +147,6 @@ def main():
         else:
             raise AssertionError("Postgres did not become ready")
         # Matches the supported quickstart database initialization.
-        root = Path(__file__).resolve().parents[6]
         sql((root / "docker/init-db.sql").read_text())
         server = start_server("control", Alerts__Enabled="false", MultiTenancy__Enabled="false")
         port = command("docker", "port", server, "8080/tcp").split(":")[-1]

@@ -141,7 +141,9 @@ class Harness:
             "ControlPlane__MetadataRelease__FaultInjection__ForceSmokeFailure": "true",
             "Security__ConnectionEncryption__MasterKey": secrets.token_urlsafe(40),
         }
-        args = ["docker", "run", "-d", "--name", self.server, "--network", self.prefix, "-p", "127.0.0.1::8080"]
+        settings = ROOT / "src/Honua.Server/appsettings.Development.json"
+        args = ["docker", "run", "-d", "--name", self.server, "--network", self.prefix, "-p", "127.0.0.1::8080",
+                "--mount", f"type=bind,source={settings},target=/app/{settings.name},readonly"]
         for key, value in env.items():
             args += ["-e", f"{key}={value}"]
         run(*args, self.candidate["reference"])

@@ -5,10 +5,9 @@ name: Serving Image Boundary
 # final-rootfs boundary; this path-filtered PR workflow supplies earlier image
 # feedback without lengthening the required merge-train floor.
 #
-# Pull requests build the PostGIS serving image only. rc.2 certifies ECS, so
-# the Lambda native-AOT image is not built here on pull_request. A manual
-# dispatch still builds both. nightly-container-build.yml and
-# deploy-platform-images.yml keep the Lambda image.
+# Pull requests verify the PostGIS JIT image and the native AOT image built
+# for the migration refusal check. Manual dispatch can also build Lambda.
+# nightly-container-build.yml and deploy-platform-images.yml keep the Lambda image.
 #
 # ROUTING CONTRACT (#3204). The `pull_request` trigger below is deliberately
 # limited to inputs that DEFINE the image: the production serving Dockerfiles,
@@ -323,6 +322,7 @@ jobs:
           CONTAINER="$(docker run -d \
             --network "$NETWORK" \
             -p "127.0.0.1:${SERVER_PORT}:8080" \
+            --mount "type=bind,source=$PWD/src/Honua.Server/appsettings.Development.json,target=/app/appsettings.Development.json,readonly" \
             -e ASPNETCORE_ENVIRONMENT=Development \
             -e HONUA_ADMIN_PASSWORD=ci-admin-password \
             -e Security__ConnectionEncryption__MasterKey=0123456789abcdef0123456789abcdef \
@@ -358,6 +358,12 @@ jobs:
           provenance: false
           sbom: false
 
+      - name: Verify native serving image boundary
+        if: env.IMPACTED == 'true' && steps.reuse.outputs.skip != 'true' && matrix.variant == 'generic'
+        run: |
+          python3 scripts/ci/verify-serving-image-boundary.py \
+            --serving-image honua-server:aot-refusal --compilation native-aot
+
       - name: Verify native migration refusal shutdown
         if: env.IMPACTED == 'true' && steps.reuse.outputs.skip != 'true' && matrix.variant == 'generic'
         run: |
@@ -375,7 +381,8 @@ jobs:
           if-no-files-found: error
 
       # The marker is prepared only after every check for this variant has
-      # succeeded. For generic, that includes HTTP smoke and native migration refusal shutdown above.
+      # succeeded. For generic, that includes HTTP smoke, the native image
+      # boundary check, and native migration refusal shutdown above.
       - name: Prepare successful verification marker
         if: env.IMPACTED == 'true' && steps.reuse.outputs.skip != 'true'
         run: |

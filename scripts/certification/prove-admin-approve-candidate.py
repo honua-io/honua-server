@@ -62,12 +62,14 @@ def prove(image, revision):
             "HostValidation__AllowedHosts__0": "127.0.0.1",
             "Licensing__DevGrantEdition": "Pro",
         }
+        settings = Path(__file__).resolve().parents[2] / "src/Honua.Server/appsettings.Development.json"
         compose = {"services": {
             "postgres": {"image": POSTGIS_IMAGE, "environment": {
                 "POSTGRES_DB": "honua", "POSTGRES_USER": "honua", "POSTGRES_PASSWORD": admin_key},
                 "healthcheck": {"test": ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U honua -d honua"],
                                 "interval": "2s", "retries": 30}},
             "server": {"image": image, "ports": ["127.0.0.1::8080"],
+                       "volumes": [f"{settings}:/app/{settings.name}:ro"],
                        "environment": environment,
                        "depends_on": {"postgres": {"condition": "service_healthy"}}},
         }}

@@ -146,6 +146,7 @@ RUN --mount=type=cache,target=/root/.nuget/packages \
       -p:DebugType=None \
       -p:DebugSymbols=false \
       $EXTRA_MSBUILD_ARGS && \
+    rm -f /app/appsettings.Development.json /app/appsettings.Test.json && \
     rm -rf /app/wwwroot/admin && \
     find /app -type f \( -name '*.pdb' -o -name '*.dbg' -o -name '*.resources.dll' \) -delete
 

@@ -108,6 +108,9 @@ services:
     restart: "no"
 
   honua:
+    volumes:
+      - ../../src/Honua.Server/appsettings.Development.json:/app/appsettings.Development.json:ro
+      - ../../src/Honua.Server/appsettings.Test.json:/app/appsettings.Test.json:ro
     image: honua-server:client-compat
     build:
       context: ../..

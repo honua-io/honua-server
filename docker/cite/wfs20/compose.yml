@@ -1,6 +1,8 @@
 services:
   # Honua Server under test
   honua-server:
+    volumes:
+      - ../../../src/Honua.Server/appsettings.Test.json:/app/appsettings.Test.json:ro
     image: "${HONUA_CITE_SERVER_IMAGE:-honua-server:latest}"
     ports:
       - "${HONUA_BIND_ADDRESS:-127.0.0.1}:${HONUA_CITE_WFS20_SERVER_PORT:-8090}:8080"

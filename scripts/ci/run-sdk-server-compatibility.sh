@@ -198,6 +198,7 @@ start_migration_honua_server() {
             --env "ASPNETCORE_URLS=$MIGRATION_SERVER_BASE_URL" \
             --env "Kestrel__Endpoints__Http__Url=$MIGRATION_SERVER_BASE_URL" \
             --env "Kestrel__Endpoints__Grpc__Url=http://127.0.0.1:$MIGRATION_GRPC_PORT" \
+            --mount "type=bind,source=$ROOT_DIR/src/Honua.Server/appsettings.Test.json,target=/app/appsettings.Test.json,readonly" \
             --env "ASPNETCORE_ENVIRONMENT=Test" \
             --env "HONUA_REGISTER_TEST_INFRASTRUCTURE=true" \
             --env "HONUA_TEST_ALLOW_UNSAFE_GEOSERVER_URLS=true" \

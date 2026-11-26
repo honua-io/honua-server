@@ -131,12 +131,14 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="gp-bounds-compose-") as temporary:
         compose_path = Path(temporary) / "compose.json"
+        settings = repo / "src/Honua.Server/appsettings.Development.json"
         services = {
             "postgres": {"image": "postgis/postgis:18-3.6", "environment": {
                 "POSTGRES_DB": "honua", "POSTGRES_USER": "honua", "POSTGRES_PASSWORD": "gp-bounds-local"},
                 "volumes": [f"{repo}/docker/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro"],
                 "healthcheck": {"test": ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U honua -d honua"], "interval": "2s", "retries": 30}},
             "server": {"image": args.image, "mem_limit": "1g", "cpus": 1,
+                "volumes": [f"{settings}:/app/{settings.name}:ro"],
                 "ports": [f"127.0.0.1:{args.port}:8080"], "environment": {
                     "ASPNETCORE_ENVIRONMENT": "Development", "HONUA_ADMIN_PASSWORD": "gp-bounds-local", "Database__Schema": "honua",
                     "ConnectionStrings__DefaultConnection": "Host=postgres;Database=honua;Username=honua;Password=gp-bounds-local",

@@ -3309,6 +3309,7 @@ jobs:
           CONTAINER="$(docker run -d \
             --network host \
             -e ConnectionStrings__DefaultConnection="Host=localhost;Port=${PGPORT};Database=honua_test;Username=honua;Password=honua" \
+            --mount "type=bind,source=$PWD/src/Honua.Server/appsettings.Development.json,target=/app/appsettings.Development.json,readonly" \
             -e ASPNETCORE_ENVIRONMENT=Development \
             -e HONUA_ADMIN_PASSWORD=ci-docker-admin-password \
             -e Security__ConnectionEncryption__MasterKey="0123456789abcdef0123456789abcdef" \

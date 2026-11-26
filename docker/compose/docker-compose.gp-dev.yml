@@ -128,6 +128,7 @@ services:
     tmpfs:
       - /tmp:noexec,nosuid,size=512m
     volumes:
+      - ./src/Honua.Server/appsettings.Development.json:/app/appsettings.Development.json:ro
       - gp_honua_logs:/tmp/honua-logs
       - gp_honua_cache:/tmp/honua-cache
 
@@ -165,6 +166,7 @@ services:
     tmpfs:
       - /tmp:noexec,nosuid,size=100m
     volumes:
+      - ./src/Honua.Server/appsettings.Development.json:/app/appsettings.Development.json:ro
       - gp_managed_worker_logs:/tmp/honua-logs
       - gp_managed_worker_cache:/tmp/honua-cache
       - gp_artifacts:/var/lib/honua/gp-artifacts
