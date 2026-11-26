@@ -66,7 +66,8 @@ public sealed class OidcAuthoritySelectionTests
     [UnitTest]
     public async Task VerifyForProvider_RejectsATokenFromAnotherConfiguredAuthority()
     {
-        var verifier = CreateVerifier();
+        using var configurationCache = new OidcConfigurationManagerCache();
+        var verifier = CreateVerifier(configurationCache);
         var oktaToken = CreateToken(OktaIssuer, OktaAudience);
         var googleToken = CreateToken(GoogleIssuer, GoogleAudience);
         var crossed = CreateToken(GoogleIssuer, OktaAudience);
@@ -136,7 +137,8 @@ public sealed class OidcAuthoritySelectionTests
                 new OidcRuntimeProvider(
                     "provider-b", "Generic", "B", directory.AuthorityB, "client-b", Enabled: true),
             ]);
-            var verifier = CreateDiscoveryVerifier(registry);
+            using var configurationCache = OidcConfigurationManagerCache.CreateAllowingPrivateNetworks();
+            var verifier = CreateDiscoveryVerifier(registry, configurationCache);
             var matching = CreateRsaToken(directory.AuthorityA, "client-a", directory.RsaA, "key-a");
             var crossed = CreateRsaToken(directory.AuthorityA, "client-a", directory.RsaB, "key-b");
             var other = CreateRsaToken(directory.AuthorityB, "client-b", directory.RsaB, "key-b");
@@ -157,7 +159,7 @@ public sealed class OidcAuthoritySelectionTests
         }
     }
 
-    private static OidcPortalCredentialVerifier CreateVerifier()
+    private static OidcPortalCredentialVerifier CreateVerifier(OidcConfigurationManagerCache configurationCache)
     {
         var options = AllProviders();
         options.TokenValidation.SymmetricSigningKey = SigningKey;
@@ -169,7 +171,7 @@ public sealed class OidcAuthoritySelectionTests
         return new OidcPortalCredentialVerifier(
             wrapped,
             transformation,
-            new OidcConfigurationManagerCache(),
+            configurationCache,
             NullLogger<OidcPortalCredentialVerifier>.Instance,
             replays: new Honua.Infrastructure.Security.InMemoryTokenReplayStore());
     }
@@ -227,7 +229,9 @@ public sealed class OidcAuthoritySelectionTests
         return new JwtSecurityTokenHandler { MapInboundClaims = false }.WriteToken(token);
     }
 
-    private static OidcPortalCredentialVerifier CreateDiscoveryVerifier(IOidcRuntimeProviderSource runtime)
+    private static OidcPortalCredentialVerifier CreateDiscoveryVerifier(
+        IOidcRuntimeProviderSource runtime,
+        OidcConfigurationManagerCache configurationCache)
     {
         var options = new OidcAuthenticationOptions
         {
@@ -242,7 +246,7 @@ public sealed class OidcAuthoritySelectionTests
         return new OidcPortalCredentialVerifier(
             wrapped,
             transformation,
-            OidcConfigurationManagerCache.CreateAllowingPrivateNetworks(),
+            configurationCache,
             NullLogger<OidcPortalCredentialVerifier>.Instance,
             runtime,
             new Honua.Infrastructure.Security.InMemoryTokenReplayStore());
