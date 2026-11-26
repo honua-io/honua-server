@@ -31,7 +31,12 @@ internal static class ExceptionMapper
             debugInfo = exception.Message;
         }
 
-        return new ExceptionMappingResult(statusCode, title, safeDetail, details, debugInfo, retryAfterSeconds);
+        return new ExceptionMappingResult(statusCode, title, safeDetail)
+        {
+            Details = details,
+            DebugInfo = debugInfo,
+            RetryAfterSeconds = retryAfterSeconds
+        };
     }
 
     internal static int? GetRetryAfterSeconds(Exception exception) => exception switch
@@ -363,7 +368,9 @@ internal static class ExceptionMapper
 internal readonly record struct ExceptionMappingResult(
     int StatusCode,
     string Title,
-    string Detail,
-    IReadOnlyList<string>? Details,
-    string? DebugInfo,
-    int? RetryAfterSeconds = null);
+    string Detail)
+{
+    public IReadOnlyList<string>? Details { get; init; }
+    public string? DebugInfo { get; init; }
+    public int? RetryAfterSeconds { get; init; }
+}

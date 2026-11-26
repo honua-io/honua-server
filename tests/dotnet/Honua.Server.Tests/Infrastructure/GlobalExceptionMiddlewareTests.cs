@@ -57,59 +57,7 @@ public class GlobalExceptionMiddlewareTests : IDisposable
                     {
                         app.UseCorrelationId(); // Need this for correlation ID in exceptions
                         app.UseGlobalExceptionHandling();
-                        app.Run(async context =>
-                        {
-                            var path = context.Request.Path.Value;
-
-                            // Handle different exception types based on path
-                            if (path != null)
-                            {
-                                if (path.Contains("throw-argument"))
-                                    throw new ArgumentException("Invalid argument provided");
-                                if (path.Contains("throw-unauthorized"))
-                                    throw new UnauthorizedAccessException("Access denied");
-                                if (path.Contains("throw-timeout"))
-                                    throw new TimeoutException("Operation timed out");
-                                if (path.Contains("throw-cancelled"))
-                                    throw new OperationCanceledException("Operation timed out");
-                                if (path.Contains("throw-circuit"))
-                                    throw new BrokenCircuitException("Circuit is open");
-                                if (path.Contains("throw-progress-unavailable"))
-                                    throw new DistributedProgressStateUnavailableException("Shared progress store unreachable");
-                                if (path.Contains("throw-npgsql-refused"))
-                                    throw new NpgsqlException("Failed to connect to 127.0.0.1:5432", new SocketException((int)SocketError.ConnectionRefused));
-                                if (path.Contains("throw-npgsql-pool-exhausted"))
-                                    throw new NpgsqlException("The connection pool has been exhausted.", new TimeoutException("Pool timeout"));
-                                if (path.Contains("throw-postgres-53300"))
-                                    throw BuildPostgresException("53300", "Host=db.internal;Password=secret; too_many_connections");
-                                if (path.Contains("throw-postgres-57p01"))
-                                    throw BuildPostgresException("57P01", "terminating connection due to administrator command");
-                                if (path.Contains("throw-postgres-42601"))
-                                    throw BuildPostgresException("42601", "syntax error at or near SELECT");
-                                if (path.Contains("throw-notfound"))
-                                    throw new ResourceNotFoundException("Resource missing");
-                                if (path.Contains("throw-conflict"))
-                                    throw new ResourceConflictException("Resource conflict");
-                                if (path.Contains("throw-validation"))
-                                    throw new ValidationException("Field 'name' is required.", ["Missing required field: name"]);
-                                if (path.Contains("throw-unavailable"))
-                                    throw new ServiceUnavailableException("Database connection failed", 30);
-                                if (path.Contains("throw-auth-invalid"))
-                                    throw new InvalidOperationException("IDX20803: Unable to obtain configuration from issuer metadata endpoint.");
-                                if (path.Contains("throw-started"))
-                                {
-                                    await context.Response.StartAsync();
-                                    await context.Response.WriteAsync("partial");
-                                    ThrowResponseStartedException();
-                                }
-                                if (path.Contains("throw-general"))
-                                    throw new InvalidOperationException("Something went wrong");
-                                if (path.Contains("throw-unhandled"))
-                                    throw new NotImplementedException("This is not implemented");
-                            }
-
-                            await context.Response.WriteAsync("OK");
-                        });
+                        app.Run(HandleFixtureRequestAsync);
                     });
             });
 
@@ -118,6 +66,65 @@ public class GlobalExceptionMiddlewareTests : IDisposable
 
         _server = host.GetTestServer();
         _client = _server.CreateClient();
+    }
+
+    private static async Task HandleFixtureRequestAsync(HttpContext context)
+    {
+        var path = context.Request.Path.Value;
+
+        // Handle different exception types based on path
+        if (path != null)
+        {
+            if (path.Contains("throw-argument"))
+                throw new ArgumentException("Invalid argument provided");
+            if (path.Contains("throw-unauthorized"))
+                throw new UnauthorizedAccessException("Access denied");
+            if (path.Contains("throw-timeout"))
+                throw new TimeoutException("Operation timed out");
+            if (path.Contains("throw-cancelled"))
+                throw new OperationCanceledException("Operation timed out");
+            if (path.Contains("throw-circuit"))
+                throw new BrokenCircuitException("Circuit is open");
+            if (path.Contains("throw-progress-unavailable"))
+                throw new DistributedProgressStateUnavailableException("Shared progress store unreachable");
+            ThrowDatabaseException(path);
+            if (path.Contains("throw-notfound"))
+                throw new ResourceNotFoundException("Resource missing");
+            if (path.Contains("throw-conflict"))
+                throw new ResourceConflictException("Resource conflict");
+            if (path.Contains("throw-validation"))
+                throw new ValidationException("Field 'name' is required.", ["Missing required field: name"]);
+            if (path.Contains("throw-unavailable"))
+                throw new ServiceUnavailableException("Database connection failed", 30);
+            if (path.Contains("throw-auth-invalid"))
+                throw new InvalidOperationException("IDX20803: Unable to obtain configuration from issuer metadata endpoint.");
+            if (path.Contains("throw-started"))
+            {
+                await context.Response.StartAsync();
+                await context.Response.WriteAsync("partial");
+                ThrowResponseStartedException();
+            }
+            if (path.Contains("throw-general"))
+                throw new InvalidOperationException("Something went wrong");
+            if (path.Contains("throw-unhandled"))
+                throw new NotImplementedException("This is not implemented");
+        }
+
+        await context.Response.WriteAsync("OK");
+    }
+
+    private static void ThrowDatabaseException(string path)
+    {
+        if (path.Contains("throw-npgsql-refused"))
+            throw new NpgsqlException("Failed to connect to 127.0.0.1:5432", new SocketException((int)SocketError.ConnectionRefused));
+        if (path.Contains("throw-npgsql-pool-exhausted"))
+            throw new NpgsqlException("The connection pool has been exhausted.", new TimeoutException("Pool timeout"));
+        if (path.Contains("throw-postgres-53300"))
+            throw BuildPostgresException("53300", "Host=db.internal;Password=secret; too_many_connections");
+        if (path.Contains("throw-postgres-57p01"))
+            throw BuildPostgresException("57P01", "terminating connection due to administrator command");
+        if (path.Contains("throw-postgres-42601"))
+            throw BuildPostgresException("42601", "syntax error at or near SELECT");
     }
 
     [Fact]
