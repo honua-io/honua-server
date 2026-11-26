@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -52,6 +53,29 @@ def _passing_soak_scorecard() -> dict:
 class EmitRc2RigorProofTests(unittest.TestCase):
     def setUp(self) -> None:
         self.identity = emitter.CandidateIdentity(SHA, INDEX_DIGEST, LOCK_DIGEST, OBSERVED)
+
+    def test_candidate_image_must_be_native_aot(self) -> None:
+        index = json.dumps({
+            "manifests": [{"digest": AMD64_DIGEST, "platform": {"os": "linux", "architecture": "amd64"}}]
+        })
+        for mode in ("jit", None, "native-aot"):
+            with self.subTest(mode=mode):
+                labels = {"org.opencontainers.image.revision": SHA}
+                if mode is not None:
+                    labels["honua.runtime.compilation"] = mode
+                def docker_output(args: list[str], *, text: bool = False) -> str | bytes:
+                    if "--raw" in args:
+                        return index.encode()
+                    if "{{json .Config.Labels}}" in args:
+                        return json.dumps(labels)
+                    return SHA
+
+                with patch.object(emitter.subprocess, "check_output", side_effect=docker_output):
+                    if mode == "native-aot":
+                        emitter.verify_candidate_image_identity(SHA, INDEX_DIGEST, ("amd64", AMD64_DIGEST))
+                    else:
+                        with self.assertRaisesRegex(ValueError, "expected native-aot"):
+                            emitter.verify_candidate_image_identity(SHA, INDEX_DIGEST, ("amd64", AMD64_DIGEST))
 
     def test_aot_multiarch_proof_emits_valid_schema(self) -> None:
         proof = emitter.build_aot_multiarch_proof(
