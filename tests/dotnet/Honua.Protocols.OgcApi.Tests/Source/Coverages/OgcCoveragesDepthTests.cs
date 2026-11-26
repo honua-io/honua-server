@@ -6,6 +6,7 @@ using System.Net.Http.Headers;
 using FluentAssertions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Infrastructure.Rendering;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -364,6 +365,26 @@ public sealed class OgcCoveragesOversizeDepthTests : IClassFixture<OgcCoveragesO
         _fixture.ExportQueries.Last().OutputHeight.Should().Be(64);
     }
 
+    [IntegrationTheory]
+    [InlineData("-122.5,37.7,-122.3,37.9", "scale-factor=4", HttpStatusCode.ServiceUnavailable)]
+    [InlineData("-122.5,37.7,-122.3,37.9", "resolution=0.00004", HttpStatusCode.ServiceUnavailable)]
+    [InlineData("-122.5,37.7,-122.3,37.9", "scale-factor=8", HttpStatusCode.OK)]
+    [InlineData("-122.5,37.7,-122.3,37.9", "resolution=0.00008", HttpStatusCode.OK)]
+    [InlineData("-122.45,37.75,-122.35,37.85", "scale-factor=4", HttpStatusCode.OK)]
+    [InlineData("-122.45,37.75,-122.35,37.85", "resolution=0.00004", HttpStatusCode.OK)]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /ogc/coverages/collections/{collectionId}/coverage")]
+    public async Task Coverage_LargeClippedDownsampling_ReservesScaledWindowCapacity(
+        string bbox, string scaling, HttpStatusCode expectedStatus)
+    {
+        _fixture.ExportQueries.Clear();
+        using var response = await _fixture.App.Client.GetAsync(
+            $"{CoveragePath}?bbox={bbox}&{scaling}");
+
+        response.StatusCode.Should().Be(expectedStatus, await response.Content.ReadAsStringAsync());
+        _fixture.ExportQueries.Count.Should().Be(expectedStatus == HttpStatusCode.OK ? 1 : 0);
+    }
+
     [IntegrationTest]
     [Operation(Operations.ErrorHandling)]
     [Endpoint("GET /ogc/coverages/collections/{collectionId}/coverage")]
@@ -400,15 +421,17 @@ public sealed class OgcCoveragesDepthTestsFixture : IAsyncLifetime
     public Task DisposeAsync() => App.DisposeAsync();
 }
 
-public sealed class OgcCoveragesOversizeDepthTestsFixture : IAsyncLifetime
+public sealed class OgcCoveragesOversizeDepthTestsFixture : IAsyncLifetime, IDisposable
 {
     private const long TestRasterId = 733;
+    private readonly RasterRenderCapacityLimiter _renderLimiter = new(maxConcurrentRenders: 1, maxReservedBytes: 64L * 1024 * 1024);
 
     public OgcCoveragesOversizeDepthTestsFixture()
     {
         var raster = CoverageDepthRasterStore.CreateRasterInfo(TestRasterId, width: 20_000, height: 20_000, pixelSize: 0.00001);
         RasterStore = CoverageDepthRasterStore.Create(raster, ExportQueries, emptyDataForSingleBand: 2);
-        App = new WebAppFixture().ReplaceService(RasterStore);
+        App = new WebAppFixture().ReplaceService(RasterStore)
+            .ReplaceService(_renderLimiter);
     }
 
     public IRasterStore RasterStore { get; }
@@ -420,6 +443,8 @@ public sealed class OgcCoveragesOversizeDepthTestsFixture : IAsyncLifetime
     public Task InitializeAsync() => App.InitializeAsync();
 
     public Task DisposeAsync() => App.DisposeAsync();
+
+    public void Dispose() => _renderLimiter.Dispose();
 }
 
 internal static class CoverageDepthRasterStore

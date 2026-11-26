@@ -41,7 +41,7 @@ internal sealed partial class OgcCoveragesHandler
         return zarrResult;
     }
 
-    private async Task<(RasterQuery Query, IResult? Error)> ApplyCoverageScalingStepAsync(
+    private async Task<(RasterQuery Query, (int Width, int Height)? NativeDimensions, IResult? Error)> ApplyCoverageScalingStepAsync(
         HttpContext context,
         CoverageScalingInput input,
         CancellationToken cancellationToken)
@@ -57,15 +57,15 @@ internal sealed partial class OgcCoveragesHandler
         if (!scalingResult.Success)
         {
             OgcCoveragesLog.ValidationFailed(_logger, input.CollectionId, scalingResult.Error);
-            return (input.Query, StandardErrorHelpers.CreateBadRequest(context, scalingResult.Error));
+            return (input.Query, null, StandardErrorHelpers.CreateBadRequest(context, scalingResult.Error));
         }
 
-        return (scalingResult.Query, null);
+        return (scalingResult.Query, scalingResult.NativeDimensions, null);
     }
 
     private async Task<(RasterRenderCapacityLimiter.Lease? Lease, IResult? Error)> TryAcquireCoverageRenderLeaseAsync(
         HttpContext context,
-        (RasterQuery Query, RasterInfo Raster, int StorageSrid) target,
+        (RasterQuery Query, RasterInfo Raster, int StorageSrid, (int Width, int Height)? NativeDimensions) target,
         CancellationToken cancellationToken)
     {
         var limiter = context.RequestServices.GetService<RasterRenderCapacityLimiter>();
@@ -86,10 +86,10 @@ internal sealed partial class OgcCoveragesHandler
     }
 
     private async ValueTask<(int Width, int Height)> ResolveCoverageRenderDimensionsAsync(
-        (RasterQuery Query, RasterInfo Raster, int StorageSrid) target,
+        (RasterQuery Query, RasterInfo Raster, int StorageSrid, (int Width, int Height)? NativeDimensions) target,
         CancellationToken cancellationToken)
     {
-        var (query, raster, storageSrid) = target;
+        var (query, raster, storageSrid, nativeDimensions) = target;
         if (query.OutputWidth is int explicitWidth && query.OutputHeight is int explicitHeight)
         {
             return (Math.Max(1, explicitWidth), Math.Max(1, explicitHeight));
@@ -97,7 +97,7 @@ internal sealed partial class OgcCoveragesHandler
 
         if (query.ClipRegion is { } clip)
         {
-            var clipped = await EstimateClippedRenderDimensionsAsync((raster, storageSrid, clip), cancellationToken)
+            var clipped = nativeDimensions ?? await ResolveNativeWindowDimensionsAsync((raster, storageSrid, clip), cancellationToken)
                 .ConfigureAwait(false);
             if (clipped.HasValue)
             {
@@ -108,13 +108,16 @@ internal sealed partial class OgcCoveragesHandler
         return ApplyPixelSizeCap((Math.Max(1, raster.Width), Math.Max(1, raster.Height)), query.PixelSize, raster);
     }
 
-    private async ValueTask<(int Width, int Height)?> EstimateClippedRenderDimensionsAsync(
+    private async ValueTask<(int Width, int Height)?> ResolveNativeWindowDimensionsAsync(
         (RasterInfo Raster, int StorageSrid, RasterClipRegion Clip) input,
         CancellationToken cancellationToken)
     {
         var (raster, storageSrid, clip) = input;
+        // Extent ratios cannot safely bound clipped pixel windows on sheared grids.
         if (raster.Extent is not { } extent || extent.Srid.GetValueOrDefault(storageSrid) != storageSrid ||
-            raster.Width <= 0 || raster.Height <= 0)
+            raster.Width <= 0 || raster.Height <= 0 ||
+            // codeql[cs/equality-on-floats]: exact zero shear identifies an axis-aligned grid
+            (raster.GeoTransform is { Length: >= 6 } transform && (transform[2] != 0 || transform[4] != 0)))
         {
             return null;
         }
@@ -143,7 +146,7 @@ internal sealed partial class OgcCoveragesHandler
         var height = Math.Ceiling((Math.Clamp(bounds.Value.MaxY, extent.YMin, extent.YMax) - extent.YMin) / nativeHeight * raster.Height) -
                      Math.Floor((Math.Clamp(bounds.Value.MinY, extent.YMin, extent.YMax) - extent.YMin) / nativeHeight * raster.Height);
         return double.IsFinite(width) && double.IsFinite(height)
-            ? (Math.Max(1, (int)Math.Min(width, MaxScaleSize)), Math.Max(1, (int)Math.Min(height, MaxScaleSize)))
+            ? (Math.Max(1, (int)width), Math.Max(1, (int)height))
             : null;
     }
 

@@ -488,7 +488,7 @@ internal sealed partial class OgcCoveragesHandler
                     : StandardErrorHelpers.CreateBadRequest(context, queryError);
             }
 
-            var (scaledQuery, scalingError) = await ApplyCoverageScalingStepAsync(
+            var (scaledQuery, nativeDimensions, scalingError) = await ApplyCoverageScalingStepAsync(
                 context,
                 new CoverageScalingInput
                 {
@@ -515,7 +515,7 @@ internal sealed partial class OgcCoveragesHandler
 
             var (renderLease, capacityError) = await TryAcquireCoverageRenderLeaseAsync(
                 context,
-                (rasterQuery, resolution.Raster!.Value, storageSrid),
+                (rasterQuery, resolution.Raster!.Value, storageSrid, nativeDimensions),
                 cancellationToken).ConfigureAwait(false);
             if (capacityError is not null)
             {
@@ -1410,12 +1410,14 @@ internal sealed partial class OgcCoveragesHandler
         if (query.ClipRegion is { } nativeClip &&
             (raster.Width > MaxScaleSize || raster.Height > MaxScaleSize))
         {
-            var nativeSizeError = await ValidateNativeSubsetSizeAsync(raster, storageSrid, nativeClip, cancellationToken)
+            var nativeDimensions = await ResolveNativeWindowDimensionsAsync((raster, storageSrid, nativeClip), cancellationToken)
                 .ConfigureAwait(false);
-            if (nativeSizeError is not null)
+            if (nativeDimensions is not { } dimensions || dimensions.Width > MaxScaleSize || dimensions.Height > MaxScaleSize)
             {
-                return ScalingResult.Failure(nativeSizeError);
+                return ScalingResult.Failure($"Native subset must not exceed {MaxScaleSize.ToString(CultureInfo.InvariantCulture)} pixels on either axis. Select a smaller subset or use scale-size to bound the output.");
             }
+
+            return ScalingResult.Successful(query) with { NativeDimensions = dimensions };
         }
 
         // No scaling parameters were supplied, so the coverage is exported at native
@@ -1432,57 +1434,6 @@ internal sealed partial class OgcCoveragesHandler
         }
 
         return ScalingResult.Successful(query);
-    }
-
-    private async ValueTask<string?> ValidateNativeSubsetSizeAsync(
-        RasterInfo raster,
-        int storageSrid,
-        RasterClipRegion clip,
-        CancellationToken cancellationToken)
-    {
-        var error = $"Native subset must not exceed {MaxScaleSize.ToString(CultureInfo.InvariantCulture)} pixels on either axis. Select a smaller subset or use scale-size to bound the output.";
-        if (raster.Extent is not { } extent || extent.Srid.GetValueOrDefault(storageSrid) != storageSrid ||
-            raster.Width <= 0 || raster.Height <= 0 ||
-            // codeql[cs/equality-on-floats]: exact zero shear means an axis-aligned grid; a tolerance would serve a rotated grid as north-up
-            (raster.GeoTransform is { Length: >= 6 } transform && (transform[2] != 0 || transform[4] != 0)))
-        {
-            // A rotated or unknown native grid cannot safely establish the output
-            // window from its envelope. Explicit scaling still provides a bound.
-            return error;
-        }
-
-        var nativeWidth = extent.XMax - extent.XMin;
-        var nativeHeight = extent.YMax - extent.YMin;
-        if (!IsFinitePositive(nativeWidth) || !IsFinitePositive(nativeHeight))
-        {
-            return error;
-        }
-
-        var envelope = new WKBReader().Read(clip.Geometry).EnvelopeInternal;
-        var clipSrid = clip.Srid ?? storageSrid;
-        var bounds = clipSrid == storageSrid
-            ? (MinX: envelope.MinX, MinY: envelope.MinY, MaxX: envelope.MaxX, MaxY: envelope.MaxY)
-            : await _coordinateTransformService.TransformExtentAsync(
-                envelope.MinX, envelope.MinY, envelope.MaxX, envelope.MaxY,
-                clipSrid, storageSrid, cancellationToken).ConfigureAwait(false);
-        if (!bounds.HasValue)
-        {
-            return error;
-        }
-
-        // Clip to the native footprint first (including an omitted/unrestricted
-        // axis), then round outward to bound every possibly touched grid cell.
-        var minX = Math.Clamp(bounds.Value.MinX, extent.XMin, extent.XMax);
-        var maxX = Math.Clamp(bounds.Value.MaxX, extent.XMin, extent.XMax);
-        var minY = Math.Clamp(bounds.Value.MinY, extent.YMin, extent.YMax);
-        var maxY = Math.Clamp(bounds.Value.MaxY, extent.YMin, extent.YMax);
-        var width = Math.Ceiling((maxX - extent.XMin) / nativeWidth * raster.Width) -
-                    Math.Floor((minX - extent.XMin) / nativeWidth * raster.Width);
-        var height = Math.Ceiling((maxY - extent.YMin) / nativeHeight * raster.Height) -
-                     Math.Floor((minY - extent.YMin) / nativeHeight * raster.Height);
-        return !double.IsFinite(width) || !double.IsFinite(height) || width > MaxScaleSize || height > MaxScaleSize
-            ? error
-            : null;
     }
 
     private static bool TryParseResolution(string value, out double pixelWidth, out double pixelHeight)
@@ -1944,6 +1895,8 @@ internal sealed partial class OgcCoveragesHandler
 
     private readonly record struct ScalingResult(bool Success, RasterQuery Query, string Error)
     {
+        public (int Width, int Height)? NativeDimensions { get; init; }
+
         public static ScalingResult Successful(RasterQuery query) => new(true, query, string.Empty);
 
         public static ScalingResult Failure(string error) => new(false, default, error);
