@@ -95,6 +95,7 @@ internal static class PostgresSharedStateRegistration
         services.TryAddSingleton<IMcpSessionStore>(provider =>
             provider.GetService<NpgsqlDataSource>() is not null ? provider.GetRequiredService<PostgresMcpSessionStore>() : null!);
 
+        services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<PostgresAuthenticationFailureLedger>();
         if (ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(configuration))
         {
@@ -146,7 +147,7 @@ internal static class PostgresSharedStateRegistration
                 ? new SharedAuthenticationFailures(
                     provider.GetRequiredService<PostgresAuthenticationFailureLedger>(),
                     provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<AuthenticationFailureLimiterOptions>>(),
-                    provider.GetService<TimeProvider>() ?? TimeProvider.System)
+                    provider.GetRequiredService<TimeProvider>())
                 : null!);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, SharedAuthenticationFailureSync>());
 
@@ -159,7 +160,7 @@ internal static class PostgresSharedStateRegistration
         }
         services.TryAddSingleton<IAuthenticationFailureLimiter>(provider => new AuthenticationFailureLimiter(
             provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<AuthenticationFailureLimiterOptions>>(),
-            provider.GetService<TimeProvider>() ?? TimeProvider.System,
+            provider.GetRequiredService<TimeProvider>(),
             provider.GetRequiredService<ILogger<AuthenticationFailureLimiter>>())
         {
             Shared = provider.GetService<SharedAuthenticationFailures>(),
