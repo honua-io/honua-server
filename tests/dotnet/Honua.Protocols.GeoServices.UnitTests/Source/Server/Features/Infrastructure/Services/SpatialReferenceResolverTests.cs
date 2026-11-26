@@ -87,7 +87,6 @@ public sealed class SpatialReferenceResolverTests
 
     [Theory]
     [InlineData("""GEOGCS["WGS 84"]; DROP TABLE spatial_ref_sys--""")]
-    [InlineData("""GEOGCS["WGS 84' OR '1'='1"]""")]
     [InlineData("""{"wkt":"WGS84'; DROP TABLE spatial_ref_sys--"}""")]
     [InlineData("""{"wkt":"GEOGCS[\"WGS 84\"]; DROP TABLE spatial_ref_sys--"}""")]
     public async Task ResolveSridAsync_HostileWktInjection_ReturnsNull(string raw)
@@ -99,13 +98,59 @@ public sealed class SpatialReferenceResolverTests
         srid.Should().BeNull();
     }
 
+    [Theory]
+    [InlineData("Côte D'Ivoire")]
+    [InlineData("Name; remark -- text")]
+    [InlineData("WGS 84' OR '1'='1")]
+    [InlineData("Name [with] brackets and \"\"quotes\"\"")]
+    public async Task ResolveSridAsync_QuotedWktPunctuation_ReturnsDetectedSrid(string name)
+    {
+        _crsDetectionService.WktResult = 4326;
+        var wkt = $"GEOGCS[\"{name}\",AUTHORITY[\"EPSG\",\"4326\"]]";
+
+        (await _resolver.ResolveSridAsync(wkt, null)).Should().Be(4326);
+        (await _resolver.ResolveSridAsync(System.Text.Json.JsonSerializer.Serialize(new { wkt }), null))
+            .Should().Be(4326);
+        (await _resolver.ResolveSridAsync(null, new GeoServicesSpatialReference { Wkt = wkt }))
+            .Should().Be(4326);
+    }
+
+    [Theory]
+    [InlineData("""GEOGCS["Name",;AUTHORITY["EPSG","4326"]]""")]
+    [InlineData("""GEOGCS["Name",'AUTHORITY["EPSG","4326"]]""")]
+    [InlineData("""GEOGCS["Name",--AUTHORITY["EPSG","4326"]]""")]
+    [InlineData("""GEOGCS["Unclosed]""")]
+    [InlineData("""GEOGCS["Name"]]""")]
+    [InlineData("GEOGCS[\"Null\0Name\"]")]
+    public void IsStructurallyValidWkt_InvalidStructure_ReturnsFalse(string wkt)
+    {
+        SpatialReferenceResolver.IsStructurallyValidWkt(wkt).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("NAD27 [base]")]
+    [InlineData("NAD27 \"\"quoted]\"\"")]
+    public async Task ResolveGeodeticBaseSridAsync_QuotedBrackets_ReturnsBaseAuthority(string name)
+    {
+        _crsRegistry.Definition = new CrsDefinition("EPSG:26710", 26710, AxisOrder.EastNorth, false)
+        {
+            Wkt = $"PROJCS[\"UTM\",GEOGCS[\"{name}\",AUTHORITY[\"EPSG\",\"4267\"]],AUTHORITY[\"EPSG\",\"26710\"]]"
+        };
+
+        var srid = await _resolver.ResolveGeodeticBaseSridAsync(26710);
+
+        srid.Should().Be(4267);
+    }
+
     private sealed class FakeCrsRegistry : ICrsRegistry
     {
+        public CrsDefinition? Definition { get; set; }
+
         public ValueTask<CrsDefinition?> ResolveAsync(string? crsIdentifier, CancellationToken cancellationToken = default)
             => ValueTask.FromResult<CrsDefinition?>(null);
 
         public ValueTask<CrsDefinition?> ResolveBySridAsync(int srid, CancellationToken cancellationToken = default)
-            => ValueTask.FromResult<CrsDefinition?>(null);
+            => ValueTask.FromResult(Definition);
 
         public ValueTask<bool> IsSridSupportedAsync(int srid, CancellationToken cancellationToken = default)
             => ValueTask.FromResult(true);

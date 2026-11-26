@@ -23813,6 +23813,7 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceSecurityTests.Project_HostileInSrInjection_Returns400",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceSecurityTests.Project_HostileJsonInSrInjection_Returns400",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceSecurityTests.Project_HostileOutSrInjection_Returns400",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceSecurityTests.Project_QuotedWktPunctuation_ResolvesWithoutExecutingText",
         "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.TenantIndependentAuthAndOperationalRouteFamilies_AreCompletelyMarked"
       ],
       "proof_ledger_surface": "geometry-service",

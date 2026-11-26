@@ -125,23 +125,11 @@ internal class SpatialReferenceResolver
 
             if (open < wkt.Length && wkt[open] == '[')
             {
-                var depth = 0;
-                var inQuote = false;
-                for (var i = open; i < wkt.Length; i++)
+                var close = FindMatchingBracket(wkt, open);
+                if (close >= 0)
                 {
-                    if (wkt[i] == '"')
-                    {
-                        inQuote = !inQuote;
-                    }
-                    else if (!inQuote && wkt[i] == '[')
-                    {
-                        depth++;
-                    }
-                    else if (!inQuote && wkt[i] == ']' && --depth == 0)
-                    {
-                        member = wkt.Substring(start, i - start + 1);
-                        return true;
-                    }
+                    member = wkt.Substring(start, close - start + 1);
+                    return true;
                 }
             }
 
@@ -305,7 +293,7 @@ internal class SpatialReferenceResolver
     internal static bool IsStructurallyValidWkt(string value)
     {
         var trimmed = value.Trim();
-        if (!LooksLikeWkt(trimmed) || ContainsDisallowedWktTokens(trimmed))
+        if (!LooksLikeWkt(trimmed))
         {
             return false;
         }
@@ -314,12 +302,6 @@ internal class SpatialReferenceResolver
         return openBracket > 0 && FindMatchingBracket(trimmed, openBracket) == trimmed.Length - 1;
     }
 
-    private static bool ContainsDisallowedWktTokens(string value)
-        => value.Contains('\0')
-           || value.Contains(';')
-           || value.Contains('\'')
-           || value.Contains("--", StringComparison.Ordinal);
-
     private static int FindMatchingBracket(string value, int openIndex)
     {
         var depth = 0;
@@ -327,6 +309,11 @@ internal class SpatialReferenceResolver
         for (var i = openIndex; i < value.Length; i++)
         {
             var c = value[i];
+            if (c == '\0')
+            {
+                return -1;
+            }
+
             if (c == '"')
             {
                 inQuote = !inQuote;
@@ -336,6 +323,11 @@ internal class SpatialReferenceResolver
             if (inQuote)
             {
                 continue;
+            }
+
+            if (c is ';' or '\'' || (c == '-' && i + 1 < value.Length && value[i + 1] == '-'))
+            {
+                return -1;
             }
 
             depth += c == '[' ? 1 : c == ']' ? -1 : 0;

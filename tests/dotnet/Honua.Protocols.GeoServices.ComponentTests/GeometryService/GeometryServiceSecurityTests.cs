@@ -20,11 +20,37 @@ public sealed class GeometryServiceSecurityTests(GeometryServiceComponentFixture
     [SecurityTest]
     [Operation(Operations.Project)]
     [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/project")]
+    [InlineData("""GEOGCS["WGS 84' OR '1'='1"]""")]
+    [InlineData("""GEOGCS["Côte D'Ivoire; [area] -- remark",AUTHORITY["EPSG","4326"]]""")]
+    [InlineData(""""GEOGCS["Name with ""quotes""",AUTHORITY["EPSG","4326"]]"""")]
+    public async Task Project_QuotedWktPunctuation_ResolvesWithoutExecutingText(string wkt)
+    {
+        var body = JsonSerializer.Serialize(new
+        {
+            geometries = new
+            {
+                geometryType = "esriGeometryPoint",
+                geometries = new[] { new { x = 1, y = 1, spatialReference = new { wkid = 4326, wkt } } }
+            },
+            inSR = wkt,
+            outSR = "3857"
+        });
+        using var content = new StringContent(body, Encoding.UTF8, "application/json");
+
+        using var response = await fixture.Client.PostAsync($"{GeometryServer}/project", content);
+
+        await AssertProjectedPointAsync(response);
+        await AssertSpatialRefSysIntactAsync();
+    }
+
+    [IntegrationTheory]
+    [SecurityTest]
+    [Operation(Operations.Project)]
+    [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/project")]
     [InlineData("4326; DROP TABLE spatial_ref_sys--")]
     [InlineData("4326' OR '1'='1")]
     [InlineData("1 UNION SELECT 4326--")]
     [InlineData("""GEOGCS["WGS 84"]; DROP TABLE spatial_ref_sys--""")]
-    [InlineData("""GEOGCS["WGS 84' OR '1'='1"]""")]
     [InlineData("<script>alert(1)</script>")]
     public async Task Project_HostileInSrInjection_Returns400(string hostileInSr)
     {
@@ -245,7 +271,7 @@ public sealed class GeometryServiceSecurityTests(GeometryServiceComponentFixture
         {
             "geometries": {
                 "geometryType": "esriGeometryPoint",
-                "geometries": [{"x": 0, "y": 0}]
+                "geometries": [{"x": 1, "y": 1}]
             },
             "inSR": "4326",
             "outSR": "3857"
@@ -254,6 +280,16 @@ public sealed class GeometryServiceSecurityTests(GeometryServiceComponentFixture
         using var content = new StringContent(validBody, Encoding.UTF8, "application/json");
         using var response = await fixture.Client.PostAsync($"{GeometryServer}/project", content);
 
+        await AssertProjectedPointAsync(response);
+    }
+
+    private static async Task AssertProjectedPointAsync(HttpResponseMessage response)
+    {
         response.Be200Ok();
+        using var result = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        result.RootElement.TryGetProperty("error", out _).Should().BeFalse();
+        var point = result.RootElement.GetProperty("geometries")[0];
+        point.GetProperty("x").GetDouble().Should().BeApproximately(111319.49079327357, 1e-6);
+        point.GetProperty("y").GetDouble().Should().BeApproximately(111325.1428663851, 1e-6);
     }
 }
