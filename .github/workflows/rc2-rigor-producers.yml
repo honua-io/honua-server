@@ -48,8 +48,10 @@ jobs:
         include:
           - arch: amd64
             runner: ubuntu-24.04
+            postgis_image: postgis/postgis:16-3.4
           - arch: arm64
             runner: ubuntu-24.04-arm
+            postgis_image: imresamu/postgis:17-3.5@sha256:1e7839db1a45cd1198d81caac3b665554ef97aaf30970c8855fe74a52c9d6bf5
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,6 +73,7 @@ jobs:
       - name: Run live Native AOT parity probes
         env:
           ARCH: ${{ matrix.arch }}
+          POSTGIS_IMAGE: ${{ matrix.postgis_image }}
           SERVER_SHA: ${{ inputs.server_sha }}
           SERVER_DIGEST: ${{ inputs.server_digest }}
           AMD64_DIGEST: ${{ inputs.amd64_digest }}
@@ -90,6 +93,7 @@ jobs:
             --platform-digest "$digest"
           python3 scripts/ci/verify-aot-runtime-parity.py \
             --image "$image" \
+            --postgis-image "$POSTGIS_IMAGE" \
             --scorecard "aot-parity-${ARCH}.json"
 
       - name: Upload per-architecture parity scorecard
