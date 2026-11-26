@@ -77,4 +77,18 @@ public sealed class GeometryServiceRequestParserTests
         error.Should().BeNull();
         geometries.Should().ContainSingle();
     }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("PROJECTEDCRS", "WGS 84 / UTM zone 29N", 32629)]
+    [InlineData("GEOGRAPHICCRS", "WGS 84", 4326)]
+    public void ParseGeometries_SupportedLongWkt2Root_Succeeds(string root, string name, int srid)
+    {
+        var raw = $$$"""{"geometryType":"esriGeometryPoint","geometries":[{"x":0,"y":0,"spatialReference":{"wkt":"{{{root}}}[\"{{{name}}}\",ID[\"EPSG\",{{{srid}}}]]"}}]}""";
+
+        var (geometries, _, error) = GeometryServiceRequestParser.ParseGeometries(raw, 10, 10_000);
+
+        error.Should().BeNull();
+        geometries.Should().ContainSingle();
+    }
 }

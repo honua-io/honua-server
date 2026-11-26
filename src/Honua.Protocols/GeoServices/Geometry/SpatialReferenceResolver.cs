@@ -363,7 +363,9 @@ internal class SpatialReferenceResolver
         return value.StartsWith("GEOGCS[", StringComparison.OrdinalIgnoreCase) ||
                value.StartsWith("PROJCS[", StringComparison.OrdinalIgnoreCase) ||
                value.StartsWith("GEOGCRS[", StringComparison.OrdinalIgnoreCase) ||
+               value.StartsWith("GEOGRAPHICCRS[", StringComparison.OrdinalIgnoreCase) ||
                value.StartsWith("PROJCRS[", StringComparison.OrdinalIgnoreCase) ||
+               value.StartsWith("PROJECTEDCRS[", StringComparison.OrdinalIgnoreCase) ||
                value.StartsWith("GEODCRS[", StringComparison.OrdinalIgnoreCase) ||
                value.StartsWith("GEODETICCRS[", StringComparison.OrdinalIgnoreCase) ||
                value.StartsWith("COMPD_CS[", StringComparison.OrdinalIgnoreCase) ||
