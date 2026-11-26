@@ -71,6 +71,8 @@ jobs:
       - name: Run live Native AOT parity probes
         env:
           ARCH: ${{ matrix.arch }}
+          SERVER_SHA: ${{ inputs.server_sha }}
+          SERVER_DIGEST: ${{ inputs.server_digest }}
           AMD64_DIGEST: ${{ inputs.amd64_digest }}
           ARM64_DIGEST: ${{ inputs.arm64_digest }}
         run: |
@@ -79,8 +81,9 @@ jobs:
           if [ "$ARCH" = "arm64" ]; then
             digest="$ARM64_DIGEST"
           fi
-          image="ghcr.io/honua-io/honua-server@${digest}"
-          docker pull "$image"
+          image="$(python3 scripts/ci/verify_aot_candidate.py \
+            --server-sha "$SERVER_SHA" --index-digest "$SERVER_DIGEST" \
+            --arch "$ARCH" --platform-digest "$digest")"
           python3 scripts/ci/verify-aot-runtime-parity.py \
             --image "$image" \
             --scorecard "aot-parity-${ARCH}.json"
@@ -180,14 +183,15 @@ jobs:
           net="honua-soak-${GITHUB_RUN_ID}-net"
           pg="honua-soak-${GITHUB_RUN_ID}-pg"
           app="honua-soak-${GITHUB_RUN_ID}-app"
-          image="ghcr.io/honua-io/honua-server@${AMD64_DIGEST}"
+          image="$(python3 scripts/ci/verify_aot_candidate.py \
+            --server-sha "$SERVER_SHA" --index-digest "$SERVER_DIGEST" \
+            --arch amd64 --platform-digest "$AMD64_DIGEST")"
           cleanup() {
             docker rm -f "$app" "$pg" >/dev/null 2>&1 || true
             docker network rm "$net" >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
 
-          docker pull "$image"
           docker network create "$net"
           docker run -d --name "$pg" --network "$net" \
             -e POSTGRES_DB=honua_cng \
