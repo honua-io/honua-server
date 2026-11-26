@@ -69,8 +69,7 @@ def _make_handler(state: FakeServerState):
 
         def do_GET(self) -> None:
             if_none_match = self.headers.get("If-None-Match")
-            status, ctype, body, etag = _route_get(self.path, state, if_none_match)
-            self._reply(status, ctype, body, etag)
+            self._reply(_route_get(self.path, state, if_none_match))
 
         def do_POST(self) -> None:
             length = int(self.headers.get("Content-Length", "0"))
@@ -78,9 +77,10 @@ def _make_handler(state: FakeServerState):
             ctype = self.headers.get("Content-Type", "")
             req = PostRequest(self.path, ctype, raw)
             status, out_ctype, body = _route_post(req, state)
-            self._reply(status, out_ctype, body)
+            self._reply((status, out_ctype, body, None))
 
-        def _reply(self, status: int, ctype: str, body: bytes, etag: str | None = None) -> None:
+        def _reply(self, response: tuple[int, str, bytes, str | None]) -> None:
+            status, ctype, body, etag = response
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             if etag:

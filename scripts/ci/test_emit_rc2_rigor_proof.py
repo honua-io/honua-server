@@ -113,7 +113,7 @@ class EmitRc2RigorProofTests(unittest.TestCase):
             written = json.loads(out.read_text(encoding="utf-8"))
             self.assertEqual(written["imageDigest"], INDEX_DIGEST)
 
-    def test_postgis_upgrade_proxy_and_tenant_proofs_and_fail_closed(self) -> None:
+    def test_postgis_upgrade_proof(self) -> None:
         upgrade = emitter.build_postgis_upgrade_proof(self.identity, {
             "priorRcImageDigest": "sha256:" + "9" * 64,
             "preUpgradeFeatureCount": 6,
@@ -126,6 +126,7 @@ class EmitRc2RigorProofTests(unittest.TestCase):
         })
         self.assertEqual(upgrade["postUpgradeFeatureCount"], 7)
 
+    def test_gis_clients_proxy_proof(self) -> None:
         proxy = emitter.build_gis_clients_proxy_proof(self.identity, {
             "clients": {name: {"status": "PASS", "evidence": f"{name} ok"} for name in emitter.REQUIRED_CLIENTS},
             "corsOnErrorCodes": [400, 401, 402, 403, 429],
@@ -133,6 +134,7 @@ class EmitRc2RigorProofTests(unittest.TestCase):
         })
         self.assertEqual(proxy["corsOnErrorCodes"], [400, 401, 402, 403, 429])
 
+    def test_tenant_isolation_proof_rejects_host_access(self) -> None:
         tenant = emitter.build_tenant_isolation_proof(self.identity, {
             "singleTenantConsoleZero403": True,
             "platformAdminSucceeded": True,
