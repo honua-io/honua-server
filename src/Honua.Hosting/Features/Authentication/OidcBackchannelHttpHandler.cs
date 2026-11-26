@@ -55,10 +55,23 @@ internal static class OidcBackchannelHttpHandler
     internal static HttpClient CreateClient(
         bool allowPrivateNetworks,
         Func<string, CancellationToken, Task<IPAddress[]>>? hostAddressResolver = null)
-        => new(Create(allowPrivateNetworks, hostAddressResolver), disposeHandler: true)
+    {
+#pragma warning disable CA2000 // The returned HttpClient owns the handler. The catch block disposes it if construction fails.
+        var handler = Create(allowPrivateNetworks, hostAddressResolver);
+#pragma warning restore CA2000
+        try
         {
-            Timeout = TimeSpan.FromSeconds(15),
-        };
+            return new HttpClient(handler, disposeHandler: true)
+            {
+                Timeout = TimeSpan.FromSeconds(15),
+            };
+        }
+        catch
+        {
+            handler.Dispose();
+            throw;
+        }
+    }
 
     internal static async Task<byte[]> ReadBoundedBytesAsync(
         HttpContent content,
