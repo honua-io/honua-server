@@ -34,10 +34,6 @@ class AotContainerFixtureTests(unittest.TestCase):
         self.assertEqual(app[-1], "server-image")
         self.assertIn("--memory=1073741824", app)
         self.assertIn("--memory-swap=1073741824", app)
-        self.assertIn(
-            f"{fixture.REPO_ROOT / 'src/Honua.Server/appsettings.Test.json'}:/app/appsettings.Test.json:ro",
-            app,
-        )
         self.assertIn("RateLimiting__Enabled=false", app)
         self.assertEqual(stop, ["stop", session.app_container])
         self.assertEqual(start, ["start", session.app_container])
@@ -52,6 +48,20 @@ class AotContainerFixtureTests(unittest.TestCase):
             call.docker(start),
             call.readiness(session.base_url, 90),
         ])
+
+    def test_app_mounts_repository_test_settings_read_only(self) -> None:
+        options = fixture.ContainerOptions(boot_timeout=90, memory_limit_bytes=1024**3)
+        with (
+            patch.object(fixture, "_run_docker_checked") as docker,
+            patch.object(fixture, "_wait_for_postgis"),
+            patch.object(fixture, "_wait_for_ready"),
+            patch.object(fixture, "_apply_seed_sql"),
+        ):
+            fixture.start_container_stack("server-image", "postgis-image", options)
+
+        app = docker.call_args_list[2].args[0]
+        settings = fixture.REPO_ROOT / "src/Honua.Server/appsettings.Test.json"
+        self.assertEqual(app[app.index("-v") + 1], f"{settings}:/app/appsettings.Test.json:ro")
 
     def test_interrupted_start_removes_the_containers_and_network(self) -> None:
         with (
