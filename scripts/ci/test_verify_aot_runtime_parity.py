@@ -13,6 +13,8 @@ import zlib
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
+from uuid import UUID
 
 
 def _load_module():
@@ -200,6 +202,35 @@ class VerifyAotRuntimeParityTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         port = server.server_address[1]
         return f"http://127.0.0.1:{port}"
+
+    def test_container_uses_valid_oidc_fixture_configuration(self) -> None:
+        session = self.mod.DockerSession("net", "pg", "app", "http://127.0.0.1:8080")
+        with patch.object(self.mod, "_run_docker_checked") as run:
+            self.mod._start_app_container(session, "parity-image", 8080)
+        args = run.call_args.args[0]
+        settings = dict(args[index + 1].split("=", 1) for index, arg in enumerate(args) if arg == "-e")
+        self.assertEqual(settings["Oidc__Enabled"], "true")
+        self.assertEqual(settings["Oidc__RequireHttps"], "true")
+        self.assertNotEqual(UUID(settings["Oidc__AzureAd__ClientId"]).int, 0)
+
+    def test_soak_disables_providers_excluded_from_postgis_image(self) -> None:
+        workflow = (self.mod.REPO_ROOT / ".github/workflows/rc2-rigor-producers.yml").read_text()
+        app_launch = workflow.split('docker run -d --name "$app"', 1)[1].split('"$image"', 1)[0]
+        for provider in ("Redshift", "Snowflake", "Databricks"):
+            with self.subTest(provider=provider):
+                self.assertIn(f"-e Experimental__Features__{provider}Provider=false", app_launch)
+
+    def test_parity_enables_rigor_publications_in_shared_seed(self) -> None:
+        session = self.mod.DockerSession("net", "pg", "app", "http://127.0.0.1:8080")
+        with (
+            patch.object(self.mod, "_run_docker_checked"),
+            patch.object(self.mod, "_wait_for_ready"),
+            patch.object(self.mod.subprocess, "run") as run,
+        ):
+            self.mod._seed_cng_fixtures(session, 60)
+        self.assertEqual(run.call_count, 2)
+        self.assertIn("aot_rigor=true", run.call_args.args[0])
+        self.assertIn("pub-cng-ogc-1000", run.call_args.kwargs["input"])
 
     def test_happy_path_emits_valid_scorecard_and_exits_zero(self) -> None:
         base_url = self._start_server(FakeServerState())

@@ -80,11 +80,6 @@ def _allocate_port() -> int:
 HTTP_OK = 200
 HTTP_NOT_MODIFIED = 304
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SEED_SQL_PATHS = (
-    REPO_ROOT / "docker" / "cng" / "seed.sql",
-    REPO_ROOT / "scripts" / "ci" / "seed-serving-formats.sql",
-    REPO_ROOT / "scripts" / "ci" / "seed-aot-rigor.sql",
-)
 
 
 def _run_docker_checked(args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -95,10 +90,13 @@ def _run_docker_unchecked(args: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["docker", *args], capture_output=True, text=True, check=False)
 
 
-def _apply_seed_sql(pg_container: str, sql_path: Path) -> None:
+def _apply_seed_sql(pg_container: str, sql_path: Path, *psql_options: str) -> None:
     sql_text = sql_path.read_text(encoding="utf-8")
     subprocess.run(
-        ["docker", "exec", "-i", pg_container, "psql", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "honua_cng"],
+        [
+            "docker", "exec", "-i", pg_container, "psql", "-v", "ON_ERROR_STOP=1",
+            "-U", "postgres", "-d", "honua_cng", *psql_options,
+        ],
         input=sql_text,
         capture_output=True,
         text=True,
@@ -108,8 +106,11 @@ def _apply_seed_sql(pg_container: str, sql_path: Path) -> None:
 
 def _seed_cng_fixtures(session: DockerSession, boot_timeout: float) -> None:
     _run_docker_checked(["stop", session.app_container])
-    for sql_path in SEED_SQL_PATHS:
-        _apply_seed_sql(session.pg_container, sql_path)
+    _apply_seed_sql(session.pg_container, REPO_ROOT / "docker" / "cng" / "seed.sql")
+    _apply_seed_sql(
+        session.pg_container, REPO_ROOT / "scripts" / "ci" / "seed-serving-formats.sql",
+        "-v", "aot_rigor=true",
+    )
     _run_docker_checked(["start", session.app_container])
     _wait_for_ready(session.base_url, boot_timeout)
 
@@ -158,10 +159,10 @@ def _start_app_container(session: DockerSession, image: str, port: int) -> None:
         "-e", "Experimental__Features__DatabricksProvider=false",
         "-e", "DataSource__Provider=postgres",
         "-e", "Oidc__Enabled=true",
-        "-e", "Oidc__RequireHttps=false",
+        "-e", "Oidc__RequireHttps=true",
         "-e", "Oidc__AzureAd__Enabled=true",
         "-e", "Oidc__AzureAd__TenantId=00000000-0000-0000-0000-000000000001",
-        "-e", "Oidc__AzureAd__ClientId=honua-aot-parity",
+        "-e", "Oidc__AzureAd__ClientId=00000000-0000-0000-0000-000000000002",
         "-e", f"ConnectionStrings__DefaultConnection={conn}",
         "-e", f"ConnectionStrings__honua={conn}",
         "-e", "HONUA_ADMIN_PASSWORD=AotParityAdminPassword123!", image,

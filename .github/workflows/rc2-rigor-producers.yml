@@ -219,6 +219,9 @@ jobs:
             --tmpfs /tmp/honua:rw,noexec,nosuid,size=256m,uid=1001,gid=1001,mode=750 \
             -e ASPNETCORE_ENVIRONMENT=Test \
             -e HONUA_REGISTER_TEST_INFRASTRUCTURE=true \
+            -e Experimental__Features__RedshiftProvider=false \
+            -e Experimental__Features__SnowflakeProvider=false \
+            -e Experimental__Features__DatabricksProvider=false \
             -e DataSource__Provider=postgres \
             -e RateLimiting__Enabled=false \
             -e Limits__Connections__AnonymousPressureAdmissionEnabled=false \
@@ -232,9 +235,9 @@ jobs:
           done
 
           docker stop "$app"
-          for sql in docker/cng/seed.sql scripts/ci/seed-serving-formats.sql scripts/ci/seed-aot-rigor.sql; do
-            docker exec -i "$pg" psql -v ON_ERROR_STOP=1 -U postgres -d honua_cng < "$sql"
-          done
+          docker exec -i "$pg" psql -v ON_ERROR_STOP=1 -U postgres -d honua_cng < docker/cng/seed.sql
+          docker exec -i "$pg" psql -v ON_ERROR_STOP=1 -v aot_rigor=true -U postgres -d honua_cng \
+            < scripts/ci/seed-serving-formats.sql
           docker start "$app"
           for _ in $(seq 1 90); do
             if curl -sf http://127.0.0.1:18080/healthz/ready >/dev/null; then break; fi
