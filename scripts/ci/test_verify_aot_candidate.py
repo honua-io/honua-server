@@ -21,11 +21,13 @@ class VerifyAotCandidateTests(unittest.TestCase):
             ],
         }
         with patch.object(candidate, "run_docker", side_effect=[json.dumps(index), "", server_sha]) as docker:
-            actual_ref = candidate.verify_candidate(server_sha, index_digest, "arm64", child_digest)
+            actual_ref = candidate.verify_candidate(server_sha, index_digest, ("arm64", child_digest))
         self.assertEqual(actual_ref, child_ref)
         self.assertEqual(
             [invocation.args[:2] for invocation in docker.call_args_list],
             [("buildx", "imagetools"), ("pull", "--platform"), ("image", "inspect")],
         )
-        self.assertEqual([invocation.args[-1] for invocation in docker.call_args_list],
-                         [index_ref, child_ref, child_ref])
+        self.assertEqual(
+            [invocation.args[-1] for invocation in docker.call_args_list],
+            [index_ref, child_ref, child_ref],
+        )
