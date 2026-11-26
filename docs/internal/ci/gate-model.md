@@ -1234,12 +1234,12 @@ name, required aggregate dependency, workflow, or shard definition.
 
 ### Server image settings boundary
 
-The JIT and Native AOT serving builds remove Development and Test settings
+The JIT, Native AOT and Lambda Native AOT builds remove Development and Test settings
 before copying the published app into the final image. The serving image
 boundary check rejects either file in the exported filesystem. The PR workflow
 checks the JIT image and reuses the Native AOT image built for migration
-refusal. CI and local
-harnesses that select these environments mount the matching file from the
+refusal. The nightly Lambda publication check applies the same rule to the
+Lambda image. CI and local harnesses that select these environments mount the matching file from the
 checkout read-only at startup.
 
 ### ImageServer endpoint database lifetime

@@ -49,7 +49,11 @@ base = {"/app/Honua.Server": b"\x7fELF fixture"}
 assert_clean(base)
 assert_clean(base | {"/app/appsettings.json": b"{}"})
 for environment in ("Development", "Test"):
-    assert_rejected(base | {f"/app/appsettings.{environment}.json": b"{}"}, "non-production server settings")
+    for publish_root in ("/app", "/var/task"):
+        assert_rejected(
+            base | {f"{publish_root}/appsettings.{environment}.json": b"{}"},
+            "non-production server settings",
+        )
 assert_clean(base | {"/app/ProjNet.dll": b"managed CRS fixture"})
 assert_rejected({"/app/Honua.Server": b"#!/bin/sh\n"}, "not an ELF executable")
 assert_rejected(base | {"/usr/lib/libgdal.so.36": b"fixture"}, "native GDAL/PROJ/GEOS library")

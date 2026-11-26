@@ -114,7 +114,7 @@ def _normalise(name: str) -> str:
 def _forbidden_file_reason(path: str) -> str | None:
     basename = PurePosixPath(path).name
     folded = basename.casefold()
-    if path.casefold() in {"/app/appsettings.development.json", "/app/appsettings.test.json"}:
+    if folded in {"appsettings.development.json", "appsettings.test.json"}:
         return "non-production server settings"
     executable_name = folded.removesuffix(".exe").removesuffix(".py")
     if executable_name in FORBIDDEN_EXECUTABLES or executable_name.startswith("gdal") and "." not in executable_name:
