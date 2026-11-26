@@ -155,6 +155,11 @@ def _start_app_container(session: DockerSession, image: str, port: int) -> None:
         "-e", "Experimental__Features__SnowflakeProvider=false",
         "-e", "Experimental__Features__DatabricksProvider=false",
         "-e", "DataSource__Provider=postgres",
+        # The callback probe exercises input validation without contacting an identity provider.
+        "-e", "Oidc__Enabled=true",
+        "-e", "Oidc__Generic__Enabled=true",
+        "-e", "Oidc__Generic__Authority=https://oidc.invalid",
+        "-e", "Oidc__Generic__ClientId=aot-parity",
         "-e", f"ConnectionStrings__DefaultConnection={conn}",
         "-e", f"ConnectionStrings__honua={conn}",
         "-e", "HONUA_ADMIN_PASSWORD=AotParityAdminPassword123!", image,

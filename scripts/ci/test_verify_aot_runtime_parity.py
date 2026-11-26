@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import struct
 import tempfile
 import threading
@@ -13,6 +14,7 @@ import zlib
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 
 def _load_module():
@@ -180,6 +182,27 @@ class VerifyAotRuntimeParityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.mod = _load_module()
+
+    def test_rigor_seed_uses_supported_metadata_types(self) -> None:
+        seed = Path(__file__).with_name("seed-aot-rigor.sql").read_text()
+        self.assertEqual(re.findall(r"'serviceType', '([^']+)'", seed), ["ogc-api-features"])
+        self.assertEqual(
+            re.findall(r"'publicationType', '([^']+)'", seed),
+            ["ogc-collection", "odata-entity-set"],
+        )
+
+    def test_parity_container_configures_oidc_callback_fixture(self) -> None:
+        session = self.mod.DockerSession("test-net", "test-db", "test-app", "http://localhost")
+        with patch.object(self.mod, "_run_docker_checked") as run_docker:
+            self.mod._start_app_container(session, "honua:test", 8080)
+        docker_args = run_docker.call_args.args[0]
+        for option in (
+            "Oidc__Enabled=true",
+            "Oidc__Generic__Enabled=true",
+            "Oidc__Generic__Authority=https://oidc.invalid",
+            "Oidc__Generic__ClientId=aot-parity",
+        ):
+            self.assertIn(option, docker_args)
 
     def _start_server(self, state: FakeServerState) -> str:
         server = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(state))
