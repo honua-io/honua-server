@@ -14,7 +14,8 @@ def run_docker(*args: str) -> str:
     return subprocess.run(["docker", *args], check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
 
 
-def verify_candidate(server_sha: str, index_digest: str, arch: str, child_digest: str) -> str:
+def verify_candidate(server_sha: str, index_digest: str, platform_manifest: tuple[str, str]) -> str:
+    arch, child_digest = platform_manifest
     if not re.fullmatch(r"[0-9a-f]{40}", server_sha):
         raise ValueError("Expected a full server commit SHA")
     if not all(re.fullmatch(DIGEST_PATTERN, digest) for digest in (index_digest, child_digest)):
@@ -51,7 +52,7 @@ def main() -> None:
     parser.add_argument("--platform-digest", required=True)
     args = parser.parse_args()
     try:
-        image_ref = verify_candidate(args.server_sha, args.index_digest, args.arch, args.platform_digest)
+        image_ref = verify_candidate(args.server_sha, args.index_digest, (args.arch, args.platform_digest))
     except (ValueError, subprocess.CalledProcessError) as exc:
         parser.exit(status=1, message=f"AOT candidate verification failed: {exc}\n")
     print(image_ref)
