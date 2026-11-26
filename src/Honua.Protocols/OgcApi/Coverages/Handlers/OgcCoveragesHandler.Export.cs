@@ -141,13 +141,21 @@ internal sealed partial class OgcCoveragesHandler
             return null;
         }
 
-        var width = Math.Ceiling((Math.Clamp(bounds.Value.MaxX, extent.XMin, extent.XMax) - extent.XMin) / nativeWidth * raster.Width) -
-                    Math.Floor((Math.Clamp(bounds.Value.MinX, extent.XMin, extent.XMax) - extent.XMin) / nativeWidth * raster.Width);
-        var height = Math.Ceiling((Math.Clamp(bounds.Value.MaxY, extent.YMin, extent.YMax) - extent.YMin) / nativeHeight * raster.Height) -
-                     Math.Floor((Math.Clamp(bounds.Value.MinY, extent.YMin, extent.YMax) - extent.YMin) / nativeHeight * raster.Height);
+        var width = ResolveNativePixelSpan((bounds.Value.MinX, bounds.Value.MaxX), (extent.XMin, extent.XMax, nativeWidth), raster.Width);
+        var height = ResolveNativePixelSpan((bounds.Value.MinY, bounds.Value.MaxY), (extent.YMin, extent.YMax, nativeHeight), raster.Height);
         return double.IsFinite(width) && double.IsFinite(height)
             ? (Math.Max(1, (int)width), Math.Max(1, (int)height))
             : null;
+    }
+
+    private static double ResolveNativePixelSpan(
+        (double Min, double Max) bounds,
+        (double Min, double Max, double Span) extent,
+        int pixels)
+    {
+        var first = (Math.Clamp(bounds.Min, extent.Min, extent.Max) - extent.Min) / extent.Span * pixels;
+        var last = (Math.Clamp(bounds.Max, extent.Min, extent.Max) - extent.Min) / extent.Span * pixels;
+        return Math.Ceiling(last) - Math.Floor(first);
     }
 
     private static (int Width, int Height) ApplyPixelSizeCap(
