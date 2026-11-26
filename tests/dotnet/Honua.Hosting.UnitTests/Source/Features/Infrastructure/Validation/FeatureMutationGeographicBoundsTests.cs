@@ -4,7 +4,9 @@
 using FluentAssertions;
 using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Geometry.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Validation;
 using Honua.TestKit.Attributes;
 using NetTopologySuite.IO;
@@ -108,12 +110,35 @@ public sealed class FeatureMutationGeographicBoundsTests
         result.IsValid.Should().BeTrue();
     }
 
-    private static FeatureMutationValidator CreateValidator()
+    [UnitTheory]
+    [InlineData("POINT (195 95)", true)]
+    [InlineData("POINT (-200 -100)", true)]
+    [InlineData("POINT (201 95)", false)]
+    [InlineData("POINT (195 101)", false)]
+    public async Task ValidateGeometryAsync_RegistryDefinesGrads_UsesGradBounds(string wkt, bool isValid)
+    {
+        const int srid = 4807;
+        var registry = Substitute.For<ICrsRegistry>();
+        registry.ResolveBySridAsync(srid, CancellationToken.None)
+            .Returns(new CrsDefinition("EPSG:4807", srid, AxisOrder.EastNorth, true)
+            {
+                LinearUnitFactor = Math.PI / 200d
+            });
+        var validator = CreateValidator(registry);
+        var reference = new MetadataV2SpatialReference { Srid = srid, IsGeographic = true };
+
+        var result = await validator.ValidateGeometryAsync(
+            Resource(reference, MetadataV2GeometryType.Point), Wkb(wkt), CancellationToken.None);
+
+        result.IsValid.Should().Be(isValid);
+    }
+
+    private static FeatureMutationValidator CreateValidator(ICrsRegistry? registry = null)
     {
         var geometryValidator = Substitute.For<IGeometryValidator>();
         geometryValidator.ValidateCompleteAsync(Arg.Any<byte[]>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult(GeometryValidationResult.Success()));
-        return new FeatureMutationValidator(geometryValidator);
+        return new FeatureMutationValidator(geometryValidator, registry);
     }
 
     private static MetadataV2Object Resource(

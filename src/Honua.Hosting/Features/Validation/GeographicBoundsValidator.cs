@@ -7,14 +7,26 @@ using NetTopologySuite.IO;
 
 namespace Honua.Infrastructure.Validation;
 
-internal static class GeographicBoundsValidator
+internal readonly record struct GeographicBoundsValidator(double LongitudeLimit, double LatitudeLimit, bool UsesDegrees)
 {
-    private const double MinLongitude = -180d;
-    private const double MaxLongitude = 180d;
-    private const double MinLatitude = -90d;
-    private const double MaxLatitude = 90d;
+    private const double RadiansPerDegree = Math.PI / 180d;
 
-    public static string? Validate(byte[] wkb, int srid)
+    public static GeographicBoundsValidator FromRadiansPerUnit(double? radiansPerUnit)
+    {
+        if (radiansPerUnit is not double factor || factor <= 0d || !double.IsFinite(factor)
+            || Math.Abs(factor - RadiansPerDegree) < 1e-15)
+        {
+            return new GeographicBoundsValidator(180d, 90d, UsesDegrees: true);
+        }
+
+        // Allow one representable step for rounding during the unit conversion.
+        return new GeographicBoundsValidator(
+            Math.BitIncrement(Math.PI / factor),
+            Math.BitIncrement((Math.PI / 2d) / factor),
+            UsesDegrees: false);
+    }
+
+    public string? Validate(byte[] wkb, int srid)
     {
         Geometry parsed;
         try
@@ -32,34 +44,36 @@ internal static class GeographicBoundsValidator
             return null;
         }
 
-        var finder = new OutOfRangeCoordinateFinder();
+        var finder = new OutOfRangeCoordinateFinder(this);
         parsed.Apply(finder);
         return finder.HasViolation
             ? FormatOutOfRangeMessage(finder.Longitude, finder.Latitude, srid)
             : null;
     }
 
-    private static string FormatOutOfRangeMessage(double longitude, double latitude, int srid)
+    private string FormatOutOfRangeMessage(double longitude, double latitude, int srid)
     {
         var lonOut = !IsValidLongitude(longitude);
         var latOut = !IsValidLatitude(latitude);
         var lonText = longitude.ToString("G", CultureInfo.InvariantCulture);
         var latText = latitude.ToString("G", CultureInfo.InvariantCulture);
+        var lonLimit = LongitudeLimit.ToString("G15", CultureInfo.InvariantCulture);
+        var latLimit = LatitudeLimit.ToString("G15", CultureInfo.InvariantCulture);
         if (lonOut && latOut)
         {
-            return $"Longitude {lonText} is outside [-180, 180] and latitude {latText} is outside [-90, 90] for geographic CRS EPSG:{srid}.";
+            return $"Longitude {lonText} is outside [-{lonLimit}, {lonLimit}] and latitude {latText} is outside [-{latLimit}, {latLimit}] for geographic CRS EPSG:{srid}.";
         }
 
         return lonOut
-            ? $"Longitude {lonText} is outside the valid range [-180, 180] for geographic CRS EPSG:{srid}."
-            : $"Latitude {latText} is outside the valid range [-90, 90] for geographic CRS EPSG:{srid}.";
+            ? $"Longitude {lonText} is outside the valid range [-{lonLimit}, {lonLimit}] for geographic CRS EPSG:{srid}."
+            : $"Latitude {latText} is outside the valid range [-{latLimit}, {latLimit}] for geographic CRS EPSG:{srid}.";
     }
 
-    private static bool IsValidLongitude(double value) => value is >= MinLongitude and <= MaxLongitude;
+    private bool IsValidLongitude(double value) => value >= -LongitudeLimit && value <= LongitudeLimit;
 
-    private static bool IsValidLatitude(double value) => value is >= MinLatitude and <= MaxLatitude;
+    private bool IsValidLatitude(double value) => value >= -LatitudeLimit && value <= LatitudeLimit;
 
-    private sealed class OutOfRangeCoordinateFinder : ICoordinateSequenceFilter
+    private sealed class OutOfRangeCoordinateFinder(GeographicBoundsValidator bounds) : ICoordinateSequenceFilter
     {
         public bool HasViolation { get; private set; }
 
@@ -75,7 +89,7 @@ internal static class GeographicBoundsValidator
         {
             var x = seq.GetX(i);
             var y = seq.GetY(i);
-            if (IsValidLongitude(x) && IsValidLatitude(y))
+            if (bounds.IsValidLongitude(x) && bounds.IsValidLatitude(y))
             {
                 return;
             }

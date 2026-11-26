@@ -145,7 +145,12 @@ public sealed partial class AnthropicStudioAiProxyAdapterTests
 
         first.Concat(second).Should().NotContain(e => e.Type == StudioAiChatEventType.Error);
         handler.SendCount.Should().Be(2);
-        using var body = JsonDocument.Parse(handler.CapturedRequestBody!);
+        AssertThinkingContinuation(handler.CapturedRequestBody!);
+    }
+
+    private static void AssertThinkingContinuation(string requestBody)
+    {
+        using var body = JsonDocument.Parse(requestBody);
         var assistant = body.RootElement.GetProperty("messages")[1].GetProperty("content");
         assistant.EnumerateArray().Select(b => b.GetProperty("type").GetString()).Should().Equal("thinking", "tool_use");
         assistant[0].GetProperty("signature").GetString().Should().Be("PRIVATE_SIGNATURE");
@@ -228,7 +233,12 @@ public sealed partial class AnthropicStudioAiProxyAdapterTests
 
         first.Concat(second).Should().NotContain(e => e.Type == StudioAiChatEventType.Error);
         handler.SendCount.Should().Be(2);
-        using var body = JsonDocument.Parse(handler.CapturedRequestBody!);
+        AssertMergedToolResults(handler.CapturedRequestBody!);
+    }
+
+    private static void AssertMergedToolResults(string requestBody)
+    {
+        using var body = JsonDocument.Parse(requestBody);
         var messages = body.RootElement.GetProperty("messages");
         messages.GetArrayLength().Should().Be(3);
         messages[2].GetProperty("role").GetString().Should().Be("user");

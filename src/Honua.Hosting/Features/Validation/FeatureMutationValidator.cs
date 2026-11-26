@@ -5,6 +5,7 @@ using System.Buffers.Binary;
 using System.Collections.Immutable;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.Geometry.Abstractions;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation;
@@ -16,10 +17,12 @@ namespace Honua.Infrastructure.Validation;
 internal sealed class FeatureMutationValidator
 {
     private readonly IGeometryValidator _geometryValidator;
+    private readonly ICrsRegistry? _crsRegistry;
 
-    public FeatureMutationValidator(IGeometryValidator geometryValidator)
+    public FeatureMutationValidator(IGeometryValidator geometryValidator, ICrsRegistry? crsRegistry = null)
     {
         _geometryValidator = geometryValidator ?? throw new ArgumentNullException(nameof(geometryValidator));
+        _crsRegistry = crsRegistry;
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "Kept as an instance method for the validator service API.")]
@@ -79,7 +82,7 @@ internal sealed class FeatureMutationValidator
             : geometry;
         if (geographicSrid is int layerSrid && finalGeometry is { Length: > 0 })
         {
-            var geographicResult = ApplyGeographicChecks(finalGeometry, layerSrid);
+            var geographicResult = await ApplyGeographicChecksAsync(finalGeometry, layerSrid, cancellationToken);
             if (!geographicResult.IsValid)
             {
                 return geographicResult;
@@ -96,11 +99,23 @@ internal sealed class FeatureMutationValidator
             validationResult.GeometryTypeChanged);
     }
 
-    private GeometryMutationResult ApplyGeographicChecks(byte[] wkb, int layerSrid)
+    private async ValueTask<GeometryMutationResult> ApplyGeographicChecksAsync(
+        byte[] wkb, int layerSrid, CancellationToken cancellationToken)
     {
-        if (GeographicBoundsValidator.Validate(wkb, layerSrid) is { } boundsError)
+        var definition = _crsRegistry is null
+            ? null
+            : await _crsRegistry.ResolveBySridAsync(layerSrid, cancellationToken);
+        var bounds = GeographicBoundsValidator.FromRadiansPerUnit(
+            definition is { IsGeographic: true } ? definition.Value.LinearUnitFactor : null);
+        if (bounds.Validate(wkb, layerSrid) is { } boundsError)
         {
             return GeometryMutationResult.Failure(boundsError);
+        }
+
+        // The cutter uses degree coordinates throughout.
+        if (!bounds.UsesDegrees)
+        {
+            return GeometryMutationResult.Success(wkb);
         }
 
         var cut = CutAntimeridian(wkb, layerSrid);
