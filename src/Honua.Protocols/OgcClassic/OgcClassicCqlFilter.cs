@@ -116,7 +116,7 @@ internal static partial class OgcClassicCqlFilter
             return (null, "Unsupported CQL_FILTER expression.");
         }
 
-        return FilterExpressionHelpers.IsBooleanFilterExpression(expression)
+        return FilterExpressionHelpers.IsCql2Predicate(expression)
             ? (expression, null)
             : (null, "CQL_FILTER expression must be a boolean predicate.");
     }

@@ -18,13 +18,14 @@ public sealed class OgcClassicWmsCqlTests : IAsyncLifetime
     private const string ExcludedName = "WmsCqlExcludedRow";
     private const string BaseWmsUrl =
         $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0" +
-        "&CRS=CRS:84&BBOX=9,9,11,11&WIDTH=64&HEIGHT=64&LAYERS=0";
+        "&CRS=CRS:84&BBOX=-123,37,-122,38&WIDTH=64&HEIGHT=64&LAYERS=0";
 
     private readonly WebAppFixture _fixture = new();
 
     public async Task InitializeAsync()
     {
         await _fixture.InitializeAsync();
+        _fixture.UpdateV2ResourceMetadata(WebAppFixture.TestLayerId, clearTemporal: true);
         await InsertPointFeatureAsync(MatchName);
         await InsertPointFeatureAsync(ExcludedName);
     }
@@ -77,7 +78,7 @@ public sealed class OgcClassicWmsCqlTests : IAsyncLifetime
         await using var command = connection.CreateCommand();
         command.CommandText = """
             INSERT INTO features (layer_id, geometry, attributes)
-            VALUES (@layerId, ST_SetSRID(ST_MakePoint(10.0, 10.0), 4326), jsonb_build_object('name', @name));
+            VALUES (@layerId, ST_SetSRID(ST_MakePoint(-122.5, 37.5), 4326), jsonb_build_object('name', @name));
             """;
         command.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
         command.Parameters.AddWithValue("name", name);

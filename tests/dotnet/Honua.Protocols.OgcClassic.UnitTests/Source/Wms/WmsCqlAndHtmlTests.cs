@@ -57,6 +57,16 @@ public sealed class WmsCqlAndHtmlTests
         error.Should().BeNull();
         filter.Should().NotBeNull();
         _translated.Should().BeOfType<BinaryExpression>().Subject.Operator.Should().Be(BinaryOperator.And);
+
+        var (fnFilter, fnError) = TranslateCql("STARTSWITH(name, 'Hon')");
+        fnError.Should().BeNull();
+        fnFilter.Should().NotBeNull();
+        _translated.Should().BeOfType<FunctionCall>();
+
+        var (negatedFilter, negatedError) = TranslateCql("NOT STARTSWITH(name, 'Hon')");
+        negatedError.Should().BeNull();
+        negatedFilter.Should().NotBeNull();
+        _translated.Should().BeOfType<UnaryExpression>().Subject.Operator.Should().Be(UnaryOperator.Not);
     }
 
     [UnitTest]
