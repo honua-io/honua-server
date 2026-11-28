@@ -53,11 +53,19 @@ internal sealed partial class SupportTelemetryPushClient(
 
     private static Uri BuildTargetUri(string endpointUrl, string? ticketId)
     {
-        var baseUrl = endpointUrl.Trim().TrimEnd('/');
+        var baseUri = new Uri(endpointUrl.Trim(), UriKind.Absolute);
+        var basePath = baseUri.AbsolutePath.TrimEnd('/');
         var path = string.IsNullOrWhiteSpace(ticketId)
             ? "/api/v1/telemetry/ingest"
             : $"/api/v1/tickets/{Uri.EscapeDataString(ticketId.Trim())}/telemetry-snapshot";
-        return new Uri($"{baseUrl}{path}", UriKind.Absolute);
+        var builder = new UriBuilder(baseUri)
+        {
+            Path = $"{basePath}{path}",
+            Query = string.Empty,
+            Fragment = string.Empty,
+            Port = baseUri.IsDefaultPort ? -1 : baseUri.Port,
+        };
+        return builder.Uri;
     }
 
     private static HttpRequestMessage BuildPostRequest(

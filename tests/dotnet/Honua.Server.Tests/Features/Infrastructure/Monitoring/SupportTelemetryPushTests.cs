@@ -38,6 +38,10 @@ public sealed class SupportTelemetryPushTests
         new() { EndpointUrl = "not-a-url", ExpectedMessagePattern = "*EndpointUrl*" },
         new() { EndpointUrl = "http://support.honua.io", ExpectedMessagePattern = "*https*" },
         new() { EndpointUrl = "https://user:pass@support.honua.io", ExpectedMessagePattern = "*embedded credentials*" },
+        new() { EndpointUrl = "https://support.honua.io?foo=bar", ExpectedMessagePattern = "*query string or fragment*" },
+        new() { EndpointUrl = "https://support.honua.io?", ExpectedMessagePattern = "*query string or fragment*" },
+        new() { EndpointUrl = "https://support.honua.io/#overview", ExpectedMessagePattern = "*query string or fragment*" },
+        new() { EndpointUrl = "https://support.honua.io#", ExpectedMessagePattern = "*query string or fragment*" },
         new() { EndpointUrl = "https://support.honua.io", ApiKey = "", ExpectedMessagePattern = "*ApiKey*" },
         new() { EndpointUrl = "https://support.honua.io", ApiKey = "key with spaces", ExpectedMessagePattern = "*ASCII*" },
         new() { EndpointUrl = "https://support.honua.io", ApiKey = "key\r\nX-Injected: 1", ExpectedMessagePattern = "*ASCII*" },
@@ -119,6 +123,21 @@ public sealed class SupportTelemetryPushTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
+    public async Task PushIngestAsync_BaseUrlWithSubpath_PreservesSubpathAndAppendsIngestRoute()
+    {
+        using var handler = new RecordingHandler(HttpStatusCode.Accepted);
+        await using var provider = BuildFullTelemetryProvider(handler, "https://support.honua.io/tenant-proxy/");
+        var client = provider.GetRequiredService<SupportTelemetryPushClient>();
+
+        var delivered = await client.PushIngestAsync(CancellationToken.None);
+
+        delivered.Should().BeTrue();
+        handler.Requests.Should().ContainSingle();
+        handler.Requests[0].RequestUri.Should().Be(new Uri("https://support.honua.io/tenant-proxy/api/v1/telemetry/ingest"));
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
     public async Task PushAsync_WithTicketIdAndDegradedFindingsService_StillDeliversSnapshotAndReturnsFalseOnRejection()
     {
         using var handler = new RecordingHandler(HttpStatusCode.ServiceUnavailable);
@@ -180,13 +199,15 @@ public sealed class SupportTelemetryPushTests
         ServerArtifactMetadata.ResolveArtifactDigest(envOnly).Should().Be("sha256:env-digest");
     }
 
-    private static ServiceProvider BuildFullTelemetryProvider(RecordingHandler handler)
+    private static ServiceProvider BuildFullTelemetryProvider(
+        RecordingHandler handler,
+        string endpointUrl = "https://support.honua.io")
     {
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["SupportTelemetry:Enabled"] = "true",
-                ["SupportTelemetry:EndpointUrl"] = "https://support.honua.io",
+                ["SupportTelemetry:EndpointUrl"] = endpointUrl,
                 ["SupportTelemetry:ApiKey"] = "key-tenant-alpha",
                 ["SupportTelemetry:InstanceUrl"] = "https://gis.alpha.example.com",
                 ["HONUA_ARTIFACT_DIGEST"] = "sha256:1111222233334444",

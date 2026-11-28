@@ -64,8 +64,9 @@ internal sealed class SupportTelemetryPushOptions
 
     private static void ValidateEndpointUri(SupportTelemetryPushOptions options)
     {
-        if (string.IsNullOrWhiteSpace(options.EndpointUrl) ||
-            !Uri.TryCreate(options.EndpointUrl.Trim(), UriKind.Absolute, out var uri))
+        var trimmed = options.EndpointUrl?.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed) ||
+            !Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
         {
             throw new InvalidOperationException(
                 "SupportTelemetry:EndpointUrl must be an absolute URL when SupportTelemetry:Enabled is true.");
@@ -79,10 +80,30 @@ internal sealed class SupportTelemetryPushOptions
                 "SupportTelemetry:EndpointUrl must use https unless SupportTelemetry:AllowHttp is true.");
         }
 
+        ValidateEndpointComponents(uri, trimmed);
+    }
+
+    private static void ValidateEndpointComponents(Uri uri, string originalUrl)
+    {
+        if (string.IsNullOrWhiteSpace(uri.Host))
+        {
+            throw new InvalidOperationException(
+                "SupportTelemetry:EndpointUrl must include a host.");
+        }
+
         if (!string.IsNullOrEmpty(uri.UserInfo))
         {
             throw new InvalidOperationException(
                 "SupportTelemetry:EndpointUrl must not contain embedded credentials.");
+        }
+
+        if (!string.IsNullOrEmpty(uri.Query) ||
+            !string.IsNullOrEmpty(uri.Fragment) ||
+            originalUrl.Contains('?', StringComparison.Ordinal) ||
+            originalUrl.Contains('#', StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                "SupportTelemetry:EndpointUrl must not contain a query string or fragment.");
         }
     }
 
