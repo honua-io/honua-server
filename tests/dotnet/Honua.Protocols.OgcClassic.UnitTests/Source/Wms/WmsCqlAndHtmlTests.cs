@@ -139,6 +139,24 @@ public sealed class WmsCqlAndHtmlTests
     [Operation(Operations.Wms)]
     [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
+    public async Task CqlFilter_OnRasterLayer_ReturnsInvalidParameterValueException()
+    {
+        var rasterResource = CreateResource() with { Type = MetadataV2ObjectType.RasterDataset };
+        await using var sp = BuildWmsServices(rasterResource, CreateSampleFeatureReader(), _sql);
+
+        var (status, _, bytes) = await ExecuteWmsAsync(
+            sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=parcels&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&FORMAT=image/png&CQL_FILTER=1%3D0");
+
+        status.Should().Be(StatusCodes.Status400BadRequest);
+        Encoding.UTF8.GetString(bytes).Should()
+            .Contain("InvalidParameterValue")
+            .And.Contain("CQL_FILTER is not supported for raster layers.");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Wms)]
+    [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
     public void SplitCqlFilterTokens_PreservesSemicolonsInsideQuotes()
     {
         OgcClassicCqlFilter.SplitTokens("name = 'a;b';population > 10")

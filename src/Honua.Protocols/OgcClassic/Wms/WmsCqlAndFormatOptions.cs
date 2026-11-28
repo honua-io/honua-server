@@ -57,6 +57,12 @@ internal static partial class WmsRequestHandlers
         (IFilterExpressionService Service, MetadataV2Object Resource) target,
         string cqlText)
     {
+        if (OgcClassicRasterSupport.IsRasterResource(target.Resource))
+        {
+            return (null, CreateWmsServiceException(context, "InvalidParameterValue",
+                "CQL_FILTER is not supported for raster layers."));
+        }
+
         var logger = context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(WmsRequestHandlers));
         var (filter, error) = OgcClassicCqlFilter.Translate((target.Service, logger), target.Resource, cqlText);
         return error is null
