@@ -237,7 +237,7 @@ internal sealed partial class Wfs20Handler
         var (normalizedFilter, normalizedResourceId) = NormalizeFilterInputs(filter, resourceId);
         var cqlFilter = WfsCqlFilterHelper.Current;
         var sqlFilter = !string.IsNullOrWhiteSpace(cqlFilter)
-            ? WfsCqlFilterHelper.Translate(_filterExpressionService, resource, (cqlFilter, normalizedFilter))
+            ? WfsCqlFilterHelper.Translate((_filterExpressionService, _logger), resource, (cqlFilter, normalizedFilter))
             : TranslateFesFilter(resource, normalizedFilter);
         var spatialFilter = ParseBboxFilterForResource(bbox, resource, wfsVersion);
         await EnsureServableBboxCrsAsync(spatialFilter, resource, cancellationToken).ConfigureAwait(false);

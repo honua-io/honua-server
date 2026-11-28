@@ -8,6 +8,7 @@ using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Rendering;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using SkiaSharp;
 
 namespace Honua.Protocols.Ogc.Classic.Wms;
@@ -56,7 +57,8 @@ internal static partial class WmsRequestHandlers
         (IFilterExpressionService Service, MetadataV2Object Resource) target,
         string cqlText)
     {
-        var (filter, error) = OgcClassicCqlFilter.Translate(target.Service, target.Resource, cqlText);
+        var logger = context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(WmsRequestHandlers));
+        var (filter, error) = OgcClassicCqlFilter.Translate((target.Service, logger), target.Resource, cqlText);
         return error is null
             ? (filter, null)
             : (null, CreateWmsServiceException(context, "InvalidParameterValue", error));

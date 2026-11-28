@@ -84,7 +84,29 @@ public sealed class WmsCqlAndHtmlTests
 
         var (unknownStatus, unknownBody) = await TranslateCqlAsync("does_not_exist = 1");
         unknownStatus.Should().Be(StatusCodes.Status400BadRequest);
-        unknownBody.Should().Contain("InvalidParameterValue");
+        unknownBody.Should().Contain("InvalidParameterValue")
+            .And.Contain("Invalid CQL_FILTER expression.")
+            .And.NotContain("does_not_exist");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Wms)]
+    [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
+    public void CqlFilter_NormalizationException_SanitizesClientErrorMessage()
+    {
+        var service = Substitute.For<IFilterExpressionService>();
+        var parsed = new FilterExpressionService(new FilterExpressionTranslator(_sql))
+            .Parse(FilterLanguage.Cql2Text, "population > 100");
+        service.Parse(FilterLanguage.Cql2Text, Arg.Any<string>()).Returns(parsed);
+        service.Normalize(Arg.Any<FilterExpression>(), Arg.Any<MetadataV2Object>())
+            .Returns(_ => throw new NotSupportedException("internal-normalization-detail"));
+
+        var (filter, error) = OgcClassicCqlFilter.Translate((service, null), CreateResource(), "population > 100");
+
+        filter.Should().BeNull();
+        error.Should().Be("Unsupported CQL_FILTER expression.");
+        error.Should().NotContain("internal-normalization-detail");
     }
 
     [UnitTest]

@@ -5,6 +5,7 @@ using System.Globalization;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using WfsQueryException = Honua.Protocols.Ogc.Classic.Wfs20.Services.Wfs20Handler.WfsQueryException;
 
 namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
@@ -111,7 +112,7 @@ internal static class WfsCqlFilterHelper
     }
 
     internal static SqlFragment? Translate(
-        IFilterExpressionService filterExpressionService,
+        (IFilterExpressionService Service, ILogger? Logger) services,
         MetadataV2Object resource,
         (string? CqlFilter, string? FesFilter) filters)
     {
@@ -121,7 +122,7 @@ internal static class WfsCqlFilterHelper
         }
 
         EnsureNoFesConflict(filters.FesFilter);
-        var (filter, error) = OgcClassicCqlFilter.Translate(filterExpressionService, resource, filters.CqlFilter);
+        var (filter, error) = OgcClassicCqlFilter.Translate(services, resource, filters.CqlFilter);
         return error is null ? filter : throw new WfsQueryException("InvalidParameterValue", error, "cql_filter");
     }
 
