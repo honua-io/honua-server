@@ -121,6 +121,7 @@ internal sealed partial class Wfs20Handler
 
             if (TryGetMultiQueryXmlRequest(context, out var xmlQueries))
             {
+                WfsCqlFilterHelper.EnsureSingleExpressionForXmlQueries(WfsCqlFilterHelper.Current);
                 return await HandleGetFeatureXmlQueriesAsync(
                     context,
                     xmlQueries,
@@ -359,7 +360,6 @@ internal sealed partial class Wfs20Handler
         bool isHitsRequest,
         CancellationToken cancellationToken)
     {
-        WfsCqlFilterHelper.EnsureSingleExpressionForXmlQueries(WfsCqlFilterHelper.Current);
         var publishedTypes = await GetPublishedFeatureTypesAsync(context, cancellationToken);
         if (ValidateQueryCount(context, xmlQueries, publishedTypes) is { } queryCountError)
         {
@@ -527,12 +527,17 @@ internal sealed partial class Wfs20Handler
         CancellationToken cancellationToken)
     {
         var plans = ImmutableArray.CreateBuilder<LayerQueryPlan>();
+        var firstFesFilter = xmlQueries.FirstOrDefault(q => !string.IsNullOrWhiteSpace(q.Filter))?.Filter;
+        var perQueryCqlFilters = WfsCqlFilterHelper.ResolvePerTypeFilters(
+            WfsCqlFilterHelper.Current, firstFesFilter, xmlQueries.Count);
         var remainingOffset = offset;
         var remainingCount = count;
         long totalMatched = 0;
 
-        foreach (var xmlQuery in xmlQueries)
+        for (var queryIndex = 0; queryIndex < xmlQueries.Count; queryIndex++)
         {
+            var xmlQuery = xmlQueries[queryIndex];
+            using var queryCqlScope = WfsCqlFilterHelper.BeginScope(perQueryCqlFilters?[queryIndex]);
             var selectedTypes = ResolveRequestedFeatureTypes(
                 publishedTypes,
                 Wfs20Utilities.ParseTypeNames(xmlQuery.TypeNames));
