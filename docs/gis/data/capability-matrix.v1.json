@@ -819,7 +819,7 @@
       "edition": "Pro",
       "status": null,
       "entryCount": 6,
-      "provingTestCount": 193,
+      "provingTestCount": 194,
       "maturity": {
         "implemented": 6
       },
@@ -1097,7 +1097,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 25,
-      "provingTestCount": 132,
+      "provingTestCount": 133,
       "maturity": {
         "implemented": 25
       },
