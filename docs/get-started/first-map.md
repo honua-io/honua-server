@@ -9,7 +9,7 @@ See the [Honua vocabulary](../concepts/domain/README.md) for the meanings of Con
 
 You'll turn a published layer into a live MapLibre map using vector tiles, TileJSON, and the server's auto-generated style in about 10 minutes.
 
-**Prerequisites:** a published layer and its `layerId` (see [Publish your first dataset](first-dataset.md)), `$HONUA_BASE_URL`, `$HONUA_API_KEY`, `$HONUA_SERVICE`, and `$HONUA_LAYER_ID` set as that page describes, and Python 3 to serve one HTML file. Step 1 installs the pinned clients (`honua-admin` 0.3.2, `honua-sdk` 0.3.2) and the MCP Python client `mcp` 2.1.1, so this page can be run on its own.
+**Prerequisites:** a published layer and its `layerId` (see [Publish your first dataset](first-dataset.md)), `$HONUA_BASE_URL`, `$HONUA_API_KEY`, `$HONUA_SERVICE`, and `$HONUA_LAYER_ID` set as that page describes, and Python 3 to serve one HTML file. Step 1 installs the pinned clients (`honua-admin` 0.3.3, `honua-sdk` 0.3.3) and the MCP Python client `mcp` 2.1.1, so this page can be run on its own.
 
 > The browser fetches tiles without credentials, so steps 2–6 require anonymous reads to be
 > enabled on the published service. Do not proceed after a refused policy change.
@@ -28,7 +28,7 @@ The tool requires the durable operator workflow capability, which needs the syst
 A deployment without one refuses the operation; it does not enable anonymous access. Over `/mcp`,
 access-policy changes are proposal-gated and must be filed with a stored scoped API key
 (`agent` + `admin:write`) rather than the bootstrap admin password (approval re-checks the stored
-proposer key before executing). Mint a scoped proposer key with the Honua CLI (`@honua/sdk-js@0.4.0`)
+proposer key before executing). Mint a scoped proposer key with the Honua CLI (`@honua/sdk-js@0.5.1`)
 into a private file (or reuse `$HONUA_MCP_API_KEY` if already set), then submit the MCP proposal:
 it returns `isError: false` with `status: "RequiresApproval"` and `requiresApproval: true`.
 Anonymous reads take effect only after a human approves the resulting proposal in Console
@@ -40,14 +40,14 @@ if [ -z "${HONUA_MCP_API_KEY:-}" ]; then
   cat > first-map-agent-key.json <<'EOF'
 {"name":"first-map-mcp-agent","kind":"agent","permissions":["agent","admin:write"]}
 EOF
-  HONUA_ADMIN_KEY="$HONUA_API_KEY" npx --yes -p @honua/sdk-js@0.4.0 \
+  HONUA_ADMIN_KEY="$HONUA_API_KEY" npx --yes -p @honua/sdk-js@0.5.1 \
     honua admin secure createAdminApiKey \
     --body @first-map-agent-key.json \
     --secret-output first-map-mcp-api.key \
     --yes
   export HONUA_MCP_API_KEY="$(cat first-map-mcp-api.key)"
 fi
-python3 -m pip install 'honua-admin==0.3.2' 'honua-sdk==0.3.2' 'mcp==2.1.1'
+python3 -m pip install 'honua-admin==0.3.3' 'honua-sdk==0.3.3' 'mcp==2.1.1'
 python3 - <<'PY'
 import asyncio
 import os
