@@ -28,7 +28,12 @@ MIN_EPSS = 0.0
 MAX_EPSS = 1.0
 KEV_URL_MARKER = "cisa.gov/known-exploited-vulnerabilities"
 ADVISORY_PATH_SUFFIX = "/api/v1/security/advisories"
-VERSION_TOKEN_RE = re.compile(r"^(?:>=|<=|>|<|=)?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
+SEMVER_CORE_RE = re.compile(
+    r"^(?P<major>\d+)\.(?P<minor>\d+)(?P<patch>\.\d+)?"
+    r"(?P<prerelease>-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+    r"(?P<build>\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
+)
+RANGE_OP_RE = re.compile(r"^(?:>=|<=|>|<|=)")
 VEX_STATUS_WIRE = {
     "not_affected": "not-affected", "not-affected": "not-affected", "affected": "affected",
     "under_investigation": "under-investigation", "under-investigation": "under-investigation",
@@ -111,26 +116,43 @@ def load_kev_cves(kev_path: str | None) -> frozenset[str]:
     return frozenset(cve.strip().upper() for cve in cves if cve and cve.strip())
 
 
-def _read_digests(path: str | None, key: str) -> list[str]:
+def _read_lock_digests(path: str | None, component: str) -> list[str]:
     doc = _load_json(path)
     if not isinstance(doc, dict):
         return []
-    if key == "supported":
-        return [normalize_digest(str(i["image"])) for i in doc.get("images") or [] if isinstance(i, dict) and i.get("image")]
-    meta = (doc.get("components") or {}).get(key) or {}
+    meta = (doc.get("components") or {}).get(component) or {}
     return [normalize_digest(str(d)) for art in meta.get("artifacts") or [] if (d := art.get("digest") or art.get("sha256"))]
 
 
-def collect_digests(explicit: list[str], lock_path: str | None, supported_path: str | None) -> tuple[str, ...]:
+def collect_digests(
+    explicit: list[str],
+    lock_path: str | None = None,
+    component: str = DEFAULT_COMPONENT,
+) -> tuple[str, ...]:
     ordered, seen = [], set()
-    candidates = [normalize_digest(d) for d in explicit if d.strip()]
-    candidates.extend(_read_digests(lock_path, DEFAULT_COMPONENT))
-    candidates.extend(_read_digests(supported_path, "supported"))
+    explicit_digests = [normalize_digest(d) for d in explicit if d.strip()]
+    candidates = explicit_digests if explicit_digests else _read_lock_digests(lock_path, component)
     for digest in candidates:
         if digest and digest.lower() not in seen:
             seen.add(digest.lower())
             ordered.append(digest)
     return tuple(ordered)
+
+
+def normalize_semver(raw: str) -> str:
+    match = SEMVER_CORE_RE.fullmatch(raw.strip())
+    if not match:
+        raise ValueError(f"Invalid SemVer version: {raw!r}")
+    patch = match.group("patch") or ".0"
+    prerelease = match.group("prerelease") or ""
+    build = match.group("build") or ""
+    return f"{match.group('major')}.{match.group('minor')}{patch}{prerelease}{build}"
+
+
+def _normalize_range_token(token: str) -> str:
+    match = RANGE_OP_RE.match(token)
+    op = match.group(0) if match else ""
+    return f"{op}{normalize_semver(token[len(op):])}"
 
 
 def resolve_affected_range(explicit_range: str | None, release_version: str | None) -> str | None:
@@ -139,10 +161,10 @@ def resolve_affected_range(explicit_range: str | None, release_version: str | No
         candidate = f"<={release_version.strip()}"
     if not candidate:
         return None
-    tokens = candidate.split()
-    if not all(VERSION_TOKEN_RE.match(tok) for tok in tokens):
-        raise ValueError(f"Invalid affected version range: {candidate!r}")
-    return " ".join(tokens)
+    try:
+        return " ".join(_normalize_range_token(tok) for tok in candidate.split())
+    except ValueError as exc:
+        raise ValueError(f"Invalid affected version range: {candidate!r}") from exc
 
 
 def match_vex_entry(entries: list[VexEntry], pkg_purl: str) -> VexEntry | None:
@@ -297,9 +319,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
         ("--trivy-dir", "Directory containing *.trivy.json reports."),
         ("--vex", "Path to OpenVEX v0.2.0 JSON file."),
         ("--kev-file", "Optional CISA KEV JSON catalog file."),
-        ("--platform-lock", "Optional platform-lock JSON file."),
-        ("--supported-images", "Optional eng/security/supported-images.json file."),
-        ("--release-version", "Shipped SemVer version (maps to <=version range)."),
+        ("--platform-lock", "Optional single-release platform-lock JSON file (used when --release-digest is omitted)."),
+        ("--release-version", "Shipped release version (normalized to <=MAJOR.MINOR.PATCH range)."),
         ("--affected-version-range", "Explicit SemVer range."),
         ("--fixed-version", "Optional fixed Honua Server SemVer version."),
         ("--fixed-digest", "Optional rebuilt fixed container digest."),
@@ -318,7 +339,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 def _write_self_test_fixtures(tmp_dir: str) -> tuple[str, str, str, str]:
     paths = tuple(os.path.join(tmp_dir, name) for name in (
-        "sbom-honua-server.trivy.json", "honua-server.openvex.json", "supported-images.json", "kev.json",
+        "sbom-honua-server.trivy.json", "honua-server.openvex.json", "platform-lock.json", "kev.json",
     ))
     docs = (
         {"Results": [{"Vulnerabilities": [
@@ -333,7 +354,7 @@ def _write_self_test_fixtures(tmp_dir: str) -> tuple[str, str, str, str]:
         {"statements": [{"vulnerability": {"name": "CVE-2026-88888"},
                          "products": [{"@id": "pkg:deb/ubuntu/libicu74@74.2-1ubuntu3.1"}],
                          "status": "not_affected", "justification": "vulnerable_code_not_present"}]},
-        {"images": [{"image": "ghcr.io/honua-io/honua-server@sha256:bbbb2222"}]},
+        {"components": {DEFAULT_COMPONENT: {"artifacts": [{"digest": "sha256:bbbb2222"}]}}},
         {"vulnerabilities": [{"cveID": "CVE-2026-77777"}]},
     )
     for path, doc in zip(paths, docs):
@@ -342,14 +363,35 @@ def _write_self_test_fixtures(tmp_dir: str) -> tuple[str, str, str, str]:
     return paths
 
 
+def _assert_invalid_range(explicit_range: str | None, release_version: str | None) -> None:
+    try:
+        resolve_affected_range(explicit_range, release_version)
+    except ValueError:
+        return
+    raise AssertionError(f"Expected ValueError for range={explicit_range!r}, version={release_version!r}")
+
+
+def _test_release_version_ranges() -> None:
+    assert resolve_affected_range(None, "2026.1") == "<=2026.1.0"
+    assert resolve_affected_range(None, "2026.1-rc.2") == "<=2026.1.0-rc.2"
+    assert resolve_affected_range(None, "2026.1.3") == "<=2026.1.3"
+    assert resolve_affected_range(">=2026.1 <2026.2-rc.1", None) == ">=2026.1.0 <2026.2.0-rc.1"
+    assert normalize_semver("2026.1-rc.2") == "2026.1.0-rc.2"
+    for bad_range, bad_ver in ((None, "2026"), ("<=bad", None), ("==2026.1.0", None), ("<=2026.1..2", None)):
+        _assert_invalid_range(bad_range, bad_ver)
+
+
 def run_self_test() -> None:
+    _test_release_version_ranges()
     with tempfile.TemporaryDirectory() as tmp:
-        trivy_path, vex_path, supported_path, kev_path = _write_self_test_fixtures(tmp)
+        trivy_path, vex_path, lock_path, kev_path = _write_self_test_fixtures(tmp)
+        assert collect_digests(["ghcr.io/honua-io/honua-server@sha256:aaaa1111"], lock_path) == ("sha256:aaaa1111",)
+        assert collect_digests([], lock_path) == ("sha256:bbbb2222",)
         scope = ReleaseScope(
             component=DEFAULT_COMPONENT,
-            digests=collect_digests(["sha256:aaaa1111"], None, supported_path),
-            affected_range=resolve_affected_range(">=2026.1.0 <2026.1.4", None),
-            fixed_version="2026.1.4",
+            digests=collect_digests(["sha256:aaaa1111"], lock_path),
+            affected_range=resolve_affected_range(">=2026.1 <2026.1.4", None),
+            fixed_version=normalize_semver("2026.1.4"),
             fixed_digest="sha256:cccc3333",
         )
         policy = ScanPolicy(load_vex_index(vex_path), load_kev_cves(kev_path), scope)
@@ -359,7 +401,7 @@ def run_self_test() -> None:
         kev_adv, crit_adv = advisories[0], advisories[1]
         assert kev_adv["cveId"] == "CVE-2026-77777" and kev_adv["cisaKev"] is True and kev_adv["severity"] == "critical"
         assert crit_adv["cveId"] == "CVE-2026-99991" and crit_adv["component"] == DEFAULT_COMPONENT
-        assert crit_adv["affectedDigests"] == ["sha256:aaaa1111", "sha256:bbbb2222"]
+        assert crit_adv["affectedDigests"] == ["sha256:aaaa1111"]
         assert crit_adv["affectedVersionRange"] == ">=2026.1.0 <2026.1.4"
         assert crit_adv["fixedVersion"] == "2026.1.4" and crit_adv["fixedDigest"] == "sha256:cccc3333"
         md = render_markdown(advisories)
@@ -379,11 +421,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.self_test:
         run_self_test()
         return 0
+    component = args.component.strip().lower()
     scope = ReleaseScope(
-        component=args.component.strip().lower(),
-        digests=collect_digests(args.release_digest, args.platform_lock, args.supported_images),
+        component=component,
+        digests=collect_digests(args.release_digest, args.platform_lock, component),
         affected_range=resolve_affected_range(args.affected_version_range, args.release_version),
-        fixed_version=args.fixed_version.strip() if args.fixed_version else None,
+        fixed_version=normalize_semver(args.fixed_version) if args.fixed_version else None,
         fixed_digest=normalize_digest(args.fixed_digest) if args.fixed_digest else None,
     )
     policy = ScanPolicy(load_vex_index(args.vex), load_kev_cves(args.kev_file), scope)

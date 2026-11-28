@@ -6,6 +6,7 @@ import datetime
 import importlib.util
 import json
 from pathlib import Path
+import tempfile
 import unittest
 
 spec = importlib.util.spec_from_file_location("release_images", Path(__file__).with_name("release_images.py"))
@@ -46,6 +47,11 @@ class CommittedFiles(unittest.TestCase):
     def test_committed_inventory_and_vex_source_are_valid(self):
         ri.validate_inventory(json.loads(ri.INVENTORY.read_text()))
         self.assertTrue(ri.validate_vex_source(json.loads(ri.VEX_SOURCE.read_text())))
+
+    def test_committed_openvex_baseline_matches_vex_source(self):
+        doc = ri.verify_baseline_sync(ri.VEX_SOURCE, ri.VEX_BASELINE)
+        self.assertEqual("https://openvex.dev/ns/v0.2.0", doc["@context"])
+        self.assertEqual(len(json.loads(ri.VEX_SOURCE.read_text())["statements"]), len(doc["statements"]))
 
     def test_pre_rc2_releases_stay_unsupported(self):
         unsupported = json.loads(ri.INVENTORY.read_text())["unsupportedReleases"]
@@ -122,6 +128,22 @@ class Vex(unittest.TestCase):
     def test_products_must_be_immutable_digests(self):
         with self.assertRaises(ValueError):
             ri.generate_openvex(SOURCE, ["ghcr.io/honua-io/honua-server:rc"], "2026-11-30T00:00:00Z", "r")
+
+    def test_baseline_sync_generates_and_detects_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source_path = Path(tmp) / "vex-statements.json"
+            baseline_path = Path(tmp) / "vex/honua-server.openvex.json"
+            source_path.write_text(json.dumps(SOURCE), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "missing"):
+                ri.verify_baseline_sync(source_path, baseline_path)
+            generated = ri.sync_baseline_openvex(source_path, baseline_path)
+            self.assertEqual("2026-11-11T00:00:00Z", generated["timestamp"])
+            self.assertEqual(generated, ri.verify_baseline_sync(source_path, baseline_path))
+            source_path.write_text(json.dumps(dict(SOURCE, statements=[])), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "out of sync"):
+                ri.verify_baseline_sync(source_path, baseline_path)
+            empty_doc = ri.sync_baseline_openvex(source_path, baseline_path)
+            self.assertEqual("1970-01-01T00:00:00Z", empty_doc["timestamp"])
 
 
 class Verdicts(unittest.TestCase):

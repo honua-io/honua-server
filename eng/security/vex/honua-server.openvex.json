@@ -1,11 +1,10 @@
 {
   "@context": "https://openvex.dev/ns/v0.2.0",
-  "@id": "https://honua.io/vex/honua-server-2026.1",
-  "author": "Honua Security <security@honua.io>",
-  "role": "vendor",
-  "timestamp": "2026-11-27T00:00:00Z",
+  "@id": "https://github.com/honua-io/honua-server/vex/honua-server/e7f159cc72acaaf1",
+  "author": "Honua security maintainers",
+  "timestamp": "2026-11-23T00:00:00Z",
   "version": 1,
-  "tooling": "honua-server eng/security/vex",
+  "tooling": "honua-server scripts/security/release_images.py",
   "statements": [
     {
       "vulnerability": {
