@@ -3,11 +3,15 @@
 
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
+using Honua.Core.Queries.Filters.Cql2;
 
 namespace Honua.Infrastructure.Helpers;
 
 internal static class FilterExpressionHelpers
 {
+    internal static bool IsCql2Predicate(FilterExpression expression)
+        => Cql2BooleanExpression.IsPredicate(expression);
+
     internal static bool IsBooleanFilterExpression(FilterExpression expression)
     {
         return expression switch

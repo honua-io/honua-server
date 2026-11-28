@@ -126,6 +126,7 @@ internal sealed partial class Wfs20Handler
         string? wfsVersion = null)
     {
         var plans = ImmutableArray.CreateBuilder<LayerQueryPlan>(featureTypes.Count);
+        var perTypeCqlFilters = WfsCqlFilterHelper.ResolvePerTypeFilters(WfsCqlFilterHelper.Current, filter, featureTypes.Count);
 
         // The per-feature-type query build + count has no cross-type dependency, so the
         // build+count pairs run concurrently, a bounded number at a time.
@@ -133,8 +134,11 @@ internal sealed partial class Wfs20Handler
         // on how much of the offset/count budget prior types in request order
         // consumed), so that accounting still runs as a second, I/O-free pass over the
         // precomputed results in the original order.
-        var perTypeResults = await RequestFanOut.SelectAsync(featureTypes, async (featureType, typeCancellation) =>
+        var indexedFeatureTypes = featureTypes.Select((featureType, index) => (featureType, index)).ToArray();
+        var perTypeResults = await RequestFanOut.SelectAsync(indexedFeatureTypes, async (entry, typeCancellation) =>
         {
+            var (featureType, index) = entry;
+            using var typeCqlScope = WfsCqlFilterHelper.BeginScope(perTypeCqlFilters?[index]);
             var query = await BuildFeatureQueryAsync(
                 featureType,
                 propertyName,
@@ -231,7 +235,10 @@ internal sealed partial class Wfs20Handler
         var resource = descriptor.Resource;
         var projectedFields = ResolveProjectedFields(resource, propertyName);
         var (normalizedFilter, normalizedResourceId) = NormalizeFilterInputs(filter, resourceId);
-        var sqlFilter = TranslateFesFilter(resource, normalizedFilter);
+        var cqlFilter = WfsCqlFilterHelper.Current;
+        var sqlFilter = !string.IsNullOrWhiteSpace(cqlFilter)
+            ? WfsCqlFilterHelper.Translate((_filterExpressionService, _logger), resource, (cqlFilter, normalizedFilter))
+            : TranslateFesFilter(resource, normalizedFilter);
         var spatialFilter = ParseBboxFilterForResource(bbox, resource, wfsVersion);
         await EnsureServableBboxCrsAsync(spatialFilter, resource, cancellationToken).ConfigureAwait(false);
         var resourceIds = ParseResourceIds(
@@ -937,6 +944,7 @@ internal sealed partial class Wfs20Handler
         AppendQueryPart(queryParts, "SORTBY", request.SortBy);
         AppendQueryPart(queryParts, "BBOX", request.Bbox);
         AppendQueryPart(queryParts, "FILTER", request.Filter);
+        AppendQueryPart(queryParts, "CQL_FILTER", WfsCqlFilterHelper.Current);
         AppendQueryPart(queryParts, "RESOURCEID", request.ResourceId);
         AppendQueryPart(queryParts, "PROPERTYNAME", request.PropertyName);
         AppendQueryPart(queryParts, "SRSNAME", request.SrsName);
@@ -2087,7 +2095,7 @@ internal sealed partial class Wfs20Handler
         int ReturnedCount,
         string NumberMatchedSummary);
 
-    private sealed class WfsQueryException(
+    internal sealed class WfsQueryException(
         string exceptionCode,
         string message,
         string? locator = null) : Exception(message)

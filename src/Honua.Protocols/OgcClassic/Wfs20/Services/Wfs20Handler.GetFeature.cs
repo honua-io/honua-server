@@ -32,6 +32,7 @@ internal sealed partial class Wfs20Handler
         string? resultType,
         CancellationToken cancellationToken = default)
     {
+        using var cqlScope = WfsCqlFilterHelper.BeginScope(WfsCqlFilterHelper.GetRequestCqlFilter(context));
         using var activity = HonuaTelemetry.ActivitySource.StartActivity(
             "wfs20.get_feature", ActivityKind.Internal);
         activity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.Wfs20);
@@ -120,6 +121,7 @@ internal sealed partial class Wfs20Handler
 
             if (TryGetMultiQueryXmlRequest(context, out var xmlQueries))
             {
+                WfsCqlFilterHelper.EnsureSingleExpressionForXmlQueries(WfsCqlFilterHelper.Current);
                 return await HandleGetFeatureXmlQueriesAsync(
                     context,
                     xmlQueries,
@@ -175,6 +177,8 @@ internal sealed partial class Wfs20Handler
                     .ConfigureAwait(false);
                 if (ReaderSupportsPagedGetFeatureFastPath(resolvedReader, normalizedFormat))
                 {
+                    using var singleCqlScope = WfsCqlFilterHelper.BeginScope(
+                        WfsCqlFilterHelper.ResolveSingleTypeFilter(WfsCqlFilterHelper.Current, filter));
                     var query = (await BuildFeatureQueryAsync(
                         descriptor,
                         propertyName,
@@ -523,12 +527,17 @@ internal sealed partial class Wfs20Handler
         CancellationToken cancellationToken)
     {
         var plans = ImmutableArray.CreateBuilder<LayerQueryPlan>();
+        var firstFesFilter = xmlQueries.FirstOrDefault(q => !string.IsNullOrWhiteSpace(q.Filter))?.Filter;
+        var perQueryCqlFilters = WfsCqlFilterHelper.ResolvePerTypeFilters(
+            WfsCqlFilterHelper.Current, firstFesFilter, xmlQueries.Count);
         var remainingOffset = offset;
         var remainingCount = count;
         long totalMatched = 0;
 
-        foreach (var xmlQuery in xmlQueries)
+        for (var queryIndex = 0; queryIndex < xmlQueries.Count; queryIndex++)
         {
+            var xmlQuery = xmlQueries[queryIndex];
+            using var queryCqlScope = WfsCqlFilterHelper.BeginScope(perQueryCqlFilters?[queryIndex]);
             var selectedTypes = ResolveRequestedFeatureTypes(
                 publishedTypes,
                 Wfs20Utilities.ParseTypeNames(xmlQuery.TypeNames));
