@@ -5,6 +5,7 @@ Subcommands:
   inventory-validate   check eng/security/supported-images.json
   inventory-matrix     print GitHub Actions outputs (matrix, count) for the nightly rescan
   inventory-add        register a release image digest (idempotent)
+  latest-image         print the newest supported image entry using release version ordering
   vex-validate         check eng/security/vex-statements.json
   vex-generate         write an OpenVEX document from the committed decisions
   vex-sync-baseline    generate or verify eng/security/vex/honua-server.openvex.json from vex-statements.json
@@ -158,6 +159,25 @@ def inventory_matrix(inventory):
     return {"include": include}, len(include)
 
 
+def release_sort_key(release):
+    match = re.fullmatch(r"(\d{4})\.(\d+)(?:\.(\d+))?(?:-rc\.(\d+))?", release)
+    _require(match is not None, f"Invalid release id: {release!r}")
+    major, minor, patch, rc = match.groups()
+    is_final = 1 if rc is None else 0
+    return (int(major), int(minor), int(patch or 0), is_final, int(rc or 0))
+
+
+def latest_supported_image(inventory, platform=None):
+    images = validate_inventory(inventory)
+    if platform is not None:
+        _require(platform in PLATFORMS, f"Unsupported platform: {platform!r}")
+        platform_matches = [entry for entry in images if entry["platform"] == platform]
+        images = platform_matches or images
+    if not images:
+        return None
+    return max(images, key=lambda e: (release_sort_key(e["release"]), e["registeredAt"], e["image"]))
+
+
 def inventory_add(inventory, entry):
     """Register one image entry (release, image, platform, sourceRevision, registeredAt)."""
     images = validate_inventory(inventory)
@@ -299,16 +319,7 @@ def assert_single_manifest(manifest):
 
 # ---------------------------------------------------------------- CLI
 
-def _build_parser():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("inventory-validate").add_argument("--file", default=INVENTORY)
-    sub.add_parser("inventory-matrix").add_argument("--file", default=INVENTORY)
-    p = sub.add_parser("inventory-add")
-    p.add_argument("--file", default=INVENTORY)
-    for name in ("release", "image", "platform", "revision"):
-        p.add_argument(f"--{name}", required=True)
-    p.add_argument("--registered-at", default=datetime.date.today().isoformat())
+def _add_vex_parsers(sub):
     sub.add_parser("vex-validate").add_argument("--file", default=VEX_SOURCE)
     p = sub.add_parser("vex-generate")
     p.add_argument("--file", default=VEX_SOURCE)
@@ -320,6 +331,22 @@ def _build_parser():
     p.add_argument("--file", default=VEX_SOURCE)
     p.add_argument("--output", default=VEX_BASELINE)
     p.add_argument("--check", action="store_true")
+
+
+def _build_parser():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("inventory-validate").add_argument("--file", default=INVENTORY)
+    sub.add_parser("inventory-matrix").add_argument("--file", default=INVENTORY)
+    p = sub.add_parser("latest-image")
+    p.add_argument("--file", default=INVENTORY)
+    p.add_argument("--platform", choices=PLATFORMS, default=None)
+    p = sub.add_parser("inventory-add")
+    p.add_argument("--file", default=INVENTORY)
+    for name in ("release", "image", "platform", "revision"):
+        p.add_argument(f"--{name}", required=True)
+    p.add_argument("--registered-at", default=datetime.date.today().isoformat())
+    _add_vex_parsers(sub)
     p = sub.add_parser("verdict")
     for name in ("identity", "trivy", "release", "output"):
         p.add_argument(f"--{name}", required=True)
@@ -346,6 +373,11 @@ def _cmd_inventory_matrix(args):
     matrix, count = inventory_matrix(_load_json(args.file))
     print(f"matrix={json.dumps(matrix, separators=(',', ':'))}")
     print(f"count={count}")
+
+
+def _cmd_latest_image(args):
+    entry = latest_supported_image(_load_json(args.file), args.platform)
+    print(json.dumps(entry or {}))
 
 
 def _cmd_inventory_add(args):
@@ -429,6 +461,7 @@ def _cmd_assert_single_manifest(_args):
 COMMANDS = {
     "inventory-validate": _cmd_inventory_validate,
     "inventory-matrix": _cmd_inventory_matrix,
+    "latest-image": _cmd_latest_image,
     "inventory-add": _cmd_inventory_add,
     "vex-validate": _cmd_vex_validate,
     "vex-generate": _cmd_vex_generate,

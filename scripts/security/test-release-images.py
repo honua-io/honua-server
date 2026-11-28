@@ -91,6 +91,23 @@ class Inventory(unittest.TestCase):
         with self.assertRaises(ValueError):
             ri.inventory_add(inventory(), dict(entry("2026-11-30"), release="2026.1-rc.1"))
 
+    def test_latest_supported_image_uses_version_ordering_not_lexicographic_order(self):
+        self.assertIsNone(ri.latest_supported_image(inventory(), "linux/amd64"))
+        rc2 = dict(ENTRY, release="2026.1-rc.2", image="ghcr.io/honua-io/honua-server@sha256:" + "1" * 64)
+        rc10 = dict(ENTRY, release="2026.1-rc.10", image="ghcr.io/honua-io/honua-server@sha256:" + "2" * 64)
+        ga = dict(ENTRY, release="2026.1", image="ghcr.io/honua-io/honua-server@sha256:" + "3" * 64)
+        p9 = dict(ENTRY, release="2026.1.9", image="ghcr.io/honua-io/honua-server@sha256:" + "4" * 64)
+        p10 = dict(ENTRY, release="2026.1.10", image="ghcr.io/honua-io/honua-server@sha256:" + "5" * 64)
+        p10_arm = dict(p10, platform="linux/arm64", image="ghcr.io/honua-io/honua-server@sha256:" + "6" * 64)
+        inv = inventory()
+        for item in (rc2, rc10, ga, p9, p10, p10_arm):
+            ri.inventory_add(inv, item)
+        self.assertEqual("2026.1.9", inv["images"][-1]["release"])
+        self.assertEqual(p10, ri.latest_supported_image(inv, "linux/amd64"))
+        self.assertEqual(p10_arm, ri.latest_supported_image(inv, "linux/arm64"))
+        self.assertEqual(ga, ri.latest_supported_image(inventory(rc2, rc10, ga), "linux/amd64"))
+        self.assertEqual(rc10, ri.latest_supported_image(inventory(rc2, rc10), "linux/amd64"))
+
 
 class Vex(unittest.TestCase):
     def test_rejects_weak_or_ambiguous_decisions(self):
