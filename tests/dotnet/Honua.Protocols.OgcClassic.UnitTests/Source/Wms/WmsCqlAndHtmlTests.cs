@@ -113,6 +113,32 @@ public sealed class WmsCqlAndHtmlTests
     [Operation(Operations.Wms)]
     [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
+    public void CqlFilter_ParseAndTranslationFailures_SanitizeClientErrorMessages()
+    {
+        var parseService = Substitute.For<IFilterExpressionService>();
+        parseService.Parse(FilterLanguage.Cql2Text, Arg.Any<string>())
+            .Returns(FilterParseResult.Failure("internal-parse-detail"));
+        var (_, parseError) = OgcClassicCqlFilter.Translate((parseService, null), CreateResource(), "bad");
+        parseError.Should().Be("Invalid CQL_FILTER expression.").And.NotContain("internal-parse-detail");
+
+        var translateService = Substitute.For<IFilterExpressionService>();
+        var parsed = new FilterExpressionService(new FilterExpressionTranslator(_sql))
+            .Parse(FilterLanguage.Cql2Text, "population > 100");
+        translateService.Parse(FilterLanguage.Cql2Text, Arg.Any<string>()).Returns(parsed);
+        translateService.Normalize(Arg.Any<FilterExpression>(), Arg.Any<MetadataV2Object>())
+            .Returns(call => call.Arg<FilterExpression>());
+        translateService.Translate(Arg.Any<FilterExpression>(), Arg.Any<MetadataV2Object>())
+            .Returns(FilterTranslationResult.Failure("internal-sql-translator-detail"));
+
+        var (filter, translateError) = OgcClassicCqlFilter.Translate((translateService, null), CreateResource(), "population > 100");
+        filter.Should().BeNull();
+        translateError.Should().Be("Invalid CQL_FILTER expression.").And.NotContain("internal-sql-translator-detail");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Wms)]
+    [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
     public void SplitCqlFilterTokens_PreservesSemicolonsInsideQuotes()
     {
         OgcClassicCqlFilter.SplitTokens("name = 'a;b';population > 10")

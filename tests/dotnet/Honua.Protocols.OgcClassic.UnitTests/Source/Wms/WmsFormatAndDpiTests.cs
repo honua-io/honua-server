@@ -122,6 +122,39 @@ public sealed class WmsFormatAndDpiTests
     [Operation(Operations.Wms)]
     [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
+    public void Png8PopularityQuantizer_VisibleDarkPixel_IsNeverMappedToTransparentIndex()
+    {
+        const int lightColorCount = 256;
+        var pixelCount = (lightColorCount * 2) + 1;
+        var rgba = new byte[pixelCount * 4];
+        for (var i = 0; i < lightColorCount; i++)
+        {
+            var color = new SKColor((byte)(128 + ((i / 16) * 8)), (byte)(128 + ((i % 16) * 8)), 240, 128);
+            WriteRgbaPixel(rgba, i * 2, color);
+            WriteRgbaPixel(rgba, (i * 2) + 1, color);
+        }
+
+        WriteRgbaPixel(rgba, pixelCount - 1, new SKColor(0, 0, 0, 128));
+        var (palette, mapped) = Png8PopularityQuantizer.Quantize(rgba, new byte[pixelCount]);
+
+        var darkPixelIndex = mapped[^1];
+        darkPixelIndex.Should().BeGreaterThan(0);
+        ((palette[darkPixelIndex] >> 24) & 0xFF).Should().BeGreaterThan(0u);
+    }
+
+    private static void WriteRgbaPixel(byte[] buffer, int pixelIndex, SKColor color)
+    {
+        var offset = pixelIndex * 4;
+        buffer[offset] = color.Red;
+        buffer[offset + 1] = color.Green;
+        buffer[offset + 2] = color.Blue;
+        buffer[offset + 3] = color.Alpha;
+    }
+
+    [UnitTest]
+    [Operation(Operations.Wms)]
+    [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
     public void WebpEncoder_ProducesValidDecodableWebp()
     {
         using var surface = SKSurface.Create(new SKImageInfo(32, 32, SKColorType.Rgba8888, SKAlphaType.Premul))!;

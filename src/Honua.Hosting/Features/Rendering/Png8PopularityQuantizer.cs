@@ -59,9 +59,15 @@ internal static class Png8PopularityQuantizer
 
     private static int NearestIndex(uint[] palette, uint color)
     {
-        var best = 0;
+        // Index 0 is reserved for fully transparent pixels (handled before calling NearestIndex).
+        if (palette.Length <= 1)
+        {
+            return 0;
+        }
+
+        var best = 1;
         var bestDistance = long.MaxValue;
-        for (var i = 0; i < palette.Length; i++)
+        for (var i = 1; i < palette.Length; i++)
         {
             var distance = Distance(palette[i], color);
             if (distance < bestDistance)

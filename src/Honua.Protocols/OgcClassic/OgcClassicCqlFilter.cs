@@ -15,6 +15,12 @@ internal static partial class OgcClassicCqlFilter
 {
     [LoggerMessage(Level = LogLevel.Warning, Message = "CQL_FILTER normalization failed for resource {ResourceId}.")]
     private static partial void LogCqlNormalizationFailed(ILogger logger, string resourceId, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "CQL_FILTER parsing failed for resource {ResourceId}: {Reason}")]
+    private static partial void LogCqlParseFailed(ILogger logger, string resourceId, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "CQL_FILTER translation failed for resource {ResourceId}: {Reason}")]
+    private static partial void LogCqlTranslationFailed(ILogger logger, string resourceId, string reason);
     internal static string[] SplitTokens(string cqlFilterParam)
     {
         var tokens = new List<string>();
@@ -61,9 +67,17 @@ internal static partial class OgcClassicCqlFilter
         }
 
         var translation = services.Service.Translate(expression, publicResource);
-        return translation.IsSuccess
-            ? (translation.SqlFilter, null)
-            : (null, translation.ErrorMessage ?? "Invalid CQL_FILTER expression.");
+        if (translation.IsSuccess)
+        {
+            return (translation.SqlFilter, null);
+        }
+
+        if (services.Logger is not null)
+        {
+            LogCqlTranslationFailed(services.Logger, publicResource.Metadata.Id, translation.ErrorMessage ?? "translation failed");
+        }
+
+        return (null, "Invalid CQL_FILTER expression.");
     }
 
     private static (FilterExpression? Expression, string? Error) ParseAndNormalize(
@@ -74,7 +88,12 @@ internal static partial class OgcClassicCqlFilter
         var parseResult = services.Service.Parse(FilterLanguage.Cql2Text, cqlText);
         if (!parseResult.IsSuccess || parseResult.Expression is null)
         {
-            return (null, $"Invalid CQL_FILTER expression: {parseResult.ErrorMessage ?? "syntax error."}");
+            if (services.Logger is not null)
+            {
+                LogCqlParseFailed(services.Logger, publicResource.Metadata.Id, parseResult.ErrorMessage ?? "syntax error");
+            }
+
+            return (null, "Invalid CQL_FILTER expression.");
         }
 
         FilterExpression expression;
