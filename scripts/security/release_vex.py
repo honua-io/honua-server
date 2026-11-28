@@ -22,6 +22,8 @@ JUSTIFICATIONS = {
 VULNERABILITY_PATTERN = re.compile(r"(CVE-\d{4}-\d{4,}|GHSA(-[23456789cfghjmpqrvwx]{4}){3})")
 PURL_PATTERN = re.compile(r"pkg:(deb|apk|rpm|nuget|npm|golang|pypi|maven|generic)/[^@?#\s]+@[^?#\s]+(\?[^#\s]+)?")
 OPENVEX_CONTEXT = "https://openvex.dev/ns/v0.2.0"
+DEFAULT_BASELINE_NAME = "honua-server"
+DEFAULT_BASELINE_TIMESTAMP = "1970-01-01T00:00:00Z"
 # impactStatement and evidence must be a real explanation, not a placeholder.
 MIN_EXPLANATION_CHARS = 40
 
@@ -106,3 +108,14 @@ def generate_openvex(source, images, timestamp, document_name):
         "tooling": "honua-server scripts/security/release_images.py",
         "statements": out,
     }
+
+
+def baseline_timestamp(source):
+    statements = validate_vex_source(source)
+    if not statements:
+        return DEFAULT_BASELINE_TIMESTAMP
+    return f"{max(statement['reviewedAt'] for statement in statements)}T00:00:00Z"
+
+
+def generate_baseline_openvex(source, document_name=DEFAULT_BASELINE_NAME):
+    return generate_openvex(source, [], baseline_timestamp(source), document_name)

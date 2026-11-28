@@ -5,8 +5,10 @@ Subcommands:
   inventory-validate   check eng/security/supported-images.json
   inventory-matrix     print GitHub Actions outputs (matrix, count) for the nightly rescan
   inventory-add        register a release image digest (idempotent)
+  latest-image         print the newest supported image entry using release version ordering
   vex-validate         check eng/security/vex-statements.json
   vex-generate         write an OpenVEX document from the committed decisions
+  vex-sync-baseline    generate or verify eng/security/vex/honua-server.openvex.json from vex-statements.json
   verdict              bind a Trivy inventory to one supported image and classify findings
   report               aggregate per-image verdicts into public and private summaries
   platform-manifest    pick one platform's manifest digest from a raw image index (stdin)
@@ -25,6 +27,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 INVENTORY = ROOT / "eng/security/supported-images.json"
 VEX_SOURCE = ROOT / "eng/security/vex-statements.json"
+VEX_BASELINE = ROOT / "eng/security/vex/honua-server.openvex.json"
 RELEASE_PATTERN = re.compile(r"\d{4}\.\d+(\.\d+)?(-rc\.\d+)?")
 PLATFORMS = ("linux/amd64", "linux/arm64")
 # Fix deadlines (SECURITY.md): days from first detection.
@@ -80,6 +83,27 @@ _require = _vex.require
 validate_vex_source = _vex.validate_vex_source
 oci_purl = _vex.oci_purl
 generate_openvex = _vex.generate_openvex
+baseline_timestamp = _vex.baseline_timestamp
+generate_baseline_openvex = _vex.generate_baseline_openvex
+
+
+def sync_baseline_openvex(source_path, baseline_path):
+    doc = generate_baseline_openvex(_load_json(source_path))
+    Path(baseline_path).parent.mkdir(parents=True, exist_ok=True)
+    _write_json(baseline_path, doc)
+    return doc
+
+
+def verify_baseline_sync(source_path, baseline_path):
+    expected = generate_baseline_openvex(_load_json(source_path))
+    target = Path(baseline_path)
+    _require(target.exists(),
+             f"OpenVEX baseline missing at {target}; run: python3 scripts/security/release_images.py vex-sync-baseline")
+    actual = _load_json(target)
+    _require(actual == expected,
+             f"OpenVEX baseline {target} is out of sync with {source_path}; "
+             "run: python3 scripts/security/release_images.py vex-sync-baseline")
+    return expected
 
 
 # ---------------------------------------------------------------- inventory
@@ -133,6 +157,25 @@ def inventory_matrix(inventory):
     images = validate_inventory(inventory)
     include = [{**entry, "key": scan_key(entry)} for entry in images]
     return {"include": include}, len(include)
+
+
+def release_sort_key(release):
+    match = re.fullmatch(r"(\d{4})\.(\d+)(?:\.(\d+))?(?:-rc\.(\d+))?", release)
+    _require(match is not None, f"Invalid release id: {release!r}")
+    major, minor, patch, rc = match.groups()
+    is_final = 1 if rc is None else 0
+    return (int(major), int(minor), int(patch or 0), is_final, int(rc or 0))
+
+
+def latest_supported_image(inventory, platform=None):
+    images = validate_inventory(inventory)
+    if platform is not None:
+        _require(platform in PLATFORMS, f"Unsupported platform: {platform!r}")
+        platform_matches = [entry for entry in images if entry["platform"] == platform]
+        images = platform_matches or images
+    if not images:
+        return None
+    return max(images, key=lambda e: (release_sort_key(e["release"]), e["registeredAt"], e["image"]))
 
 
 def inventory_add(inventory, entry):
@@ -276,16 +319,7 @@ def assert_single_manifest(manifest):
 
 # ---------------------------------------------------------------- CLI
 
-def _build_parser():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("inventory-validate").add_argument("--file", default=INVENTORY)
-    sub.add_parser("inventory-matrix").add_argument("--file", default=INVENTORY)
-    p = sub.add_parser("inventory-add")
-    p.add_argument("--file", default=INVENTORY)
-    for name in ("release", "image", "platform", "revision"):
-        p.add_argument(f"--{name}", required=True)
-    p.add_argument("--registered-at", default=datetime.date.today().isoformat())
+def _add_vex_parsers(sub):
     sub.add_parser("vex-validate").add_argument("--file", default=VEX_SOURCE)
     p = sub.add_parser("vex-generate")
     p.add_argument("--file", default=VEX_SOURCE)
@@ -293,6 +327,26 @@ def _build_parser():
     p.add_argument("--name", required=True)
     p.add_argument("--timestamp", default=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
     p.add_argument("--output", required=True)
+    p = sub.add_parser("vex-sync-baseline")
+    p.add_argument("--file", default=VEX_SOURCE)
+    p.add_argument("--output", default=VEX_BASELINE)
+    p.add_argument("--check", action="store_true")
+
+
+def _build_parser():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("inventory-validate").add_argument("--file", default=INVENTORY)
+    sub.add_parser("inventory-matrix").add_argument("--file", default=INVENTORY)
+    p = sub.add_parser("latest-image")
+    p.add_argument("--file", default=INVENTORY)
+    p.add_argument("--platform", choices=PLATFORMS, default=None)
+    p = sub.add_parser("inventory-add")
+    p.add_argument("--file", default=INVENTORY)
+    for name in ("release", "image", "platform", "revision"):
+        p.add_argument(f"--{name}", required=True)
+    p.add_argument("--registered-at", default=datetime.date.today().isoformat())
+    _add_vex_parsers(sub)
     p = sub.add_parser("verdict")
     for name in ("identity", "trivy", "release", "output"):
         p.add_argument(f"--{name}", required=True)
@@ -321,6 +375,11 @@ def _cmd_inventory_matrix(args):
     print(f"count={count}")
 
 
+def _cmd_latest_image(args):
+    entry = latest_supported_image(_load_json(args.file), args.platform)
+    print(json.dumps(entry or {}))
+
+
 def _cmd_inventory_add(args):
     inventory = _load_json(args.file)
     entry = {"release": args.release, "image": args.image, "platform": args.platform,
@@ -337,6 +396,15 @@ def _cmd_vex_validate(args):
 
 def _cmd_vex_generate(args):
     _write_json(args.output, generate_openvex(_load_json(args.file), args.image, args.timestamp, args.name))
+
+
+def _cmd_vex_sync_baseline(args):
+    if args.check:
+        doc = verify_baseline_sync(args.file, args.output)
+        print(f"OpenVEX baseline in sync: {len(doc['statements'])} statement(s)")
+        return
+    doc = sync_baseline_openvex(args.file, args.output)
+    print(f"OpenVEX baseline written: {len(doc['statements'])} statement(s)")
 
 
 def _verdict_entries(args, identity):
@@ -393,9 +461,11 @@ def _cmd_assert_single_manifest(_args):
 COMMANDS = {
     "inventory-validate": _cmd_inventory_validate,
     "inventory-matrix": _cmd_inventory_matrix,
+    "latest-image": _cmd_latest_image,
     "inventory-add": _cmd_inventory_add,
     "vex-validate": _cmd_vex_validate,
     "vex-generate": _cmd_vex_generate,
+    "vex-sync-baseline": _cmd_vex_sync_baseline,
     "verdict": _cmd_verdict,
     "report": _cmd_report,
     "platform-manifest": _cmd_platform_manifest,
