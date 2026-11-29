@@ -45,7 +45,7 @@
         "src/Honua.Server/ogc-processes-openapi.json",
         "src/Honua.Server/ogc-styles-openapi.json"
       ],
-      "capabilityPrefixes": ["serve.ogc-api-", "process.ogc-api-", "styling.ogc-api-"]
+      "capabilityPrefixes": ["serve.ogc-api-", "process.ogc-api-", "styling.ogc-api-", "query.aggregate"]
     },
     "ogc-classic": {
       "projects": ["src/Honua.Protocols/OgcClassic/Honua.Protocols.OgcClassic.csproj"],

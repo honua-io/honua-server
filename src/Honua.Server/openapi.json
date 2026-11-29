@@ -534,6 +534,274 @@
         }
       }
     },
+    "/collections/{collectionId}/aggregate": {
+      "post": {
+        "summary": "Named figures over a collection",
+        "description": "Computes counts, sums, means, minimums, maximums, distinct values, grouped counts and histograms over the features that match the same filter, bbox and datetime as /items, and returns each figure under its name. A figure that cannot be computed is reported with status error; the others still return. Layer access, row filters and field masks apply to every figure. At most Limits:Analytics:MaxAggregateFigures (default 20) figures per request.",
+        "tags": [
+          "OGC API Features"
+        ],
+        "parameters": [
+          {
+            "name": "collectionId",
+            "in": "path",
+            "required": true,
+            "description": "Collection identifier",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "bbox",
+            "in": "query",
+            "required": false,
+            "description": "Bounding box filter (minx,miny,maxx,maxy or minx,miny,minz,maxx,maxy,maxz)",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 4,
+              "maxItems": 6
+            }
+          },
+          {
+            "name": "bbox-crs",
+            "in": "query",
+            "required": false,
+            "description": "CRS for the bbox coordinates",
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            }
+          },
+          {
+            "name": "datetime",
+            "in": "query",
+            "required": false,
+            "description": "Temporal filter (RFC 3339 instant or interval)",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "required": false,
+            "description": "CQL2 filter expression",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter-lang",
+            "in": "query",
+            "required": false,
+            "description": "Filter language (default cql2-text); cql-text is a legacy desktop-client alias for cql2-text",
+            "schema": {
+              "type": "string",
+              "default": "cql2-text",
+              "enum": [
+                "cql2-text",
+                "cql2-json",
+                "cql-text"
+              ]
+            }
+          },
+          {
+            "name": "filter-crs",
+            "in": "query",
+            "required": false,
+            "description": "CRS for filter geometries",
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "figures"
+                ],
+                "properties": {
+                  "figures": {
+                    "type": "object",
+                    "description": "Figures keyed by name (1 to 64 letters, digits, '_', '-' or '.').",
+                    "additionalProperties": {
+                      "type": "object",
+                      "required": [
+                        "kind"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "count",
+                            "sum",
+                            "mean",
+                            "min",
+                            "max",
+                            "distinct",
+                            "grouped-count",
+                            "histogram"
+                          ]
+                        },
+                        "field": {
+                          "type": "string",
+                          "description": "Collection property the figure reads. Not used by count; numeric for sum, mean and histogram; numeric or temporal for min and max."
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "description": "distinct and grouped-count: most values returned (default 25, at most Limits:Analytics:MaxAggregateGroups)."
+                        },
+                        "orderBy": {
+                          "type": "string",
+                          "enum": [
+                            "count-desc",
+                            "count-asc",
+                            "value-asc",
+                            "value-desc"
+                          ],
+                          "description": "grouped-count default count-desc; distinct default value-asc and takes value orders only."
+                        },
+                        "bins": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "description": "histogram: equal-width bins (default 10, at most Limits:Analytics:MaxAggregateHistogramBins)."
+                        },
+                        "min": {
+                          "type": "number",
+                          "description": "histogram: lower bound, given together with max. Without both, the range of the matching values is used."
+                        },
+                        "max": {
+                          "type": "number",
+                          "description": "histogram: upper bound; values equal to max fall in the last bin."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Every requested figure, keyed by name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "figures"
+                  ],
+                  "properties": {
+                    "figures": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "required": [
+                          "kind",
+                          "status"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "ok",
+                              "error"
+                            ]
+                          },
+                          "value": {
+                            "description": "count, sum, mean, min, max. Omitted when no matching feature has a value."
+                          },
+                          "groups": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "value": {},
+                                "count": {
+                                  "type": "integer"
+                                }
+                              }
+                            }
+                          },
+                          "values": {
+                            "type": "array",
+                            "items": {}
+                          },
+                          "bins": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "min": {
+                                  "type": "number"
+                                },
+                                "max": {
+                                  "type": "number"
+                                },
+                                "count": {
+                                  "type": "integer"
+                                }
+                              }
+                            }
+                          },
+                          "error": {
+                            "type": "object",
+                            "properties": {
+                              "code": {
+                                "type": "string",
+                                "enum": [
+                                  "invalid-figure",
+                                  "field-not-found",
+                                  "field-type-unsupported",
+                                  "field-restricted",
+                                  "unsupported",
+                                  "figure-failed"
+                                ]
+                              },
+                              "message": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid filter, query parameter, or figure list"
+          },
+          "404": {
+            "description": "Collection not found"
+          },
+          "415": {
+            "description": "The request body is not JSON"
+          }
+        }
+      }
+    },
     "/collections/{collectionId}/items/batch": {
       "post": {
         "summary": "Execute batch feature operations",

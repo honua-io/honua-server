@@ -66,6 +66,18 @@ internal static class OgcFeaturesUtilities
         public static readonly FrozenSet<string> Transactions =
             new[] { TokenQueryParameter }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
+        public static readonly FrozenSet<string> Aggregate = new[]
+            {
+                "bbox",
+                "bbox-crs",
+                "datetime",
+                "filter",
+                "filter-lang",
+                "filter-crs",
+                TokenQueryParameter
+            }
+            .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
         public static readonly FrozenSet<string> H3 = new[]
             {
                 "resolution",
@@ -207,11 +219,22 @@ internal static class OgcFeaturesUtilities
     public static BadRequest<string>? ValidateItemsQueryParameters(
         HttpRequest request,
         MetadataV2Object resource)
+        => ValidateCollectionQueryParameters(request, resource, AllowedQueryParameters.Items);
+
+    public static BadRequest<string>? ValidateAggregateQueryParameters(
+        HttpRequest request,
+        MetadataV2Object resource)
+        => ValidateCollectionQueryParameters(request, resource, AllowedQueryParameters.Aggregate);
+
+    private static BadRequest<string>? ValidateCollectionQueryParameters(
+        HttpRequest request,
+        MetadataV2Object resource,
+        FrozenSet<string> operationParameters)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(resource);
 
-        var allowed = new HashSet<string>(AllowedQueryParameters.Items, StringComparer.OrdinalIgnoreCase);
+        var allowed = new HashSet<string>(operationParameters, StringComparer.OrdinalIgnoreCase);
         allowed.UnionWith(resource.SchemaFields.Where(IsSimpleQueryableField).Select(field => field.Name));
 
         var validator = request.HttpContext.RequestServices.GetRequiredService<ICommonQueryValidator>();

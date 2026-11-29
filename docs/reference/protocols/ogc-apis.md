@@ -41,6 +41,7 @@ Honua implements the modern OGC API family — Features, Maps, Tiles, Coverages,
 | POST | `/ogc/features/collections/{collectionId}/items` | Create feature (GeoJSON). |
 | POST | `/ogc/features/collections/{collectionId}/items/batch` | Batch create (Honua extension). |
 | PUT, PATCH, DELETE | `/ogc/features/collections/{collectionId}/items/{featureId}` | Replace, merge-patch, delete. |
+| POST | `/ogc/features/collections/{collectionId}/aggregate` | Named figures over the features an items query matches (Honua extension); see [Aggregate figures](#aggregate-figures). |
 | GET | `/ogc/features/collections/{collectionId}/h3` | H3 aggregation (Honua extension; requires `resolution`; returns `501` when the configured provider does not support H3, when the PostGIS database lacks the h3-pg extensions, or for a source-backed PostGIS layer; `limits.analysis.h3Available` in the capability manifest reports database support). |
 | POST | `/ogc/features/collections/{collectionId}/clusters`, `/spatial-join`, `/buffer-aggregate`, `/density` | Spatial analytics extensions (Pro tier; 402 when entitlement inactive). |
 | GET | `/ogc/features/schemas/honua-ogcapi-features.xsd` | GML application schema. |
@@ -73,6 +74,37 @@ unadvertised until they are certified. Full operator tables:
 [CQL2 and filtering](../cql2-and-filtering.md).
 
 > Open `https://server.example.com/ogc/features/collections/roads/items?filter=S_INTERSECTS(geometry,POINT(-122.4%2037.8))&limit=10` in a browser.
+
+### Aggregate figures
+
+`POST /ogc/features/collections/{collectionId}/aggregate` answers several dashboard figures in one
+request. The query string takes the same `filter`, `filter-lang`, `filter-crs`, `bbox`, `bbox-crs`,
+`datetime` and queryable parameters as `/items`; other parameters return `400`. The JSON body names
+the figures:
+
+| `kind` | Reads | Options | Result |
+| --- | --- | --- | --- |
+| `count` | features | none | `value`: number of matching features |
+| `sum`, `mean` | a numeric `field` | none | `value` |
+| `min`, `max` | a numeric or temporal `field` | none | `value` |
+| `distinct` | any non-geometry `field` | `limit` (default 25), `orderBy` `value-asc` (default) or `value-desc` | `values` |
+| `grouped-count` | any non-geometry `field` | `limit` (default 25), `orderBy` `count-desc` (default), `count-asc`, `value-asc`, `value-desc` | `groups`: `{value, count}` |
+| `histogram` | a numeric `field` | `bins` (default 10); `min` and `max` together, or neither to use the matching values' range | `bins`: `{min, max, count}`, equal width, the value equal to `max` counted in the last bin |
+
+The response returns every figure under its name with `status` `ok` or `error`. A figure that
+cannot be computed (an unknown field, a field of the wrong type, a field the caller may not read,
+out-of-range options) carries `error.code` (`invalid-figure`, `field-not-found`,
+`field-type-unsupported`, `field-restricted`, `unsupported`, `figure-failed`) and the other figures
+still return. `value` is omitted when no matching feature has a value.
+
+Every figure reads through the collection's access policy, permanent filter, row filters and field
+masks, the same as `/items`. Limits, reported under `limits.analysis` in the capability manifest:
+`Limits:Analytics:MaxAggregateFigures` (default 20 figures per request),
+`Limits:Analytics:MaxAggregateGroups` (default 1,000 values per `distinct` or `grouped-count`) and
+`Limits:Analytics:MaxAggregateHistogramBins` (default 200). Scalar figures share one database
+query; each other figure takes one. Under database pressure anonymous aggregate requests receive a
+retryable `503`, like the other analytics routes. The manifest declares the route as `query.aggregate`
+when the PostGIS feature store is configured.
 
 ## OGC API Maps
 

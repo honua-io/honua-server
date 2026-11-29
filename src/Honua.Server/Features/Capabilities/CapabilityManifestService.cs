@@ -11,6 +11,7 @@ using Honua.Core.Features.Console.Abstractions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -71,6 +72,8 @@ internal sealed class CapabilityManifestService(
     internal const string BackgroundImportCapabilityId = "import.background";
 
     internal const string ObjectStoreImportCapabilityId = "import.objectStore";
+
+    internal const string AggregateCapabilityId = "query.aggregate";
 
     private const string AuthorizationNotice =
         "Manifest availability is informational only; operation endpoints remain the source of truth for authorization, tenant, environment, license, and resource checks.";
@@ -133,6 +136,7 @@ internal sealed class CapabilityManifestService(
         capabilitiesList.AddRange(baseCapabilities);
         capabilitiesList.Add(BuildBackgroundImportCapability(policyContext));
         capabilitiesList.Add(objectStoreCapability);
+        capabilitiesList.Add(BuildAggregateCapability(policyContext));
         capabilitiesList.AddRange(BuildFileFormatCapabilities(policyContext, request.Principal));
         var capabilities = ApplyCompiledProtocolProfile(capabilitiesList.ToArray());
         var packages = options.ManifestFromRegistry
@@ -1091,7 +1095,10 @@ internal sealed class CapabilityManifestService(
                 MaxDWithinDistanceMeters = analyticsLimits.MaxDWithinDistanceMeters,
                 MaxH3CellsPerQuery = limits.Query.MaxH3CellsPerQuery,
                 MaxSpatialOperations = limits.Query.MaxSpatialOperations,
-                MaxJoins = limits.Query.MaxJoins
+                MaxJoins = limits.Query.MaxJoins,
+                MaxAggregateFigures = analyticsLimits.MaxAggregateFigures,
+                MaxAggregateGroups = analyticsLimits.MaxAggregateGroups,
+                MaxAggregateHistogramBins = analyticsLimits.MaxAggregateHistogramBins
             },
             Publication = new CapabilityManifestPublicationLimits
             {
@@ -1413,6 +1420,18 @@ internal sealed class CapabilityManifestService(
             entitlementKey: "import.file",
             policyCapability: "metadata.write");
         return capability with { Schemes = ["s3"] };
+    }
+
+    // Figure batches are computed by the PostGIS feature store's statistics and bin queries.
+    private CapabilityManifestCapability BuildAggregateCapability(CapabilityPolicyContext context)
+    {
+        var postgis = runtimeInventory.FeatureDataProviders.Contains(DataProviderNames.Postgis);
+        return Capability(
+            AggregateCapabilityId,
+            "query",
+            context,
+            configured: postgis,
+            unavailableReasonOverride: postgis ? null : CapabilityReasonCodes.DependencyUnavailable);
     }
 
     private static CapabilityManifestCapability[] StampRollbackTargets(
