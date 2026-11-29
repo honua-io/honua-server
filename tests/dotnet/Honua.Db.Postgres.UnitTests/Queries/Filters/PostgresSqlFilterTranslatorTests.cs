@@ -423,8 +423,10 @@ public class PostgresSqlFilterTranslatorTests
         result.Parameters[2].Should().Be(100);
     }
 
-    [Fact]
-    public void Translate_GeodesicDistancePredicate_OnProjectedLayer_MeasuresOnTheEllipsoidWithoutAPlanarPrefilter()
+    [Theory]
+    [InlineData(SpatialOperator.DWithin, "ST_DWithin(")]
+    [InlineData(SpatialOperator.Beyond, "ST_Distance(")]
+    public void Translate_GeodesicDistancePredicate_OnProjectedLayer_MeasuresOnTheEllipsoid(SpatialOperator spatialOperator, string measure)
     {
         var resource = CreateResource(new MetadataV2SpatialReference
         {
@@ -433,7 +435,7 @@ public class PostgresSqlFilterTranslatorTests
             IsGeographic = false,
         });
         var spatial = new SpatialDistancePredicate(
-            SpatialOperator.DWithin,
+            spatialOperator,
             new PropertyReference("geom"),
             new GeometryLiteral([1, 2, 3, 4], 4326, "POINT(1 2)"),
             new Literal(100, LiteralType.Number))
@@ -444,8 +446,9 @@ public class PostgresSqlFilterTranslatorTests
 
         var result = _translator.Translate(spatial, resource);
 
-        result.Sql.Should().Be("ST_DWithin(ST_Transform(\"geom\"::geometry, 4326)::geography, ST_GeomFromWKB(@p0, @p1)::geography, @p2)");
-        result.Parameters[2].Should().Be(100);
+        result.Sql.Should().StartWith($"{measure}ST_Transform(\"geom\"::geometry, 4326)::geography, ST_GeomFromWKB(@p0, @p1)::geography");
+        result.Sql.Should().NotContain("3857", "a WGS 84 literal must not round-trip through the Mercator clamp")
+            .And.NotContain("&&");
     }
 
     [Fact]

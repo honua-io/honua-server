@@ -56,8 +56,8 @@ internal partial class PostgresSqlFilterTranslator
             ? baseLiteralGeom
             : DatumTransformSql.BuildTransformExpression(baseLiteralGeom, context.Wkid, selection: null, fromSrid: operands.Geometry.Srid);
 
-        // The storage-CRS && envelope matches FeatureQueryBuilder.Spatial; it bounds the geodesic
-        // reach only while the stored geometry is in degrees, so projected layers skip it.
+        // Pair the exact geodesic ST_DWithin with a storage-CRS && envelope pre-filter
+        // (matching FeatureQueryBuilder.Spatial) so the GiST index prunes candidates first.
         var prefilter = FeatureQueryBuilder.BuildDistanceEnvelopePrefilter(
             columnGeom, storageFilterGeom, literalGeo, operands.DistanceMeters, context.Wkid);
         var left = operands.Order == DistanceOperandOrder.PropertyLeft ? columnGeo : literalGeo;
