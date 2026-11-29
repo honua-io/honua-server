@@ -24,6 +24,7 @@ Lookup material for Honua's public surfaces: protocols, the admin API, configura
 | [Capability concepts](../okf/capabilities/README.md) | One concept per capability the server declares, keyed by `honua://capability/<key>`. |
 | [Data formats](data-formats.md) | Import and export format matrix per surface, with size limits. |
 | [CQL2 and filtering](cql2-and-filtering.md) | CQL2 text/JSON, GeoServices `where`, and OData `$filter`, side by side. |
+| [Routing and drive-time areas](routing.md) | The routing service description and drive-time areas: shapes, limits, and how reachability is computed. |
 | [Geoprocessing operations](geoprocessing-operations.md) | Catalog of built-in processes by family with parameters. |
 | [GP process release descriptor and lock](gp-process-release.md) | `honua-gp.yaml`, the immutable release lock, its canonical digest, and `honua-gp-devkit release`. |
 | [GP harness events](gp-harness-events.v1.md) | The `honua.gp.events/v1` journal every custom-code, local, and devkit run writes: kinds, bounds, truncation, measured vs inferred timing. |

@@ -1,0 +1,197 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Collections.Immutable;
+using FluentAssertions;
+using Honua.Core.Exceptions;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Figures;
+using Honua.Core.Features.Metadata.Domain.V2;
+using NSubstitute;
+
+namespace Honua.Core.Tests.Features.FeatureStore;
+
+public sealed class FeatureFigureBatchTests
+{
+    private const int LayerId = 7;
+    private static readonly FeatureFigureLimits Limits = new(MaxFigures: 20, MaxGroups: 100, MaxHistogramBins: 50);
+
+    private static readonly MetadataV2Object Resource = new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = "parcels", Name = "Parcels" },
+        Type = MetadataV2ObjectType.FeatureDataset,
+        SchemaFields =
+        [
+            new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer },
+            new MetadataV2Field { Name = "assessed", Type = MetadataV2FieldType.Double },
+            new MetadataV2Field { Name = "owner_income", Type = MetadataV2FieldType.Double },
+            new MetadataV2Field { Name = "zone", Type = MetadataV2FieldType.String },
+            new MetadataV2Field { Name = "figure_count", Type = MetadataV2FieldType.String },
+        ],
+    };
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task RunAsync_ScalarsWithoutFailures_ShareOneStatisticsQuery()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryStatisticsAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Rows(new Dictionary<string, object?> { ["figure_0"] = 12L, ["figure_1"] = 340.5m }));
+
+        var outcomes = await RunAsync(reader,
+            new FeatureFigureRequest("parcels", FeatureFigureKind.Count),
+            new FeatureFigureRequest("assessed", FeatureFigureKind.Sum) { Field = "assessed" });
+
+        outcomes.Should().BeEquivalentTo(new FeatureFigureOutcome[]
+        {
+            new ScalarFigureOutcome("parcels", FeatureFigureKind.Count, 12L),
+            new ScalarFigureOutcome("assessed", FeatureFigureKind.Sum, 340.5d),
+        }, options => options.RespectingRuntimeTypes());
+        await reader.Received(1).QueryStatisticsAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task RunAsync_MaskedScalarField_FailsOnlyThatFigure()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryStatisticsAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(call => ReadsField(call.Arg<FeatureQuery>(), "owner_income")
+                ? throw new MaskedFieldReferenceException("Field 'owner_income' is masked.", "field")
+                : Rows(new Dictionary<string, object?> { ["figure_0"] = 12L, ["figure_2"] = 28.25d }));
+
+        var outcomes = await RunAsync(reader,
+            new FeatureFigureRequest("parcels", FeatureFigureKind.Count),
+            new FeatureFigureRequest("income", FeatureFigureKind.Mean) { Field = "owner_income" },
+            new FeatureFigureRequest("assessed", FeatureFigureKind.Mean) { Field = "assessed" });
+
+        outcomes[0].Should().Be(new ScalarFigureOutcome("parcels", FeatureFigureKind.Count, 12L));
+        outcomes[1].Should().BeOfType<FailedFigureOutcome>()
+            .Which.Error.Code.Should().Be(FeatureFigureErrorCodes.FieldRestricted);
+        outcomes[2].Should().Be(new ScalarFigureOutcome("assessed", FeatureFigureKind.Mean, 28.25d));
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task RunAsync_StoreFaultInAGroupedFigure_KeepsTheCauseAndTheOtherFigures()
+    {
+        var fault = new InvalidOperationException("connection reset");
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryStatisticsAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<FeatureQuery>().GroupByFields is { IsDefaultOrEmpty: false }
+                ? throw fault
+                : Rows(new Dictionary<string, object?> { ["figure_0"] = 3L }));
+
+        var outcomes = await RunAsync(reader,
+            new FeatureFigureRequest("parcels", FeatureFigureKind.Count),
+            new FeatureFigureRequest("zones", FeatureFigureKind.GroupedCount) { Field = "zone" });
+
+        outcomes[0].Should().Be(new ScalarFigureOutcome("parcels", FeatureFigureKind.Count, 3L));
+        var failed = outcomes[1].Should().BeOfType<FailedFigureOutcome>().Subject;
+        failed.Error.Code.Should().Be(FeatureFigureErrorCodes.Failed);
+        failed.Error.Message.Should().NotContain("connection");
+        failed.Cause.Should().BeSameAs(fault);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task RunAsync_GroupedFigures_KeepWholeNumbersExactAndGroupTextAsStored()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryStatisticsAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<FeatureQuery>().GroupByFields!.Value[0] == "objectid"
+                ? Rows(new Dictionary<string, object?> { ["figure_value"] = 9_007_199_254_740_993m, ["figure_count"] = 1L })
+                : Rows(new Dictionary<string, object?> { ["zone"] = "R1", ["figure_count"] = 4L }));
+
+        var outcomes = await RunAsync(reader,
+            new FeatureFigureRequest("ids", FeatureFigureKind.Distinct) { Field = "objectid" },
+            new FeatureFigureRequest("zones", FeatureFigureKind.GroupedCount) { Field = "zone" });
+
+        outcomes[0].Should().BeOfType<DistinctFigureOutcome>().Which.Values.Should().Equal(9_007_199_254_740_993L);
+        outcomes[1].Should().BeOfType<GroupedFigureOutcome>().Which.Groups.Should().Equal(new FeatureFigureGroup("R1", 4));
+        await reader.Received(1).QueryStatisticsAsync(
+            LayerId,
+            Arg.Is<FeatureQuery>(query => query.GroupByFields!.Value[0] == "zone" && query.OutStatistics!.Value.Length == 1),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task RunAsync_FieldNamedLikeTheCountAlias_KeepsItsValuesApartFromTheCounts()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryStatisticsAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Rows(new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["figure_count"] = "north",
+                ["figure_count_of_group"] = 7L,
+            }));
+
+        var outcomes = await RunAsync(reader,
+            new FeatureFigureRequest("regions", FeatureFigureKind.GroupedCount) { Field = "figure_count" });
+
+        outcomes[0].Should().BeOfType<GroupedFigureOutcome>().Which.Groups.Should().Equal(new FeatureFigureGroup("north", 7));
+        await reader.Received(1).QueryStatisticsAsync(
+            LayerId,
+            Arg.Is<FeatureQuery>(query => query.OutStatistics!.Value.Single().OutStatisticFieldName == "figure_count_of_group"),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task RunAsync_InvalidFigures_NeverReachTheStore()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+
+        var outcomes = await RunAsync(reader,
+            new FeatureFigureRequest("zoneSum", FeatureFigureKind.Sum) { Field = "zone" },
+            new FeatureFigureRequest("missing", FeatureFigureKind.Max) { Field = "nope" },
+            new FeatureFigureRequest("bins", FeatureFigureKind.Histogram) { Field = "assessed", Bins = 51 },
+            new FeatureFigureRequest("groups", FeatureFigureKind.GroupedCount) { Field = "zone", Limit = 101 });
+
+        outcomes.Select(outcome => ((FailedFigureOutcome)outcome).Error.Code).Should().Equal(
+            FeatureFigureErrorCodes.FieldTypeUnsupported,
+            FeatureFigureErrorCodes.FieldNotFound,
+            FeatureFigureErrorCodes.InvalidFigure,
+            FeatureFigureErrorCodes.InvalidFigure);
+        reader.ReceivedCalls().Should().BeEmpty();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task RunAsync_HistogramWithoutBounds_BinsTheObservedRangeAndKeepsEmptyBins()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryStatisticsAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Rows(new Dictionary<string, object?> { ["figure_min"] = 0m, ["figure_max"] = 30m, ["figure_count"] = 4L }));
+        reader.QueryBinsAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Any<BinDefinition>(), Arg.Any<CancellationToken>())
+            .Returns(Rows(
+                new Dictionary<string, object?> { ["bin_idx"] = 0, ["count"] = 3L },
+                new Dictionary<string, object?> { ["bin_idx"] = 2, ["count"] = 1L }));
+
+        var outcomes = await RunAsync(reader,
+            new FeatureFigureRequest("assessed", FeatureFigureKind.Histogram) { Field = "assessed", Bins = 3 });
+
+        outcomes[0].Should().BeOfType<HistogramFigureOutcome>().Which.Bins.Should().Equal(
+            new FeatureFigureBin(0, 10, 3),
+            new FeatureFigureBin(10, 20, 0),
+            new FeatureFigureBin(20, 30, 1));
+        await reader.Received(1).QueryBinsAsync(
+            LayerId,
+            Arg.Any<FeatureQuery>(),
+            Arg.Is<BinDefinition>(bin => bin.Type == BinType.FixedBoundaries && bin.Boundaries!.Value.SequenceEqual(new[] { 0d, 10, 20, 30 })),
+            Arg.Any<CancellationToken>());
+    }
+
+    private static Task<IReadOnlyList<FeatureFigureOutcome>> RunAsync(IFeatureReader reader, params FeatureFigureRequest[] figures)
+        => new FeatureFigureBatch(new FeatureFigureSource(reader, LayerId, new FeatureQuery { Limit = 10 }), Resource, Limits)
+            .RunAsync(figures, CancellationToken.None);
+
+    private static bool ReadsField(FeatureQuery query, string field)
+        => query.OutStatistics?.Any(statistic => statistic.OnStatisticField == field) == true;
+
+    private static Task<ImmutableArray<IReadOnlyDictionary<string, object?>>> Rows(
+        params Dictionary<string, object?>[] rows)
+        => Task.FromResult(rows.Select(row => (IReadOnlyDictionary<string, object?>)row).ToImmutableArray());
+}

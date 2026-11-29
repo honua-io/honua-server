@@ -10,7 +10,7 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Routing.Features.Routing.Providers;
 
-internal sealed class PgRoutingProvider : IRoutingProvider
+internal sealed partial class PgRoutingProvider : IRoutingProvider
 {
     public const string ProviderName = "pgrouting";
 
@@ -151,6 +151,8 @@ internal sealed class PgRoutingProvider : IRoutingProvider
 
         // pgRouting honours all three barrier families by excluding the graph
         // edges each barrier geometry interacts with (see BuildBlockedEdgeFilter).
+        SupportedServiceAreaImpedances = [ServiceAreaImpedance.TravelTime, ServiceAreaImpedance.Distance],
+
         SupportedBarrierKinds =
         [
             RouteBarrierKind.Point,
@@ -352,10 +354,7 @@ internal sealed class PgRoutingProvider : IRoutingProvider
             // ToFacility coverage runs driving-distance over the reversed graph
             // (source/target swapped) so it computes who can reach the facility
             // within the cost cutoff; FromFacility uses the outbound graph.
-            var baseEdgesSql = request.TravelDirection == ServiceAreaTravelDirection.ToFacility
-                ? ReversedEdgesSql(dataset, profile)
-                : OutboundEdgesSql(dataset, profile);
-            var edgesSql = ApplyBlockedEdgeFilter(baseEdgesSql, blockedEdgeCount);
+            var edgesSql = ApplyBlockedEdgeFilter(ServiceAreaEdgesSql(dataset, profile, request), blockedEdgeCount);
 
             var polygons = new List<ServiceAreaPolygon>();
 
@@ -374,10 +373,10 @@ internal sealed class PgRoutingProvider : IRoutingProvider
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    // Breaks arrive in minutes (Esri defaultBreaks); convert to the
-                    // raw cost unit before passing as the pgr_drivingDistance cutoff.
-                    // The emitted polygon keeps the request-minute break values.
-                    var breakCost = RoutingCostUnitConverter.MinutesToCost(toBreak, _costUnit);
+                    // Time breaks arrive in minutes and are converted to the raw cost
+                    // unit for the pgr_drivingDistance cutoff; distance breaks are meters.
+                    // The emitted polygon keeps the requested break value.
+                    var breakCost = ServiceAreaBreakCost(request, toBreak);
                     var geometry = await SolveServiceAreaRingAsync(
                         session, dataset, vertexId.Value, breakCost, edgesSql, request.OutSrid, cancellationToken)
                         .ConfigureAwait(false);

@@ -198,6 +198,7 @@ internal static class ProtocolProfile
         ("serve.ogc-api-", "ogc-api", false),
         ("process.ogc-api-", "ogc-api", false),
         ("styling.ogc-api-", "ogc-api", false),
+        ("query.aggregate", "ogc-api", true),
         ("serve.wfs", "ogc-classic", true),
         ("serve.wms", "ogc-classic", true),
         ("serve.wmts", "ogc-classic", true),

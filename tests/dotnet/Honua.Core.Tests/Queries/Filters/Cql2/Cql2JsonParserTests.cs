@@ -296,6 +296,8 @@ public class Cql2JsonParserTests
         var spatial = (SpatialDistancePredicate)result;
         spatial.Operator.Should().Be(SpatialOperator.DWithin);
         spatial.Distance.Should().BeOfType<Literal>();
+        spatial.DistanceInMeters.Should().BeTrue("the vendor s_dwithin class reads the third argument as meters");
+        spatial.Geodesic.Should().BeTrue("the vendor class measures on the ellipsoid in every CRS");
     }
 
     [Trait("Tier", "Fast")]

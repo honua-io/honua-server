@@ -277,6 +277,12 @@ internal sealed record CapabilityManifestAnalysisLimits
     public required int MaxSpatialOperations { get; init; }
 
     public required int MaxJoins { get; init; }
+
+    public required int MaxAggregateFigures { get; init; }
+
+    public required int MaxAggregateGroups { get; init; }
+
+    public required int MaxAggregateHistogramBins { get; init; }
 }
 
 internal sealed record CapabilityManifestPublicationLimits

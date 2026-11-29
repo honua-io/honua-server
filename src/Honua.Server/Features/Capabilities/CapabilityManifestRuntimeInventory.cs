@@ -9,8 +9,22 @@ using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Plugins.Abstractions;
+using Honua.Routing.Features.Routing;
 
 namespace Honua.Server.Features.Capabilities;
+
+// Collaborators a host may not register; each is null when absent.
+internal sealed class CapabilityManifestOptionalServices(
+    IFeatureLockService? featureLockService = null,
+    ConsolePersistenceNotice? consolePersistence = null,
+    TravelTimeAreaService? travelTimeAreas = null)
+{
+    public IFeatureLockService? FeatureLockService { get; } = featureLockService;
+
+    public ConsolePersistenceNotice? ConsolePersistence { get; } = consolePersistence;
+
+    public TravelTimeAreaService? TravelTimeAreas { get; } = travelTimeAreas;
+}
 
 internal sealed class CapabilityManifestRuntimeInventory(
     IEnumerable<IBatchComputeBackend> batchBackends,
@@ -24,8 +38,7 @@ internal sealed class CapabilityManifestRuntimeInventory(
     IServiceProviderIsService serviceInventory,
     IFeatureOutputFormatRegistry outputFormats,
     ManifestRoutedCapabilityIndex routedCapabilities,
-    IFeatureLockService? featureLockService = null,
-    ConsolePersistenceNotice? consolePersistence = null)
+    CapabilityManifestOptionalServices optionalServices)
 {
     public ManifestRoutedCapabilityIndex RoutedCapabilities { get; } = routedCapabilities;
 
@@ -41,10 +54,10 @@ internal sealed class CapabilityManifestRuntimeInventory(
 
     public bool HasFieldCollectionSyncStore { get; } = fieldCollectionSyncStores.Any();
 
-    public bool HasSharedFeatureLockStore { get; } = featureLockService
+    public bool HasSharedFeatureLockStore { get; } = optionalServices.FeatureLockService
         is Collaboration.FeatureLocks.PostgresFeatureLockService;
 
-    public bool HasDurableConsoleContent { get; } = consolePersistence?.Durable == true;
+    public bool HasDurableConsoleContent { get; } = optionalServices.ConsolePersistence?.Durable == true;
 
     public bool FeatureLockAuthorizerConfigured { get; } = featureLockAuthorizers
         .Any(static authorizer => authorizer is not Collaboration.FeatureLocks.FailClosedFeatureLockAuthorizer);
@@ -56,6 +69,10 @@ internal sealed class CapabilityManifestRuntimeInventory(
     public string EnvironmentName { get; } = hostEnvironment.EnvironmentName;
 
     public bool HasFileImportService { get; } = serviceInventory.IsService(typeof(IFileImportService));
+
+    public async Task<bool> AreTravelTimeAreasAvailableAsync(CancellationToken cancellationToken)
+        => optionalServices.TravelTimeAreas is { } travelTimeAreas
+            && (await travelTimeAreas.DescribeAsync(cancellationToken).ConfigureAwait(false)).Available;
 
     public IReadOnlyCollection<PluginOutputFormatDescriptor> ActiveOutputFormats => outputFormats.HasFormats
         ? outputFormats.AdvertisedFormats : [];

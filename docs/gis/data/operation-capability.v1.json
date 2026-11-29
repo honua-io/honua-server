@@ -7,13 +7,13 @@
     "capabilities": "docs/gis/data/feature-catalog.json"
   },
   "summary": {
-    "operationCount": 553,
+    "operationCount": 554,
     "unresolvedCount": 0,
     "capabilityCount": 25,
     "perSpec": {
       "admin-api": 456,
       "ogc-api-coverages": 8,
-      "ogc-api-features": 19,
+      "ogc-api-features": 20,
       "ogc-api-maps": 10,
       "ogc-api-processes": 10,
       "ogc-api-tiles": 13,
@@ -42,7 +42,7 @@
       "scene.pointcloud-ingest": 1,
       "serve.3d-tiles-scene": 7,
       "serve.ogc-api-coverages": 8,
-      "serve.ogc-api-features": 18,
+      "serve.ogc-api-features": 19,
       "serve.ogc-api-maps": 10,
       "serve.ogc-api-tiles": 13,
       "serve.stac": 10
@@ -4728,6 +4728,16 @@
       "family": "OGC API Features",
       "maturity": "implemented",
       "catalogEntryId": "get-ogc-features-collections-collectionid"
+    },
+    {
+      "spec": "ogc-api-features",
+      "method": "POST",
+      "path": "/ogc/features/collections/{collectionId}/aggregate",
+      "operationId": null,
+      "capability": "serve.ogc-api-features",
+      "family": "OGC API Features",
+      "maturity": "implemented",
+      "catalogEntryId": "post-ogc-features-collections-collectionid-aggregate"
     },
     {
       "spec": "ogc-api-features",

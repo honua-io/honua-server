@@ -175,6 +175,8 @@ EOF
 # also has the complete ETS class in cite-evidence-report.yml. Exact equality
 # rejects unevidenced optional classes. OgcFeaturesTransactionTests exercises
 # create, replace, update, delete, and conditional writes;
+# OgcFeaturesCql2SpatialClassTests and the cql2 validator's spatial-class checks
+# exercise every function and literal type of the three spatial classes;
 # OgcFeaturesEnhancementsTests asserts the same declaration boundary.
 python3 - "$RESULTS_DIR/conformance.json" <<'PY'
 import json
@@ -188,6 +190,9 @@ expected = {
     "http://www.opengis.net/spec/cql2/1.0/conf/basic-cql2",
     "http://www.opengis.net/spec/cql2/1.0/conf/cql2-text",
     "http://www.opengis.net/spec/cql2/1.0/conf/cql2-json",
+    "http://www.opengis.net/spec/cql2/1.0/conf/basic-spatial-functions",
+    "http://www.opengis.net/spec/cql2/1.0/conf/basic-spatial-functions-plus",
+    "http://www.opengis.net/spec/cql2/1.0/conf/spatial-functions",
     "http://www.opengis.net/spec/ogcapi-features-4/1.0/conf/create-replace-delete",
     "http://www.opengis.net/spec/ogcapi-features-4/1.0/conf/update",
 }

@@ -77,7 +77,7 @@ internal sealed class AnonymousPressureAdmissionMiddleware(RequestDelegate next)
             "computeStatisticsHistograms" or "computeClassStatistics" or
             "aggregate" or "search" or "search.get" or "search.post" or "batch" or "create" or "update" or "delete" or "feature" or
             "coverage" or
-            "solveClosestFacility" or "solveServiceArea" or "solveRoute" or "submitJob" or "execute" or
+            "solveClosestFacility" or "solveServiceArea" or "solveTravelTimeAreas" or "solveRoute" or "submitJob" or "execute" or
             "mcp.rpc" or "wfs.getfeature" or "wfs.getpropertyvalue" or "wfs.transaction" or
             "wfs.lockfeature" or "wms.getmap" or "wms.getfeatureinfo" or
             "wcs.getcoverage" or "wps.execute" or "wmts.getfeatureinfo" or

@@ -17,6 +17,7 @@ internal sealed class UnavailableRoutingProvider : IRoutingProvider
         SupportsServiceArea: false)
     {
         SupportedTravelDirections = [],
+        SupportedServiceAreaImpedances = [],
     };
 
     public Task<RouteSolveResult> SolveRouteAsync(

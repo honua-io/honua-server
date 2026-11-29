@@ -18,6 +18,11 @@ public sealed record RoutingProviderCapabilities(
         ServiceAreaTravelDirection.ToFacility,
     ];
 
+    public IReadOnlyList<ServiceAreaImpedance> SupportedServiceAreaImpedances { get; init; } =
+    [
+        ServiceAreaImpedance.TravelTime,
+    ];
+
     public IReadOnlyList<RouteBarrierKind> SupportedBarrierKinds { get; init; } = [];
 
     public bool SupportsBarriers => SupportedBarrierKinds.Count > 0;

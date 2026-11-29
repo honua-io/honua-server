@@ -27,6 +27,7 @@ public static class ServiceCollectionExtensions
             .ValidateOnStart();
         services.AddSingleton<IValidateOptions<RoutingConfiguration>, RoutingConfigurationValidator>();
         services.AddSingleton<RoutingSolveCapacityLimiter>();
+        services.AddScoped<TravelTimeAreaService>();
 
         // Network-dataset registry: resolves the active dataset's
         // edge/vertex table names. Backed by the honua.network_datasets registry table

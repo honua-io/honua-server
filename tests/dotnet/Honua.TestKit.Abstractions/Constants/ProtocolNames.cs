@@ -97,6 +97,8 @@ public static class ProtocolNames
 
     public const string NAServer = "NAServer";
 
+    public const string Routing = "Routing";
+
     public const string VersionManagementServer = "VersionManagementServer";
 
     public const string Mcp = "Mcp";

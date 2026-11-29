@@ -261,6 +261,37 @@ internal static class RequestTelemetryClassifier
         return "metadata";
     }
 
+    private const string TravelTimeAreasPathSuffix = "/routing/travel-time-areas";
+
+    // The analytics routes use kebab-case on OGC API Features; the camelCase forms are kept for
+    // callers that address them by their FeatureServer operation names.
+    private static string? ResolveOgcFeaturesAnalyticsOperation(string path)
+    {
+        if (path.Contains("/clusters", StringComparison.OrdinalIgnoreCase))
+        {
+            return "queryClusters";
+        }
+
+        if (path.Contains("/spatialJoin", StringComparison.OrdinalIgnoreCase) ||
+            path.Contains("/spatial-join", StringComparison.OrdinalIgnoreCase))
+        {
+            return "spatialJoin";
+        }
+
+        if (path.Contains("/bufferAggregate", StringComparison.OrdinalIgnoreCase) ||
+            path.Contains("/buffer-aggregate", StringComparison.OrdinalIgnoreCase))
+        {
+            return "queryBufferAggregate";
+        }
+
+        if (path.Contains("/density", StringComparison.OrdinalIgnoreCase))
+        {
+            return "queryDensity";
+        }
+
+        return path.EndsWith("/aggregate", StringComparison.OrdinalIgnoreCase) ? "aggregate" : null;
+    }
+
     internal static string? ResolveOperation(HttpContext context)
     {
         if (context.Items.TryGetValue(OperationItemKey, out var operation) &&
@@ -323,9 +354,10 @@ internal static class RequestTelemetryClassifier
             return ResolvePrintingToolsOperation(path);
         }
 
-        if (path.Contains("/NAServer", StringComparison.OrdinalIgnoreCase))
+        if (path.Contains("/NAServer", StringComparison.OrdinalIgnoreCase) ||
+            path.EndsWith(TravelTimeAreasPathSuffix, StringComparison.OrdinalIgnoreCase))
         {
-            return ResolveNAServerOperation(path);
+            return ResolveRoutingOperation(path);
         }
 
         if (path.Contains("/GPServer", StringComparison.OrdinalIgnoreCase))
@@ -683,24 +715,9 @@ internal static class RequestTelemetryClassifier
                 return "batch";
             }
 
-            if (path.Contains("/clusters", StringComparison.OrdinalIgnoreCase))
+            if (ResolveOgcFeaturesAnalyticsOperation(path) is { } analyticsOperation)
             {
-                return "queryClusters";
-            }
-
-            if (path.Contains("/spatialJoin", StringComparison.OrdinalIgnoreCase))
-            {
-                return "spatialJoin";
-            }
-
-            if (path.Contains("/bufferAggregate", StringComparison.OrdinalIgnoreCase))
-            {
-                return "queryBufferAggregate";
-            }
-
-            if (path.Contains("/density", StringComparison.OrdinalIgnoreCase))
-            {
-                return "queryDensity";
+                return analyticsOperation;
             }
 
             if (path.Contains("/items/", StringComparison.OrdinalIgnoreCase))
@@ -797,8 +814,13 @@ internal static class RequestTelemetryClassifier
         return null;
     }
 
-    private static string ResolveNAServerOperation(string path)
+    private static string ResolveRoutingOperation(string path)
     {
+        if (path.EndsWith(TravelTimeAreasPathSuffix, StringComparison.OrdinalIgnoreCase))
+        {
+            return "solveTravelTimeAreas";
+        }
+
         if (path.Contains("/solveClosestFacility", StringComparison.OrdinalIgnoreCase))
         {
             return "solveClosestFacility";

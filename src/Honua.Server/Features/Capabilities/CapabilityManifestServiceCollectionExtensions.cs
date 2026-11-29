@@ -40,6 +40,7 @@ internal static class CapabilityManifestServiceCollectionExtensions
         // Keep the manifest resolvable there while preserving the canonical instance that
         // infrastructure startup registered and used to make provider-registration decisions.
         services.TryAddSingleton(_ => new WarehouseProviderDecisions(configuration));
+        services.AddScoped<CapabilityManifestOptionalServices>();
         services.AddScoped<CapabilityManifestRuntimeInventory>();
         services.AddScoped<ICapabilityManifestService, CapabilityManifestService>();
         return services;

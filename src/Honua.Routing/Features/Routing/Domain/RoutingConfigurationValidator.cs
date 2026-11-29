@@ -73,6 +73,8 @@ public sealed class RoutingConfigurationValidator : IValidateOptions<RoutingConf
             errors.Add("Routing:MaxSolvePairs must be greater than 0.");
         }
 
+        errors.AddRange(TravelTimeAreaLimitErrors(options));
+
         if (string.IsNullOrWhiteSpace(options.NetworkDatasetId))
         {
             errors.Add("Routing:NetworkDatasetId is required.");
@@ -87,5 +89,23 @@ public sealed class RoutingConfigurationValidator : IValidateOptions<RoutingConf
         return errors.Count == 0
             ? ValidateOptionsResult.Success
             : ValidateOptionsResult.Fail(errors);
+    }
+
+    private static IEnumerable<string> TravelTimeAreaLimitErrors(RoutingConfiguration options)
+    {
+        if (options.MaxTravelTimeAreaLimits <= 0)
+        {
+            yield return "Routing:MaxTravelTimeAreaLimits must be greater than 0.";
+        }
+
+        if (!double.IsFinite(options.MaxTravelTimeAreaMinutes) || options.MaxTravelTimeAreaMinutes <= 0)
+        {
+            yield return "Routing:MaxTravelTimeAreaMinutes must be a finite number greater than 0.";
+        }
+
+        if (!double.IsFinite(options.MaxTravelTimeAreaMeters) || options.MaxTravelTimeAreaMeters <= 0)
+        {
+            yield return "Routing:MaxTravelTimeAreaMeters must be a finite number greater than 0.";
+        }
     }
 }

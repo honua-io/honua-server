@@ -290,7 +290,11 @@ public sealed class Cql2JsonParser
                     throw new ArgumentException($"Spatial operator '{opValue}' requires three arguments");
                 }
 
-                return new SpatialDistancePredicate(spatialOperator, expressions[0], expressions[1], expressions[2]);
+                return new SpatialDistancePredicate(spatialOperator, expressions[0], expressions[1], expressions[2])
+                {
+                    DistanceInMeters = true,
+                    Geodesic = true,
+                };
             }
 
             if (expressions.Count != 2)

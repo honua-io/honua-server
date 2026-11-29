@@ -62,6 +62,12 @@ public sealed class SpatialAnalyticsAuthorizationTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.Security)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/aggregate")]
+    public Task Aggregate_ProtectedLayer_AnonymousRequestIsUnauthorized()
+        => AssertProtectedLayerPostAsync("/ogc/features/collections/0/aggregate");
+
+    [IntegrationTest]
+    [Operation(Operations.Security)]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryH3")]
     public async Task H3_ProtectedLayer_AnonymousRequestIsUnauthorized()
     {
