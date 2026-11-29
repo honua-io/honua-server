@@ -48,7 +48,7 @@ internal sealed partial class HonuaFeatureService
             ReplicaTokenBinding(layer, projection, http),
             (services.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow());
 
-        var source = new ReplicaSource(pagedReader, layer, projection);
+        var source = new ReplicaSource(reader, pagedReader, layer, projection);
         var page = new ReplicaReadPage(source, services.GetRequiredService<IChangeTracker>(),
             request.PageSize == 0 ? 100 : request.PageSize);
         var position = await ResolveReplicaPositionAsync(page, (request, tokens), cancellationToken).ConfigureAwait(false);
@@ -183,7 +183,7 @@ internal sealed partial class HonuaFeatureService
     {
         var (position, response) = output;
         var source = page.Source;
-        var result = await source.Reader.QueryPageAsync(source.Layer.StorageLayerId, source.Projection.Query with
+        var result = await source.PagedReader.QueryPageAsync(source.Layer.StorageLayerId, source.Projection.Query with
         {
             SqlFilter = new SqlFragment("objectid > @p0 AND objectid <= @p1", [position.Cursor, position.MaximumObjectId]),
             Limit = page.PageSize,
@@ -239,7 +239,7 @@ internal sealed partial class HonuaFeatureService
         var features = new Dictionary<long, Feature>();
         if (!upsertIds.IsEmpty)
         {
-            var result = await source.Reader.QueryPageAsync(source.Layer.StorageLayerId, source.Projection.Query with
+            var result = await source.PagedReader.QueryPageAsync(source.Layer.StorageLayerId, source.Projection.Query with
             {
                 Limit = upsertIds.Length,
                 ObjectIds = upsertIds
@@ -264,7 +264,8 @@ internal sealed partial class HonuaFeatureService
     private static RpcException UnsupportedReplicaLayer() =>
         new(new Status(StatusCode.FailedPrecondition, "Replica downloads require a managed PostGIS layer with standard object IDs and no row filters."));
 
-    private readonly record struct ReplicaSource(IPagedFeatureReader Reader, GrpcLayerContext Layer, QueryContext Projection);
+    private readonly record struct ReplicaSource(
+        IFeatureReader Reader, IPagedFeatureReader PagedReader, GrpcLayerContext Layer, QueryContext Projection);
 
     private readonly record struct ReplicaReadPage(ReplicaSource Source, IChangeTracker Tracker, int PageSize);
 }
