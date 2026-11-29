@@ -285,7 +285,7 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
     protected override string TranslateSpatialDistance(SpatialDistancePredicate spatial, FilterTranslationContext context)
     {
         var useGeography = IsGeographicContext(context);
-        if (useGeography &&
+        if ((useGeography || spatial.Geodesic) &&
             spatial.Operator == SpatialOperator.DWithin &&
             TranslateGeographicDWithinWithPrefilter(spatial, context) is { } indexedSql)
         {

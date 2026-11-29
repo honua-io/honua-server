@@ -37,6 +37,22 @@ Both encodings parse to the same expression tree; everything below is available 
 
 Geometry operands are WKT literals (`POINT`, `LINESTRING`, `POLYGON`, `MULTIPOINT`, `MULTILINESTRING`, `MULTIPOLYGON`, `GEOMETRYCOLLECTION`) or `BBOX(minx, miny, maxx, maxy)` in text, and GeoJSON geometry or `bbox` objects in JSON.
 
+The OGC API Features conformance declaration lists the three CQL2 spatial classes these predicates
+and literals cover: `basic-spatial-functions` (`S_INTERSECTS` with point and bbox literals),
+`basic-spatial-functions-plus` (`S_INTERSECTS` with every literal type above) and
+`spatial-functions` (all eight `S_` functions). `OgcFeaturesCql2SpatialClassTests` and the
+spatial-class checks of `scripts/conformance/ogcapi/cql2_validator.py` are the class evidence.
+
+### Distance predicates (vendor class)
+
+`S_DWITHIN(geometry, literal, distance)` and `S_BEYOND` are outside CQL2 1.0. The server declares
+them with the vendor conformance URI
+`http://honua.dev/spec/ogcapi-features/1.0/conf/cql2-s-dwithin`, so a client can check before
+writing one. The third argument is a distance in meters, measured on the ellipsoid. That holds on
+a projected collection too for `S_DWITHIN` between a property and a geometry literal; `S_BEYOND`
+and `S_DWITHIN` between two properties on a projected collection convert the meters to the CRS
+linear unit and measure in that plane.
+
 ### Temporal predicates
 
 All fifteen CQL2 temporal operators are supported: `T_AFTER`, `T_BEFORE`, `T_CONTAINS`, `T_DISJOINT`, `T_DURING`, `T_EQUALS`, `T_FINISHEDBY`, `T_FINISHES`, `T_INTERSECTS`, `T_MEETS`, `T_METBY`, `T_OVERLAPPEDBY`, `T_OVERLAPS`, `T_STARTEDBY`, `T_STARTS` (JSON: lowercase). Temporal literals: `DATE('2026-01-01')`, `TIMESTAMP('2026-01-01T00:00:00Z')`, `INTERVAL('2026-01-01', '2026-06-01')`.

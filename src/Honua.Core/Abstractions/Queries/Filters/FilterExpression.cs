@@ -34,6 +34,9 @@ public sealed record SpatialDistancePredicate(
 {
     // An explicit unit must be converted into the projected CRS unit; a unitless value stays in the layer unit.
     public bool DistanceInMeters { get; init; }
+
+    // Measured on the ellipsoid even when the layer is stored in a projected CRS.
+    public bool Geodesic { get; init; }
 }
 
 public sealed record TemporalPredicate(

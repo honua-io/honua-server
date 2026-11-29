@@ -424,6 +424,32 @@ public class PostgresSqlFilterTranslatorTests
     }
 
     [Fact]
+    public void Translate_GeodesicDistancePredicate_OnProjectedLayer_MeasuresOnTheEllipsoid()
+    {
+        var resource = CreateResource(new MetadataV2SpatialReference
+        {
+            Srid = 3857,
+            Crs = "EPSG:3857",
+            IsGeographic = false,
+        });
+        var spatial = new SpatialDistancePredicate(
+            SpatialOperator.DWithin,
+            new PropertyReference("geom"),
+            new GeometryLiteral([1, 2, 3, 4], 4326, "POINT(1 2)"),
+            new Literal(100, LiteralType.Number))
+        {
+            DistanceInMeters = true,
+            Geodesic = true,
+        };
+
+        var result = _translator.Translate(spatial, resource);
+
+        result.Sql.Should().Contain("\"geom\"::geometry &&");
+        result.Sql.Should().EndWith(" AND ST_DWithin(ST_Transform(\"geom\"::geometry, 4326)::geography, ST_GeomFromWKB(@p0, @p1)::geography, @p2))");
+        result.Parameters[2].Should().Be(100);
+    }
+
+    [Fact]
     public void Translate_GeodesicIntersects_OnGeographicLayer_UsesGeographyCasts()
     {
         // OData geo.intersects (Geodesic=true) over an Edm.Geography layer must
