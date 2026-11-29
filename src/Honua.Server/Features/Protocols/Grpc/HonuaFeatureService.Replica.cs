@@ -97,7 +97,7 @@ internal sealed partial class HonuaFeatureService
         var binding = await router.ResolveBindingAsync(layer.Snapshot, layer.Service, layer.Resource, layer.Publication,
             layer.StorageLayerId, FeatureProviderReadOperation.Query, cancellationToken).ConfigureAwait(false);
         if (binding.Connection is not null ||
-            !DataProviderNames.Postgis.Equals(binding.Provider.Name, StringComparison.OrdinalIgnoreCase) ||
+            !DataProviderNames.Postgis.Equals(binding.Provider.ProviderName, StringComparison.OrdinalIgnoreCase) ||
             !IsManagedReplicaMapping(binding.StorageMapping, layer.StorageLayerId) ||
             binding.StorageLayerId != layer.StorageLayerId ||
             binding.Provider is not IBindableFeatureDataProvider provider)
