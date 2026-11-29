@@ -45,6 +45,7 @@ anonymous GET /api/v{version:apiVersion}/open-data/datasets/{id}/schema.org
 anonymous GET /api/v{version:apiVersion}/open-data/stac
 anonymous GET /api/v{version:apiVersion}/open-data/stac/collections/{collectionId}
 anonymous GET /api/v{version:apiVersion}/open-data/stac/collections/{collectionId}/items/{itemId}
+anonymous GET /api/v{version:apiVersion}/routing/
 anonymous GET /api/v{version:apiVersion}/streaming/features
 anonymous GET /api/v{version:apiVersion}/streaming/features/capabilities
 # LiveStreamAuthorizationFilter requires and revalidates authentication; the jobs handler checks requester ownership.
@@ -217,6 +218,7 @@ anonymous POST /api/v{version:apiVersion}/admin/auth/providers/{providerKey}/tok
 anonymous POST /api/v{version:apiVersion}/admin/auth/session
 anonymous POST /api/v{version:apiVersion}/console/share/embed/{token}/redeem
 anonymous POST /api/v{version:apiVersion}/embed/analytics
+anonymous POST /api/v{version:apiVersion}/routing/travel-time-areas
 anonymous POST /csp-violation-report
 anonymous POST /elevation/{datasetId}/line-of-sight
 anonymous POST /elevation/{datasetId}/slice
@@ -230,6 +232,7 @@ anonymous POST /oauth/token
 anonymous POST /odata/$batch
 anonymous POST /odata/Features
 anonymous POST /odata/Layers({layerId:int})/Features
+anonymous POST /ogc/features/collections/{collectionId}/aggregate
 anonymous POST /ogc/features/collections/{collectionId}/buffer-aggregate
 anonymous POST /ogc/features/collections/{collectionId}/clusters
 anonymous POST /ogc/features/collections/{collectionId}/density
