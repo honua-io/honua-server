@@ -8,12 +8,15 @@ namespace Honua.Routing.Features.Routing.Providers;
 
 internal sealed partial class PgRoutingProvider
 {
+    private const int WgsSrid = 4326;
+
     public async Task<bool> IsNetworkAvailableAsync(CancellationToken cancellationToken = default)
     {
         try
         {
+            // Origins snap through a geography cast, so only a WGS 84 network can be solved.
             var dataset = await _datasetResolver.ResolveAsync(_networkDatasetId, cancellationToken).ConfigureAwait(false);
-            if (dataset is null)
+            if (dataset is not { Srid: WgsSrid })
             {
                 return false;
             }

@@ -43,7 +43,7 @@ internal sealed record TravelTimeAreasRequestBody
     public string? TravelMode { get; init; }
 }
 
-internal sealed record TravelTimeAreaOrigin(double Longitude, double Latitude);
+internal sealed record TravelTimeAreaOrigin(double? Longitude, double? Latitude);
 
 internal sealed record TravelTimeAreasResponse
 {

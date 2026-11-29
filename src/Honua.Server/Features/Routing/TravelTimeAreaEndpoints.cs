@@ -135,7 +135,7 @@ internal static class TravelTimeAreaEndpoints
             return (null, StandardErrorHelpers.CreateBadRequest(context, "The request body is not valid JSON."));
         }
 
-        if (body?.Origin is not { } origin)
+        if (body?.Origin is not { Longitude: not null, Latitude: not null } origin)
         {
             return (null, StandardErrorHelpers.CreateBadRequest(context, "origin with longitude and latitude is required."));
         }
@@ -152,7 +152,7 @@ internal static class TravelTimeAreaEndpoints
         TravelTimeAreasRequestBody body,
         TravelTimeAreaOrigin origin,
         (double[] Values, ServiceAreaImpedance Impedance) limits)
-        => new(new RoutePoint(origin.Longitude, origin.Latitude), limits.Values, limits.Impedance)
+        => new(new RoutePoint(origin.Longitude!.Value, origin.Latitude!.Value), limits.Values, limits.Impedance)
         {
             TravelMode = body.TravelMode,
         };

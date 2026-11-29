@@ -118,6 +118,8 @@ public sealed class TravelTimeAreaEndpointTests : IClassFixture<TravelTimeAreaEn
     [InlineData("""{"origin":{"longitude":-122.4,"latitude":37.7}}""")]
     [InlineData("""{"origin":{"longitude":-190,"latitude":37.7},"minutes":[5]}""")]
     [InlineData("""{"minutes":[5]}""")]
+    [InlineData("""{"origin":{},"minutes":[5]}""")]
+    [InlineData("""{"origin":{"longitude":-122.4},"minutes":[5]}""")]
     [InlineData("""{"origin":{"longitude":-122.4,"latitude":37.7},"minutes":[5],"travelMode":"teleport"}""")]
     [InlineData("""not json""")]
     public async Task Solve_OutOfBoundsRequest_IsRejected(string body)
