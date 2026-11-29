@@ -90,6 +90,7 @@ public sealed class OgcFeaturesAggregateTests : IClassFixture<WebAppFixture>
               "textSum": {"kind": "sum", "field": "name"},
               "unknownField": {"kind": "min", "field": "no_such_field"},
               "unknownKind": {"kind": "median", "field": "objectid"},
+              "nullFigure": null,
               "tooManyBins": {"kind": "histogram", "field": "objectid", "bins": 100000},
               "halfRange": {"kind": "histogram", "field": "objectid", "min": 1},
               "countOrderedDistinct": {"kind": "distinct", "field": "category", "orderBy": "count-desc"},
@@ -101,6 +102,7 @@ public sealed class OgcFeaturesAggregateTests : IClassFixture<WebAppFixture>
         ErrorCode(figures, "textSum").Should().Be("field-type-unsupported");
         ErrorCode(figures, "unknownField").Should().Be("field-not-found");
         ErrorCode(figures, "unknownKind").Should().Be("invalid-figure");
+        ErrorCode(figures, "nullFigure").Should().Be("invalid-figure");
         ErrorCode(figures, "tooManyBins").Should().Be("invalid-figure");
         ErrorCode(figures, "halfRange").Should().Be("invalid-figure");
         ErrorCode(figures, "countOrderedDistinct").Should().Be("invalid-figure");

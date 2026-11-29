@@ -95,6 +95,28 @@ public sealed class FeatureFigureBatchTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public async Task RunAsync_GroupedFigures_KeepWholeNumbersExactAndGroupTextAsStored()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryStatisticsAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<FeatureQuery>().GroupByFields!.Value[0] == "objectid"
+                ? Rows(new Dictionary<string, object?> { ["figure_value"] = 9_007_199_254_740_993m, ["figure_count"] = 1L })
+                : Rows(new Dictionary<string, object?> { ["zone"] = "R1", ["figure_count"] = 4L }));
+
+        var outcomes = await RunAsync(reader,
+            new FeatureFigureRequest("ids", FeatureFigureKind.Distinct) { Field = "objectid" },
+            new FeatureFigureRequest("zones", FeatureFigureKind.GroupedCount) { Field = "zone" });
+
+        outcomes[0].Should().BeOfType<DistinctFigureOutcome>().Which.Values.Should().Equal(9_007_199_254_740_993L);
+        outcomes[1].Should().BeOfType<GroupedFigureOutcome>().Which.Groups.Should().Equal(new FeatureFigureGroup("R1", 4));
+        await reader.Received(1).QueryStatisticsAsync(
+            LayerId,
+            Arg.Is<FeatureQuery>(query => query.GroupByFields!.Value[0] == "zone" && query.OutStatistics!.Value.Length == 1),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public async Task RunAsync_InvalidFigures_NeverReachTheStore()
     {
         var reader = Substitute.For<IFeatureReader>();

@@ -56,6 +56,8 @@ public static class FeatureFigureRules
             ? FeatureFigureOrder.ValueAscending
             : FeatureFigureOrder.CountDescending);
 
+    public static bool HasOrderedValues(MetadataV2FieldType type) => IsNumeric(type) || IsTemporal(type);
+
     private static bool IsNumeric(MetadataV2FieldType type)
         => type is MetadataV2FieldType.Integer
             or MetadataV2FieldType.BigInteger

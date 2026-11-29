@@ -8,7 +8,7 @@ namespace Honua.Protocols.Ogc.Api.Features.Models;
 
 internal sealed record AggregateRequest
 {
-    public Dictionary<string, AggregateFigureSpec>? Figures { get; init; }
+    public Dictionary<string, AggregateFigureSpec?>? Figures { get; init; }
 }
 
 internal sealed record AggregateFigureSpec

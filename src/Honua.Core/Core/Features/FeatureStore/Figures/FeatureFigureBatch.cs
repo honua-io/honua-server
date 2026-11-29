@@ -157,10 +157,13 @@ public sealed class FeatureFigureBatch(FeatureFigureSource source, MetadataV2Obj
         _ => ToNumberOrValue(raw),
     };
 
+    // Whole numbers stay integers so 64-bit keys keep every digit; fractions become doubles.
     private static object? ToNumberOrValue(object? raw) => raw switch
     {
         null => null,
-        decimal or double or float or long or int or short => Convert.ToDouble(raw, CultureInfo.InvariantCulture),
+        long or int or short => Convert.ToInt64(raw, CultureInfo.InvariantCulture),
+        decimal whole when whole == decimal.Truncate(whole) && whole is >= long.MinValue and <= long.MaxValue => (long)whole,
+        decimal or double or float => Convert.ToDouble(raw, CultureInfo.InvariantCulture),
         _ => raw,
     };
 
@@ -177,23 +180,23 @@ public sealed class FeatureFigureBatch(FeatureFigureSource source, MetadataV2Obj
         MetadataV2Field field,
         CancellationToken cancellationToken)
     {
-        // The group value is read back through MIN over its own group so it keeps the field's
-        // type and orders numerically, not as the stored text.
+        // A numeric or temporal group value is read back through MIN over its own group so it
+        // keeps the field's type and orders by value, not as stored text; other types group as is.
+        var typedValue = FeatureFigureRules.HasOrderedValues(field.Type);
+        var valueColumn = typedValue ? GroupValueAlias : field.Name;
         var query = _source.Query with
         {
-            OutStatistics =
-            [
-                Statistic(StatisticType.Count, FieldNames.ObjectId, GroupCountAlias),
-                Statistic(StatisticType.Min, field.Name, GroupValueAlias) with { FieldType = field.Type },
-            ],
+            OutStatistics = typedValue
+                ? [GroupCount, Statistic(StatisticType.Min, field.Name, GroupValueAlias) with { FieldType = field.Type }]
+                : [GroupCount],
             GroupByFields = [field.Name],
-            OrderBy = GroupOrdering(FeatureFigureRules.GroupOrder(figure)),
+            OrderBy = GroupOrdering(FeatureFigureRules.GroupOrder(figure), valueColumn),
             Limit = FeatureFigureRules.GroupLimit(figure),
         };
         var rows = await _source.Reader.QueryStatisticsAsync(_source.LayerId, query, cancellationToken).ConfigureAwait(false);
         var groups = rows
             .Select(row => new FeatureFigureGroup(
-                ToNumberOrValue(row.GetValueOrDefault(GroupValueAlias)),
+                ToNumberOrValue(row.GetValueOrDefault(valueColumn)),
                 Convert.ToInt64(row.GetValueOrDefault(GroupCountAlias) ?? 0L, CultureInfo.InvariantCulture)))
             .ToArray();
 
@@ -202,12 +205,14 @@ public sealed class FeatureFigureBatch(FeatureFigureSource source, MetadataV2Obj
             : new GroupedFigureOutcome(figure.Name, groups);
     }
 
-    private static ImmutableArray<OrderByClause> GroupOrdering(FeatureFigureOrder order) => order switch
+    private static StatisticDefinition GroupCount => Statistic(StatisticType.Count, FieldNames.ObjectId, GroupCountAlias);
+
+    private static ImmutableArray<OrderByClause> GroupOrdering(FeatureFigureOrder order, string valueColumn) => order switch
     {
-        FeatureFigureOrder.CountDescending => [new(GroupCountAlias, ascending: false), new(GroupValueAlias)],
-        FeatureFigureOrder.CountAscending => [new(GroupCountAlias), new(GroupValueAlias)],
-        FeatureFigureOrder.ValueDescending => [new(GroupValueAlias, ascending: false)],
-        _ => [new(GroupValueAlias)],
+        FeatureFigureOrder.CountDescending => [new(GroupCountAlias, ascending: false), new(valueColumn)],
+        FeatureFigureOrder.CountAscending => [new(GroupCountAlias), new(valueColumn)],
+        FeatureFigureOrder.ValueDescending => [new(valueColumn, ascending: false)],
+        _ => [new(valueColumn)],
     };
 
     private async Task<FeatureFigureOutcome> RunHistogramAsync(

@@ -47,9 +47,9 @@ internal static class AggregateFigureWire
         => name.Length is > 0 and <= MaxFigureNameLength
             && name.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-' or '.');
 
-    public static AggregateFigureParse ToRequest(string name, AggregateFigureSpec spec)
+    public static AggregateFigureParse ToRequest(string name, AggregateFigureSpec? spec)
     {
-        if (spec.Kind is null || !KindsByName.TryGetValue(spec.Kind, out var kind))
+        if (spec?.Kind is null || !KindsByName.TryGetValue(spec.Kind, out var kind))
         {
             return new AggregateFigureParse(null, $"kind must be one of: {string.Join(", ", KindsByName.Keys)}.");
         }

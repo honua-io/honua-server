@@ -121,11 +121,11 @@ internal sealed partial class OgcFeaturesQueryHandler
             return (null, StandardErrorHelpers.CreateBadRequest(context, listError));
         }
 
-        return (specs!.Select(pair => new RequestedFigure(pair.Key, pair.Value.Kind, AggregateFigureWire.ToRequest(pair.Key, pair.Value)))
+        return (specs!.Select(pair => new RequestedFigure(pair.Key, pair.Value?.Kind, AggregateFigureWire.ToRequest(pair.Key, pair.Value)))
             .ToArray(), null);
     }
 
-    private static async Task<(Dictionary<string, AggregateFigureSpec>? Specs, IResult? Error)> ReadFigureSpecsAsync(
+    private static async Task<(Dictionary<string, AggregateFigureSpec?>? Specs, IResult? Error)> ReadFigureSpecsAsync(
         HttpContext context,
         CancellationToken cancellationToken)
     {
@@ -146,7 +146,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         }
     }
 
-    private static string? RejectFigureList(Dictionary<string, AggregateFigureSpec> specs, FeatureFigureLimits limits)
+    private static string? RejectFigureList(Dictionary<string, AggregateFigureSpec?> specs, FeatureFigureLimits limits)
     {
         if (specs.Count == 0)
         {
