@@ -287,9 +287,9 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
         var useGeography = IsGeographicContext(context);
         if ((useGeography || spatial.Geodesic) &&
             spatial.Operator == SpatialOperator.DWithin &&
-            TranslateGeographicDWithinWithPrefilter(spatial, context) is { } indexedSql)
+            TranslateGeodesicDWithin(spatial, context) is { } geodesic)
         {
-            return indexedSql;
+            return useGeography ? $"({geodesic.Prefilter} AND {geodesic.Exact})" : geodesic.Exact;
         }
 
         var left = useGeography

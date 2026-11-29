@@ -424,7 +424,7 @@ public class PostgresSqlFilterTranslatorTests
     }
 
     [Fact]
-    public void Translate_GeodesicDistancePredicate_OnProjectedLayer_MeasuresOnTheEllipsoid()
+    public void Translate_GeodesicDistancePredicate_OnProjectedLayer_MeasuresOnTheEllipsoidWithoutAPlanarPrefilter()
     {
         var resource = CreateResource(new MetadataV2SpatialReference
         {
@@ -444,8 +444,7 @@ public class PostgresSqlFilterTranslatorTests
 
         var result = _translator.Translate(spatial, resource);
 
-        result.Sql.Should().Contain("\"geom\"::geometry &&");
-        result.Sql.Should().EndWith(" AND ST_DWithin(ST_Transform(\"geom\"::geometry, 4326)::geography, ST_GeomFromWKB(@p0, @p1)::geography, @p2))");
+        result.Sql.Should().Be("ST_DWithin(ST_Transform(\"geom\"::geometry, 4326)::geography, ST_GeomFromWKB(@p0, @p1)::geography, @p2)");
         result.Parameters[2].Should().Be(100);
     }
 

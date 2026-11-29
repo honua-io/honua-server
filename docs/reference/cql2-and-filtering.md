@@ -41,7 +41,9 @@ The OGC API Features conformance declaration lists the three CQL2 spatial classe
 and literals cover: `basic-spatial-functions` (`S_INTERSECTS` with point and bbox literals),
 `basic-spatial-functions-plus` (`S_INTERSECTS` with every literal type above) and
 `spatial-functions` (all eight `S_` functions). `OgcFeaturesCql2SpatialClassTests` and the
-spatial-class checks of `scripts/conformance/ogcapi/cql2_validator.py` are the class evidence.
+spatial-class checks of `scripts/conformance/ogcapi/cql2_validator.py` are the class evidence; both
+run against PostGIS-backed collections, and other feature providers may reject a predicate they
+cannot translate.
 
 ### Distance predicates (vendor class)
 
@@ -51,7 +53,9 @@ them with the vendor conformance URI
 writing one. The third argument is a distance in meters, measured on the ellipsoid. That holds on
 a projected collection too for `S_DWITHIN` between a property and a geometry literal; `S_BEYOND`
 and `S_DWITHIN` between two properties on a projected collection convert the meters to the CRS
-linear unit and measure in that plane.
+linear unit and measure in that plane. These distance semantics are the PostGIS provider's; a
+projected collection pays for the ellipsoid with a scan, since its planar index cannot bound a
+geodesic distance.
 
 ### Temporal predicates
 
