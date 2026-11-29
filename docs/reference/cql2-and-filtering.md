@@ -50,12 +50,9 @@ cannot translate.
 `S_DWITHIN(geometry, literal, distance)` and `S_BEYOND` are outside CQL2 1.0. The server declares
 them with the vendor conformance URI
 `http://honua.dev/spec/ogcapi-features/1.0/conf/cql2-s-dwithin`, so a client can check before
-writing one. The third argument is a distance in meters, measured on the ellipsoid. That holds on
-a projected collection too for `S_DWITHIN` between a property and a geometry literal; `S_BEYOND`
-and `S_DWITHIN` between two properties on a projected collection convert the meters to the CRS
-linear unit and measure in that plane. These distance semantics are the PostGIS provider's; a
-projected collection pays for the ellipsoid with a scan, since its planar index cannot bound a
-geodesic distance.
+writing one. The third argument is a distance in meters, measured on the ellipsoid in every CRS.
+On a projected collection the geometries are transformed to WGS 84 for the measurement, so the
+layer's planar index cannot narrow the scan. These are the PostGIS provider's semantics.
 
 ### Temporal predicates
 

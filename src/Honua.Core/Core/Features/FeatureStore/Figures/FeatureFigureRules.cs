@@ -58,6 +58,9 @@ public static class FeatureFigureRules
 
     public static bool HasOrderedValues(MetadataV2FieldType type) => IsNumeric(type) || IsTemporal(type);
 
+    public static bool IsWholeNumber(MetadataV2FieldType type)
+        => type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger;
+
     private static bool IsNumeric(MetadataV2FieldType type)
         => type is MetadataV2FieldType.Integer
             or MetadataV2FieldType.BigInteger

@@ -180,15 +180,12 @@ public sealed class FeatureFigureBatch(FeatureFigureSource source, MetadataV2Obj
         MetadataV2Field field,
         CancellationToken cancellationToken)
     {
-        // A numeric or temporal group value is read back through MIN over its own group so it
-        // keeps the field's type and orders by value, not as stored text; other types group as is.
-        var typedValue = FeatureFigureRules.HasOrderedValues(field.Type);
-        var columns = typedValue ? GroupColumns.ReadThroughMin(field.Name) : GroupColumns.ReadAsStored(field.Name);
+        var columns = GroupColumns.For(field);
         var query = _source.Query with
         {
-            OutStatistics = typedValue
-                ? [columns.CountStatistic, Statistic(StatisticType.Min, field.Name, columns.Value) with { FieldType = field.Type }]
-                : [columns.CountStatistic],
+            OutStatistics = columns.Order == field.Name
+                ? [columns.CountStatistic]
+                : [columns.CountStatistic, Statistic(StatisticType.Min, field.Name, columns.Order) with { FieldType = field.Type }],
             GroupByFields = [field.Name],
             OrderBy = GroupOrdering(FeatureFigureRules.GroupOrder(figure), columns),
             Limit = FeatureFigureRules.GroupLimit(figure),
@@ -196,7 +193,7 @@ public sealed class FeatureFigureBatch(FeatureFigureSource source, MetadataV2Obj
         var rows = await _source.Reader.QueryStatisticsAsync(_source.LayerId, query, cancellationToken).ConfigureAwait(false);
         var groups = rows
             .Select(row => new FeatureFigureGroup(
-                ToNumberOrValue(row.GetValueOrDefault(columns.Value)),
+                GroupValue(row.GetValueOrDefault(columns.Read), field),
                 Convert.ToInt64(row.GetValueOrDefault(columns.Count) ?? 0L, CultureInfo.InvariantCulture)))
             .ToArray();
 
@@ -205,28 +202,43 @@ public sealed class FeatureFigureBatch(FeatureFigureSource source, MetadataV2Obj
             : new GroupedFigureOutcome(figure.Name, groups);
     }
 
-    // Result columns are matched case-insensitively and the grouped field is a column too, so a
-    // statistic alias that equals the field's name would overwrite the group value.
-    private sealed record GroupColumns(string Count, string Value)
+    // Numeric and temporal groups order through MIN over their own group, because the stored
+    // value orders as text. Whole numbers are read from the group column itself: the statistics
+    // reader returns MIN as a double, which cannot hold every 64-bit integer. Result columns
+    // match case-insensitively, so no alias may equal the grouped field's name.
+    private sealed record GroupColumns(string Count, string Order, string Read)
     {
         public StatisticDefinition CountStatistic => Statistic(StatisticType.Count, FieldNames.ObjectId, Count);
 
-        public static GroupColumns ReadThroughMin(string groupField)
-            => new(AliasBesides(GroupCountAlias, groupField), AliasBesides(GroupValueAlias, groupField));
+        public static GroupColumns For(MetadataV2Field field)
+        {
+            var count = AliasBesides(GroupCountAlias, field.Name);
+            if (!FeatureFigureRules.HasOrderedValues(field.Type))
+            {
+                return new GroupColumns(count, field.Name, field.Name);
+            }
 
-        public static GroupColumns ReadAsStored(string groupField)
-            => new(AliasBesides(GroupCountAlias, groupField), groupField);
+            var minimum = AliasBesides(GroupValueAlias, field.Name);
+            return new GroupColumns(count, minimum, FeatureFigureRules.IsWholeNumber(field.Type) ? field.Name : minimum);
+        }
 
         private static string AliasBesides(string alias, string groupField)
             => string.Equals(alias, groupField, StringComparison.OrdinalIgnoreCase) ? $"{alias}_of_group" : alias;
     }
 
+    private static object? GroupValue(object? raw, MetadataV2Field field)
+        => FeatureFigureRules.IsWholeNumber(field.Type)
+            && raw is string text
+            && long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var whole)
+            ? whole
+            : ToNumberOrValue(raw);
+
     private static ImmutableArray<OrderByClause> GroupOrdering(FeatureFigureOrder order, GroupColumns columns) => order switch
     {
-        FeatureFigureOrder.CountDescending => [new(columns.Count, ascending: false), new(columns.Value)],
-        FeatureFigureOrder.CountAscending => [new(columns.Count), new(columns.Value)],
-        FeatureFigureOrder.ValueDescending => [new(columns.Value, ascending: false)],
-        _ => [new(columns.Value)],
+        FeatureFigureOrder.CountDescending => [new(columns.Count, ascending: false), new(columns.Order)],
+        FeatureFigureOrder.CountAscending => [new(columns.Count), new(columns.Order)],
+        FeatureFigureOrder.ValueDescending => [new(columns.Order, ascending: false)],
+        _ => [new(columns.Order)],
     };
 
     private async Task<FeatureFigureOutcome> RunHistogramAsync(

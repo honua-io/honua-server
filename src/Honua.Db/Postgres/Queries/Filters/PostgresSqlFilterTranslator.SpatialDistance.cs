@@ -56,13 +56,28 @@ internal partial class PostgresSqlFilterTranslator
             ? baseLiteralGeom
             : DatumTransformSql.BuildTransformExpression(baseLiteralGeom, context.Wkid, selection: null, fromSrid: operands.Geometry.Srid);
 
-        // The storage-CRS && envelope matches FeatureQueryBuilder.Spatial; it bounds the geodesic
-        // reach only while the stored geometry is in degrees, so projected layers skip it.
+        // Pair the exact geodesic ST_DWithin with a storage-CRS && envelope pre-filter
+        // (matching FeatureQueryBuilder.Spatial) so the GiST index prunes candidates first.
         var prefilter = FeatureQueryBuilder.BuildDistanceEnvelopePrefilter(
             columnGeom, storageFilterGeom, literalGeo, operands.DistanceMeters, context.Wkid);
         var left = operands.Order == DistanceOperandOrder.PropertyLeft ? columnGeo : literalGeo;
         var right = operands.Order == DistanceOperandOrder.PropertyLeft ? literalGeo : columnGeo;
         return new GeodesicDWithin(prefilter, $"ST_DWithin({left}, {right}, {distanceSql})");
+    }
+
+    // A projected layer reaches the ellipsoid through WGS 84; its planar index cannot bound the distance.
+    private string TranslateProjectedGeodesicDistance(SpatialDistancePredicate spatial, FilterTranslationContext context)
+    {
+        var wgs84Srid = SpatialReference.WGS84.Wkid;
+        var left = $"ST_Transform({TranslateGeometryExpression(spatial.Left, context)}, {wgs84Srid})::geography";
+        var right = $"ST_Transform({TranslateGeometryExpression(spatial.Right, context)}, {wgs84Srid})::geography";
+        var distance = TranslateExpression(spatial.Distance, context);
+        return spatial.Operator switch
+        {
+            SpatialOperator.DWithin => $"ST_DWithin({left}, {right}, {distance})",
+            SpatialOperator.Beyond => $"ST_Distance({left}, {right}) > {distance}",
+            _ => throw new NotSupportedException($"Spatial operator {spatial.Operator}"),
+        };
     }
 
     private static DistanceOperands? ExtractDistanceOperands(SpatialDistancePredicate spatial)

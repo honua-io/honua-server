@@ -101,7 +101,7 @@ public sealed class FeatureFigureBatchTests
         var reader = Substitute.For<IFeatureReader>();
         reader.QueryStatisticsAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .Returns(call => call.Arg<FeatureQuery>().GroupByFields!.Value[0] == "objectid"
-                ? Rows(new Dictionary<string, object?> { ["figure_value"] = 9_007_199_254_740_993m, ["figure_count"] = 1L })
+                ? Rows(new Dictionary<string, object?> { ["objectid"] = "9007199254740993", ["figure_value"] = 9_007_199_254_740_992d, ["figure_count"] = 1L })
                 : Rows(new Dictionary<string, object?> { ["zone"] = "R1", ["figure_count"] = 4L }));
 
         var outcomes = await RunAsync(reader,
