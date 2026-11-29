@@ -183,21 +183,21 @@ public sealed class FeatureFigureBatch(FeatureFigureSource source, MetadataV2Obj
         // A numeric or temporal group value is read back through MIN over its own group so it
         // keeps the field's type and orders by value, not as stored text; other types group as is.
         var typedValue = FeatureFigureRules.HasOrderedValues(field.Type);
-        var valueColumn = typedValue ? GroupValueAlias : field.Name;
+        var columns = typedValue ? GroupColumns.ReadThroughMin(field.Name) : GroupColumns.ReadAsStored(field.Name);
         var query = _source.Query with
         {
             OutStatistics = typedValue
-                ? [GroupCount, Statistic(StatisticType.Min, field.Name, GroupValueAlias) with { FieldType = field.Type }]
-                : [GroupCount],
+                ? [columns.CountStatistic, Statistic(StatisticType.Min, field.Name, columns.Value) with { FieldType = field.Type }]
+                : [columns.CountStatistic],
             GroupByFields = [field.Name],
-            OrderBy = GroupOrdering(FeatureFigureRules.GroupOrder(figure), valueColumn),
+            OrderBy = GroupOrdering(FeatureFigureRules.GroupOrder(figure), columns),
             Limit = FeatureFigureRules.GroupLimit(figure),
         };
         var rows = await _source.Reader.QueryStatisticsAsync(_source.LayerId, query, cancellationToken).ConfigureAwait(false);
         var groups = rows
             .Select(row => new FeatureFigureGroup(
-                ToNumberOrValue(row.GetValueOrDefault(valueColumn)),
-                Convert.ToInt64(row.GetValueOrDefault(GroupCountAlias) ?? 0L, CultureInfo.InvariantCulture)))
+                ToNumberOrValue(row.GetValueOrDefault(columns.Value)),
+                Convert.ToInt64(row.GetValueOrDefault(columns.Count) ?? 0L, CultureInfo.InvariantCulture)))
             .ToArray();
 
         return figure.Kind == FeatureFigureKind.Distinct
@@ -205,14 +205,28 @@ public sealed class FeatureFigureBatch(FeatureFigureSource source, MetadataV2Obj
             : new GroupedFigureOutcome(figure.Name, groups);
     }
 
-    private static StatisticDefinition GroupCount => Statistic(StatisticType.Count, FieldNames.ObjectId, GroupCountAlias);
-
-    private static ImmutableArray<OrderByClause> GroupOrdering(FeatureFigureOrder order, string valueColumn) => order switch
+    // Result columns are matched case-insensitively and the grouped field is a column too, so a
+    // statistic alias that equals the field's name would overwrite the group value.
+    private sealed record GroupColumns(string Count, string Value)
     {
-        FeatureFigureOrder.CountDescending => [new(GroupCountAlias, ascending: false), new(valueColumn)],
-        FeatureFigureOrder.CountAscending => [new(GroupCountAlias), new(valueColumn)],
-        FeatureFigureOrder.ValueDescending => [new(valueColumn, ascending: false)],
-        _ => [new(valueColumn)],
+        public StatisticDefinition CountStatistic => Statistic(StatisticType.Count, FieldNames.ObjectId, Count);
+
+        public static GroupColumns ReadThroughMin(string groupField)
+            => new(AliasBesides(GroupCountAlias, groupField), AliasBesides(GroupValueAlias, groupField));
+
+        public static GroupColumns ReadAsStored(string groupField)
+            => new(AliasBesides(GroupCountAlias, groupField), groupField);
+
+        private static string AliasBesides(string alias, string groupField)
+            => string.Equals(alias, groupField, StringComparison.OrdinalIgnoreCase) ? $"{alias}_of_group" : alias;
+    }
+
+    private static ImmutableArray<OrderByClause> GroupOrdering(FeatureFigureOrder order, GroupColumns columns) => order switch
+    {
+        FeatureFigureOrder.CountDescending => [new(columns.Count, ascending: false), new(columns.Value)],
+        FeatureFigureOrder.CountAscending => [new(columns.Count), new(columns.Value)],
+        FeatureFigureOrder.ValueDescending => [new(columns.Value, ascending: false)],
+        _ => [new(columns.Value)],
     };
 
     private async Task<FeatureFigureOutcome> RunHistogramAsync(

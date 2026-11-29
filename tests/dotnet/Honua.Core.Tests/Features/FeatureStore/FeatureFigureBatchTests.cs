@@ -27,6 +27,7 @@ public sealed class FeatureFigureBatchTests
             new MetadataV2Field { Name = "assessed", Type = MetadataV2FieldType.Double },
             new MetadataV2Field { Name = "owner_income", Type = MetadataV2FieldType.Double },
             new MetadataV2Field { Name = "zone", Type = MetadataV2FieldType.String },
+            new MetadataV2Field { Name = "figure_count", Type = MetadataV2FieldType.String },
         ],
     };
 
@@ -112,6 +113,28 @@ public sealed class FeatureFigureBatchTests
         await reader.Received(1).QueryStatisticsAsync(
             LayerId,
             Arg.Is<FeatureQuery>(query => query.GroupByFields!.Value[0] == "zone" && query.OutStatistics!.Value.Length == 1),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task RunAsync_FieldNamedLikeTheCountAlias_KeepsItsValuesApartFromTheCounts()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryStatisticsAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Rows(new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["figure_count"] = "north",
+                ["figure_count_of_group"] = 7L,
+            }));
+
+        var outcomes = await RunAsync(reader,
+            new FeatureFigureRequest("regions", FeatureFigureKind.GroupedCount) { Field = "figure_count" });
+
+        outcomes[0].Should().BeOfType<GroupedFigureOutcome>().Which.Groups.Should().Equal(new FeatureFigureGroup("north", 7));
+        await reader.Received(1).QueryStatisticsAsync(
+            LayerId,
+            Arg.Is<FeatureQuery>(query => query.OutStatistics!.Value.Single().OutStatisticFieldName == "figure_count_of_group"),
             Arg.Any<CancellationToken>());
     }
 
