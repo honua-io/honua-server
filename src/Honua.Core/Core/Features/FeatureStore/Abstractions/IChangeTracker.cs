@@ -57,6 +57,11 @@ public interface IChangeTracker
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(window);
+        if (window.PreserveIndividualChanges)
+        {
+            throw new NotSupportedException("This change tracker cannot return individual changes.");
+        }
+
         var changes = await GetChangesInWindowAsync(
             window.SinceGeneration, window.ThroughGeneration, window.LayerIds,
             excludeOriginReplicaId: null, cancellationToken).ConfigureAwait(false);

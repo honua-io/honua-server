@@ -102,6 +102,7 @@ public static class OperationRegistry
         // gRPC FeatureService methods (geospatial.v1.FeatureService)
         new(Grpc, "geospatial.v1.FeatureService/QueryFeatures"),
         new(Grpc, "geospatial.v1.FeatureService/QueryFeaturesStream"),
+        new(Grpc, "geospatial.v1.FeatureService/DownloadReplicaPage"),
         new(Grpc, "geospatial.v1.FeatureService/ApplyEdits"),
         new(Grpc, "geospatial.v1.FeatureService/ApplyServiceEdits"),
         new(Grpc, "geospatial.v1.FeatureService/QueryRelatedRecords"),

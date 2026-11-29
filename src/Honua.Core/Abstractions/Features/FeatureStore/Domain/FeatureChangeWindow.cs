@@ -3,7 +3,7 @@
 
 namespace Honua.Core.Features.FeatureStore.Domain;
 
-// A page of the collapsed changes in (SinceGeneration, ThroughGeneration], oldest first, at most Limit long.
+// A page of changes in (SinceGeneration, ThroughGeneration], oldest first, at most Limit long.
 public sealed record FeatureChangeWindow
 {
     public required long SinceGeneration { get; init; }
@@ -13,4 +13,7 @@ public sealed record FeatureChangeWindow
     public required int[] LayerIds { get; init; }
 
     public required int Limit { get; init; }
+
+    // Read individual journal entries in generation order, including all deletions.
+    public bool PreserveIndividualChanges { get; init; }
 }

@@ -81,7 +81,12 @@ internal sealed class PostgresChangeTracker : IChangeTracker
     {
         ArgumentNullException.ThrowIfNull(window);
         return GetChangesCoreAsync(
-            new ChangeLogRead(window.SinceGeneration, window.LayerIds) { ThroughGeneration = window.ThroughGeneration, Limit = window.Limit },
+            new ChangeLogRead(window.SinceGeneration, window.LayerIds)
+            {
+                ThroughGeneration = window.ThroughGeneration,
+                Limit = window.Limit,
+                PreserveIndividualChanges = window.PreserveIndividualChanges
+            },
             cancellationToken);
     }
 
@@ -96,7 +101,7 @@ internal sealed class PostgresChangeTracker : IChangeTracker
         }
 
         // Collapse multiple changes per (layer_id, objectid) into a single net operation:
-        //   - First op Insert + last op anything → if last is Delete, omit (no-op); else Insert
+        //   - First op Insert + last op anything → if last is Delete, omit; else Insert
         //   - First op Update/Delete + last op Delete → Delete
         //   - First op Update + last op Update → Update
         // The optional objectid filter is pushed into the change-log scan so a probe restricted to
@@ -107,7 +112,17 @@ internal sealed class PostgresChangeTracker : IChangeTracker
         // pre_image_change_id names the window's first change when it recorded the row image from before
         // that change (migration 121), i.e. the state a client synchronized up to the window start holds;
         // it is NULL when the window starts with an insert or the first change predates image capture.
-        const string sql = """
+        const string individualSql = """
+            SELECT change_id, generation, layer_id, objectid, public_objectid, operation,
+                   changed_at, origin_replica_id, NULL::bigint
+            FROM honua.feature_changes
+            WHERE generation > $1 AND generation <= $5 AND layer_id = ANY($2)
+              AND ($3::bigint[] IS NULL OR objectid = ANY($3) OR public_objectid = ANY($3))
+              AND ($4::text IS NULL OR origin_replica_id IS DISTINCT FROM $4)
+            ORDER BY generation
+            LIMIT $6
+            """;
+        const string collapsedSql = """
             WITH matched_objects AS MATERIALIZED (
                 SELECT DISTINCT layer_id, objectid
                 FROM honua.feature_changes
@@ -160,7 +175,7 @@ internal sealed class PostgresChangeTracker : IChangeTracker
             """;
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var command = new NpgsqlCommand(read.PreserveIndividualChanges ? individualSql : collapsedSql, connection);
 
         command.Parameters.AddWithValue(NpgsqlDbType.Bigint, read.SinceGeneration);
         command.Parameters.Add(new NpgsqlParameter { Value = read.LayerIds, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Integer });
@@ -213,5 +228,7 @@ internal sealed class PostgresChangeTracker : IChangeTracker
         public string? ExcludeOriginReplicaId { get; init; }
 
         public int? Limit { get; init; }
+
+        public bool PreserveIndividualChanges { get; init; }
     }
 }

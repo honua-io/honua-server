@@ -778,6 +778,7 @@ none POST /geospatial.v1.FeatureService/CommitAttachmentUpload
 none POST /geospatial.v1.FeatureService/DeleteAttachment
 none POST /geospatial.v1.FeatureService/DescribeLayer
 none POST /geospatial.v1.FeatureService/DescribeService
+none POST /geospatial.v1.FeatureService/DownloadReplicaPage
 none POST /geospatial.v1.FeatureService/GetAttachmentUrl
 none POST /geospatial.v1.FeatureService/ListAttachments
 none POST /geospatial.v1.FeatureService/QueryFeatures

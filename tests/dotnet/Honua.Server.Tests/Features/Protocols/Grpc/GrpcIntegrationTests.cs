@@ -384,7 +384,7 @@ public sealed partial class GrpcIntegrationTests(GrpcIntegrationTests.GrpcHost h
     }
 
     // The host is shared by the class: remove the added row so the seeded counts hold.
-    private async Task RemoveAddedFeatureAsync(long objectId)
+    private async Task RemoveAddedFeatureAsync(long objectId, long expectedRemainingFeatures = SeededFeatureCount)
     {
         var cleanup = new Proto.ApplyEditsRequest
         {
@@ -395,7 +395,7 @@ public sealed partial class GrpcIntegrationTests(GrpcIntegrationTests.GrpcHost h
         cleanup.Deletes.Add(objectId);
         (await _client.ApplyEditsAsync(cleanup, _headers)).DeleteResults.Should().ContainSingle()
             .Which.Success.Should().BeTrue();
-        (await _fixture.CountStoredFeaturesAsync(WebAppFixture.TestLayerId)).Should().Be(SeededFeatureCount);
+        (await _fixture.CountStoredFeaturesAsync(WebAppFixture.TestLayerId)).Should().Be(expectedRemainingFeatures);
     }
 
     [IntegrationTest]
