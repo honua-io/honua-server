@@ -31,6 +31,12 @@ public sealed class RoutingConfiguration
 
     public int MaxSolvePairs { get; set; } = 10_000;
 
+    public int MaxTravelTimeAreaLimits { get; set; } = 4;
+
+    public double MaxTravelTimeAreaMinutes { get; set; } = 60;
+
+    public double MaxTravelTimeAreaMeters { get; set; } = 50_000;
+
     public string NetworkDatasetId { get; set; } = "default";
 
     public RoutingCostUnit CostUnit { get; set; } = RoutingCostUnit.Minutes;

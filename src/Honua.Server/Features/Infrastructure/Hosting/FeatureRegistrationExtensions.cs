@@ -11,6 +11,7 @@ using Honua.Server.Features.Admin;
 using Honua.ControlPlane;
 using Honua.Ai.AnalysisContent;
 using Honua.Server.Features.Capabilities;
+using Honua.Server.Features.Routing;
 using Honua.Infrastructure.Capabilities;
 #if !HONUA_EXCLUDE_SCENE
 using Honua.Infrastructure.Scene;
@@ -368,6 +369,7 @@ internal static class FeatureRegistrationExtensions
 #else
         _ = lifecycleConfiguration;
 #endif
+        endpoints.MapTravelTimeAreaEndpoints();
         endpoints.MapNetworkDatasetAdminEndpoints();
         endpoints.MapNetworkTopologyEditAdminEndpoints();
         Honua.Server.Features.Admin.Routing.NetworkTopologyRebuildAdminEndpoints.MapNetworkTopologyRebuildAdminEndpoints(endpoints);

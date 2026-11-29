@@ -43,6 +43,7 @@ public static partial class EndpointRegistry
         .. OgcApiEndpoints,
         .. GeometryServerEndpoints,
         .. NetworkAnalystEndpoints,
+        .. RoutingEndpoints,
         .. OgcMapsStylesEndpoints,
         .. StaticMapEndpoints,
         .. GpServerEndpoints,

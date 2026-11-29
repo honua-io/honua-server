@@ -261,6 +261,8 @@ internal static class RequestTelemetryClassifier
         return "metadata";
     }
 
+    private const string TravelTimeAreasPathSuffix = "/routing/travel-time-areas";
+
     // The analytics routes use kebab-case on OGC API Features; the camelCase forms are kept for
     // callers that address them by their FeatureServer operation names.
     private static string? ResolveOgcFeaturesAnalyticsOperation(string path)
@@ -352,9 +354,10 @@ internal static class RequestTelemetryClassifier
             return ResolvePrintingToolsOperation(path);
         }
 
-        if (path.Contains("/NAServer", StringComparison.OrdinalIgnoreCase))
+        if (path.Contains("/NAServer", StringComparison.OrdinalIgnoreCase) ||
+            path.EndsWith(TravelTimeAreasPathSuffix, StringComparison.OrdinalIgnoreCase))
         {
-            return ResolveNAServerOperation(path);
+            return ResolveRoutingOperation(path);
         }
 
         if (path.Contains("/GPServer", StringComparison.OrdinalIgnoreCase))
@@ -811,8 +814,13 @@ internal static class RequestTelemetryClassifier
         return null;
     }
 
-    private static string ResolveNAServerOperation(string path)
+    private static string ResolveRoutingOperation(string path)
     {
+        if (path.EndsWith(TravelTimeAreasPathSuffix, StringComparison.OrdinalIgnoreCase))
+        {
+            return "solveTravelTimeAreas";
+        }
+
         if (path.Contains("/solveClosestFacility", StringComparison.OrdinalIgnoreCase))
         {
             return "solveClosestFacility";

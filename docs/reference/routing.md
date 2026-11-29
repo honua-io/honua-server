@@ -1,0 +1,73 @@
+---
+type: reference
+title: "Routing and drive-time areas"
+description: "The built-in routing service's description and drive-time (travel-time) areas: request and response shapes, limits, and how reachability is computed."
+resource: "honua://capability/routing.solve"
+---
+# Routing and drive-time areas
+
+The built-in routing service solves over the deployment's road network with pgRouting in the same
+PostGIS database. Route, service-area, closest-facility, OD cost matrix and location-allocation
+solves are served through the [GeoServices NAServer compatibility routes](protocols/geoservices-rest.md#naserver-network-analysis).
+Drive-time areas have their own JSON routes under `/api/v1/routing`.
+
+## Routes
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/v1/routing` | What the routing service computes for this caller, with its limits. |
+| POST | `/api/v1/routing/travel-time-areas` | One polygon per time or distance limit: the area reachable from one origin. |
+
+Both are anonymous. The solve needs the Pro `routing.solve` entitlement (`402` without it). The
+capability manifest (`GET /api/v1/capabilities/manifest`) lists `routing.travel-time-areas` as
+available only when the entitlement is active and the routing network can be solved; the
+description reports the same in `travelTimeAreas.available` and lists `isochrone` in
+`capabilities` only then.
+
+## Description
+
+| Field | Meaning |
+| --- | --- |
+| `provider` | Routing provider name, for example `pgrouting`. |
+| `capabilities` | `["isochrone"]` when this caller can request drive-time areas, otherwise empty. |
+| `travelTimeAreas.available` | The network is solvable and the entitlement is active. |
+| `travelTimeAreas.entitlementKey` | `routing.solve`. |
+| `travelTimeAreas.travelModes` | Travel modes the network dataset backs, for example `driving` and `walking`. |
+| `travelTimeAreas.limitKinds` | `minutes` and `meters`. |
+| `travelTimeAreas.maxLimits`, `maxMinutes`, `maxMeters` | Request bounds (below). |
+
+## Drive-time area request
+
+| Field | Meaning |
+| --- | --- |
+| `origin` | `{ "longitude": ..., "latitude": ... }` in WGS84. |
+| `minutes` | Travel-time limits in minutes. Give `minutes` or `meters`, not both. |
+| `meters` | Network-distance limits in meters. |
+| `travelMode` | One of `travelModes`. Defaults to `driving` when the network backs it. |
+
+The response lists `areas` in request order, each with its `minutes` or `meters` and a WGS84
+GeoJSON `geometry`. `geometry` is `null` when fewer than three network vertices are reachable
+within the limit, so no area can be drawn. `travelMode` echoes the mode solved.
+
+## Limits
+
+| Setting | Default | Bound |
+| --- | --- | --- |
+| `Routing:MaxTravelTimeAreaLimits` | 4 | Limits (polygons) per request. |
+| `Routing:MaxTravelTimeAreaMinutes` | 60 | Largest minute limit. |
+| `Routing:MaxTravelTimeAreaMeters` | 50000 | Largest meter limit. |
+
+Limits must be distinct and above zero; a request outside the bounds returns `400`. Solves share
+the routing service's concurrent-solve limiter, which answers `503` with `Retry-After` when it is
+full, and under database pressure anonymous solves receive a retryable `503` like the other
+analytics routes. A deployment without a solvable network (no pgRouting extension or no road
+network tables) returns `501`.
+
+## How an area is computed
+
+The origin snaps to the nearest network vertex. `pgr_drivingDistance` walks the network outward
+from that vertex and returns every vertex whose cumulative cost is within the limit: the travel
+profile's edge cost converted from minutes for `minutes`, or each edge's geodesic length in
+meters for `meters`, keeping the profile's closed directions. The area is the concave hull of the
+reachable vertices. An area is therefore an estimate of coverage: it follows the reachable
+network, not parcel or building boundaries.

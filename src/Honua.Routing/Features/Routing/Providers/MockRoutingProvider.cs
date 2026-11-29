@@ -33,6 +33,8 @@ internal sealed class MockRoutingProvider : IRoutingProvider
         // the geometry; only FromFacility is meaningfully distinct.
         SupportedTravelDirections = [ServiceAreaTravelDirection.FromFacility],
 
+        SupportedServiceAreaImpedances = [ServiceAreaImpedance.TravelTime, ServiceAreaImpedance.Distance],
+
         // The mock routes a straight line / symmetric buffer, so it cannot honour
         // barriers geometrically — advertise no barrier kinds (honest). It DOES
         // accept multiple named travel modes (it ignores the impedance difference,
@@ -103,9 +105,10 @@ internal sealed class MockRoutingProvider : IRoutingProvider
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                // Treat the break as minutes and convert to a buffer radius in
-                // degrees via the assumed average speed.
-                var radiusMeters = toBreak * MetersPerMinute;
+                // A time break becomes a radius through the assumed average speed.
+                var radiusMeters = request.Impedance == ServiceAreaImpedance.Distance
+                    ? toBreak
+                    : toBreak * MetersPerMinute;
                 var radiusDegrees = radiusMeters / MetersPerDegree;
 
                 var geometry = CirclePolygonGeoJson(facility, radiusDegrees);

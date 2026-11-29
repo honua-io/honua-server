@@ -75,6 +75,8 @@ internal sealed class CapabilityManifestService(
 
     internal const string AggregateCapabilityId = "query.aggregate";
 
+    internal const string TravelTimeAreasCapabilityId = "routing.travel-time-areas";
+
     private const string AuthorizationNotice =
         "Manifest availability is informational only; operation endpoints remain the source of truth for authorization, tenant, environment, license, and resource checks.";
 
@@ -137,6 +139,7 @@ internal sealed class CapabilityManifestService(
         capabilitiesList.Add(BuildBackgroundImportCapability(policyContext));
         capabilitiesList.Add(objectStoreCapability);
         capabilitiesList.Add(BuildAggregateCapability(policyContext));
+        capabilitiesList.Add(await BuildTravelTimeAreasCapabilityAsync(policyContext, cancellationToken).ConfigureAwait(false));
         capabilitiesList.AddRange(BuildFileFormatCapabilities(policyContext, request.Principal));
         var capabilities = ApplyCompiledProtocolProfile(capabilitiesList.ToArray());
         var packages = options.ManifestFromRegistry
@@ -1432,6 +1435,20 @@ internal sealed class CapabilityManifestService(
             context,
             configured: postgis,
             unavailableReasonOverride: postgis ? null : CapabilityReasonCodes.DependencyUnavailable);
+    }
+
+    private async Task<CapabilityManifestCapability> BuildTravelTimeAreasCapabilityAsync(
+        CapabilityPolicyContext context,
+        CancellationToken cancellationToken)
+    {
+        var networkAvailable = await runtimeInventory.AreTravelTimeAreasAvailableAsync(cancellationToken).ConfigureAwait(false);
+        return Capability(
+            TravelTimeAreasCapabilityId,
+            "routing",
+            context,
+            configured: networkAvailable,
+            unavailableReasonOverride: networkAvailable ? null : CapabilityReasonCodes.DependencyUnavailable,
+            entitlementKey: "routing.solve");
     }
 
     private static CapabilityManifestCapability[] StampRollbackTargets(

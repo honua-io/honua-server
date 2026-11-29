@@ -1,0 +1,70 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Data.Common;
+using Honua.Routing.Features.Routing.Domain;
+
+namespace Honua.Routing.Features.Routing.Providers;
+
+internal sealed partial class PgRoutingProvider
+{
+    public async Task<bool> IsNetworkAvailableAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var dataset = await _datasetResolver.ResolveAsync(_networkDatasetId, cancellationToken).ConfigureAwait(false);
+            if (dataset is null)
+            {
+                return false;
+            }
+
+            await using var session = await _sessionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
+            return await session.QuerySingleOrDefaultAsync(
+                    """
+                    SELECT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'pgr_drivingdistance')
+                        AND to_regclass(@edge_table) IS NOT NULL
+                        AND to_regclass(@vertex_table) IS NOT NULL
+                    """,
+                    static row => row.GetFieldValue<bool>(0),
+                    new Dictionary<string, object?>
+                    {
+                        ["edge_table"] = dataset.EdgeTable,
+                        ["vertex_table"] = dataset.VertexTable,
+                    },
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is DbException or InvalidOperationException)
+        {
+            _logger.NetworkProbeFailed(_networkDatasetId, exception);
+            return false;
+        }
+    }
+
+    // A distance area weighs each edge by its geodesic length in meters and keeps the profile's
+    // closed directions: a negative profile cost marks a direction the network does not allow.
+    private static string ServiceAreaEdgesSql(
+        NetworkDataset dataset,
+        RoutingTravelProfile profile,
+        ServiceAreaSolveRequest request)
+    {
+        var weighted = request.Impedance == ServiceAreaImpedance.Distance
+            ? profile with
+            {
+                ForwardCostColumn = EdgeLengthUnlessClosed(profile.ForwardCostColumn),
+                ReverseCostColumn = EdgeLengthUnlessClosed(profile.ReverseCostColumn),
+            }
+            : profile;
+        return request.TravelDirection == ServiceAreaTravelDirection.ToFacility
+            ? ReversedEdgesSql(dataset, weighted)
+            : OutboundEdgesSql(dataset, weighted);
+    }
+
+    private static string EdgeLengthUnlessClosed(string costColumn)
+        => $"CASE WHEN {costColumn} < 0 THEN -1 ELSE ST_Length(the_geom::geography) END";
+
+    private double ServiceAreaBreakCost(ServiceAreaSolveRequest request, double toBreak)
+        => request.Impedance == ServiceAreaImpedance.Distance
+            ? toBreak
+            : RoutingCostUnitConverter.MinutesToCost(toBreak, _costUnit);
+}

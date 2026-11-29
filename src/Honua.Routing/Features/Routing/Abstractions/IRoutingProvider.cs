@@ -14,6 +14,11 @@ public interface IRoutingProvider
     Task<RoutingProviderCapabilities> GetCapabilitiesAsync(CancellationToken cancellationToken = default)
         => Task.FromResult(Capabilities);
 
+    // Whether the network the provider solves over is present and solvable right now, as opposed
+    // to what the provider can do once it is.
+    Task<bool> IsNetworkAvailableAsync(CancellationToken cancellationToken = default)
+        => Task.FromResult(Capabilities.SupportsServiceArea);
+
     Task<RouteSolveResult> SolveRouteAsync(
         RouteSolveRequest request,
         CancellationToken cancellationToken = default);

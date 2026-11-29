@@ -367,6 +367,10 @@
       "capability": "identity.portal-sharing"
     },
     {
+      "family": "Routing HTTP",
+      "capability": "routing.solve"
+    },
+    {
       "family": "Capability Manifest HTTP",
       "capability": "discovery.capability-manifest"
     },

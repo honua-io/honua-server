@@ -3322,6 +3322,46 @@
       ]
     },
     {
+      "surfaceId": "routing-travel-time-areas",
+      "displayName": "Built-in routing service and drive-time areas",
+      "surfaceKind": "http-route-family",
+      "protocol": "Routing HTTP",
+      "canonicalIdentifier": "/api/v1/routing/**",
+      "parentSurfaceId": null,
+      "endpointPrefixes": [
+        "/api/v1/routing"
+      ],
+      "endpointExactMatches": [],
+      "endpointContains": [],
+      "operationKeys": [],
+      "proofs": [
+        {
+          "proofClass": "route-coverage",
+          "proofMechanism": "EndpointRegistry coverage and integration tests for the routing description and drive-time area solves, including request bounds and the entitlement gate.",
+          "executionLane": "ci:test-all+architecture",
+          "evidenceLocations": [
+            "src/Honua.Server/EndpointRegistry.Routing.cs",
+            "tests/dotnet/Honua.Server.Tests/Routing/TravelTimeAreaEndpointTests.cs"
+          ],
+          "ownerRepo": "honua-server",
+          "status": "implemented",
+          "linkedTicket": "#9879"
+        },
+        {
+          "proofClass": "scenario-depth",
+          "proofMechanism": "Drive-time areas over the pgRouting fixture road network contain the vertices reachable within each time or distance limit and exclude the unreachable ones.",
+          "executionLane": "nightly:routing-nightly",
+          "evidenceLocations": [
+            ".github/workflows/routing-nightly.yml",
+            "tests/dotnet/Honua.Server.Tests/Routing/TravelTimeAreaPgRoutingTests.cs"
+          ],
+          "ownerRepo": "honua-server",
+          "status": "implemented",
+          "linkedTicket": "#9879"
+        }
+      ]
+    },
+    {
       "surfaceId": "naserver-routing",
       "displayName": "GeoServices REST NAServer Routing",
       "surfaceKind": "http-route-family",

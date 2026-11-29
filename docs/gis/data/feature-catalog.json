@@ -5829,7 +5829,9 @@
         "Honua.Server.Tests.Features.Streaming.FeatureStreamSnapshotEndpointsTests.Manifest_ExposesImmutableDeploymentRevisionSeparatelyFromServerVersion",
         "Honua.Server.Tests.Features.Streaming.FeatureStreamSnapshotEndpointsTests.Manifest_RejectsMalformedDeploymentRevisionRatherThanEchoingIt",
         "Honua.Server.Tests.Import.ImportEndpointBackgroundRefusalTests.ForcedBackgroundImport_OnHostWithoutRunner_ReturnsTyped503BeforeStaging",
-        "Honua.Server.Tests.Import.ImportEndpointTests.CapabilityManifest_ObjectStore_IsListedWithTheS3Scheme"
+        "Honua.Server.Tests.Import.ImportEndpointTests.CapabilityManifest_ObjectStore_IsListedWithTheS3Scheme",
+        "Honua.Server.Tests.Routing.TravelTimeAreaEndpointTests.Manifest_DatabaseWithoutRoutingNetwork_ReportsTravelTimeAreasUnavailable",
+        "Honua.Server.Tests.Routing.TravelTimeAreaEndpointTests.Manifest_ProviderWithNetwork_AdvertisesTravelTimeAreas"
       ],
       "proof_ledger_surface": "capability-manifest",
       "maturity": "implemented",
@@ -6894,6 +6896,23 @@
       "proof_ledger_surface": "cloud-demo-services",
       "maturity": "experimental",
       "capability": "demo.showcase"
+    },
+    {
+      "id": "get-api-v1-routing",
+      "route": "/api/v1/routing",
+      "method": "GET",
+      "family": "Routing HTTP",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.Routing.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Routing.TravelTimeAreaEndpointTests.Describe_ProviderWithNetwork_AdvertisesIsochronesAndLimits",
+        "Honua.Server.Tests.Routing.TravelTimeAreaEndpointTests.Manifest_DatabaseWithoutRoutingNetwork_ReportsTravelTimeAreasUnavailable",
+        "Honua.Server.Tests.Routing.TravelTimeAreaEndpointTests.Solve_ProviderWithoutNetwork_ReturnsNotImplemented",
+        "Honua.Server.Tests.Routing.TravelTimeAreaEndpointTests.Solve_WithoutRoutingEntitlement_ReturnsPaymentRequiredAndDescribesItUnavailable"
+      ],
+      "proof_ledger_surface": "routing-travel-time-areas",
+      "maturity": "implemented",
+      "capability": "routing.solve"
     },
     {
       "id": "get-api-v1-streaming-features",
@@ -8725,6 +8744,7 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesCoreContractTests.GetItems_AtMaximumOffset_DoesNotAdvertiseUnreachableNextLink",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesCoreContractTests.GetItems_WithBboxOnNonSpatialCollection_MatchesAllFeatures",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesCoreContractTests.GetItems_WithDatetimeOnNonTemporalCollection_MatchesAllFeatures",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesCql2SpatialClassTests.GetItems_SpatialClassFilter_MatchesKnownFeaturesInBothEncodings",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesCsvHeaderTests.Csv_PagedOrFilteredRows_PreservesObjectIdAssociation",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesCsvHeaderTests.Csv_ProjectedProperties_OnlyIncludesRequestedObjectId",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesCsvHeaderTests.Csv_WithIdProperty_PreservesIdentifierAndProperty",
@@ -8910,6 +8930,7 @@
         "Honua.Server.Tests.Comprehensive.TestQualityValidationTests.TestCoverage_CriticalEndpoints_AreFullyCovered",
         "Honua.Server.Tests.Features.API.EndpointCoverageTests.OgcApi_GetConformance_ShouldReturnConformanceClasses",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesClientDiscoveryTests.FilterDiscovery_AdvertisesImplementedLanguages_AndFiltersSeededValues",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesCql2SpatialClassTests.GetConformance_DeclaresMeterDistanceVendorClass",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesEnhancementsTests.GetConformance_AdvertisesOnlyEvidenceBackedFeaturesClasses",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesEnhancementsTests.GetConformance_DoesNotAdvertiseGmlSf0",
         "Honua.Server.Tests.OgcFeaturesEndpointTests.GetConformance_ReturnsCacheHeaders",
@@ -13844,6 +13865,8 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.OgcClassicFeatureInfoHiddenFieldTests.Wms_FilterOnVisibleField_StillApplies",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.OgcClassicFeatureInfoHiddenFieldTests.Wms_GetFeatureInfo_OmitsHiddenFields",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.OgcClassicWmsCapabilitiesRobustnessTests.Wms_GetCapabilities_TimeLayerWithEpochMillisValues_Returns200",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.OgcClassicWmsCqlTests.Wms_GetFeatureInfo_CqlFilterAndHtml_FiltersPostGisRowsAndSanitizesErrors",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.OgcClassicWmsCqlTests.Wms_GetMap_CqlFilterAndPng8_RendersOnlyMatchingPostGisRows",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.OgcClassicWmsExceptionMappingTests.Wms_GetCapabilities_WhenMetadataProviderFails_Returns500ServiceExceptionReport",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.OgcClassicWmsFilterCrsTests.Wms_GetFeatureInfo_FilterGeometryWithoutSrsName_UsesLayerCrs",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.OgcClassicWmsLayerBoundsTests.Wms_GetFeatureInfo_DuplicateQueryLayers_QueriesFeatureReaderOnce",
@@ -16967,6 +16990,7 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_GetFeatureById_NonNumericQualifiedId_ReturnsInvalidParameterValue",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_GetFeature_BboxInWebMercator_ReturnsFeatures",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_GetFeature_BboxWithoutSrsName_UsesLayerAxisOrder",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_GetFeature_CqlFilter_FiltersMatchingAndNonMatchingRowsInPostGis",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_GetFeature_DateTimeAttribute_UsesXmlSchemaOffsetLexicalForm",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_GetFeature_DefaultGmlOutput_ReturnsFeatureCollection",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_GetFeature_GeoJsonOutput_ReturnsFeatureCollection",
@@ -22226,6 +22250,24 @@
       "capability": "admin.control-plane"
     },
     {
+      "id": "post-api-v1-routing-travel-time-areas",
+      "route": "/api/v1/routing/travel-time-areas",
+      "method": "POST",
+      "family": "Routing HTTP",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.Routing.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Routing.TravelTimeAreaEndpointTests.Solve_MeterLimits_ReportsMeters",
+        "Honua.Server.Tests.Routing.TravelTimeAreaEndpointTests.Solve_MinuteLimits_ReturnsOnePolygonPerLimitInRequestOrder",
+        "Honua.Server.Tests.Routing.TravelTimeAreaEndpointTests.Solve_OutOfBoundsRequest_IsRejected",
+        "Honua.Server.Tests.Routing.TravelTimeAreaEndpointTests.Solve_ProviderWithoutNetwork_ReturnsNotImplemented",
+        "Honua.Server.Tests.Routing.TravelTimeAreaEndpointTests.Solve_WithoutRoutingEntitlement_ReturnsPaymentRequiredAndDescribesItUnavailable"
+      ],
+      "proof_ledger_surface": "routing-travel-time-areas",
+      "maturity": "implemented",
+      "capability": "routing.solve"
+    },
+    {
       "id": "post-api-v1-streaming-conformance-runs",
       "route": "/api/v1/streaming/conformance/runs",
       "method": "POST",
@@ -23072,6 +23114,26 @@
       "proof_ledger_surface": "odata-v4",
       "maturity": "implemented",
       "capability": "serve.odata"
+    },
+    {
+      "id": "post-ogc-features-collections-collectionid-aggregate",
+      "route": "/ogc/features/collections/{collectionId}/aggregate",
+      "method": "POST",
+      "family": "OGC API Features",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesAggregateTests.Aggregate_EveryFigureKind_ReturnsEachByName",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesAggregateTests.Aggregate_FailingFigures_AreReportedWithoutFailingTheOthers",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesAggregateTests.Aggregate_FilterAndBbox_ApplyToEveryFigure",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesAggregateTests.Aggregate_HistogramWithBounds_PutsTheUpperBoundInTheLastBin",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesAggregateTests.Aggregate_PermanentLayerFilter_LimitsEveryFigure",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesAggregateTests.Aggregate_RequestBounds_AreRejectedAsAWhole",
+        "Honua.Server.Tests.Features.SpatialAnalytics.SpatialAnalyticsAuthorizationTests.Aggregate_ProtectedLayer_AnonymousRequestIsUnauthorized"
+      ],
+      "proof_ledger_surface": "ogc-api-features",
+      "maturity": "implemented",
+      "capability": "serve.ogc-api-features"
     },
     {
       "id": "post-ogc-features-collections-collectionid-buffer-aggregate",
