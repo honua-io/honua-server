@@ -100,6 +100,18 @@ internal sealed class PostgresChangeTracker : IChangeTracker
             return [];
         }
 
+        // The native replica reads DEFAULT, so edits in a branch overlay cannot produce its tombstones.
+        const string individualSql = """
+            SELECT change_id, generation, layer_id, objectid, public_objectid, operation,
+                   changed_at, origin_replica_id, NULL::bigint
+            FROM honua.feature_changes
+            WHERE generation > $1 AND generation <= $5 AND layer_id = ANY($2) AND version_id IS NULL
+              AND ($3::bigint[] IS NULL OR objectid = ANY($3) OR public_objectid = ANY($3))
+              AND ($4::text IS NULL OR origin_replica_id IS DISTINCT FROM $4)
+            ORDER BY generation
+            LIMIT $6
+            """;
+
         // Collapse multiple changes per (layer_id, objectid) into a single net operation:
         //   - First op Insert + last op anything → if last is Delete, omit; else Insert
         //   - First op Update/Delete + last op Delete → Delete
@@ -112,16 +124,6 @@ internal sealed class PostgresChangeTracker : IChangeTracker
         // pre_image_change_id names the window's first change when it recorded the row image from before
         // that change (migration 121), i.e. the state a client synchronized up to the window start holds;
         // it is NULL when the window starts with an insert or the first change predates image capture.
-        const string individualSql = """
-            SELECT change_id, generation, layer_id, objectid, public_objectid, operation,
-                   changed_at, origin_replica_id, NULL::bigint
-            FROM honua.feature_changes
-            WHERE generation > $1 AND generation <= $5 AND layer_id = ANY($2)
-              AND ($3::bigint[] IS NULL OR objectid = ANY($3) OR public_objectid = ANY($3))
-              AND ($4::text IS NULL OR origin_replica_id IS DISTINCT FROM $4)
-            ORDER BY generation
-            LIMIT $6
-            """;
         const string collapsedSql = """
             WITH matched_objects AS MATERIALIZED (
                 SELECT DISTINCT layer_id, objectid

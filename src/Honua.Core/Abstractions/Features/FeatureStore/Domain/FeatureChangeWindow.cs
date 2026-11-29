@@ -14,6 +14,6 @@ public sealed record FeatureChangeWindow
 
     public required int Limit { get; init; }
 
-    // Read individual journal entries in generation order, including all deletions.
+    // Read individual DEFAULT-branch journal entries in generation order, including all deletions.
     public bool PreserveIndividualChanges { get; init; }
 }
