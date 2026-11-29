@@ -37,6 +37,11 @@ internal sealed partial class HonuaFeatureService
         await EnsureReadAccessAsync(context, layer.Service, layer.Resource).ConfigureAwait(false);
 
         var reader = await ResolveReplicaReaderAsync(layer, services, cancellationToken).ConfigureAwait(false);
+        if (reader is not IPagedFeatureReader pagedReader)
+        {
+            throw UnsupportedReplicaLayer();
+        }
+
         var tracker = services.GetRequiredService<IChangeTracker>();
         var projection = await CreateQueryContextAsync(
             new Proto.QueryFeaturesRequest { ReturnGeometry = true }, layer, services, cancellationToken).ConfigureAwait(false);
@@ -55,7 +60,7 @@ internal sealed partial class HonuaFeatureService
             throw new RpcException(new Status(StatusCode.FailedPrecondition, "The committed change horizon moved backwards. Reinitialize the replica."));
         }
 
-        var page = new ReplicaReadPage(reader, tracker, layer, projection, position,
+        var page = new ReplicaReadPage(pagedReader, tracker, layer, projection, position,
             request.PageSize == 0 ? 100 : request.PageSize);
         var response = new Proto.DownloadReplicaPageResponse
         {
@@ -159,7 +164,7 @@ internal sealed partial class HonuaFeatureService
     private static async Task<long?> ReadSnapshotPageAsync(ReplicaReadPage page,
         Proto.DownloadReplicaPageResponse response, CancellationToken cancellationToken)
     {
-        var result = await page.Reader.QueryAsync(page.Layer.StorageLayerId, page.Projection.Query with
+        var result = await page.Reader.QueryPageAsync(page.Layer.StorageLayerId, page.Projection.Query with
         {
             SqlFilter = new SqlFragment("objectid > @p0 AND objectid <= @p1", [page.Position.Cursor, page.Position.MaximumObjectId]),
             Limit = page.PageSize,
@@ -193,7 +198,7 @@ internal sealed partial class HonuaFeatureService
         var features = new Dictionary<long, Feature>();
         if (!upsertIds.IsEmpty)
         {
-            var result = await page.Reader.QueryAsync(page.Layer.StorageLayerId, page.Projection.Query with
+            var result = await page.Reader.QueryPageAsync(page.Layer.StorageLayerId, page.Projection.Query with
             {
                 Limit = upsertIds.Length,
                 ObjectIds = upsertIds
@@ -230,6 +235,6 @@ internal sealed partial class HonuaFeatureService
     private static RpcException UnsupportedReplicaLayer() =>
         new(new Status(StatusCode.FailedPrecondition, "Replica downloads require a managed PostGIS layer with standard object IDs and no row filters."));
 
-    private readonly record struct ReplicaReadPage(IFeatureReader Reader, IChangeTracker Tracker, GrpcLayerContext Layer,
+    private readonly record struct ReplicaReadPage(IPagedFeatureReader Reader, IChangeTracker Tracker, GrpcLayerContext Layer,
         QueryContext Projection, ReplicaPosition Position, int PageSize);
 }
