@@ -1,11 +1,13 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json;
 using FluentAssertions;
 using Grpc.Core;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Infrastructure;
 using Npgsql;
 using Proto = Geospatial.V1;
 
@@ -165,6 +167,44 @@ public sealed partial class GrpcIntegrationTests
         var stale = await Assert.ThrowsAsync<RpcException>(
             async () => await _client.DownloadReplicaPageAsync(request, _headers));
         stale.StatusCode.Should().Be(StatusCode.FailedPrecondition);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /geospatial.v1.FeatureService/DownloadReplicaPage")]
+    [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/DownloadReplicaPage")]
+    public async Task DownloadReplicaPage_RejectsSameNamedTableOutsideManagedStorage()
+    {
+        var externalSchema = $"replica_external_{Guid.NewGuid():N}";
+        var request = ReplicaRequest();
+        var originalBindings = _fixture.GetCurrentV2GraphSnapshot().Graph.StorageBindings;
+        await _fixture.Postgres.CreateSchemaUnderLockAsync(externalSchema);
+        try
+        {
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync(
+                $"CREATE TABLE {externalSchema}.features (LIKE \"{_fixture.CurrentSchema}\".features INCLUDING ALL)");
+            _fixture.MutateV2Graph(graph => graph with
+            {
+                StorageBindings = graph.StorageBindings.Select(binding => binding.StorageLayerId == request.LayerId
+                    ? binding with
+                    {
+                        Locator = $"{externalSchema}.features",
+                        Options = new Dictionary<string, JsonElement>(binding.Options)
+                        {
+                            ["schemaName"] = JsonSerializer.SerializeToElement(externalSchema)
+                        }
+                    }
+                    : binding).ToArray()
+            });
+            var failure = await Assert.ThrowsAsync<RpcException>(
+                async () => await _client.DownloadReplicaPageAsync(request, _headers));
+            failure.StatusCode.Should().Be(StatusCode.FailedPrecondition);
+        }
+        finally
+        {
+            _fixture.MutateV2Graph(graph => graph with { StorageBindings = originalBindings });
+            await _fixture.Postgres.DropSchemaAsync(externalSchema);
+        }
     }
 
     private static Proto.DownloadReplicaPageRequest ReplicaRequest() => new()

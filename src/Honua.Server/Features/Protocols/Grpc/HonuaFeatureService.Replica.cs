@@ -125,13 +125,19 @@ internal sealed partial class HonuaFeatureService
             throw UnsupportedReplicaLayer();
         }
 
-        return provider.CreateReaderForBinding(binding);
+        var reader = provider.CreateReaderForBinding(binding);
+        if (reader is not IBranchVersioningFeatureReader managedReader ||
+            !await managedReader.SupportsBranchVersioningAsync(cancellationToken).ConfigureAwait(false))
+        {
+            throw UnsupportedReplicaLayer();
+        }
+
+        return reader;
     }
 
     private static bool IsManagedReplicaMapping(FeatureStorageMapping mapping, int layerId) =>
         !mapping.IsSourceBacked &&
         string.Equals(mapping.TableName, FeatureStorageMapping.ManagedFeaturesTableName, StringComparison.Ordinal) &&
-        (string.IsNullOrEmpty(mapping.SchemaName) || string.Equals(mapping.SchemaName, "honua", StringComparison.Ordinal)) &&
         string.IsNullOrEmpty(mapping.CatalogName) &&
         string.IsNullOrEmpty(mapping.DatabaseName) &&
         string.Equals(mapping.PrimaryKeyColumn, FieldNames.ObjectId, StringComparison.Ordinal) &&
