@@ -42,33 +42,48 @@ internal sealed partial class HonuaFeatureService
             throw UnsupportedReplicaLayer();
         }
 
-        var tracker = services.GetRequiredService<IChangeTracker>();
         var projection = await CreateQueryContextAsync(
             new Proto.QueryFeaturesRequest { ReturnGeometry = true }, layer, services, cancellationToken).ConfigureAwait(false);
         var tokens = new GrpcReplicaTokens(services.GetRequiredService<IDataProtectionProvider>(),
             ReplicaTokenBinding(layer, projection, http),
             (services.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow());
 
-        var horizon = await tracker.GetCurrentGenerationAsync(cancellationToken).ConfigureAwait(false);
+        var source = new ReplicaSource(pagedReader, layer, projection);
+        var page = new ReplicaReadPage(source, services.GetRequiredService<IChangeTracker>(),
+            request.PageSize == 0 ? 100 : request.PageSize);
+        var position = await ResolveReplicaPositionAsync(page, (request, tokens), cancellationToken).ConfigureAwait(false);
+        return await ReadReplicaResponseAsync(page, (position, tokens), cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<ReplicaPosition> ResolveReplicaPositionAsync(ReplicaReadPage page,
+        (Proto.DownloadReplicaPageRequest Request, GrpcReplicaTokens Tokens) input, CancellationToken cancellationToken)
+    {
+        var (request, tokens) = input;
+        var horizon = await page.Tracker.GetCurrentGenerationAsync(cancellationToken).ConfigureAwait(false);
         var position = request.HasPageToken
             ? tokens.DecodePage(request.PageToken)
             : request.HasCheckpoint
-                ? new ReplicaPosition(false, horizon, tokens.DecodeCheckpoint(request.Checkpoint), 0)
-                : await StartSnapshotAsync(reader, layer.StorageLayerId, projection.Query, horizon, cancellationToken).ConfigureAwait(false);
+                ? new ReplicaPosition(ReplicaTokenKind.Delta, horizon, tokens.DecodeCheckpoint(request.Checkpoint))
+                : await StartSnapshotAsync(page.Source, horizon, cancellationToken).ConfigureAwait(false);
         if (position.ThroughGeneration > horizon || (!position.IsSnapshot && position.Cursor > position.ThroughGeneration))
         {
             throw new RpcException(new Status(StatusCode.FailedPrecondition, "The committed change horizon moved backwards. Reinitialize the replica."));
         }
 
-        var page = new ReplicaReadPage(pagedReader, tracker, layer, projection, position,
-            request.PageSize == 0 ? 100 : request.PageSize);
+        return position;
+    }
+
+    private static async Task<Proto.DownloadReplicaPageResponse> ReadReplicaResponseAsync(ReplicaReadPage page,
+        (ReplicaPosition Position, GrpcReplicaTokens Tokens) continuation, CancellationToken cancellationToken)
+    {
+        var (position, tokens) = continuation;
         var response = new Proto.DownloadReplicaPageResponse
         {
-            SpatialReference = GrpcConversionHelpers.ToProtoSpatialReference(projection.ResponseSpatialReference)
+            SpatialReference = GrpcConversionHelpers.ToProtoSpatialReference(page.Source.Projection.ResponseSpatialReference)
         };
         var next = position.IsSnapshot
-            ? await ReadSnapshotPageAsync(page, response, cancellationToken).ConfigureAwait(false)
-            : await ReadDeltaPageAsync(page, response, cancellationToken).ConfigureAwait(false);
+            ? await ReadSnapshotPageAsync(page, (position, response), cancellationToken).ConfigureAwait(false)
+            : await ReadDeltaPageAsync(page, (position, response), cancellationToken).ConfigureAwait(false);
 
         if (next is long cursor)
         {
@@ -150,67 +165,62 @@ internal sealed partial class HonuaFeatureService
         return Convert.ToHexString(SHA256.HashData(stream.ToArray()));
     }
 
-    private static async Task<ReplicaPosition> StartSnapshotAsync(IFeatureReader reader, int layerId, FeatureQuery query,
-        long horizon, CancellationToken cancellationToken)
+    private static async Task<ReplicaPosition> StartSnapshotAsync(ReplicaSource source, long horizon, CancellationToken cancellationToken)
     {
-        var ids = await reader.QueryObjectIdsAsync(layerId, query with
+        var ids = await source.Reader.QueryObjectIdsAsync(source.Layer.StorageLayerId, source.Projection.Query with
         {
             Limit = 1,
             OrderBy = [new OrderByClause(FieldNames.ObjectId, ascending: false)]
         }, cancellationToken).ConfigureAwait(false);
-        return new ReplicaPosition(true, horizon, long.MinValue, ids.IsDefaultOrEmpty ? long.MinValue : ids[0]);
+        return new ReplicaPosition(ReplicaTokenKind.Snapshot, horizon, long.MinValue)
+        {
+            MaximumObjectId = ids.IsDefaultOrEmpty ? long.MinValue : ids[0]
+        };
     }
 
     private static async Task<long?> ReadSnapshotPageAsync(ReplicaReadPage page,
-        Proto.DownloadReplicaPageResponse response, CancellationToken cancellationToken)
+        (ReplicaPosition Position, Proto.DownloadReplicaPageResponse Response) output, CancellationToken cancellationToken)
     {
-        var result = await page.Reader.QueryPageAsync(page.Layer.StorageLayerId, page.Projection.Query with
+        var (position, response) = output;
+        var source = page.Source;
+        var result = await source.Reader.QueryPageAsync(source.Layer.StorageLayerId, source.Projection.Query with
         {
-            SqlFilter = new SqlFragment("objectid > @p0 AND objectid <= @p1", [page.Position.Cursor, page.Position.MaximumObjectId]),
+            SqlFilter = new SqlFragment("objectid > @p0 AND objectid <= @p1", [position.Cursor, position.MaximumObjectId]),
             Limit = page.PageSize,
             OrderBy = [OrderByClause.Asc(FieldNames.ObjectId)]
         }, cancellationToken).ConfigureAwait(false);
 
         foreach (var feature in result.Items)
         {
-            response.Upserts.Add(ToReplicaFeature(feature, page.Layer, page.Projection));
+            response.Upserts.Add(ToReplicaFeature(feature, source.Layer, source.Projection));
         }
 
         return result.HasMoreResults && result.Items.Length > 0 ? result.Items[^1].Id : null;
     }
 
     private static async Task<long?> ReadDeltaPageAsync(ReplicaReadPage page,
-        Proto.DownloadReplicaPageResponse response, CancellationToken cancellationToken)
+        (ReplicaPosition Position, Proto.DownloadReplicaPageResponse Response) output, CancellationToken cancellationToken)
     {
+        var (position, response) = output;
+        var source = page.Source;
         var changes = await page.Tracker.GetChangesInWindowAsync(new FeatureChangeWindow
         {
-            SinceGeneration = page.Position.Cursor,
-            ThroughGeneration = page.Position.ThroughGeneration,
-            LayerIds = [page.Layer.StorageLayerId],
+            SinceGeneration = position.Cursor,
+            ThroughGeneration = position.ThroughGeneration,
+            LayerIds = [source.Layer.StorageLayerId],
             Limit = page.PageSize + 1,
             PreserveIndividualChanges = true
         }, cancellationToken).ConfigureAwait(false);
         var lastIndex = Math.Min(changes.Count, page.PageSize) - 1;
         var pageChanges = changes.Take(page.PageSize).GroupBy(change => change.ObjectId)
             .Select(group => group.Last()).ToArray();
-        var upsertIds = pageChanges.Where(change => change.Operation != FeatureChangeOperation.Delete)
-            .Select(change => change.ObjectId).ToImmutableArray();
-        var features = new Dictionary<long, Feature>();
-        if (!upsertIds.IsEmpty)
-        {
-            var result = await page.Reader.QueryPageAsync(page.Layer.StorageLayerId, page.Projection.Query with
-            {
-                Limit = upsertIds.Length,
-                ObjectIds = upsertIds
-            }, cancellationToken).ConfigureAwait(false);
-            features = result.Items.ToDictionary(feature => feature.Id);
-        }
+        var features = await ReadDeltaUpsertsAsync(source, pageChanges, cancellationToken).ConfigureAwait(false);
 
         foreach (var change in pageChanges)
         {
             if (features.TryGetValue(change.ObjectId, out var feature))
             {
-                response.Upserts.Add(ToReplicaFeature(feature, page.Layer, page.Projection));
+                response.Upserts.Add(ToReplicaFeature(feature, source.Layer, source.Projection));
             }
             else
             {
@@ -219,6 +229,25 @@ internal sealed partial class HonuaFeatureService
         }
 
         return changes.Count > page.PageSize ? changes[lastIndex].Generation : null;
+    }
+
+    private static async Task<Dictionary<long, Feature>> ReadDeltaUpsertsAsync(ReplicaSource source,
+        FeatureChange[] pageChanges, CancellationToken cancellationToken)
+    {
+        var upsertIds = pageChanges.Where(change => change.Operation != FeatureChangeOperation.Delete)
+            .Select(change => change.ObjectId).ToImmutableArray();
+        var features = new Dictionary<long, Feature>();
+        if (!upsertIds.IsEmpty)
+        {
+            var result = await source.Reader.QueryPageAsync(source.Layer.StorageLayerId, source.Projection.Query with
+            {
+                Limit = upsertIds.Length,
+                ObjectIds = upsertIds
+            }, cancellationToken).ConfigureAwait(false);
+            features = result.Items.ToDictionary(feature => feature.Id);
+        }
+
+        return features;
     }
 
     private static Proto.Feature ToReplicaFeature(Feature feature, GrpcLayerContext layer, QueryContext projection) =>
@@ -235,6 +264,7 @@ internal sealed partial class HonuaFeatureService
     private static RpcException UnsupportedReplicaLayer() =>
         new(new Status(StatusCode.FailedPrecondition, "Replica downloads require a managed PostGIS layer with standard object IDs and no row filters."));
 
-    private readonly record struct ReplicaReadPage(IPagedFeatureReader Reader, IChangeTracker Tracker, GrpcLayerContext Layer,
-        QueryContext Projection, ReplicaPosition Position, int PageSize);
+    private readonly record struct ReplicaSource(IPagedFeatureReader Reader, GrpcLayerContext Layer, QueryContext Projection);
+
+    private readonly record struct ReplicaReadPage(ReplicaSource Source, IChangeTracker Tracker, int PageSize);
 }

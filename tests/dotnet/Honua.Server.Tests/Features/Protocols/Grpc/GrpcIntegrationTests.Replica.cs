@@ -19,6 +19,22 @@ public sealed partial class GrpcIntegrationTests
     [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/DownloadReplicaPage")]
     public async Task DownloadReplicaPage_FromSnapshot_ResumesDeltaAndReturnsTransientTombstones()
     {
+        var (checkpoint, firstObjectId) = await ReadInitialReplicaAsync();
+        await VerifyBranchDeleteIsIgnoredAsync(checkpoint, firstObjectId);
+        var (upsertId, deletedId) = await AddReplicaFeaturesAsync(ReplicaRequest());
+        try
+        {
+            await RemoveAddedFeatureAsync(deletedId, SeededFeatureCount + 1);
+            await VerifyReplicaDeltaAsync(checkpoint, upsertId, deletedId);
+        }
+        finally
+        {
+            await RemoveAddedFeatureAsync(upsertId);
+        }
+    }
+
+    private async Task<(string Checkpoint, long FirstObjectId)> ReadInitialReplicaAsync()
+    {
         var request = ReplicaRequest();
         var page = await _client.DownloadReplicaPageAsync(request, _headers);
         var snapshotIds = new List<long>();
@@ -41,8 +57,12 @@ public sealed partial class GrpcIntegrationTests
         }
 
         snapshotIds.Should().HaveCount((int)SeededFeatureCount).And.OnlyHaveUniqueItems().And.BeInAscendingOrder();
-        var checkpoint = page.Checkpoint;
+        return (page.Checkpoint, snapshotIds[0]);
 
+    }
+
+    private async Task VerifyBranchDeleteIsIgnoredAsync(string checkpoint, long objectId)
+    {
         // A delete in a branch overlay leaves the published DEFAULT row active.
         await using (var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!))
         await using (var command = new NpgsqlCommand("""
@@ -51,7 +71,7 @@ public sealed partial class GrpcIntegrationTests
             """, connection))
         {
             command.Parameters.AddWithValue(WebAppFixture.TestLayerId);
-            command.Parameters.AddWithValue(snapshotIds[0]);
+            command.Parameters.AddWithValue(objectId);
             await command.ExecuteNonQueryAsync();
         }
 
@@ -61,7 +81,10 @@ public sealed partial class GrpcIntegrationTests
         branchPage.Upserts.Should().BeEmpty();
         branchPage.DeletedObjectIds.Should().BeEmpty();
         branchPage.HasCheckpoint.Should().BeTrue();
+    }
 
+    private async Task<(long UpsertId, long DeletedId)> AddReplicaFeaturesAsync(Proto.DownloadReplicaPageRequest request)
+    {
         var edits = new Proto.ApplyEditsRequest
         {
             ServiceId = request.ServiceId,
@@ -82,46 +105,41 @@ public sealed partial class GrpcIntegrationTests
 
         var results = await _client.ApplyEditsAsync(edits, _headers);
         results.AddResults.Should().HaveCount(2).And.OnlyContain(result => result.Success);
-        var upsertId = results.AddResults[0].ObjectId;
-        var deletedId = results.AddResults[1].ObjectId;
-        try
-        {
-            await RemoveAddedFeatureAsync(deletedId, SeededFeatureCount + 1);
-            request = ReplicaRequest();
-            request.Checkpoint = checkpoint;
-            page = await _client.DownloadReplicaPageAsync(request, _headers);
-            page.Upserts.Should().ContainSingle().Which.Id.Should().Be(upsertId);
-            page.Upserts[0].Geometry.Point.X.Should().BeApproximately(AddedFeatureX, 1e-6);
-            page.DeletedObjectIds.Should().BeEmpty();
-            page.HasNextPageToken.Should().BeTrue();
-            var replay = await _client.DownloadReplicaPageAsync(request, _headers);
-            replay.Upserts.Should().BeEquivalentTo(page.Upserts);
+        return (results.AddResults[0].ObjectId, results.AddResults[1].ObjectId);
+    }
 
-            request.ClearCheckpoint();
-            request.PageToken = page.NextPageToken;
-            page = await _client.DownloadReplicaPageAsync(request, _headers);
-            page.Upserts.Should().BeEmpty();
-            page.DeletedObjectIds.Should().Equal(deletedId);
-            page.HasNextPageToken.Should().BeTrue();
+    private async Task VerifyReplicaDeltaAsync(string checkpoint, long upsertId, long deletedId)
+    {
+        var request = ReplicaRequest();
+        request.Checkpoint = checkpoint;
+        var page = await _client.DownloadReplicaPageAsync(request, _headers);
+        page.Upserts.Should().ContainSingle().Which.Id.Should().Be(upsertId);
+        page.Upserts[0].Geometry.Point.X.Should().BeApproximately(AddedFeatureX, 1e-6);
+        page.DeletedObjectIds.Should().BeEmpty();
+        page.HasNextPageToken.Should().BeTrue();
+        var replay = await _client.DownloadReplicaPageAsync(request, _headers);
+        replay.Upserts.Should().BeEquivalentTo(page.Upserts);
 
-            request.PageToken = page.NextPageToken;
-            page = await _client.DownloadReplicaPageAsync(request, _headers);
-            page.Upserts.Should().BeEmpty();
-            page.DeletedObjectIds.Should().Equal(deletedId);
-            page.HasNextPageToken.Should().BeFalse();
-            page.HasCheckpoint.Should().BeTrue();
+        request.ClearCheckpoint();
+        request.PageToken = page.NextPageToken;
+        page = await _client.DownloadReplicaPageAsync(request, _headers);
+        page.Upserts.Should().BeEmpty();
+        page.DeletedObjectIds.Should().Equal(deletedId);
+        page.HasNextPageToken.Should().BeTrue();
 
-            request.ClearPageToken();
-            request.Checkpoint = page.Checkpoint;
-            page = await _client.DownloadReplicaPageAsync(request, _headers);
-            page.Upserts.Should().BeEmpty();
-            page.DeletedObjectIds.Should().BeEmpty();
-            page.HasCheckpoint.Should().BeTrue();
-        }
-        finally
-        {
-            await RemoveAddedFeatureAsync(upsertId);
-        }
+        request.PageToken = page.NextPageToken;
+        page = await _client.DownloadReplicaPageAsync(request, _headers);
+        page.Upserts.Should().BeEmpty();
+        page.DeletedObjectIds.Should().Equal(deletedId);
+        page.HasNextPageToken.Should().BeFalse();
+        page.HasCheckpoint.Should().BeTrue();
+
+        request.ClearPageToken();
+        request.Checkpoint = page.Checkpoint;
+        page = await _client.DownloadReplicaPageAsync(request, _headers);
+        page.Upserts.Should().BeEmpty();
+        page.DeletedObjectIds.Should().BeEmpty();
+        page.HasCheckpoint.Should().BeTrue();
     }
 
     [IntegrationTest]
