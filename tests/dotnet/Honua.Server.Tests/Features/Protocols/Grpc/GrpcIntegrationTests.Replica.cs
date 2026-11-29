@@ -6,6 +6,7 @@ using Grpc.Core;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Npgsql;
 using Proto = Geospatial.V1;
 
 namespace Honua.Server.Tests.Features.Protocols.Grpc;
@@ -41,6 +42,25 @@ public sealed partial class GrpcIntegrationTests
 
         snapshotIds.Should().HaveCount((int)SeededFeatureCount).And.OnlyHaveUniqueItems().And.BeInAscendingOrder();
         var checkpoint = page.Checkpoint;
+
+        // A delete in a branch overlay leaves the published DEFAULT row active.
+        await using (var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!))
+        await using (var command = new NpgsqlCommand("""
+            INSERT INTO honua.feature_changes (generation, layer_id, objectid, operation, version_id)
+            VALUES (nextval('honua.sync_generation'), $1, $2, 3, 'e2aebb96-afb3-4b7d-875a-46f00eca5712');
+            """, connection))
+        {
+            command.Parameters.AddWithValue(WebAppFixture.TestLayerId);
+            command.Parameters.AddWithValue(snapshotIds[0]);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var afterBranchDelete = ReplicaRequest();
+        afterBranchDelete.Checkpoint = checkpoint;
+        var branchPage = await _client.DownloadReplicaPageAsync(afterBranchDelete, _headers);
+        branchPage.Upserts.Should().BeEmpty();
+        branchPage.DeletedObjectIds.Should().BeEmpty();
+        branchPage.HasCheckpoint.Should().BeTrue();
 
         var edits = new Proto.ApplyEditsRequest
         {
