@@ -285,11 +285,16 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
     protected override string TranslateSpatialDistance(SpatialDistancePredicate spatial, FilterTranslationContext context)
     {
         var useGeography = IsGeographicContext(context);
-        if ((useGeography || spatial.Geodesic) &&
+        if (useGeography &&
             spatial.Operator == SpatialOperator.DWithin &&
             TranslateGeodesicDWithin(spatial, context) is { } geodesic)
         {
-            return useGeography ? $"({geodesic.Prefilter} AND {geodesic.Exact})" : geodesic.Exact;
+            return $"({geodesic.Prefilter} AND {geodesic.Exact})";
+        }
+
+        if (!useGeography && spatial.Geodesic)
+        {
+            return TranslateProjectedGeodesicDistance(spatial, context);
         }
 
         var left = useGeography
