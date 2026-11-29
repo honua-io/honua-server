@@ -446,8 +446,9 @@ public class PostgresSqlFilterTranslatorTests
 
         var result = _translator.Translate(spatial, resource);
 
-        result.Sql.Should().StartWith($"{measure}ST_Transform(\"geom\"::geometry, 4326)::geography, ST_Transform(");
-        result.Sql.Should().Contain(", 4326)::geography").And.NotContain("&&");
+        result.Sql.Should().StartWith($"{measure}ST_Transform(\"geom\"::geometry, 4326)::geography, ST_GeomFromWKB(@p0, @p1)::geography");
+        result.Sql.Should().NotContain("3857", "a WGS 84 literal must not round-trip through the Mercator clamp")
+            .And.NotContain("&&");
     }
 
     [Fact]
