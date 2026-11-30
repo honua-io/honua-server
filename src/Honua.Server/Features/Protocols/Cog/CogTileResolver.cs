@@ -334,7 +334,8 @@ internal sealed partial class CogTileResolver : ICogTileResolver, ICogStandalone
             return new CogStandaloneTileOutcome { AdmissionDenial = admission, ObjectETag = serve.Pinned.ETag };
         }
 
-        var tileData = await ReadValidatedTileBytesAsync(reader, spec, range, cancellationToken).ConfigureAwait(false);
+        var tileData = await ReadValidatedTileBytesAsync(reader, (spec, range.Offset, range.Length), cancellationToken)
+            .ConfigureAwait(false);
         var decoded = tileData is null ? null : DecodeResolvedTile(serve, source, tileData);
         return new CogStandaloneTileOutcome { Tile = decoded, ObjectETag = serve.Pinned.ETag };
     }
@@ -366,26 +367,25 @@ internal sealed partial class CogTileResolver : ICogTileResolver, ICogStandalone
 
     private async Task<byte[]?> ReadValidatedTileBytesAsync(
         ICloudRangeReader reader,
-        TileReadSpec spec,
-        (long Offset, int Length) range,
+        (TileReadSpec Spec, long Offset, int Length) target,
         CancellationToken cancellationToken)
     {
         var maxCompressedBytes = _admissionPolicy is not null
             ? Math.Min(MaxCompressedTileBytes, _admissionPolicy.CurrentOptions.MaxObjectRangeBytes)
             : MaxCompressedTileBytes;
-        if (range.Length > maxCompressedBytes)
+        if (target.Length > maxCompressedBytes)
         {
-            CogLog.CogTileNotFound(_logger, spec.Request.Registration.Id, spec.Request.Tile.Z, spec.Request.Tile.Y, spec.Request.Tile.X);
+            CogLog.CogTileNotFound(_logger, target.Spec.Request.Registration.Id, target.Spec.Request.Tile.Z, target.Spec.Request.Tile.Y, target.Spec.Request.Tile.X);
             return null;
         }
 
         var tileData = await reader.ReadRangeAsync(
-            spec.Request.Registration.Bucket,
-            spec.Request.Registration.ObjectKey,
-            range.Offset,
-            range.Length,
-            spec.Pinned.ETag,
+            target.Spec.Request.Registration.Bucket,
+            target.Spec.Request.Registration.ObjectKey,
+            target.Offset,
+            target.Length,
+            target.Spec.Pinned.ETag,
             cancellationToken).ConfigureAwait(false);
-        return tileData.Length == range.Length ? tileData : null;
+        return tileData.Length == target.Length ? tileData : null;
     }
 }

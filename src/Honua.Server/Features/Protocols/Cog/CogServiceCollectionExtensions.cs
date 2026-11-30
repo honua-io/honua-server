@@ -28,6 +28,28 @@ internal static class CogServiceCollectionExtensions
             configuration.GetSection(CatalogRasterSourceOptions.SectionName));
 
         // Register the tile resolver and public tile endpoint orchestration service
+        AddCogTileServing(services);
+
+        // Register the geoprocessing raster-source resolver so native
+        // raster/surface processes can source a registered catalog raster by
+        // layerId/rasterId. Singleton (the GP submit service is a singleton); it
+        // opens a per-call scope to reach the scoped COG store and fails cleanly
+        // when no store is configured.
+        services.TryAddSingleton<IGeoprocessingRasterSourceResolver, CatalogRasterSourceResolver>();
+
+        // Register range readers based on available provider configurations.
+#if !HONUA_EXCLUDE_AWS
+        services.AddAwsCloudRangeReader(configuration);
+#endif
+#if !HONUA_EXCLUDE_AZURE
+        services.AddAzureCloudRangeReader(configuration);
+#endif
+
+        return services;
+    }
+
+    private static void AddCogTileServing(IServiceCollection services)
+    {
         services.AddScoped(sp => new CogTileResolver(new CogTileResolverDependencies
         {
             RangeReaders = sp.GetServices<ICloudRangeReader>(),
@@ -48,22 +70,5 @@ internal static class CogServiceCollectionExtensions
             LayerAccessAuthorizer = sp.GetRequiredService<ILayerAccessAuthorizer>(),
             LicenseEntitlementService = sp.GetService<ILicenseEntitlementService>()
         }));
-
-        // Register the geoprocessing raster-source resolver so native
-        // raster/surface processes can source a registered catalog raster by
-        // layerId/rasterId. Singleton (the GP submit service is a singleton); it
-        // opens a per-call scope to reach the scoped COG store and fails cleanly
-        // when no store is configured.
-        services.TryAddSingleton<IGeoprocessingRasterSourceResolver, CatalogRasterSourceResolver>();
-
-        // Register range readers based on available provider configurations.
-#if !HONUA_EXCLUDE_AWS
-        services.AddAwsCloudRangeReader(configuration);
-#endif
-#if !HONUA_EXCLUDE_AZURE
-        services.AddAzureCloudRangeReader(configuration);
-#endif
-
-        return services;
     }
 }
