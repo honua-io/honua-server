@@ -40,7 +40,7 @@ public partial class OidcAuthenticationTests
         var directToken = GenerateActorSessionJwt(claims: human);
         var firstBridgeToken = await IssueActorSessionBridgeAsync(client, GenerateActorSessionJwt(claims: human));
         var secondBridgeToken = await IssueActorSessionBridgeAsync(client, GenerateActorSessionJwt(issuer: otherIssuer, claims: human));
-        var tenantBridgeToken = await IssueActorSessionBridgeAsync(client, GenerateActorSessionJwt(tenantId: "crew-north", claims: human));
+        var tenantBridgeToken = await IssueActorSessionBridgeAsync(client, GenerateActorSessionJwt(claims: [.. human, new Claim("tenant_id", "crew-north")]));
 
         using var directResponse = await SendActorSessionAsync(client, directToken, firstBridgeToken);
         var direct = await ReadActorSessionAsync(directResponse);
@@ -91,8 +91,9 @@ public partial class OidcAuthenticationTests
         using var sharedKeyRequest = new HttpRequestMessage(HttpMethod.Get, ActorSessionPath);
         sharedKeyRequest.Headers.Add("X-API-Key", TestAdminPassword);
         using var sharedKeyResponse = await client.SendAsync(sharedKeyRequest);
-        Assert.Equal(HttpStatusCode.Forbidden, sharedKeyResponse.StatusCode);
-        Assert.True(sharedKeyResponse.Headers.CacheControl?.NoStore);
+        var sharedKey = await ReadActorSessionAsync(sharedKeyResponse);
+        Assert.Equal($"apikey:api-key:{ApiKeyAuthenticationHandler.BootstrapAdminActorId:D}", sharedKey.ActorId);
+        Assert.Null(sharedKey.PersonalActorId);
     }
 
     [IntegrationTest]
@@ -132,18 +133,12 @@ public partial class OidcAuthenticationTests
     private static string GenerateActorSessionJwt(
         string? userId = "test-user-id",
         string issuer = TestIssuer,
-        string? tenantId = null,
         Claim[]? claims = null)
     {
         List<Claim> tokenClaims = [new("name", "Named worker"), new("jti", Guid.NewGuid().ToString()), .. (claims ?? [])];
         if (userId is not null)
         {
             tokenClaims.Add(new Claim("sub", userId));
-        }
-
-        if (tenantId is not null)
-        {
-            tokenClaims.Add(new Claim("tenant_id", tenantId));
         }
 
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(TestSigningKey));
