@@ -222,8 +222,10 @@ internal static class StudioAiInteractivePrincipal
             InteractiveProvenanceClaimValue));
     }
 
-    internal static bool HasVerifiedHumanSessionEvidence(ClaimsIdentity identity)
-        => !HasMachineGrant(identity) && HasHumanSessionEvidence(identity, configuredUserIdClaimType: null);
+    internal static bool HasVerifiedHumanSessionEvidence(
+        ClaimsIdentity identity,
+        string configuredUserIdClaimType)
+        => !HasMachineGrant(identity) && HasHumanSessionEvidence(identity, configuredUserIdClaimType);
 
     private static bool HasHumanSessionEvidence(
         ClaimsIdentity identity,

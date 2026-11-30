@@ -66,6 +66,38 @@ public partial class OidcAuthenticationTests
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/auth/session")]
+    public async Task NativeActorSession_UsesConfiguredUserIdForDirectAndExchangedCredentials()
+    {
+        var settings = CreateEnabledOidcSettings(new()
+        {
+            ["Authentication:PortalCredentialVerifier:UseOidc"] = "true",
+            ["Oidc:ClaimsMapping:UserIdClaimType"] = "employee_id",
+        });
+        using var factory = CreateActorSessionFactory(settings);
+        using var client = CreateActorSessionClient(factory);
+
+        Claim[] human = [new("employee_id", "crew-42"), new("amr", "mfa")];
+        using var directResponse = await SendActorSessionAsync(client, GenerateActorSessionJwt(userId: null, claims: human));
+        var bridgeToken = await IssueActorSessionBridgeAsync(client, GenerateActorSessionJwt(userId: null, claims: human));
+        using var bridgeResponse = await SendActorSessionAsync(client, bridgeToken);
+
+        var direct = await ReadActorSessionAsync(directResponse);
+        var bridge = await ReadActorSessionAsync(bridgeResponse);
+        Assert.Equal($"bearer:subject:{Uri.EscapeDataString(TestIssuer)}:crew-42", direct.ActorId);
+        Assert.Equal("portaltoken:subject:-:crew-42", bridge.ActorId);
+        Assert.NotNull(direct.PersonalActorId);
+        Assert.Equal(direct.PersonalActorId, bridge.PersonalActorId);
+
+        Claim[] machine = [.. human, new("gty", "client-credentials")];
+        using var directMachine = await SendActorSessionAsync(client, GenerateActorSessionJwt(userId: null, claims: machine));
+        var bridgeMachineToken = await IssueActorSessionBridgeAsync(client, GenerateActorSessionJwt(userId: null, claims: machine));
+        using var bridgeMachine = await SendActorSessionAsync(client, bridgeMachineToken);
+        Assert.Null((await ReadActorSessionAsync(directMachine)).PersonalActorId);
+        Assert.Null((await ReadActorSessionAsync(bridgeMachine)).PersonalActorId);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/auth/session")]
     public async Task NativeActorSession_RejectsUnstableCredentialsAndWithholdsPrivateIdentityFromSharedActors()
     {
         var settings = CreateEnabledOidcSettings(new() { ["Authentication:PortalCredentialVerifier:UseOidc"] = "true" });

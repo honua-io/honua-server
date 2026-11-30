@@ -114,7 +114,9 @@ internal sealed class OidcPortalCredentialVerifier : IPortalCredentialVerifier
             return null;
         }
 
-        var hasHumanSession = StudioAiInteractivePrincipal.HasVerifiedHumanSessionEvidence(identity);
+        var hasHumanSession = StudioAiInteractivePrincipal.HasVerifiedHumanSessionEvidence(
+            identity,
+            _oidcOptions.ClaimsMapping.UserIdClaimType);
 
         // Normalize provider claims through the shared OIDC transformation so the
         // projected roles/name match a direct OIDC session exactly.
