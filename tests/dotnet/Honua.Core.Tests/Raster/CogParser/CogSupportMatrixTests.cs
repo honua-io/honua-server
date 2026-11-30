@@ -6,6 +6,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
+using NSubstitute;
 using Xunit;
 
 namespace Honua.Core.Tests.Raster.CogParser;
@@ -14,6 +15,36 @@ public sealed class CogSupportMatrixTests
 {
     private static readonly string FixtureDirectory =
         Path.Join(AppContext.BaseDirectory, "Raster", "CogParser", "Fixtures");
+
+    public sealed record RejectedFamilyCase
+    {
+        public required string Compression { get; init; }
+
+        public required int Predictor { get; init; }
+
+        public required int Planar { get; init; }
+
+        public required string PixelType { get; init; }
+
+        public required int Bands { get; init; }
+
+        public required int Photometric { get; init; }
+
+        public required CogTileOutputFormat Format { get; init; }
+
+        public required CogSupportDisposition Expected { get; init; }
+    }
+
+    public static TheoryData<RejectedFamilyCase> RejectedFamilies =>
+    [
+        new() { Compression = "PACKBITS", Predictor = 1, Planar = 1, PixelType = "uint8", Bands = 1, Photometric = 1, Format = CogTileOutputFormat.Png, Expected = CogSupportDisposition.UnsupportedCompression },
+        new() { Compression = "DEFLATE", Predictor = 3, Planar = 1, PixelType = "float32", Bands = 1, Photometric = 1, Format = CogTileOutputFormat.Tiff, Expected = CogSupportDisposition.UnsupportedPredictor },
+        new() { Compression = "DEFLATE", Predictor = 1, Planar = 2, PixelType = "uint8", Bands = 3, Photometric = 2, Format = CogTileOutputFormat.Png, Expected = CogSupportDisposition.UnsupportedSampleLayout },
+        new() { Compression = "DEFLATE", Predictor = 1, Planar = 1, PixelType = "float32", Bands = 1, Photometric = 1, Format = CogTileOutputFormat.Png, Expected = CogSupportDisposition.UnsupportedOutputFormat },
+        new() { Compression = "DEFLATE", Predictor = 1, Planar = 1, PixelType = "uint8", Bands = 1, Photometric = 3, Format = CogTileOutputFormat.WebP, Expected = CogSupportDisposition.UnsupportedOutputFormat },
+        new() { Compression = "JPEG", Predictor = 1, Planar = 1, PixelType = "uint8", Bands = 3, Photometric = 2, Format = CogTileOutputFormat.Png, Expected = CogSupportDisposition.UnsupportedOutputFormat },
+        new() { Compression = "JPEG", Predictor = 1, Planar = 1, PixelType = "uint8", Bands = 4, Photometric = 2, Format = CogTileOutputFormat.Jpeg, Expected = CogSupportDisposition.UnsupportedSampleLayout },
+    ];
 
     [Fact]
     public async Task SupportedCells_EveryAdvertisedCell_HasFixtureAndEvaluatesAsDirectServe()
@@ -27,7 +58,7 @@ public sealed class CogSupportMatrixTests
             File.Exists(fixturePath).Should().BeTrue($"advertised matrix cell '{cell.FixtureName}' must have a real fixture");
 
             var bytes = await File.ReadAllBytesAsync(fixturePath);
-            var reader = new InMemoryRangeReader(bytes);
+            var reader = CreateInMemoryReader(bytes);
             var metadata = await extractor.ReadMetadataAsync(reader, "fixtures", cell.FixtureName);
 
             metadata.Compression.Should().Be(cell.Compression);
@@ -56,7 +87,7 @@ public sealed class CogSupportMatrixTests
         evaluation.IsSupported.Should().BeFalse();
         evaluation.Disposition.Should().Be(CogSupportDisposition.UnsupportedCrs);
         evaluation.Code.Should().Be("COG_UNSUPPORTED_CRS");
-        evaluation.PromotionProcessId.Should().NotBeNullOrWhiteSpace();
+        evaluation.PromotionProcessId.Should().Be("raster.resample");
     }
 
     [Fact]
@@ -68,44 +99,30 @@ public sealed class CogSupportMatrixTests
         var rejected = CogSupportMatrix.EvaluateTileMatrixSet("WorldCRS84Quad");
         rejected.IsSupported.Should().BeFalse();
         rejected.Disposition.Should().Be(CogSupportDisposition.UnsupportedTileMatrixSet);
-        rejected.PromotionProcessId.Should().NotBeNullOrWhiteSpace();
+        rejected.PromotionProcessId.Should().Be("raster.resample");
     }
 
     [Theory]
-    [InlineData("PACKBITS", 1, 1, "uint8", 1, 1, CogTileOutputFormat.Png, CogSupportDisposition.UnsupportedCompression)]
-    [InlineData("DEFLATE", 3, 1, "float32", 1, 1, CogTileOutputFormat.Tiff, CogSupportDisposition.UnsupportedPredictor)]
-    [InlineData("DEFLATE", 1, 2, "uint8", 3, 2, CogTileOutputFormat.Png, CogSupportDisposition.UnsupportedSampleLayout)]
-    [InlineData("DEFLATE", 1, 1, "float32", 1, 1, CogTileOutputFormat.Png, CogSupportDisposition.UnsupportedOutputFormat)]
-    [InlineData("DEFLATE", 1, 1, "uint8", 1, 3, CogTileOutputFormat.WebP, CogSupportDisposition.UnsupportedOutputFormat)]
-    [InlineData("JPEG", 1, 1, "uint8", 3, 2, CogTileOutputFormat.Png, CogSupportDisposition.UnsupportedOutputFormat)]
-    [InlineData("JPEG", 1, 1, "uint8", 4, 2, CogTileOutputFormat.Jpeg, CogSupportDisposition.UnsupportedSampleLayout)]
-    public void Evaluate_RejectedFamilies_FailClosedWithExpectedDisposition(
-        string compression,
-        int predictor,
-        int planar,
-        string pixelType,
-        int bands,
-        int photometric,
-        CogTileOutputFormat format,
-        CogSupportDisposition expected)
+    [MemberData(nameof(RejectedFamilies))]
+    public void Evaluate_RejectedFamilies_FailClosedWithExpectedDisposition(RejectedFamilyCase scenario)
     {
-        var bitsPerSample = pixelType == "float32" ? 32 : 8;
+        var bitsPerSample = scenario.PixelType == "float32" ? 32 : 8;
         var metadata = CreateBaseMetadata() with
         {
-            Compression = compression,
-            Predictor = predictor,
-            PlanarConfiguration = planar,
-            PixelType = pixelType,
+            Compression = scenario.Compression,
+            Predictor = scenario.Predictor,
+            PlanarConfiguration = scenario.Planar,
+            PixelType = scenario.PixelType,
             BitsPerSample = bitsPerSample,
-            BandCount = bands,
-            PhotometricInterpretation = photometric
+            BandCount = scenario.Bands,
+            PhotometricInterpretation = scenario.Photometric
         };
 
-        var evaluation = CogSupportMatrix.Evaluate(metadata, format);
+        var evaluation = CogSupportMatrix.Evaluate(metadata, scenario.Format);
 
         evaluation.IsSupported.Should().BeFalse();
-        evaluation.Disposition.Should().Be(expected);
-        evaluation.PromotionProcessId.Should().NotBeNullOrWhiteSpace();
+        evaluation.Disposition.Should().Be(scenario.Expected);
+        evaluation.PromotionProcessId.Should().Be("raster.resample");
     }
 
     [Fact]
@@ -131,28 +148,29 @@ public sealed class CogSupportMatrixTests
         OverviewLevels: [new CogOverviewLevel(0, 256, 256, 8, [64], [128])],
         Extent: new RasterExtent { XMin = -20037508.342789244, YMin = -20037508.342789244, XMax = 20037508.342789244, YMax = 20037508.342789244, Srid = 3857 });
 
-    private sealed class InMemoryRangeReader(byte[] data) : ICloudRangeReader
+    private static ICloudRangeReader CreateInMemoryReader(byte[] data)
     {
-        public CloudStorageProvider Provider => CloudStorageProvider.AwsS3;
+        var reader = Substitute.For<ICloudRangeReader>();
+        reader.Provider.Returns(CloudStorageProvider.AwsS3);
+        reader.GetObjectSizeAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult((long)data.Length));
+        reader.GetObjectMetadataAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(new CloudObjectMetadata { SizeBytes = data.Length, ETag = "fixture-etag" }));
+        reader.ReadRangeAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<long>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(SliceBytes(data, call.ArgAt<long>(2), call.ArgAt<int>(3))));
+        reader.ReadRangeStreamAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<long>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult<Stream>(new MemoryStream(SliceBytes(data, call.ArgAt<long>(2), call.ArgAt<int>(3)))));
+        return reader;
+    }
 
-        public Task<byte[]> ReadRangeAsync(string bucket, string key, long offset, int length, CancellationToken cancellationToken = default)
+    private static byte[] SliceBytes(byte[] data, long offset, int length)
+    {
+        if (offset < 0 || offset >= data.Length)
         {
-            if (offset < 0 || offset >= data.Length)
-            {
-                return Task.FromResult(Array.Empty<byte>());
-            }
-
-            var count = (int)Math.Min(length, data.Length - offset);
-            return Task.FromResult(data.AsSpan((int)offset, count).ToArray());
+            return [];
         }
 
-        public async Task<Stream> ReadRangeStreamAsync(string bucket, string key, long offset, int length, CancellationToken cancellationToken = default)
-            => new MemoryStream(await ReadRangeAsync(bucket, key, offset, length, cancellationToken).ConfigureAwait(false));
-
-        public Task<long> GetObjectSizeAsync(string bucket, string key, CancellationToken cancellationToken = default)
-            => Task.FromResult((long)data.Length);
-
-        public Task<CloudObjectMetadata> GetObjectMetadataAsync(string bucket, string key, CancellationToken cancellationToken = default)
-            => Task.FromResult(new CloudObjectMetadata { SizeBytes = data.Length, ETag = "fixture-etag" });
+        var count = (int)Math.Min(length, data.Length - offset);
+        return data.AsSpan((int)offset, count).ToArray();
     }
 }

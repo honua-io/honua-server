@@ -64,7 +64,7 @@ public sealed record CogSupportEvaluation
 
 public static class CogSupportMatrix
 {
-    public const string DefaultPromotionProcessId = "raster-resample";
+    public const string DefaultPromotionProcessId = "raster.resample";
 
     private static readonly CogTileOutputFormat[] DisplayAndScientificFormats =
         [CogTileOutputFormat.Png, CogTileOutputFormat.Jpeg, CogTileOutputFormat.WebP, CogTileOutputFormat.Tiff, CogTileOutputFormat.Cog];

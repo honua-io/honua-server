@@ -107,14 +107,14 @@ public sealed class RasterAdmissionPolicyTests
             Operation = "tile",
             OutputCells = 500,
             AsyncRequested = true,
-            PromotionProcessId = "raster-resample"
+            PromotionProcessId = "raster.resample"
         });
 
         decision.Outcome.Should().Be(RasterAdmissionOutcome.Promote);
         decision.StatusCode.Should().Be(413);
         decision.Promotion.Should().NotBeNull();
-        decision.Promotion!.ProcessId.Should().Be("raster-resample");
-        decision.Promotion.SubmitUrl.Should().Be("/ogc/processes/raster-resample/execution");
+        decision.Promotion!.ProcessId.Should().Be("raster.resample");
+        decision.Promotion.SubmitUrl.Should().Be("/ogc/processes/processes/raster.resample/execution");
     }
 
     [Fact]

@@ -79,52 +79,41 @@ internal sealed partial class OgcCoveragesHandler
             Height = Math.Max(1, renderSize.Height),
             IncludesDatabaseRead = true
         });
-        return TryAcquireCoverageLeaseWithEstimateAsync(context, estimate, renderSize, cancellationToken);
+        return TryAcquireCoverageLeaseWithEstimateAsync(context, (estimate, renderSize), cancellationToken);
     }
 
     internal static Task<(RasterAdmissionLeaseScope? Lease, IResult? Error)> TryAcquireZarrCoverageLeaseAsync(
         HttpContext context,
-        ZarrCoverageSubsetPlan plan,
-        (int Width, int Height) renderSize,
+        (ZarrCoverageSubsetPlan Plan, (int Width, int Height) RenderSize) target,
         CancellationToken cancellationToken)
     {
-        var estimate = RasterWorkEstimators.ForZarrSubset(plan, RasterSurface.OgcCoverages, "get-coverage");
-        return TryAcquireCoverageLeaseWithEstimateAsync(context, estimate, renderSize, cancellationToken);
+        var estimate = RasterWorkEstimators.ForZarrSubset(target.Plan, RasterSurface.OgcCoverages, "get-coverage");
+        return TryAcquireCoverageLeaseWithEstimateAsync(context, (estimate, target.RenderSize), cancellationToken);
     }
 
     private static async Task<(RasterAdmissionLeaseScope? Lease, IResult? Error)> TryAcquireCoverageLeaseWithEstimateAsync(
         HttpContext context,
-        RasterWorkEstimate estimate,
-        (int Width, int Height) renderSize,
+        (RasterWorkEstimate Estimate, (int Width, int Height) RenderSize) work,
         CancellationToken cancellationToken)
     {
-        var (admissionLease, admissionError) = RasterAdmissionHttpResults.TryAdmit(context, estimate);
+        var (admissionLease, admissionError) = RasterAdmissionHttpResults.TryAdmit(context, work.Estimate);
         if (admissionError is not null)
         {
             return (null, admissionError);
         }
 
         var limiter = context.RequestServices.GetService<RasterRenderCapacityLimiter>();
-        if (limiter is null)
-        {
-            return (new RasterAdmissionLeaseScope(admissionLease, null), null);
-        }
-
-        var renderLease = await limiter.TryAcquireAsync(
-                Math.Max(1, renderSize.Width),
-                Math.Max(1, renderSize.Height),
+        var scope = await RasterAdmissionLeaseScope.TryCombineWithRenderLimiterAsync(
+                (limiter, admissionLease),
+                work.RenderSize,
                 cancellationToken)
             .ConfigureAwait(false);
-        if (renderLease is null)
-        {
-            admissionLease?.Dispose();
-            return (null, StandardErrorHelpers.CreateServiceUnavailable(
+        return scope is not null
+            ? (scope, null)
+            : (null, StandardErrorHelpers.CreateServiceUnavailable(
                 context,
                 RasterRenderCapacityLimiter.CapacityExceededMessage,
                 RasterRenderCapacityLimiter.RetryAfterSeconds));
-        }
-
-        return (new RasterAdmissionLeaseScope(admissionLease, renderLease), null);
     }
 
     private async ValueTask<((int Width, int Height) RenderSize, string? Error)> ValidateUnscaledCoverageSizeAsync(

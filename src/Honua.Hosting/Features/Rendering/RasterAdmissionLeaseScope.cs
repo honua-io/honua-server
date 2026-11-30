@@ -17,6 +17,40 @@ internal sealed class RasterAdmissionLeaseScope : IDisposable, IAsyncDisposable
         _renderLease = renderLease;
     }
 
+    public static async Task<RasterAdmissionLeaseScope?> TryCombineWithRenderLimiterAsync(
+        (RasterRenderCapacityLimiter? Limiter, IDisposable? AdmissionLease) resources,
+        (int Width, int Height) dimensions,
+        CancellationToken cancellationToken)
+    {
+        if (resources.Limiter is null)
+        {
+            return new RasterAdmissionLeaseScope(resources.AdmissionLease, null);
+        }
+
+        RasterRenderCapacityLimiter.Lease? renderLease;
+        try
+        {
+            renderLease = await resources.Limiter.TryAcquireAsync(
+                    Math.Max(1, dimensions.Width),
+                    Math.Max(1, dimensions.Height),
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch
+        {
+            resources.AdmissionLease?.Dispose();
+            throw;
+        }
+
+        if (renderLease is null)
+        {
+            resources.AdmissionLease?.Dispose();
+            return null;
+        }
+
+        return new RasterAdmissionLeaseScope(resources.AdmissionLease, renderLease);
+    }
+
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)

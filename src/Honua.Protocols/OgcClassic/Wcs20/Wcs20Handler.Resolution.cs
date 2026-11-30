@@ -35,19 +35,16 @@ internal sealed partial class Wcs20Handler
         }
 
         var limiter = context.RequestServices.GetService<RasterRenderCapacityLimiter>();
-        if (limiter is null)
-        {
-            return (new RasterAdmissionLeaseScope(admissionLease, null), null);
-        }
-
-        var renderLease = await limiter.TryAcquireAsync(dimensions.Width, dimensions.Height, cancellationToken)
+        var scope = await RasterAdmissionLeaseScope.TryCombineWithRenderLimiterAsync(
+                (limiter, admissionLease),
+                (dimensions.Width, dimensions.Height),
+                cancellationToken)
             .ConfigureAwait(false);
-        if (renderLease is not null)
+        if (scope is not null)
         {
-            return (new RasterAdmissionLeaseScope(admissionLease, renderLease), null);
+            return (scope, null);
         }
 
-        admissionLease?.Dispose();
         context.Response.Headers.RetryAfter =
             RasterRenderCapacityLimiter.RetryAfterSeconds.ToString(CultureInfo.InvariantCulture);
         return (null, Wcs20ErrorResults.CreateServiceUnavailable(RasterRenderCapacityLimiter.CapacityExceededMessage));

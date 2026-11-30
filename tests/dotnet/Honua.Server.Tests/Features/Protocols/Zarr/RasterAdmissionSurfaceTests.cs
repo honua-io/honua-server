@@ -9,6 +9,7 @@ using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Infrastructure.Rendering;
+using Honua.Protocols.Ogc.Api.Coverages.Handlers;
 using Honua.Protocols.Ogc.Classic.Wcs20;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -37,7 +38,7 @@ public sealed class RasterAdmissionSurfaceTests
             Operation = "get-coverage",
             OutputCells = 10_000,
             DecodedBytes = 40_000,
-            PromotionProcessId = "raster-resample"
+            PromotionProcessId = "raster.resample"
         });
 
         lease.Should().BeNull();
@@ -55,7 +56,42 @@ public sealed class RasterAdmissionSurfaceTests
         root.GetProperty("dimension").GetString().Should().Be("maxOutputCells");
         root.GetProperty("requested").GetInt64().Should().Be(10_000);
         root.GetProperty("limit").GetInt64().Should().Be(1_000);
-        root.GetProperty("promotion").GetProperty("processId").GetString().Should().Be("raster-resample");
+        root.GetProperty("promotion").GetProperty("processId").GetString().Should().Be("raster.resample");
+        root.GetProperty("promotion").GetProperty("submitUrl").GetString()
+            .Should().Be("/ogc/processes/processes/raster.resample/execution");
+    }
+
+    [UnitTest]
+    public async Task TryAcquireCoverageRenderLeaseAsync_WhenLimiterWaitCancelled_ReleasesAdmissionSlot()
+    {
+        var policy = new InMemoryRasterAdmissionPolicy(new RasterAdmissionOptions
+        {
+            MaxConcurrentGlobal = 1,
+            MaxConcurrentPerTenant = 1
+        });
+        using var limiter = new RasterRenderCapacityLimiter(maxConcurrentRenders: 1, maxReservedBytes: 1024 * 1024, acquireTimeout: TimeSpan.FromSeconds(5));
+        await using var held = await limiter.TryAcquireAsync(4, 4, CancellationToken.None);
+        held.Should().NotBeNull();
+
+        var context = CreateHttpContext(policy, "/ogc/coverages/collections/1/coverage", limiter);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var act = () => OgcCoveragesHandler.TryAcquireCoverageRenderLeaseAsync(context, (4, 4), cts.Token);
+        await act.Should().ThrowAsync<OperationCanceledException>();
+
+        var (lease, error) = RasterAdmissionHttpResults.TryAdmit(context, new RasterWorkEstimate
+        {
+            Surface = RasterSurface.OgcCoverages,
+            Operation = "get-coverage",
+            OutputCells = 16,
+            DecodedBytes = 64
+        });
+        using (lease)
+        {
+            error.Should().BeNull();
+            lease.Should().NotBeNull();
+        }
     }
 
     [UnitTest]
@@ -101,7 +137,13 @@ public sealed class RasterAdmissionSurfaceTests
         {
             MaxOutputCells = 1_000
         });
-        var backend = new Wcs20CoverageBackend(rasterStore, zarrStore, sliceReader, policy);
+        var backend = new Wcs20CoverageBackend(new Wcs20CoverageBackendDependencies
+        {
+            RasterStore = rasterStore,
+            ZarrStore = zarrStore,
+            ZarrRasterSliceReader = sliceReader,
+            AdmissionPolicy = policy
+        });
 
         var act = () => backend.ExportImageAsync(
             layerId: 1,
@@ -116,10 +158,18 @@ public sealed class RasterAdmissionSurfaceTests
             .ExportImageAsync(default, default, default, default);
     }
 
-    private static DefaultHttpContext CreateHttpContext(IRasterAdmissionPolicy policy, string path)
+    private static DefaultHttpContext CreateHttpContext(
+        IRasterAdmissionPolicy policy,
+        string path,
+        RasterRenderCapacityLimiter? limiter = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton(policy);
+        if (limiter is not null)
+        {
+            services.AddSingleton(limiter);
+        }
+
         services.AddLogging();
         var context = new DefaultHttpContext
         {

@@ -1923,6 +1923,38 @@
         }
       }
     },
+    "/limits/raster": {
+      "get": {
+        "tags": [
+          "Cloud Rasters"
+        ],
+        "summary": "Get Raster Admission Limits",
+        "description": "Returns the configured synchronous raster request budgets, concurrency caps, and promotion settings.",
+        "operationId": "getRasterLimits",
+        "responses": {
+          "200": {
+            "description": "Current synchronous raster admission limits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
     "/observability/errors": {
       "get": {
         "tags": [

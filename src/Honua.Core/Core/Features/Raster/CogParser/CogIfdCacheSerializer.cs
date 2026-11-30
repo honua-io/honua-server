@@ -75,28 +75,21 @@ public static class CogIfdCacheSerializer
         return JsonSerializer.SerializeToUtf8Bytes(payload, CogIfdCacheJsonContext.Default.CogPersistedIfdCache);
     }
 
-    public static bool TryDeserialize(byte[]? data, out CogPersistedIfdCache? cache)
+    public static CogPersistedIfdCache? DeserializeOrNull(byte[]? data)
     {
-        cache = null;
         if (data is not { Length: > 0 })
         {
-            return false;
+            return null;
         }
 
         try
         {
             var parsed = JsonSerializer.Deserialize(data, CogIfdCacheJsonContext.Default.CogPersistedIfdCache);
-            if (!IsValid(parsed))
-            {
-                return false;
-            }
-
-            cache = parsed;
-            return true;
+            return IsValid(parsed) ? parsed : null;
         }
         catch (JsonException)
         {
-            return false;
+            return null;
         }
     }
 

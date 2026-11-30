@@ -8,6 +8,7 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Authentication;
@@ -38,6 +39,19 @@ internal readonly record struct CogTileRouteInput
     public required string Format { get; init; }
 }
 
+internal sealed record CogTileEndpointDependencies
+{
+    public required ICogStore Store { get; init; }
+
+    public required ICogStandaloneTileResolver Resolver { get; init; }
+
+    public required IMetadataV2GraphProvider GraphProvider { get; init; }
+
+    public required ILayerAccessAuthorizer LayerAccessAuthorizer { get; init; }
+
+    public ILicenseEntitlementService? LicenseEntitlementService { get; init; }
+}
+
 internal sealed class CogTileEndpointService : ICogTileEndpointService
 {
     private readonly ICogStore _store;
@@ -46,18 +60,14 @@ internal sealed class CogTileEndpointService : ICogTileEndpointService
     private readonly ILayerAccessAuthorizer _layerAccessAuthorizer;
     private readonly ILicenseEntitlementService? _licenseEntitlementService;
 
-    public CogTileEndpointService(
-        ICogStore store,
-        ICogStandaloneTileResolver resolver,
-        IMetadataV2GraphProvider graphProvider,
-        ILayerAccessAuthorizer layerAccessAuthorizer,
-        ILicenseEntitlementService? licenseEntitlementService = null)
+    public CogTileEndpointService(CogTileEndpointDependencies dependencies)
     {
-        _store = store;
-        _resolver = resolver;
-        _graphProvider = graphProvider;
-        _layerAccessAuthorizer = layerAccessAuthorizer;
-        _licenseEntitlementService = licenseEntitlementService;
+        ArgumentNullException.ThrowIfNull(dependencies);
+        _store = dependencies.Store;
+        _resolver = dependencies.Resolver;
+        _graphProvider = dependencies.GraphProvider;
+        _layerAccessAuthorizer = dependencies.LayerAccessAuthorizer;
+        _licenseEntitlementService = dependencies.LicenseEntitlementService;
     }
 
     public async Task<IResult> HandleTileAsync(CogTileRouteInput route, CancellationToken cancellationToken)
@@ -101,7 +111,7 @@ internal sealed class CogTileEndpointService : ICogTileEndpointService
 
     private static (CogTileOutputFormat Format, IResult? Error) ValidateTileRoute(CogTileRouteInput route)
     {
-        if (!TryParsePublicFormat(route.Format, out var outputFormat))
+        if (ParsePublicFormat(route.Format) is not { } outputFormat)
         {
             return (default, StandardErrorHelpers.CreateBadRequest(
                 route.Context,
@@ -180,7 +190,7 @@ internal sealed class CogTileEndpointService : ICogTileEndpointService
                 ? new CogPromotionHint
                 {
                     ProcessId = processId,
-                    SubmitUrl = $"/ogc/processes/{Uri.EscapeDataString(processId)}/execution",
+                    SubmitUrl = RasterPromotionSpec.BuildExecutionUrl(processId),
                     Guidance = "Promote this raster to an asynchronous GDAL geoprocessing job to warp, transcode, or tile it into WebMercatorQuad."
                 }
                 : null
@@ -193,29 +203,22 @@ internal sealed class CogTileEndpointService : ICogTileEndpointService
             statusCode: StatusCodes.Status501NotImplemented);
     }
 
-    private static bool TryParsePublicFormat(string format, out CogTileOutputFormat parsed)
+    private static CogTileOutputFormat? ParsePublicFormat(string format)
     {
         if (string.Equals(format, "png", StringComparison.OrdinalIgnoreCase))
         {
-            parsed = CogTileOutputFormat.Png;
-            return true;
+            return CogTileOutputFormat.Png;
         }
 
         if (string.Equals(format, "jpg", StringComparison.OrdinalIgnoreCase)
             || string.Equals(format, "jpeg", StringComparison.OrdinalIgnoreCase))
         {
-            parsed = CogTileOutputFormat.Jpeg;
-            return true;
+            return CogTileOutputFormat.Jpeg;
         }
 
-        if (string.Equals(format, "webp", StringComparison.OrdinalIgnoreCase))
-        {
-            parsed = CogTileOutputFormat.WebP;
-            return true;
-        }
-
-        parsed = default;
-        return false;
+        return string.Equals(format, "webp", StringComparison.OrdinalIgnoreCase)
+            ? CogTileOutputFormat.WebP
+            : null;
     }
 
     private static bool TryValidateCoordinates(int z, int y, int x)

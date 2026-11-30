@@ -21,9 +21,8 @@ public sealed class CogIfdCacheSerializerTests
         ];
 
         var payload = CogIfdCacheSerializer.Serialize("etag-v1", 4096, levels);
-        var ok = CogIfdCacheSerializer.TryDeserialize(payload, out var parsed);
+        var parsed = CogIfdCacheSerializer.DeserializeOrNull(payload);
 
-        ok.Should().BeTrue();
         parsed.Should().NotBeNull();
         parsed!.ETag.Should().Be("etag-v1");
         parsed.ObjectSizeBytes.Should().Be(4096);
@@ -47,9 +46,8 @@ public sealed class CogIfdCacheSerializerTests
     {
         var bytes = raw is null ? null : Encoding.UTF8.GetBytes(raw);
 
-        var ok = CogIfdCacheSerializer.TryDeserialize(bytes, out var parsed);
+        var parsed = CogIfdCacheSerializer.DeserializeOrNull(bytes);
 
-        ok.Should().BeFalse();
         parsed.Should().BeNull();
     }
 }

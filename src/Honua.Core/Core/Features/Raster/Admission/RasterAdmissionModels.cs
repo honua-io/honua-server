@@ -57,7 +57,11 @@ public sealed record RasterAdmissionLimitBreach(
 public sealed record RasterPromotionSpec(
     string ProcessId,
     string SubmitUrl,
-    string Guidance);
+    string Guidance)
+{
+    public static string BuildExecutionUrl(string processId)
+        => $"/ogc/processes/processes/{Uri.EscapeDataString(processId)}/execution";
+}
 
 public sealed record RasterAdmissionDecision : IDisposable
 {

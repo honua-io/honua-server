@@ -1,12 +1,67 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Licensing.Abstractions;
+using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Tiles;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging;
 
 namespace Honua.Server.Features.Protocols.Cog;
+
+internal interface ICogStandaloneTileResolver
+{
+    Task<CogStandaloneTileOutcome> ResolveStandaloneTileAsync(
+        CogStandaloneTileRequest request,
+        CancellationToken cancellationToken = default);
+}
+
+internal sealed record CogStandaloneTileRequest
+{
+    public required CogRegistration Registration { get; init; }
+
+    public required TileIndex Tile { get; init; }
+
+    public required CogTileOutputFormat OutputFormat { get; init; }
+
+    public string? TenantId { get; init; }
+
+    public bool AsyncRequested { get; init; }
+}
+
+internal sealed record CogStandaloneTileOutcome
+{
+    public RasterResult? Tile { get; init; }
+
+    public string? ObjectETag { get; init; }
+
+    public CogSupportEvaluation? SupportFailure { get; init; }
+
+    public RasterAdmissionDecision? AdmissionDenial { get; init; }
+
+    public bool IsNotFound => Tile is null && SupportFailure is null && AdmissionDenial is null;
+}
+
+internal sealed record CogTileResolverDependencies
+{
+    public required IEnumerable<ICloudRangeReader> RangeReaders { get; init; }
+
+    public required ICogMetadataReader MetadataReader { get; init; }
+
+    public required ICogStore CogStore { get; init; }
+
+    public required IMemoryCache Cache { get; init; }
+
+    public required ILogger<CogTileResolver> Logger { get; init; }
+
+    public ILicenseEntitlementService? LicenseEntitlementService { get; init; }
+
+    public IRasterAdmissionPolicy? AdmissionPolicy { get; init; }
+}
 
 internal sealed partial class CogTileResolver
 {
@@ -142,10 +197,10 @@ internal sealed partial class CogTileResolver
         var tileBounds = TileMath.GetTileBounds(tile.X, tile.Y, tile.Z);
         var pixelWidth = extentWidth / overviewLevel.Width;
         var pixelHeight = extentHeight / overviewLevel.Height;
-        if (!TryResolvePixelCoordinate((tileBounds.XMin - metadata.Extent.XMin) / pixelWidth, out var minX)
-            || !TryResolvePixelCoordinate((tileBounds.XMax - metadata.Extent.XMin) / pixelWidth, out var maxX)
-            || !TryResolvePixelCoordinate((metadata.Extent.YMax - tileBounds.YMax) / pixelHeight, out var minY)
-            || !TryResolvePixelCoordinate((metadata.Extent.YMax - tileBounds.YMin) / pixelHeight, out var maxY))
+        if (ResolvePixelCoordinate((tileBounds.XMin - metadata.Extent.XMin) / pixelWidth) is not { } minX
+            || ResolvePixelCoordinate((tileBounds.XMax - metadata.Extent.XMin) / pixelWidth) is not { } maxX
+            || ResolvePixelCoordinate((metadata.Extent.YMax - tileBounds.YMax) / pixelHeight) is not { } minY
+            || ResolvePixelCoordinate((metadata.Extent.YMax - tileBounds.YMin) / pixelHeight) is not { } maxY)
         {
             return null;
         }
@@ -158,22 +213,20 @@ internal sealed partial class CogTileResolver
         return aligned ? (minX, minY) : null;
     }
 
-    private static bool TryResolvePixelCoordinate(double value, out int pixelCoordinate)
+    private static int? ResolvePixelCoordinate(double value)
     {
-        pixelCoordinate = -1;
         if (!double.IsFinite(value))
         {
-            return false;
+            return null;
         }
 
         var rounded = Math.Round(value);
         if (Math.Abs(value - rounded) > 1e-3 || rounded < int.MinValue || rounded > int.MaxValue)
         {
-            return false;
+            return null;
         }
 
-        pixelCoordinate = (int)rounded;
-        return true;
+        return (int)rounded;
     }
 
     private bool IsTileByteRangeInObject(TileReadSpec spec, long offset, int length)
@@ -219,13 +272,20 @@ internal sealed partial class CogTileResolver
 
     private sealed record CachedCogMetadata(CogMetadata Metadata, string ETag, long ObjectSizeBytes);
 
-    private sealed record TileRequest(
-        CogRegistration Registration,
-        TileIndex Tile,
-        RasterFormat Format,
-        CogTileOutputFormat OutputFormat,
-        string? TenantId = null,
-        bool AsyncRequested = false);
+    private sealed class TileRequest
+    {
+        public required CogRegistration Registration { get; init; }
+
+        public required TileIndex Tile { get; init; }
+
+        public required RasterFormat Format { get; init; }
+
+        public required CogTileOutputFormat OutputFormat { get; init; }
+
+        public string? TenantId { get; init; }
+
+        public bool AsyncRequested { get; init; }
+    }
 
     private sealed record MetadataLoadRequest(string CacheKey, CogRegistration Registration);
 

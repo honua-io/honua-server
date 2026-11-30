@@ -82,13 +82,20 @@ internal static class CogEndpoints
             cancellationToken);
     }
 
-    internal readonly record struct CogTileRouteParameters(
-        long Id,
-        string Tms,
-        int Z,
-        int X,
-        int Y,
-        string Format);
+    internal sealed class CogTileRouteParameters
+    {
+        public long Id { get; init; }
+
+        public string Tms { get; init; } = string.Empty;
+
+        public int Z { get; init; }
+
+        public int X { get; init; }
+
+        public int Y { get; init; }
+
+        public string Format { get; init; } = string.Empty;
+    }
 
     private static async Task<IResult> HandleRegister(
         RegisterCogRequest request,

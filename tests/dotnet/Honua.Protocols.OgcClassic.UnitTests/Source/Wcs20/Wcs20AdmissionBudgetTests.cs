@@ -143,11 +143,13 @@ public sealed class Wcs20AdmissionBudgetTests
         crs.IsSridSupportedAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(ValueTask.FromResult(true));
 #pragma warning restore CA2012
         var effectiveBackendPolicy = backendPolicy ?? handlerPolicy;
-        var backend = new Wcs20CoverageBackend(
-            store,
-            Substitute.For<IZarrStore>(),
-            Substitute.For<IZarrRasterSliceReader>(),
-            effectiveBackendPolicy);
+        var backend = new Wcs20CoverageBackend(new Wcs20CoverageBackendDependencies
+        {
+            RasterStore = store,
+            ZarrStore = Substitute.For<IZarrStore>(),
+            ZarrRasterSliceReader = Substitute.For<IZarrRasterSliceReader>(),
+            AdmissionPolicy = effectiveBackendPolicy
+        });
         var handler = new Wcs20Handler(
             new TestMetadataV2GraphProvider(Wcs20HardeningTests.CreateSecuredImageryGraph()),
             backend,

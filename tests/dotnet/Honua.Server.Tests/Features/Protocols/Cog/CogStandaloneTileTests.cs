@@ -37,11 +37,11 @@ public sealed class CogStandaloneTileTests
     {
         var source = await File.ReadAllBytesAsync(Path.Join(FixtureDirectory, "lzw_pred2_rgb_uint8.tif"));
         var metadata = await new CogMetadataExtractor().ReadMetadataAsync(
-            new InMemoryTrackingRangeReader(source, "etag-v1"), "bucket", "rgb.tif");
+            CreateTrackingReader(source, "etag-v1").Reader, "bucket", "rgb.tif");
         var persistedIfd = CogIfdCacheSerializer.Serialize("etag-v1", source.Length, metadata.OverviewLevels);
         var registration = CreateRegistration(1, metadata with { OverviewLevels = [] }, new PersistedCogSpec(persistedIfd, "etag-v1", source.Length));
 
-        var reader = new InMemoryTrackingRangeReader(source, "etag-v1");
+        var (reader, counters) = CreateTrackingReader(source, "etag-v1");
         var metadataReader = Substitute.For<ICogMetadataReader>();
         using var freshCache = new MemoryCache(new MemoryCacheOptions());
         var resolver = new CogTileResolver([reader], metadataReader, Substitute.For<ICogStore>(), freshCache, NullLogger<CogTileResolver>.Instance);
@@ -50,8 +50,8 @@ public sealed class CogStandaloneTileTests
         await AssertEncodedTileAsync(resolver, registration, new TileExpectation(CogTileOutputFormat.Jpeg, "image/jpeg", [0xFF, 0xD8]));
         await AssertEncodedTileAsync(resolver, registration, new TileExpectation(CogTileOutputFormat.WebP, "image/webp", [(byte)'R', (byte)'I', (byte)'F', (byte)'F']));
 
-        reader.MetadataProbeCount.Should().Be(0);
-        reader.HeaderReadCount.Should().Be(0);
+        counters.MetadataProbeCount.Should().Be(0);
+        counters.HeaderReadCount.Should().Be(0);
         await metadataReader.DidNotReceiveWithAnyArgs().ReadMetadataAsync(default!, default!, default!, default);
     }
 
@@ -77,11 +77,11 @@ public sealed class CogStandaloneTileTests
     {
         var source = await File.ReadAllBytesAsync(Path.Join(FixtureDirectory, "deflate_pred1_uint8.tif"));
         var metadata = await new CogMetadataExtractor().ReadMetadataAsync(
-            new InMemoryTrackingRangeReader(source, "etag-v1"), "bucket", "cog.tif");
+            CreateTrackingReader(source, "etag-v1").Reader, "bucket", "cog.tif");
         var staleIfd = CogIfdCacheSerializer.Serialize("etag-v1", source.Length, metadata.OverviewLevels);
         var registration = CreateRegistration(7, metadata, new PersistedCogSpec(staleIfd, "etag-v1", source.Length));
 
-        var reader = new InMemoryTrackingRangeReader(source, "etag-v2");
+        var (reader, counters) = CreateTrackingReader(source, "etag-v2");
         var store = Substitute.For<ICogStore>();
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var resolver = new CogTileResolver([reader], new CogMetadataExtractor(), store, cache, NullLogger<CogTileResolver>.Instance);
@@ -95,7 +95,7 @@ public sealed class CogStandaloneTileTests
 
         outcome.Tile.Should().NotBeNull();
         outcome.ObjectETag.Should().Be("etag-v2");
-        reader.MetadataProbeCount.Should().Be(1);
+        counters.MetadataProbeCount.Should().Be(1);
         await store.Received(1).UpdateMetadataAsync(
             7,
             Arg.Any<CogMetadata>(),
@@ -108,12 +108,12 @@ public sealed class CogStandaloneTileTests
     {
         var source = await File.ReadAllBytesAsync(Path.Join(FixtureDirectory, "none_uint8.tif"));
         var metadata = await new CogMetadataExtractor().ReadMetadataAsync(
-            new InMemoryTrackingRangeReader(source, "etag-1"), "bucket", "wgs84.tif");
+            CreateTrackingReader(source, "etag-1").Reader, "bucket", "wgs84.tif");
         var wgs84Metadata = metadata with { Srid = 4326 };
         var persisted = CogIfdCacheSerializer.Serialize("etag-1", source.Length, wgs84Metadata.OverviewLevels);
         var registration = CreateRegistration(2, wgs84Metadata, new PersistedCogSpec(persisted, "etag-1", source.Length));
 
-        var reader = new InMemoryTrackingRangeReader(source, "etag-1");
+        var (reader, counters) = CreateTrackingReader(source, "etag-1");
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var resolver = new CogTileResolver([reader], new CogMetadataExtractor(), Substitute.For<ICogStore>(), cache, NullLogger<CogTileResolver>.Instance);
 
@@ -127,8 +127,36 @@ public sealed class CogStandaloneTileTests
         outcome.Tile.Should().BeNull();
         outcome.SupportFailure.Should().NotBeNull();
         outcome.SupportFailure!.Disposition.Should().Be(CogSupportDisposition.UnsupportedCrs);
-        outcome.SupportFailure.PromotionProcessId.Should().NotBeNullOrWhiteSpace();
-        reader.TileReadCount.Should().Be(0);
+        outcome.SupportFailure.PromotionProcessId.Should().Be("raster.resample");
+        counters.TileReadCount.Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task ResolveStandaloneTileAsync_StalePersistedUnsupportedCogReplacedInCloud_RescansAndServesTile()
+    {
+        var source = await File.ReadAllBytesAsync(Path.Join(FixtureDirectory, "none_uint8.tif"));
+        var supported = await new CogMetadataExtractor().ReadMetadataAsync(
+            CreateTrackingReader(source, "etag-v2").Reader, "bucket", "replaced.tif");
+        var staleUnsupported = supported with { Srid = 4326 };
+        var staleIfd = CogIfdCacheSerializer.Serialize("etag-v1", source.Length, staleUnsupported.OverviewLevels);
+        var registration = CreateRegistration(9, staleUnsupported, new PersistedCogSpec(staleIfd, "etag-v1", source.Length));
+
+        var (reader, counters) = CreateTrackingReader(source, "etag-v2");
+        var store = Substitute.For<ICogStore>();
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var resolver = new CogTileResolver([reader], new CogMetadataExtractor(), store, cache, NullLogger<CogTileResolver>.Instance);
+
+        var outcome = await resolver.ResolveStandaloneTileAsync(new CogStandaloneTileRequest
+        {
+            Registration = registration,
+            Tile = new TileIndex(8, 0, 0),
+            OutputFormat = CogTileOutputFormat.Png
+        });
+
+        outcome.SupportFailure.Should().BeNull();
+        outcome.Tile.Should().NotBeNull();
+        outcome.ObjectETag.Should().Be("etag-v2");
+        counters.MetadataProbeCount.Should().BeGreaterThanOrEqualTo(1);
     }
 
     [UnitTest]
@@ -136,7 +164,7 @@ public sealed class CogStandaloneTileTests
     {
         var source = await File.ReadAllBytesAsync(Path.Join(FixtureDirectory, "none_uint8.tif"));
         var metadata = await new CogMetadataExtractor().ReadMetadataAsync(
-            new InMemoryTrackingRangeReader(source, "etag-1"), "bucket", "budget.tif");
+            CreateTrackingReader(source, "etag-1").Reader, "bucket", "budget.tif");
         var persisted = CogIfdCacheSerializer.Serialize("etag-1", source.Length, metadata.OverviewLevels);
         var registration = CreateRegistration(3, metadata, new PersistedCogSpec(persisted, "etag-1", source.Length));
 
@@ -144,15 +172,17 @@ public sealed class CogStandaloneTileTests
         {
             MaxOutputCells = 64
         });
-        var reader = new InMemoryTrackingRangeReader(source, "etag-1");
+        var (reader, counters) = CreateTrackingReader(source, "etag-1");
         using var cache = new MemoryCache(new MemoryCacheOptions());
-        var resolver = new CogTileResolver(
-            [reader],
-            new CogMetadataExtractor(),
-            Substitute.For<ICogStore>(),
-            cache,
-            NullLogger<CogTileResolver>.Instance,
-            admissionPolicy: tightPolicy);
+        var resolver = new CogTileResolver(new CogTileResolverDependencies
+        {
+            RangeReaders = [reader],
+            MetadataReader = new CogMetadataExtractor(),
+            CogStore = Substitute.For<ICogStore>(),
+            Cache = cache,
+            Logger = NullLogger<CogTileResolver>.Instance,
+            AdmissionPolicy = tightPolicy
+        });
 
         var outcome = await resolver.ResolveStandaloneTileAsync(new CogStandaloneTileRequest
         {
@@ -165,12 +195,11 @@ public sealed class CogStandaloneTileTests
         outcome.AdmissionDenial.Should().NotBeNull();
         outcome.AdmissionDenial!.StatusCode.Should().Be(413);
         outcome.AdmissionDenial.Breach!.Dimension.Should().Be("maxOutputCells");
-        reader.TileReadCount.Should().Be(0);
+        counters.TileReadCount.Should().Be(0);
     }
 
     private static bool HasPersistedEtag(byte[]? payload, string expectedEtag)
-        => CogIfdCacheSerializer.TryDeserialize(payload, out var parsed)
-            && string.Equals(parsed?.ETag, expectedEtag, StringComparison.Ordinal);
+        => string.Equals(CogIfdCacheSerializer.DeserializeOrNull(payload)?.ETag, expectedEtag, StringComparison.Ordinal);
 
     private static CogRegistration CreateRegistration(long id, CogMetadata metadata, PersistedCogSpec spec)
     {
@@ -190,56 +219,62 @@ public sealed class CogStandaloneTileTests
         };
     }
 
+    private static (ICloudRangeReader Reader, ReaderCounters Counters) CreateTrackingReader(byte[] data, string currentEtag)
+    {
+        var counters = new ReaderCounters();
+        var reader = Substitute.For<ICloudRangeReader>();
+        reader.Provider.Returns(CloudStorageProvider.AwsS3);
+        reader.GetObjectSizeAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult((long)data.Length));
+        reader.GetObjectMetadataAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                counters.MetadataProbeCount++;
+                return Task.FromResult(new CloudObjectMetadata { SizeBytes = data.Length, ETag = currentEtag });
+            });
+        reader.ReadRangeAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<long>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(ReadTrackedSlice(data, counters, (call.ArgAt<long>(2), call.ArgAt<int>(3)))));
+        reader.ReadRangeAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<long>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                if (!string.Equals(call.ArgAt<string>(4), currentEtag, StringComparison.Ordinal))
+                {
+                    throw new CloudFileRevisionChangedException();
+                }
+
+                return Task.FromResult(ReadTrackedSlice(data, counters, (call.ArgAt<long>(2), call.ArgAt<int>(3))));
+            });
+        reader.ReadRangeStreamAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<long>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult<Stream>(new MemoryStream(ReadTrackedSlice(data, counters, (call.ArgAt<long>(2), call.ArgAt<int>(3))))));
+        return (reader, counters);
+    }
+
+    private static byte[] ReadTrackedSlice(byte[] data, ReaderCounters counters, (long Offset, int Length) range)
+    {
+        if (range.Offset == 0)
+        {
+            counters.HeaderReadCount++;
+        }
+        else
+        {
+            counters.TileReadCount++;
+        }
+
+        var count = (int)Math.Min(range.Length, Math.Max(0, data.Length - range.Offset));
+        return data.AsSpan((int)range.Offset, count).ToArray();
+    }
+
     private readonly record struct TileExpectation(CogTileOutputFormat Format, string MimeType, byte[] Magic);
 
     private readonly record struct PersistedCogSpec(byte[]? IfdCache, string ETag, long Size);
 
-    private sealed class InMemoryTrackingRangeReader(byte[] data, string currentEtag) : ICloudRangeReader
+    private sealed class ReaderCounters
     {
-        public CloudStorageProvider Provider => CloudStorageProvider.AwsS3;
+        public int MetadataProbeCount { get; set; }
 
-        public int MetadataProbeCount { get; private set; }
+        public int HeaderReadCount { get; set; }
 
-        public int HeaderReadCount { get; private set; }
-
-        public int TileReadCount { get; private set; }
-
-        public Task<byte[]> ReadRangeAsync(string bucket, string key, long offset, int length, CancellationToken cancellationToken = default)
-        {
-            if (offset == 0)
-            {
-                HeaderReadCount++;
-            }
-            else
-            {
-                TileReadCount++;
-            }
-
-            var count = (int)Math.Min(length, Math.Max(0, data.Length - offset));
-            return Task.FromResult(data.AsSpan((int)offset, count).ToArray());
-        }
-
-        public Task<byte[]> ReadRangeAsync(string bucket, string key, long offset, int length, string expectedETag, CancellationToken cancellationToken = default)
-        {
-            if (!string.Equals(expectedETag, currentEtag, StringComparison.Ordinal))
-            {
-                throw new CloudFileRevisionChangedException();
-            }
-
-            return ReadRangeAsync(bucket, key, offset, length, cancellationToken);
-        }
-
-        public async Task<Stream> ReadRangeStreamAsync(string bucket, string key, long offset, int length, CancellationToken cancellationToken = default)
-            => new MemoryStream(await ReadRangeAsync(bucket, key, offset, length, cancellationToken).ConfigureAwait(false));
-
-        public Task<long> GetObjectSizeAsync(string bucket, string key, CancellationToken cancellationToken = default)
-            => Task.FromResult((long)data.Length);
-
-        public Task<CloudObjectMetadata> GetObjectMetadataAsync(string bucket, string key, CancellationToken cancellationToken = default)
-        {
-            MetadataProbeCount++;
-            return Task.FromResult(new CloudObjectMetadata { SizeBytes = data.Length, ETag = currentEtag });
-        }
+        public int TileReadCount { get; set; }
     }
 }
 
@@ -297,7 +332,8 @@ public sealed class CogStandaloneTileEndpointTests : IAsyncLifetime
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         doc.RootElement.GetProperty("code").GetString().Should().Be("COG_UNSUPPORTED_TMS");
-        doc.RootElement.GetProperty("promotion").GetProperty("submitUrl").GetString().Should().StartWith("/ogc/processes/");
+        doc.RootElement.GetProperty("promotion").GetProperty("submitUrl").GetString()
+            .Should().Be("/ogc/processes/processes/raster.resample/execution");
     }
 
     [IntegrationTest]

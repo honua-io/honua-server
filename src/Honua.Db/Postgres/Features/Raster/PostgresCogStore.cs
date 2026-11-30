@@ -163,9 +163,9 @@ internal sealed class PostgresCogStore : ICogStore
         command.AddParameter("@id", id);
         AddMetadataParameters(command, metadata);
         command.AddParameter("@ifdCache", (object?)ifdCache ?? DBNull.Value);
-        var hasPersistedCache = CogIfdCacheSerializer.TryDeserialize(ifdCache, out var persisted);
-        command.AddParameter("@objectEtag", hasPersistedCache ? persisted!.ETag : DBNull.Value);
-        command.AddParameter("@objectSizeBytes", hasPersistedCache ? persisted!.ObjectSizeBytes : DBNull.Value);
+        var persisted = CogIfdCacheSerializer.DeserializeOrNull(ifdCache);
+        command.AddParameter("@objectEtag", persisted is not null ? persisted.ETag : DBNull.Value);
+        command.AddParameter("@objectSizeBytes", persisted is not null ? persisted.ObjectSizeBytes : DBNull.Value);
 
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -225,12 +225,12 @@ internal sealed class PostgresCogStore : ICogStore
         var ymaxOrd = reader.GetOrdinal("extent_ymax");
 
         var ifdCache = reader.IsDBNull(ifdCacheOrd) ? null : (byte[])reader[ifdCacheOrd];
-        var hasPersistedCache = CogIfdCacheSerializer.TryDeserialize(ifdCache, out var persistedCache);
+        var persistedCache = CogIfdCacheSerializer.DeserializeOrNull(ifdCache);
 
         CogMetadata? metadata = null;
         if (!reader.IsDBNull(widthOrd))
         {
-            var overviewLevels = RestoreOverviewLevels(reader, overviewLevelsOrd, hasPersistedCache ? persistedCache : null);
+            var overviewLevels = RestoreOverviewLevels(reader, overviewLevelsOrd, persistedCache);
 
             metadata = ReadDecodeFields(reader, new CogMetadata(
                 reader.GetInt32(widthOrd),

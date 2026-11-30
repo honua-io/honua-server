@@ -1,10 +1,16 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Geoprocessing.Abstractions;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Licensing.Abstractions;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.FileStorage;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Honua.Server.Features.Protocols.Cog;
@@ -22,10 +28,26 @@ internal static class CogServiceCollectionExtensions
             configuration.GetSection(CatalogRasterSourceOptions.SectionName));
 
         // Register the tile resolver and public tile endpoint orchestration service
-        services.AddScoped<CogTileResolver>();
+        services.AddScoped(sp => new CogTileResolver(new CogTileResolverDependencies
+        {
+            RangeReaders = sp.GetServices<ICloudRangeReader>(),
+            MetadataReader = sp.GetRequiredService<ICogMetadataReader>(),
+            CogStore = sp.GetRequiredService<ICogStore>(),
+            Cache = sp.GetRequiredService<IMemoryCache>(),
+            Logger = sp.GetRequiredService<ILogger<CogTileResolver>>(),
+            LicenseEntitlementService = sp.GetService<ILicenseEntitlementService>(),
+            AdmissionPolicy = sp.GetService<IRasterAdmissionPolicy>()
+        }));
         services.AddScoped<ICogTileResolver>(sp => sp.GetRequiredService<CogTileResolver>());
         services.AddScoped<ICogStandaloneTileResolver>(sp => sp.GetRequiredService<CogTileResolver>());
-        services.AddScoped<ICogTileEndpointService, CogTileEndpointService>();
+        services.AddScoped<ICogTileEndpointService>(sp => new CogTileEndpointService(new CogTileEndpointDependencies
+        {
+            Store = sp.GetRequiredService<ICogStore>(),
+            Resolver = sp.GetRequiredService<ICogStandaloneTileResolver>(),
+            GraphProvider = sp.GetRequiredService<IMetadataV2GraphProvider>(),
+            LayerAccessAuthorizer = sp.GetRequiredService<ILayerAccessAuthorizer>(),
+            LicenseEntitlementService = sp.GetService<ILicenseEntitlementService>()
+        }));
 
         // Register the geoprocessing raster-source resolver so native
         // raster/surface processes can source a registered catalog raster by

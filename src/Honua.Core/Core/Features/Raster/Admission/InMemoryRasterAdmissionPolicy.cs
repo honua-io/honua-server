@@ -118,7 +118,7 @@ public sealed class InMemoryRasterAdmissionPolicy : IRasterAdmissionPolicy
         var promotion = hasDurableTarget
             ? new RasterPromotionSpec(
                 estimate.PromotionProcessId!,
-                $"/ogc/processes/{Uri.EscapeDataString(estimate.PromotionProcessId!)}/execution",
+                RasterPromotionSpec.BuildExecutionUrl(estimate.PromotionProcessId!),
                 "Submit this request as an asynchronous geoprocessing job or reduce the requested extent, resolution, or band count.")
             : null;
 
