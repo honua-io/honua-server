@@ -92,7 +92,62 @@ public sealed class ManagedStoreConnectionSchemaTests(PostgresFixture fixture)
         }
     }
 
-    private static PostgreSqlLayerPublishingService CreateService(string serverConnectionString)
+    [Fact]
+    public async Task ExplicitDefaultHonuaSchema_ResolvesUnqualifiedFeaturesTableAcrossPublishAndManagedCopy()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("explicit_default_honua");
+        try
+        {
+            await CreateFeaturesTableAsync(schema);
+            var serverConnectionString = new NpgsqlConnectionStringBuilder(fixture.ConnectionString)
+            {
+                SearchPath = $"{schema},public"
+            }.ConnectionString;
+            var publishingConnectionString = new NpgsqlConnectionStringBuilder(fixture.ConnectionString)
+            {
+                SearchPath = "pg_catalog"
+            }.ConnectionString;
+            var service = CreateService(serverConnectionString, metadataSchema: "honua");
+
+            await using var publishing = new NpgsqlConnection(publishingConnectionString);
+            await publishing.OpenAsync();
+            await FluentActions.Awaiting(() => VerifyAsync(service, publishing)).Should().NotThrowAsync(
+                "explicit Database:Schema=honua leaves features on the connection search path just like unset");
+            (await ValidateManagedCopyAsync(service, publishing)).Should().Be(schema);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    private async Task CreateFeaturesTableAsync(string schema)
+    {
+        await using var setup = await fixture.DataSource.OpenConnectionAsync();
+        await using var command = setup.CreateCommand();
+        command.CommandText = $"CREATE TABLE \"{schema}\".features (objectid bigint);";
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private static async Task<string> ValidateManagedCopyAsync(
+        PostgreSqlLayerPublishingService service, NpgsqlConnection publishing)
+    {
+        var readTarget = typeof(PostgreSqlLayerPublishingService).GetMethod(
+            "ReadManagedCopyTargetAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var pending = (Task)readTarget.Invoke(service, [CancellationToken.None])!;
+        await pending;
+        var target = pending.GetType().GetProperty("Result")!.GetValue(pending)!;
+
+        var validateTarget = typeof(PostgreSqlLayerPublishingService).GetMethod(
+            "ValidateManagedCopyTargetAsync", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var fieldType = typeof(PostgreSqlLayerPublishingService).GetNestedType(
+            "LayerFieldInsert", BindingFlags.NonPublic)!;
+        return await (Task<string>)validateTarget.Invoke(
+            null, [publishing, Array.CreateInstance(fieldType, 0), target, CancellationToken.None])!;
+    }
+
+    private static PostgreSqlLayerPublishingService CreateService(
+        string serverConnectionString, string? metadataSchema = null)
     {
         var provider = new Mock<IAdoNetDatabaseConnectionProvider>();
         provider.Setup(value => value.OpenConnectionAsync(It.IsAny<CancellationToken>()))
@@ -106,6 +161,7 @@ public sealed class ManagedStoreConnectionSchemaTests(PostgresFixture fixture)
             Mock.Of<ITableDiscoveryService>(),
             Mock.Of<IMetadataV2GraphStore>(),
             NullLogger<PostgreSqlLayerPublishingService>.Instance,
+            metadataSchema: metadataSchema,
             featureStoreConnections: provider.Object);
     }
 

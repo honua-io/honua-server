@@ -14,7 +14,6 @@ internal sealed class WorkTaskCompletionValidator(
     FormPackageValidator validator,
     TimeProvider clock)
 {
-    private const int MaxNotesLength = 4000;
     private const int MinCondition = 1;
     private const int MaxCondition = 5;
 
@@ -63,9 +62,7 @@ internal sealed class WorkTaskCompletionValidator(
             return new AssetFieldError("answers", "answers cannot contain NUL characters.");
         }
 
-        return request.Notes is { Length: > MaxNotesLength } || request.Notes?.Contains('\0', StringComparison.Ordinal) == true
-            ? new AssetFieldError("notes", $"notes are at most {MaxNotesLength} characters and cannot contain NUL characters.")
-            : null;
+        return WorkTaskNotes.Validate(request.Notes);
     }
 
     private async Task<AssetFieldError[]> ValidateAnswersAsync(

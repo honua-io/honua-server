@@ -55,9 +55,6 @@ internal sealed partial class PostgreSqlLayerPublishingService(
     private static readonly string[] _editableCapabilities = ["Query", "Extract", "Create", "Update", "Delete"];
     private const string ManagedSourceIdField = "honua_source_id";
     private readonly Honua.Core.Features.Infrastructure.Abstractions.IAdoNetDatabaseConnectionProvider? _managedConnectionProvider = featureStoreConnections;
-    private readonly string _managedFeaturesTable = string.IsNullOrEmpty(metadataSchema)
-        ? "features"
-        : SchemaSearchPath.QualifyTable("features", metadataSchema);
 
     private readonly ITableDiscoveryService _tableDiscoveryService = tableDiscoveryService;
     private readonly PostgresSchemaConfiguration _schemaConfiguration = schemaConfiguration ?? new(
@@ -65,6 +62,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         PostgresSchemaConfiguration.DefaultDataSchema,
         [PostgresSchemaConfiguration.DefaultDataSchema, "public"]);
     private string MetadataSchemaName => _schemaConfiguration.MetadataSchema;
+    internal PostgresSchemaConfiguration SchemaConfiguration => _schemaConfiguration;
     internal string LayersTable => SchemaSearchPath.QualifyTable("layers", MetadataSchemaName);
     private string LayersSequence => SchemaSearchPath.QualifyTable("layers_layer_id_seq", MetadataSchemaName);
     private string LayerFieldsTable => SchemaSearchPath.QualifyTable("layer_fields", MetadataSchemaName);
@@ -102,12 +100,11 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         : metadataSchema.Trim();
 
     // The schema the managed feature writer qualifies the shared `features` table with
-    // (Database:Schema, the same value FeatureDataAccess receives), or null when it writes
+    // (Database:Schema when non-default, matching FeatureDataAccess), or null when it writes
     // the unqualified table through the server connection's search path. A managed-store
     // binding must name exactly the table that writer writes.
-    private readonly string? _configuredFeatureSchema = string.IsNullOrWhiteSpace(metadataSchema)
-        ? null
-        : metadataSchema.Trim();
+    private readonly string? _configuredFeatureSchema =
+        PostgresSchemaConfiguration.ResolveFeatureStoreSchema(metadataSchema);
 
     // The server's own feature-store connections (the ones the managed feature writer uses),
     // used to prove a managed-store publish reaches the table that writer writes.

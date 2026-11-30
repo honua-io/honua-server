@@ -126,7 +126,7 @@ public sealed class PostgresCogStoreDecodeMetadataTests(PostgresFixture fixture)
             """);
         var migration = Directory.EnumerateFiles(RepositoryPaths.Resolve("src", "Honua.Server", "Migrations"), "223_AddCloudRasterDecodeMetadata.sql").Single();
         await ExecuteAsync(schema, (await File.ReadAllTextAsync(migration)).Replace("honua.cloud_raster_catalog", $"\"{schema}\".cloud_raster_catalog", StringComparison.Ordinal));
-        var etagMigration = Directory.EnumerateFiles(RepositoryPaths.Resolve("src", "Honua.Server", "Migrations"), "238_AddCloudRasterObjectEtag.sql").Single();
+        var etagMigration = Directory.EnumerateFiles(RepositoryPaths.Resolve("src", "Honua.Server", "Migrations"), "239_AddCloudRasterObjectEtag.sql").Single();
         await ExecuteAsync(schema, (await File.ReadAllTextAsync(etagMigration)).Replace("$HonuaSchema$.cloud_raster_catalog", $"\"{schema}\".cloud_raster_catalog", StringComparison.Ordinal));
     }
 

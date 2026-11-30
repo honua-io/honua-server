@@ -70,9 +70,10 @@ internal sealed partial class FeatureDataAccess : IFeatureDataAccess
         _queryTimeoutSeconds = GetTimeoutSeconds(limits.Query.QueryTimeout, TimeConstants.ThirtySeconds);
         _tileTimeoutSeconds = GetTimeoutSeconds(limits.Tiles.TileTimeout, 10);
 
-        _tableName = string.IsNullOrEmpty(dependencies.SchemaName)
+        var featureSchema = Infrastructure.PostgresSchemaConfiguration.ResolveFeatureStoreSchema(dependencies.SchemaName);
+        _tableName = featureSchema is null
             ? "features"
-            : Infrastructure.SchemaSearchPath.QualifyTable("features", dependencies.SchemaName);
+            : Infrastructure.SchemaSearchPath.QualifyTable("features", featureSchema);
         _grpcEditReceiptTable = Infrastructure.SchemaSearchPath.QualifyTable(
             "grpc_apply_edits_receipt",
             dependencies.SchemaName);

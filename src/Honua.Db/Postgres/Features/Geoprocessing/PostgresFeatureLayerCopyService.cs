@@ -12,6 +12,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Geoprocessing.Abstractions;
+using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -33,6 +34,12 @@ internal sealed class PostgresFeatureLayerCopyService(
     private readonly string _layersTable = publisher is Features.Admin.PostgreSqlLayerPublishingService pgPublisher
         ? pgPublisher.LayersTable
         : SchemaSearchPath.QualifyTable("layers", PostgresSchemaConfiguration.DefaultMetadataSchema);
+    private readonly PostgresSchemaConfiguration _schemaConfiguration = publisher is Features.Admin.PostgreSqlLayerPublishingService pgPublisher
+        ? pgPublisher.SchemaConfiguration
+        : new PostgresSchemaConfiguration(
+            PostgresSchemaConfiguration.DefaultMetadataSchema,
+            PostgresSchemaConfiguration.DefaultDataSchema,
+            [PostgresSchemaConfiguration.DefaultDataSchema, "public"]);
     public async Task<FeatureLayerCopyResult> CopyAsync(int sourceLayerId, string targetLayerName,
         FeatureQuery query, string operationId, long maxBytes, CancellationToken cancellationToken)
     {
@@ -41,10 +48,7 @@ internal sealed class PostgresFeatureLayerCopyService(
             throw new UnauthorizedAccessException("Feature copy requires the submitting caller's security context.");
         }
         var snapshot = await metadata.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        if (!snapshot.Index.ResourcesByStorageLayerId.TryGetValue(sourceLayerId, out var resource))
-        {
-            throw new InvalidOperationException("Source layer does not exist.");
-        }
+        var resource = ResolveFeatureResource(snapshot, sourceLayerId);
         var tenantId = JobSecurityScope.Current?.Submitter?.TenantId;
         var publication = snapshot.Graph.Publications.FirstOrDefault(publication =>
             publication.ResourceId == resource.Metadata.Id && snapshot.IsRoutable(publication)
@@ -60,21 +64,20 @@ internal sealed class PostgresFeatureLayerCopyService(
             ?? throw new InvalidOperationException("Source provider does not support streaming copy.");
         var srid = resource.Spatial?.SpatialReference?.ResolveSrid()
             ?? throw new InvalidOperationException("Source layer has no spatial reference.");
-        var geometryField = resource.Spatial.PrimaryGeometryField ?? "geometry";
+        var geometryField = resource.FindPrimaryGeometryField()?.Name ?? "geometry";
         var masked = fieldMasks is null ? [] : await fieldMasks.ResolveAsync(resource, cancellationToken).ConfigureAwait(false);
         // Keep field references valid while representing redacted values as NULL.
         // The primary key is populated from the canonical feature identity below.
         var schemaFields = resource.SchemaFields.Select(f =>
-            masked.Contains(f.Name, StringComparer.OrdinalIgnoreCase) && !f.SemanticRoles.Contains("id.primary")
+            masked.Contains(f.Name, StringComparer.OrdinalIgnoreCase) && !f.SemanticRoles.Contains("id.primary", StringComparer.OrdinalIgnoreCase)
                 ? f with { Nullable = true }
                 : f).ToArray();
         var fields = schemaFields.Where(f => f.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)).ToArray();
-        var primary = fields.Single(f => f.SemanticRoles.Contains("id.primary")).Name;
+        var primary = ResolvePrimaryKeyFieldName(fields);
         var table = "gp_copy_" + Guid.NewGuid().ToString("N");
         await using var connectionOwner = await connections.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var connection = connectionOwner.RequireNpgsqlConnection();
-        await using var schemaCommand = new NpgsqlCommand("SELECT current_schema()", connection);
-        var schema = (string)(await schemaCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
+        var schema = await ResolveTargetSchemaAsync(connection, cancellationToken).ConfigureAwait(false);
         var qualified = SqlIdentifier.QuoteIdentifier(schema) + "." + SqlIdentifier.QuoteIdentifier(table);
         // A source with exact fields is copied as an exact layer; its DateTime fields then use a
         // zone-less column so the exact republish keeps them DateTime rather than TimestampOffset.
@@ -149,7 +152,7 @@ internal sealed class PostgresFeatureLayerCopyService(
                 ExactTypes = exactCopy
             }, cancellationToken).ConfigureAwait(false);
             var current = await metadata.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-            var targetResource = current.Index.ResourcesByStorageLayerId[target.StorageLayerId];
+            var targetResource = ResolveFeatureResource(current, target.StorageLayerId);
             var annotations = resource.Metadata.Annotations.ToDictionary(kv => kv.Key, kv => kv.Value);
             annotations["gp.processId"] = "data-management.copy-features";
             annotations["gp.sourceLayerId"] = sourceLayerId.ToString(CultureInfo.InvariantCulture);
@@ -286,4 +289,56 @@ internal sealed class PostgresFeatureLayerCopyService(
         MetadataV2FieldType.Uuid => "uuid",
         _ => throw new InvalidOperationException("Source field has no supported canonical type.")
     };
+
+    private static MetadataV2Object ResolveFeatureResource(MetadataV2GraphSnapshot snapshot, int storageLayerId)
+    {
+        if (snapshot.Index.ResourcesByStorageLayerId.TryGetValue(storageLayerId, out var indexed)
+            && indexed.Type == MetadataV2ObjectType.FeatureDataset)
+        {
+            return indexed;
+        }
+
+        foreach (var binding in snapshot.Graph.StorageBindings)
+        {
+            if (binding.StorageLayerId == storageLayerId
+                && snapshot.Index.ResourcesById.TryGetValue(binding.ResourceId, out var candidate)
+                && candidate.Type == MetadataV2ObjectType.FeatureDataset)
+            {
+                return candidate;
+            }
+        }
+
+        return indexed ?? throw new InvalidOperationException("Source layer does not exist.");
+    }
+
+    private static string ResolvePrimaryKeyFieldName(MetadataV2Field[] fields)
+    {
+        MetadataV2Field? match = null;
+        foreach (var field in fields)
+        {
+            if (!field.SemanticRoles.Contains("id.primary", StringComparer.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (match is not null)
+            {
+                throw new InvalidOperationException("Source layer declares multiple primary key fields.");
+            }
+
+            match = field;
+        }
+
+        return match?.Name ?? throw new InvalidOperationException("Source layer has no primary key field.");
+    }
+
+    private async Task<string> ResolveTargetSchemaAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using var schemaCommand = new NpgsqlCommand("SELECT current_schema()", connection);
+        var currentSchema = await schemaCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
+        return string.IsNullOrWhiteSpace(currentSchema)
+            || ImportTargetSchemaPolicy.IsReserved(currentSchema, _schemaConfiguration.MetadataSchemas)
+            ? "public"
+            : currentSchema;
+    }
 }

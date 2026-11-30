@@ -19,24 +19,33 @@ public sealed partial class LayerPublishingIntegrationTests
     [IntegrationTest]
     [Operation(Operations.Create)]
     [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
-    public async Task PublishManagedCopy_WithDifferentFeatureStoreSearchPath_IsRejected()
+    public async Task PublishManagedCopy_WithDifferentFeatureStoreSearchPath_WritesToManagedFeaturesTable()
     {
-        // The connection resolves public.features; the writer resolves its isolated
-        // fixture table. Matching database credentials alone must not permit this.
+        // The connection does not put the fixture's isolated schema on its search path,
+        // but it connects to the server's database and reaches the writer's exact features table.
         using var body = System.Net.Http.Json.JsonContent.Create(new PublishLayerRequest
         {
             Schema = _schema,
             Table = _tableName,
-            LayerName = $"Mismatched {_serviceName}",
+            LayerName = $"SearchPath {_serviceName}",
             ServiceName = _serviceName,
             GeometryColumn = "geom",
             GeometryType = "Point",
             Srid = 4326,
             PrimaryKey = "id",
+            Fields = _idNamePopulationFields,
             CreateEditableCopy = true
         }, options: _jsonOptions);
         using var response = await _client.PostAsync($"/api/v1/admin/connections/{_connectionId}/layers", body);
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, await response.Content.ReadAsStringAsync());
+        var payload = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.Created, payload);
+        using var created = JsonDocument.Parse(payload);
+        var layerId = created.RootElement.GetProperty("data").GetProperty("storageLayerId").GetInt32();
+        _layerId = layerId;
+
+        using var query = JsonDocument.Parse(await _client.GetStringAsync(
+            $"/rest/services/{_serviceName}/FeatureServer/{layerId}/query?f=json&where=1%3D1&outFields=*&returnGeometry=false"));
+        query.RootElement.GetProperty("features").GetArrayLength().Should().Be(1);
     }
 
     [IntegrationTest]

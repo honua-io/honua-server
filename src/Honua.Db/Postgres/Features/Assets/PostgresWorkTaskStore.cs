@@ -89,7 +89,9 @@ internal sealed class PostgresWorkTaskStore : IWorkTaskStore
         }
 
         var task = (await _commit.Rows.LockAsync(transaction, draft.Task.TaskId, cancellationToken).ConfigureAwait(false))!;
-        var history = PostgresWorkTaskCommit.HistoryEvent(command, (null, task), ["status", "assignee", "geometry", "form"]);
+        var history = PostgresWorkTaskCommit.HistoryEvent(command, (null, task), task.Notes is null
+            ? ["status", "assignee", "geometry", "form"]
+            : ["status", "assignee", "geometry", "form", "notes"]);
         return await _commit.AcceptAsync(transaction, (command, history, PostgresWorkTaskCommit.Accepted(command, task)), cancellationToken).ConfigureAwait(false);
     }
 
