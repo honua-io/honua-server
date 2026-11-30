@@ -471,6 +471,7 @@ none GET /api/v1/exports/{exportId}/current.json
 none GET /api/v1/exports/{exportId}/{version}/{fileName}
 none GET /api/v1/rasters/cog/{*artifactId}
 none GET /api/v1/tiles/pmtiles/{*artifactId}
+none GET /api/v{version:apiVersion}/cloud-rasters/{id:long}/tiles/{tms}/{z:int}/{x:int}/{y:int}.{format}
 none GET /api/v{version:apiVersion}/datacubes/{layerId:int}/tiles/{tileMatrixSetId}/{z:int}/{x:int}/{y:int}
 none GET /api/v{version:apiVersion}/published/{*routeSlug}
 none GET /api/v{version:apiVersion}/studio/published/{*route}

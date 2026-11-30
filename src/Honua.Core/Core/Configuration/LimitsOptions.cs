@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Honua.Core.Features.Raster.Admission;
 
 namespace Honua.Core.Configuration;
 
@@ -39,6 +40,8 @@ public class LimitsOptions
     public AnalyticsLimits Analytics { get; set; } = new();
 
     public ElevationLimits Elevation { get; set; } = new();
+
+    public RasterAdmissionOptions Raster { get; set; } = new();
 
     public ReplicaLimits Replica { get; set; } = new();
 }

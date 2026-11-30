@@ -1859,6 +1859,7 @@ app.MapOperateObservabilityFixtureEndpoints();
 app.MapLicenseAdminEndpoints();
 app.MapIdentityAdminEndpoints();
 app.MapAdminInfoEndpoints();
+app.MapAdminRasterLimitsEndpoints();
 app.MapCacheAdminEndpoints();
 app.MapGeocodingAdminEndpoints();
 app.MapGeocodingReferenceDataImportEndpoints();

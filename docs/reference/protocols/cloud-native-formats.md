@@ -15,7 +15,7 @@ Honua's support for the cloud-native geospatial format family: what each format 
 
 | Format | Role | Register / produce | Serve / consume | Status |
 |---|---|---|---|---|
-| COG / GeoTIFF | Registered source + import | `POST /api/v1/admin/cloud-rasters` (S3/Azure, in place) or file import `POST /api/v1/admin/import/raster` | Registered cloud objects: ImageServer WebMercatorQuad tiles only; imported GeoTIFFs use the normal raster pipeline | COG is a 2026.1 GA target; direct serving is limited to the documented tile workflow |
+| COG / GeoTIFF | Registered source + import | `POST /api/v1/admin/cloud-rasters` (S3/Azure, in place) or file import `POST /api/v1/admin/import/raster` | Public standalone tiles (`GET /api/v1/cloud-rasters/{id}/tiles/{tms}/{z}/{x}/{y}.{png\|jpg\|webp}`) and ImageServer WebMercatorQuad tile fallback; imported GeoTIFFs use the normal raster pipeline | COG direct tile serving live with persisted IFD/ETag cache and executable support matrix |
 | PMTiles | Produced artifact | Tile-operations jobs (`archive`, `publish`) — see [Publish tiles](../../guides/publish/publish-tiles.md) | `GET`/`HEAD /api/v1/tiles/pmtiles/{artifactId}` (HTTP range requests) | Serving live |
 | GeoParquet | Import + wire format | File import (`.parquet`, `.geoparquet`) | FeatureServer `f=parquet` (GeoParquet 1.1.0, shared response formatter) | Live |
 | GeoArrow | Wire format | — | FeatureServer `f=arrow` (Arrow IPC stream, shared response formatter) | Live |
@@ -48,6 +48,20 @@ chunky unsigned 8/16-bit grayscale or RGB samples serve as lossless PNG (`format
 TIFF floating-point predictor 3 is unsupported: prepare floating-point sources with predictor 1.
 Complex or undefined TIFF SampleFormat values and malformed JPEGTables are rejected
 during metadata extraction, before any tile payload can be returned as an image.
+
+### Standalone COG tile route and support matrix
+
+Registered COGs are also directly servable via the public standalone tile route:
+`GET /api/v1/cloud-rasters/{id}/tiles/{tms}/{z}/{x}/{y}.{png|jpg|webp}` (publication-authorized,
+bounded by the unified raster admission policy, and backed by persisted IFD block-offset and ETag
+metadata in `cloud_raster_catalog` so restarts serve without rescanning remote headers). An ETag
+change in cloud storage invalidates the cached IFD and refreshes metadata automatically.
+
+| Source codec | Predictor | Pixel layout | Supported CRS / TMS | Direct output formats | Unsupported behavior |
+|---|---|---|---|---|---|
+| `NONE`, `DEFLATE`, `LZW`, `ZSTD` | `1` or `2` | Chunky `uint8` / `uint16` 1-band (MinIsBlack/MinIsWhite) or 3-band RGB | `EPSG:3857` (`WebMercatorQuad`, `GoogleMapsCompatible`) | `png`, `jpg`, `webp`, `tiff`/`cog` | `501 Not Implemented` with GDAL promotion hint |
+| `JPEG` (standalone or shared `JPEGTables`) | `1` | Chunky 8-bit 1-band grayscale or 3-band RGB / YCbCr | `EPSG:3857` (`WebMercatorQuad`, `GoogleMapsCompatible`) | `jpg` (zero-transcode pass-through) | `501 Not Implemented` with GDAL promotion hint |
+| Any non-3857 CRS, untiled TIFF, predictor `3`, planar `2`, float/palette display image | — | — | — | Not directly served | `501 Not Implemented` (`application/problem+json`) with promotion hint |
 
 Imported rasters can be deleted (`DELETE /api/v1/admin/import/raster/{rasterId}`) and have their descriptive metadata updated (`PATCH /api/v1/admin/import/raster/{rasterId}` — `name`/`description`/`acquisitionDate`); cloud-registered COGs use `DELETE /api/v1/admin/cloud-rasters/{id}`. These admin operations are the canonical equivalents of GeoServices REST ImageServer's `deleteRasters`/`updateRaster` — see the [ImageServer admin-op mapping](../compatibility/imageserver-admin-mapping.md).
 

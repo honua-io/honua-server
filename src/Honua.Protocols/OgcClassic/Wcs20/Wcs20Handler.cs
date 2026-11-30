@@ -12,6 +12,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Crosswalk;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.ZarrParser;
 using Honua.Core.Features.Security.Domain;
@@ -182,6 +183,12 @@ internal sealed partial class Wcs20Handler
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (RasterAdmissionRejectedException ex)
+        {
+            return isLegacy
+                ? CreateLegacyWcsAdmissionError(context, ex.Decision)
+                : CreateWcsAdmissionError(context, ex.Decision);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -421,8 +428,9 @@ internal sealed partial class Wcs20Handler
         var renderHeight = sliceSelections.Count > 0
             ? Math.Max(1, sliceHeight)
             : Math.Max(1, query.OutputHeight ?? coverage.Coverage.Value.Raster.Height);
+        var renderBands = Math.Max(1, query.Bands?.Length ?? coverage.Coverage.Value.Raster.BandCount);
         var (renderLease, capacityRefusal) = await TryAcquireCoverageRenderLeaseAsync(
-            context, (renderWidth, renderHeight), cancellationToken).ConfigureAwait(false);
+            context, (renderWidth, renderHeight, renderBands), cancellationToken).ConfigureAwait(false);
         if (capacityRefusal is not null)
         {
             return capacityRefusal;

@@ -8,12 +8,14 @@ internal static class SceneGrpcTelemetry
     public const string SceneIdTag = "honua.scene.id";
     public const string NodeIdTag = "honua.scene.node_id";
     public const string SceneCountTag = "honua.scene.count";
+    public const string EndpointCountTag = "honua.scene.endpoint_count";
     public const string TileBytesTag = "honua.scene.tile_bytes";
     public const string TileCountTag = "honua.scene.tile_count";
     public const string SampleCountTag = "honua.elevation.sample_count";
 
     public const string ListScenesActivity = "honua.scene.list";
     public const string GetSceneActivity = "honua.scene.get";
+    public const string ResolveSceneActivity = "honua.scene.resolve";
     public const string GetTileActivity = "honua.tile.get";
     public const string StreamTilesActivity = "honua.tile.stream";
     public const string GetElevationActivity = "honua.elevation.value";
@@ -21,6 +23,7 @@ internal static class SceneGrpcTelemetry
 
     public const string ListScenesOperation = "scene.list";
     public const string GetSceneOperation = "scene.get";
+    public const string ResolveSceneOperation = "scene.resolve";
     public const string GetTileOperation = "tile.get";
     public const string StreamTilesOperation = "tile.stream";
     public const string GetElevationOperation = "elevation.value";

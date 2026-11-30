@@ -92,7 +92,8 @@ public sealed class CogEncodedTileTests
                 && m.BitsPerSample == bits && m.NoData == null
                 && Math.Abs(m.Extent.XMin + 20037508.342789244) < 1e-7
                 && Math.Abs(m.Extent.YMax - 20037508.342789244) < 1e-7),
-            null, Arg.Any<CancellationToken>());
+            Arg.Is<byte[]?>(cacheBytes => cacheBytes != null && cacheBytes.Length > 0),
+            Arg.Any<CancellationToken>());
 
         foreach (var format in new[] { RasterFormat.TIFF, RasterFormat.COG })
         {

@@ -28,6 +28,12 @@ internal static class Wcs10ErrorResults
     internal static IResult CreateInternalServerError(string detail)
         => Create(StatusCodes.Status500InternalServerError, Wcs20Utilities.ExceptionCodes10.InvalidParameterValue, detail, null);
 
+    internal static IResult CreatePayloadTooLarge(string detail, string? locator = null)
+        => Create(StatusCodes.Status413PayloadTooLarge, Wcs20Utilities.ExceptionCodes10.InvalidParameterValue, detail, locator);
+
+    internal static IResult CreateTooManyRequests(string detail, string? locator = null)
+        => Create(StatusCodes.Status429TooManyRequests, Wcs20Utilities.ExceptionCodes10.InvalidParameterValue, detail, locator);
+
     internal static IResult Create(int statusCode, string exceptionCode, string detail, string? locator)
     {
         // The 1.0.0 ServiceException carries the offending parameter in `locator`, and

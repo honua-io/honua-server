@@ -663,6 +663,11 @@ sql:
           ADD COLUMN IF NOT EXISTS photometric_interpretation INTEGER,
           ADD COLUMN IF NOT EXISTS planar_configuration INTEGER,
           ADD COLUMN IF NOT EXISTS nodata TEXT;
+  # Migration 238: persisted cloud object ETag and size for warm COG IFD cache.
+  - |
+      ALTER TABLE honua.cloud_raster_catalog
+          ADD COLUMN IF NOT EXISTS object_etag TEXT,
+          ADD COLUMN IF NOT EXISTS object_size_bytes BIGINT;
   - |
       CREATE OR REPLACE FUNCTION honua.update_cloud_raster_catalog_updated_at()
       RETURNS TRIGGER AS $$

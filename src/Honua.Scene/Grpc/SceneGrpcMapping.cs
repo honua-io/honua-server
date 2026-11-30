@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Scene.Catalog;
 using Honua.Core.Features.Scene.Domain;
 using Proto = Geospatial.V1;
 
@@ -14,21 +15,12 @@ internal static class SceneGrpcMapping
 
     private const double MetersPerDegree = 111_320d;
 
-    public static Proto.SceneMetadata ToSceneMetadata(SceneDatasetRecord record)
+    public static Proto.SceneMetadata ToSceneMetadata(SceneDatasetRecord record, string? baseUrl = null)
     {
         ArgumentNullException.ThrowIfNull(record);
 
-        var metadata = new Proto.SceneMetadata
-        {
-            SceneId = record.Id,
-            Title = record.Name,
-            Description = record.Description ?? string.Empty,
-            TilesetUrl = BuildTilesetPath(record.Id),
-            TerrainUrl = string.Empty,
-            Edition = record.EditionGate ?? string.Empty,
-        };
-
-        metadata.Capabilities.Add(ThreeDimensionalTilesCapability);
+        var entry = SceneCatalog.ToEntry(record);
+        var metadata = BuildBaseMetadata(entry, record.EditionGate, baseUrl);
 
         if (record.Extent is { } extent)
         {
@@ -39,21 +31,44 @@ internal static class SceneGrpcMapping
         return metadata;
     }
 
-    public static Proto.SceneMetadata ToSceneMetadata(SceneDataset scene)
+    public static Proto.SceneMetadata ToSceneMetadata(SceneDataset scene, string? baseUrl = null)
     {
         ArgumentNullException.ThrowIfNull(scene);
 
+        var entry = SceneCatalog.ToEntry(scene);
+        return BuildBaseMetadata(entry, editionGate: null, baseUrl);
+    }
+
+    private static Proto.SceneMetadata BuildBaseMetadata(
+        SceneCatalogEntry entry,
+        string? editionGate,
+        string? baseUrl)
+    {
         var metadata = new Proto.SceneMetadata
         {
-            SceneId = scene.Id,
-            Title = scene.Name,
-            Description = scene.Description ?? string.Empty,
-            TilesetUrl = BuildTilesetPath(scene.Id),
+            SceneId = entry.Id,
+            Title = entry.Name,
+            Description = entry.Description ?? string.Empty,
+            TilesetUrl = entry.ServingFormat == SceneServingFormat.ThreeDTiles
+                ? BuildTilesetPath(entry.Id)
+                : string.Empty,
             TerrainUrl = string.Empty,
-            Edition = string.Empty,
+            Edition = editionGate ?? string.Empty,
+            ServingFormat = SceneGrpcResolutionMapper.ToProtoServingFormat(entry.ServingFormat),
+            ContentKind = SceneGrpcResolutionMapper.ToProtoContentKind(entry.ContentKind),
+            Auth = SceneGrpcResolutionMapper.ToProtoAuth(entry),
         };
 
-        metadata.Capabilities.Add(ThreeDimensionalTilesCapability);
+        metadata.Capabilities.AddRange(SceneCatalog.CapabilitiesFor(entry.ServingFormat));
+
+        if (SceneGrpcTargetResolver.NormalizeCredentialFreeHttpBaseUrl(baseUrl) is { } safeBaseUrl)
+        {
+            foreach (var link in SceneCatalog.BuildLinks(entry, safeBaseUrl))
+            {
+                metadata.Links.Add(SceneGrpcResolutionMapper.ToProtoLink(link));
+            }
+        }
+
         return metadata;
     }
 

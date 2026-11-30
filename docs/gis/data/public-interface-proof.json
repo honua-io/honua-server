@@ -398,6 +398,39 @@
       ]
     },
     {
+      "surfaceId": "cloud-raster-tiles",
+      "displayName": "Cloud-optimized GeoTIFF standalone tile serving",
+      "surfaceKind": "http-route",
+      "protocol": "Cloud Optimized GeoTIFF",
+      "canonicalIdentifier": "/api/v1/cloud-rasters/{id}/tiles/{tms}/{z}/{x}/{y}.{format}",
+      "parentSurfaceId": null,
+      "endpointPrefixes": [
+        "/api/v1/cloud-rasters/"
+      ],
+      "endpointExactMatches": [],
+      "endpointContains": [],
+      "operationKeys": [],
+      "proofs": [
+        {
+          "proofClass": "route-coverage",
+          "proofMechanism": "EndpointRegistry coverage plus CogStandaloneTileEndpointTests and CogStandaloneTileTests prove the public GET tile route enforces publication authorization, TMS and support-matrix checks (501 with promotion hint), raster admission budgets (413 ProblemDetails), persisted IFD/ETag warm serving with zero header scans, and truthful PNG/JPEG/WebP encoding.",
+          "executionLane": "ci:test-all+architecture",
+          "evidenceLocations": [
+            "src/Honua.Server/EndpointRegistry.CatalogExtras.cs",
+            "src/Honua.Server/Features/Protocols/Cog/CogEndpoints.cs",
+            "src/Honua.Server/Features/Protocols/Cog/CogTileEndpointService.cs",
+            "src/Honua.Core/Core/Features/Raster/CogParser/CogSupportMatrix.cs",
+            "src/Honua.Core/Core/Features/Raster/CogParser/CogIfdCacheSerializer.cs",
+            "tests/dotnet/Honua.Core.Tests/Raster/CogParser/CogSupportMatrixTests.cs",
+            "tests/dotnet/Honua.Server.Tests/Features/Protocols/Cog/CogStandaloneTileTests.cs"
+          ],
+          "ownerRepo": "honua-server",
+          "status": "implemented",
+          "linkedTicket": "#3102"
+        }
+      ]
+    },
+    {
       "surfaceId": "datacube-tiles",
       "displayName": "Datacube (Zarr coverage) tile rendering",
       "surfaceKind": "http-route",

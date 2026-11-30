@@ -1197,6 +1197,27 @@
       "unit": null,
       "series": ["honua_rate_limit_rejected_total"],
       "source": "src/Honua.Server/Features/Infrastructure/RateLimiting/RateLimitingMiddleware.cs"
+    },
+    {
+      "instrument": "honua_raster_admission_admitted_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["honua_raster_admission_admitted_total"],
+      "source": "src/Honua.Core/Core/Features/Raster/Admission/InMemoryRasterAdmissionPolicy.cs"
+    },
+    {
+      "instrument": "honua_raster_admission_rejected_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["honua_raster_admission_rejected_total"],
+      "source": "src/Honua.Core/Core/Features/Raster/Admission/InMemoryRasterAdmissionPolicy.cs"
+    },
+    {
+      "instrument": "honua_raster_admission_promoted_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["honua_raster_admission_promoted_total"],
+      "source": "src/Honua.Core/Core/Features/Raster/Admission/InMemoryRasterAdmissionPolicy.cs"
     }
   ]
 }

@@ -378,20 +378,6 @@ public sealed partial class SceneGrpcIntegrationTests : IAsyncLifetime, IClassFi
     }
 
     [IntegrationTest]
-    [Operation(Operations.GetMetadata)]
-    [Endpoint("POST /geospatial.v1.SceneService/ResolveScene")]
-    [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.SceneService/ResolveScene")]
-    public async Task ResolveScene_ReturnsUnimplemented()
-    {
-        var act = async () => await _sceneClient!.ResolveSceneAsync(
-            new Proto.ResolveSceneRequest { SceneId = FixtureSceneId },
-            _headers);
-
-        (await act.Should().ThrowAsync<RpcException>())
-            .Which.StatusCode.Should().Be(StatusCode.Unimplemented);
-    }
-
-    [IntegrationTest]
     [Operation(Operations.GetTile)]
     [Endpoint("POST /geospatial.v1.TileService/GetTile")]
     [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.TileService/GetTile")]

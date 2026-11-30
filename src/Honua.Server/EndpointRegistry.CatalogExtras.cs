@@ -23,6 +23,7 @@ public static partial class EndpointRegistry
         new("GET", "/api/v1/admin/cloud-rasters/{id}"),
         new("DELETE", "/api/v1/admin/cloud-rasters/{id}"),
         new("POST", "/api/v1/admin/cloud-rasters/{id}/refresh"),
+        new("GET", "/api/v1/cloud-rasters/{id}/tiles/{tms}/{z}/{x}/{y}.{format}"),
 
         // Zarr admin endpoints
         new("POST", "/api/v1/admin/zarr-stores"),

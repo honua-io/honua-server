@@ -15,6 +15,7 @@ public sealed class LimitsOptionsValidator : OptionsValidator<LimitsOptions>
         ValidateDataAnnotations(options.Imports, failures, "Imports");
         ValidateDataAnnotations(options.Analytics, failures, "Analytics");
         ValidateDataAnnotations(options.Elevation, failures, "Elevation");
+        ValidateDataAnnotations(options.Raster, failures, "Raster");
         ValidateDataAnnotations(options.Replica, failures, "Replica");
 
         ValidateQueryLimits(options.Query, failures);
@@ -23,6 +24,7 @@ public sealed class LimitsOptionsValidator : OptionsValidator<LimitsOptions>
         ValidateAttachmentLimits(options.Attachments, failures);
         ValidateConnectionLimits(options.Connections, failures);
         ValidateElevationLimits(options.Elevation, failures);
+        options.Raster.Validate(failures);
     }
 
     internal static void ValidateElevationLimits(ElevationLimits limits, List<string> failures)

@@ -12,7 +12,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Domain = Honua.Core.Features.Scene.Domain;
 using Proto = Geospatial.V1;
-using AccessPolicy = Honua.Core.Features.Security.Domain.AccessPolicy;
 
 namespace Honua.Scene.Grpc;
 
@@ -28,6 +27,7 @@ internal sealed partial class HonuaTileGrpcService : Proto.TileService.TileServi
 
     private readonly ISceneDatasetRegistry _registry;
     private readonly ILogger<HonuaTileGrpcService> _logger;
+    private readonly IConfiguration? _configuration;
 
     private readonly long _maxTileContentBytes;
 
@@ -41,6 +41,7 @@ internal sealed partial class HonuaTileGrpcService : Proto.TileService.TileServi
 
         _registry = registry;
         _logger = logger;
+        _configuration = configuration;
 
         // Clamp the tile pre-read size check to the actual gRPC send budget so
         // the FileInfo guard rejects tiles that the gRPC layer would reject
@@ -71,7 +72,6 @@ internal sealed partial class HonuaTileGrpcService : Proto.TileService.TileServi
         activity?.SetTag(SceneGrpcTelemetry.NodeIdTag, request.NodeId);
 
         var location = await ResolveSceneAsync(request.SceneId, SceneGrpcTelemetry.GetTileOperation, context).ConfigureAwait(false);
-        SceneAccessGuard.EnforceReadAccess(context, location.AccessPolicy);
         var catalog = await LoadCatalogAsync(location, context.CancellationToken).ConfigureAwait(false);
 
         if (!catalog.ById.TryGetValue(request.NodeId, out var entry))
@@ -100,7 +100,6 @@ internal sealed partial class HonuaTileGrpcService : Proto.TileService.TileServi
         activity?.SetTag(SceneGrpcTelemetry.SceneIdTag, request.SceneId);
 
         var location = await ResolveSceneAsync(request.SceneId, SceneGrpcTelemetry.StreamTilesOperation, context).ConfigureAwait(false);
-        SceneAccessGuard.EnforceReadAccess(context, location.AccessPolicy);
         var catalog = await LoadCatalogAsync(location, context.CancellationToken).ConfigureAwait(false);
 
         var streamedTiles = 0;
@@ -208,20 +207,18 @@ internal sealed partial class HonuaTileGrpcService : Proto.TileService.TileServi
             throw new RpcException(new Status(StatusCode.InvalidArgument, "scene_id is required."));
         }
 
-        // Resolve exclusively through the registry. ISceneDatasetRegistry.FindAsync
-        // returns the already-projected SceneDataset for BOTH configuration- and
-        // database-backed scenes: it applies active-status filtering, derives the
-        // canonical AccessPolicy (SceneServingProjection), and canonicalizes the
-        // AssetRoot. The gRPC adapter therefore consumes that projection directly
-        // instead of re-deriving authorization or re-canonicalizing the root.
-        var scene = await _registry.FindAsync(sceneId, context.CancellationToken).ConfigureAwait(false);
-        if (scene is null)
+        try
+        {
+            var scene = await SceneCanonicalPolicy
+                .AuthorizeTileDeliveryAsync(sceneId, new ScenePolicyContext(context, _registry, _configuration))
+                .ConfigureAwait(false);
+            return new SceneLocation(scene.AssetRoot, scene.TilesetFileName);
+        }
+        catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound)
         {
             Log.SceneNotFound(_logger, operation, sceneId);
-            throw new RpcException(new Status(StatusCode.NotFound, $"Scene '{sceneId}' was not found."));
+            throw;
         }
-
-        return new SceneLocation(scene.AssetRoot, scene.TilesetFileName, scene.AccessPolicy);
     }
 
     private static async Task<SceneTileCatalogCacheEntry> LoadCatalogAsync(SceneLocation location, CancellationToken cancellationToken)
@@ -299,7 +296,7 @@ internal sealed partial class HonuaTileGrpcService : Proto.TileService.TileServi
         return false;
     }
 
-    private readonly record struct SceneLocation(string AssetRoot, string TilesetFileName, AccessPolicy? AccessPolicy);
+    private readonly record struct SceneLocation(string AssetRoot, string TilesetFileName);
 
     private sealed record SceneTileCatalogCacheEntry(
         IReadOnlyList<SceneTileEntry> Entries,

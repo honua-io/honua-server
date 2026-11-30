@@ -11,6 +11,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Tiles;
@@ -18,6 +19,7 @@ using Honua.Infrastructure.Authentication;
 using Honua.Protocols.GeoServices.ImageServer.Services;
 using Honua.Protocols.GeoServices;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Rendering;
 using Honua.Infrastructure.Services;
 using Honua.ServiceDefaults;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
@@ -177,6 +179,14 @@ internal sealed class ImageServerTileHandler
                     scope.SetSuccess(1);
                     return Results.File(cachedTile.Data, cachedTile.ContentType, enableRangeProcessing: true);
                 }
+
+                var (tileAdmissionLease, tileAdmissionError) = TryAdmitTile(context, selectedRasters.Length);
+                if (tileAdmissionError is not null)
+                {
+                    return tileAdmissionError;
+                }
+
+                using var tileAdmissionScope = tileAdmissionLease;
 
                 // Get the image tile from PostGIS
                 var tileResult = selectedRasters.Length == 1
@@ -528,6 +538,20 @@ internal sealed class ImageServerTileHandler
                 context,
                 $"Tile level {level.ToString(CultureInfo.InvariantCulture)} is outside the service tiling scheme (0-{tileMetadata.MaxLevel.ToString(CultureInfo.InvariantCulture)}).");
     }
+
+    private static (RasterAdmissionDecision? Lease, IResult? Error) TryAdmitTile(HttpContext context, int sourceCount)
+        => RasterAdmissionHttpResults.TryAdmit(
+            context,
+            RasterWorkEstimators.ForGridRender(new GridRenderWorkInput
+            {
+                Surface = RasterSurface.ImageServer,
+                Operation = "tile",
+                Width = 256,
+                Height = 256,
+                Bands = 4,
+                Sources = sourceCount,
+                IncludesDatabaseRead = true
+            }));
 
     private static class WebMercatorTileCoordinates
     {

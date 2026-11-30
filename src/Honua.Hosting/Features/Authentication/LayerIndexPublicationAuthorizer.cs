@@ -1,0 +1,66 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Security.Domain;
+using Honua.Infrastructure.Models;
+
+namespace Honua.Infrastructure.Authentication;
+
+internal readonly record struct LayerIndexAuthContext(
+    IMetadataV2GraphProvider GraphProvider,
+    ILayerAccessAuthorizer Authorizer,
+    int LayerId);
+
+internal static class LayerIndexPublicationAuthorizer
+{
+    internal static async Task<IResult?> AuthorizeQueryAsync(
+        HttpContext context,
+        LayerIndexAuthContext target,
+        CancellationToken cancellationToken)
+    {
+        var snapshot = await target.GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        if (!snapshot.Index.RoutablePublicationsByLayerIndex.TryGetValue(target.LayerId, out var publications)
+            || publications.IsDefaultOrEmpty)
+        {
+            return StandardErrorHelpers.CreateForbidden(context, "Access to this resource is forbidden.");
+        }
+
+        AccessDecision? denial = null;
+        foreach (var publication in publications)
+        {
+            var resource = snapshot.ResolveResource(publication);
+            var access = resource is null
+                ? AccessDecision.Forbidden()
+                : await target.Authorizer
+                    .AuthorizePublicationAsync(
+                        context.User,
+                        publication,
+                        resource,
+                        snapshot.Index.ServicesById.GetValueOrDefault(publication.ServiceId),
+                        AuthorizationOperation.Query,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+            if (!access.IsAllowed && denial is not { RequiresAuthentication: true })
+            {
+                denial = access;
+            }
+        }
+
+        return denial is { } denied ? CreateDeniedResult(context, denied) : null;
+    }
+
+    private static IResult CreateDeniedResult(HttpContext context, AccessDecision access)
+    {
+        if (!access.RequiresAuthentication)
+        {
+            return StandardErrorHelpers.CreateForbidden(context, "Access to this resource is forbidden.");
+        }
+
+        AccessPolicyHelpers.AppendAuthenticationChallenge(context);
+        return StandardErrorHelpers.CreateUnauthorized(context, "Authentication is required to access this resource.");
+    }
+}
