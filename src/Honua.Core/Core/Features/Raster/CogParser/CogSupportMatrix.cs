@@ -81,19 +81,19 @@ public static class CogSupportMatrix
 
     public static IReadOnlyList<CogSupportMatrixCell> SupportedCells { get; } =
     [
-        CreateCell("NONE", 1, "uint8", 1, 1, DisplayAndScientificFormats, "none_uint8.tif"),
-        CreateCell("DEFLATE", 1, "uint8", 1, 1, DisplayAndScientificFormats, "deflate_pred1_uint8.tif"),
-        CreateCell("LZW", 1, "uint8", 1, 1, DisplayAndScientificFormats, "lzw_pred1_uint8.tif"),
-        CreateCell("LZW", 2, "uint8", 1, 1, DisplayAndScientificFormats, "lzw_pred2_uint8.tif"),
-        CreateCell("LZW", 2, "uint8", 3, 2, DisplayAndScientificFormats, "lzw_pred2_rgb_uint8.tif"),
-        CreateCell("LZW", 1, "uint16", 1, 1, DisplayAndScientificFormats, "lzw_pred1_uint16.tif"),
-        CreateCell("LZW", 2, "uint16", 1, 1, DisplayAndScientificFormats, "lzw_pred2_uint16.tif"),
-        CreateCell("LZW", 2, "uint8", 1, 1, DisplayAndScientificFormats, "lzw_pred2_uint8_multitile.tif"),
-        CreateCell("ZSTD", 1, "uint8", 1, 1, DisplayAndScientificFormats, "zstd_pred1_uint8.tif"),
-        CreateCell("ZSTD", 2, "uint16", 1, 1, DisplayAndScientificFormats, "zstd_pred2_uint16.tif"),
-        CreateCell("JPEG", 1, "uint8", 1, 1, JpegOnlyFormats, "jpeg_gray_uint8.tif"),
-        CreateCell("JPEG", 1, "uint8", 3, 2, JpegOnlyFormats, "jpeg_rgb_uint8.tif"),
-        CreateCell("JPEG", 1, "uint8", 3, 6, JpegOnlyFormats, "jpeg_ycbcr_rgb_uint8.tif")
+        new() { Compression = "NONE", Predictor = 1, PixelType = "uint8", BandCount = 1, PhotometricInterpretation = 1, PlanarConfiguration = 1, Srid = 3857, OutputFormats = DisplayAndScientificFormats, FixtureName = "none_uint8.tif" },
+        new() { Compression = "DEFLATE", Predictor = 1, PixelType = "uint8", BandCount = 1, PhotometricInterpretation = 1, PlanarConfiguration = 1, Srid = 3857, OutputFormats = DisplayAndScientificFormats, FixtureName = "deflate_pred1_uint8.tif" },
+        new() { Compression = "LZW", Predictor = 1, PixelType = "uint8", BandCount = 1, PhotometricInterpretation = 1, PlanarConfiguration = 1, Srid = 3857, OutputFormats = DisplayAndScientificFormats, FixtureName = "lzw_pred1_uint8.tif" },
+        new() { Compression = "LZW", Predictor = 2, PixelType = "uint8", BandCount = 1, PhotometricInterpretation = 1, PlanarConfiguration = 1, Srid = 3857, OutputFormats = DisplayAndScientificFormats, FixtureName = "lzw_pred2_uint8.tif" },
+        new() { Compression = "LZW", Predictor = 2, PixelType = "uint8", BandCount = 3, PhotometricInterpretation = 2, PlanarConfiguration = 1, Srid = 3857, OutputFormats = DisplayAndScientificFormats, FixtureName = "lzw_pred2_rgb_uint8.tif" },
+        new() { Compression = "LZW", Predictor = 1, PixelType = "uint16", BandCount = 1, PhotometricInterpretation = 1, PlanarConfiguration = 1, Srid = 3857, OutputFormats = DisplayAndScientificFormats, FixtureName = "lzw_pred1_uint16.tif" },
+        new() { Compression = "LZW", Predictor = 2, PixelType = "uint16", BandCount = 1, PhotometricInterpretation = 1, PlanarConfiguration = 1, Srid = 3857, OutputFormats = DisplayAndScientificFormats, FixtureName = "lzw_pred2_uint16.tif" },
+        new() { Compression = "LZW", Predictor = 2, PixelType = "uint8", BandCount = 1, PhotometricInterpretation = 1, PlanarConfiguration = 1, Srid = 3857, OutputFormats = DisplayAndScientificFormats, FixtureName = "lzw_pred2_uint8_multitile.tif" },
+        new() { Compression = "ZSTD", Predictor = 1, PixelType = "uint8", BandCount = 1, PhotometricInterpretation = 1, PlanarConfiguration = 1, Srid = 3857, OutputFormats = DisplayAndScientificFormats, FixtureName = "zstd_pred1_uint8.tif" },
+        new() { Compression = "ZSTD", Predictor = 2, PixelType = "uint16", BandCount = 1, PhotometricInterpretation = 1, PlanarConfiguration = 1, Srid = 3857, OutputFormats = DisplayAndScientificFormats, FixtureName = "zstd_pred2_uint16.tif" },
+        new() { Compression = "JPEG", Predictor = 1, PixelType = "uint8", BandCount = 1, PhotometricInterpretation = 1, PlanarConfiguration = 1, Srid = 3857, OutputFormats = JpegOnlyFormats, FixtureName = "jpeg_gray_uint8.tif" },
+        new() { Compression = "JPEG", Predictor = 1, PixelType = "uint8", BandCount = 3, PhotometricInterpretation = 2, PlanarConfiguration = 1, Srid = 3857, OutputFormats = JpegOnlyFormats, FixtureName = "jpeg_rgb_uint8.tif" },
+        new() { Compression = "JPEG", Predictor = 1, PixelType = "uint8", BandCount = 3, PhotometricInterpretation = 6, PlanarConfiguration = 1, Srid = 3857, OutputFormats = JpegOnlyFormats, FixtureName = "jpeg_ycbcr_rgb_uint8.tif" }
     ];
 
     public static bool IsSupportedTileMatrixSet(string? tileMatrixSetId)
@@ -237,7 +237,9 @@ public static class CogSupportMatrix
     private static CogSupportEvaluation Unsupported(
         CogSupportDisposition disposition,
         string code,
-        string reason) => new()
+        string reason)
+    {
+        return new CogSupportEvaluation
         {
             IsSupported = false,
             Disposition = disposition,
@@ -245,24 +247,5 @@ public static class CogSupportMatrix
             Reason = reason,
             PromotionProcessId = DefaultPromotionProcessId
         };
-
-    private static CogSupportMatrixCell CreateCell(
-        string compression,
-        int predictor,
-        string pixelType,
-        int bandCount,
-        int photometricInterpretation,
-        CogTileOutputFormat[] outputFormats,
-        string fixtureName) => new()
-        {
-            Compression = compression,
-            Predictor = predictor,
-            PixelType = pixelType,
-            BandCount = bandCount,
-            PhotometricInterpretation = photometricInterpretation,
-            PlanarConfiguration = 1,
-            Srid = 3857,
-            OutputFormats = outputFormats,
-            FixtureName = fixtureName
-        };
+    }
 }

@@ -25,7 +25,7 @@ internal sealed partial class Wcs20Handler
 
     private static async Task<(RasterAdmissionLeaseScope? Lease, IResult? Refusal)> TryAcquireCoverageRenderLeaseAsync(
         HttpContext context,
-        (int Width, int Height) dimensions,
+        (int Width, int Height, int Bands) dimensions,
         CancellationToken cancellationToken)
     {
         var (admissionLease, admissionRefusal) = TryAdmitWcsCoverage(context, dimensions);
@@ -55,7 +55,7 @@ internal sealed partial class Wcs20Handler
 
     private static (RasterAdmissionDecision? Lease, IResult? Refusal) TryAdmitWcsCoverage(
         HttpContext context,
-        (int Width, int Height) dimensions)
+        (int Width, int Height, int Bands) dimensions)
     {
         var policy = context.RequestServices.GetService<IRasterAdmissionPolicy>();
         if (policy is null)
@@ -71,6 +71,7 @@ internal sealed partial class Wcs20Handler
                 Operation = "get-coverage",
                 Width = Math.Max(1, dimensions.Width),
                 Height = Math.Max(1, dimensions.Height),
+                Bands = Math.Max(1, dimensions.Bands),
                 IncludesDatabaseRead = true
             }));
         var decision = policy.Admit(estimate);
@@ -89,6 +90,20 @@ internal sealed partial class Wcs20Handler
         return decision.Outcome == RasterAdmissionOutcome.ConcurrencyLimited
             ? Wcs20ErrorResults.CreateTooManyRequests(detail, locator)
             : Wcs20ErrorResults.CreatePayloadTooLarge(detail, locator);
+    }
+
+    private static IResult CreateLegacyWcsAdmissionError(HttpContext context, RasterAdmissionDecision decision)
+    {
+        if (decision.RetryAfterSeconds is { } retryAfter)
+        {
+            context.Response.Headers.RetryAfter = retryAfter.ToString(CultureInfo.InvariantCulture);
+        }
+
+        var locator = decision.Breach?.Dimension;
+        var detail = decision.Reason ?? "Raster request exceeded synchronous budget.";
+        return decision.Outcome == RasterAdmissionOutcome.ConcurrencyLimited
+            ? Wcs10ErrorResults.CreateTooManyRequests(detail, locator)
+            : Wcs10ErrorResults.CreatePayloadTooLarge(detail, locator);
     }
 
     private async Task<IResult> ExportCoverageResultAsync(

@@ -63,27 +63,32 @@ internal static class CogEndpoints
     }
 
     private static Task<IResult> HandleGetTile(
+        [AsParameters] CogTileRouteParameters route,
         HttpContext context,
-        long id,
-        string tms,
-        int z,
-        int x,
-        int y,
-        string format,
-        [FromServices] ICogTileEndpointService tileService,
         CancellationToken cancellationToken)
-        => tileService.HandleTileAsync(
+    {
+        var tileService = context.RequestServices.GetRequiredService<ICogTileEndpointService>();
+        return tileService.HandleTileAsync(
             new CogTileRouteInput
             {
                 Context = context,
-                Id = id,
-                TileMatrixSetId = tms,
-                Z = z,
-                X = x,
-                Y = y,
-                Format = format
+                Id = route.Id,
+                TileMatrixSetId = route.Tms,
+                Z = route.Z,
+                X = route.X,
+                Y = route.Y,
+                Format = route.Format
             },
             cancellationToken);
+    }
+
+    internal readonly record struct CogTileRouteParameters(
+        long Id,
+        string Tms,
+        int Z,
+        int X,
+        int Y,
+        string Format);
 
     private static async Task<IResult> HandleRegister(
         RegisterCogRequest request,

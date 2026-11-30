@@ -180,18 +180,7 @@ internal sealed class ImageServerTileHandler
                     return Results.File(cachedTile.Data, cachedTile.ContentType, enableRangeProcessing: true);
                 }
 
-                var (tileAdmissionLease, tileAdmissionError) = RasterAdmissionHttpResults.TryAdmit(
-                    context,
-                    RasterWorkEstimators.ForGridRender(new GridRenderWorkInput
-                    {
-                        Surface = RasterSurface.ImageServer,
-                        Operation = "tile",
-                        Width = 256,
-                        Height = 256,
-                        Bands = 4,
-                        Sources = selectedRasters.Length,
-                        IncludesDatabaseRead = true
-                    }));
+                var (tileAdmissionLease, tileAdmissionError) = TryAdmitTile(context, selectedRasters.Length);
                 if (tileAdmissionError is not null)
                 {
                     return tileAdmissionError;
@@ -549,6 +538,20 @@ internal sealed class ImageServerTileHandler
                 context,
                 $"Tile level {level.ToString(CultureInfo.InvariantCulture)} is outside the service tiling scheme (0-{tileMetadata.MaxLevel.ToString(CultureInfo.InvariantCulture)}).");
     }
+
+    private static (RasterAdmissionDecision? Lease, IResult? Error) TryAdmitTile(HttpContext context, int sourceCount)
+        => RasterAdmissionHttpResults.TryAdmit(
+            context,
+            RasterWorkEstimators.ForGridRender(new GridRenderWorkInput
+            {
+                Surface = RasterSurface.ImageServer,
+                Operation = "tile",
+                Width = 256,
+                Height = 256,
+                Bands = 4,
+                Sources = sourceCount,
+                IncludesDatabaseRead = true
+            }));
 
     private static class WebMercatorTileCoordinates
     {

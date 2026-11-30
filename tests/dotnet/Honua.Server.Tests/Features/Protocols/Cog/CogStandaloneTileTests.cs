@@ -39,16 +39,16 @@ public sealed class CogStandaloneTileTests
         var metadata = await new CogMetadataExtractor().ReadMetadataAsync(
             new InMemoryTrackingRangeReader(source, "etag-v1"), "bucket", "rgb.tif");
         var persistedIfd = CogIfdCacheSerializer.Serialize("etag-v1", source.Length, metadata.OverviewLevels);
-        var registration = CreateRegistration(1, metadata with { OverviewLevels = [] }, persistedIfd, "etag-v1", source.Length);
+        var registration = CreateRegistration(1, metadata with { OverviewLevels = [] }, new PersistedCogSpec(persistedIfd, "etag-v1", source.Length));
 
         var reader = new InMemoryTrackingRangeReader(source, "etag-v1");
         var metadataReader = Substitute.For<ICogMetadataReader>();
         using var freshCache = new MemoryCache(new MemoryCacheOptions());
         var resolver = new CogTileResolver([reader], metadataReader, Substitute.For<ICogStore>(), freshCache, NullLogger<CogTileResolver>.Instance);
 
-        await AssertEncodedTileAsync(resolver, registration, CogTileOutputFormat.Png, "image/png", [0x89, 0x50, 0x4E, 0x47]);
-        await AssertEncodedTileAsync(resolver, registration, CogTileOutputFormat.Jpeg, "image/jpeg", [0xFF, 0xD8]);
-        await AssertEncodedTileAsync(resolver, registration, CogTileOutputFormat.WebP, "image/webp", [(byte)'R', (byte)'I', (byte)'F', (byte)'F']);
+        await AssertEncodedTileAsync(resolver, registration, new TileExpectation(CogTileOutputFormat.Png, "image/png", [0x89, 0x50, 0x4E, 0x47]));
+        await AssertEncodedTileAsync(resolver, registration, new TileExpectation(CogTileOutputFormat.Jpeg, "image/jpeg", [0xFF, 0xD8]));
+        await AssertEncodedTileAsync(resolver, registration, new TileExpectation(CogTileOutputFormat.WebP, "image/webp", [(byte)'R', (byte)'I', (byte)'F', (byte)'F']));
 
         reader.MetadataProbeCount.Should().Be(0);
         reader.HeaderReadCount.Should().Be(0);
@@ -58,20 +58,18 @@ public sealed class CogStandaloneTileTests
     private static async Task AssertEncodedTileAsync(
         CogTileResolver resolver,
         CogRegistration registration,
-        CogTileOutputFormat format,
-        string expectedMime,
-        byte[] expectedMagic)
+        TileExpectation expected)
     {
         var outcome = await resolver.ResolveStandaloneTileAsync(new CogStandaloneTileRequest
         {
             Registration = registration,
             Tile = new TileIndex(8, 0, 0),
-            OutputFormat = format
+            OutputFormat = expected.Format
         });
 
         outcome.Tile.Should().NotBeNull();
-        outcome.Tile!.Value.ContentType.Should().Be(expectedMime);
-        outcome.Tile!.Value.Data[..expectedMagic.Length].Should().Equal(expectedMagic);
+        outcome.Tile!.Value.ContentType.Should().Be(expected.MimeType);
+        outcome.Tile!.Value.Data[..expected.Magic.Length].Should().Equal(expected.Magic);
     }
 
     [UnitTest]
@@ -81,7 +79,7 @@ public sealed class CogStandaloneTileTests
         var metadata = await new CogMetadataExtractor().ReadMetadataAsync(
             new InMemoryTrackingRangeReader(source, "etag-v1"), "bucket", "cog.tif");
         var staleIfd = CogIfdCacheSerializer.Serialize("etag-v1", source.Length, metadata.OverviewLevels);
-        var registration = CreateRegistration(7, metadata, staleIfd, "etag-v1", source.Length);
+        var registration = CreateRegistration(7, metadata, new PersistedCogSpec(staleIfd, "etag-v1", source.Length));
 
         var reader = new InMemoryTrackingRangeReader(source, "etag-v2");
         var store = Substitute.For<ICogStore>();
@@ -113,7 +111,7 @@ public sealed class CogStandaloneTileTests
             new InMemoryTrackingRangeReader(source, "etag-1"), "bucket", "wgs84.tif");
         var wgs84Metadata = metadata with { Srid = 4326 };
         var persisted = CogIfdCacheSerializer.Serialize("etag-1", source.Length, wgs84Metadata.OverviewLevels);
-        var registration = CreateRegistration(2, wgs84Metadata, persisted, "etag-1", source.Length);
+        var registration = CreateRegistration(2, wgs84Metadata, new PersistedCogSpec(persisted, "etag-1", source.Length));
 
         var reader = new InMemoryTrackingRangeReader(source, "etag-1");
         using var cache = new MemoryCache(new MemoryCacheOptions());
@@ -140,7 +138,7 @@ public sealed class CogStandaloneTileTests
         var metadata = await new CogMetadataExtractor().ReadMetadataAsync(
             new InMemoryTrackingRangeReader(source, "etag-1"), "bucket", "budget.tif");
         var persisted = CogIfdCacheSerializer.Serialize("etag-1", source.Length, metadata.OverviewLevels);
-        var registration = CreateRegistration(3, metadata, persisted, "etag-1", source.Length);
+        var registration = CreateRegistration(3, metadata, new PersistedCogSpec(persisted, "etag-1", source.Length));
 
         var tightPolicy = new InMemoryRasterAdmissionPolicy(new RasterAdmissionOptions
         {
@@ -174,12 +172,9 @@ public sealed class CogStandaloneTileTests
         => CogIfdCacheSerializer.TryDeserialize(payload, out var parsed)
             && string.Equals(parsed?.ETag, expectedEtag, StringComparison.Ordinal);
 
-    private static CogRegistration CreateRegistration(
-        long id,
-        CogMetadata metadata,
-        byte[]? ifdCache,
-        string etag,
-        long size) => new()
+    private static CogRegistration CreateRegistration(long id, CogMetadata metadata, PersistedCogSpec spec)
+    {
+        return new CogRegistration
         {
             Id = id,
             LayerId = 1,
@@ -188,11 +183,16 @@ public sealed class CogStandaloneTileTests
             Bucket = "bucket",
             ObjectKey = "cog.tif",
             Metadata = metadata,
-            IfdCache = ifdCache,
-            ObjectETag = etag,
-            ObjectSizeBytes = size,
+            IfdCache = spec.IfdCache,
+            ObjectETag = spec.ETag,
+            ObjectSizeBytes = spec.Size,
             CreatedAt = DateTimeOffset.UnixEpoch
         };
+    }
+
+    private readonly record struct TileExpectation(CogTileOutputFormat Format, string MimeType, byte[] Magic);
+
+    private readonly record struct PersistedCogSpec(byte[]? IfdCache, string ETag, long Size);
 
     private sealed class InMemoryTrackingRangeReader(byte[] data, string currentEtag) : ICloudRangeReader
     {

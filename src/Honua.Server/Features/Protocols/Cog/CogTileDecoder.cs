@@ -32,7 +32,7 @@ internal static class CogTileDecoder
             decompressedData = CogTileOverzoom.Upsample(decompressedData, metadata, quadrant);
         }
 
-        (decompressedData, contentType) = EncodeRequestedFormat(decompressedData, contentType, outputFormat, context);
+        (decompressedData, contentType) = EncodeRequestedFormat((decompressedData, contentType), outputFormat, context);
         if (!CanServeRequestedFormat(outputFormat, contentType))
         {
             var requestedFormat = FormatName(outputFormat);
@@ -78,11 +78,11 @@ internal static class CogTileDecoder
     }
 
     private static (byte[] Data, string ContentType) EncodeRequestedFormat(
-        byte[] data,
-        string contentType,
+        (byte[] Data, string ContentType) tile,
         CogTileOutputFormat outputFormat,
         CogTileDecodeContext context)
     {
+        var (data, contentType) = tile;
         if (contentType != "application/octet-stream")
         {
             return (data, contentType);

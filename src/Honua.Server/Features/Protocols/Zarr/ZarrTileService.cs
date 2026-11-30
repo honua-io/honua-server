@@ -81,11 +81,7 @@ internal sealed class ZarrTileService : IZarrTileService
             return StandardErrorHelpers.CreateBadRequest(context, "Tile coordinates must be non-negative.");
         }
 
-        var denied = await LayerIndexPublicationAuthorizer.AuthorizeQueryAsync(
-                context,
-                new LayerIndexAuthContext(_graphProvider, _layerAccessAuthorizer, layerId),
-                cancellationToken)
-            .ConfigureAwait(false);
+        var denied = await AuthorizeLayerIndexAsync(context, layerId, cancellationToken).ConfigureAwait(false);
         if (denied is not null)
         {
             return denied;
@@ -153,15 +149,13 @@ internal sealed class ZarrTileService : IZarrTileService
             return StandardErrorHelpers.CreateBadRequest(context, planError ?? "The tile could not be resolved against the coverage.");
         }
 
-        var admissionEstimate = RasterWorkEstimators.ForZarrSubset(slice!.Plan, RasterSurface.Zarr, "datacube-tile");
-        var (admissionLease, admissionError) = RasterAdmissionHttpResults.TryAdmit(context, admissionEstimate);
+        var (admissionLease, admissionError) = TryAdmitSlice(context, slice!);
         if (admissionError is not null)
         {
             return admissionError;
         }
 
         using var admissionScope = admissionLease;
-
         var rangeReader = _rangeReaders.FirstOrDefault(reader => reader.Provider == servable.Provider);
         if (rangeReader is null)
         {
@@ -204,6 +198,17 @@ internal sealed class ZarrTileService : IZarrTileService
         ZarrLog.DatacubeTileRendered(_logger, layerId, result.Variable, z, x, y, png.Length);
         return Results.Bytes(png, "image/png");
     }
+
+    private Task<IResult?> AuthorizeLayerIndexAsync(HttpContext context, int layerId, CancellationToken cancellationToken)
+        => LayerIndexPublicationAuthorizer.AuthorizeQueryAsync(
+            context,
+            new LayerIndexAuthContext(_graphProvider, _layerAccessAuthorizer, layerId),
+            cancellationToken);
+
+    private static (RasterAdmissionDecision? Lease, IResult? Error) TryAdmitSlice(HttpContext context, ZarrTileSlicePlan slice)
+        => RasterAdmissionHttpResults.TryAdmit(
+            context,
+            RasterWorkEstimators.ForZarrSubset(slice.Plan, RasterSurface.Zarr, "datacube-tile"));
 
     private static string? GetQueryValue(HttpContext context, string key)
     {
