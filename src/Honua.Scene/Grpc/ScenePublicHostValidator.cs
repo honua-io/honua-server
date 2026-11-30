@@ -3,6 +3,7 @@
 
 using System.Net;
 using System.Net.Sockets;
+using Honua.Core.Features.Infrastructure.Validation;
 
 namespace Honua.Scene.Grpc;
 
@@ -40,58 +41,18 @@ internal static class ScenePublicHostValidator
 
     private static bool IsPublicIpAddress(IPAddress address)
     {
-        if (address.IsIPv4MappedToIPv6)
-        {
-            address = address.MapToIPv4();
-        }
-
-        return address.AddressFamily switch
-        {
-            AddressFamily.InterNetwork => IsPublicIpv4(address.GetAddressBytes()),
-            AddressFamily.InterNetworkV6 => IsPublicIpv6(address),
-            _ => false,
-        };
-    }
-
-    private static bool IsPublicIpv4(byte[] bytes)
-    {
-        if (bytes.Length != 4)
+        if (address.AddressFamily is not (AddressFamily.InterNetwork or AddressFamily.InterNetworkV6))
         {
             return false;
         }
 
-        var b0 = bytes[0];
-        var b1 = bytes[1];
-        if (b0 is 0 or 10 or 127 || b0 >= 224)
+        // Scene public endpoints reject all IPv6 transition/embedded-IPv4 encodings regardless of embedded IPv4.
+        if (OutboundHttpUrlValidator.GetEmbeddedIpv4OrNull(address) is not null)
         {
             return false;
         }
 
-        if ((b0 == 100 && b1 is >= 64 and <= 127)
-            || (b0 == 169 && b1 == 254)
-            || (b0 == 172 && b1 is >= 16 and <= 31)
-            || (b0 == 192 && (b1 == 168 || (b1 == 0 && bytes[2] == 0)))
-            || (b0 == 198 && b1 is 18 or 19))
-        {
-            return false;
-        }
-
-        return true;
-    }
-
-    private static bool IsPublicIpv6(IPAddress address)
-    {
-        if (address.Equals(IPAddress.IPv6Any)
-            || IPAddress.IsLoopback(address)
-            || address.IsIPv6LinkLocal
-            || address.IsIPv6SiteLocal
-            || address.IsIPv6Multicast)
-        {
-            return false;
-        }
-
-        var bytes = address.GetAddressBytes();
-        return bytes.Length == 16 && (bytes[0] & 0xFE) != 0xFC;
+        return !OutboundHttpUrlValidator.IsPrivateOrReservedAddress(address);
     }
 
     private static bool IsPublicDnsHost(string host)

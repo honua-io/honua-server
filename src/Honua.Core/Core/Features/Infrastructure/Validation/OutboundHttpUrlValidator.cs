@@ -255,75 +255,80 @@ public static class OutboundHttpUrlValidator
             return true;
         }
 
-        if (address.IsIPv4MappedToIPv6)
-        {
-            address = address.MapToIPv4();
-        }
-
         if (address.AddressFamily == AddressFamily.InterNetwork)
         {
-            var bytes = address.GetAddressBytes();
-            return bytes[0] == 0 ||
-                   bytes[0] == 10 ||
-                   (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127) ||
-                   bytes[0] == 127 ||
-                   (bytes[0] == 169 && bytes[1] == 254) ||
-                   (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
-                   (bytes[0] == 192 && bytes[1] == 0 && bytes[2] == 0) ||
-                   (bytes[0] == 192 && bytes[1] == 0 && bytes[2] == 2) ||
-                   (bytes[0] == 192 && bytes[1] == 168) ||
-                   (bytes[0] == 198 && (bytes[1] == 18 || bytes[1] == 19)) ||
-                   (bytes[0] == 198 && bytes[1] == 51 && bytes[2] == 100) ||
-                   (bytes[0] == 203 && bytes[1] == 0 && bytes[2] == 113) ||
-                   bytes[0] >= 224;
+            Span<byte> v4 = stackalloc byte[4];
+            return !address.TryWriteBytes(v4, out _) || IsPrivateOrReservedIpv4(v4);
         }
 
         if (address.AddressFamily == AddressFamily.InterNetworkV6)
         {
-            var bytes = address.GetAddressBytes();
-            if (address.Equals(IPAddress.IPv6None) ||
-                address.Equals(IPAddress.IPv6Loopback) ||
-                bytes[0] == 0xff ||
-                (bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80) ||
-                (bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0xc0) ||
-                (bytes[0] & 0xfe) == 0xfc ||
-                (bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x0d && bytes[3] == 0xb8))
+            Span<byte> v6 = stackalloc byte[16];
+            if (!address.TryWriteBytes(v6, out _) || IsReservedIpv6Prefix(address, v6))
             {
                 return true;
             }
 
-            // IPv4-compatible and IPv4-translated forms carry the endpoint in their low 32 bits.
-            if (bytes.AsSpan(0, 8).IndexOfAnyExcept((byte)0) < 0 &&
-                ((bytes[8] == 0 && bytes[9] == 0 && bytes[10] == 0 && bytes[11] == 0) ||
-                 (bytes[8] == 0xff && bytes[9] == 0xff && bytes[10] == 0 && bytes[11] == 0)))
-            {
-                return IsPrivateOrReservedAddress(new IPAddress(bytes.AsSpan(12, 4)));
-            }
-
-            // Teredo (2001::/32) tunnels an obfuscated IPv4 endpoint that cannot be vetted
-            // reliably; treat it as reserved for outbound destinations.
-            if (bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x00 && bytes[3] == 0x00)
-            {
-                return true;
-            }
-
-            // 6to4 (2002::/16) embeds an IPv4 address; vet it so 2002:<private-v4>:: cannot
-            // smuggle a reserved destination past the check.
-            if (bytes[0] == 0x20 && bytes[1] == 0x02)
-            {
-                return IsPrivateOrReservedAddress(new IPAddress(bytes.AsSpan(2, 4)));
-            }
-
-            // NAT64 (64:ff9b::/32, covering the well-known 64:ff9b::/96 and local-use
-            // 64:ff9b:1::/48 prefixes) embeds the translated IPv4 in the low 32 bits; vet it.
-            if (bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xff && bytes[3] == 0x9b)
-            {
-                return IsPrivateOrReservedAddress(new IPAddress(bytes.AsSpan(12, 4)));
-            }
-
-            return false;
+            return GetEmbeddedIpv4OrNull(address) is { } embedded && IsPrivateOrReservedAddress(embedded);
         }
 
         return false;
     }
+
+    public static IPAddress? GetEmbeddedIpv4OrNull(IPAddress address)
+    {
+        if (address.AddressFamily != AddressFamily.InterNetworkV6)
+        {
+            return null;
+        }
+
+        if (address.IsIPv4MappedToIPv6)
+        {
+            return address.MapToIPv4();
+        }
+
+        Span<byte> bytes = stackalloc byte[16];
+        if (!address.TryWriteBytes(bytes, out _))
+        {
+            return null;
+        }
+
+        if (bytes[..8].IndexOfAnyExcept((byte)0) < 0 &&
+            ((bytes[8] == 0 && bytes[9] == 0 && bytes[10] == 0 && bytes[11] == 0) ||
+             (bytes[8] == 0xff && bytes[9] == 0xff && bytes[10] == 0 && bytes[11] == 0)))
+        {
+            return new IPAddress(bytes[12..16]);
+        }
+
+        if (bytes[0] == 0x20 && bytes[1] == 0x02)
+        {
+            return new IPAddress(bytes[2..6]);
+        }
+
+        if (bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xff && bytes[3] == 0x9b)
+        {
+            return new IPAddress(bytes[12..16]);
+        }
+
+        return null;
+    }
+
+    private static bool IsPrivateOrReservedIpv4(ReadOnlySpan<byte> b)
+        => b[0] is 0 or 10 or 127 || b[0] >= 224 ||
+           (b[0] == 100 && b[1] is >= 64 and <= 127) ||
+           (b[0] == 169 && b[1] == 254) ||
+           (b[0] == 172 && b[1] is >= 16 and <= 31) ||
+           (b[0] == 192 && (b[1] == 168 || (b[1] == 0 && b[2] is 0 or 2) || (b[1] == 88 && b[2] == 99))) ||
+           (b[0] == 198 && (b[1] is 18 or 19 || (b[1] == 51 && b[2] == 100))) ||
+           (b[0] == 203 && b[1] == 0 && b[2] == 113);
+
+    private static bool IsReservedIpv6Prefix(IPAddress address, ReadOnlySpan<byte> b)
+        => address.Equals(IPAddress.IPv6None) ||
+           address.Equals(IPAddress.IPv6Loopback) ||
+           b[0] == 0xff ||
+           (b[0] == 0xfe && (b[1] & 0xc0) == 0x80) ||
+           (b[0] == 0xfe && (b[1] & 0xc0) == 0xc0) ||
+           (b[0] & 0xfe) == 0xfc ||
+           (b[0] == 0x01 && b[1] == 0x00 && b[2..8].IndexOfAnyExcept((byte)0) < 0) ||
+           (b[0] == 0x20 && b[1] == 0x01 && ((b[2] & 0xfe) == 0x00 || (b[2] == 0x0d && b[3] == 0xb8)));
 }

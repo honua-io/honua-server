@@ -225,4 +225,26 @@ public sealed class OutboundHttpUrlValidatorTests
 
         result.IsValid.Should().BeTrue();
     }
+
+    [UnitTheory]
+    [InlineData("100::1")]
+    [InlineData("2001::1")]
+    [InlineData("2001:10::1")]
+    [InlineData("192.88.99.1")]
+    public void IsPrivateOrReservedAddress_WithRfc6890ReservedPrefixes_ReturnsTrue(string literal)
+    {
+        OutboundHttpUrlValidator.IsPrivateOrReservedAddress(IPAddress.Parse(literal)).Should().BeTrue();
+    }
+
+    [UnitTheory]
+    [InlineData("::ffff:127.0.0.1", "127.0.0.1")]
+    [InlineData("::ffff:0:127.0.0.1", "127.0.0.1")]
+    [InlineData("::127.0.0.1", "127.0.0.1")]
+    [InlineData("64:ff9b::169.254.169.254", "169.254.169.254")]
+    [InlineData("2002:7f00:1::1", "127.0.0.1")]
+    public void GetEmbeddedIpv4OrNull_WithTransitionIpv6_ExtractsEmbeddedAddress(string literal, string expectedIpv4)
+    {
+        OutboundHttpUrlValidator.GetEmbeddedIpv4OrNull(IPAddress.Parse(literal))
+            .Should().Be(IPAddress.Parse(expectedIpv4));
+    }
 }
