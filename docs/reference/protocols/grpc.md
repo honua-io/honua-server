@@ -63,7 +63,7 @@ for session lifecycle and CSRF requirements.
 
 | Service | RPCs | Purpose |
 | --- | --- | --- |
-| `FeatureService` | `DescribeService`, `DescribeLayer`, `QueryFeatures`, `QueryFeaturesStream` (server streaming), `QueryRelatedRecords`, `ApplyEdits`, `ApplyServiceEdits`, `ListAttachments`, `GetAttachmentUrl`, `UploadAttachment`, `BeginAttachmentUpload`, `UploadAttachmentChunk`, `CommitAttachmentUpload`, `AbortAttachmentUpload`, `DeleteAttachment` | Feature query, related records, and single- or multi-layer edits; respects per-service protocol enablement and access policy. |
+| `FeatureService` | `DescribeService`, `DescribeLayer`, `QueryFeatures`, `QueryFeaturesStream` (server streaming), `QueryRelatedRecords`, `DownloadReplicaPage`, `ApplyEdits`, `ApplyServiceEdits`, `ListAttachments`, `GetAttachmentUrl`, `UploadAttachment`, `BeginAttachmentUpload`, `UploadAttachmentChunk`, `CommitAttachmentUpload`, `AbortAttachmentUpload`, `DeleteAttachment` | Feature query, related records, and single- or multi-layer edits; respects per-service protocol enablement and access policy. |
 | `ProcessService` | `ValidatePlan`, `DryRunPlan`, `ExecutePlan`, `ExecutePlanStream` (server streaming), `SubmitJob`, `GetJob`, `GetJobResult`, `CancelJob` | Canonical geoprocessing runtime (same backend as GPServer and OGC API Processes). |
 | `SpecService` | `PlanSpec`, `ApplySpec` (server streaming), `CancelApply` | Spec plan/apply engine. |
 | `SceneService` | `ListScenes`, `GetScene` | Scene dataset discovery. Experimental: registered only when `Capabilities__Experimental__scene.catalog__Enabled=true`; otherwise `UNIMPLEMENTED`. |
@@ -142,6 +142,28 @@ results with error code `1000`. When `idempotency_key` is supplied, the server
 commits a durable 24-hour receipt bound to the caller, service, and SHA-256
 request fingerprint; retrying the same key with a different request returns
 `INVALID_ARGUMENT`, and replayed responses re-apply current field visibility.
+
+## Offline replica downloads
+
+`DownloadReplicaPage` returns named feature attributes, geometry in the
+response spatial reference, and object IDs for deleted features. It uses the
+managed PostGIS change journal. It supports managed layers with standard
+object IDs and no permanent or row-level filter. Each page rechecks layer
+access and applies current field visibility.
+
+Start with a service and layer ID, then pass each `next_page_token` as
+`page_token` until a response returns a `checkpoint`. Apply every page to
+the local replica before saving that checkpoint. For a later refresh, send
+the saved `checkpoint` to start a delta and follow its continuation tokens
+the same way. Apply upserts and deletes by object ID. Changes concurrent
+with a download can reappear on the next refresh, so these operations should
+be idempotent.
+
+The default page size is 100 and the maximum is 500. Data Protection binds
+tokens to the layer, metadata revision, tenant, and caller. Page tokens
+expire after 24 hours and checkpoints after 90 days. An invalid or expired
+page token returns `INVALID_ARGUMENT`. A rejected checkpoint returns
+`FAILED_PRECONDITION`; discard it and initialize a new local replica.
 
 ## Attachments over gRPC-Web
 

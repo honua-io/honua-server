@@ -81,7 +81,12 @@ internal sealed class PostgresChangeTracker : IChangeTracker
     {
         ArgumentNullException.ThrowIfNull(window);
         return GetChangesCoreAsync(
-            new ChangeLogRead(window.SinceGeneration, window.LayerIds) { ThroughGeneration = window.ThroughGeneration, Limit = window.Limit },
+            new ChangeLogRead(window.SinceGeneration, window.LayerIds)
+            {
+                ThroughGeneration = window.ThroughGeneration,
+                Limit = window.Limit,
+                PreserveIndividualChanges = window.PreserveIndividualChanges
+            },
             cancellationToken);
     }
 
@@ -95,72 +100,8 @@ internal sealed class PostgresChangeTracker : IChangeTracker
             return [];
         }
 
-        // Collapse multiple changes per (layer_id, objectid) into a single net operation:
-        //   - First op Insert + last op anything → if last is Delete, omit (no-op); else Insert
-        //   - First op Update/Delete + last op Delete → Delete
-        //   - First op Update + last op Update → Update
-        // The optional objectid filter is pushed into the change-log scan so a probe restricted to
-        // a small set of uploaded ids (replica-sync conflict detection) does not materialize the
-        // entire change history since the base generation. public_objectid is the durable alias
-        // captured by the trigger for custom id.primary layers; unlike the source row, it survives a
-        // delete and lets an upload expressed in protocol-facing ids still find the storage change.
-        // pre_image_change_id names the window's first change when it recorded the row image from before
-        // that change (migration 121), i.e. the state a client synchronized up to the window start holds;
-        // it is NULL when the window starts with an insert or the first change predates image capture.
-        const string sql = """
-            WITH matched_objects AS MATERIALIZED (
-                SELECT DISTINCT layer_id, objectid
-                FROM honua.feature_changes
-                WHERE generation > $1
-                  AND ($5::bigint IS NULL OR generation <= $5)
-                  AND layer_id = ANY($2)
-                  AND ($3::bigint[] IS NULL OR objectid = ANY($3) OR public_objectid = ANY($3))
-            ),
-            ranked AS (
-                SELECT changes.change_id, changes.generation, changes.layer_id, changes.objectid,
-                       changes.public_objectid, changes.operation, changes.changed_at, changes.origin_replica_id,
-                       FIRST_VALUE(changes.operation) OVER (
-                           PARTITION BY changes.layer_id, changes.objectid ORDER BY changes.generation) AS first_op,
-                       FIRST_VALUE(CASE WHEN changes.pre_attributes IS NOT NULL THEN changes.change_id END) OVER (
-                           PARTITION BY changes.layer_id, changes.objectid ORDER BY changes.generation) AS pre_image_change_id,
-                       LAST_VALUE(changes.operation) OVER (
-                           PARTITION BY changes.layer_id, changes.objectid ORDER BY changes.generation
-                           ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS last_op,
-                       ROW_NUMBER() OVER (
-                           PARTITION BY changes.layer_id, changes.objectid ORDER BY changes.generation DESC) AS rn,
-                       MAX(changes.generation) OVER (
-                           PARTITION BY changes.layer_id, changes.objectid) AS max_gen
-                FROM honua.feature_changes AS changes
-                INNER JOIN matched_objects
-                    ON matched_objects.layer_id = changes.layer_id
-                   AND matched_objects.objectid = changes.objectid
-                WHERE changes.generation > $1
-                  AND ($5::bigint IS NULL OR changes.generation <= $5)
-                  AND ($4::text IS NULL OR changes.origin_replica_id IS DISTINCT FROM $4)
-            )
-            SELECT change_id, max_gen AS generation, layer_id, objectid, public_objectid,
-                   CASE
-                       WHEN first_op = 1 AND last_op = 3 THEN 0
-                       WHEN first_op = 1 THEN 1
-                       WHEN last_op = 3 THEN 3
-                       ELSE 2
-                   END AS net_operation,
-                   changed_at, origin_replica_id,
-                   CASE WHEN first_op <> 1 THEN pre_image_change_id END AS pre_image_change_id
-            FROM ranked
-            WHERE rn = 1
-              AND CASE
-                      WHEN first_op = 1 AND last_op = 3 THEN 0
-                      WHEN first_op = 1 THEN 1
-                      WHEN last_op = 3 THEN 3
-                      ELSE 2
-                  END > 0
-            ORDER BY max_gen
-            LIMIT $6
-            """;
-
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var command = new NpgsqlCommand(read.PreserveIndividualChanges ? IndividualChangesSql : CollapsedChangesSql, connection);
 
         command.Parameters.AddWithValue(NpgsqlDbType.Bigint, read.SinceGeneration);
         command.Parameters.Add(new NpgsqlParameter { Value = read.LayerIds, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Integer });
@@ -204,6 +145,82 @@ internal sealed class PostgresChangeTracker : IChangeTracker
         return changes;
     }
 
+    // The native replica reads DEFAULT, so edits in a branch overlay cannot produce its tombstones.
+    private const string IndividualChangesSql = """
+        SELECT change_id, generation, layer_id, objectid, public_objectid, operation,
+               changed_at, origin_replica_id, NULL::bigint
+        FROM honua.feature_changes
+        WHERE generation > $1 AND generation <= $5 AND layer_id = ANY($2) AND version_id IS NULL
+          AND ($3::bigint[] IS NULL OR objectid = ANY($3) OR public_objectid = ANY($3))
+          AND ($4::text IS NULL OR origin_replica_id IS DISTINCT FROM $4)
+        ORDER BY generation
+        LIMIT $6
+        """;
+
+    // Collapse multiple changes per (layer_id, objectid) into a single net operation:
+    //   - First op Insert + last op anything → if last is Delete, omit; else Insert
+    //   - First op Update/Delete + last op Delete → Delete
+    //   - First op Update + last op Update → Update
+    // The optional objectid filter is pushed into the change-log scan so a probe restricted to
+    // a small set of uploaded ids (replica-sync conflict detection) does not materialize the
+    // entire change history since the base generation. public_objectid is the durable alias
+    // captured by the trigger for custom id.primary layers; unlike the source row, it survives a
+    // delete and lets an upload expressed in protocol-facing ids still find the storage change.
+    // pre_image_change_id names the window's first change when it recorded the row image from before
+    // that change (migration 121), i.e. the state a client synchronized up to the window start holds;
+    // it is NULL when the window starts with an insert or the first change predates image capture.
+    private const string CollapsedChangesSql = """
+        WITH matched_objects AS MATERIALIZED (
+            SELECT DISTINCT layer_id, objectid
+            FROM honua.feature_changes
+            WHERE generation > $1
+              AND ($5::bigint IS NULL OR generation <= $5)
+              AND layer_id = ANY($2)
+              AND ($3::bigint[] IS NULL OR objectid = ANY($3) OR public_objectid = ANY($3))
+        ),
+        ranked AS (
+            SELECT changes.change_id, changes.generation, changes.layer_id, changes.objectid,
+                   changes.public_objectid, changes.operation, changes.changed_at, changes.origin_replica_id,
+                   FIRST_VALUE(changes.operation) OVER (
+                       PARTITION BY changes.layer_id, changes.objectid ORDER BY changes.generation) AS first_op,
+                   FIRST_VALUE(CASE WHEN changes.pre_attributes IS NOT NULL THEN changes.change_id END) OVER (
+                       PARTITION BY changes.layer_id, changes.objectid ORDER BY changes.generation) AS pre_image_change_id,
+                   LAST_VALUE(changes.operation) OVER (
+                       PARTITION BY changes.layer_id, changes.objectid ORDER BY changes.generation
+                       ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS last_op,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY changes.layer_id, changes.objectid ORDER BY changes.generation DESC) AS rn,
+                   MAX(changes.generation) OVER (
+                       PARTITION BY changes.layer_id, changes.objectid) AS max_gen
+            FROM honua.feature_changes AS changes
+            INNER JOIN matched_objects
+                ON matched_objects.layer_id = changes.layer_id
+               AND matched_objects.objectid = changes.objectid
+            WHERE changes.generation > $1
+              AND ($5::bigint IS NULL OR changes.generation <= $5)
+              AND ($4::text IS NULL OR changes.origin_replica_id IS DISTINCT FROM $4)
+        )
+        SELECT change_id, max_gen AS generation, layer_id, objectid, public_objectid,
+               CASE
+                   WHEN first_op = 1 AND last_op = 3 THEN 0
+                   WHEN first_op = 1 THEN 1
+                   WHEN last_op = 3 THEN 3
+                   ELSE 2
+               END AS net_operation,
+               changed_at, origin_replica_id,
+               CASE WHEN first_op <> 1 THEN pre_image_change_id END AS pre_image_change_id
+        FROM ranked
+        WHERE rn = 1
+          AND CASE
+                  WHEN first_op = 1 AND last_op = 3 THEN 0
+                  WHEN first_op = 1 THEN 1
+                  WHEN last_op = 3 THEN 3
+                  ELSE 2
+              END > 0
+        ORDER BY max_gen
+        LIMIT $6
+        """;
+
     private readonly record struct ChangeLogRead(long SinceGeneration, int[] LayerIds)
     {
         public long? ThroughGeneration { get; init; }
@@ -213,5 +230,7 @@ internal sealed class PostgresChangeTracker : IChangeTracker
         public string? ExcludeOriginReplicaId { get; init; }
 
         public int? Limit { get; init; }
+
+        public bool PreserveIndividualChanges { get; init; }
     }
 }
