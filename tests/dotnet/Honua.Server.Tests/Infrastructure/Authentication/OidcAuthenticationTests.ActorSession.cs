@@ -36,11 +36,11 @@ public partial class OidcAuthenticationTests
         using var factory = CreateActorSessionFactory(settings);
         using var client = CreateActorSessionClient(factory);
 
-        Claim[] human = [new("amr", "mfa")];
+        Claim[] human = [new("amr", "mfa"), new("tenant_id", "crew-south")];
         var directToken = GenerateActorSessionJwt(claims: human);
         var firstBridgeToken = await IssueActorSessionBridgeAsync(client, GenerateActorSessionJwt(claims: human));
         var secondBridgeToken = await IssueActorSessionBridgeAsync(client, GenerateActorSessionJwt(issuer: otherIssuer, claims: human));
-        var tenantBridgeToken = await IssueActorSessionBridgeAsync(client, GenerateActorSessionJwt(claims: [.. human, new Claim("tenant_id", "crew-north")]));
+        var tenantBridgeToken = await IssueActorSessionBridgeAsync(client, GenerateActorSessionJwt(claims: [new Claim("amr", "mfa"), new Claim("tenant_id", "crew-north")]));
 
         using var directResponse = await SendActorSessionAsync(client, directToken, firstBridgeToken);
         var direct = await ReadActorSessionAsync(directResponse);
@@ -78,7 +78,7 @@ public partial class OidcAuthenticationTests
         Assert.True(anonymous.Headers.CacheControl?.NoStore);
 
         using var noSubject = await SendActorSessionAsync(client, GenerateActorSessionJwt(userId: null));
-        Assert.Equal(HttpStatusCode.Unauthorized, noSubject.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, noSubject.StatusCode);
         Assert.True(noSubject.Headers.CacheControl?.NoStore);
 
         Claim[] machine = [new("amr", "mfa"), new("gty", "client-credentials")];
