@@ -22610,6 +22610,8 @@
         "Honua.Server.Tests.Features.Assets.WorkTaskCrewAccessTests.Anonymous_IsRefusedEvenWhenTheServiceAllowsAnonymousWrites",
         "Honua.Server.Tests.Features.Assets.WorkTaskCrewAccessTests.Crew_ReportsStartsAndCompletesOwnWork_ButCannotPlan",
         "Honua.Server.Tests.Features.Assets.WorkTaskEndpointsTests.CreateTask_Anonymous_CannotWrite",
+        "Honua.Server.Tests.Features.Assets.WorkTaskEndpointsTests.CreateTask_AssetRequest_PreservesEmptyAndWhitespaceNotes",
+        "Honua.Server.Tests.Features.Assets.WorkTaskEndpointsTests.CreateTask_AssetRequest_PreservesNotesThroughReplayAndReads",
         "Honua.Server.Tests.Features.Assets.WorkTaskEndpointsTests.CreateTask_FromAsset_CopiesGeometryPinsFormAndReplaysOnce",
         "Honua.Server.Tests.Features.Assets.WorkTaskEndpointsTests.CreateTask_InvalidTargets_ReturnFieldErrors",
         "Honua.Server.Tests.Features.Assets.WorkTaskEndpointsTests.CreateTask_Reader_CannotWrite",
