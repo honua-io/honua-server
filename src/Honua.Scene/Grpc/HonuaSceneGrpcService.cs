@@ -8,6 +8,7 @@ using Honua.Core.Features.Scene.Domain;
 using Honua.Infrastructure.Scene;
 using Honua.ServiceDefaults;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -49,14 +50,8 @@ internal sealed partial class HonuaSceneGrpcService : Proto.SceneService.SceneSe
         activity?.SetTag(HonuaTelemetry.Tags.Operation, SceneGrpcTelemetry.ListScenesOperation);
 
         var registration = ResolveRegistrationService(context);
+        var baseUrl = ResolveSafeHttpBaseUrl(context);
 
-        // ListScenes mirrors the HTTP scene discovery catalog: it lists the active scenes the
-        // caller may read, under the same decision GetScene, GetTile and StreamTiles enforce.
-        //
-        // The active, deduped, ordered catalog merge (database-over-config
-        // precedence) is shared with the HTTP discovery surface via SceneCatalog;
-        // this adapter only maps to the proto DTO and applies the gRPC-specific
-        // spatial-extent filter.
         var catalog = await SceneCatalog
             .ListActiveAsync(registration, _registry, _options, context.CancellationToken)
             .ConfigureAwait(false);
@@ -66,8 +61,8 @@ internal sealed partial class HonuaSceneGrpcService : Proto.SceneService.SceneSe
         foreach (var resolved in readable)
         {
             scenes.Add(resolved.Record is not null
-                ? SceneGrpcMapping.ToSceneMetadata(resolved.Record)
-                : SceneGrpcMapping.ToSceneMetadata(resolved.Scene!));
+                ? SceneGrpcMapping.ToSceneMetadata(resolved.Record, baseUrl)
+                : SceneGrpcMapping.ToSceneMetadata(resolved.Scene!, baseUrl));
         }
 
         // Apply the proto's optional spatial constraint: when an extent filter is
@@ -139,41 +134,83 @@ internal sealed partial class HonuaSceneGrpcService : Proto.SceneService.SceneSe
         activity?.SetTag(HonuaTelemetry.Tags.Operation, SceneGrpcTelemetry.GetSceneOperation);
         activity?.SetTag(SceneGrpcTelemetry.SceneIdTag, request.SceneId);
 
-        var registration = ResolveRegistrationService(context);
-        if (registration is not null)
-        {
-            var record = await registration
-                .GetBySceneIdAsync(request.SceneId, context.CancellationToken)
-                .ConfigureAwait(false);
-            if (record is not null)
-            {
-                if (record.Status != SceneDatasetStatus.Active)
-                {
-                    Log.SceneNotFound(_logger, SceneGrpcTelemetry.GetSceneOperation, request.SceneId);
-                    throw new RpcException(new Status(StatusCode.NotFound, $"Scene '{request.SceneId}' was not found."));
-                }
+        var authorized = await AuthorizeSceneAsync(request.SceneId, SceneGrpcTelemetry.GetSceneOperation, context)
+            .ConfigureAwait(false);
+        var baseUrl = ResolveSafeHttpBaseUrl(context);
 
-                // Enforce the same per-scene authorization the HTTP/I3S surfaces
-                // apply before returning metadata for a protected scene, deriving
-                // the policy through the shared canonical projection so the gRPC
-                // surface cannot drift from the registry's mapping.
-                SceneAccessGuard.EnforceReadAccess(context, SceneServingProjection.ToAccessPolicy(record));
+        var metadata = authorized.Scene.Record is not null
+            ? SceneGrpcMapping.ToSceneMetadata(authorized.Scene.Record, baseUrl)
+            : SceneGrpcMapping.ToSceneMetadata(authorized.Scene.Scene!, baseUrl);
 
-                return new Proto.GetSceneResponse { Scene = SceneGrpcMapping.ToSceneMetadata(record) };
-            }
-        }
-
-        var scene = await _registry.FindAsync(request.SceneId, context.CancellationToken).ConfigureAwait(false);
-        if (scene is null)
-        {
-            Log.SceneNotFound(_logger, SceneGrpcTelemetry.GetSceneOperation, request.SceneId);
-            throw new RpcException(new Status(StatusCode.NotFound, $"Scene '{request.SceneId}' was not found."));
-        }
-
-        SceneAccessGuard.EnforceReadAccess(context, scene.AccessPolicy);
-
-        return new Proto.GetSceneResponse { Scene = SceneGrpcMapping.ToSceneMetadata(scene) };
+        return new Proto.GetSceneResponse { Scene = metadata };
     }
+
+    public override async Task<Proto.ResolveSceneResponse> ResolveScene(
+        Proto.ResolveSceneRequest request,
+        ServerCallContext context)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(context);
+
+        if (string.IsNullOrWhiteSpace(request.SceneId))
+        {
+            Log.InvalidArgument(_logger, SceneGrpcTelemetry.ResolveSceneOperation, "scene_id is required.");
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "scene_id is required."));
+        }
+
+        using var activity = HonuaTelemetry.StartActivity(SceneGrpcTelemetry.ResolveSceneActivity);
+        activity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.Grpc);
+        activity?.SetTag(HonuaTelemetry.Tags.Operation, SceneGrpcTelemetry.ResolveSceneOperation);
+        activity?.SetTag(SceneGrpcTelemetry.SceneIdTag, request.SceneId);
+
+        var authorized = await AuthorizeSceneAsync(request.SceneId, SceneGrpcTelemetry.ResolveSceneOperation, context)
+            .ConfigureAwait(false);
+        var effectiveConfiguration = ResolveConfiguration(context);
+        var baseUrl = ResolveSafeHttpBaseUrl(context);
+        var canonical = SceneCatalog.ResolveEndpoints(authorized.Entry, baseUrl ?? string.Empty);
+        var grpcTargets = authorized.ThreeDTilesDeliveryPermitted
+            ? SceneGrpcTargetResolver.ResolveTargets(effectiveConfiguration)
+            : [];
+
+        var response = SceneGrpcResolutionMapper.ToResolveSceneResponse(new SceneResolveProjectionInput
+        {
+            Entry = authorized.Entry,
+            Resolution = canonical,
+            SafeHttpBaseUrl = baseUrl,
+            GrpcTargets = grpcTargets,
+            EditionEntitled = authorized.EditionEntitled,
+            ThreeDTilesDeliveryPermitted = authorized.ThreeDTilesDeliveryPermitted,
+        });
+
+        activity?.SetTag(SceneGrpcTelemetry.EndpointCountTag, response.Endpoints.Count);
+        return response;
+    }
+
+    private async Task<AuthorizedScene> AuthorizeSceneAsync(
+        string sceneId,
+        string operation,
+        ServerCallContext context)
+    {
+        try
+        {
+            return await SceneCanonicalPolicy
+                .AuthorizeReadAsync(sceneId, new ScenePolicyContext(context, _registry, ResolveConfiguration(context)))
+                .ConfigureAwait(false);
+        }
+        catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound)
+        {
+            Log.SceneNotFound(_logger, operation, sceneId);
+            throw;
+        }
+    }
+
+    private static IConfiguration? ResolveConfiguration(ServerCallContext context)
+        => context.GetHttpContext()?.RequestServices.GetService<IConfiguration>();
+
+    private static string? ResolveSafeHttpBaseUrl(ServerCallContext context)
+        => SceneGrpcTargetResolver.ResolveSafeHttpBaseUrl(
+            context.GetHttpContext(),
+            ResolveConfiguration(context));
 
     private static bool SceneIntersectsExtent(Proto.SceneMetadata scene, Proto.Extent filter)
     {
