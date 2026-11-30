@@ -1,17 +1,22 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Runtime.InteropServices;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Tiles;
 using Microsoft.Extensions.Logging;
+using SkiaSharp;
 
 namespace Honua.Server.Features.Protocols.Cog;
 
 internal static class CogTileDecoder
 {
+    private const int DefaultLossyEncodeQuality = 85;
+
     public static RasterResult? DecodeAndFormat(CogTileDecodeContext context, byte[] tileData, ILogger logger)
     {
+        var outputFormat = context.OutputFormat ?? MapOutputFormat(context.Format);
         var assembled = AssembleJpegIfNeeded(context, tileData, logger);
         if (assembled is null)
         {
@@ -27,10 +32,10 @@ internal static class CogTileDecoder
             decompressedData = CogTileOverzoom.Upsample(decompressedData, metadata, quadrant);
         }
 
-        (decompressedData, contentType) = EncodeRequestedFormat(decompressedData, contentType, context);
-        if (!CanServeRequestedFormat(context.Format, contentType))
+        (decompressedData, contentType) = EncodeRequestedFormat(decompressedData, contentType, outputFormat, context);
+        if (!CanServeRequestedFormat(outputFormat, contentType))
         {
-            var requestedFormat = FormatName(context.Format);
+            var requestedFormat = FormatName(outputFormat);
             CogLog.UnsupportedTileFormat(logger, context.RegistrationId, requestedFormat, contentType);
             return null;
         }
@@ -45,6 +50,16 @@ internal static class CogTileDecoder
             Srid = metadata.Srid,
         };
     }
+
+    internal static CogTileOutputFormat MapOutputFormat(RasterFormat format) => format switch
+    {
+        RasterFormat.PNG => CogTileOutputFormat.Png,
+        RasterFormat.JPEG => CogTileOutputFormat.Jpeg,
+        RasterFormat.TIFF => CogTileOutputFormat.Tiff,
+        RasterFormat.COG => CogTileOutputFormat.Cog,
+        RasterFormat.Raw => CogTileOutputFormat.Raw,
+        _ => CogTileOutputFormat.Png
+    };
 
     private static byte[]? AssembleJpegIfNeeded(CogTileDecodeContext context, byte[] tileData, ILogger logger)
     {
@@ -65,6 +80,7 @@ internal static class CogTileDecoder
     private static (byte[] Data, string ContentType) EncodeRequestedFormat(
         byte[] data,
         string contentType,
+        CogTileOutputFormat outputFormat,
         CogTileDecodeContext context)
     {
         if (contentType != "application/octet-stream")
@@ -72,13 +88,20 @@ internal static class CogTileDecoder
             return (data, contentType);
         }
 
-        if (context.Format == RasterFormat.PNG)
+        if (outputFormat == CogTileOutputFormat.Png)
         {
             var png = CogTileEncoder.EncodePng(data, context.Metadata);
             return png is not null ? (png, "image/png") : (data, contentType);
         }
 
-        if (context.Format is RasterFormat.TIFF or RasterFormat.COG)
+        if (outputFormat is CogTileOutputFormat.Jpeg or CogTileOutputFormat.WebP)
+        {
+            var encoded = EncodeDisplayImageWithSkia(data, context.Metadata, outputFormat);
+            var targetMime = outputFormat == CogTileOutputFormat.WebP ? "image/webp" : "image/jpeg";
+            return encoded is not null ? (encoded, targetMime) : (data, contentType);
+        }
+
+        if (outputFormat is CogTileOutputFormat.Tiff or CogTileOutputFormat.Cog)
         {
             var bounds = TileMath.GetTileBounds(context.Tile.X, context.Tile.Y, context.Tile.Z);
             var tiff = CogTiffTileEncoder.Encode(data, context.Metadata, new RasterExtent
@@ -95,22 +118,46 @@ internal static class CogTileDecoder
         return (data, contentType);
     }
 
-    private static bool CanServeRequestedFormat(RasterFormat requestedFormat, string contentType) => requestedFormat switch
+    private static byte[]? EncodeDisplayImageWithSkia(
+        byte[] samples,
+        CogMetadata metadata,
+        CogTileOutputFormat outputFormat)
     {
-        RasterFormat.PNG => contentType == "image/png",
-        RasterFormat.JPEG => contentType == "image/jpeg",
-        RasterFormat.TIFF or RasterFormat.COG => contentType == "image/tiff",
-        RasterFormat.Raw => contentType == "application/octet-stream",
+        var rgba = CogTileEncoder.DecodeToRgba8888(samples, metadata);
+        if (rgba is null)
+        {
+            return null;
+        }
+
+        var info = new SKImageInfo(metadata.TileWidth, metadata.TileHeight, SKColorType.Rgba8888, SKAlphaType.Unpremul);
+        using var bitmap = new SKBitmap(info);
+        Marshal.Copy(rgba, 0, bitmap.GetPixels(), rgba.Length);
+        var skFormat = outputFormat == CogTileOutputFormat.WebP
+            ? SKEncodedImageFormat.Webp
+            : SKEncodedImageFormat.Jpeg;
+        using var image = SKImage.FromBitmap(bitmap);
+        using var encoded = image.Encode(skFormat, DefaultLossyEncodeQuality);
+        return encoded?.ToArray();
+    }
+
+    private static bool CanServeRequestedFormat(CogTileOutputFormat requestedFormat, string contentType) => requestedFormat switch
+    {
+        CogTileOutputFormat.Png => contentType == "image/png",
+        CogTileOutputFormat.Jpeg => contentType == "image/jpeg",
+        CogTileOutputFormat.WebP => contentType == "image/webp",
+        CogTileOutputFormat.Tiff or CogTileOutputFormat.Cog => contentType == "image/tiff",
+        CogTileOutputFormat.Raw => contentType == "application/octet-stream",
         _ => false,
     };
 
-    private static string FormatName(RasterFormat format) => format switch
+    private static string FormatName(CogTileOutputFormat format) => format switch
     {
-        RasterFormat.PNG => "PNG",
-        RasterFormat.JPEG => "JPEG",
-        RasterFormat.TIFF => "TIFF",
-        RasterFormat.Raw => "Raw",
-        RasterFormat.COG => "COG",
+        CogTileOutputFormat.Png => "PNG",
+        CogTileOutputFormat.Jpeg => "JPEG",
+        CogTileOutputFormat.WebP => "WEBP",
+        CogTileOutputFormat.Tiff => "TIFF",
+        CogTileOutputFormat.Raw => "Raw",
+        CogTileOutputFormat.Cog => "COG",
         _ => "Unknown",
     };
 }
@@ -122,6 +169,8 @@ internal sealed class CogTileDecodeContext
     public required TileIndex Tile { get; init; }
 
     public required RasterFormat Format { get; init; }
+
+    public CogTileOutputFormat? OutputFormat { get; init; }
 
     public required CogMetadata Metadata { get; init; }
 

@@ -55,6 +55,10 @@ public sealed record CogRegistration
 
     public byte[]? IfdCache { get; init; }
 
+    public string? ObjectETag { get; init; }
+
+    public long? ObjectSizeBytes { get; init; }
+
     public DateTimeOffset? MetadataScannedAt { get; init; }
 
     public required DateTimeOffset CreatedAt { get; init; }

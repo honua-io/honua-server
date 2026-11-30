@@ -285,6 +285,7 @@ src/Honua.Server/Features/PrintingTools/PrintingToolsEndpoints.cs MapGet $"{Temp
 src/Honua.Server/Features/PrintingTools/PrintingToolsEndpoints.cs MapGet GpServiceRoute
 src/Honua.Server/Features/PrintingTools/PrintingToolsEndpoints.cs MapGet TaskRoute
 src/Honua.Server/Features/PrintingTools/PrintingToolsEndpoints.cs MapGet TemplatesTaskRoute
+src/Honua.Server/Features/Protocols/Cog/CogEndpoints.cs MapGet "/{id:long}/tiles/{tms}/{z:int}/{x:int}/{y:int}.{format}"
 src/Honua.Server/Features/Protocols/Elevation/ElevationEndpoints.cs MapGet "/elevation/{datasetId}/profile"
 src/Honua.Server/Features/Protocols/Elevation/ElevationEndpoints.cs MapGet "/elevation/{datasetId}/value"
 src/Honua.Server/Features/Protocols/Rasters/CogArtifacts/CogArtifactEndpoints.cs MapMethods "/api/v1/rasters/cog/{*artifactId}"

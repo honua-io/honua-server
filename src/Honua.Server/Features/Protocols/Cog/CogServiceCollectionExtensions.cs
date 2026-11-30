@@ -21,8 +21,11 @@ internal static class CogServiceCollectionExtensions
         services.Configure<CatalogRasterSourceOptions>(
             configuration.GetSection(CatalogRasterSourceOptions.SectionName));
 
-        // Register the tile resolver
-        services.AddScoped<ICogTileResolver, CogTileResolver>();
+        // Register the tile resolver and public tile endpoint orchestration service
+        services.AddScoped<CogTileResolver>();
+        services.AddScoped<ICogTileResolver>(sp => sp.GetRequiredService<CogTileResolver>());
+        services.AddScoped<ICogStandaloneTileResolver>(sp => sp.GetRequiredService<CogTileResolver>());
+        services.AddScoped<ICogTileEndpointService, CogTileEndpointService>();
 
         // Register the geoprocessing raster-source resolver so native
         // raster/surface processes can source a registered catalog raster by

@@ -6,6 +6,7 @@ using System.Text.Json;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Microsoft.Extensions.Logging;
@@ -40,7 +41,7 @@ internal sealed class PostgresCogStore : ICogStore
                    extent_xmin, extent_ymin, extent_xmax, extent_ymax,
                    bits_per_sample, predictor, is_little_endian, photometric_interpretation,
                    planar_configuration, nodata,
-                   ifd_cache, metadata_scanned_at, created_at
+                   ifd_cache, object_etag, object_size_bytes, metadata_scanned_at, created_at
             FROM {_tableName}
             WHERE id = @id
             """;
@@ -121,7 +122,7 @@ internal sealed class PostgresCogStore : ICogStore
                    extent_xmin, extent_ymin, extent_xmax, extent_ymax,
                    bits_per_sample, predictor, is_little_endian, photometric_interpretation,
                    planar_configuration, nodata,
-                   ifd_cache, metadata_scanned_at, created_at
+                   ifd_cache, object_etag, object_size_bytes, metadata_scanned_at, created_at
             FROM {_tableName}
             WHERE layer_id = @layerId
             ORDER BY created_at DESC
@@ -154,12 +155,17 @@ internal sealed class PostgresCogStore : ICogStore
                 bits_per_sample = @bitsPerSample, predictor = @predictor, is_little_endian = @isLittleEndian,
                 photometric_interpretation = @photometricInterpretation, planar_configuration = @planarConfiguration, nodata = @noData,
                 ifd_cache = @ifdCache,
+                object_etag = @objectEtag,
+                object_size_bytes = @objectSizeBytes,
                 metadata_scanned_at = NOW()
             WHERE id = @id
             """;
         command.AddParameter("@id", id);
         AddMetadataParameters(command, metadata);
         command.AddParameter("@ifdCache", (object?)ifdCache ?? DBNull.Value);
+        var hasPersistedCache = CogIfdCacheSerializer.TryDeserialize(ifdCache, out var persisted);
+        command.AddParameter("@objectEtag", hasPersistedCache ? persisted!.ETag : DBNull.Value);
+        command.AddParameter("@objectSizeBytes", hasPersistedCache ? persisted!.ObjectSizeBytes : DBNull.Value);
 
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -210,31 +216,21 @@ internal sealed class PostgresCogStore : ICogStore
         var tileHeightOrd = reader.GetOrdinal("tile_height");
         var overviewLevelsOrd = reader.GetOrdinal("overview_levels");
         var ifdCacheOrd = reader.GetOrdinal("ifd_cache");
+        var objectEtagOrd = reader.GetOrdinal("object_etag");
+        var objectSizeOrd = reader.GetOrdinal("object_size_bytes");
         var metadataScannedOrd = reader.GetOrdinal("metadata_scanned_at");
         var xminOrd = reader.GetOrdinal("extent_xmin");
         var yminOrd = reader.GetOrdinal("extent_ymin");
         var xmaxOrd = reader.GetOrdinal("extent_xmax");
         var ymaxOrd = reader.GetOrdinal("extent_ymax");
 
+        var ifdCache = reader.IsDBNull(ifdCacheOrd) ? null : (byte[])reader[ifdCacheOrd];
+        var hasPersistedCache = CogIfdCacheSerializer.TryDeserialize(ifdCache, out var persistedCache);
+
         CogMetadata? metadata = null;
         if (!reader.IsDBNull(widthOrd))
         {
-            // Restore overview level summaries from JSONB so API responses
-            // report the correct OverviewLevelCount. The reconstructed
-            // CogOverviewLevel entries have empty TileOffsets/TileByteCounts;
-            // the tile resolver detects this and falls through to a cloud scan.
-            var overviewLevels = Array.Empty<CogOverviewLevel>();
-            if (!reader.IsDBNull(overviewLevelsOrd))
-            {
-                var json = reader.GetString(overviewLevelsOrd);
-                var summaries = JsonSerializer.Deserialize(json, RasterJsonContext.Default.CogOverviewLevelSummaryArray);
-                if (summaries is { Length: > 0 })
-                {
-                    overviewLevels = summaries
-                        .Select(s => new CogOverviewLevel(s.Level, s.Width, s.Height, 0, [], []))
-                        .ToArray();
-                }
-            }
+            var overviewLevels = RestoreOverviewLevels(reader, overviewLevelsOrd, hasPersistedCache ? persistedCache : null);
 
             metadata = ReadDecodeFields(reader, new CogMetadata(
                 reader.GetInt32(widthOrd),
@@ -256,6 +252,9 @@ internal sealed class PostgresCogStore : ICogStore
                 }));
         }
 
+        var objectEtag = reader.IsDBNull(objectEtagOrd) ? persistedCache?.ETag : reader.GetString(objectEtagOrd);
+        long? objectSizeBytes = reader.IsDBNull(objectSizeOrd) ? persistedCache?.ObjectSizeBytes : reader.GetInt64(objectSizeOrd);
+
         return new CogRegistration
         {
             Id = reader.GetInt64(reader.GetOrdinal("id")),
@@ -266,10 +265,34 @@ internal sealed class PostgresCogStore : ICogStore
             Bucket = reader.GetString(reader.GetOrdinal("bucket")),
             ObjectKey = reader.GetString(reader.GetOrdinal("object_key")),
             Metadata = metadata,
-            IfdCache = reader.IsDBNull(ifdCacheOrd) ? null : (byte[])reader[ifdCacheOrd],
+            IfdCache = ifdCache,
+            ObjectETag = objectEtag,
+            ObjectSizeBytes = objectSizeBytes,
             MetadataScannedAt = reader.IsDBNull(metadataScannedOrd) ? null : reader.GetDateTime(metadataScannedOrd),
             CreatedAt = reader.GetDateTime(reader.GetOrdinal("created_at"))
         };
+    }
+
+    private static CogOverviewLevel[] RestoreOverviewLevels(
+        System.Data.Common.DbDataReader reader,
+        int overviewLevelsOrd,
+        CogPersistedIfdCache? persistedCache)
+    {
+        if (persistedCache is not null)
+        {
+            return CogIfdCacheSerializer.ToOverviewLevels(persistedCache);
+        }
+
+        if (reader.IsDBNull(overviewLevelsOrd))
+        {
+            return [];
+        }
+
+        var json = reader.GetString(overviewLevelsOrd);
+        var summaries = JsonSerializer.Deserialize(json, RasterJsonContext.Default.CogOverviewLevelSummaryArray);
+        return summaries is { Length: > 0 }
+            ? summaries.Select(s => new CogOverviewLevel(s.Level, s.Width, s.Height, 0, [], [])).ToArray()
+            : [];
     }
 
     // How the scan decoded the samples and its NoData value. Rows scanned before these columns

@@ -76,6 +76,8 @@ internal sealed record CogRegistrationResponse
 
     public int? OverviewLevelCount { get; init; }
 
+    public string? ETag { get; init; }
+
     public DateTimeOffset? MetadataScannedAt { get; init; }
 
     public DateTimeOffset CreatedAt { get; init; }
