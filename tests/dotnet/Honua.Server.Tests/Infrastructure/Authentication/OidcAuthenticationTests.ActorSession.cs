@@ -85,8 +85,8 @@ public partial class OidcAuthenticationTests
         var bridge = await ReadActorSessionAsync(bridgeResponse);
         Assert.Equal($"bearer:subject:{Uri.EscapeDataString(TestIssuer)}:crew-42", direct.ActorId);
         Assert.Equal("portaltoken:subject:-:crew-42", bridge.ActorId);
-        Assert.Equal($"bearer:subject:{Uri.EscapeDataString(TestIssuer)}:crew-42:tenant:-", direct.PersonalActorId);
-        Assert.Equal($"portaltoken:subject:{Uri.EscapeDataString(TestIssuer)}:crew-42:tenant:-", bridge.PersonalActorId);
+        Assert.Equal($"bearer:subject:{Uri.EscapeDataString(TestIssuer)}:crew-42:tenant:public", direct.PersonalActorId);
+        Assert.Equal($"portaltoken:subject:{Uri.EscapeDataString(TestIssuer)}:crew-42:tenant:public", bridge.PersonalActorId);
 
         Claim[] machine = [.. human, new("gty", "client-credentials")];
         using var directMachine = await SendActorSessionAsync(client, GenerateActorSessionJwt(userId: null, claims: machine));
