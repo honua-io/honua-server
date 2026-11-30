@@ -1329,6 +1329,12 @@
       "path": "/import/raster/formats"
     },
     {
+      "operationId": "getRasterLimits",
+      "catalogOperationId": null,
+      "method": "GET",
+      "path": "/limits/raster"
+    },
+    {
       "operationId": "getRateLimitPolicy",
       "catalogOperationId": "admin.rate-limit-policy.get",
       "method": "GET",

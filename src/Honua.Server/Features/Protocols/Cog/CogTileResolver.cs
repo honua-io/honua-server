@@ -5,6 +5,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Tiles;
@@ -13,7 +14,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Honua.Server.Features.Protocols.Cog;
 
-internal sealed class CogTileResolver : ICogTileResolver
+internal sealed partial class CogTileResolver : ICogTileResolver
 {
     private static readonly TimeSpan MetadataCacheDuration = TimeSpan.FromMinutes(30);
     internal const int MaxCompressedTileBytes = 128 * 1024 * 1024;
@@ -26,6 +27,7 @@ internal sealed class CogTileResolver : ICogTileResolver
     private readonly ILicenseEntitlementService? _licenseEntitlementService;
     private readonly IMemoryCache _cache;
     private readonly ILogger<CogTileResolver> _logger;
+    private readonly IRasterAdmissionPolicy? _admissionPolicy;
 
     public CogTileResolver(
         IEnumerable<ICloudRangeReader> rangeReaders,
@@ -43,6 +45,18 @@ internal sealed class CogTileResolver : ICogTileResolver
         _logger = logger;
     }
 
+    public CogTileResolver(CogTileResolverDependencies dependencies)
+    {
+        ArgumentNullException.ThrowIfNull(dependencies);
+        _rangeReaders = dependencies.RangeReaders;
+        _metadataReader = dependencies.MetadataReader;
+        _cogStore = dependencies.CogStore;
+        _licenseEntitlementService = dependencies.LicenseEntitlementService;
+        _admissionPolicy = dependencies.AdmissionPolicy;
+        _cache = dependencies.Cache;
+        _logger = dependencies.Logger;
+    }
+
     public async Task<RasterResult?> GetTileAsync(
         CogRegistration registration,
         int level,
@@ -51,17 +65,89 @@ internal sealed class CogTileResolver : ICogTileResolver
         RasterFormat format,
         CancellationToken cancellationToken = default)
     {
-        var reader = _rangeReaders.FirstOrDefault(r => r.Provider == registration.Provider);
-        if (reader == null)
+        var reader = RequireRangeReader(registration);
+        var request = new TileRequest
         {
-            throw new InvalidOperationException($"No range reader configured for provider {registration.Provider}.");
-        }
-
-        var request = new TileRequest(registration, new TileIndex(level, col, row), format);
-        return await ResolveTileWithWarmCacheAsync(reader, request, cancellationToken).ConfigureAwait(false);
+            Registration = registration,
+            Tile = new TileIndex(level, col, row),
+            Format = format,
+            OutputFormat = CogTileDecoder.MapOutputFormat(format)
+        };
+        var outcome = await ResolveWithWarmCacheAsync(reader, request, cancellationToken).ConfigureAwait(false);
+        return outcome.Tile;
     }
 
-    private async Task<RasterResult?> ResolveTileWithWarmCacheAsync(
+    public async Task<CogStandaloneTileOutcome> ResolveStandaloneTileAsync(
+        CogStandaloneTileRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var reader = RequireRangeReader(request.Registration);
+        var tileRequest = new TileRequest
+        {
+            Registration = request.Registration,
+            Tile = request.Tile,
+            Format = ToFallbackRasterFormat(request.OutputFormat),
+            OutputFormat = request.OutputFormat,
+            TenantId = request.TenantId,
+            AsyncRequested = request.AsyncRequested
+        };
+        return await ResolveWithWarmCacheAsync(reader, tileRequest, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<CogTileLookup> GetTileForLayerAsync(
+        int layerId,
+        int level,
+        int row,
+        int col,
+        RasterFormat format,
+        CancellationToken cancellationToken = default)
+    {
+        var cogs = await _cogStore.ListByLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
+        if (cogs.Length == 0)
+        {
+            return new CogTileLookup(null, false);
+        }
+
+        if (!IsCloudCogEntitled())
+        {
+            return new CogTileLookup(null, true);
+        }
+
+        var tileBounds = TileMath.GetTileBounds(col, row, level);
+        foreach (var cog in cogs)
+        {
+            if (_cache.TryGetValue(MetadataCacheKey(cog.Id), out CachedCogMetadata? cached)
+                && cached is not null
+                && !ExtentIntersectsTile(cached.Metadata, tileBounds))
+            {
+                continue;
+            }
+
+            var tile = await TryGetTileSafeAsync(
+                    new TileRequest
+                    {
+                        Registration = cog,
+                        Tile = new TileIndex(level, col, row),
+                        Format = format,
+                        OutputFormat = CogTileDecoder.MapOutputFormat(format)
+                    },
+                    cancellationToken)
+                .ConfigureAwait(false);
+            if (tile is not null)
+            {
+                return new CogTileLookup(tile, false);
+            }
+        }
+
+        return new CogTileLookup(null, false);
+    }
+
+    private ICloudRangeReader RequireRangeReader(CogRegistration registration)
+        => _rangeReaders.FirstOrDefault(r => r.Provider == registration.Provider)
+            ?? throw new InvalidOperationException($"No range reader configured for provider {registration.Provider}.");
+
+    private async Task<CogStandaloneTileOutcome> ResolveWithWarmCacheAsync(
         ICloudRangeReader reader,
         TileRequest request,
         CancellationToken cancellationToken)
@@ -69,23 +155,94 @@ internal sealed class CogTileResolver : ICogTileResolver
         var cacheKey = MetadataCacheKey(request.Registration.Id);
         if (_cache.TryGetValue(cacheKey, out CachedCogMetadata? cached) && cached is not null)
         {
-            try
+            var memoryAttempt = await TryServePinnedAsync(reader, new PinnedServeRequest(request, cached, "memory"), cancellationToken)
+                .ConfigureAwait(false);
+            if (memoryAttempt.Handled)
             {
-                return await ServeTileWithPinnedMetadataAsync(reader, new PinnedServeRequest(request, cached, "memory"), cancellationToken)
-                    .ConfigureAwait(false);
+                return memoryAttempt.Outcome;
             }
-            catch (CloudFileRevisionChangedException)
+
+            _cache.Remove(cacheKey);
+        }
+        else if (TryBuildPersistedCacheEntry(request.Registration) is { } persisted)
+        {
+            var persistedAttempt = await TryServePinnedAsync(reader, new PinnedServeRequest(request, persisted, "persisted"), cancellationToken)
+                .ConfigureAwait(false);
+            if (persistedAttempt.Handled)
             {
-                _cache.Remove(cacheKey);
+                CacheMetadataEntry(cacheKey, persisted);
+                return persistedAttempt.Outcome;
             }
+
+            _cache.Remove(cacheKey);
         }
 
         var loaded = await LoadAndCacheMetadataAsync(reader, new MetadataLoadRequest(cacheKey, request.Registration), cancellationToken)
             .ConfigureAwait(false);
         return loaded is null
-            ? null
+            ? new CogStandaloneTileOutcome()
             : await ServeTileWithPinnedMetadataAsync(reader, new PinnedServeRequest(request, loaded, "cloud"), cancellationToken)
                 .ConfigureAwait(false);
+    }
+
+    private async Task<(bool Handled, CogStandaloneTileOutcome Outcome)> TryServePinnedAsync(
+        ICloudRangeReader reader,
+        PinnedServeRequest serve,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var outcome = await ServeTileWithPinnedMetadataAsync(reader, serve, cancellationToken).ConfigureAwait(false);
+            if (serve.MetadataSource == "persisted"
+                && outcome.Tile is null
+                && outcome.AdmissionDenial is null
+                && !await IsPinnedRevisionCurrentAsync(reader, serve, cancellationToken).ConfigureAwait(false))
+            {
+                return (false, new CogStandaloneTileOutcome());
+            }
+
+            return (true, outcome);
+        }
+        catch (CloudFileRevisionChangedException)
+        {
+            return (false, new CogStandaloneTileOutcome());
+        }
+    }
+
+    private static async Task<bool> IsPinnedRevisionCurrentAsync(
+        ICloudRangeReader reader,
+        PinnedServeRequest serve,
+        CancellationToken cancellationToken)
+    {
+        var current = await reader.GetObjectMetadataAsync(
+                serve.Request.Registration.Bucket,
+                serve.Request.Registration.ObjectKey,
+                cancellationToken)
+            .ConfigureAwait(false);
+        return current.SizeBytes == serve.Pinned.ObjectSizeBytes
+            && !string.IsNullOrWhiteSpace(current.ETag)
+            && string.Equals(current.ETag, serve.Pinned.ETag, StringComparison.Ordinal);
+    }
+
+    private void CacheMetadataEntry(string cacheKey, CachedCogMetadata entry)
+    {
+        _cache.Set(cacheKey, entry, new MemoryCacheEntryOptions
+        {
+            AbsoluteExpirationRelativeToNow = MetadataCacheDuration
+        });
+    }
+
+    private static CachedCogMetadata? TryBuildPersistedCacheEntry(CogRegistration registration)
+    {
+        if (registration.Metadata is null
+            || CogIfdCacheSerializer.DeserializeOrNull(registration.IfdCache) is not { } persisted)
+        {
+            return null;
+        }
+
+        var overviewLevels = CogIfdCacheSerializer.ToOverviewLevels(persisted);
+        var hydratedMetadata = registration.Metadata with { OverviewLevels = overviewLevels };
+        return new CachedCogMetadata(hydratedMetadata, persisted.ETag, persisted.ObjectSizeBytes);
     }
 
     private bool IsCloudCogEntitled()
@@ -132,45 +289,67 @@ internal sealed class CogTileResolver : ICogTileResolver
             load.Registration.ObjectKey,
             cancellationToken).ConfigureAwait(false);
 
-        await _cogStore.UpdateMetadataAsync(load.Registration.Id, metadata, ifdCache: null, cancellationToken).ConfigureAwait(false);
+        var ifdCache = metadata.OverviewLevels.Length > 0
+            ? CogIfdCacheSerializer.Serialize(objectMetadata.ETag, objectMetadata.SizeBytes, metadata.OverviewLevels)
+            : null;
+        await _cogStore.UpdateMetadataAsync(load.Registration.Id, metadata, ifdCache, cancellationToken).ConfigureAwait(false);
 
         var entry = new CachedCogMetadata(metadata, objectMetadata.ETag, objectMetadata.SizeBytes);
-        _cache.Set(load.CacheKey, entry, new MemoryCacheEntryOptions { SlidingExpiration = MetadataCacheDuration });
+        CacheMetadataEntry(load.CacheKey, entry);
         return entry;
     }
 
-    private async Task<RasterResult?> ServeTileWithPinnedMetadataAsync(
+    private async Task<CogStandaloneTileOutcome> ServeTileWithPinnedMetadataAsync(
         ICloudRangeReader reader,
         PinnedServeRequest serve,
         CancellationToken cancellationToken)
     {
         var metadata = serve.Pinned.Metadata;
-        if (!TileDecompressor.IsSupported(metadata.Compression))
+        var support = CogSupportMatrix.Evaluate(metadata, serve.Request.OutputFormat);
+        if (!support.IsSupported)
         {
-            CogLog.UnsupportedCompression(_logger, metadata.Compression, serve.Request.Registration.Id);
-            return null;
+            if (support.Disposition == CogSupportDisposition.UnsupportedCompression)
+            {
+                CogLog.UnsupportedCompression(_logger, metadata.Compression, serve.Request.Registration.Id);
+            }
+
+            return new CogStandaloneTileOutcome { SupportFailure = support, ObjectETag = serve.Pinned.ETag };
         }
 
         if (ResolveTileSource(metadata, serve.Request.Tile) is not { } source)
         {
             CogLog.CogTileNotFound(_logger, serve.Request.Registration.Id, serve.Request.Tile.Z, serve.Request.Tile.Y, serve.Request.Tile.X);
-            return null;
+            return new CogStandaloneTileOutcome { ObjectETag = serve.Pinned.ETag };
         }
 
-        var tileData = await ReadValidatedTileBytesAsync(reader, new TileReadSpec(serve.Request, serve.Pinned, source), cancellationToken)
-            .ConfigureAwait(false);
-        if (tileData is null)
+        var spec = new TileReadSpec(serve.Request, serve.Pinned, source);
+        if (TryGetValidatedTileRange(spec) is not { } range)
         {
-            return null;
+            return new CogStandaloneTileOutcome { ObjectETag = serve.Pinned.ETag };
         }
 
+        using var admission = AdmitTileWork(spec, range.Length);
+        if (admission is not null && !admission.IsAdmitted)
+        {
+            return new CogStandaloneTileOutcome { AdmissionDenial = admission, ObjectETag = serve.Pinned.ETag };
+        }
+
+        var tileData = await ReadValidatedTileBytesAsync(reader, (spec, range.Offset, range.Length), cancellationToken)
+            .ConfigureAwait(false);
+        var decoded = tileData is null ? null : DecodeResolvedTile(serve, source, tileData);
+        return new CogStandaloneTileOutcome { Tile = decoded, ObjectETag = serve.Pinned.ETag };
+    }
+
+    private RasterResult? DecodeResolvedTile(PinnedServeRequest serve, CogTileSource source, byte[] tileData)
+    {
         return CogTileDecoder.DecodeAndFormat(
             new CogTileDecodeContext
             {
                 RegistrationId = serve.Request.Registration.Id,
                 Tile = serve.Request.Tile,
                 Format = serve.Request.Format,
-                Metadata = metadata,
+                OutputFormat = serve.Request.OutputFormat,
+                Metadata = serve.Pinned.Metadata,
                 Overview = source.Overview,
                 Quadrant = source.Quadrant,
                 MetadataSource = serve.MetadataSource,
@@ -179,247 +358,34 @@ internal sealed class CogTileResolver : ICogTileResolver
             _logger);
     }
 
-    private async Task<byte[]?> ReadValidatedTileBytesAsync(
-        ICloudRangeReader reader,
-        TileReadSpec spec,
-        CancellationToken cancellationToken)
+    private (long Offset, int Length)? TryGetValidatedTileRange(TileReadSpec spec)
     {
         var offset = spec.Source.Overview.TileOffsets[spec.Source.TileIndex];
         var length = spec.Source.Overview.TileByteCounts[spec.Source.TileIndex];
-        if (offset <= 0 || length <= 0)
-        {
-            return null;
-        }
+        return IsTileByteRangeInObject(spec, offset, length) ? (offset, length) : null;
+    }
 
-        if (length > MaxCompressedTileBytes || offset > spec.Pinned.ObjectSizeBytes || length > spec.Pinned.ObjectSizeBytes - offset)
+    private async Task<byte[]?> ReadValidatedTileBytesAsync(
+        ICloudRangeReader reader,
+        (TileReadSpec Spec, long Offset, int Length) target,
+        CancellationToken cancellationToken)
+    {
+        var maxCompressedBytes = _admissionPolicy is not null
+            ? Math.Min(MaxCompressedTileBytes, _admissionPolicy.CurrentOptions.MaxObjectRangeBytes)
+            : MaxCompressedTileBytes;
+        if (target.Length > maxCompressedBytes)
         {
-            CogLog.CogTileNotFound(_logger, spec.Request.Registration.Id, spec.Request.Tile.Z, spec.Request.Tile.Y, spec.Request.Tile.X);
+            CogLog.CogTileNotFound(_logger, target.Spec.Request.Registration.Id, target.Spec.Request.Tile.Z, target.Spec.Request.Tile.Y, target.Spec.Request.Tile.X);
             return null;
         }
 
         var tileData = await reader.ReadRangeAsync(
-            spec.Request.Registration.Bucket,
-            spec.Request.Registration.ObjectKey,
-            offset,
-            length,
-            spec.Pinned.ETag,
+            target.Spec.Request.Registration.Bucket,
+            target.Spec.Request.Registration.ObjectKey,
+            target.Offset,
+            target.Length,
+            target.Spec.Pinned.ETag,
             cancellationToken).ConfigureAwait(false);
-        return tileData.Length == length ? tileData : null;
+        return tileData.Length == target.Length ? tileData : null;
     }
-
-    public async Task<CogTileLookup> GetTileForLayerAsync(
-        int layerId,
-        int level,
-        int row,
-        int col,
-        RasterFormat format,
-        CancellationToken cancellationToken = default)
-    {
-        var cogs = await _cogStore.ListByLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
-        if (cogs.Length == 0)
-        {
-            return new CogTileLookup(null, false);
-        }
-
-        if (!IsCloudCogEntitled())
-        {
-            return new CogTileLookup(null, true);
-        }
-
-        var tileBounds = TileMath.GetTileBounds(col, row, level);
-        foreach (var cog in cogs)
-        {
-            // Only skip using a live, bounded-TTL cached scan so a replaced cloud object with a
-            // changed or expanded extent is never permanently masked by stale persisted metadata.
-            if (_cache.TryGetValue(MetadataCacheKey(cog.Id), out CachedCogMetadata? cached)
-                && cached is not null
-                && !ExtentIntersectsTile(cached.Metadata, tileBounds))
-            {
-                continue;
-            }
-
-            var tile = await TryGetTileSafeAsync(new TileRequest(cog, new TileIndex(level, col, row), format), cancellationToken)
-                .ConfigureAwait(false);
-            if (tile is not null)
-            {
-                return new CogTileLookup(tile, false);
-            }
-        }
-
-        return new CogTileLookup(null, false);
-    }
-
-    private static bool ExtentIntersectsTile(CogMetadata metadata, TileBounds tileBounds)
-    {
-        if (metadata.Srid != 3857)
-        {
-            return false;
-        }
-
-        var extent = metadata.Extent;
-        if (extent.XMax <= extent.XMin || extent.YMax <= extent.YMin)
-        {
-            return true;
-        }
-
-        return extent.XMax > tileBounds.XMin
-            && extent.XMin < tileBounds.XMax
-            && extent.YMax > tileBounds.YMin
-            && extent.YMin < tileBounds.YMax;
-    }
-
-    private static CogOverviewLevel? FindBestOverviewLevel(CogMetadata metadata, int requestedLevel)
-    {
-        if (metadata.OverviewLevels.Length == 0)
-        {
-            return null;
-        }
-
-        var extentWidth = metadata.Extent.XMax - metadata.Extent.XMin;
-        var extentHeight = metadata.Extent.YMax - metadata.Extent.YMin;
-        if (extentWidth <= 0 || extentHeight <= 0 || metadata.TileWidth <= 0 || metadata.TileHeight <= 0)
-        {
-            return metadata.OverviewLevels[0];
-        }
-
-        var requestedBounds = TileMath.GetTileBounds(0, 0, requestedLevel);
-        var tileSpanX = requestedBounds.XMax - requestedBounds.XMin;
-        var tileSpanY = requestedBounds.YMax - requestedBounds.YMin;
-        if (tileSpanX <= 0 || tileSpanY <= 0)
-        {
-            return metadata.OverviewLevels[0];
-        }
-
-        var candidateResolutions = new (double ResolutionX, double ResolutionY)[metadata.OverviewLevels.Length];
-        for (var i = 0; i < metadata.OverviewLevels.Length; i++)
-        {
-            var overview = metadata.OverviewLevels[i];
-            candidateResolutions[i] = overview.Width > 0 && overview.Height > 0
-                ? (extentWidth / overview.Width, extentHeight / overview.Height)
-                : (0d, 0d);
-        }
-
-        var bestIndex = OverviewLevelSelector.SelectBestIndex(
-            tileSpanX, tileSpanY, metadata.TileWidth, metadata.TileHeight, candidateResolutions);
-
-        return bestIndex >= 0 ? metadata.OverviewLevels[bestIndex] : metadata.OverviewLevels[0];
-    }
-
-    // An aligned tile is served as stored. A request finer than the full-resolution level reads the
-    // ancestor tile at the COG's native zoom and upsamples the covered quadrant; the codec must
-    // decode to raw samples, so JPEG COGs stay native-zoom only.
-    private static CogTileSource? ResolveTileSource(CogMetadata metadata, TileIndex tile)
-    {
-        var overview = FindBestOverviewLevel(metadata, tile.Z);
-        if (overview is not null && ResolveStoredTile(metadata, overview, tile) is { } storedIndex)
-        {
-            return new CogTileSource(overview, storedIndex, null);
-        }
-
-        if (metadata.Compression == "JPEG" || metadata.OverviewLevels.Length == 0)
-        {
-            return null;
-        }
-
-        var fullResolution = metadata.OverviewLevels.MaxBy(candidate => candidate.Width)!;
-        for (var shift = 1; shift <= tile.Z && CogTileOverzoom.CanUpsample(metadata, shift); shift++)
-        {
-            var ancestor = new TileIndex(tile.Z - shift, tile.X >> shift, tile.Y >> shift);
-            if (ResolveStoredTile(metadata, fullResolution, ancestor) is { } ancestorIndex)
-            {
-                var quadrantMask = (1 << shift) - 1;
-                var quadrant = new CogOverzoomQuadrant(shift, tile.X & quadrantMask, tile.Y & quadrantMask);
-                return new CogTileSource(fullResolution, ancestorIndex, quadrant);
-            }
-        }
-
-        return null;
-    }
-
-    private static int? ResolveStoredTile(CogMetadata metadata, CogOverviewLevel overview, TileIndex tile)
-        => TryResolveAlignedTileIndex(metadata, overview, tile, out var tileIndex)
-            && tileIndex >= 0
-            && tileIndex < overview.TileOffsets.Length
-            && tileIndex < overview.TileByteCounts.Length
-                ? tileIndex
-                : null;
-
-    private static bool TryResolveAlignedTileIndex(
-        CogMetadata metadata,
-        CogOverviewLevel overviewLevel,
-        TileIndex tile,
-        out int tileIndex)
-    {
-        tileIndex = -1;
-        if (metadata.Srid != 3857)
-        {
-            return false;
-        }
-
-        var extentWidth = metadata.Extent.XMax - metadata.Extent.XMin;
-        var extentHeight = metadata.Extent.YMax - metadata.Extent.YMin;
-        if (extentWidth <= 0 || extentHeight <= 0 || overviewLevel.Width <= 0 || overviewLevel.Height <= 0)
-        {
-            return false;
-        }
-
-        var tileBounds = TileMath.GetTileBounds(tile.X, tile.Y, tile.Z);
-        var overviewPixelWidth = extentWidth / overviewLevel.Width;
-        var overviewPixelHeight = extentHeight / overviewLevel.Height;
-
-        if (!TryResolvePixelCoordinate((tileBounds.XMin - metadata.Extent.XMin) / overviewPixelWidth, out var minPixelX)
-            || !TryResolvePixelCoordinate((tileBounds.XMax - metadata.Extent.XMin) / overviewPixelWidth, out var maxPixelX)
-            || !TryResolvePixelCoordinate((metadata.Extent.YMax - tileBounds.YMax) / overviewPixelHeight, out var minPixelY)
-            || !TryResolvePixelCoordinate((metadata.Extent.YMax - tileBounds.YMin) / overviewPixelHeight, out var maxPixelY))
-        {
-            return false;
-        }
-
-        if (maxPixelX - minPixelX != metadata.TileWidth
-            || maxPixelY - minPixelY != metadata.TileHeight
-            || minPixelX < 0 || minPixelY < 0
-            || maxPixelX > overviewLevel.Width || maxPixelY > overviewLevel.Height
-            || minPixelX % metadata.TileWidth != 0 || minPixelY % metadata.TileHeight != 0)
-        {
-            return false;
-        }
-
-        var tileX = minPixelX / metadata.TileWidth;
-        var tileY = minPixelY / metadata.TileHeight;
-        var tilesAcross = (overviewLevel.Width + metadata.TileWidth - 1) / metadata.TileWidth;
-        var tilesDown = (overviewLevel.Height + metadata.TileHeight - 1) / metadata.TileHeight;
-        if (tileX < 0 || tileX >= tilesAcross || tileY < 0 || tileY >= tilesDown)
-        {
-            return false;
-        }
-
-        tileIndex = (tileY * tilesAcross) + tileX;
-        return true;
-    }
-
-    private static bool TryResolvePixelCoordinate(double value, out int pixelCoordinate)
-    {
-        const double epsilon = 1e-6;
-        var rounded = Math.Round(value);
-        if (Math.Abs(value - rounded) > epsilon || rounded < int.MinValue || rounded > int.MaxValue)
-        {
-            pixelCoordinate = 0;
-            return false;
-        }
-
-        pixelCoordinate = (int)rounded;
-        return true;
-    }
-
-    private readonly record struct TileRequest(CogRegistration Registration, TileIndex Tile, RasterFormat Format);
-
-    private readonly record struct MetadataLoadRequest(string CacheKey, CogRegistration Registration);
-
-    private readonly record struct PinnedServeRequest(TileRequest Request, CachedCogMetadata Pinned, string MetadataSource);
-
-    private readonly record struct TileReadSpec(TileRequest Request, CachedCogMetadata Pinned, CogTileSource Source);
-
-    private readonly record struct CogTileSource(CogOverviewLevel Overview, int TileIndex, CogOverzoomQuadrant? Quadrant);
-
-    private sealed record CachedCogMetadata(CogMetadata Metadata, string ETag, long ObjectSizeBytes);
 }

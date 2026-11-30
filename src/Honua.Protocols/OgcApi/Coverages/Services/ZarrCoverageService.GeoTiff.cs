@@ -49,9 +49,9 @@ internal sealed partial class ZarrCoverageService
             return StandardErrorHelpers.CreateBadRequest(context, planError!);
         }
 
-        var (renderLease, capacityError) = await OgcCoveragesHandler.TryAcquireCoverageRenderLeaseAsync(
+        var (renderLease, capacityError) = await OgcCoveragesHandler.TryAcquireZarrCoverageLeaseAsync(
                 context,
-                (output.Width, output.Height),
+                (slice.Plan, (output.Width, output.Height)),
                 cancellationToken)
             .ConfigureAwait(false);
         if (capacityError is not null)

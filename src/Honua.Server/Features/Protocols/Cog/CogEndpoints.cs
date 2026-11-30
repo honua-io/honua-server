@@ -51,6 +51,50 @@ internal static class CogEndpoints
         group.MapPost("/{id:long}/refresh", HandleRefresh)
             .WithDisplayName("Refresh COG Metadata")
             .WithSummary("Re-scan COG metadata from cloud storage");
+
+        var publicTiles = endpoints.MapGroup("/api/v{version:apiVersion}/cloud-rasters")
+            .WithApiVersionSet()
+            .HasApiVersion(1, 0)
+            .WithTags("Cloud Rasters", "Tiles");
+
+        publicTiles.MapGet("/{id:long}/tiles/{tms}/{z:int}/{x:int}/{y:int}.{format}", HandleGetTile)
+            .WithDisplayName("Get COG Tile")
+            .WithSummary("Serve a direct tile from a registered cloud-optimized GeoTIFF");
+    }
+
+    private static Task<IResult> HandleGetTile(
+        [AsParameters] CogTileRouteParameters route,
+        HttpContext context,
+        CancellationToken cancellationToken)
+    {
+        var tileService = context.RequestServices.GetRequiredService<CogTileEndpointService>();
+        return tileService.HandleTileAsync(
+            new CogTileRouteInput
+            {
+                Context = context,
+                Id = route.Id,
+                TileMatrixSetId = route.Tms,
+                Z = route.Z,
+                X = route.X,
+                Y = route.Y,
+                Format = route.Format
+            },
+            cancellationToken);
+    }
+
+    internal sealed class CogTileRouteParameters
+    {
+        public long Id { get; init; }
+
+        public string Tms { get; init; } = string.Empty;
+
+        public int Z { get; init; }
+
+        public int X { get; init; }
+
+        public int Y { get; init; }
+
+        public string Format { get; init; } = string.Empty;
     }
 
     private static async Task<IResult> HandleRegister(
@@ -208,7 +252,10 @@ internal static class CogEndpoints
                 CogLog.UnsupportedCompression(logger, metadata.Compression, id);
             }
 
-            await store.UpdateMetadataAsync(id, metadata, ifdCache: null, cancellationToken);
+            var ifdCache = metadata.OverviewLevels.Length > 0
+                ? CogIfdCacheSerializer.Serialize(objectMetadata.ETag, objectMetadata.SizeBytes, metadata.OverviewLevels)
+                : null;
+            await store.UpdateMetadataAsync(id, metadata, ifdCache, cancellationToken);
 
             // Evict stale tile-resolver metadata cache so the next tile request
             // picks up the freshly-scanned IFD offsets and extent.
@@ -257,6 +304,7 @@ internal static class CogEndpoints
         Srid = reg.Metadata?.Srid,
         Compression = reg.Metadata?.Compression,
         OverviewLevelCount = reg.Metadata?.OverviewLevels.Length,
+        ETag = reg.ObjectETag,
         MetadataScannedAt = reg.MetadataScannedAt,
         CreatedAt = reg.CreatedAt
     };

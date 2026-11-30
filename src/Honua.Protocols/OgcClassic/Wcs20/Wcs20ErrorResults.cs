@@ -31,6 +31,12 @@ internal static class Wcs20ErrorResults
     internal static IResult CreateServiceUnavailable(string detail)
         => Create(StatusCodes.Status503ServiceUnavailable, Wcs20Utilities.ExceptionCodes.NoApplicableCode, detail, null);
 
+    internal static IResult CreatePayloadTooLarge(string detail, string? locator = null)
+        => Create(StatusCodes.Status413PayloadTooLarge, Wcs20Utilities.ExceptionCodes.NoApplicableCode, detail, locator);
+
+    internal static IResult CreateTooManyRequests(string detail, string? locator = null)
+        => Create(StatusCodes.Status429TooManyRequests, Wcs20Utilities.ExceptionCodes.NoApplicableCode, detail, locator);
+
     private static IResult Create(int statusCode, string exceptionCode, string detail, string? locator)
     {
         var exceptionAttributes = new List<object>

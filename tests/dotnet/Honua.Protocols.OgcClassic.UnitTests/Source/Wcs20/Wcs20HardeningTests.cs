@@ -136,7 +136,7 @@ public sealed class Wcs20HardeningTests
         return store;
     }
 
-    private static MetadataV2Graph CreateSecuredImageryGraph()
+    internal static MetadataV2Graph CreateSecuredImageryGraph()
     {
         var policy = new AccessPolicy { AllowAnonymous = false, AllowedRoles = ["reader"] };
         var resource = new MetadataV2Object

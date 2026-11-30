@@ -3244,6 +3244,20 @@
       "capability": "admin.control-plane"
     },
     {
+      "id": "get-api-v1-admin-limits-raster",
+      "route": "/api/v1/admin/limits/raster",
+      "method": "GET",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.AdminRasterLimitsEndpointTests.GetRasterLimits_AuthorizedAdmin_ReturnsConfiguredBudgets"
+      ],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "implemented",
+      "capability": "admin.control-plane"
+    },
+    {
       "id": "get-api-v1-admin-live",
       "route": "/api/v1/admin/live",
       "method": "GET",
@@ -5854,6 +5868,22 @@
       "proof_ledger_surface": "capability-manifest",
       "maturity": "implemented",
       "capability": "discovery.capability-manifest"
+    },
+    {
+      "id": "get-api-v1-cloud-rasters-id-tiles-tms-z-x-y-format",
+      "route": "/api/v1/cloud-rasters/{id}/tiles/{tms}/{z}/{x}/{y}.{format}",
+      "method": "GET",
+      "family": "Cloud Optimized GeoTIFF",
+      "protocol": "http-route",
+      "code_location": "src/Honua.Server/EndpointRegistry.CatalogExtras.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.Cog.CogStandaloneTileEndpointTests.GetCogTile_NonexistentRegistration_Returns404",
+        "Honua.Server.Tests.Features.Protocols.Cog.CogStandaloneTileEndpointTests.GetCogTile_UnsupportedFormatExtension_Returns400",
+        "Honua.Server.Tests.Features.Protocols.Cog.CogStandaloneTileEndpointTests.GetCogTile_UnsupportedTileMatrixSet_Returns501WithPromotionHint"
+      ],
+      "proof_ledger_surface": "cloud-raster-tiles",
+      "maturity": "implemented",
+      "capability": "raster.cloud-cog-serving"
     },
     {
       "id": "get-api-v1-console-access-environmentid-members",

@@ -8,12 +8,14 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.ZarrParser;
 using Honua.Core.Features.Security.Domain;
 using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Rendering;
 using Honua.Infrastructure.Validation;
 using Microsoft.AspNetCore.Http;
 
@@ -147,6 +149,13 @@ internal sealed class ZarrTileService : IZarrTileService
             return StandardErrorHelpers.CreateBadRequest(context, planError ?? "The tile could not be resolved against the coverage.");
         }
 
+        var (admissionLease, admissionError) = TryAdmitSlice(context, slice!);
+        if (admissionError is not null)
+        {
+            return admissionError;
+        }
+
+        using var admissionScope = admissionLease;
         var rangeReader = _rangeReaders.FirstOrDefault(reader => reader.Provider == servable.Provider);
         if (rangeReader is null)
         {
@@ -190,58 +199,16 @@ internal sealed class ZarrTileService : IZarrTileService
         return Results.Bytes(png, "image/png");
     }
 
-    // The route id is a service-local publication index that several services or tenants
-    // can share, and Zarr registrations are keyed by that index alone. Every routable
-    // publication with the index must allow the caller, so a public or same-tenant layer
-    // cannot vouch for a private or foreign-tenant one.
-    private async Task<IResult?> AuthorizeLayerIndexAsync(
-        HttpContext context,
-        int layerId,
-        CancellationToken cancellationToken)
-    {
-        var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        if (!snapshot.Index.RoutablePublicationsByLayerIndex.TryGetValue(layerId, out var publications)
-            || publications.IsDefaultOrEmpty)
-        {
-            return StandardErrorHelpers.CreateForbidden(context, "Access to this resource is forbidden.");
-        }
+    private Task<IResult?> AuthorizeLayerIndexAsync(HttpContext context, int layerId, CancellationToken cancellationToken)
+        => LayerIndexPublicationAuthorizer.AuthorizeQueryAsync(
+            context,
+            new LayerIndexAuthContext(_graphProvider, _layerAccessAuthorizer, layerId),
+            cancellationToken);
 
-        // Collect every decision so an anonymous caller is challenged (401) whenever any
-        // publication would admit them after signing in, rather than seeing graph-order 403s.
-        AccessDecision? denial = null;
-        foreach (var publication in publications)
-        {
-            var resource = snapshot.ResolveResource(publication);
-            var access = resource is null
-                ? AccessDecision.Forbidden()
-                : await _layerAccessAuthorizer
-                    .AuthorizePublicationAsync(
-                        context.User,
-                        publication,
-                        resource,
-                        snapshot.Index.ServicesById.GetValueOrDefault(publication.ServiceId),
-                        AuthorizationOperation.Query,
-                        cancellationToken)
-                    .ConfigureAwait(false);
-            if (!access.IsAllowed && denial is not { RequiresAuthentication: true })
-            {
-                denial = access;
-            }
-        }
-
-        return denial is { } denied ? CreateDeniedResult(context, denied) : null;
-    }
-
-    private static IResult CreateDeniedResult(HttpContext context, AccessDecision access)
-    {
-        if (!access.RequiresAuthentication)
-        {
-            return StandardErrorHelpers.CreateForbidden(context, "Access to this resource is forbidden.");
-        }
-
-        AccessPolicyHelpers.AppendAuthenticationChallenge(context);
-        return StandardErrorHelpers.CreateUnauthorized(context, "Authentication is required to access this resource.");
-    }
+    private static (RasterAdmissionDecision? Lease, IResult? Error) TryAdmitSlice(HttpContext context, ZarrTileSlicePlan slice)
+        => RasterAdmissionHttpResults.TryAdmit(
+            context,
+            RasterWorkEstimators.ForZarrSubset(slice.Plan, RasterSurface.Zarr, "datacube-tile"));
 
     private static string? GetQueryValue(HttpContext context, string key)
     {
