@@ -120,6 +120,18 @@ public sealed class SceneGrpcTargetResolverTests
     [InlineData("https://[fc00::1]:443")]
     [InlineData("https://[::ffff:127.0.0.1]:443")]
     [InlineData("https://[::ffff:10.0.0.1]:443")]
+    [InlineData("https://[::ffff:93.184.216.34]:443")]
+    [InlineData("https://[::ffff:0:127.0.0.1]:443")]
+    [InlineData("https://[::127.0.0.1]:443")]
+    [InlineData("https://[::10.0.0.1]:443")]
+    [InlineData("https://[64:ff9b::127.0.0.1]:443")]
+    [InlineData("https://[64:ff9b::169.254.169.254]:443")]
+    [InlineData("https://[64:ff9b:1::1]:443")]
+    [InlineData("https://[2002:7f00:1::1]:443")]
+    [InlineData("https://[2002:a9fe:a9fe::1]:443")]
+    [InlineData("https://[100::1]:443")]
+    [InlineData("https://[2001:db8::1]:443")]
+    [InlineData("https://[2001::1]:443")]
     [InlineData("https://scene.internal:443")]
     [InlineData("https://scene.local:443")]
     [InlineData("https://scene.default.svc.cluster.local:443")]
@@ -132,6 +144,20 @@ public sealed class SceneGrpcTargetResolverTests
         });
 
         target.Should().BeNull();
+    }
+
+    [UnitTheory]
+    [InlineData("https://[2606:4700:4700::1111]:443")]
+    [InlineData("https://93.184.216.34:443")]
+    public void ResolveTargetOrNull_WithGloballyRoutableIpLiteral_Succeeds(string rawUri)
+    {
+        var target = SceneGrpcTargetResolver.ResolveTargetOrNull(new GrpcTargetCandidate
+        {
+            RawUri = rawUri,
+            RawProfile = "grpc",
+        });
+
+        target.Should().NotBeNull();
     }
 
     [UnitTest]
