@@ -4,9 +4,9 @@
     "net11.0": {
       "MaxRev.Gdal.Core": {
         "type": "Direct",
-        "requested": "[3.13.3.611, )",
-        "resolved": "3.13.3.611",
-        "contentHash": "rioZ1DomXfWIh3R1dUJZSfNLjV9PCsUdCLYmFlfEa00hUc//R+kC710mfLtYCzyWCuYqDaeD7FHzay8uxzVeQw=="
+        "requested": "[3.13.3.653, )",
+        "resolved": "3.13.3.653",
+        "contentHash": "royEXlk57Twd/fHRH9rN8wlU4epZs6yYHDJBEZh9WqQEMnfh/i6fGRHadSP+IHejJgTqCHneaCGeC12YTkoc+w=="
       },
       "MaxRev.Gdal.LinuxRuntime.Minimal": {
         "type": "Direct",
@@ -35,9 +35,9 @@
     "net11.0/linux-x64": {
       "MaxRev.Gdal.Core": {
         "type": "Direct",
-        "requested": "[3.13.3.611, )",
-        "resolved": "3.13.3.611",
-        "contentHash": "rioZ1DomXfWIh3R1dUJZSfNLjV9PCsUdCLYmFlfEa00hUc//R+kC710mfLtYCzyWCuYqDaeD7FHzay8uxzVeQw=="
+        "requested": "[3.13.3.653, )",
+        "resolved": "3.13.3.653",
+        "contentHash": "royEXlk57Twd/fHRH9rN8wlU4epZs6yYHDJBEZh9WqQEMnfh/i6fGRHadSP+IHejJgTqCHneaCGeC12YTkoc+w=="
       },
       "MaxRev.Gdal.LinuxRuntime.Minimal.arm64": {
         "type": "Transitive",
