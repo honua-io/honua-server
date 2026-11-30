@@ -15,6 +15,7 @@ using Honua.Core.Features.Security.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Scene;
 using Honua.Scene.Grpc;
+using Honua.Server.Tests.Features.Infrastructure.Scene;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
@@ -71,6 +72,7 @@ public sealed class SceneGrpcResolveUnitTests
             SafeHttpBaseUrl = PublicBaseUrl,
             GrpcTargets = targets,
             EditionEntitled = true,
+            HttpSceneServingPermitted = true,
             ThreeDTilesDeliveryPermitted = true,
         });
 
@@ -172,6 +174,7 @@ public sealed class SceneGrpcResolveUnitTests
             SafeHttpBaseUrl = PublicBaseUrl,
             GrpcTargets = targets,
             EditionEntitled = true,
+            HttpSceneServingPermitted = true,
             ThreeDTilesDeliveryPermitted = false,
         });
 
@@ -202,6 +205,32 @@ public sealed class SceneGrpcResolveUnitTests
     }
 
     [UnitTest]
+    public async Task ResolveScene_CopcScene_WhenServingCapabilityDisabled_SuppressesHttpDelivery()
+    {
+        var config = BuildGrpcConfig("false");
+        var record = new SceneDatasetRecord
+        {
+            Id = "lidar-suppressed",
+            Name = "Suppressed LiDAR",
+            AssetRoot = "/data/lidar",
+            TilesetFileName = "suppressed.copc.laz",
+            ServingFormat = SceneServingFormat.Copc,
+            ContentKind = SceneContentKind.PointCloud,
+            IsPublic = true,
+            Status = SceneDatasetStatus.Active,
+            CreatedBy = "tester",
+        };
+        var (sceneService, _) = CreateServices(new StubSceneRegistry(), config);
+        var callContext = CreateCallContext(config, licenseStatus: null, CreateRegistration(record));
+
+        var resolved = await sceneService.ResolveScene(new Proto.ResolveSceneRequest { SceneId = record.Id }, callContext);
+
+        resolved.ServingFormat.Should().Be(Proto.SceneServingFormat.Copc);
+        resolved.Links.Should().Contain(link => link.Rel == "self");
+        resolved.Endpoints.Should().BeEmpty();
+    }
+
+    [UnitTest]
     public async Task ResolveAndTileService_WhenUnentitledEditionGate_SuppressesAndBlocksDirectBypass()
     {
         var config = BuildGrpcConfig("true");
@@ -219,7 +248,7 @@ public sealed class SceneGrpcResolveUnitTests
         };
         var communityLicense = new LicenseStatus(HonuaEdition.Community, IsValid: true, ExpiresAt: null, LicensedTo: "community");
         var (sceneService, tileService) = CreateServices(new StubSceneRegistry(CreateThreeDTilesDataset(record.Id, record.Name)), config);
-        var callContext = CreateCallContext(config, communityLicense, new StubSceneRegistration(record));
+        var callContext = CreateCallContext(config, communityLicense, CreateRegistration(record));
 
         var resolved = await sceneService.ResolveScene(new Proto.ResolveSceneRequest { SceneId = record.Id }, callContext);
         resolved.Endpoints.Should().BeEmpty();
@@ -242,7 +271,7 @@ public sealed class SceneGrpcResolveUnitTests
             CreatedBy = "tester",
         };
         var (sceneService, tileService) = CreateServices(new StubSceneRegistry(CreateThreeDTilesDataset("shadowed-scene", "Config Fallback")), config);
-        var callContext = CreateCallContext(config, licenseStatus: null, new StubSceneRegistration(inactiveRecord));
+        var callContext = CreateCallContext(config, licenseStatus: null, CreateRegistration(inactiveRecord));
 
         var resolveAct = async () => await sceneService.ResolveScene(new Proto.ResolveSceneRequest { SceneId = "shadowed-scene" }, callContext);
         (await resolveAct.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.NotFound);
@@ -309,23 +338,19 @@ public sealed class SceneGrpcResolveUnitTests
         return context;
     }
 
+    private static StubRegistrationService CreateRegistration(params SceneDatasetRecord[] records)
+    {
+        var registration = new StubRegistrationService();
+        registration.Records.AddRange(records);
+        return registration;
+    }
+
     private sealed class StubSceneRegistry(params SceneDataset[] datasets) : ISceneDatasetRegistry
     {
         private readonly Dictionary<string, SceneDataset> _map = datasets.ToDictionary(d => d.Id, StringComparer.Ordinal);
 
         public ValueTask<SceneDataset?> FindAsync(string id, CancellationToken cancellationToken = default)
             => ValueTask.FromResult(_map.TryGetValue(id, out var dataset) ? dataset : null);
-    }
-
-    private sealed class StubSceneRegistration(params SceneDatasetRecord[] records) : ISceneRegistrationService
-    {
-        private readonly Dictionary<string, SceneDatasetRecord> _byId = records.ToDictionary(r => r.Id, StringComparer.Ordinal);
-        public Task<SceneDatasetRecord> RegisterAsync(SceneDatasetRecord record, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<SceneDatasetRecord?> GetAsync(Guid datasetId, CancellationToken cancellationToken = default) => Task.FromResult(_byId.Values.FirstOrDefault(r => r.DatasetId == datasetId));
-        public Task<SceneDatasetRecord?> GetBySceneIdAsync(string id, CancellationToken cancellationToken = default) => Task.FromResult(_byId.TryGetValue(id, out var record) ? record : null);
-        public Task<IReadOnlyList<SceneDatasetRecord>> ListAsync(bool includeInactive = false, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<SceneDatasetRecord>>(_byId.Values.ToArray());
-        public Task<SceneDatasetRecord> UpdateAsync(SceneDatasetRecord record, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<bool> DeactivateAsync(Guid datasetId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     private sealed class StaticLicenseStatusProvider(LicenseStatus status) : ILicenseStatusProvider

@@ -30,6 +30,8 @@ internal sealed record AuthorizedScene
 
     public required bool EditionEntitled { get; init; }
 
+    public required bool HttpSceneServingPermitted { get; init; }
+
     public required bool ThreeDTilesDeliveryPermitted { get; init; }
 
     public string? SuppressionReason { get; init; }
@@ -84,6 +86,7 @@ internal static class SceneCanonicalPolicy
         var entry = SceneCatalog.ToEntry(scene);
         var editionGate = scene.Record?.EditionGate;
         var editionEntitled = IsEditionGateSatisfied(services, editionGate);
+        var httpSceneServingPermitted = editionEntitled && IsSceneServingCapabilityEnabled(configuration);
         var (permitted, reason) = EvaluateThreeDTilesDelivery(new SceneDeliveryPolicyInput
         {
             Entry = entry,
@@ -98,6 +101,7 @@ internal static class SceneCanonicalPolicy
             Entry = entry,
             EditionGate = editionGate,
             EditionEntitled = editionEntitled,
+            HttpSceneServingPermitted = httpSceneServingPermitted,
             ThreeDTilesDeliveryPermitted = permitted,
             SuppressionReason = reason,
         };
@@ -142,8 +146,7 @@ internal static class SceneCanonicalPolicy
             return (false, "TileService delivery is only available for 3D Tiles scenes.");
         }
 
-        if (input.Configuration is not null
-            && !CapabilityFlagOptions.IsExperimentalEnabled(input.Configuration, ThreeDTilesCapabilityKey))
+        if (!IsSceneServingCapabilityEnabled(input.Configuration))
         {
             return (false, "3D Tiles scene delivery is disabled by server capability policy.");
         }
@@ -155,6 +158,10 @@ internal static class SceneCanonicalPolicy
 
         return (true, null);
     }
+
+    internal static bool IsSceneServingCapabilityEnabled(IConfiguration? configuration)
+        => configuration is null
+            || CapabilityFlagOptions.IsExperimentalEnabled(configuration, ThreeDTilesCapabilityKey);
 
     private static bool IsEditionGateSatisfied(IServiceProvider? services, string? editionGate)
     {

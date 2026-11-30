@@ -19,6 +19,8 @@ internal sealed record SceneResolveProjectionInput
 
     public required bool EditionEntitled { get; init; }
 
+    public required bool HttpSceneServingPermitted { get; init; }
+
     public required bool ThreeDTilesDeliveryPermitted { get; init; }
 }
 
@@ -113,11 +115,7 @@ internal static class SceneGrpcResolutionMapper
         var resolution = input.Resolution;
         foreach (var endpoint in resolution.Endpoints)
         {
-            var isThreeDTiles = string.Equals(
-                endpoint.EndpointFormat,
-                SceneServingProjection.ThreeDTilesWireFormat,
-                StringComparison.Ordinal);
-            if (!input.ThreeDTilesDeliveryPermitted && isThreeDTiles)
+            if (!input.HttpSceneServingPermitted && IsSceneEndpointsBackedFormat(endpoint.EndpointFormat))
             {
                 continue;
             }
@@ -130,6 +128,10 @@ internal static class SceneGrpcResolutionMapper
             response.Endpoints.Add(ToHttpEndpoint(resolution, endpoint));
         }
     }
+
+    private static bool IsSceneEndpointsBackedFormat(string endpointFormat)
+        => string.Equals(endpointFormat, SceneServingProjection.ThreeDTilesWireFormat, StringComparison.Ordinal)
+            || string.Equals(endpointFormat, SceneServingProjection.CopcWireFormat, StringComparison.Ordinal);
 
     private static void AppendGrpcTileEndpoints(Proto.ResolveSceneResponse response, SceneResolveProjectionInput input)
     {

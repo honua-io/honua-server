@@ -176,6 +176,7 @@ internal sealed partial class HonuaSceneGrpcService : Proto.SceneService.SceneSe
             SafeHttpBaseUrl = baseUrl,
             GrpcTargets = grpcTargets,
             EditionEntitled = authorized.EditionEntitled,
+            HttpSceneServingPermitted = authorized.HttpSceneServingPermitted,
             ThreeDTilesDeliveryPermitted = authorized.ThreeDTilesDeliveryPermitted,
         });
 
