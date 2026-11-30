@@ -4,34 +4,34 @@
     "net11.0": {
       "Honua.Sdk": {
         "type": "Direct",
-        "requested": "[5.0.1, )",
-        "resolved": "5.0.1",
-        "contentHash": "QWO2bU+gJcHMq26lg/Iov/tpw0zAHR0/PjoaUEciELOH/1iqizp1bWxeuwgJle9Rl/KnGyYl3gTT0EtXBKfLPA==",
+        "requested": "[5.2.0, )",
+        "resolved": "5.2.0",
+        "contentHash": "IW77NsuRcTxaGktTIMyxVcEgxNjTFDbhwWcK6o29sL+7jfpyPZnx0dsEmNFqAd9tA4d+KfvOve/GYpal55wglw==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "5.0.1",
-          "Honua.Sdk.Admin": "5.0.1",
-          "Honua.Sdk.Catalogs": "5.0.1",
-          "Honua.Sdk.ConsoleShare": "5.0.1",
-          "Honua.Sdk.Field": "5.0.1",
-          "Honua.Sdk.GeoServices": "5.0.1",
-          "Honua.Sdk.Geometry": "5.0.1",
-          "Honua.Sdk.Grpc": "5.0.1",
-          "Honua.Sdk.Offline": "5.0.1",
-          "Honua.Sdk.OgcFeatures": "5.0.1",
-          "Honua.Sdk.Processes": "5.0.1",
-          "Honua.Sdk.Scenes": "5.0.1",
-          "Honua.Sdk.Spec": "5.0.1",
-          "Honua.Sdk.Studio": "5.0.1",
+          "Honua.Sdk.Abstractions": "5.2.0",
+          "Honua.Sdk.Admin": "5.2.0",
+          "Honua.Sdk.Catalogs": "5.2.0",
+          "Honua.Sdk.ConsoleShare": "5.2.0",
+          "Honua.Sdk.Field": "5.2.0",
+          "Honua.Sdk.GeoServices": "5.2.0",
+          "Honua.Sdk.Geometry": "5.2.0",
+          "Honua.Sdk.Grpc": "5.2.0",
+          "Honua.Sdk.Offline": "5.2.0",
+          "Honua.Sdk.OgcFeatures": "5.2.0",
+          "Honua.Sdk.Processes": "5.2.0",
+          "Honua.Sdk.Scenes": "5.2.0",
+          "Honua.Sdk.Spec": "5.2.0",
+          "Honua.Sdk.Studio": "5.2.0",
           "Microsoft.Extensions.DependencyInjection": "10.0.7"
         }
       },
       "Geospatial.Grpc": {
         "type": "Transitive",
-        "resolved": "1.0.2",
-        "contentHash": "kR3TThy8DUzHiL3ad/76gsx+GbqyXse5JWus17CXA/7KPzqFEzAcBjacxsHoDF8J5oZTH6n0vgoU01gv5DwxrQ==",
+        "resolved": "1.5.0",
+        "contentHash": "sggyeiKXrOwEfMfM+EwSbwBMoPr0ir9oLKPOp0ZYco7hlp+H4TjUhHOeXZybEOd36uDWRIrK3PYZQmTOGMte+w==",
         "dependencies": {
           "Google.Protobuf": "3.36.2",
-          "Grpc.Core.Api": "2.84.0"
+          "Grpc.Core.Api": "2.85.0"
         }
       },
       "Google.Protobuf": {
@@ -41,8 +41,8 @@
       },
       "Grpc.Core.Api": {
         "type": "Transitive",
-        "resolved": "2.84.0",
-        "contentHash": "p2SOMl6q/GZ4/5MLkgboC/z55g4zKUEruRn/g46QgppjQBVnsLZVBU/9VO7n60ll38G3Eo8Zu9b7x+W01GKFVg=="
+        "resolved": "2.85.0",
+        "contentHash": "cpYu/nw/QhwHcRZMJbYD8lEllKrdwYMiDS4U3oH61nhYPUMNkcCcef4ulv11svHvTBThYV+ju332N9bCrfe7cQ=="
       },
       "Grpc.Net.Client": {
         "type": "Transitive",
@@ -62,54 +62,54 @@
       },
       "Honua.Sdk.Abstractions": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "QT13/pBiE/mAHkdc4YsbTvYaqbEVO48GgnWRzfpH5+8VK6E+7PXGODni9B3enjEYH4JKIJj38ryU5h2ME5+rEg=="
+        "resolved": "5.2.0",
+        "contentHash": "a13mo/J44o2WcOwMEpr0SmTOf1ljnygNwyeh35BMfnSQEHakQu5Ts8ySyTcbZu2k8sGNYorgKve4XSkRo/JueA=="
       },
       "Honua.Sdk.Admin": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "K5uOenUMOv7BJ2xkm7cAVyk3NCm9bFo7kH1m2l+I4LNUhag8sdycjZo4ErD2AVpj5hwJUG/hIeswOIL50oGGOQ==",
+        "resolved": "5.2.0",
+        "contentHash": "S0A7SfAppI2d96H9SDA+3GnYbnOjRPH8D7RZjBVox8LilIb3UIBhZ12OtDx5nYUZHWUm2HoTQYqCSeLMZk4QKA==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "5.0.1",
+          "Honua.Sdk.Abstractions": "5.2.0",
           "Microsoft.Extensions.Http": "10.0.7",
           "Microsoft.Extensions.Http.Resilience": "10.5.0"
         }
       },
       "Honua.Sdk.Catalogs": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "c+fqbvpqJ3s2DgMLsFx8+UKhzePw6AMBhkX8VxVXJAXMOB1meT+wWQSp/sPBUBW92uUwoOg1mtBKfuCAC5klvw==",
+        "resolved": "5.2.0",
+        "contentHash": "uHgoeeBB/mdX/p3wqqkKYIKvIQE1CDDq4RwHRIO1/Sj7OhstRPSwpNuFpWHaqDll+UmZmsxPa0TToQodflRodA==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "5.0.1",
+          "Honua.Sdk.Abstractions": "5.2.0",
           "Microsoft.Extensions.Http": "10.0.7",
           "Microsoft.Extensions.Http.Resilience": "10.5.0"
         }
       },
       "Honua.Sdk.ConsoleShare": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "0s/cht30d269yUbsxzwQp+de52vVStBc2REejrtLtlUQxELY176AgRTPQv0aFhLVB/L7ayKmoFdxKVNo+QK1vg==",
+        "resolved": "5.2.0",
+        "contentHash": "dq25xZeTg1bMOEXpwdpxsxMzwCbuKwtk+fw5lz4nkoWVzLn/1J8IhA+j4HoafZL0uTSLKuPeTq5Mg2pPffIR+g==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "5.0.1",
+          "Honua.Sdk.Abstractions": "5.2.0",
           "Microsoft.Extensions.Http": "10.0.7",
           "Microsoft.Extensions.Http.Resilience": "10.5.0"
         }
       },
       "Honua.Sdk.Field": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "9IeBG2WtReh3QVxX7zzAU2sTvCcWpkoc/z6tTyQdlOd3j84ePlj0hw2agrPLC5b67u9PUIBgPghb/I80jbFagQ==",
+        "resolved": "5.2.0",
+        "contentHash": "ZVOt4HxA3e5rnD672Z7hL7mKCMwLgF0wSqoZzd3XzxFh8mtDSm2AsPaEcv/f42XLOJh5u3OvR4gKAaDJkFlhGw==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "5.0.1"
+          "Honua.Sdk.Abstractions": "5.2.0"
         }
       },
       "Honua.Sdk.Geometry": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "TvpF/+wxwc6xZHOKTd7tYgRu3orIsQLFHPPUs4i0z2ilMciK7rFFg6DlOd3Y5oF1W5akXf5UGdwRt9CfpRRirQ==",
+        "resolved": "5.2.0",
+        "contentHash": "kaEzlomx9fWn0xjKGmON24gbXJSQwGiJ7dZqXr1t2XFmU7fEoAJxHSCphsFePDsMS687sFzxeV9pkmdMALRS3A==",
         "dependencies": {
-          "Geospatial.Grpc": "1.0.2",
-          "Honua.Sdk.Abstractions": "5.0.1",
+          "Geospatial.Grpc": "1.5.0",
+          "Honua.Sdk.Abstractions": "5.2.0",
           "NetTopologySuite": "2.6.0",
           "NetTopologySuite.IO.GeoJSON4STJ": "4.0.0",
           "ProjNET": "2.1.0"
@@ -117,83 +117,83 @@
       },
       "Honua.Sdk.GeoServices": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "9/AOOfmOE7PecCleieXdeimF6xdxYxCjPtvPJ/AZ8je+RNWXfwhFDGM6JGPU6iawAyzICnJQ842+E4zZY5BPgA==",
+        "resolved": "5.2.0",
+        "contentHash": "EfCfSDrUAqpDEuaTlLULFKkwED91Z+4q432VxYrKpgIgsWijBiZenLz3DhA6GiNWto8SoXuLIQk9OygJIZOOGA==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "5.0.1",
-          "Honua.Sdk.Geometry": "5.0.1",
+          "Honua.Sdk.Abstractions": "5.2.0",
+          "Honua.Sdk.Geometry": "5.2.0",
           "Microsoft.Extensions.Http": "10.0.7",
           "Microsoft.Extensions.Http.Resilience": "10.5.0"
         }
       },
       "Honua.Sdk.Grpc": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "wktnmp/Q0qubXBNkuil5WKsdG9fSg/b4Nq6Y7T3HsEtMFawnZZDXKRo66sciSNLetengviahRFzlBRBHIbUDiw==",
+        "resolved": "5.2.0",
+        "contentHash": "4okbFTrfnHcGdwvN9YIK1gD1IDHoOfqQS6BELLcsRdElsWbtOmdcJP24yrjJkhpnfdrVj2cMXkuZsKxN8SUMYQ==",
         "dependencies": {
-          "Geospatial.Grpc": "1.0.2",
+          "Geospatial.Grpc": "1.5.0",
           "Google.Protobuf": "3.36.2",
           "Grpc.Net.Client": "2.76.0",
-          "Honua.Sdk.Abstractions": "5.0.1",
-          "Honua.Sdk.Geometry": "5.0.1",
-          "Honua.Sdk.Processes": "5.0.1"
+          "Honua.Sdk.Abstractions": "5.2.0",
+          "Honua.Sdk.Geometry": "5.2.0",
+          "Honua.Sdk.Processes": "5.2.0"
         }
       },
       "Honua.Sdk.Offline": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "MMJH/ykQ+86mVMR95Z5rNW6sLCvwAmMrong7zvEsRN62ubItmuNdeHQv0nYNVIeuPekswqz942o1jcf7z7mkzQ==",
+        "resolved": "5.2.0",
+        "contentHash": "fxy8/yLt7wLz4r1PVI6BMdoWl5aBHjavMNtL+Y8UkruHgRUSYZrXhlCDxb1QtZoaSgpUb/KWYx/XXSDJ42Rw4w==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "5.0.1"
+          "Honua.Sdk.Abstractions": "5.2.0"
         }
       },
       "Honua.Sdk.OgcFeatures": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "bQYoF/LN5XHCmxHiPUO8zTPOpfwbwNrV3+myZa+hAxn4AyrCVVWkbBoTDxO7+QAtwdT9acjYW4YMRa40f5wEMw==",
+        "resolved": "5.2.0",
+        "contentHash": "S22tI4GmfBHcgbKt0FJP+sduNmwUuPeu9dbGfEWeOq2Np0bKSbZXfL46oVFin9pM9VR3H8kj6aEEv5zVFUC2LA==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "5.0.1",
-          "Honua.Sdk.Geometry": "5.0.1",
+          "Honua.Sdk.Abstractions": "5.2.0",
+          "Honua.Sdk.Geometry": "5.2.0",
           "Microsoft.Extensions.Http": "10.0.7",
           "Microsoft.Extensions.Http.Resilience": "10.5.0"
         }
       },
       "Honua.Sdk.Processes": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "i9MLO0A5BjF43KDbXdp9yPb8zR04qugQGCYyHNJ33XGcKf18WIT61nTpRjcNAAHbmxYRimAu23VRH7djjanTkw==",
+        "resolved": "5.2.0",
+        "contentHash": "tg8+sJ+KaOFP8jGAlp1IJ7Tc7F8fISiiJ9c+6Vr44sa3Rh+CCT5RBVdSj+PSvDewwA0Qrw2TcNfCZWiylaling==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "5.0.1",
+          "Honua.Sdk.Abstractions": "5.2.0",
           "Microsoft.Extensions.Http": "10.0.7",
           "Microsoft.Extensions.Http.Resilience": "10.5.0"
         }
       },
       "Honua.Sdk.Scenes": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "lYMnnMkaXaBebeK7kiQGGqmZRcVHmpHFKPxh1NtJ9CfZ1KJvA1mkPATFoMQtEj01s5L5fd65OmNmp6jYrVmw2g==",
+        "resolved": "5.2.0",
+        "contentHash": "hih5U/aLsew3b4QExqnYdi088vwapRNygdFb5Vzd45zF6PUH8J+EbNRxP6nMwnfi3alZ4eK/qjaGm5aiSQZCbw==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "5.0.1",
+          "Honua.Sdk.Abstractions": "5.2.0",
           "Microsoft.Extensions.Http": "10.0.7",
           "Microsoft.Extensions.Http.Resilience": "10.5.0"
         }
       },
       "Honua.Sdk.Spec": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "jCdKr5aGws1/mjoP/8oHWNXkF5EZRicZEXnWalPqaRa1kZ0H+oU21wd6JCC/OBDFEeYnsn0O6insRQ7Z87Jb0A==",
+        "resolved": "5.2.0",
+        "contentHash": "hTZWHa6bZu042mR/G4sFUMSmg31zzoUdP7MHBzoJOqJlA03unvYGxATRyJS4SqeY/CWOW5p03uoORXV8Jw7GiQ==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "5.0.1",
+          "Honua.Sdk.Abstractions": "5.2.0",
           "Microsoft.Extensions.Http": "10.0.7",
           "Microsoft.Extensions.Http.Resilience": "10.5.0"
         }
       },
       "Honua.Sdk.Studio": {
         "type": "Transitive",
-        "resolved": "5.0.1",
-        "contentHash": "4HiCYVsE8YGHDcyhaNBsY2ju1oSvq9kEJu52canJS6MMj0KBgJONww+9Qf5gaV/nAZuZr9vlotTNp+otIUqjfA==",
+        "resolved": "5.2.0",
+        "contentHash": "ueChfUbMJABTGKePJbvLuFRwaXKrfNHhKTCI+2syhcAqyP+2/K4ejgosXGgvwrkrOdH51nI/PTXEcsX2EJo9RA==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "5.0.1",
+          "Honua.Sdk.Abstractions": "5.2.0",
           "Microsoft.Extensions.Http": "10.0.7",
           "Microsoft.Extensions.Http.Resilience": "10.5.0"
         }
