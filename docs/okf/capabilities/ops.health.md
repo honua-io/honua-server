@@ -17,9 +17,9 @@ Liveness/readiness health-check endpoints.
 | Category | Ops |
 | Edition | Community |
 | Status | ga |
-| Surface maturity | 21 implemented |
-| Registry entries | 21 |
-| Proving tests | 95 |
+| Surface maturity | 22 implemented |
+| Registry entries | 22 |
+| Proving tests | 99 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 

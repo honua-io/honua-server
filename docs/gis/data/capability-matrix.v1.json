@@ -29,10 +29,10 @@
       "category": "ControlPlane",
       "edition": "Community",
       "status": null,
-      "entryCount": 440,
-      "provingTestCount": 2118,
+      "entryCount": 441,
+      "provingTestCount": 2119,
       "maturity": {
-        "implemented": 438,
+        "implemented": 439,
         "experimental": 2
       },
       "noSurface": null,
@@ -857,7 +857,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 33,
-      "provingTestCount": 114,
+      "provingTestCount": 116,
       "maturity": {
         "implemented": 33
       },
@@ -1274,10 +1274,10 @@
       "category": "Ops",
       "edition": "Community",
       "status": null,
-      "entryCount": 21,
-      "provingTestCount": 95,
+      "entryCount": 22,
+      "provingTestCount": 99,
       "maturity": {
-        "implemented": 21
+        "implemented": 22
       },
       "noSurface": null,
       "cite": [],
@@ -1482,10 +1482,10 @@
       "category": "Raster",
       "edition": "Pro",
       "status": null,
-      "entryCount": 8,
-      "provingTestCount": 37,
+      "entryCount": 9,
+      "provingTestCount": 40,
       "maturity": {
-        "implemented": 8
+        "implemented": 9
       },
       "noSurface": null,
       "cite": [],
@@ -1623,7 +1623,7 @@
       "edition": "Community",
       "status": "experimental",
       "entryCount": 9,
-      "provingTestCount": 41,
+      "provingTestCount": 42,
       "maturity": {
         "deferred": 9
       },
