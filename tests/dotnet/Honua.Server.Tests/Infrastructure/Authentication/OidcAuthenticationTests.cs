@@ -2,8 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.IdentityModel.Tokens.Jwt;
+using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
 using Honua.Core.Features.Catalog.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -20,6 +23,7 @@ using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
 using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
@@ -266,25 +270,35 @@ public class OidcAuthenticationTests : IClassFixture<OidcAuthenticationTests.Bea
     }
 
     private static string GenerateTestJwtToken(
-        string userId = "test-user-id",
+        string? userId = "test-user-id",
         string name = "Test User",
         string email = "test@example.com",
         string[]? roles = null,
         string issuer = TestIssuer,
         string audience = TestAudience,
         int expiresInMinutes = 60,
-        string? tenantId = null)
+        string? tenantId = null,
+        Claim[]? extraClaims = null)
     {
         var securityKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(TestSigningKey));
         var credentials = new SigningCredentials(securityKey, SecurityAlgorithms.HmacSha256);
 
         var claims = new List<Claim>
         {
-            new("sub", userId),
             new("name", name),
             new("email", email),
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
         };
+
+        if (userId is not null)
+        {
+            claims.Add(new Claim("sub", userId));
+        }
+
+        if (extraClaims is not null)
+        {
+            claims.AddRange(extraClaims);
+        }
 
         if (roles != null)
         {
@@ -655,6 +669,137 @@ public class OidcAuthenticationTests : IClassFixture<OidcAuthenticationTests.Bea
     #endregion
 
     #region OIDC Enabled Bearer Integration Tests
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/auth/session")]
+    public async Task NativeActorSession_UsesAssignedWorkActorAndQualifiesPersonalSignIn()
+    {
+        const string otherIssuer = "https://other-issuer.example.com";
+        const string sessionPath = "/api/v1/auth/session";
+        var settings = CreateEnabledOidcSettings(new()
+        {
+            ["Authentication:PortalCredentialVerifier:UseOidc"] = "true",
+            ["Oidc:TokenValidation:ValidIssuers:0"] = otherIssuer,
+            ["MultiTenancy:Enabled"] = "true",
+        });
+        using var factory = CreateOidcTestFactory(
+            builder => builder.ConfigureTestServices(services =>
+                services.AddSingleton<IStartupFilter, ActorSessionClientIp>()),
+            settings);
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"),
+        });
+
+        using var anonymous = await client.GetAsync(sessionPath);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        Assert.True(anonymous.Headers.CacheControl?.NoStore);
+
+        using var noSubject = await SendAsync(GenerateTestJwtToken(userId: null));
+        Assert.Equal(HttpStatusCode.Forbidden, noSubject.StatusCode);
+        Assert.True(noSubject.Headers.CacheControl?.NoStore);
+
+        Claim[] human = [new("amr", "mfa")];
+        var directToken = GenerateTestJwtToken(extraClaims: human);
+        var firstBridgeToken = await IssueBridgeAsync(GenerateTestJwtToken(extraClaims: human));
+        var secondBridgeToken = await IssueBridgeAsync(GenerateTestJwtToken(issuer: otherIssuer, extraClaims: human));
+        var tenantBridgeToken = await IssueBridgeAsync(GenerateTestJwtToken(tenantId: "crew-north", extraClaims: human));
+
+        using var directResponse = await SendAsync(directToken, firstBridgeToken);
+        var direct = await ReadAsync(directResponse);
+        Assert.Equal($"bearer:subject:{Uri.EscapeDataString(TestIssuer)}:test-user-id", direct.ActorId);
+        Assert.NotNull(direct.PersonalActorId);
+
+        using var firstBridgeResponse = await SendAsync(firstBridgeToken);
+        using var secondBridgeResponse = await SendAsync(secondBridgeToken);
+        using var tenantBridgeResponse = await SendAsync(tenantBridgeToken);
+        var firstBridge = await ReadAsync(firstBridgeResponse);
+        var secondBridge = await ReadAsync(secondBridgeResponse);
+        var tenantBridge = await ReadAsync(tenantBridgeResponse);
+        Assert.Equal("portaltoken:subject:-:test-user-id", firstBridge.ActorId);
+        Assert.Equal(firstBridge.ActorId, secondBridge.ActorId);
+        Assert.Equal(firstBridge.ActorId, tenantBridge.ActorId);
+        Assert.NotNull(firstBridge.PersonalActorId);
+        Assert.NotNull(secondBridge.PersonalActorId);
+        Assert.NotNull(tenantBridge.PersonalActorId);
+        Assert.NotEqual(firstBridge.PersonalActorId, secondBridge.PersonalActorId);
+        Assert.NotEqual(firstBridge.PersonalActorId, tenantBridge.PersonalActorId);
+        Assert.EndsWith(":tenant:crew-north", tenantBridge.PersonalActorId, StringComparison.Ordinal);
+
+        Claim[] machine = [new("amr", "mfa"), new("gty", "client-credentials")];
+        using var machineResponse = await SendAsync(await IssueBridgeAsync(GenerateTestJwtToken(extraClaims: machine)));
+        Assert.Null((await ReadAsync(machineResponse)).PersonalActorId);
+
+        using var administratorResponse = await SendAsync(GenerateTestJwtToken(roles: ["admin"], extraClaims: human));
+        Assert.Null((await ReadAsync(administratorResponse)).PersonalActorId);
+
+        using var sharedKeyRequest = new HttpRequestMessage(HttpMethod.Get, sessionPath);
+        sharedKeyRequest.Headers.Add("X-API-Key", TestAdminPassword);
+        using var sharedKeyResponse = await client.SendAsync(sharedKeyRequest);
+        // A shared root key may be rejected entirely when it has no durable key ID.
+        if (sharedKeyResponse.IsSuccessStatusCode)
+        {
+            Assert.Null((await ReadAsync(sharedKeyResponse)).PersonalActorId);
+        }
+        else
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, sharedKeyResponse.StatusCode);
+            Assert.True(sharedKeyResponse.Headers.CacheControl?.NoStore);
+        }
+
+        async Task<HttpResponseMessage> SendAsync(string bearer, string? secondaryBearer = null)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, sessionPath);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+            if (secondaryBearer is not null)
+            {
+                request.Headers.Add("X-Esri-Authorization", $"Bearer {secondaryBearer}");
+            }
+
+            return await client.SendAsync(request);
+        }
+
+        async Task<string> IssueBridgeAsync(string jwt)
+        {
+            using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["username"] = "typed-sign-in-name",
+                ["password"] = jwt,
+                ["client"] = "requestip",
+                ["f"] = "json",
+            });
+            using var response = await client.PostAsync("/sharing/rest/generateToken", form);
+            response.EnsureSuccessStatusCode();
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.True(json.RootElement.TryGetProperty("token", out var token), json.RootElement.GetRawText());
+            return token.GetString()!;
+        }
+
+        static async Task<(string ActorId, string? PersonalActorId)> ReadAsync(HttpResponseMessage response)
+        {
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.True(response.IsSuccessStatusCode, $"{response.StatusCode}: {body}");
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            using var json = JsonDocument.Parse(body);
+            var root = json.RootElement;
+            var personal = root.TryGetProperty("personalActorId", out var value) ? value.GetString() : null;
+            return (root.GetProperty("actorId").GetString()!, personal);
+        }
+    }
+
+    private sealed class ActorSessionClientIp : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next)
+            => app =>
+            {
+                app.Use(async (context, middleware) =>
+                {
+                    context.Connection.RemoteIpAddress = IPAddress.Loopback;
+                    await middleware(context);
+                });
+                next(app);
+            };
+    }
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/connections/{id}/tables")]

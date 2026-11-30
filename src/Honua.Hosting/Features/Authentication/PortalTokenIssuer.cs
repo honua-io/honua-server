@@ -22,6 +22,7 @@ internal sealed partial class PortalTokenIssuer(
     IServiceProvider? serviceProvider = null) : IPortalTokenIssuer
 {
     internal const string AuthSchemeName = "PortalToken";
+    internal const string PersonalSubjectClaim = "honua:portal_personal_subject";
     internal const string AuthTypeClaimValue = "portal-token";
     internal const string TenantClaimType = "tenant_id";
     internal const string BindingClaimType = "portal_token_binding";
@@ -64,6 +65,7 @@ internal sealed partial class PortalTokenIssuer(
             {
                 Kind = source.Kind,
                 Reference = source.Reference,
+                HasVerifiedPersonalSubject = source.HasVerifiedPersonalSubject,
                 Version = source.Version,
                 ExpiresAt = source.ExpiresAt,
             }
@@ -404,6 +406,11 @@ internal sealed partial class PortalTokenIssuer(
             .. FederatedIssuerClaims(record.Source),
         ];
 
+        if (record.Source is { Kind: PortalCredentialSourceKind.FederatedToken, HasVerifiedPersonalSubject: true })
+        {
+            claims.Add(CanonicalSecurityActor.CreateStampedClaim(PersonalSubjectClaim, "true"));
+        }
+
         if (!string.IsNullOrWhiteSpace(record.DisplayName))
         {
             claims.Add(new Claim("display_name", record.DisplayName));
@@ -526,6 +533,8 @@ internal sealed class PortalTokenSourceRecord
     public required PortalCredentialSourceKind Kind { get; init; }
 
     public string? Reference { get; init; }
+
+    public bool HasVerifiedPersonalSubject { get; init; }
 
     public string? Version { get; init; }
 

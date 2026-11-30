@@ -222,6 +222,9 @@ internal static class StudioAiInteractivePrincipal
             InteractiveProvenanceClaimValue));
     }
 
+    internal static bool HasVerifiedHumanSessionEvidence(ClaimsIdentity identity)
+        => !HasMachineGrant(identity) && HasHumanSessionEvidence(identity, configuredUserIdClaimType: null);
+
     private static bool HasHumanSessionEvidence(
         ClaimsIdentity identity,
         string? configuredUserIdClaimType)
@@ -266,6 +269,10 @@ internal static class StudioAiInteractivePrincipal
         => identity.HasClaim(c =>
             (string.Equals(c.Type, "grant_type", StringComparison.OrdinalIgnoreCase) &&
              string.Equals(c.Value, "client_credentials", StringComparison.OrdinalIgnoreCase)) ||
+            (string.Equals(c.Type, "gty", StringComparison.OrdinalIgnoreCase) &&
+             string.Equals(c.Value, "client-credentials", StringComparison.OrdinalIgnoreCase)) ||
+            (string.Equals(c.Type, "idtyp", StringComparison.OrdinalIgnoreCase) &&
+             string.Equals(c.Value, "app", StringComparison.OrdinalIgnoreCase)) ||
             (string.Equals(c.Type, "client_credentials", StringComparison.OrdinalIgnoreCase) &&
              string.Equals(c.Value, "true", StringComparison.OrdinalIgnoreCase)) ||
             (string.Equals(c.Type, "honua_auth_flow", StringComparison.OrdinalIgnoreCase) &&

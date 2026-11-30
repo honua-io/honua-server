@@ -114,6 +114,8 @@ internal sealed class OidcPortalCredentialVerifier : IPortalCredentialVerifier
             return null;
         }
 
+        var hasHumanSession = StudioAiInteractivePrincipal.HasVerifiedHumanSessionEvidence(identity);
+
         // Normalize provider claims through the shared OIDC transformation so the
         // projected roles/name match a direct OIDC session exactly.
         var principal = new ClaimsPrincipal(identity);
@@ -126,10 +128,10 @@ internal sealed class OidcPortalCredentialVerifier : IPortalCredentialVerifier
             return null;
         }
 
-        var principalId = principal.FindFirstValue(ClaimTypes.NameIdentifier)
+        var verifiedSubject = principal.FindFirstValue(ClaimTypes.NameIdentifier)
             ?? principal.FindFirstValue("sub")
-            ?? principal.FindFirstValue("oid")
-            ?? (string.IsNullOrWhiteSpace(username) ? null : username);
+            ?? principal.FindFirstValue("oid");
+        var principalId = verifiedSubject ?? (string.IsNullOrWhiteSpace(username) ? null : username);
 
         if (string.IsNullOrWhiteSpace(principalId))
         {
@@ -210,7 +212,12 @@ internal sealed class OidcPortalCredentialVerifier : IPortalCredentialVerifier
                 PortalCredentialSourceKind.FederatedToken,
                 Reference: $"{bridged?.Issuer}|{principalId}",
                 Version: null,
-                ExpiresAt: bridgedExpiry))
+                ExpiresAt: bridgedExpiry)
+            {
+                HasVerifiedPersonalSubject = hasHumanSession
+                    && !string.IsNullOrWhiteSpace(verifiedSubject)
+                    && !string.IsNullOrWhiteSpace(bridged?.Issuer),
+            })
         {
             RolesDependOnlyOnRoleClaimSelection = rolesDependOnlyOnRoleClaimSelection,
         };
