@@ -187,6 +187,7 @@ internal sealed class WorkTaskService(
             AssetId = placement.Location.AssetId,
             GeometrySource = placement.Location.Source!,
             Title = request.Title!.Trim(),
+            Notes = request.Notes,
             Assignee = assignee,
             Priority = Optional(request.Priority),
             DueAt = request.DueAt,
@@ -216,9 +217,17 @@ internal sealed class WorkTaskService(
             return new AssetFieldError("priority", $"priority is at most {MaxPriorityLength} characters.");
         }
 
-        return request.Type == WorkTaskType.Inspection && string.IsNullOrWhiteSpace(request.AssetId)
-            ? new AssetFieldError("assetId", "An inspection task needs an asset.")
-            : null;
+        if (request.Type == WorkTaskType.Inspection && string.IsNullOrWhiteSpace(request.AssetId))
+        {
+            return new AssetFieldError("assetId", "An inspection task needs an asset.");
+        }
+
+        if (request.Notes is not null && request.Type != WorkTaskType.Request)
+        {
+            return new AssetFieldError("notes", "Only request tasks accept notes at creation.");
+        }
+
+        return WorkTaskNotes.Validate(request.Notes);
     }
 
     // Tasks of a service the caller cannot edit are reported as missing, never as forbidden.
