@@ -211,8 +211,9 @@ internal sealed partial class ZarrCoverageService
         }
 
         var renderSize = ResolvePlannedSubsetRenderSize(plan!.Request);
-        var (renderLease, capacityError) = await OgcCoveragesHandler.TryAcquireCoverageRenderLeaseAsync(
+        var (renderLease, capacityError) = await OgcCoveragesHandler.TryAcquireZarrCoverageLeaseAsync(
                 context,
+                plan,
                 renderSize,
                 cancellationToken)
             .ConfigureAwait(false);

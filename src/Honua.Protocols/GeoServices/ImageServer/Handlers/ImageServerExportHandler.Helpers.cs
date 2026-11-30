@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
@@ -27,30 +28,45 @@ internal sealed partial class ImageServerExportHandler
         public required HonuaTelemetryScope Scope { get; init; }
     }
 
-    private static async Task<(RasterRenderCapacityLimiter.Lease? Lease, IResult? Refusal)> TryAcquireExportRenderLeaseAsync(
+    private static async Task<(RasterAdmissionLeaseScope? Lease, IResult? Refusal)> TryAcquireExportRenderLeaseAsync(
         HttpContext context,
         RasterQuery exportQuery,
         CancellationToken cancellationToken)
     {
+        var width = Math.Max(1, exportQuery.OutputWidth ?? DefaultOutputDimension);
+        var height = Math.Max(1, exportQuery.OutputHeight ?? DefaultOutputDimension);
+        var estimate = RasterWorkEstimators.ForGridRender(new GridRenderWorkInput
+        {
+            Surface = RasterSurface.ImageServer,
+            Operation = "export-image",
+            Width = width,
+            Height = height,
+            Bands = Math.Max(1, exportQuery.Bands?.Length ?? 3),
+            IncludesDatabaseRead = true
+        });
+        var (admissionLease, admissionError) = RasterAdmissionHttpResults.TryAdmit(context, estimate);
+        if (admissionError is not null)
+        {
+            return (null, admissionError);
+        }
+
         var limiter = context.RequestServices.GetService<RasterRenderCapacityLimiter>();
         if (limiter is null)
         {
-            return (null, null);
+            return (new RasterAdmissionLeaseScope(admissionLease, null), null);
         }
 
-        var lease = await limiter.TryAcquireAsync(
-            Math.Max(1, exportQuery.OutputWidth ?? DefaultOutputDimension),
-            Math.Max(1, exportQuery.OutputHeight ?? DefaultOutputDimension),
-            cancellationToken).ConfigureAwait(false);
+        var lease = await limiter.TryAcquireAsync(width, height, cancellationToken).ConfigureAwait(false);
         if (lease is null)
         {
+            admissionLease?.Dispose();
             return (null, StandardErrorHelpers.CreateServiceUnavailable(
                 context,
                 RasterRenderCapacityLimiter.CapacityExceededMessage,
                 RasterRenderCapacityLimiter.RetryAfterSeconds));
         }
 
-        return (lease, null);
+        return (new RasterAdmissionLeaseScope(admissionLease, lease), null);
     }
 
     private async Task<IResult> CreateExportResponseAsync(

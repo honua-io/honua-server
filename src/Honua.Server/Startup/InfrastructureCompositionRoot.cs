@@ -286,6 +286,21 @@ internal static class InfrastructureCompositionRoot
                 throw new InvalidOperationException(errorMessage);
             }
         });
+
+        services.Configure<Honua.Core.Features.Raster.Admission.RasterAdmissionOptions>(options =>
+        {
+            configuration.GetSection(Honua.Core.Features.Raster.Admission.RasterAdmissionOptions.SectionName).Bind(options);
+            var failures = new List<string>();
+            options.Validate(failures);
+            if (failures.Count > 0)
+            {
+                throw new InvalidOperationException(
+                    "Invalid raster admission configuration:" + Environment.NewLine + string.Join(Environment.NewLine, failures));
+            }
+        });
+        services.TryAddSingleton<Honua.Core.Features.Raster.Admission.IRasterAdmissionPolicy>(sp =>
+            new Honua.Core.Features.Raster.Admission.InMemoryRasterAdmissionPolicy(
+                sp.GetRequiredService<IOptionsMonitor<Honua.Core.Features.Raster.Admission.RasterAdmissionOptions>>()));
     }
 
     public static void ConfigureTileOptions(IServiceCollection services, IConfiguration configuration)

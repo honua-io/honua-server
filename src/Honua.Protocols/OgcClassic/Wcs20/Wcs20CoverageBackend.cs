@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.Domain;
 
 namespace Honua.Protocols.Ogc.Classic.Wcs20;
@@ -9,7 +10,8 @@ namespace Honua.Protocols.Ogc.Classic.Wcs20;
 internal sealed class Wcs20CoverageBackend(
     IRasterStore rasterStore,
     IZarrStore zarrStore,
-    IZarrRasterSliceReader zarrRasterSliceReader)
+    IZarrRasterSliceReader zarrRasterSliceReader,
+    IRasterAdmissionPolicy? admissionPolicy = null)
 {
     internal Task<RasterInfo?> GetPrimaryRasterInfoAsync(int layerId, CancellationToken cancellationToken)
         => rasterStore.GetPrimaryRasterInfoAsync(layerId, cancellationToken);
@@ -22,7 +24,10 @@ internal sealed class Wcs20CoverageBackend(
         long rasterId,
         RasterQuery query,
         CancellationToken cancellationToken)
-        => rasterStore.ExportImageAsync(layerId, rasterId, query, cancellationToken);
+    {
+        EnsureQueryWithinStaticBudget(query);
+        return rasterStore.ExportImageAsync(layerId, rasterId, query, cancellationToken);
+    }
 
     internal Task<ZarrRegistration[]> ListZarrRegistrationsAsync(
         int layerId,
@@ -36,4 +41,26 @@ internal sealed class Wcs20CoverageBackend(
         // The classic WCS GetCoverage path serves native-CRS slices only (no transformed
         // WCS Zarr output); no transform service is threaded here.
         => zarrRasterSliceReader.ReadAsync(layerId, request, cancellationToken: cancellationToken);
+
+    private void EnsureQueryWithinStaticBudget(RasterQuery query)
+    {
+        if (admissionPolicy is null || !query.OutputWidth.HasValue || !query.OutputHeight.HasValue)
+        {
+            return;
+        }
+
+        var decision = admissionPolicy.Estimate(RasterWorkEstimators.ForGridRender(new GridRenderWorkInput
+        {
+            Surface = RasterSurface.Wcs,
+            Operation = "get-coverage",
+            Width = Math.Max(1, query.OutputWidth.Value),
+            Height = Math.Max(1, query.OutputHeight.Value),
+            Bands = Math.Max(1, query.Bands?.Length ?? 1),
+            IncludesDatabaseRead = true
+        }));
+        if (!decision.IsAdmitted)
+        {
+            throw new RasterAdmissionRejectedException(decision);
+        }
+    }
 }

@@ -56,6 +56,31 @@ Options are validated at startup (`ValidateOnStart`), so a malformed value fails
 
 Confirm effective values at runtime with `GET /api/v1/admin/config` (admin auth).
 
+### Synchronous raster admission budgets
+
+All synchronous raster serving surfaces (OGC API Coverages, WCS 2.0, ImageServer `exportImage`/`tile`,
+standalone COG tiles, and Zarr datacube tiles) share one admission policy bound from `Limits__Raster__*`:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `Limits__Raster__MaxOutputCells` | `16777216` | Maximum output pixel count per synchronous request |
+| `Limits__Raster__MaxSources` | `64` | Maximum contributing source rasters per request |
+| `Limits__Raster__MaxBands` | `256` | Maximum requested bands |
+| `Limits__Raster__MaxDecodedBytes` | `134217728` | Maximum decoded raster bytes (128 MiB) |
+| `Limits__Raster__MaxDbReadBytes` | `268435456` | Maximum estimated PostGIS raster read bytes (256 MiB) |
+| `Limits__Raster__MaxObjectRangeBytes` | `134217728` | Maximum cloud object range bytes per request (128 MiB) |
+| `Limits__Raster__MaxRanges` | `256` | Maximum cloud object range requests per request |
+| `Limits__Raster__MaxDurationMs` | `30000` | Target synchronous budget window in milliseconds |
+| `Limits__Raster__MaxConcurrentGlobal` | `32` | Instance-wide concurrent synchronous raster requests |
+| `Limits__Raster__MaxConcurrentPerTenant` | `8` | Per-tenant concurrent synchronous raster requests (anonymous requests share a dedicated partition) |
+| `Limits__Raster__ConcurrencyRetryAfterSeconds` | `2` | `Retry-After` hint returned with HTTP 429 concurrency denials |
+| `Limits__Raster__PromotionEnabled` | `true` | Include durable geoprocessing promotion metadata on HTTP 413 responses where a durable process exists |
+
+Static budget breaches reject before large allocations, SQL scans, or cloud range reads with HTTP `413`
+(RFC 7807 `application/problem+json` on OGC Coverages, COG, and Zarr; OWS `ExceptionReport` on WCS 2.0;
+GeoServices JSON error code `413` on ImageServer). Concurrency saturation returns HTTP `429` with
+`Retry-After`. Inspect effective runtime values at `GET /api/v1/admin/limits/raster` (platform admin auth).
+
 ## Secret references
 
 Secrets don't have to be inlined. Two mechanisms exist:

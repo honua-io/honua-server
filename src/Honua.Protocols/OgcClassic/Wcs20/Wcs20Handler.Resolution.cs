@@ -4,6 +4,7 @@
 using System.Globalization;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Security.Domain;
 using Honua.Core.Features.Validation.Abstractions;
@@ -22,27 +23,65 @@ internal sealed partial class Wcs20Handler
         MetadataV2GraphSnapshot Snapshot,
         Wcs20RouteScope Scope);
 
-    private static async Task<(RasterRenderCapacityLimiter.Lease? Lease, IResult? Refusal)> TryAcquireCoverageRenderLeaseAsync(
+    private static async Task<(RasterAdmissionLeaseScope? Lease, IResult? Refusal)> TryAcquireCoverageRenderLeaseAsync(
         HttpContext context,
         (int Width, int Height) dimensions,
         CancellationToken cancellationToken)
     {
+        var policy = context.RequestServices.GetService<IRasterAdmissionPolicy>();
+        RasterAdmissionDecision? admissionLease = null;
+        if (policy is not null)
+        {
+            var estimate = RasterAdmissionHttpResults.EnrichFromHttpContext(
+                context,
+                RasterWorkEstimators.ForGridRender(new GridRenderWorkInput
+                {
+                    Surface = RasterSurface.Wcs,
+                    Operation = "get-coverage",
+                    Width = Math.Max(1, dimensions.Width),
+                    Height = Math.Max(1, dimensions.Height),
+                    IncludesDatabaseRead = true
+                }));
+            var decision = policy.Admit(estimate);
+            if (!decision.IsAdmitted)
+            {
+                return (null, CreateWcsAdmissionError(context, decision));
+            }
+
+            admissionLease = decision;
+        }
+
         var limiter = context.RequestServices.GetService<RasterRenderCapacityLimiter>();
         if (limiter is null)
         {
-            return (null, null);
+            return (new RasterAdmissionLeaseScope(admissionLease, null), null);
         }
 
         var renderLease = await limiter.TryAcquireAsync(dimensions.Width, dimensions.Height, cancellationToken)
             .ConfigureAwait(false);
         if (renderLease is not null)
         {
-            return (renderLease, null);
+            return (new RasterAdmissionLeaseScope(admissionLease, renderLease), null);
         }
 
+        admissionLease?.Dispose();
         context.Response.Headers.RetryAfter =
             RasterRenderCapacityLimiter.RetryAfterSeconds.ToString(CultureInfo.InvariantCulture);
         return (null, Wcs20ErrorResults.CreateServiceUnavailable(RasterRenderCapacityLimiter.CapacityExceededMessage));
+    }
+
+    private static IResult CreateWcsAdmissionError(HttpContext context, RasterAdmissionDecision decision)
+    {
+        if (decision.RetryAfterSeconds is { } retryAfter)
+        {
+            context.Response.Headers.RetryAfter = retryAfter.ToString(CultureInfo.InvariantCulture);
+        }
+
+        var locator = decision.Breach?.Dimension;
+        var detail = decision.Reason ?? "Raster request exceeded synchronous budget.";
+        return decision.Outcome == RasterAdmissionOutcome.ConcurrencyLimited
+            ? Wcs20ErrorResults.CreateTooManyRequests(detail, locator)
+            : Wcs20ErrorResults.CreatePayloadTooLarge(detail, locator);
     }
 
     private async Task<IResult> ExportCoverageResultAsync(

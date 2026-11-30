@@ -90,6 +90,7 @@ public static partial class EndpointRegistry
         new("PUT", "/api/v1/admin/connections/{id}/layers/enabled"),
         new("GET", "/api/v1/admin/version"),
         new("GET", "/api/v1/admin/capabilities"),
+        new("GET", "/api/v1/admin/limits/raster"),
         new("GET", "/api/v1/admin/metadata/environments/{environment}/inventory"),
         new("POST", "/api/v1/admin/metadata/environment-bindings/query"),
         new("POST", "/api/v1/admin/metadata/release-packages"),
