@@ -135,6 +135,7 @@ public static class OperationRegistry
         // gRPC SceneService methods (geospatial.v1.SceneService)
         new(Grpc, "geospatial.v1.SceneService/ListScenes"),
         new(Grpc, "geospatial.v1.SceneService/GetScene"),
+        new(Grpc, "geospatial.v1.SceneService/ResolveScene"),
 
         // gRPC TileService methods (geospatial.v1.TileService)
         new(Grpc, "geospatial.v1.TileService/GetTile"),

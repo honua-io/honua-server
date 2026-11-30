@@ -56,7 +56,13 @@ internal sealed class ReplicaReadService(IChangeTracker tracker)
         var continuation = result.HasMoreResults && result.Items.Length > 0
             ? position with { Cursor = result.Items[^1].Id }
             : (ReplicaPosition?)null;
-        return new ReplicaReadResult(result.Items, [], continuation, position.ThroughGeneration);
+        return new ReplicaReadResult
+        {
+            Upserts = result.Items,
+            DeletedObjectIds = [],
+            Continuation = continuation,
+            ThroughGeneration = position.ThroughGeneration
+        };
     }
 
     private async Task<ReplicaReadResult> ReadDeltaPageAsync(ReplicaReadPage page,
@@ -75,7 +81,22 @@ internal sealed class ReplicaReadService(IChangeTracker tracker)
         var pageChanges = changes.Take(page.PageSize).GroupBy(change => change.ObjectId)
             .Select(group => group.Last()).ToArray();
         var features = await ReadDeltaUpsertsAsync(source, pageChanges, cancellationToken).ConfigureAwait(false);
+        var (upserts, deletedIds) = PartitionDeltaChanges(pageChanges, features);
+        var continuation = changes.Count > page.PageSize
+            ? position with { Cursor = changes[lastIndex].Generation }
+            : (ReplicaPosition?)null;
+        return new ReplicaReadResult
+        {
+            Upserts = upserts,
+            DeletedObjectIds = deletedIds,
+            Continuation = continuation,
+            ThroughGeneration = position.ThroughGeneration
+        };
+    }
 
+    private static (ImmutableArray<Feature> Upserts, ImmutableArray<long> DeletedIds) PartitionDeltaChanges(
+        FeatureChange[] pageChanges, Dictionary<long, Feature> features)
+    {
         var upserts = ImmutableArray.CreateBuilder<Feature>();
         var deletedIds = ImmutableArray.CreateBuilder<long>();
         foreach (var change in pageChanges)
@@ -90,10 +111,7 @@ internal sealed class ReplicaReadService(IChangeTracker tracker)
             }
         }
 
-        var continuation = changes.Count > page.PageSize
-            ? position with { Cursor = changes[lastIndex].Generation }
-            : (ReplicaPosition?)null;
-        return new ReplicaReadResult(upserts.ToImmutable(), deletedIds.ToImmutable(), continuation, position.ThroughGeneration);
+        return (upserts.ToImmutable(), deletedIds.ToImmutable());
     }
 
     private static async Task<Dictionary<long, Feature>> ReadDeltaUpsertsAsync(ReplicaReadSource source,
@@ -116,17 +134,38 @@ internal sealed class ReplicaReadService(IChangeTracker tracker)
     }
 }
 
-internal readonly record struct ReplicaReadSource(
-    IFeatureReader ObjectIds, IPagedFeatureReader Pages, int LayerId, FeatureQuery Query);
+internal readonly record struct ReplicaReadSource
+{
+    internal required IFeatureReader ObjectIds { get; init; }
 
-internal readonly record struct ReplicaReadPage(
-    ReplicaReadSource Source, int PageSize, ReplicaPosition? Continuation, long? Checkpoint);
+    internal required IPagedFeatureReader Pages { get; init; }
 
-internal sealed record ReplicaReadResult(
-    ImmutableArray<Feature> Upserts,
-    ImmutableArray<long> DeletedObjectIds,
-    ReplicaPosition? Continuation,
-    long ThroughGeneration);
+    internal required int LayerId { get; init; }
+
+    internal required FeatureQuery Query { get; init; }
+}
+
+internal readonly record struct ReplicaReadPage
+{
+    internal required ReplicaReadSource Source { get; init; }
+
+    internal required int PageSize { get; init; }
+
+    internal ReplicaPosition? Continuation { get; init; }
+
+    internal long? Checkpoint { get; init; }
+}
+
+internal sealed record ReplicaReadResult
+{
+    internal required ImmutableArray<Feature> Upserts { get; init; }
+
+    internal required ImmutableArray<long> DeletedObjectIds { get; init; }
+
+    internal ReplicaPosition? Continuation { get; init; }
+
+    internal required long ThroughGeneration { get; init; }
+}
 
 internal enum ReplicaReadKind : byte
 {

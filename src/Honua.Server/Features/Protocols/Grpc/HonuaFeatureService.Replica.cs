@@ -28,6 +28,19 @@ internal sealed partial class HonuaFeatureService
             throw new RpcException(new Status(StatusCode.InvalidArgument, "Specify at most one replica token and a page_size between 0 and 500."));
         }
 
+        var call = await PrepareReplicaCallAsync(request, context).ConfigureAwait(false);
+        var result = await call.Service.ReadPageAsync(call.Page, context.CancellationToken).ConfigureAwait(false);
+        if (result is null)
+        {
+            throw new RpcException(new Status(StatusCode.FailedPrecondition, "The committed change horizon moved backwards. Reinitialize the replica."));
+        }
+
+        return BuildReplicaPageResponse(result, call);
+    }
+
+    private async Task<ReplicaCallContext> PrepareReplicaCallAsync(
+        Proto.DownloadReplicaPageRequest request, ServerCallContext context)
+    {
         var cancellationToken = context.CancellationToken;
         var http = context.GetHttpContext();
         var services = http.RequestServices;
@@ -46,29 +59,49 @@ internal sealed partial class HonuaFeatureService
             ReplicaTokenBinding(layer, projection, http),
             (services.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow());
 
-        var source = new ReplicaReadSource(reader, pagedReader, layer.StorageLayerId, projection.Query);
-        var page = new ReplicaReadPage(source, request.PageSize == 0 ? 100 : request.PageSize,
-            request.HasPageToken ? tokens.DecodePage(request.PageToken) : null,
-            request.HasCheckpoint ? tokens.DecodeCheckpoint(request.Checkpoint) : null);
-        var result = await services.GetRequiredService<ReplicaReadService>().ReadPageAsync(page, cancellationToken).ConfigureAwait(false);
-        if (result is null)
+        var source = new ReplicaReadSource
         {
-            throw new RpcException(new Status(StatusCode.FailedPrecondition, "The committed change horizon moved backwards. Reinitialize the replica."));
-        }
+            ObjectIds = reader,
+            Pages = pagedReader,
+            LayerId = layer.StorageLayerId,
+            Query = projection.Query
+        };
+        return new ReplicaCallContext
+        {
+            Layer = layer,
+            Projection = projection,
+            Tokens = tokens,
+            Page = BuildReplicaReadPage(request, source, tokens),
+            Service = services.GetRequiredService<ReplicaReadService>()
+        };
+    }
 
+    private static ReplicaReadPage BuildReplicaReadPage(
+        Proto.DownloadReplicaPageRequest request, ReplicaReadSource source, GrpcReplicaTokens tokens) =>
+        new()
+        {
+            Source = source,
+            PageSize = request.PageSize == 0 ? 100 : request.PageSize,
+            Continuation = request.HasPageToken ? tokens.DecodePage(request.PageToken) : null,
+            Checkpoint = request.HasCheckpoint ? tokens.DecodeCheckpoint(request.Checkpoint) : null
+        };
+
+    private static Proto.DownloadReplicaPageResponse BuildReplicaPageResponse(
+        ReplicaReadResult result, ReplicaCallContext call)
+    {
         var response = new Proto.DownloadReplicaPageResponse
         {
-            SpatialReference = GrpcConversionHelpers.ToProtoSpatialReference(projection.ResponseSpatialReference)
+            SpatialReference = GrpcConversionHelpers.ToProtoSpatialReference(call.Projection.ResponseSpatialReference)
         };
-        response.Upserts.AddRange(result.Upserts.Select(feature => ToReplicaFeature(feature, layer, projection)));
+        response.Upserts.AddRange(result.Upserts.Select(feature => ToReplicaFeature(feature, call.Layer, call.Projection)));
         response.DeletedObjectIds.AddRange(result.DeletedObjectIds);
         if (result.Continuation is ReplicaPosition continuation)
         {
-            response.NextPageToken = tokens.EncodePage(continuation);
+            response.NextPageToken = call.Tokens.EncodePage(continuation);
         }
         else
         {
-            response.Checkpoint = tokens.EncodeCheckpoint(result.ThroughGeneration);
+            response.Checkpoint = call.Tokens.EncodeCheckpoint(result.ThroughGeneration);
         }
 
         return response;
@@ -161,4 +194,17 @@ internal sealed partial class HonuaFeatureService
 
     private static RpcException UnsupportedReplicaLayer() =>
         new(new Status(StatusCode.FailedPrecondition, "Replica downloads require a managed PostGIS layer with standard object IDs and no row filters."));
+
+    private sealed record ReplicaCallContext
+    {
+        internal required GrpcLayerContext Layer { get; init; }
+
+        internal required QueryContext Projection { get; init; }
+
+        internal required GrpcReplicaTokens Tokens { get; init; }
+
+        internal required ReplicaReadPage Page { get; init; }
+
+        internal required ReplicaReadService Service { get; init; }
+    }
 }

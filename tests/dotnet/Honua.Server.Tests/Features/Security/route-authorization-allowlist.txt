@@ -799,6 +799,7 @@ none POST /geospatial.v1.ProcessService/SubmitJob
 none POST /geospatial.v1.ProcessService/ValidatePlan
 none POST /geospatial.v1.SceneService/GetScene
 none POST /geospatial.v1.SceneService/ListScenes
+none POST /geospatial.v1.SceneService/ResolveScene
 none POST /geospatial.v1.TileService/GetTile
 none POST /geospatial.v1.TileService/StreamTiles
 none POST /grpc.health.v1.Health/Check

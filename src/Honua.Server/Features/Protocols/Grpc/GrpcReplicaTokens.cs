@@ -16,9 +16,20 @@ internal sealed class GrpcReplicaTokens(IDataProtectionProvider protection, stri
     private const byte CheckpointKind = 3;
 
     internal string EncodePage(ReplicaPosition position) =>
-        Encode((byte)position.Kind, position.ThroughGeneration, position.Cursor, position.MaximumObjectId);
+        Encode(new TokenPayload
+        {
+            Kind = (byte)position.Kind,
+            ThroughGeneration = position.ThroughGeneration,
+            Cursor = position.Cursor,
+            MaximumObjectId = position.MaximumObjectId
+        });
 
-    internal string EncodeCheckpoint(long generation) => Encode(CheckpointKind, generation, 0, 0);
+    internal string EncodeCheckpoint(long generation) =>
+        Encode(new TokenPayload
+        {
+            Kind = CheckpointKind,
+            ThroughGeneration = generation
+        });
 
     internal ReplicaPosition DecodePage(string token)
     {
@@ -33,15 +44,15 @@ internal sealed class GrpcReplicaTokens(IDataProtectionProvider protection, stri
     internal long DecodeCheckpoint(string token) =>
         BinaryPrimitives.ReadInt64BigEndian(Decode(token, CheckpointToken).AsSpan(10));
 
-    private string Encode(byte kind, long throughGeneration, long cursor, long maximumObjectId)
+    private string Encode(TokenPayload token)
     {
         var payload = new byte[PayloadLength];
         payload[0] = 1;
-        payload[1] = kind;
+        payload[1] = token.Kind;
         BinaryPrimitives.WriteInt64BigEndian(payload.AsSpan(2), now.ToUnixTimeSeconds());
-        BinaryPrimitives.WriteInt64BigEndian(payload.AsSpan(10), throughGeneration);
-        BinaryPrimitives.WriteInt64BigEndian(payload.AsSpan(18), cursor);
-        BinaryPrimitives.WriteInt64BigEndian(payload.AsSpan(26), maximumObjectId);
+        BinaryPrimitives.WriteInt64BigEndian(payload.AsSpan(10), token.ThroughGeneration);
+        BinaryPrimitives.WriteInt64BigEndian(payload.AsSpan(18), token.Cursor);
+        BinaryPrimitives.WriteInt64BigEndian(payload.AsSpan(26), token.MaximumObjectId);
         return WebEncoders.Base64UrlEncode(Protector().Protect(payload));
     }
 
@@ -88,4 +99,15 @@ internal sealed class GrpcReplicaTokens(IDataProtectionProvider protection, stri
         new Status(StatusCode.FailedPrecondition, "Invalid or expired replica checkpoint. Reinitialize the replica."));
 
     private sealed record TokenRules(TimeSpan Lifetime, Func<byte, bool> Accepts, Status InvalidStatus);
+
+    private readonly record struct TokenPayload
+    {
+        internal byte Kind { get; init; }
+
+        internal long ThroughGeneration { get; init; }
+
+        internal long Cursor { get; init; }
+
+        internal long MaximumObjectId { get; init; }
+    }
 }
