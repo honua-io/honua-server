@@ -61,11 +61,10 @@ internal static class CogServiceCollectionExtensions
             AdmissionPolicy = sp.GetService<IRasterAdmissionPolicy>()
         }));
         services.AddScoped<ICogTileResolver>(sp => sp.GetRequiredService<CogTileResolver>());
-        services.AddScoped<ICogStandaloneTileResolver>(sp => sp.GetRequiredService<CogTileResolver>());
-        services.AddScoped<ICogTileEndpointService>(sp => new CogTileEndpointService(new CogTileEndpointDependencies
+        services.AddScoped(sp => new CogTileEndpointService(new CogTileEndpointDependencies
         {
             Store = sp.GetRequiredService<ICogStore>(),
-            Resolver = sp.GetRequiredService<ICogStandaloneTileResolver>(),
+            Resolver = sp.GetRequiredService<CogTileResolver>(),
             GraphProvider = sp.GetRequiredService<IMetadataV2GraphProvider>(),
             LayerAccessAuthorizer = sp.GetRequiredService<ILayerAccessAuthorizer>(),
             LicenseEntitlementService = sp.GetService<ILicenseEntitlementService>()

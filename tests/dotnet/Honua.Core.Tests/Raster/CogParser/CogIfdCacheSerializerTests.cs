@@ -5,13 +5,14 @@ using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
+using Honua.TestKit.Attributes;
 using Xunit;
 
 namespace Honua.Core.Tests.Raster.CogParser;
 
 public sealed class CogIfdCacheSerializerTests
 {
-    [Fact]
+    [UnitTest]
     public void SerializeAndTryDeserialize_ValidLevels_RoundTripsOffsetsByteCountsAndTables()
     {
         CogOverviewLevel[] levels =
@@ -35,7 +36,7 @@ public sealed class CogIfdCacheSerializerTests
         restored[1].TileOffsets.Should().Equal(700);
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData("not-json")]

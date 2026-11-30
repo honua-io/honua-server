@@ -5,13 +5,14 @@ using FluentAssertions;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.ZarrParser;
+using Honua.TestKit.Attributes;
 using Xunit;
 
 namespace Honua.Core.Tests.Raster.Admission;
 
 public sealed class RasterAdmissionPolicyTests
 {
-    [Fact]
+    [UnitTest]
     public void Admit_WithinBudgets_ReturnsAdmittedWithLease()
     {
         var policy = new InMemoryRasterAdmissionPolicy(new RasterAdmissionOptions
@@ -47,7 +48,7 @@ public sealed class RasterAdmissionPolicyTests
         decision.Lease.Should().NotBeNull();
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("maxOutputCells")]
     [InlineData("maxSources")]
     [InlineData("maxBands")]
@@ -92,7 +93,7 @@ public sealed class RasterAdmissionPolicyTests
         decision.Lease.Should().BeNull();
     }
 
-    [Fact]
+    [UnitTest]
     public void Admit_AsyncOptInWithDurableProcess_ReturnsPromoteDecision()
     {
         var policy = new InMemoryRasterAdmissionPolicy(new RasterAdmissionOptions
@@ -117,7 +118,7 @@ public sealed class RasterAdmissionPolicyTests
         decision.Promotion.SubmitUrl.Should().Be("/ogc/processes/processes/raster.resample/execution");
     }
 
-    [Fact]
+    [UnitTest]
     public void Admit_AsyncOptInWithoutDurableProcess_RejectsWithoutManufacturingJob()
     {
         var policy = new InMemoryRasterAdmissionPolicy(new RasterAdmissionOptions
@@ -139,7 +140,7 @@ public sealed class RasterAdmissionPolicyTests
         decision.Promotion.Should().BeNull();
     }
 
-    [Fact]
+    [UnitTest]
     public void Admit_PerTenantAndGlobalConcurrency_EnforcesFairnessAndReleasesOnDispose()
     {
         var policy = new InMemoryRasterAdmissionPolicy(new RasterAdmissionOptions
@@ -178,7 +179,7 @@ public sealed class RasterAdmissionPolicyTests
         afterRelease.IsAdmitted.Should().BeTrue();
     }
 
-    [Fact]
+    [UnitTest]
     public void EstimateZarrSubset_CompressedMultiChunk_IncludesCompressionOverhead()
     {
         var array = new ZarrArrayMetadata(
@@ -207,7 +208,7 @@ public sealed class RasterAdmissionPolicyTests
         estimate.ObjectRangeBytes.Should().Be(4L * (50L * 50L * 4L + 64L * 1024L));
     }
 
-    [Fact]
+    [UnitTest]
     public void OptionsValidate_PerTenantExceedsGlobal_ReportsFailure()
     {
         var options = new RasterAdmissionOptions

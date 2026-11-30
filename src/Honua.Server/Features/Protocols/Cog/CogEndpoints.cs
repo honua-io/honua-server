@@ -67,7 +67,7 @@ internal static class CogEndpoints
         HttpContext context,
         CancellationToken cancellationToken)
     {
-        var tileService = context.RequestServices.GetRequiredService<ICogTileEndpointService>();
+        var tileService = context.RequestServices.GetRequiredService<CogTileEndpointService>();
         return tileService.HandleTileAsync(
             new CogTileRouteInput
             {

@@ -6,6 +6,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
+using Honua.TestKit.Attributes;
 using NSubstitute;
 using Xunit;
 
@@ -46,7 +47,7 @@ public sealed class CogSupportMatrixTests
         new() { Compression = "JPEG", Predictor = 1, Planar = 1, PixelType = "uint8", Bands = 4, Photometric = 2, Format = CogTileOutputFormat.Jpeg, Expected = CogSupportDisposition.UnsupportedSampleLayout },
     ];
 
-    [Fact]
+    [UnitTest]
     public async Task SupportedCells_EveryAdvertisedCell_HasFixtureAndEvaluatesAsDirectServe()
     {
         CogSupportMatrix.SupportedCells.Should().NotBeEmpty();
@@ -77,7 +78,7 @@ public sealed class CogSupportMatrixTests
         }
     }
 
-    [Fact]
+    [UnitTest]
     public void Evaluate_Non3857Crs_FailsClosedWithPromotionHint()
     {
         var metadata = CreateBaseMetadata() with { Srid = 4326 };
@@ -90,7 +91,7 @@ public sealed class CogSupportMatrixTests
         evaluation.PromotionProcessId.Should().Be("raster.resample");
     }
 
-    [Fact]
+    [UnitTest]
     public void EvaluateTileMatrixSet_NonWebMercator_FailsClosedWithPromotionHint()
     {
         CogSupportMatrix.EvaluateTileMatrixSet("WebMercatorQuad").IsSupported.Should().BeTrue();
@@ -102,7 +103,7 @@ public sealed class CogSupportMatrixTests
         rejected.PromotionProcessId.Should().Be("raster.resample");
     }
 
-    [Theory]
+    [UnitTheory]
     [MemberData(nameof(RejectedFamilies))]
     public void Evaluate_RejectedFamilies_FailClosedWithExpectedDisposition(RejectedFamilyCase scenario)
     {
@@ -125,7 +126,7 @@ public sealed class CogSupportMatrixTests
         evaluation.PromotionProcessId.Should().Be("raster.resample");
     }
 
-    [Fact]
+    [UnitTest]
     public void Evaluate_UntiledSource_FailsClosed()
     {
         var metadata = CreateBaseMetadata() with { TileWidth = 0, TileHeight = 0 };

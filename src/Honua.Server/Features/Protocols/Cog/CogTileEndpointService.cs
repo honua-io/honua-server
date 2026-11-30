@@ -17,11 +17,6 @@ using Honua.Infrastructure.Rendering;
 
 namespace Honua.Server.Features.Protocols.Cog;
 
-internal interface ICogTileEndpointService
-{
-    Task<IResult> HandleTileAsync(CogTileRouteInput route, CancellationToken cancellationToken);
-}
-
 internal readonly record struct CogTileRouteInput
 {
     public required HttpContext Context { get; init; }
@@ -43,7 +38,7 @@ internal sealed record CogTileEndpointDependencies
 {
     public required ICogStore Store { get; init; }
 
-    public required ICogStandaloneTileResolver Resolver { get; init; }
+    public required CogTileResolver Resolver { get; init; }
 
     public required IMetadataV2GraphProvider GraphProvider { get; init; }
 
@@ -52,10 +47,10 @@ internal sealed record CogTileEndpointDependencies
     public ILicenseEntitlementService? LicenseEntitlementService { get; init; }
 }
 
-internal sealed class CogTileEndpointService : ICogTileEndpointService
+internal sealed class CogTileEndpointService
 {
     private readonly ICogStore _store;
-    private readonly ICogStandaloneTileResolver _resolver;
+    private readonly CogTileResolver _resolver;
     private readonly IMetadataV2GraphProvider _graphProvider;
     private readonly ILayerAccessAuthorizer _layerAccessAuthorizer;
     private readonly ILicenseEntitlementService? _licenseEntitlementService;

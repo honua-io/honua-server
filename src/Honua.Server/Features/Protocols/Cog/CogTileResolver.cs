@@ -14,7 +14,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Honua.Server.Features.Protocols.Cog;
 
-internal sealed partial class CogTileResolver : ICogTileResolver, ICogStandaloneTileResolver
+internal sealed partial class CogTileResolver : ICogTileResolver
 {
     private static readonly TimeSpan MetadataCacheDuration = TimeSpan.FromMinutes(30);
     internal const int MaxCompressedTileBytes = 128 * 1024 * 1024;

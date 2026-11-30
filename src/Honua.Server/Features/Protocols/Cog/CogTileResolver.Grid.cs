@@ -13,13 +13,6 @@ using Microsoft.Extensions.Logging;
 
 namespace Honua.Server.Features.Protocols.Cog;
 
-internal interface ICogStandaloneTileResolver
-{
-    Task<CogStandaloneTileOutcome> ResolveStandaloneTileAsync(
-        CogStandaloneTileRequest request,
-        CancellationToken cancellationToken = default);
-}
-
 internal sealed record CogStandaloneTileRequest
 {
     public required CogRegistration Registration { get; init; }
