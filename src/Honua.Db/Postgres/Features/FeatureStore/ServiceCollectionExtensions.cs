@@ -95,7 +95,7 @@ internal static class ServiceCollectionExtensions
                 provider.GetService<ILogger<PostgresStorageMappedFeatureReader>>(),
                 provider.GetService<Honua.Core.Features.Authorization.Abstractions.IRowLevelSecurityFilterSource>(),
                 provider.GetService<Honua.Core.Features.Authorization.Abstractions.IFieldMaskSource>(),
-                schemaName,
+                PostgresSchemaConfiguration.ResolveFeatureStoreSchema(schemaName),
                 provider.GetRequiredService<PostgresBoundConnectionProvider>(),
                 preferSerialBoundedSpatialReads,
                 disableJitForSourceSpatialCounts,

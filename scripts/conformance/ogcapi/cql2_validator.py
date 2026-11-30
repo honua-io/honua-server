@@ -2,7 +2,7 @@
 """CQL2 conformance gate for Honua Server.
 
 honua advertises the CQL2 conformance classes (cql2-text, cql2-json, basic-cql2,
-spatial/temporal/array functions) on OGC API Features Part 3 and STAC, but there
+and the three spatial-function classes) on OGC API Features Part 3, but there
 is no TeamEngine CITE suite for CQL2. This gate uses the canonical alternative
 validator `cql2-rs` (developmentseed/cql2-rs, `pip install cql2`) plus the
 official OGC example corpus:
@@ -24,6 +24,7 @@ honua base URL.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import sys
 import urllib.parse
@@ -348,6 +349,55 @@ def run_live(base: str, coll: str, geom_field: str, cat_field: str, res: Results
         res.fail(f"invalid filter not rejected: got status {bad_status} (expected 400)")
 
 
+# Known answers over docker/cite/ogc-api-features/seed.sql: two bay-area cities,
+# Equator Station (-75 0), Meridian Marker, Dateline Post, Arctic Dateline Station
+# and the two polar outposts (0 86) and (0 -86); every seeded feature has a point.
+BAY_BOX = "POLYGON((-123 37, -122 37, -122 38, -123 38, -123 37))"
+SPATIAL_CLASS_CASES: tuple[tuple[str, str, int], ...] = (
+    ("basic-spatial-functions", "S_INTERSECTS({g}, POINT(-75 0))", 1),
+    ("basic-spatial-functions", "S_INTERSECTS({g}, BBOX(-123, 37, -122, 38))", 2),
+    ("basic-spatial-functions-plus", "S_INTERSECTS({g}, MULTIPOINT((-75 0), (0 51.4779)))", 2),
+    ("basic-spatial-functions-plus", "S_INTERSECTS({g}, LINESTRING(-122.4194 37.7749, -122.2711 37.8044))", 2),
+    ("basic-spatial-functions-plus", "S_INTERSECTS({g}, MULTILINESTRING((-75 0, -74 0), (0 86, 1 86)))", 2),
+    ("basic-spatial-functions-plus", f"S_INTERSECTS({{g}}, {BAY_BOX})", 2),
+    (
+        "basic-spatial-functions-plus",
+        "S_INTERSECTS({g}, MULTIPOLYGON(((-123 37, -122 37, -122 38, -123 38, -123 37)), "
+        "((-76 -1, -74 -1, -74 1, -76 1, -76 -1))))",
+        3,
+    ),
+    ("basic-spatial-functions-plus", f"S_INTERSECTS({{g}}, GEOMETRYCOLLECTION(POINT(0 -86), {BAY_BOX}))", 3),
+    ("spatial-functions", "S_EQUALS({g}, POINT(-75 0))", 1),
+    ("spatial-functions", f"S_DISJOINT({{g}}, {BAY_BOX})", 6),
+    ("spatial-functions", f"S_WITHIN({{g}}, {BAY_BOX})", 2),
+    ("spatial-functions", "S_CONTAINS({g}, POINT(-75 0))", 1),
+    ("spatial-functions", "S_TOUCHES({g}, POLYGON((-75 0, -74 0, -74 1, -75 1, -75 0)))", 1),
+    ("spatial-functions", "S_CROSSES({g}, LINESTRING(-76 0, -74 0))", 0),
+    ("spatial-functions", "S_OVERLAPS({g}, MULTIPOINT((-75 0), (10 10)))", 0),
+)
+
+
+def run_spatial_classes(count_items, geom_field: str, res: Results) -> None:
+    """Every function and literal type of the three declared CQL2 spatial classes, in both encodings.
+
+    ``count_items(filter_lang, filter, res)`` counts the live collection's matching items.
+    """
+    print("== CQL2 spatial classes ==")
+    for conformance_class, template, expected in SPATIAL_CLASS_CASES:
+        text_filter = template.format(g=geom_field)
+        json_filter = Expr(text_filter).to_json()
+        counts = {
+            "cql2-text": count_items("cql2-text", text_filter, res),
+            "cql2-json": count_items("cql2-json", json.dumps(json_filter), res),
+        }
+        wrong = {lang: n for lang, n in counts.items() if n is not None and n != expected}
+        if wrong:
+            res.fail(f"{conformance_class} {text_filter!r}: expected {expected}, got {wrong}")
+        elif None not in counts.values():
+            res.ok()
+            print(f"   {conformance_class}: {text_filter} -> {expected}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="CQL2 conformance gate for Honua")
     parser.add_argument("--base-url", default="http://localhost:8080")
@@ -363,6 +413,7 @@ def main() -> int:
         run_corpus(res)
     if not args.skip_live:
         run_live(args.base_url, args.collection, args.geom_field, args.category_field, res)
+        run_spatial_classes(functools.partial(_count, args.base_url, args.collection), args.geom_field, res)
 
     print("\n== CQL2 gate summary ==")
     print(f"   passed:  {res.passed}")

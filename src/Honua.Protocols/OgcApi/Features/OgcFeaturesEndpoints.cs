@@ -23,6 +23,8 @@ internal static partial class OgcFeaturesEndpoints
         // Register H3 hexagonal grid aggregation endpoints
         endpoints.MapH3Endpoints();
 
+        endpoints.MapAggregateEndpoint();
+
         return endpoints;
     }
 

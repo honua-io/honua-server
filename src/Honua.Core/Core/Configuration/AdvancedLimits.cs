@@ -59,4 +59,14 @@ public class AnalyticsLimits
 
     [Range(1, 1_000_000)]
     public double MaxDWithinDistanceMeters { get; set; } = 100_000;
+
+    // A figure-batch aggregate request runs one store query per grouped or histogram figure.
+    [Range(1, 100)]
+    public int MaxAggregateFigures { get; set; } = 20;
+
+    [Range(1, 10_000)]
+    public int MaxAggregateGroups { get; set; } = 1_000;
+
+    [Range(1, 999)]
+    public int MaxAggregateHistogramBins { get; set; } = 200;
 }

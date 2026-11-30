@@ -131,4 +131,10 @@ internal static partial class OgcFeaturesLog
         Level = LogLevel.Error,
         Message = "OGC feature deletion failed for collection {CollectionId}, feature {FeatureId}: {Reason}")]
     public static partial void DeleteFeatureFailed(ILogger logger, string collectionId, string? featureId, string? reason, Exception exception);
+
+    [LoggerMessage(
+        EventId = 5240,
+        Level = LogLevel.Error,
+        Message = "OGC aggregate figure {FigureName} failed for collection {CollectionId}")]
+    public static partial void AggregateFigureFailed(ILogger logger, string collectionId, string figureName, Exception exception);
 }

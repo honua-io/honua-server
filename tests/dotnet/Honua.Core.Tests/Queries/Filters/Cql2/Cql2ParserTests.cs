@@ -348,6 +348,8 @@ public class Cql2ParserTests
         spatial.Left.Should().BeOfType<PropertyReference>();
         spatial.Right.Should().BeOfType<GeometryLiteral>();
         spatial.Distance.Should().BeOfType<Literal>();
+        spatial.DistanceInMeters.Should().BeTrue("the vendor S_DWITHIN class reads the third argument as meters");
+        spatial.Geodesic.Should().BeTrue("the vendor class measures on the ellipsoid in every CRS");
     }
 
     [Trait("Tier", "Fast")]

@@ -284,13 +284,17 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
 
     protected override string TranslateSpatialDistance(SpatialDistancePredicate spatial, FilterTranslationContext context)
     {
-        var useGeography = IsGeographicContext(context);
-        if (useGeography &&
+        var geographicLayer = IsGeographicContext(context);
+        if (geographicLayer &&
             spatial.Operator == SpatialOperator.DWithin &&
-            TranslateGeographicDWithinWithPrefilter(spatial, context) is { } indexedSql)
+            TranslateGeodesicDWithin(spatial, context) is { } geodesic)
         {
-            return indexedSql;
+            return $"({geodesic.Prefilter} AND {geodesic.Exact})";
         }
+
+        // A geodesic predicate on a projected layer moves each operand straight to WGS 84; its
+        // planar index cannot bound the distance, so it takes no prefilter.
+        var useGeography = geographicLayer || spatial.Geodesic;
 
         var left = useGeography
             ? TranslateGeographyExpression(spatial.Left, context)

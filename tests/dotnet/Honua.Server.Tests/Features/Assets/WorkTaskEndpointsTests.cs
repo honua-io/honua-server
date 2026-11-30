@@ -52,6 +52,7 @@ public sealed partial class WorkTaskEndpointsTests : IAsyncLifetime
         created.StatusCode.Should().Be(HttpStatusCode.Created);
         var task = (await AssetTestData.ReadJsonAsync(created))["task"]!;
         task["status"]!.GetValue<string>().Should().Be(WorkTaskStatus.Assigned);
+        task.AsObject().ContainsKey("notes").Should().BeFalse();
         task["geometrySource"]!.GetValue<string>().Should().Be("asset");
         task["geometry"]!["coordinates"]![0]!.GetValue<double>().Should().BeApproximately(_assets[0].X, 1e-9);
         task["form"]!["version"]!.GetValue<int>().Should().Be(_form.Version);
@@ -69,6 +70,61 @@ public sealed partial class WorkTaskEndpointsTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Create)]
     [Endpoint("POST /api/v1/tasks")]
+    public async Task CreateTask_AssetRequest_PreservesNotesThroughReplayAndReads()
+    {
+        var notes = "  Water pooling around the base.\nCheck drainage.\n".PadRight(4_000);
+        var request = InspectionRequest(_assets[0].AssetId) with
+        {
+            Type = WorkTaskType.Request,
+            FormId = _form.FormId,
+            Assignee = null,
+            Notes = notes,
+        };
+
+        var created = await PostAsync(TasksPath, request);
+        var replay = await PostAsync(TasksPath, request);
+        var reused = await PostAsync(TasksPath, request with { Notes = "Different notes" });
+        var task = await _fixture.Client.GetFromJsonAsync(
+            $"{TasksPath}/{request.TaskId}", AssetsJsonContext.Default.WorkTask);
+        var list = await _fixture.Client.GetFromJsonAsync(
+            $"{TasksPath}?serviceId={WebAppFixture.TestServiceId}", AssetsJsonContext.Default.WorkTaskListResult);
+
+        created.StatusCode.Should().Be(HttpStatusCode.Created, await created.Content.ReadAsStringAsync());
+        (await AssetTestData.ReadJsonAsync(created))["task"]!["notes"]!.GetValue<string>().Should().Be(notes);
+        replay.StatusCode.Should().Be(HttpStatusCode.Created);
+        var receipt = await AssetTestData.ReadJsonAsync(replay);
+        receipt["outcome"]!.GetValue<string>().Should().Be(AssetCommandOutcome.Duplicate);
+        receipt["task"]!["notes"]!.GetValue<string>().Should().Be(notes);
+        reused.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        task!.Notes.Should().Be(notes);
+        list!.Items.Should().ContainSingle().Which.Notes.Should().Be(notes);
+        (await AssetTestData.CountAsync(_fixture, "work_tasks")).Should().Be(1);
+        (await AssetTestData.CountAsync(_fixture, "work_task_history")).Should().Be(1);
+    }
+
+    [IntegrationTheory]
+    [InlineData("")]
+    [InlineData("  \r\n ")]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /api/v1/tasks")]
+    public async Task CreateTask_AssetRequest_PreservesEmptyAndWhitespaceNotes(string notes)
+    {
+        var request = InspectionRequest(_assets[0].AssetId) with
+        {
+            Type = WorkTaskType.Request,
+            FormId = _form.FormId,
+            Notes = notes,
+        };
+
+        var created = await PostAsync(TasksPath, request);
+
+        created.StatusCode.Should().Be(HttpStatusCode.Created, await created.Content.ReadAsStringAsync());
+        (await AssetTestData.ReadJsonAsync(created))["task"]!["notes"]!.GetValue<string>().Should().Be(notes);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /api/v1/tasks")]
     public async Task CreateTask_InvalidTargets_ReturnFieldErrors()
     {
         var noAsset = await PostAsync(TasksPath, InspectionRequest(_assets[0].AssetId) with { ProfileId = null, AssetId = null });
@@ -76,10 +132,18 @@ public sealed partial class WorkTaskEndpointsTests : IAsyncLifetime
         var noLocation = await PostAsync(TasksPath, RepairRequest() with { Location = null });
         var noForm = await PostAsync(TasksPath, RepairRequest() with { FormId = null });
 
+        var request = InspectionRequest(_assets[0].AssetId) with { Type = WorkTaskType.Request, FormId = _form.FormId };
+        var oversizedNotes = await PostAsync(TasksPath, request with { Notes = new string('a', 4_001) });
+        var invalidNotes = await PostAsync(TasksPath, request with { Notes = "invalid\0notes" });
+        var repairNotes = await PostAsync(TasksPath, RepairRequest() with { Notes = "Request notes" });
+
         (await FieldsAsync(noAsset)).Should().Equal("assetId");
         (await FieldsAsync(unknownAsset)).Should().Equal("assetId");
         (await FieldsAsync(noLocation)).Should().Equal("location");
         (await FieldsAsync(noForm)).Should().Equal("formId");
+        (await FieldsAsync(oversizedNotes)).Should().Equal("notes");
+        (await FieldsAsync(invalidNotes)).Should().Equal("notes");
+        (await FieldsAsync(repairNotes)).Should().Equal("notes");
         (await AssetTestData.CountAsync(_fixture, "work_tasks")).Should().Be(0);
     }
 

@@ -22,7 +22,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         // Capture and release the managed lease before publication holds its source connection.
         await using var managed = await _managedConnectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         var target = managed.Connection;
-        var identity = await ReadManagedStoreIdentityAsync(target, _managedFeaturesTable, cancellationToken).ConfigureAwait(false);
+        var identity = await ReadManagedStoreIdentityAsync(target, ResolveManagedStoreTableName(), cancellationToken).ConfigureAwait(false);
         return new ManagedCopyTargetIdentity(target.Host, target.Port, target.Database, identity.Schema, identity.ObjectId);
     }
 
@@ -42,11 +42,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 "An editable copy must use the configured managed database host, port and database. Import remote data into that database first.");
         }
 
-        var sourceStore = await ReadManagedStoreIdentityAsync(source, "features", cancellationToken).ConfigureAwait(false);
+        var expectedTable = SchemaSearchPath.QualifyTable(ManagedFeaturesTableName, target.Schema);
+        var sourceStore = await ReadManagedStoreIdentityAsync(source, expectedTable, cancellationToken).ConfigureAwait(false);
         if (sourceStore != (target.Schema, target.ObjectId))
         {
             throw new LayerPublishingException(LayerPublishingErrorKind.Validation,
-                "The publication connection must resolve the same features table as the managed writer. Check its search path.");
+                "The publication connection must reach the same features table as the managed writer.");
         }
         return target.Schema;
     }
@@ -66,7 +67,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             throw new LayerPublishingException(LayerPublishingErrorKind.Validation,
-                "The managed features table is unavailable on the connection search path.");
+                "The managed features table is unavailable on the publication connection.");
         }
         return (reader.GetString(0), reader.GetInt64(1));
     }

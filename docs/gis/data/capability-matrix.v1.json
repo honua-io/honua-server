@@ -689,7 +689,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 2,
-      "provingTestCount": 63,
+      "provingTestCount": 65,
       "maturity": {
         "implemented": 2
       },
@@ -1580,10 +1580,10 @@
       "category": "Routing",
       "edition": "Pro",
       "status": null,
-      "entryCount": 32,
-      "provingTestCount": 125,
+      "entryCount": 34,
+      "provingTestCount": 134,
       "maturity": {
-        "implemented": 32
+        "implemented": 34
       },
       "noSurface": null,
       "cite": [],
@@ -1885,7 +1885,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 47,
-      "provingTestCount": 500,
+      "provingTestCount": 502,
       "maturity": {
         "implemented": 45,
         "preview": 2
@@ -2173,10 +2173,10 @@
       "category": "Serve",
       "edition": "Community",
       "status": null,
-      "entryCount": 19,
-      "provingTestCount": 389,
+      "entryCount": 20,
+      "provingTestCount": 398,
       "maturity": {
-        "implemented": 19
+        "implemented": 20
       },
       "noSurface": null,
       "cite": [
@@ -2482,7 +2482,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 2,
-      "provingTestCount": 194,
+      "provingTestCount": 195,
       "maturity": {
         "implemented": 2
       },

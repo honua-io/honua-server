@@ -22,6 +22,7 @@ internal sealed partial class PortalTokenIssuer(
     IServiceProvider? serviceProvider = null) : IPortalTokenIssuer
 {
     internal const string AuthSchemeName = "PortalToken";
+    internal const string PersonalSubjectClaim = "honua:portal_personal_subject";
     internal const string AuthTypeClaimValue = "portal-token";
     internal const string TenantClaimType = "tenant_id";
     internal const string BindingClaimType = "portal_token_binding";
@@ -64,6 +65,7 @@ internal sealed partial class PortalTokenIssuer(
             {
                 Kind = source.Kind,
                 Reference = source.Reference,
+                HasVerifiedPersonalSubject = source.HasVerifiedPersonalSubject,
                 Version = source.Version,
                 ExpiresAt = source.ExpiresAt,
             }
@@ -401,7 +403,7 @@ internal sealed partial class PortalTokenIssuer(
             new(ClaimTypes.NameIdentifier, record.PrincipalId),
             new("auth_type", AuthTypeClaimValue),
             new(BindingClaimType, record.ClientType.ToString()),
-            .. FederatedIssuerClaims(record.Source),
+            .. FederatedIdentityClaims(record.Source),
         ];
 
         if (!string.IsNullOrWhiteSpace(record.DisplayName))
@@ -433,7 +435,7 @@ internal sealed partial class PortalTokenIssuer(
     }
 
     // A token exchanged from a federated sign-in keeps its provider, so owner checks qualify it like the original bearer.
-    private static IEnumerable<Claim> FederatedIssuerClaims(PortalTokenSourceRecord? source)
+    private static IEnumerable<Claim> FederatedIdentityClaims(PortalTokenSourceRecord? source)
     {
         if (source is not { Kind: PortalCredentialSourceKind.FederatedToken, Reference: { } reference })
         {
@@ -441,9 +443,15 @@ internal sealed partial class PortalTokenIssuer(
         }
 
         var separator = reference.IndexOf('|', StringComparison.Ordinal);
-        return separator > 0
-            ? [CanonicalSecurityActor.CreateStampedClaim(OwnerIdentityScope.SubjectIssuerClaim, reference[..separator])]
-            : [];
+        if (separator <= 0)
+        {
+            return [];
+        }
+
+        var issuerClaim = CanonicalSecurityActor.CreateStampedClaim(OwnerIdentityScope.SubjectIssuerClaim, reference[..separator]);
+        return source.HasVerifiedPersonalSubject
+            ? [issuerClaim, CanonicalSecurityActor.CreateStampedClaim(PersonalSubjectClaim, "true")]
+            : [issuerClaim];
     }
 
     // A token another node will not see must not look issued, so a store failure reaches the caller.
@@ -526,6 +534,8 @@ internal sealed class PortalTokenSourceRecord
     public required PortalCredentialSourceKind Kind { get; init; }
 
     public string? Reference { get; init; }
+
+    public bool HasVerifiedPersonalSubject { get; init; }
 
     public string? Version { get; init; }
 

@@ -5,6 +5,12 @@
   "description": "Ordered route (family/routePrefix|routeContains/method) to capability-key mapping rules consumed by FeatureCatalogGenerator to stamp the capability field on every feature-catalog.json entry. Rules are evaluated top-down; the first rule whose family matches (and whose optional routePrefix/routeContains/method filters all match) wins. The final rule for a family with no route filter is the catch-all default for that family.",
   "rules": [
     {
+      "family": "uncategorized",
+      "routePrefix": "/api/v1/auth/session",
+      "method": "GET",
+      "capability": "identity.oidc"
+    },
+    {
       "family": "GeoServices REST FeatureServer",
       "routeContains": [
         "/queryH3"
@@ -365,6 +371,10 @@
     {
       "family": "ArcGIS Portal Sharing",
       "capability": "identity.portal-sharing"
+    },
+    {
+      "family": "Routing HTTP",
+      "capability": "routing.solve"
     },
     {
       "family": "Capability Manifest HTTP",

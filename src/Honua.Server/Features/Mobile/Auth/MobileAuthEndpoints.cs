@@ -5,8 +5,11 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.MultiTenancy;
+using Honua.Infrastructure.Security;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 
@@ -22,12 +25,57 @@ internal static class MobileAuthEndpoints
     {
         ArgumentNullException.ThrowIfNull(endpoints);
 
+        _ = endpoints.MapGet("/api/v1/auth/session", GetSession)
+            .WithName("GetAuthenticatedActorSession")
+            .WithSummary("Get the authenticated actor used by Honua workflows")
+            .WithTags("Auth")
+            .Produces<AuthenticatedActorSession>()
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .CacheOutput(static policy => policy.NoCache())
+            .RequireAuthorization();
+
         _ = endpoints.MapPost("/oauth/token", HandleRefreshToken)
             .WithName("RefreshMobileAuthToken")
             .WithSummary("Refresh a mobile runtime auth token")
             .WithTags("Mobile", "Auth")
             .WithMetadata(TenantIndependentControlPlaneMetadata.Instance)
             .AllowAnonymous();
+    }
+
+    private static IResult GetSession(HttpContext context, IOptions<TenantContextOptions> tenantOptions)
+    {
+        ApplyNoStoreHeaders(context.Response);
+
+        var actor = CanonicalSecurityActor.Resolve(context.User);
+        if (actor is not { IsDurablyRevalidatable: true })
+        {
+            return StandardErrorHelpers.CreateForbidden(context, "A durable authenticated actor is required.");
+        }
+
+        var tenant = tenantOptions.Value;
+        var personalActorId = actor.SubjectId is not null
+            && !ServiceDataEditorAuthorization.IsAdminPrincipal(context)
+            && !tenant.MultiTenantAdminRoles.Any(context.User.IsInRole)
+            && IsVerifiedPersonalSession(context, actor)
+                ? OwnerIdentityScope.TryResolvePrincipalBindingKey(context.User, tenant)
+                : null;
+
+        return Results.Json(
+            new AuthenticatedActorSession(actor.ActorId, personalActorId),
+            MobileAuthJsonContext.Default.AuthenticatedActorSession);
+    }
+
+    private static bool IsVerifiedPersonalSession(HttpContext context, CanonicalSecurityActorIdentity actor)
+    {
+        if (string.Equals(actor.AuthenticationScheme, OidcAuthenticationExtensions.JwtBearerScheme, StringComparison.OrdinalIgnoreCase))
+        {
+            return actor.SubjectIssuer is not null && StudioAiInteractivePrincipal.IsInteractive(context.User);
+        }
+
+        return string.Equals(actor.AuthenticationScheme, PortalTokenIssuer.AuthSchemeName, StringComparison.OrdinalIgnoreCase)
+            && CanonicalSecurityActor.FindStampedValue(context.User, OwnerIdentityScope.SubjectIssuerClaim) is not null
+            && CanonicalSecurityActor.FindStampedValue(context.User, PortalTokenIssuer.PersonalSubjectClaim) == "true";
     }
 
     private static async Task<IResult> HandleRefreshToken(
@@ -256,10 +304,13 @@ internal sealed class MobileTokenRefreshResponse
     public required int ExpiresIn { get; init; }
 }
 
+internal sealed record AuthenticatedActorSession(string ActorId, string? PersonalActorId);
+
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     WriteIndented = false)]
+[JsonSerializable(typeof(AuthenticatedActorSession))]
 [JsonSerializable(typeof(MobileTokenRefreshRequest))]
 [JsonSerializable(typeof(MobileTokenRefreshResponse))]
 internal sealed partial class MobileAuthJsonContext : JsonSerializerContext

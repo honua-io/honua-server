@@ -9,6 +9,8 @@ public static partial class EndpointRegistry
     // initializer; this keeps `All` independent of cross-file static-init order.
     private static IReadOnlyList<EndpointDefinition> IdentityProvisioningEndpoints =>
     [
+        new("GET", "/api/v1/auth/session"),
+
         // SCIM 2.0 provisioning endpoints
         new("GET", "/scim/v2/Users"),
         new("POST", "/scim/v2/Users"),

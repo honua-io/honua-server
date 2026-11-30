@@ -119,7 +119,7 @@ internal static class DatabaseSchema
 
     public static string GetFeaturesTableName(string? schemaName = null)
     {
-        return GetQualifiedTableName(FeaturesTable, schemaName);
+        return GetQualifiedTableName(FeaturesTable, PostgresSchemaConfiguration.ResolveFeatureStoreSchema(schemaName));
     }
 
     public static string BuildJsonPath(string attributeName, string columnName = AttributesColumn)

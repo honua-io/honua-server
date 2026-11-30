@@ -25,7 +25,10 @@ internal partial class PostgresSqlFilterTranslator
         public required double DistanceMeters { get; init; }
     }
 
-    private string? TranslateGeographicDWithinWithPrefilter(
+    // The exact geodesic test, and a storage-CRS envelope that bounds it for the GiST index.
+    private sealed record GeodesicDWithin(string Prefilter, string Exact);
+
+    private GeodesicDWithin? TranslateGeodesicDWithin(
         SpatialDistancePredicate spatial,
         FilterTranslationContext context)
     {
@@ -59,7 +62,7 @@ internal partial class PostgresSqlFilterTranslator
             columnGeom, storageFilterGeom, literalGeo, operands.DistanceMeters, context.Wkid);
         var left = operands.Order == DistanceOperandOrder.PropertyLeft ? columnGeo : literalGeo;
         var right = operands.Order == DistanceOperandOrder.PropertyLeft ? literalGeo : columnGeo;
-        return $"({prefilter} AND ST_DWithin({left}, {right}, {distanceSql}))";
+        return new GeodesicDWithin(prefilter, $"ST_DWithin({left}, {right}, {distanceSql})");
     }
 
     private static DistanceOperands? ExtractDistanceOperands(SpatialDistancePredicate spatial)

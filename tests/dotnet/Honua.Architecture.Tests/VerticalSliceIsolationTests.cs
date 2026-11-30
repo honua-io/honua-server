@@ -31,6 +31,7 @@ public sealed class VerticalSliceIsolationTests
         "PackageReview",
         "Plugins", // Plugin/extension SDK host slice: maps plugin-contributed ICustomEndpoint routes.
         "Portal", // Persistent Portal sharing and request-scoped audience hydration.
+        "Routing", // Built-in routing service description and drive-time areas over the routing provider.
         "Protocols",
         "Mobile", // Parent container for mobile sub-feature slices (e.g. FieldCollection sync)
         "NlQuery",

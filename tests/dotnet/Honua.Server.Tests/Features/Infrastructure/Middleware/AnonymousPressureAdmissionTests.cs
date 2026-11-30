@@ -50,6 +50,10 @@ public sealed class AnonymousPressureAdmissionTests
     [InlineData("POST", "/rest/services/Utilities/Geometry/GeometryServer/relation")]
     [InlineData("POST", "/rest/services/Utilities/Geometry/GeometryServer/fromGeoCoordinateString")]
     [InlineData("POST", "/rest/services/Utilities/Geometry/GeometryServer/buffer")]
+    [InlineData("POST", "/ogc/features/collections/test/aggregate")]
+    [InlineData("POST", "/api/v1/routing/travel-time-areas")]
+    [InlineData("POST", "/ogc/features/collections/test/spatial-join")]
+    [InlineData("POST", "/ogc/features/collections/test/buffer-aggregate")]
     [Operation(Operations.Infrastructure)]
     public async Task InvokeAsync_AnonymousWorkUnderPressure_ReturnsRetryWithoutReachingDatabase(string method, string path)
     {
@@ -78,6 +82,7 @@ public sealed class AnonymousPressureAdmissionTests
     [InlineData("/rest/services/test/FeatureServer")]
     [InlineData("/rest/services/Utilities/Geometry/GeometryServer")]
     [InlineData("/api/v1/admin/auth/providers/entra/authorize-url")]
+    [InlineData("/api/v1/routing")]
     [Operation(Operations.Infrastructure)]
     public async Task InvokeAsync_InexpensiveRouteUnderPressure_RemainsAvailable(string path)
     {

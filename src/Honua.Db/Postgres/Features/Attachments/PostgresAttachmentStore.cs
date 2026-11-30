@@ -50,9 +50,10 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
         _canonicalSchema = string.IsNullOrWhiteSpace(schemaOptions?.CanonicalSchemaName) ? _configuredSchema : schemaOptions.CanonicalSchemaName;
         _ = SchemaSearchPath.ValidateAndQuote(_canonicalSchema);
         _migrationContract = migrationContract;
-        // Match FeatureDataAccess: an unset Database:Schema uses the connection search path.
-        _featureTable = string.IsNullOrEmpty(schemaOptions?.FeatureSchemaName)
-            ? "features" : SchemaSearchPath.QualifyTable("features", schemaOptions.FeatureSchemaName);
+        // Match FeatureDataAccess: an unset or default Database:Schema uses the connection search path.
+        var featureSchema = PostgresSchemaConfiguration.ResolveFeatureStoreSchema(schemaOptions?.FeatureSchemaName);
+        _featureTable = featureSchema is null
+            ? "features" : SchemaSearchPath.QualifyTable("features", featureSchema);
     }
 
     private ICloudFileStorage RequireFileStorage()

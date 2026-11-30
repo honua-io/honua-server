@@ -1449,6 +1449,36 @@
       ]
     },
     {
+      "surfaceId": "workflow-actor-session",
+      "displayName": "Authenticated workflow actor session",
+      "surfaceKind": "http-route-family",
+      "protocol": "HTTP",
+      "canonicalIdentifier": "GET /api/v1/auth/session",
+      "parentSurfaceId": null,
+      "endpointPrefixes": [],
+      "endpointExactMatches": [
+        "/api/v1/auth/session"
+      ],
+      "endpointContains": [],
+      "operationKeys": [],
+      "proofs": [
+        {
+          "proofClass": "route-coverage",
+          "proofMechanism": "EndpointRegistry coverage and signed direct and Portal-issued bearer integration tests for workflow and personal actor identity",
+          "executionLane": "ci:test-all+architecture",
+          "evidenceLocations": [
+            "src/Honua.Server/EndpointRegistry.Identity.cs",
+            "src/Honua.Server/Features/Mobile/Auth/MobileAuthEndpoints.cs",
+            "tests/dotnet/Honua.Server.Tests/Features/API/EndpointRegistryDriftTests.cs",
+            "tests/dotnet/Honua.Server.Tests/Infrastructure/Authentication/OidcAuthenticationTests.ActorSession.cs"
+          ],
+          "ownerRepo": "honua-server",
+          "status": "implemented",
+          "linkedTicket": "honua-io/honua-field#35"
+        }
+      ]
+    },
+    {
       "surfaceId": "mobile-runtime-auth-diagnostics",
       "displayName": "Mobile runtime auth and diagnostics API",
       "surfaceKind": "http-route-family",
@@ -3318,6 +3348,46 @@
           "ownerRepo": "honua-server",
           "status": "implemented",
           "versionCaptureRule": "The JS evidence envelope records the package-lock-resolved OpenLayers version in client_version; MapLibre browser coverage records maplibre-gl through its reporter for the MVT envelope."
+        }
+      ]
+    },
+    {
+      "surfaceId": "routing-travel-time-areas",
+      "displayName": "Built-in routing service and drive-time areas",
+      "surfaceKind": "http-route-family",
+      "protocol": "Routing HTTP",
+      "canonicalIdentifier": "/api/v1/routing/**",
+      "parentSurfaceId": null,
+      "endpointPrefixes": [
+        "/api/v1/routing"
+      ],
+      "endpointExactMatches": [],
+      "endpointContains": [],
+      "operationKeys": [],
+      "proofs": [
+        {
+          "proofClass": "route-coverage",
+          "proofMechanism": "EndpointRegistry coverage and integration tests for the routing description and drive-time area solves, including request bounds and the entitlement gate.",
+          "executionLane": "ci:test-all+architecture",
+          "evidenceLocations": [
+            "src/Honua.Server/EndpointRegistry.Routing.cs",
+            "tests/dotnet/Honua.Server.Tests/Routing/TravelTimeAreaEndpointTests.cs"
+          ],
+          "ownerRepo": "honua-server",
+          "status": "implemented",
+          "linkedTicket": "#9879"
+        },
+        {
+          "proofClass": "scenario-depth",
+          "proofMechanism": "Drive-time areas over the pgRouting fixture road network contain the vertices reachable within each time or distance limit and exclude the unreachable ones.",
+          "executionLane": "nightly:routing-nightly",
+          "evidenceLocations": [
+            ".github/workflows/routing-nightly.yml",
+            "tests/dotnet/Honua.Server.Tests/Routing/TravelTimeAreaPgRoutingTests.cs"
+          ],
+          "ownerRepo": "honua-server",
+          "status": "implemented",
+          "linkedTicket": "#9879"
         }
       ]
     },

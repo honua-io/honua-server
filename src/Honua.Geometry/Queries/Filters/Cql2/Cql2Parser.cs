@@ -511,7 +511,7 @@ public sealed class Cql2Parser
             Consume(Cql2TokenType.Comma, "Expected ',' after second spatial argument");
             var distance = ParseScalarExpression();
             Consume(Cql2TokenType.RightParen, "Expected ')' after spatial predicate arguments");
-            return new SpatialDistancePredicate(spatialOperator, left, right, distance);
+            return new SpatialDistancePredicate(spatialOperator, left, right, distance) { DistanceInMeters = true, Geodesic = true };
         }
 
         Consume(Cql2TokenType.RightParen, "Expected ')' after spatial predicate arguments");

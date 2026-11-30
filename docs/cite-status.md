@@ -59,14 +59,15 @@ GetFeatureInfo, and `application/vnd.ogc.gml` GML FeatureInfo.
 ## Profile Scope, In One Line Each
 
 - **OGC API Features `default`** — Part 1 Core on the seeded fixture, plus the
-  advertised Part 2 CRS class. Part 4 and specialized CQL2 classes remain
-  unadvertised pending complete class evidence.
+  advertised Part 2 CRS class. The ETS does not cover Part 4 or the CQL2
+  classes; their evidence is the building-block line below.
 - **OGC API building blocks** — the exact-candidate
   `ogc-api-building-block-conformance.yml` lane runs the complete vendored CQL2,
   MVT/TMS 2.0, Maps, and Schemathesis validator set. Its artifact is evidence
   for Features Part 3 and CQL2 behavior. The runtime declares queryables,
-  filter, features-filter, basic-cql2, cql2-text and cql2-json so desktop clients
-  can discover server-side filtering. Literal-fixture integration regressions
+  filter, features-filter, basic-cql2, cql2-text, cql2-json and the
+  basic-spatial-functions, basic-spatial-functions-plus and spatial-functions
+  classes so desktop clients can discover server-side filtering. Literal-fixture integration regressions
   and pinned GDAL/QGIS client probes supplement that lane; these are not an
   official complete-class CQL2 certification and are not folded into the ETS
   totals above.

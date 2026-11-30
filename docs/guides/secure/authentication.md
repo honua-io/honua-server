@@ -39,6 +39,22 @@ downloaded for offline use. Clear a pre-upgrade HTTP cache before verifying the
 new behavior, then test login, revocation and anonymous access without clearing
 the cache between credential changes.
 
+## Native session identity
+
+Send the current credential to `GET /api/v1/auth/session` to resolve the
+authenticated actor. Field clients can send their existing portal token as
+`Authorization: Bearer <token>`. The response sets `Cache-Control: no-store` and
+returns `actorId`, the same durable identifier used by Work Tasks for
+assignment. Anonymous requests return 401. Authenticated credentials without
+a durable actor return 403.
+
+Verified individual OIDC sessions can also receive `personalActorId`. This
+identifier binds personal delivery to the verified issuer, subject, and
+effective tenant. Shared credentials and sessions without verified individual
+provenance omit it, including portal tokens issued before that provenance was
+recorded. Treat both identifiers as opaque, and use the current credential's
+`personalActorId` for personal delivery.
+
 ## Steps
 
 ### 1. Set the admin API key

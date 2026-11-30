@@ -238,6 +238,9 @@ internal static class CoreEndpoints
                 "http://www.opengis.net/spec/cql2/1.0/conf/basic-cql2",
                 "http://www.opengis.net/spec/cql2/1.0/conf/cql2-text",
                 "http://www.opengis.net/spec/cql2/1.0/conf/cql2-json",
+                "http://www.opengis.net/spec/cql2/1.0/conf/basic-spatial-functions",
+                "http://www.opengis.net/spec/cql2/1.0/conf/basic-spatial-functions-plus",
+                "http://www.opengis.net/spec/cql2/1.0/conf/spatial-functions",
 
                 // Part 4 transactions are served (create, replace, update, delete).
                 // Clients that read /conformance will not attempt them unless these
@@ -245,7 +248,8 @@ internal static class CoreEndpoints
                 "http://www.opengis.net/spec/ogcapi-features-4/1.0/conf/create-replace-delete",
                 "http://www.opengis.net/spec/ogcapi-features-4/1.0/conf/update"
 
-            // Optional CQL2 extensions remain unadvertised pending complete class evidence.
+            // The temporal, array, property-property and case-insensitive CQL2 classes remain
+            // unadvertised until each has class evidence.
             ).AddRange(OgcConformanceUris.Common)
               .AddRange(OgcConformanceUris.VendorExtensions),
             Links = OgcCoreMetadataUtilities.BuildConformanceLinks(

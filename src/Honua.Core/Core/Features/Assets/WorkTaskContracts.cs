@@ -68,6 +68,9 @@ public sealed record WorkTaskCreateRequest
     [JsonPropertyName("title")]
     public string? Title { get; init; }
 
+    [JsonPropertyName("notes")]
+    public string? Notes { get; init; }
+
     [JsonPropertyName("profileId")]
     public Guid? ProfileId { get; init; }
 
@@ -146,6 +149,9 @@ public sealed record WorkTask
 
     [JsonPropertyName("title")]
     public required string Title { get; init; }
+
+    [JsonPropertyName("notes")]
+    public string? Notes { get; init; }
 
     [JsonPropertyName("assignee")]
     public string? Assignee { get; init; }

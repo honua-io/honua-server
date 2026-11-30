@@ -21,4 +21,9 @@ internal static partial class PgRoutingProviderLog
         Level = LogLevel.Warning,
         Message = "Service-area facility {FacilityIndex} could not be snapped to a vertex.")]
     public static partial void FacilityNotSnapped(this ILogger logger, int facilityIndex);
+
+    [LoggerMessage(
+        Level = LogLevel.Debug,
+        Message = "The routing network of dataset {DatasetId} is not solvable; travel-time areas are reported unavailable.")]
+    public static partial void NetworkProbeFailed(this ILogger logger, string datasetId, Exception exception);
 }

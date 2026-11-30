@@ -38,7 +38,7 @@ namespace Honua.Server.Tests.Infrastructure.Authentication;
 [Collection("Database.OidcAuthentication")]
 [Protocol(TestProtocols.Admin, TestProtocols.Health, TestProtocols.FeatureServer)]
 [Operation(Operations.Security)]
-public class OidcAuthenticationTests : IClassFixture<OidcAuthenticationTests.BearerHost>
+public partial class OidcAuthenticationTests : IClassFixture<OidcAuthenticationTests.BearerHost>
 {
     private const string TestConnectionEncryptionMasterKey = "AuthTestsConnectionMasterKey-123456";
     private const string TestAdminPassword = "TestAdminPassword123!";

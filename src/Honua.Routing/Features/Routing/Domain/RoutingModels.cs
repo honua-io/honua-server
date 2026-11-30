@@ -23,6 +23,14 @@ public enum ServiceAreaTravelDirection
     ToFacility = 1,
 }
 
+// Breaks are minutes of travel time, or meters of network distance.
+public enum ServiceAreaImpedance
+{
+    TravelTime = 0,
+
+    Distance = 1,
+}
+
 public sealed record RouteSolveRequest(
     IReadOnlyList<RoutePoint> Stops,
     string TravelProfile = "driving",
@@ -73,6 +81,8 @@ public sealed record ServiceAreaSolveRequest(
     public IReadOnlyList<RouteBarrier> Barriers { get; init; } = [];
 
     public string? TravelMode { get; init; }
+
+    public ServiceAreaImpedance Impedance { get; init; }
 }
 
 public sealed record ServiceAreaPolygon(
