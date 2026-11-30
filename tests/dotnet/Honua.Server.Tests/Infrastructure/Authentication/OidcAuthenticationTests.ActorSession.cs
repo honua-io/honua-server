@@ -105,7 +105,7 @@ public partial class OidcAuthenticationTests
         using var client = CreateActorSessionClient(factory);
         Claim[] human = [new("amr", "mfa")];
 
-        using var anonymous = await client.GetAsync(ActorSessionPath);
+        using var anonymous = await client.GetAsync("/api/v1/auth/session");
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
         Assert.True(anonymous.Headers.CacheControl?.NoStore);
 
