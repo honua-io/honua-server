@@ -5777,6 +5777,23 @@
       "capability": "ops.health"
     },
     {
+      "id": "get-api-v1-auth-session",
+      "route": "/api/v1/auth/session",
+      "method": "GET",
+      "family": "HTTP",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.Identity.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.NativeActorSession_ProvidesManagedKeyWorkflowActorWithoutPersonalIdentity",
+        "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.NativeActorSession_RejectsUnstableCredentialsAndWithholdsPrivateIdentityFromSharedActors",
+        "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.NativeActorSession_UsesAssignedWorkActorAndQualifiesPersonalSignIn",
+        "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.NativeActorSession_UsesConfiguredUserIdForDirectAndExchangedCredentials"
+      ],
+      "proof_ledger_surface": "workflow-actor-session",
+      "maturity": "implemented",
+      "capability": "ops.health"
+    },
+    {
       "id": "get-api-v1-capabilities-manifest",
       "route": "/api/v1/capabilities/manifest",
       "method": "GET",
