@@ -1449,6 +1449,36 @@
       ]
     },
     {
+      "surfaceId": "workflow-actor-session",
+      "displayName": "Authenticated workflow actor session",
+      "surfaceKind": "http-route-family",
+      "protocol": "HTTP",
+      "canonicalIdentifier": "GET /api/v1/auth/session",
+      "parentSurfaceId": null,
+      "endpointPrefixes": [],
+      "endpointExactMatches": [
+        "/api/v1/auth/session"
+      ],
+      "endpointContains": [],
+      "operationKeys": [],
+      "proofs": [
+        {
+          "proofClass": "route-coverage",
+          "proofMechanism": "EndpointRegistry coverage and signed direct and Portal-issued bearer integration tests for workflow and personal actor identity",
+          "executionLane": "ci:test-all+architecture",
+          "evidenceLocations": [
+            "src/Honua.Server/EndpointRegistry.Identity.cs",
+            "src/Honua.Server/Features/Mobile/Auth/MobileAuthEndpoints.cs",
+            "tests/dotnet/Honua.Server.Tests/Features/API/EndpointRegistryDriftTests.cs",
+            "tests/dotnet/Honua.Server.Tests/Infrastructure/Authentication/OidcAuthenticationTests.ActorSession.cs"
+          ],
+          "ownerRepo": "honua-server",
+          "status": "implemented",
+          "linkedTicket": "honua-io/honua-field#35"
+        }
+      ]
+    },
+    {
       "surfaceId": "mobile-runtime-auth-diagnostics",
       "displayName": "Mobile runtime auth and diagnostics API",
       "surfaceKind": "http-route-family",

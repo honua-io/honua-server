@@ -20,5 +20,7 @@ public sealed record PortalCredentialSource(
     string? Version = null,
     DateTimeOffset? ExpiresAt = null)
 {
+    public bool HasVerifiedPersonalSubject { get; init; }
+
     public static PortalCredentialSource None { get; } = new(PortalCredentialSourceKind.None);
 }
