@@ -124,6 +124,13 @@ public static class CogSupportMatrix
     {
         ArgumentNullException.ThrowIfNull(metadata);
 
+        return EvaluateContainerStructure(metadata)
+            ?? EvaluateCodecAndLayout(metadata)
+            ?? EvaluateFormatCompatibility(metadata, format);
+    }
+
+    private static CogSupportEvaluation? EvaluateContainerStructure(CogMetadata metadata)
+    {
         if (metadata.TileWidth <= 0 || metadata.TileHeight <= 0 || metadata.OverviewLevels.Length == 0)
         {
             return Unsupported(
@@ -140,6 +147,11 @@ public static class CogSupportMatrix
                 $"Managed COG direct tile serving requires EPSG:3857 (found EPSG:{metadata.Srid}). Reproject via durable GDAL geoprocessing.");
         }
 
+        return null;
+    }
+
+    private static CogSupportEvaluation? EvaluateCodecAndLayout(CogMetadata metadata)
+    {
         if (!TileDecompressor.IsSupported(metadata.Compression))
         {
             return Unsupported(
@@ -164,7 +176,7 @@ public static class CogSupportMatrix
                 $"PlanarConfiguration {metadata.PlanarConfiguration} is not supported for managed COG tile serving. Only chunky (1) tiles are directly served.");
         }
 
-        return EvaluateFormatCompatibility(metadata, format);
+        return null;
     }
 
     private static CogSupportEvaluation EvaluateFormatCompatibility(CogMetadata metadata, CogTileOutputFormat format)
@@ -226,13 +238,13 @@ public static class CogSupportMatrix
         CogSupportDisposition disposition,
         string code,
         string reason) => new()
-    {
-        IsSupported = false,
-        Disposition = disposition,
-        Code = code,
-        Reason = reason,
-        PromotionProcessId = DefaultPromotionProcessId
-    };
+        {
+            IsSupported = false,
+            Disposition = disposition,
+            Code = code,
+            Reason = reason,
+            PromotionProcessId = DefaultPromotionProcessId
+        };
 
     private static CogSupportMatrixCell CreateCell(
         string compression,
@@ -242,15 +254,15 @@ public static class CogSupportMatrix
         int photometricInterpretation,
         CogTileOutputFormat[] outputFormats,
         string fixtureName) => new()
-    {
-        Compression = compression,
-        Predictor = predictor,
-        PixelType = pixelType,
-        BandCount = bandCount,
-        PhotometricInterpretation = photometricInterpretation,
-        PlanarConfiguration = 1,
-        Srid = 3857,
-        OutputFormats = outputFormats,
-        FixtureName = fixtureName
-    };
+        {
+            Compression = compression,
+            Predictor = predictor,
+            PixelType = pixelType,
+            BandCount = bandCount,
+            PhotometricInterpretation = photometricInterpretation,
+            PlanarConfiguration = 1,
+            Srid = 3857,
+            OutputFormats = outputFormats,
+            FixtureName = fixtureName
+        };
 }

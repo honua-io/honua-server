@@ -62,22 +62,10 @@ internal sealed class CogTileEndpointService : ICogTileEndpointService
 
     public async Task<IResult> HandleTileAsync(CogTileRouteInput route, CancellationToken cancellationToken)
     {
-        if (!TryParsePublicFormat(route.Format, out var outputFormat))
+        var (outputFormat, routeError) = ValidateTileRoute(route);
+        if (routeError is not null)
         {
-            return StandardErrorHelpers.CreateBadRequest(
-                route.Context,
-                $"Unsupported tile format '{route.Format}'. Supported formats: png, jpg, webp.");
-        }
-
-        var tmsSupport = CogSupportMatrix.EvaluateTileMatrixSet(route.TileMatrixSetId);
-        if (!tmsSupport.IsSupported)
-        {
-            return CreateUnsupportedCapabilityResult(route.Context, tmsSupport);
-        }
-
-        if (!TryValidateCoordinates(route.Z, route.Y, route.X))
-        {
-            return StandardErrorHelpers.CreateBadRequest(route.Context, "Invalid tile coordinates.");
+            return routeError;
         }
 
         var registration = await _store.GetAsync(route.Id, cancellationToken).ConfigureAwait(false);
@@ -104,18 +92,49 @@ internal sealed class CogTileEndpointService : ICogTileEndpointService
         }
 
         var outcome = await _resolver.ResolveStandaloneTileAsync(
-                new CogStandaloneTileRequest
-                {
-                    Registration = registration,
-                    Tile = new TileIndex(route.Z, route.X, route.Y),
-                    OutputFormat = outputFormat,
-                    TenantId = TenantScopeHelpers.ResolveRequestTenantId(route.Context),
-                    AsyncRequested = IsAsyncOptIn(route.Context)
-                },
+                BuildTileRequest(route, registration, outputFormat),
                 cancellationToken)
             .ConfigureAwait(false);
 
         return MapOutcomeToHttpResult(route.Context, outcome);
+    }
+
+    private static (CogTileOutputFormat Format, IResult? Error) ValidateTileRoute(CogTileRouteInput route)
+    {
+        if (!TryParsePublicFormat(route.Format, out var outputFormat))
+        {
+            return (default, StandardErrorHelpers.CreateBadRequest(
+                route.Context,
+                $"Unsupported tile format '{route.Format}'. Supported formats: png, jpg, webp."));
+        }
+
+        var tmsSupport = CogSupportMatrix.EvaluateTileMatrixSet(route.TileMatrixSetId);
+        if (!tmsSupport.IsSupported)
+        {
+            return (default, CreateUnsupportedCapabilityResult(route.Context, tmsSupport));
+        }
+
+        if (!TryValidateCoordinates(route.Z, route.Y, route.X))
+        {
+            return (default, StandardErrorHelpers.CreateBadRequest(route.Context, "Invalid tile coordinates."));
+        }
+
+        return (outputFormat, null);
+    }
+
+    private static CogStandaloneTileRequest BuildTileRequest(
+        CogTileRouteInput route,
+        Core.Features.Raster.Domain.CogRegistration registration,
+        CogTileOutputFormat outputFormat)
+    {
+        return new CogStandaloneTileRequest
+        {
+            Registration = registration,
+            Tile = new TileIndex(route.Z, route.X, route.Y),
+            OutputFormat = outputFormat,
+            TenantId = TenantScopeHelpers.ResolveRequestTenantId(route.Context),
+            AsyncRequested = IsAsyncOptIn(route.Context)
+        };
     }
 
     private static IResult MapOutcomeToHttpResult(HttpContext context, CogStandaloneTileOutcome outcome)

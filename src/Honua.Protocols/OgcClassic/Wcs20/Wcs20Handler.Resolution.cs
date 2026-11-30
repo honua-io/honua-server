@@ -28,27 +28,10 @@ internal sealed partial class Wcs20Handler
         (int Width, int Height) dimensions,
         CancellationToken cancellationToken)
     {
-        var policy = context.RequestServices.GetService<IRasterAdmissionPolicy>();
-        RasterAdmissionDecision? admissionLease = null;
-        if (policy is not null)
+        var (admissionLease, admissionRefusal) = TryAdmitWcsCoverage(context, dimensions);
+        if (admissionRefusal is not null)
         {
-            var estimate = RasterAdmissionHttpResults.EnrichFromHttpContext(
-                context,
-                RasterWorkEstimators.ForGridRender(new GridRenderWorkInput
-                {
-                    Surface = RasterSurface.Wcs,
-                    Operation = "get-coverage",
-                    Width = Math.Max(1, dimensions.Width),
-                    Height = Math.Max(1, dimensions.Height),
-                    IncludesDatabaseRead = true
-                }));
-            var decision = policy.Admit(estimate);
-            if (!decision.IsAdmitted)
-            {
-                return (null, CreateWcsAdmissionError(context, decision));
-            }
-
-            admissionLease = decision;
+            return (null, admissionRefusal);
         }
 
         var limiter = context.RequestServices.GetService<RasterRenderCapacityLimiter>();
@@ -68,6 +51,30 @@ internal sealed partial class Wcs20Handler
         context.Response.Headers.RetryAfter =
             RasterRenderCapacityLimiter.RetryAfterSeconds.ToString(CultureInfo.InvariantCulture);
         return (null, Wcs20ErrorResults.CreateServiceUnavailable(RasterRenderCapacityLimiter.CapacityExceededMessage));
+    }
+
+    private static (RasterAdmissionDecision? Lease, IResult? Refusal) TryAdmitWcsCoverage(
+        HttpContext context,
+        (int Width, int Height) dimensions)
+    {
+        var policy = context.RequestServices.GetService<IRasterAdmissionPolicy>();
+        if (policy is null)
+        {
+            return (null, null);
+        }
+
+        var estimate = RasterAdmissionHttpResults.EnrichFromHttpContext(
+            context,
+            RasterWorkEstimators.ForGridRender(new GridRenderWorkInput
+            {
+                Surface = RasterSurface.Wcs,
+                Operation = "get-coverage",
+                Width = Math.Max(1, dimensions.Width),
+                Height = Math.Max(1, dimensions.Height),
+                IncludesDatabaseRead = true
+            }));
+        var decision = policy.Admit(estimate);
+        return decision.IsAdmitted ? (decision, null) : (null, CreateWcsAdmissionError(context, decision));
     }
 
     private static IResult CreateWcsAdmissionError(HttpContext context, RasterAdmissionDecision decision)

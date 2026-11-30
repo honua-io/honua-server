@@ -311,26 +311,26 @@ internal sealed class CogTileResolver : ICogTileResolver, ICogStandaloneTileReso
             return new CogStandaloneTileOutcome { AdmissionDenial = denial, ObjectETag = serve.Pinned.ETag };
         }
 
-        if (tileData is null)
-        {
-            return new CogStandaloneTileOutcome { ObjectETag = serve.Pinned.ETag };
-        }
+        var decoded = tileData is null ? null : DecodeResolvedTile(serve, source, tileData);
+        return new CogStandaloneTileOutcome { Tile = decoded, ObjectETag = serve.Pinned.ETag };
+    }
 
-        var decoded = CogTileDecoder.DecodeAndFormat(
+    private RasterResult? DecodeResolvedTile(PinnedServeRequest serve, CogTileSource source, byte[] tileData)
+    {
+        return CogTileDecoder.DecodeAndFormat(
             new CogTileDecodeContext
             {
                 RegistrationId = serve.Request.Registration.Id,
                 Tile = serve.Request.Tile,
                 Format = serve.Request.Format,
                 OutputFormat = serve.Request.OutputFormat,
-                Metadata = metadata,
+                Metadata = serve.Pinned.Metadata,
                 Overview = source.Overview,
                 Quadrant = source.Quadrant,
                 MetadataSource = serve.MetadataSource,
             },
             tileData,
             _logger);
-        return new CogStandaloneTileOutcome { Tile = decoded, ObjectETag = serve.Pinned.ETag };
     }
 
     private async Task<(byte[]? Data, RasterAdmissionDecision? Denial)> ReadAdmittedTileBytesAsync(
@@ -340,17 +340,8 @@ internal sealed class CogTileResolver : ICogTileResolver, ICogStandaloneTileReso
     {
         var offset = spec.Source.Overview.TileOffsets[spec.Source.TileIndex];
         var length = spec.Source.Overview.TileByteCounts[spec.Source.TileIndex];
-        if (offset <= 0 || length <= 0)
+        if (!IsTileByteRangeInObject(spec, offset, length))
         {
-            return (null, null);
-        }
-
-        var maxCompressedBytes = _admissionPolicy is not null
-            ? Math.Min(MaxCompressedTileBytes, _admissionPolicy.CurrentOptions.MaxObjectRangeBytes)
-            : MaxCompressedTileBytes;
-        if (offset > spec.Pinned.ObjectSizeBytes || length > spec.Pinned.ObjectSizeBytes - offset)
-        {
-            CogLog.CogTileNotFound(_logger, spec.Request.Registration.Id, spec.Request.Tile.Z, spec.Request.Tile.Y, spec.Request.Tile.X);
             return (null, null);
         }
 
@@ -360,6 +351,9 @@ internal sealed class CogTileResolver : ICogTileResolver, ICogStandaloneTileReso
             return (null, admission);
         }
 
+        var maxCompressedBytes = _admissionPolicy is not null
+            ? Math.Min(MaxCompressedTileBytes, _admissionPolicy.CurrentOptions.MaxObjectRangeBytes)
+            : MaxCompressedTileBytes;
         if (length > maxCompressedBytes)
         {
             CogLog.CogTileNotFound(_logger, spec.Request.Registration.Id, spec.Request.Tile.Z, spec.Request.Tile.Y, spec.Request.Tile.X);
@@ -374,6 +368,22 @@ internal sealed class CogTileResolver : ICogTileResolver, ICogStandaloneTileReso
             spec.Pinned.ETag,
             cancellationToken).ConfigureAwait(false);
         return (tileData.Length == length ? tileData : null, null);
+    }
+
+    private bool IsTileByteRangeInObject(TileReadSpec spec, long offset, int length)
+    {
+        if (offset <= 0 || length <= 0)
+        {
+            return false;
+        }
+
+        if (offset > spec.Pinned.ObjectSizeBytes || length > spec.Pinned.ObjectSizeBytes - offset)
+        {
+            CogLog.CogTileNotFound(_logger, spec.Request.Registration.Id, spec.Request.Tile.Z, spec.Request.Tile.Y, spec.Request.Tile.X);
+            return false;
+        }
+
+        return true;
     }
 
     private RasterAdmissionDecision? AdmitTileWork(TileReadSpec spec, long tileByteLength)

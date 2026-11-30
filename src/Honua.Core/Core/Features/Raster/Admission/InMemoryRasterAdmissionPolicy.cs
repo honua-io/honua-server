@@ -97,43 +97,17 @@ public sealed class InMemoryRasterAdmissionPolicy : IRasterAdmissionPolicy
         RasterWorkEstimate estimate,
         RasterAdmissionOptions options)
     {
-        if (estimate.OutputCells > options.MaxOutputCells)
-        {
-            return new RasterAdmissionLimitBreach("maxOutputCells", estimate.OutputCells, options.MaxOutputCells);
-        }
-
-        if (estimate.Sources > options.MaxSources)
-        {
-            return new RasterAdmissionLimitBreach("maxSources", estimate.Sources, options.MaxSources);
-        }
-
-        if (estimate.Bands > options.MaxBands)
-        {
-            return new RasterAdmissionLimitBreach("maxBands", estimate.Bands, options.MaxBands);
-        }
-
-        if (estimate.DecodedBytes > options.MaxDecodedBytes)
-        {
-            return new RasterAdmissionLimitBreach("maxDecodedBytes", estimate.DecodedBytes, options.MaxDecodedBytes);
-        }
-
-        if (estimate.DbReadBytes > options.MaxDbReadBytes)
-        {
-            return new RasterAdmissionLimitBreach("maxDbReadBytes", estimate.DbReadBytes, options.MaxDbReadBytes);
-        }
-
-        if (estimate.ObjectRangeBytes > options.MaxObjectRangeBytes)
-        {
-            return new RasterAdmissionLimitBreach("maxObjectRangeBytes", estimate.ObjectRangeBytes, options.MaxObjectRangeBytes);
-        }
-
-        if (estimate.RangeCount > options.MaxRanges)
-        {
-            return new RasterAdmissionLimitBreach("maxRanges", estimate.RangeCount, options.MaxRanges);
-        }
-
-        return null;
+        return CheckBudget("maxOutputCells", estimate.OutputCells, options.MaxOutputCells)
+            ?? CheckBudget("maxSources", estimate.Sources, options.MaxSources)
+            ?? CheckBudget("maxBands", estimate.Bands, options.MaxBands)
+            ?? CheckBudget("maxDecodedBytes", estimate.DecodedBytes, options.MaxDecodedBytes)
+            ?? CheckBudget("maxDbReadBytes", estimate.DbReadBytes, options.MaxDbReadBytes)
+            ?? CheckBudget("maxObjectRangeBytes", estimate.ObjectRangeBytes, options.MaxObjectRangeBytes)
+            ?? CheckBudget("maxRanges", estimate.RangeCount, options.MaxRanges);
     }
+
+    private static RasterAdmissionLimitBreach? CheckBudget(string dimension, long requested, long limit)
+        => requested > limit ? new RasterAdmissionLimitBreach(dimension, requested, limit) : null;
 
     private static RasterAdmissionDecision CreateBudgetExceededDecision(
         RasterWorkEstimate estimate,

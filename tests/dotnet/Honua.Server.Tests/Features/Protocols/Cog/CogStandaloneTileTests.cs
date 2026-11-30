@@ -39,50 +39,39 @@ public sealed class CogStandaloneTileTests
         var metadata = await new CogMetadataExtractor().ReadMetadataAsync(
             new InMemoryTrackingRangeReader(source, "etag-v1"), "bucket", "rgb.tif");
         var persistedIfd = CogIfdCacheSerializer.Serialize("etag-v1", source.Length, metadata.OverviewLevels);
-        var persistedMetadataWithoutOffsets = metadata with { OverviewLevels = [] };
-        var registration = CreateRegistration(1, persistedMetadataWithoutOffsets, persistedIfd, "etag-v1", source.Length);
+        var registration = CreateRegistration(1, metadata with { OverviewLevels = [] }, persistedIfd, "etag-v1", source.Length);
 
-        // Fresh MemoryCache and fresh resolver simulate a full host restart.
         var reader = new InMemoryTrackingRangeReader(source, "etag-v1");
         var metadataReader = Substitute.For<ICogMetadataReader>();
-        var store = Substitute.For<ICogStore>();
         using var freshCache = new MemoryCache(new MemoryCacheOptions());
-        var resolver = new CogTileResolver([reader], metadataReader, store, freshCache, NullLogger<CogTileResolver>.Instance);
+        var resolver = new CogTileResolver([reader], metadataReader, Substitute.For<ICogStore>(), freshCache, NullLogger<CogTileResolver>.Instance);
 
-        var pngOutcome = await resolver.ResolveStandaloneTileAsync(new CogStandaloneTileRequest
-        {
-            Registration = registration,
-            Tile = new TileIndex(8, 0, 0),
-            OutputFormat = CogTileOutputFormat.Png
-        });
-        var jpgOutcome = await resolver.ResolveStandaloneTileAsync(new CogStandaloneTileRequest
-        {
-            Registration = registration,
-            Tile = new TileIndex(8, 0, 0),
-            OutputFormat = CogTileOutputFormat.Jpeg
-        });
-        var webpOutcome = await resolver.ResolveStandaloneTileAsync(new CogStandaloneTileRequest
-        {
-            Registration = registration,
-            Tile = new TileIndex(8, 0, 0),
-            OutputFormat = CogTileOutputFormat.WebP
-        });
-
-        pngOutcome.Tile.Should().NotBeNull();
-        pngOutcome.Tile!.Value.ContentType.Should().Be("image/png");
-        pngOutcome.Tile!.Value.Data[..4].Should().Equal(0x89, 0x50, 0x4E, 0x47);
-
-        jpgOutcome.Tile.Should().NotBeNull();
-        jpgOutcome.Tile!.Value.ContentType.Should().Be("image/jpeg");
-        jpgOutcome.Tile!.Value.Data[..2].Should().Equal(0xFF, 0xD8);
-
-        webpOutcome.Tile.Should().NotBeNull();
-        webpOutcome.Tile!.Value.ContentType.Should().Be("image/webp");
-        webpOutcome.Tile!.Value.Data[..4].Should().Equal((byte)'R', (byte)'I', (byte)'F', (byte)'F');
+        await AssertEncodedTileAsync(resolver, registration, CogTileOutputFormat.Png, "image/png", [0x89, 0x50, 0x4E, 0x47]);
+        await AssertEncodedTileAsync(resolver, registration, CogTileOutputFormat.Jpeg, "image/jpeg", [0xFF, 0xD8]);
+        await AssertEncodedTileAsync(resolver, registration, CogTileOutputFormat.WebP, "image/webp", [(byte)'R', (byte)'I', (byte)'F', (byte)'F']);
 
         reader.MetadataProbeCount.Should().Be(0);
         reader.HeaderReadCount.Should().Be(0);
         await metadataReader.DidNotReceiveWithAnyArgs().ReadMetadataAsync(default!, default!, default!, default);
+    }
+
+    private static async Task AssertEncodedTileAsync(
+        CogTileResolver resolver,
+        CogRegistration registration,
+        CogTileOutputFormat format,
+        string expectedMime,
+        byte[] expectedMagic)
+    {
+        var outcome = await resolver.ResolveStandaloneTileAsync(new CogStandaloneTileRequest
+        {
+            Registration = registration,
+            Tile = new TileIndex(8, 0, 0),
+            OutputFormat = format
+        });
+
+        outcome.Tile.Should().NotBeNull();
+        outcome.Tile!.Value.ContentType.Should().Be(expectedMime);
+        outcome.Tile!.Value.Data[..expectedMagic.Length].Should().Equal(expectedMagic);
     }
 
     [UnitTest]
@@ -191,19 +180,19 @@ public sealed class CogStandaloneTileTests
         byte[]? ifdCache,
         string etag,
         long size) => new()
-    {
-        Id = id,
-        LayerId = 1,
-        Name = "test-cog",
-        Provider = CloudStorageProvider.AwsS3,
-        Bucket = "bucket",
-        ObjectKey = "cog.tif",
-        Metadata = metadata,
-        IfdCache = ifdCache,
-        ObjectETag = etag,
-        ObjectSizeBytes = size,
-        CreatedAt = DateTimeOffset.UnixEpoch
-    };
+        {
+            Id = id,
+            LayerId = 1,
+            Name = "test-cog",
+            Provider = CloudStorageProvider.AwsS3,
+            Bucket = "bucket",
+            ObjectKey = "cog.tif",
+            Metadata = metadata,
+            IfdCache = ifdCache,
+            ObjectETag = etag,
+            ObjectSizeBytes = size,
+            CreatedAt = DateTimeOffset.UnixEpoch
+        };
 
     private sealed class InMemoryTrackingRangeReader(byte[] data, string currentEtag) : ICloudRangeReader
     {

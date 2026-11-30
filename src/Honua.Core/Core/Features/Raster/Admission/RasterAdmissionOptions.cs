@@ -60,63 +60,29 @@ public sealed class RasterAdmissionOptions
     {
         ArgumentNullException.ThrowIfNull(failures);
 
-        if (MaxOutputCells <= 0)
-        {
-            failures.Add("Raster.MaxOutputCells must be positive.");
-        }
+        RequirePositive(MaxOutputCells, "Raster.MaxOutputCells", failures);
+        RequirePositive(MaxSources, "Raster.MaxSources", failures);
+        RequirePositive(MaxBands, "Raster.MaxBands", failures);
+        RequirePositive(MaxDecodedBytes, "Raster.MaxDecodedBytes", failures);
+        RequirePositive(MaxDbReadBytes, "Raster.MaxDbReadBytes", failures);
+        RequirePositive(MaxObjectRangeBytes, "Raster.MaxObjectRangeBytes", failures);
+        RequirePositive(MaxRanges, "Raster.MaxRanges", failures);
+        RequirePositive(MaxDurationMs, "Raster.MaxDurationMs", failures);
+        RequirePositive(MaxConcurrentGlobal, "Raster.MaxConcurrentGlobal", failures);
+        RequirePositive(MaxConcurrentPerTenant, "Raster.MaxConcurrentPerTenant", failures);
+        RequirePositive(ConcurrencyRetryAfterSeconds, "Raster.ConcurrencyRetryAfterSeconds", failures);
 
-        if (MaxSources <= 0)
-        {
-            failures.Add("Raster.MaxSources must be positive.");
-        }
-
-        if (MaxBands <= 0)
-        {
-            failures.Add("Raster.MaxBands must be positive.");
-        }
-
-        if (MaxDecodedBytes <= 0)
-        {
-            failures.Add("Raster.MaxDecodedBytes must be positive.");
-        }
-
-        if (MaxDbReadBytes <= 0)
-        {
-            failures.Add("Raster.MaxDbReadBytes must be positive.");
-        }
-
-        if (MaxObjectRangeBytes <= 0)
-        {
-            failures.Add("Raster.MaxObjectRangeBytes must be positive.");
-        }
-
-        if (MaxRanges <= 0)
-        {
-            failures.Add("Raster.MaxRanges must be positive.");
-        }
-
-        if (MaxDurationMs <= 0)
-        {
-            failures.Add("Raster.MaxDurationMs must be positive.");
-        }
-
-        if (MaxConcurrentGlobal <= 0)
-        {
-            failures.Add("Raster.MaxConcurrentGlobal must be positive.");
-        }
-
-        if (MaxConcurrentPerTenant <= 0)
-        {
-            failures.Add("Raster.MaxConcurrentPerTenant must be positive.");
-        }
-        else if (MaxConcurrentPerTenant > MaxConcurrentGlobal)
+        if (MaxConcurrentPerTenant > 0 && MaxConcurrentGlobal > 0 && MaxConcurrentPerTenant > MaxConcurrentGlobal)
         {
             failures.Add("Raster.MaxConcurrentPerTenant must be less than or equal to Raster.MaxConcurrentGlobal.");
         }
+    }
 
-        if (ConcurrencyRetryAfterSeconds <= 0)
+    private static void RequirePositive(long value, string name, List<string> failures)
+    {
+        if (value <= 0)
         {
-            failures.Add("Raster.ConcurrencyRetryAfterSeconds must be positive.");
+            failures.Add($"{name} must be positive.");
         }
     }
 }
