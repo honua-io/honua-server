@@ -16,7 +16,8 @@ internal sealed class PostgresWorkTaskRows
     private const string Columns = """
         t.task_id, t.object_id, t.service_id, t.task_type, t.status, t.version, t.profile_id, t.asset_id,
         ST_AsGeoJSON(ST_Transform(t.geometry, 4326))::text, t.geometry_source, t.title, t.assignee, t.priority, t.due_at,
-        t.form_id, t.form_version, t.created_by, t.created_at, t.updated_at, t.started_at, t.completed_at, t.cancelled_at, t.cancel_reason
+        t.form_id, t.form_version, t.created_by, t.created_at, t.updated_at, t.started_at, t.completed_at, t.cancelled_at, t.cancel_reason,
+        t.notes
         """;
 
     private readonly string _tasks = SchemaSearchPath.QualifyTable("work_tasks", "honua");
@@ -52,11 +53,11 @@ internal sealed class PostgresWorkTaskRows
         await using var command = new NpgsqlCommand(
             $"""
             INSERT INTO {_tasks} (task_id, service_id, task_type, status, version, profile_id, asset_id, geometry,
-                geometry_source, title, assignee, priority, due_at, form_id, form_version, created_by, created_at, updated_at)
+                geometry_source, title, assignee, priority, due_at, form_id, form_version, created_by, created_at, updated_at, notes)
             VALUES (@task_id, @service_id, @task_type, @status, 1, @profile_id, @asset_id,
                 ST_Transform(ST_SetSRID(ST_GeomFromWKB(@geometry), @srid), 4326),
                 @geometry_source, @title, @assignee, @priority, @due_at,
-                @form_id, @form_version, @created_by, now(), now())
+                @form_id, @form_version, @created_by, now(), now(), @notes)
             ON CONFLICT (task_id) DO NOTHING
             """,
             transaction.Connection,
@@ -78,6 +79,7 @@ internal sealed class PostgresWorkTaskRows
         parameters.AddWithValue("form_id", NpgsqlDbType.Text, task.Form.FormId);
         parameters.AddWithValue("form_version", NpgsqlDbType.Integer, task.Form.Version);
         parameters.AddWithValue("created_by", NpgsqlDbType.Text, task.CreatedBy);
+        parameters.AddWithValue("notes", NpgsqlDbType.Text, (object?)task.Notes ?? DBNull.Value);
         return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1;
     }
 
@@ -181,6 +183,7 @@ internal sealed class PostgresWorkTaskRows
         CompletedAt = PostgresAssetReading.OptionalTime(reader, 20),
         CancelledAt = PostgresAssetReading.OptionalTime(reader, 21),
         CancelReason = PostgresAssetReading.OptionalString(reader, 22),
+        Notes = PostgresAssetReading.OptionalString(reader, 23),
     };
 
     private static WorkTaskHistoryEvent ReadHistory(DbDataReader reader) => new()
