@@ -73,6 +73,14 @@ internal static class SceneCanonicalPolicy
 
         SceneAccessGuard.EnforceReadAccess(policyContext.CallContext, scene.AccessPolicy);
 
+        return BuildAuthorizedScene(scene, configuration, services);
+    }
+
+    private static AuthorizedScene BuildAuthorizedScene(
+        ResolvedScene scene,
+        IConfiguration? configuration,
+        IServiceProvider? services)
+    {
         var entry = SceneCatalog.ToEntry(scene);
         var editionGate = scene.Record?.EditionGate;
         var editionEntitled = IsEditionGateSatisfied(services, editionGate);

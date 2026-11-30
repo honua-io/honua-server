@@ -60,19 +60,7 @@ public sealed class SceneGrpcResolveUnitTests
     [UnitTest]
     public void ToResolveSceneResponse_ProtectedScene_EmitsPostAccessSessionForHttpOnlyAndOmitsForGrpc()
     {
-        var record = new SceneDatasetRecord
-        {
-            Id = "protected-campus",
-            Name = "Protected Campus",
-            AssetRoot = "/data/campus",
-            ServingFormat = SceneServingFormat.ThreeDTiles,
-            ContentKind = SceneContentKind.Mesh,
-            IsPublic = false,
-            RequiresAuth = true,
-            AllowedRoles = ["campus-viewer"],
-            CreatedBy = "tester",
-        };
-        var entry = SceneCatalog.ToEntry(record);
+        var entry = SceneCatalog.ToEntry(BuildProtectedCampusRecord());
         var resolution = SceneCatalog.ResolveEndpoints(entry, PublicBaseUrl);
         var targets = SceneGrpcTargetResolver.ResolveTargets(BuildGrpcConfig("true"));
 
@@ -93,6 +81,28 @@ public sealed class SceneGrpcResolveUnitTests
         response.Auth.Schemes.Should().Equal("Bearer", "ApiKey");
         response.Endpoints.Should().HaveCount(3);
 
+        AssertProtectedHttpEndpoint(response);
+        AssertProtectedGrpcEndpoints(response);
+
+        var serialized = JsonFormatter.Default.Format(response);
+        serialized.Should().NotContain("campus-viewer").And.NotContain("token=").And.NotContain("X-Honua-Token");
+    }
+
+    private static SceneDatasetRecord BuildProtectedCampusRecord() => new()
+    {
+        Id = "protected-campus",
+        Name = "Protected Campus",
+        AssetRoot = "/data/campus",
+        ServingFormat = SceneServingFormat.ThreeDTiles,
+        ContentKind = SceneContentKind.Mesh,
+        IsPublic = false,
+        RequiresAuth = true,
+        AllowedRoles = ["campus-viewer"],
+        CreatedBy = "tester",
+    };
+
+    private static void AssertProtectedHttpEndpoint(Proto.ResolveSceneResponse response)
+    {
         var httpEndpoint = response.Endpoints.Single(e => e.DeliveryCase == Proto.ResolvedSceneEndpoint.DeliveryOneofCase.Http);
         httpEndpoint.EndpointId.Should().Be("protected-campus:3d-tiles:http");
         httpEndpoint.EndpointFormat.Should().Be(Proto.SceneEndpointFormat.ThreeDTiles);
@@ -100,7 +110,10 @@ public sealed class SceneGrpcResolveUnitTests
         httpEndpoint.Http.AccessSession.Should().NotBeNull();
         httpEndpoint.Http.AccessSession.Href.Should().Be($"{PublicBaseUrl}/scenes/protected-campus/access-envelope");
         httpEndpoint.Http.AccessSession.Method.Should().Be("POST");
+    }
 
+    private static void AssertProtectedGrpcEndpoints(Proto.ResolveSceneResponse response)
+    {
         var nativeGrpc = response.Endpoints.Single(e =>
             e.DeliveryCase == Proto.ResolvedSceneEndpoint.DeliveryOneofCase.GrpcTile
             && e.GrpcTile.TransportProfile == Proto.SceneGrpcTransportProfile.Grpc);
@@ -114,9 +127,6 @@ public sealed class SceneGrpcResolveUnitTests
         AssertGrpcTileEndpoint(grpcWeb, "protected-campus:3d-tiles:grpc-web", "application/grpc-web");
         grpcWeb.GrpcTile.TargetUri.Should().Be(GrpcWebTarget);
         grpcWeb.GrpcTile.Authority.Should().Be("web.maps.example.test:8443");
-
-        var serialized = JsonFormatter.Default.Format(response);
-        serialized.Should().NotContain("campus-viewer").And.NotContain("token=").And.NotContain("X-Honua-Token");
     }
 
     private static void AssertGrpcTileEndpoint(
@@ -177,38 +187,18 @@ public sealed class SceneGrpcResolveUnitTests
     public async Task ResolveAndTileService_WhenEvidenceFlagDisabled_SuppressesAndBlocksDirectBypass()
     {
         var config = BuildGrpcConfig("false");
-        var dataset = new SceneDataset
-        {
-            Id = "suppressed-scene",
-            Name = "Suppressed Scene",
-            AssetRoot = "/tmp/suppressed",
-            ServingFormat = SceneServingFormat.ThreeDTiles,
-            ContentKind = SceneContentKind.Buildings,
-        };
-        var registry = new StubSceneRegistry(dataset);
+        var dataset = CreateThreeDTilesDataset("suppressed-scene", "Suppressed Scene");
+        var (sceneService, tileService) = CreateServices(new StubSceneRegistry(dataset), config);
         var callContext = CreateCallContext(config, licenseStatus: null, registration: null);
-
-        var sceneService = new HonuaSceneGrpcService(
-            registry,
-            Options.Create(new SceneDatasetOptions()),
-            NullLogger<HonuaSceneGrpcService>.Instance);
-        var tileService = new HonuaTileGrpcService(registry, NullLogger<HonuaTileGrpcService>.Instance, config);
 
         var resolved = await sceneService.ResolveScene(new Proto.ResolveSceneRequest { SceneId = dataset.Id }, callContext);
         resolved.Endpoints.Should().BeEmpty();
 
-        var getTile = async () => await tileService.GetTile(
-            new Proto.GetTileRequest { SceneId = dataset.Id, NodeId = "0" },
-            callContext);
-        (await getTile.Should().ThrowAsync<RpcException>())
-            .Which.StatusCode.Should().Be(StatusCode.FailedPrecondition);
+        var getTile = async () => await tileService.GetTile(new Proto.GetTileRequest { SceneId = dataset.Id, NodeId = "0" }, callContext);
+        (await getTile.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.FailedPrecondition);
 
-        var streamTiles = async () => await tileService.StreamTiles(
-            new Proto.StreamTilesRequest { SceneId = dataset.Id },
-            new NoOpStreamWriter(),
-            callContext);
-        (await streamTiles.Should().ThrowAsync<RpcException>())
-            .Which.StatusCode.Should().Be(StatusCode.FailedPrecondition);
+        var streamTiles = async () => await tileService.StreamTiles(new Proto.StreamTilesRequest { SceneId = dataset.Id }, new NoOpStreamWriter(), callContext);
+        (await streamTiles.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.FailedPrecondition);
     }
 
     [UnitTest]
@@ -228,31 +218,14 @@ public sealed class SceneGrpcResolveUnitTests
             CreatedBy = "tester",
         };
         var communityLicense = new LicenseStatus(HonuaEdition.Community, IsValid: true, ExpiresAt: null, LicensedTo: "community");
-        var registration = new StubSceneRegistration(record);
-        var registry = new StubSceneRegistry(new SceneDataset
-        {
-            Id = record.Id,
-            Name = record.Name,
-            AssetRoot = record.AssetRoot,
-            ServingFormat = SceneServingFormat.ThreeDTiles,
-            ContentKind = SceneContentKind.Buildings,
-        });
-        var callContext = CreateCallContext(config, communityLicense, registration);
-
-        var sceneService = new HonuaSceneGrpcService(
-            registry,
-            Options.Create(new SceneDatasetOptions()),
-            NullLogger<HonuaSceneGrpcService>.Instance);
-        var tileService = new HonuaTileGrpcService(registry, NullLogger<HonuaTileGrpcService>.Instance, config);
+        var (sceneService, tileService) = CreateServices(new StubSceneRegistry(CreateThreeDTilesDataset(record.Id, record.Name)), config);
+        var callContext = CreateCallContext(config, communityLicense, new StubSceneRegistration(record));
 
         var resolved = await sceneService.ResolveScene(new Proto.ResolveSceneRequest { SceneId = record.Id }, callContext);
         resolved.Endpoints.Should().BeEmpty();
 
-        var getTile = async () => await tileService.GetTile(
-            new Proto.GetTileRequest { SceneId = record.Id, NodeId = "0" },
-            callContext);
-        (await getTile.Should().ThrowAsync<RpcException>())
-            .Which.StatusCode.Should().Be(StatusCode.FailedPrecondition);
+        var getTile = async () => await tileService.GetTile(new Proto.GetTileRequest { SceneId = record.Id, NodeId = "0" }, callContext);
+        (await getTile.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.FailedPrecondition);
     }
 
     [UnitTest]
@@ -268,35 +241,32 @@ public sealed class SceneGrpcResolveUnitTests
             IsPublic = true,
             CreatedBy = "tester",
         };
-        var configDataset = new SceneDataset
-        {
-            Id = "shadowed-scene",
-            Name = "Config Fallback",
-            AssetRoot = "/tmp/shadowed",
-            ServingFormat = SceneServingFormat.ThreeDTiles,
-        };
-        var registry = new StubSceneRegistry(configDataset);
-        var registration = new StubSceneRegistration(inactiveRecord);
-        var callContext = CreateCallContext(config, licenseStatus: null, registration);
+        var (sceneService, tileService) = CreateServices(new StubSceneRegistry(CreateThreeDTilesDataset("shadowed-scene", "Config Fallback")), config);
+        var callContext = CreateCallContext(config, licenseStatus: null, new StubSceneRegistration(inactiveRecord));
 
-        var sceneService = new HonuaSceneGrpcService(
-            registry,
-            Options.Create(new SceneDatasetOptions()),
-            NullLogger<HonuaSceneGrpcService>.Instance);
-        var tileService = new HonuaTileGrpcService(registry, NullLogger<HonuaTileGrpcService>.Instance, config);
+        var resolveAct = async () => await sceneService.ResolveScene(new Proto.ResolveSceneRequest { SceneId = "shadowed-scene" }, callContext);
+        (await resolveAct.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.NotFound);
 
-        var resolveAct = async () => await sceneService.ResolveScene(
-            new Proto.ResolveSceneRequest { SceneId = "shadowed-scene" },
-            callContext);
-        (await resolveAct.Should().ThrowAsync<RpcException>())
-            .Which.StatusCode.Should().Be(StatusCode.NotFound);
-
-        var tileAct = async () => await tileService.GetTile(
-            new Proto.GetTileRequest { SceneId = "shadowed-scene", NodeId = "0" },
-            callContext);
-        (await tileAct.Should().ThrowAsync<RpcException>())
-            .Which.StatusCode.Should().Be(StatusCode.NotFound);
+        var tileAct = async () => await tileService.GetTile(new Proto.GetTileRequest { SceneId = "shadowed-scene", NodeId = "0" }, callContext);
+        (await tileAct.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.NotFound);
     }
+
+    private static SceneDataset CreateThreeDTilesDataset(string id, string name) => new()
+    {
+        Id = id,
+        Name = name,
+        AssetRoot = $"/tmp/{id}",
+        ServingFormat = SceneServingFormat.ThreeDTiles,
+        ContentKind = SceneContentKind.Buildings,
+    };
+
+    private static (HonuaSceneGrpcService SceneService, HonuaTileGrpcService TileService) CreateServices(
+        ISceneDatasetRegistry registry,
+        IConfiguration config)
+        => (
+            new HonuaSceneGrpcService(registry, Options.Create(new SceneDatasetOptions()), NullLogger<HonuaSceneGrpcService>.Instance),
+            new HonuaTileGrpcService(registry, NullLogger<HonuaTileGrpcService>.Instance, config)
+        );
 
     private static IConfiguration BuildGrpcConfig(string threeDTilesEnabledValue)
         => new ConfigurationBuilder()

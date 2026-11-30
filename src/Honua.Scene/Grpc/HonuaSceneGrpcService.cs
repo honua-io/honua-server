@@ -165,17 +165,14 @@ internal sealed partial class HonuaSceneGrpcService : Proto.SceneService.SceneSe
 
         var authorized = await AuthorizeSceneAsync(request.SceneId, SceneGrpcTelemetry.ResolveSceneOperation, context)
             .ConfigureAwait(false);
-        var effectiveConfiguration = ResolveConfiguration(context);
         var baseUrl = ResolveSafeHttpBaseUrl(context);
-        var canonical = SceneCatalog.ResolveEndpoints(authorized.Entry, baseUrl ?? string.Empty);
         var grpcTargets = authorized.ThreeDTilesDeliveryPermitted
-            ? SceneGrpcTargetResolver.ResolveTargets(effectiveConfiguration)
+            ? SceneGrpcTargetResolver.ResolveTargets(ResolveConfiguration(context))
             : [];
-
         var response = SceneGrpcResolutionMapper.ToResolveSceneResponse(new SceneResolveProjectionInput
         {
             Entry = authorized.Entry,
-            Resolution = canonical,
+            Resolution = SceneCatalog.ResolveEndpoints(authorized.Entry, baseUrl ?? string.Empty),
             SafeHttpBaseUrl = baseUrl,
             GrpcTargets = grpcTargets,
             EditionEntitled = authorized.EditionEntitled,
