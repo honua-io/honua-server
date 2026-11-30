@@ -98,13 +98,7 @@ public sealed class ManagedStoreConnectionSchemaTests(PostgresFixture fixture)
         var schema = await fixture.CreateIsolatedSchemaAsync("explicit_default_honua");
         try
         {
-            await using (var setup = await fixture.DataSource.OpenConnectionAsync())
-            await using (var command = setup.CreateCommand())
-            {
-                command.CommandText = $"CREATE TABLE \"{schema}\".features (objectid bigint);";
-                await command.ExecuteNonQueryAsync();
-            }
-
+            await CreateFeaturesTableAsync(schema);
             var serverConnectionString = new NpgsqlConnectionStringBuilder(fixture.ConnectionString)
             {
                 SearchPath = $"{schema},public"
@@ -119,26 +113,37 @@ public sealed class ManagedStoreConnectionSchemaTests(PostgresFixture fixture)
             await publishing.OpenAsync();
             await FluentActions.Awaiting(() => VerifyAsync(service, publishing)).Should().NotThrowAsync(
                 "explicit Database:Schema=honua leaves features on the connection search path just like unset");
-
-            var readTarget = typeof(PostgreSqlLayerPublishingService).GetMethod(
-                "ReadManagedCopyTargetAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            var pending = (Task)readTarget.Invoke(service, [CancellationToken.None])!;
-            await pending;
-            var target = pending.GetType().GetProperty("Result")!.GetValue(pending)!;
-
-            var validateTarget = typeof(PostgreSqlLayerPublishingService).GetMethod(
-                "ValidateManagedCopyTargetAsync", BindingFlags.Static | BindingFlags.NonPublic)!;
-            var fieldType = typeof(PostgreSqlLayerPublishingService).GetNestedType(
-                "LayerFieldInsert", BindingFlags.NonPublic)!;
-            var resolvedSchema = await (Task<string>)validateTarget.Invoke(
-                null, [publishing, Array.CreateInstance(fieldType, 0), target, CancellationToken.None])!;
-
-            resolvedSchema.Should().Be(schema);
+            (await ValidateManagedCopyAsync(service, publishing)).Should().Be(schema);
         }
         finally
         {
             await fixture.DropSchemaAsync(schema);
         }
+    }
+
+    private async Task CreateFeaturesTableAsync(string schema)
+    {
+        await using var setup = await fixture.DataSource.OpenConnectionAsync();
+        await using var command = setup.CreateCommand();
+        command.CommandText = $"CREATE TABLE \"{schema}\".features (objectid bigint);";
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private static async Task<string> ValidateManagedCopyAsync(
+        PostgreSqlLayerPublishingService service, NpgsqlConnection publishing)
+    {
+        var readTarget = typeof(PostgreSqlLayerPublishingService).GetMethod(
+            "ReadManagedCopyTargetAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var pending = (Task)readTarget.Invoke(service, [CancellationToken.None])!;
+        await pending;
+        var target = pending.GetType().GetProperty("Result")!.GetValue(pending)!;
+
+        var validateTarget = typeof(PostgreSqlLayerPublishingService).GetMethod(
+            "ValidateManagedCopyTargetAsync", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var fieldType = typeof(PostgreSqlLayerPublishingService).GetNestedType(
+            "LayerFieldInsert", BindingFlags.NonPublic)!;
+        return await (Task<string>)validateTarget.Invoke(
+            null, [publishing, Array.CreateInstance(fieldType, 0), target, CancellationToken.None])!;
     }
 
     private static PostgreSqlLayerPublishingService CreateService(
