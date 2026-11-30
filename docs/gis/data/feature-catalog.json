@@ -18615,7 +18615,7 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_WithSourceMetadataOverImportCaps_Returns400AndDoesNotCreateLayer",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_WithStandaloneSpdxLicense_ReturnsDerivedLicenseUrl",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishManagedCopy_FromUploadedData_WritesAndReadsTheSameRows",
-        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishManagedCopy_WithDifferentFeatureStoreSearchPath_IsRejected",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishManagedCopy_WithDifferentFeatureStoreSearchPath_WritesToManagedFeaturesTable",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishManagedEditableLayer_WithAttachments_SetsCanModifyTrueAndPassesFormValidation",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishMixedGeometry_ChosenFamily_ServesOnlyThatFamily",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishNamespace_ForeignConnectionMetadataRejectsAndRollsBackLayer",
