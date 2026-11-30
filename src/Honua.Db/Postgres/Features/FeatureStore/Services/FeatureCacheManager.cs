@@ -95,7 +95,7 @@ internal sealed class FeatureCacheManager : IFeatureCacheManager
     {
         _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _tableSchema = string.IsNullOrEmpty(schemaName) ? null : schemaName;
+        _tableSchema = global::Honua.Db.Postgres.Features.Infrastructure.PostgresSchemaConfiguration.ResolveFeatureStoreSchema(schemaName);
         _cacheIdentity = _tableSchema ?? string.Empty;
         _layerCatalogSchema = string.IsNullOrWhiteSpace(schemaName) ? "honua" : schemaName.Trim();
         var quotedSchema = global::Honua.Db.Postgres.Features.Infrastructure.SchemaSearchPath.ValidateAndQuote(_layerCatalogSchema);

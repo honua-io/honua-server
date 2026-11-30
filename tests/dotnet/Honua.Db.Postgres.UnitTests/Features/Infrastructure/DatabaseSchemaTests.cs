@@ -1,7 +1,15 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Reflection;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Db.Postgres.Features.Attachments;
+using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.Db.Postgres.Features.Infrastructure;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.ObjectPool;
+using NSubstitute;
 
 namespace Honua.Db.Postgres.Tests.Features.Infrastructure;
 
@@ -14,6 +22,25 @@ public sealed class DatabaseSchemaTests
         var tableName = DatabaseSchema.GetFeaturesTableName("tenant_01");
 
         tableName.Should().Be("\"tenant_01\".\"features\"");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("honua")]
+    [InlineData("  honua  ")]
+    public void GetFeaturesTableName_WithUnsetOrDefaultHonuaSchema_LeavesTableUnqualified(string? schemaName)
+    {
+        PostgresSchemaConfiguration.ResolveFeatureStoreSchema(schemaName).Should().BeNull();
+        DatabaseSchema.GetFeaturesTableName(schemaName).Should().Be("\"features\"");
+    }
+
+    [Fact]
+    public void GetFeaturesTableName_WithCaseDistinctHonuaSchema_QuotesSchemaAndTable()
+    {
+        PostgresSchemaConfiguration.ResolveFeatureStoreSchema("Honua").Should().Be("Honua");
+        DatabaseSchema.GetFeaturesTableName("Honua").Should().Be("\"Honua\".\"features\"");
     }
 
     [Theory]
@@ -37,4 +64,39 @@ public sealed class DatabaseSchemaTests
 
         action.Should().Throw<InvalidOperationException>();
     }
+
+    [Theory]
+    [InlineData(null, "features", null)]
+    [InlineData("honua", "features", null)]
+    [InlineData("custom_meta", "\"custom_meta\".features", "custom_meta")]
+    public void FeatureStoreComponents_ExplicitHonuaMatchesUnset_CustomSchemaQualifies(
+        string? configuredSchema, string expectedFeaturesTable, string? expectedCacheSchema)
+    {
+        var provider = Substitute.For<IAdoNetDatabaseConnectionProvider>();
+        var dataAccess = new FeatureDataAccess(new FeatureDataAccessDependencies(
+            provider,
+            new GeometryProcessor(),
+            Substitute.For<IFeatureCacheManager>(),
+            new DefaultObjectPoolProvider().Create(new DictionaryPooledObjectPolicy()),
+            null,
+            NullLogger<FeatureDataAccess>.Instance,
+            null,
+            null,
+            null,
+            configuredSchema));
+        var cacheManager = new FeatureCacheManager(provider, NullLogger<FeatureCacheManager>.Instance, configuredSchema);
+        var attachmentStore = new PostgresAttachmentStore(
+            provider,
+            fileStorage: null,
+            NullLogger<PostgresAttachmentStore>.Instance,
+            schemaName: configuredSchema,
+            schemaOptions: new AttachmentStoreSchemaOptions(configuredSchema ?? "honua", configuredSchema));
+
+        ReadPrivateField<string>(dataAccess, "_tableName").Should().Be(expectedFeaturesTable);
+        ReadPrivateField<string?>(cacheManager, "_tableSchema").Should().Be(expectedCacheSchema);
+        ReadPrivateField<string>(attachmentStore, "_featureTable").Should().Be(expectedFeaturesTable);
+    }
+
+    private static T ReadPrivateField<T>(object instance, string fieldName)
+        => (T)instance.GetType().GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(instance)!;
 }
