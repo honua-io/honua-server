@@ -4,6 +4,7 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using Grpc.Core;
+using Honua.Core.Features.FeatureStore.Services;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.WebUtilities;
 
@@ -12,16 +13,17 @@ namespace Honua.Server.Features.Protocols.Grpc;
 internal sealed class GrpcReplicaTokens(IDataProtectionProvider protection, string binding, DateTimeOffset now)
 {
     private const int PayloadLength = 34;
+    private const byte CheckpointKind = 3;
 
     internal string EncodePage(ReplicaPosition position) =>
-        Encode(position);
+        Encode((byte)position.Kind, position.ThroughGeneration, position.Cursor, position.MaximumObjectId);
 
-    internal string EncodeCheckpoint(long generation) => Encode(new ReplicaPosition(ReplicaTokenKind.Checkpoint, generation, 0));
+    internal string EncodeCheckpoint(long generation) => Encode(CheckpointKind, generation, 0, 0);
 
     internal ReplicaPosition DecodePage(string token)
     {
         var payload = Decode(token, PageToken);
-        return new ReplicaPosition((ReplicaTokenKind)payload[1], BinaryPrimitives.ReadInt64BigEndian(payload.AsSpan(10)),
+        return new ReplicaPosition((ReplicaReadKind)payload[1], BinaryPrimitives.ReadInt64BigEndian(payload.AsSpan(10)),
             BinaryPrimitives.ReadInt64BigEndian(payload.AsSpan(18)))
         {
             MaximumObjectId = BinaryPrimitives.ReadInt64BigEndian(payload.AsSpan(26))
@@ -31,15 +33,15 @@ internal sealed class GrpcReplicaTokens(IDataProtectionProvider protection, stri
     internal long DecodeCheckpoint(string token) =>
         BinaryPrimitives.ReadInt64BigEndian(Decode(token, CheckpointToken).AsSpan(10));
 
-    private string Encode(ReplicaPosition position)
+    private string Encode(byte kind, long throughGeneration, long cursor, long maximumObjectId)
     {
         var payload = new byte[PayloadLength];
         payload[0] = 1;
-        payload[1] = (byte)position.Kind;
+        payload[1] = kind;
         BinaryPrimitives.WriteInt64BigEndian(payload.AsSpan(2), now.ToUnixTimeSeconds());
-        BinaryPrimitives.WriteInt64BigEndian(payload.AsSpan(10), position.ThroughGeneration);
-        BinaryPrimitives.WriteInt64BigEndian(payload.AsSpan(18), position.Cursor);
-        BinaryPrimitives.WriteInt64BigEndian(payload.AsSpan(26), position.MaximumObjectId);
+        BinaryPrimitives.WriteInt64BigEndian(payload.AsSpan(10), throughGeneration);
+        BinaryPrimitives.WriteInt64BigEndian(payload.AsSpan(18), cursor);
+        BinaryPrimitives.WriteInt64BigEndian(payload.AsSpan(26), maximumObjectId);
         return WebEncoders.Base64UrlEncode(Protector().Protect(payload));
     }
 
@@ -54,7 +56,7 @@ internal sealed class GrpcReplicaTokens(IDataProtectionProvider protection, stri
         {
             var payload = Protector().Unprotect(WebEncoders.Base64UrlDecode(token));
             if (payload.Length != PayloadLength || payload[0] != 1 ||
-                !rules.Accepts((ReplicaTokenKind)payload[1]))
+                !rules.Accepts(payload[1]))
             {
                 throw new RpcException(rules.InvalidStatus);
             }
@@ -77,27 +79,13 @@ internal sealed class GrpcReplicaTokens(IDataProtectionProvider protection, stri
 
     private static readonly TokenRules PageToken = new(
         TimeSpan.FromHours(24),
-        kind => kind is ReplicaTokenKind.Snapshot or ReplicaTokenKind.Delta,
+        kind => kind is (byte)ReplicaReadKind.Snapshot or (byte)ReplicaReadKind.Delta,
         new Status(StatusCode.InvalidArgument, "Invalid or expired replica page token."));
 
     private static readonly TokenRules CheckpointToken = new(
         TimeSpan.FromDays(90),
-        kind => kind == ReplicaTokenKind.Checkpoint,
+        kind => kind == CheckpointKind,
         new Status(StatusCode.FailedPrecondition, "Invalid or expired replica checkpoint. Reinitialize the replica."));
 
-    private sealed record TokenRules(TimeSpan Lifetime, Func<ReplicaTokenKind, bool> Accepts, Status InvalidStatus);
-}
-
-internal enum ReplicaTokenKind : byte
-{
-    Snapshot = 1,
-    Delta = 2,
-    Checkpoint = 3
-}
-
-internal readonly record struct ReplicaPosition(ReplicaTokenKind Kind, long ThroughGeneration, long Cursor)
-{
-    internal long MaximumObjectId { get; init; }
-
-    internal bool IsSnapshot => Kind == ReplicaTokenKind.Snapshot;
+    private sealed record TokenRules(TimeSpan Lifetime, Func<byte, bool> Accepts, Status InvalidStatus);
 }
