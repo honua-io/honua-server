@@ -781,6 +781,7 @@ none POST /geospatial.v1.FeatureService/CommitAttachmentUpload
 none POST /geospatial.v1.FeatureService/DeleteAttachment
 none POST /geospatial.v1.FeatureService/DescribeLayer
 none POST /geospatial.v1.FeatureService/DescribeService
+none POST /geospatial.v1.FeatureService/DownloadReplicaPage
 none POST /geospatial.v1.FeatureService/GetAttachmentUrl
 none POST /geospatial.v1.FeatureService/ListAttachments
 none POST /geospatial.v1.FeatureService/QueryFeatures
@@ -798,6 +799,7 @@ none POST /geospatial.v1.ProcessService/SubmitJob
 none POST /geospatial.v1.ProcessService/ValidatePlan
 none POST /geospatial.v1.SceneService/GetScene
 none POST /geospatial.v1.SceneService/ListScenes
+none POST /geospatial.v1.SceneService/ResolveScene
 none POST /geospatial.v1.TileService/GetTile
 none POST /geospatial.v1.TileService/StreamTiles
 none POST /grpc.health.v1.Health/Check

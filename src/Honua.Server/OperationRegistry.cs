@@ -102,6 +102,7 @@ public static class OperationRegistry
         // gRPC FeatureService methods (geospatial.v1.FeatureService)
         new(Grpc, "geospatial.v1.FeatureService/QueryFeatures"),
         new(Grpc, "geospatial.v1.FeatureService/QueryFeaturesStream"),
+        new(Grpc, "geospatial.v1.FeatureService/DownloadReplicaPage"),
         new(Grpc, "geospatial.v1.FeatureService/ApplyEdits"),
         new(Grpc, "geospatial.v1.FeatureService/ApplyServiceEdits"),
         new(Grpc, "geospatial.v1.FeatureService/QueryRelatedRecords"),
@@ -134,6 +135,7 @@ public static class OperationRegistry
         // gRPC SceneService methods (geospatial.v1.SceneService)
         new(Grpc, "geospatial.v1.SceneService/ListScenes"),
         new(Grpc, "geospatial.v1.SceneService/GetScene"),
+        new(Grpc, "geospatial.v1.SceneService/ResolveScene"),
 
         // gRPC TileService methods (geospatial.v1.TileService)
         new(Grpc, "geospatial.v1.TileService/GetTile"),

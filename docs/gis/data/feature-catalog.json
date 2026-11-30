@@ -1432,6 +1432,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.Grpc.SceneGrpcResolveIntegrationTests.HttpResolve_ProtectedScene_RemainsUnchangedWithPostAccessSession",
         "Honua.Server.Tests.Features.Protocols.Scene.PublicSceneDiscoveryEndpointTests.ResolveScene_ForDowntownHonolulu_ReturnsHostedTilesetUrl",
         "Honua.Server.Tests.Features.Protocols.Scene.SceneDiscoveryRoleVisibilityTests.DescribeScene_RoleRestrictedScene_ForbiddenWithoutRole",
         "Honua.Server.Tests.Features.Protocols.Scene.SceneDiscoveryVisibilityTests.DescribeScene_ProtectedScene_FollowsAssetAccess",
@@ -5759,6 +5760,23 @@
         "Honua.Server.Tests.Features.Protocols.Grpc.GrpcIntegrationTests.GetAttachmentUrl_LocalFileStorage_ReturnsSignedServerLinkThatDownloads"
       ],
       "proof_ledger_surface": "attachment-signed-downloads",
+      "maturity": "implemented",
+      "capability": "ops.health"
+    },
+    {
+      "id": "get-api-v1-auth-session",
+      "route": "/api/v1/auth/session",
+      "method": "GET",
+      "family": "HTTP",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.Identity.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.NativeActorSession_ProvidesManagedKeyWorkflowActorWithoutPersonalIdentity",
+        "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.NativeActorSession_RejectsUnstableCredentialsAndWithholdsPrivateIdentityFromSharedActors",
+        "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.NativeActorSession_UsesAssignedWorkActorAndQualifiesPersonalSignIn",
+        "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.NativeActorSession_UsesConfiguredUserIdForDirectAndExchangedCredentials"
+      ],
+      "proof_ledger_surface": "workflow-actor-session",
       "maturity": "implemented",
       "capability": "ops.health"
     },
@@ -22580,6 +22598,8 @@
         "Honua.Server.Tests.Features.Assets.WorkTaskCrewAccessTests.Anonymous_IsRefusedEvenWhenTheServiceAllowsAnonymousWrites",
         "Honua.Server.Tests.Features.Assets.WorkTaskCrewAccessTests.Crew_ReportsStartsAndCompletesOwnWork_ButCannotPlan",
         "Honua.Server.Tests.Features.Assets.WorkTaskEndpointsTests.CreateTask_Anonymous_CannotWrite",
+        "Honua.Server.Tests.Features.Assets.WorkTaskEndpointsTests.CreateTask_AssetRequest_PreservesEmptyAndWhitespaceNotes",
+        "Honua.Server.Tests.Features.Assets.WorkTaskEndpointsTests.CreateTask_AssetRequest_PreservesNotesThroughReplayAndReads",
         "Honua.Server.Tests.Features.Assets.WorkTaskEndpointsTests.CreateTask_FromAsset_CopiesGeometryPinsFormAndReplaysOnce",
         "Honua.Server.Tests.Features.Assets.WorkTaskEndpointsTests.CreateTask_InvalidTargets_ReturnFieldErrors",
         "Honua.Server.Tests.Features.Assets.WorkTaskEndpointsTests.CreateTask_Reader_CannotWrite",
