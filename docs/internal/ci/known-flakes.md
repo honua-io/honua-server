@@ -17,15 +17,16 @@ annotates the outcome: `HONUA_SHARD_FLAKE_CANDIDATE` after a pass on retry,
 
 `Publish Flaky Test Quarantine` validates this evidence after same-repository CI and PR
 Gate runs. It runs trusted default-branch code and treats downloaded artifacts only as
-data. A pass-after-fail from a pull request that edits that test's own class file (including
-partial-class sibling files such as `ClassName.*.cs`) is skipped so a branch's own test
-change cannot quarantine that test on trunk; evidence from non-default-branch non-PR runs,
-or PR runs that cannot be tied to a single default-branch pull request with a complete file
-list, never relaxes gating. Each project/method has one deterministic issue, labelled
-`ci-flake`; an active quarantine additionally carries `ci-flake-quarantine`. These
-bot-authored issue bodies are the quarantine list. Closing an issue removes its exclusion
-immediately on the next snapshot. Fix the underlying test and close its issue; do not renew
-an active expiry.
+data. A pass-after-fail from a pull request that edits that test's own class file (matched
+by filename, trunk class declaration, or diff patch, failing closed when a new project file
+has no inspectable patch) is skipped so a branch's own test change cannot quarantine that
+test on trunk; evidence from non-default-branch non-PR runs, or PR runs that cannot be tied
+to a single default-branch pull request whose head SHA still matches the evidence revision
+with a complete file list, never relaxes gating. Each project/method has one deterministic
+issue, labelled `ci-flake`; an active quarantine additionally carries `ci-flake-quarantine`.
+These bot-authored issue bodies are the quarantine list. Closing an issue removes its
+exclusion immediately on the next snapshot. Fix the underlying test and close its issue; do
+not renew an active expiry.
 
 `scripts/ci/validate-flake-quarantine.py` enforces at most 25 active methods, literal
 project-scoped identities, and a maximum 14-day lifetime. Expired entries automatically

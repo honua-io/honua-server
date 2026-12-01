@@ -537,9 +537,14 @@ class PublisherTests(unittest.TestCase):
     def test_pr_local_class_file_edit_skips_only_edited_test_class(self):
         edited = dict(project=PROJECT, test='Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.Stream_Revoked')
         nested = dict(project=PROJECT, test='Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests+Nested.Case')
+        mismatched = dict(project='tests/dotnet/Honua.Db.Postgres.Tests/Honua.Db.Postgres.Tests.csproj',
+                          test='Honua.Db.Postgres.Tests.PostgresStorageMappedFeatureReaderEncodedFormatsIntegrationTests.ReadFeatures')
         unrelated = dict(project=PROJECT, test='Honua.Server.Tests.Features.Wfs.OtherTests.UnrelatedFlake')
-        candidates = {publisher.title(item): item for item in (edited, nested, unrelated)}
-        changed = frozenset({'tests/dotnet/Honua.Server.Tests/Features/Streaming/FeatureStreamEndpointsTests.Authorization.cs'})
+        candidates = {publisher.title(item): item for item in (edited, nested, mismatched, unrelated)}
+        changed = {
+            'tests/dotnet/Honua.Server.Tests/Features/Streaming/FeatureStreamEndpointsTests.Authorization.cs': None,
+            'tests/dotnet/Honua.Db.Postgres.Tests/PostgresStorageMappedFeatureReader.NativeAttributesIntegrationTests.cs': None,
+        }
         with patch.object(publisher, 'candidate_entries', return_value=candidates), \
                 patch.object(publisher, 'ensure_labels'), \
                 patch.object(publisher, 'issues', return_value=[]), \
@@ -549,6 +554,18 @@ class PublisherTests(unittest.TestCase):
             publisher.publish(Path('.'), changed_files=changed)
         self.assertEqual(1, api.call_count)
         self.assertEqual(publisher.title(unrelated), api.call_args.args[1]['title'])
+
+    def test_pr_local_guard_matches_patch_declaration_and_fails_closed_without_patch(self):
+        guard = module('guard', 'quarantine_pr_guard.py')
+        candidate = dict(project=PROJECT, test='Honua.Server.Tests.CustomTests.Flaky')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertTrue(guard.test_class_edited(
+                candidate, {'tests/dotnet/Honua.Server.Tests/NewPartial.cs': '+public partial class CustomTests {}'}, root))
+            self.assertFalse(guard.test_class_edited(
+                candidate, {'tests/dotnet/Honua.Server.Tests/NewOther.cs': '+public class OtherTests {}'}, root))
+            self.assertTrue(guard.test_class_edited(
+                candidate, {'tests/dotnet/Honua.Server.Tests/UnmappedNew.cs': None}, root))
 
 
 class GitHubApiTests(unittest.TestCase):

@@ -1014,9 +1014,11 @@ evidence avoids waiting behind months of empty runs; processed versions do not s
 either allocation again. Deferred evidence remains behind the watermark.
 Source completion and attempt identity are rechecked after artifact discovery; a racing
 rerun is deferred without consuming its artifacts. Non-default-branch non-PR runs and
-pull-request runs that cannot be tied to a single default-branch PR with a complete changed-file
+pull-request runs that cannot be tied to a single default-branch PR whose head SHA still
+matches the evidence revision (rechecked after listing files) with a complete changed-file
 list never publish exclusions. For a tied pull request, pass-after-fail candidates whose own
-test class files (`<Class>.cs` or `<Class>.*.cs`) are modified by that PR are skipped so a
+test class files (matched by filename, trunk class declaration, or diff patch, failing closed
+when an unmapped project `.cs` file lacks a patch) are modified by that PR are skipped so a
 branch's own regression cannot quarantine a test on trunk. Its update watermark retains a
 five-minute overlap and never passes the oldest deferred run, including runs with equal
 timestamps. Remaining evidence stays discoverable for the next scheduled or manual sweep.

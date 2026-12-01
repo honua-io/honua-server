@@ -10,8 +10,12 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from quarantine_pr_guard import resolve_run_changed_files
 
 SPEC = importlib.util.spec_from_file_location('quarantine_publisher', Path(__file__).with_name('quarantine-issues.py'))
 PUBLISHER = importlib.util.module_from_spec(SPEC)
@@ -27,7 +31,6 @@ INVENTORY_WORKERS = 8
 # New CI and PR Gate runs change a history's total mid-scan; restart a bounded number of times.
 INVENTORY_ATTEMPTS = 3
 PAGE_SIZE = 100
-MAX_PR_FILE_PAGES = 30
 MAX_BATCH_RUNS = 25
 MAX_ZIP_BYTES = 256 * 1024 * 1024
 MAX_EXPANDED_BYTES = 1024 * 1024 * 1024
@@ -232,59 +235,11 @@ def newest_shards(artifacts):
     return [item[1] for item in shards.values()]
 
 
-def pull_request_number(run):
-    default = os.environ['QUARANTINE_DEFAULT_BRANCH']
-    prs = [pr for pr in (run.get('pull_requests') or []) if isinstance(pr, dict)]
-    if not prs and run.get('head_sha'):
-        repo = os.environ['GITHUB_REPOSITORY']
-        listed = api(f'commits/{run["head_sha"]}/pulls')
-        prs = [pr for pr in listed if isinstance(pr, dict)
-               and (pr.get('head') or {}).get('repo', {}).get('full_name') == repo]
-    if len(prs) != 1:
-        return None
-    pr = prs[0]
-    number = pr.get('number')
-    base_ref = (pr.get('base') or {}).get('ref')
-    if type(number) is not int or number < 1 or (base_ref and base_ref != default):
-        return None
-    return number
-
-
-def _entry_paths(entry):
-    if not isinstance(entry, dict):
-        return ()
-    return tuple(entry[key] for key in ('filename', 'previous_filename')
-                 if isinstance(entry.get(key), str) and entry[key])
-
-
-def pull_request_changed_files(pr_number):
-    changed = set()
-    for page in range(1, MAX_PR_FILE_PAGES + 1):
-        batch = api(f'pulls/{pr_number}/files?per_page={PAGE_SIZE}&page={page}')
-        if not isinstance(batch, list):
-            return None
-        for entry in batch:
-            changed.update(_entry_paths(entry))
-        if len(batch) < PAGE_SIZE:
-            return frozenset(changed)
-    return None
-
-
 def resolve_changed_files(run):
-    default = os.environ['QUARANTINE_DEFAULT_BRANCH']
-    event = run.get('event')
-    if event != 'pull_request':
-        if run.get('head_branch') == default:
-            return frozenset()
-        print(f'Skipping run {run["id"]}: non-default-branch {event or "unknown"} run cannot relax gating', flush=True)
-        return None
-    pr_number = pull_request_number(run)
-    if pr_number is None:
-        print(f'Skipping run {run["id"]}: PR evidence cannot be tied to one default-branch pull request', flush=True)
-        return None
-    changed = pull_request_changed_files(pr_number)
+    config = {'default_branch': os.environ['QUARANTINE_DEFAULT_BRANCH'], 'repo': os.environ['GITHUB_REPOSITORY']}
+    changed = resolve_run_changed_files(run, api, config)
     if changed is None:
-        print(f'Skipping run {run["id"]}: PR #{pr_number} changed file inventory is incomplete', flush=True)
+        print(f'Skipping run {run["id"]}: evidence is not tied to default branch or a matching PR head', flush=True)
     return changed
 
 
