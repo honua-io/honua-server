@@ -134,6 +134,24 @@ The baseline-bump cadence is scheduled quarterly via `/schedule`. Don't bump
 baselines as part of an unrelated feature PR — that hides regressions inside
 unrelated review.
 
+### Reviewed WMS format and OGC Features discovery count reconciliation (2026-12-01)
+
+Nightly run [46501170365](https://github.com/honua-io/honua-server/actions/runs/46501170365)
+at `fe8f8dfbe50690e588434472c2b85e9b27440610` reported six measured-count increases across
+OpenLayers (`js/ogc-features`) and OWSLib (`py-owslib/ogc-features`, `py-owslib/wms`):
+
+- `js/ogc-features` `CERT-DISC-01` and `py-owslib/ogc-features` `NB-OWS-OAF-CONF-01`:
+  `21 -> 25` conformance classes after PR #9878 (`34679045e1`) added CQL2 spatial and
+  geodesic `S_DWITHIN` classes and PR #9881 (`7a9fd412a9`) added OGC Features aggregation.
+- `py-owslib/ogc-features` `NB-OWS-OAF-LAND-02`: `15 -> 16` OpenAPI paths after PR #9881
+  (`7a9fd412a9`) added `/collections/{collectionId}/aggregate`.
+- `py-owslib/wms` `NB-OWS-WMS-CAP-05` (`5 -> 8`), `NB-OWS-WMS-MAP-01` (`2 -> 4`), and
+  `NB-OWS-WMS-GFI-02` (`3 -> 4`): PR #7005 (`e1e3c71329`) added `image/png8` and
+  `image/webp` to WMS GetMap and `text/html` to GetFeatureInfo.
+
+Only those six cases' `measured_count` values and descriptive notes are reconciled; passing
+statuses and strict measurement checks remain unchanged.
+
 ### Reviewed VectorTileServer catalog count reconciliation (2026-11-27)
 
 Nightly run [46055517009](https://github.com/honua-io/honua-server/actions/runs/46055517009)
