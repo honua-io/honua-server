@@ -38,61 +38,69 @@ def _normalize_location(location: Any, fallback_uri: str) -> tuple[dict[str, Any
         return _default_location(fallback_uri), 1
     physical = location.get("physicalLocation")
     if not isinstance(physical, dict):
-        location["physicalLocation"] = _default_location(fallback_uri)["physicalLocation"]
-        return location, 1
+        updated_loc = {**location, "physicalLocation": _default_location(fallback_uri)["physicalLocation"]}
+        return updated_loc, 1
     artifact = physical.get("artifactLocation")
     if not isinstance(artifact, dict):
-        physical["artifactLocation"] = {"uri": fallback_uri, "uriBaseId": "ROOTPATH"}
-        return location, 1
+        new_physical = {**physical, "artifactLocation": {"uri": fallback_uri, "uriBaseId": "ROOTPATH"}}
+        return {**location, "physicalLocation": new_physical}, 1
     uri = artifact.get("uri")
     if isinstance(uri, str) and uri.strip():
-        return location, 0
-    artifact["uri"] = fallback_uri
-    artifact.setdefault("uriBaseId", "ROOTPATH")
-    return location, 1
+        return dict(location), 0
+    new_artifact = {**artifact, "uri": fallback_uri, "uriBaseId": artifact.get("uriBaseId") or "ROOTPATH"}
+    return {**location, "physicalLocation": {**physical, "artifactLocation": new_artifact}}, 1
 
 
-def _normalize_result(result: Any, fallback_uri: str) -> int:
+def _normalize_result(result: Any, fallback_uri: str) -> tuple[Any, int]:
     if not isinstance(result, dict):
-        return 0
+        return result, 0
     locations = result.get("locations")
     if not isinstance(locations, list) or not locations:
-        result["locations"] = [_default_location(fallback_uri)]
-        return 1
+        return {**result, "locations": [_default_location(fallback_uri)]}, 1
     updated = 0
     normalized: list[dict[str, Any]] = []
     for entry in locations:
         fixed, count = _normalize_location(entry, fallback_uri)
         normalized.append(fixed)
         updated += count
-    result["locations"] = normalized
-    return updated
+    return {**result, "locations": normalized}, updated
 
 
-def normalize_sarif_document(document: dict[str, Any], fallback_uri: str) -> int:
-    """Populate missing or blank artifactLocation URIs in-place; return update count."""
+def _normalize_run(run: Any, fallback_uri: str) -> tuple[Any, int]:
+    if not isinstance(run, dict) or not isinstance(run.get("results"), list):
+        return run, 0
+    updated = 0
+    normalized_results: list[Any] = []
+    for result in run["results"]:
+        fixed, count = _normalize_result(result, fallback_uri)
+        normalized_results.append(fixed)
+        updated += count
+    return {**run, "results": normalized_results}, updated
+
+
+def normalize_sarif_document(document: dict[str, Any], fallback_uri: str) -> tuple[dict[str, Any], int]:
+    """Return a copy of the SARIF document with blank artifactLocation URIs populated."""
     uri = fallback_uri.strip()
     if not uri:
         raise ValueError("fallback_uri must be a non-empty relative path")
     runs = document.get("runs")
     if not isinstance(runs, list):
-        return 0
+        return dict(document), 0
     updated = 0
+    normalized_runs: list[Any] = []
     for run in runs:
-        results = run.get("results") if isinstance(run, dict) else None
-        if not isinstance(results, list):
-            continue
-        for result in results:
-            updated += _normalize_result(result, uri)
-    return updated
+        fixed, count = _normalize_run(run, uri)
+        normalized_runs.append(fixed)
+        updated += count
+    return {**document, "runs": normalized_runs}, updated
 
 
 def normalize_sarif_file(input_path: Path, fallback_uri: str, output_path: Path | None = None) -> int:
     """Read, normalize, and write a SARIF file; return number of locations updated."""
     document = json.loads(input_path.read_text(encoding="utf-8"))
-    updated = normalize_sarif_document(document, fallback_uri)
+    normalized, updated = normalize_sarif_document(document, fallback_uri)
     target = output_path or input_path
-    target.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    target.write_text(json.dumps(normalized, indent=2) + "\n", encoding="utf-8")
     return updated
 
 
