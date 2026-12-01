@@ -124,7 +124,8 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
                 _migrations.ConfiguredSchemaAdoptionMigration,
                 attachmentSchema, _migrations.Attachments,
                 _migrations.ResidentTables, _migrations.ConfiguredRegistryAdoptionMigration, registrySchema,
-                _migrations.ConfiguredFeatureStoreAdoptionMigration);
+                _migrations.ConfiguredFeatureStoreAdoptionMigration,
+                _migrations.ConfiguredFeatureStoreMetadataAdoptionMigration);
             var journalIsNonEmpty = JournalIsNonEmpty(upgrader);
             var readerVerified = await VerifyReaderCompatibilityAsync(
                 upgrader, migrationsAssembly, usesCanonicalMigrationRoots, connection,
@@ -334,7 +335,8 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
                 _migrations.ConfiguredSchemaAdoptionMigration,
                 attachmentSchema, _migrations.Attachments,
                 _migrations.ResidentTables, _migrations.ConfiguredRegistryAdoptionMigration, registrySchema,
-                _migrations.ConfiguredFeatureStoreAdoptionMigration);
+                _migrations.ConfiguredFeatureStoreAdoptionMigration,
+                _migrations.ConfiguredFeatureStoreMetadataAdoptionMigration);
             var upgrader = CreateUpgrader();
             var journalIsNonEmpty = JournalIsNonEmpty(upgrader);
             var readerVerified = await VerifyReaderCompatibilityAsync(
@@ -563,7 +565,8 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
         IReadOnlyList<HonuaResidentTableBinding>? residentTableBindings = null,
         string? configuredRegistryAdoptionMigration = null,
         string? registrySchema = null,
-        string? configuredFeatureStoreAdoptionMigration = null)
+        string? configuredFeatureStoreAdoptionMigration = null,
+        string? configuredFeatureStoreMetadataAdoptionMigration = null)
     {
         var connectionManager = new LockTimeoutConnectionManager(
             new PostgresqlConnectionManager(connectionString),
@@ -597,7 +600,8 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
                     (includeConfiguredSchemaAdoption ||
                      (!string.Equals(name, configuredSchemaAdoptionMigration, StringComparison.Ordinal) &&
                       !string.Equals(name, configuredRegistryAdoptionMigration, StringComparison.Ordinal) &&
-                      !string.Equals(name, configuredFeatureStoreAdoptionMigration, StringComparison.Ordinal))));
+                      !string.Equals(name, configuredFeatureStoreAdoptionMigration, StringComparison.Ordinal) &&
+                      !string.Equals(name, configuredFeatureStoreMetadataAdoptionMigration, StringComparison.Ordinal))));
             IScriptProvider schemaBoundProvider = bindsResidentTablesToHonua && residentTableBindings is { Count: > 0 }
                 ? new HonuaResidentTableScriptProvider(provider, residentTableBindings)
                 : provider;
