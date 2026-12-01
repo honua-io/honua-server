@@ -159,8 +159,33 @@ def repeats_evidence(issue, run_url):
     return already_known
 
 
-def publish(directory):
-    candidates = candidate_entries(directory)
+def class_file_edited(test, changed_files):
+    if '.' not in test:
+        return True
+    class_name = test.rsplit('.', 1)[0].rsplit('.', 1)[-1].split('+', 1)[0].lower()
+    if not class_name:
+        return True
+    for changed in changed_files:
+        name = Path(changed).name.lower()
+        if name == f'{class_name}.cs' or (name.startswith(f'{class_name}.') and name.endswith('.cs')):
+            return True
+    return False
+
+
+def filter_pr_local(candidates, changed_files):
+    if not changed_files:
+        return candidates
+    eligible = {}
+    for key, entry in candidates.items():
+        if class_file_edited(entry['test'], changed_files):
+            print(f'Skipping PR-local flake candidate {entry["test"]}: PR edits its test class file', flush=True)
+            continue
+        eligible[key] = entry
+    return eligible
+
+
+def publish(directory, changed_files=None):
+    candidates = filter_pr_local(candidate_entries(directory), changed_files)
     if not candidates:
         return
     ensure_labels()

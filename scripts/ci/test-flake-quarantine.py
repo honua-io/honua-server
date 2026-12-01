@@ -534,6 +534,22 @@ class PublisherTests(unittest.TestCase):
         issue['body'] = publisher.issue_body(candidate, 'https://example.com/new-run')
         self.assertEqual(1, self.publish([], [issue]).call_count)
 
+    def test_pr_local_class_file_edit_skips_only_edited_test_class(self):
+        edited = dict(project=PROJECT, test='Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.Stream_Revoked')
+        nested = dict(project=PROJECT, test='Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests+Nested.Case')
+        unrelated = dict(project=PROJECT, test='Honua.Server.Tests.Features.Wfs.OtherTests.UnrelatedFlake')
+        candidates = {publisher.title(item): item for item in (edited, nested, unrelated)}
+        changed = frozenset({'tests/dotnet/Honua.Server.Tests/Features/Streaming/FeatureStreamEndpointsTests.Authorization.cs'})
+        with patch.object(publisher, 'candidate_entries', return_value=candidates), \
+                patch.object(publisher, 'ensure_labels'), \
+                patch.object(publisher, 'issues', return_value=[]), \
+                patch.object(publisher, 'current_entries', return_value=[]), \
+                patch.dict(os.environ, {'GITHUB_REPOSITORY': 'example/repo', 'QUARANTINE_EVIDENCE_URL': 'https://example.com/run'}), \
+                patch.object(publisher, 'api') as api:
+            publisher.publish(Path('.'), changed_files=changed)
+        self.assertEqual(1, api.call_count)
+        self.assertEqual(publisher.title(unrelated), api.call_args.args[1]['title'])
+
 
 class GitHubApiTests(unittest.TestCase):
     ENDPOINT = 'repos/example/repo/issues?labels=ci-flake-quarantine'

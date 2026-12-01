@@ -207,7 +207,44 @@ class SweepTests(unittest.TestCase):
             sweep.publish_run(source(), [artifact(42)], set())
         self.assertEqual('42', download.call_args.args[1].name)
         self.assertEqual(1, publish.call_count)
+        self.assertEqual(frozenset(), publish.call_args.kwargs['changed_files'])
         self.assertTrue(os.environ['QUARANTINE_EVIDENCE_URL'].endswith('/runs/10/attempts/1'))
+
+    def test_pr_run_passes_pr_changed_files_and_rejects_untied_or_non_default_runs(self):
+        pr_run = {**source(event='pull_request', pull_requests=[dict(number=9317, base=dict(ref='trunk'))]),
+                  'head_branch': 'feat/stream'}
+        files = [dict(filename='tests/FeatureStreamEndpointsTests.Authorization.cs', previous_filename='tests/Old.cs')]
+        with patch.object(sweep, 'api', return_value=files), \
+                patch.object(sweep, 'download'), patch.object(sweep.PUBLISHER, 'publish') as publish:
+            sweep.publish_run(pr_run, [artifact(50)], set())
+        self.assertEqual(frozenset({'tests/FeatureStreamEndpointsTests.Authorization.cs', 'tests/Old.cs'}),
+                         publish.call_args.kwargs['changed_files'])
+
+        rejected = [
+            {**source(event='push'), 'head_branch': 'feat/branch'},
+            {**source(event='pull_request', pull_requests=[]), 'head_branch': 'feat/branch'},
+            {**source(event='pull_request',
+                      pull_requests=[dict(number=1, base=dict(ref='trunk')), dict(number=2, base=dict(ref='trunk'))]),
+             'head_branch': 'feat/branch'},
+            {**source(event='pull_request', pull_requests=[dict(number=3, base=dict(ref='release/2026.1'))]),
+             'head_branch': 'feat/branch'},
+        ]
+        for run in rejected:
+            with self.subTest(run=run), patch.object(sweep, 'download') as download, \
+                    patch.object(sweep.PUBLISHER, 'publish') as publish:
+                sweep.publish_run(run, [artifact(51)], set())
+            download.assert_not_called()
+            publish.assert_not_called()
+
+    def test_pr_run_with_truncated_file_list_fails_closed(self):
+        pr_run = {**source(event='pull_request', pull_requests=[dict(number=9999, base=dict(ref='trunk'))]),
+                  'head_branch': 'feat/huge'}
+        full_page = [dict(filename=f'file_{i}.cs') for i in range(sweep.PAGE_SIZE)]
+        with patch.object(sweep, 'api', return_value=full_page), \
+                patch.object(sweep, 'download') as download, patch.object(sweep.PUBLISHER, 'publish') as publish:
+            sweep.publish_run(pr_run, [artifact(52)], set())
+        download.assert_not_called()
+        publish.assert_not_called()
 
 
 class CheckpointTests(unittest.TestCase):
