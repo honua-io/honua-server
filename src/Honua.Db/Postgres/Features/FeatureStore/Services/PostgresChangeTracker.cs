@@ -22,7 +22,7 @@ internal sealed class PostgresChangeTracker : IChangeTracker
     public async Task<long> GetCurrentGenerationAsync(CancellationToken cancellationToken = default)
     {
         // The sequence includes uncommitted and rolled-back allocations. The committed prefix
-        // (migration 228) covers them once their writers finish; wait briefly for writers that
+        // (migration 241) covers them once their writers finish; wait briefly for writers that
         // were in flight, so a caller sees changes committed before it asked.
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         return await FeatureChangePrefix.SettleAndReadHorizonAsync(connection, cancellationToken).ConfigureAwait(false);

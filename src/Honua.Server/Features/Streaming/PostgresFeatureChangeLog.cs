@@ -31,7 +31,7 @@ internal sealed class PostgresFeatureChangeLog(
     private const string ChangesTable = "honua.feature_changes";
     private const string OutboxTable = "honua.feature_change_outbox";
 
-    // The committed horizon (migrations 213 and 228). Writers commit out of generation order, so
+    // The committed horizon (migrations 213 and 241). Writers commit out of generation order, so
     // cursor reads stop at the published prefix and never pass an uncommitted lower generation.
     private const string ReadHorizon = "honua.feature_change_read_horizon()";
     private readonly Lock _windowGate = new();

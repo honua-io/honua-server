@@ -6,10 +6,10 @@ for sync, replica registration, version ancestors, alerts, temporal history and 
 streaming. Readers that inspect changes for upload conflicts still inspect committed
 changes; those probes do not advance a download cursor.
 
-Migration 228 activates the committed prefix. Before it, both feature-writer triggers took
+Migration 241 activates the committed prefix. Before it, both feature-writer triggers took
 one exclusive advisory lock from `nextval` through commit, which serialized every feature
 write in the database and kept `MAX(generation)` gap-free. Rolling deployment with an
-older reader is not supported, so 228 replaces the
+older reader is not supported, so 241 replaces the
 function bodies directly.
 
 ## Writers

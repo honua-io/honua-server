@@ -164,7 +164,7 @@ and neither a trigger nor a caller passes a TTL.
 ### 5.2 Ordering guarantees
 - `features`: one total order by `generation`. Writers allocate under the shared lock
   `pg_advisory_xact_lock_shared(144047712, 0)`, held to commit, and may commit out of generation
-  order. Readers stop at the published committed prefix (migration 228,
+  order. Readers stop at the published committed prefix (migration 241,
   `feature-change-horizon-rollout.md`), so no row with a lower generation becomes readable after a
   higher one. Generations have gaps (rollbacks, branch rows), so positions mean "after N", never
   "the Nth".

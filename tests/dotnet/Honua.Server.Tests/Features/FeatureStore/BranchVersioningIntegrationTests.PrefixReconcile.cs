@@ -13,7 +13,7 @@ using Npgsql;
 
 namespace Honua.Server.Tests.Features.FeatureStore;
 
-// Reconcile against the committed prefix (migration 228): a live DEFAULT row that still equals the
+// Reconcile against the committed prefix (migration 241): a live DEFAULT row that still equals the
 // overlay base is not a conflict, and while an unrelated DEFAULT writer holds the prefix back the
 // analysis reads the state its own snapshot sees.
 public sealed partial class BranchVersioningIntegrationTests

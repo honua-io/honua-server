@@ -465,7 +465,7 @@ internal sealed partial class PostgresVersionManager
         var transaction = (NpgsqlTransaction)dbTransaction;
         await using var transactionScope = transaction;
 
-        // The ancestor this reconcile records is the published prefix (migration 228): every generation
+        // The ancestor this reconcile records is the published prefix (migration 241): every generation
         // at or below it has committed or rolled back, so an in-flight lower one is never skipped. A
         // change analysed above it is seen again by the next reconcile, where a resolved one matches its
         // rebased base and a pending one is still pending.

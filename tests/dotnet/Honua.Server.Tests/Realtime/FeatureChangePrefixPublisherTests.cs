@@ -17,7 +17,7 @@ public sealed class FeatureChangePrefixPublisherTests(FeatureChangeDatabaseFixtu
     : IClassFixture<FeatureChangeDatabaseFixture>, IAsyncLifetime
 {
     private const string PublishSql = "SELECT honua.publish_feature_change_prefix()";
-    // The writer-trigger contract from migration 228: hold the shared generation lock before nextval.
+    // The writer-trigger contract from migration 241: hold the shared generation lock before nextval.
     private const string AllocateSql = """
         SELECT pg_advisory_xact_lock_shared(144047712, 0);
         INSERT INTO honua.feature_changes (generation, layer_id, objectid, operation, changed_at)

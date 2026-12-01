@@ -8,7 +8,7 @@ using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
-// Advances the committed feature-change prefix (migration 228) that
+// Advances the committed feature-change prefix (migration 241) that
 // honua.feature_change_read_horizon() returns. Readers advance it themselves, so the horizon
 // never depends on a background publisher being hosted for the database.
 internal static class FeatureChangePrefix

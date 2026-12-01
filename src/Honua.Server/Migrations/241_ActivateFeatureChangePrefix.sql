@@ -1,7 +1,7 @@
 -- Copyright (c) Honua. All rights reserved.
 -- Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
--- Migration: 228_ActivateFeatureChangePrefix.sql
+-- Migration: 241_ActivateFeatureChangePrefix.sql
 -- Description: Feature-change writers stop serializing on one global lock. Each writer takes the
 --              generation lock in SHARED mode before nextval and holds it through commit, so
 --              writers on any layer run concurrently and may commit out of generation order.

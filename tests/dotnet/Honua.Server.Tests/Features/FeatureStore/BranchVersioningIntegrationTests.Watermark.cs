@@ -89,7 +89,7 @@ public sealed partial class BranchVersioningIntegrationTests
 
     private async Task AssertAllocationHoldsWriterLockBeforeNextvalAsync(string functionName)
     {
-        // The publisher fences on holders of the shared writer lock (migration 228), so the lock
+        // The publisher fences on holders of the shared writer lock (migration 241), so the lock
         // has to precede nextval inside the trigger. The definition order covers that window.
         const string sql = """
             SELECT strpos(definition, 'pg_current_xact_id()') AS assigned,

@@ -24,7 +24,7 @@ namespace Honua.Server.Tests.Realtime;
 public sealed class FeatureChangeReadHorizonTests(FeatureChangeDatabaseFixture database)
     : IClassFixture<FeatureChangeDatabaseFixture>
 {
-    // Migration 228's body: the published committed prefix.
+    // Migration 241's body: the published committed prefix.
     private const string MigratedBody = """
         CREATE OR REPLACE FUNCTION honua.feature_change_read_horizon()
         RETURNS BIGINT LANGUAGE sql STABLE
