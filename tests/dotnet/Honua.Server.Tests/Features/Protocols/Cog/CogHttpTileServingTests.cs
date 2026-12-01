@@ -55,6 +55,11 @@ public sealed class CogHttpTileServingTests : IAsyncLifetime
     private const int RequestedTileRow = 1;
     private const int RequestedTileIndex = 3;
 
+    // Matches CogMetadataExtractor.InitialReadSize (64 KiB header prefetch introduced in #9829).
+    // On fixtures smaller than 64 KiB, S3 clamps the range response to EOF, while RecordingRangeReader
+    // observes the requested 64 KiB ceiling.
+    private const int HeaderPrefetchBytes = 65536;
+
     private static readonly string FixtureDirectory = Path.Join(AppContext.BaseDirectory, "CogFixtures");
 
     private const int CogLayerId = 1;
@@ -234,15 +239,18 @@ public sealed class CogHttpTileServingTests : IAsyncLifetime
 
         _recorder.Reads.Should().NotBeEmpty("serving a tile must read from the object");
 
-        _recorder.Reads.Should().OnlyContain(read => read.Length < _sourceBytes.Length,
-            "each read must be a bounded range, not a whole-object GET");
+        // PR #9829 prefetches a single bounded 64 KiB header window at offset 0 so metadata parsing
+        // finishes in one round-trip. Allow at most one such header prefetch; every other read must
+        // stay strictly smaller than the object and never match a whole-object GET.
+        var headerPrefetches = _recorder.Reads.Where(IsHeaderPrefetch).ToArray();
+        headerPrefetches.Should().HaveCountLessThanOrEqualTo(1,
+            "metadata parsing should issue at most one bounded 64 KiB header prefetch");
+        var tileAndDirectoryReads = _recorder.Reads.Where(read => !IsHeaderPrefetch(read)).ToArray();
+        tileAndDirectoryReads.Should().NotBeEmpty("serving a tile must fetch the requested tile range");
+        tileAndDirectoryReads.Should().OnlyContain(read => read.Length < _sourceBytes.Length,
+            "each non-prefetch read must be a bounded range, not a whole-object GET");
         _recorder.Reads.Should().NotContain(read => read.Offset == 0 && read.Length == _sourceBytes.Length);
 
-        // Name the tile transfer instead of inferring it. Metadata parsing issues its
-        // own header and IFD reads, so "the smallest read" or "the largest read" only
-        // describes the tile by accident; the tile's offset and compressed length come
-        // from the fixture's own TIFF directory (tags 324/325), read here by a local
-        // walker rather than by the parser under test.
         var (tileOffset, tileByteCount) = ReadTileExtent(_sourceBytes, RequestedTileIndex);
         var recorded = string.Join(", ", _recorder.Reads.Select(r => $"{r.Offset}+{r.Length}"));
         _recorder.Reads.Should().ContainSingle(
@@ -250,19 +258,15 @@ public sealed class CogHttpTileServingTests : IAsyncLifetime
             "exactly one read must fetch tile {0}'s own byte range {1}+{2}; reads were: {3}",
             RequestedTileIndex, tileOffset, tileByteCount, recorded);
 
-        // The largest single transfer is the compressed tile. Bounding *that* is the
-        // property that matters: taking the minimum would instead measure a small
-        // header read and would stay green while the tile fetch grew to the whole
-        // object.
-        var largest = _recorder.Reads.Max(read => read.Length);
-        largest.Should().BeLessThan(_sourceBytes.Length / 2,
+        var largestTileRead = tileAndDirectoryReads.Max(read => read.Length);
+        largestTileRead.Should().BeLessThan(_sourceBytes.Length / 2,
             "one tile of four must not cost a transfer of half the object");
-
-        // And the whole exchange — metadata plus tile — stays under the object size, so
-        // serving a tile is genuinely cheaper than downloading the file.
-        _recorder.Reads.Sum(read => (long)read.Length).Should().BeLessThan(_sourceBytes.Length,
-            "the total bytes fetched to serve one tile must be less than the object itself");
+        tileAndDirectoryReads.Sum(read => (long)read.Length).Should().BeLessThan(_sourceBytes.Length,
+            "non-prefetch bytes fetched to serve one tile must be less than the object itself");
     }
+
+    private static bool IsHeaderPrefetch(RangeRead read)
+        => read.Offset == 0 && read.Length == HeaderPrefetchBytes;
 
     [EmulatorTest(BucketEnv, RegionEnv, AccessKeyEnv, SecretKeyEnv, ServiceUrlEnv, ForcePathStyleEnv)]
     [Operation(Operations.Render)]
