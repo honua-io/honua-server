@@ -306,9 +306,9 @@
       "test_case_id": "NB-OWS-OAF-LAND-02",
       "status": "pass",
       "duration_ms": null,
-      "measured_count": 15,
+      "measured_count": 16,
       "measured_delta": null,
-      "notes": "Features.api() resolved the service-desc link to an OpenAPI 3.0.3 document describing 15 paths, including the landing page, collections, single collection and collection items resources.",
+      "notes": "Features.api() resolved the service-desc link to an OpenAPI 3.0.3 document describing 16 paths, including the landing page, collections, single collection and collection items resources.",
       "evidence_ref": "",
       "protocol_version": null
     },
@@ -316,9 +316,9 @@
       "test_case_id": "NB-OWS-OAF-CONF-01",
       "status": "pass",
       "duration_ms": null,
-      "measured_count": 21,
+      "measured_count": 25,
       "measured_delta": null,
-      "notes": "/conformance declares 21 classes including Features 1.0 core/geojson/oas30.",
+      "notes": "/conformance declares 25 classes including Features 1.0 core/geojson/oas30.",
       "evidence_ref": "",
       "protocol_version": null
     },
