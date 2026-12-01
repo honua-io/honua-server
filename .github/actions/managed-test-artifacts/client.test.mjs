@@ -365,3 +365,19 @@ test('local archive integrity failure retries verified remote artifact',async t=
  assert.equal(row.transport,'remote');assert.equal(row.artifactId,42);
  assert.equal(row.localStoreFallback,'miss-or-invalid');await cleaned(f.root);
 });
+
+test('publish atomically replaces a same-size corrupted blob in host-local store',async t=>{
+ const f=await fixture(t);
+ const store=path.join(f.root,'local-store');
+ const blobsDir=path.join(store,'blobs');await mkdir(blobsDir,{recursive:true});
+ const blobPath=path.join(blobsDir,`${'b'.repeat(64)}.tar.gz`);
+ await writeFile(blobPath,'corrupt');
+ const localOnlyFile=path.join(f.root,'local-only.json');await writeFile(localOnlyFile,JSON.stringify([project]));
+ f.deps.env={...f.deps.env,HONUA_MANAGED_ARTIFACT_LOCAL_STORE:store};
+ f.artifact.uploadArtifact=async()=>assert.fail('local-only publication must not upload');
+ const r=await run({...f.opts,mode:'publish',localOnlyProjectsFile:localOnlyFile},f.deps);
+ const row=(await receipt(r)).projects[0];
+ assert.equal(row.status,'published');assert.equal(row.transport,'local');
+ assert.equal(await readFile(blobPath,'utf8'),'payload');
+ await cleaned(f.root);
+});

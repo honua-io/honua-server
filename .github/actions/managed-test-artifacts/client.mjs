@@ -28,17 +28,7 @@ async function resolveLocalStore(env) {
   }
 }
 
-async function hasRegularFileSize(filePath, expectedSize) {
-  try {
-    const info = await lstat(filePath);
-    return info.isFile() && info.size === expectedSize;
-  } catch {
-    return false;
-  }
-}
-
-async function atomicPlace(src, dst, reuseExistingSize = null) {
-  if (reuseExistingSize !== null && await hasRegularFileSize(dst, reuseExistingSize)) return;
+async function atomicPlace(src, dst) {
   await mkdir(path.dirname(dst), {recursive: true});
   const staging = `${dst}.tmp.${process.pid}.${randomBytes(stagingSuffixBytes).toString('hex')}`;
   try {
@@ -50,11 +40,11 @@ async function atomicPlace(src, dst, reuseExistingSize = null) {
   }
 }
 
-async function stageLocalArtifact(storeDir, {runId, attempt, name, archiveSha256, manifest, archive, archiveSize}) {
+async function stageLocalArtifact(storeDir, {runId, attempt, name, archiveSha256, manifest, archive}) {
   if (!sha256Pattern.test(archiveSha256 ?? '')) throw Error('Invalid archive SHA-256');
   const blobPath = path.join(storeDir, 'blobs', `${archiveSha256}.tar.gz`);
   const runManifestPath = path.join(storeDir, 'runs', runId, attempt, `${name}.manifest.json`);
-  await atomicPlace(archive, blobPath, archiveSize);
+  await atomicPlace(archive, blobPath);
   await atomicPlace(manifest, runManifestPath);
 }
 
