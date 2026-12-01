@@ -46,7 +46,7 @@ For OIDC, pass `bearerToken: "..."` or an `auth` callback that returns refreshab
 
 ### 3. Make your first call
 
-Optionally check server compatibility, then query a published layer. This uses the GeoServices/FeatureServer shape — swap `serviceId`/`layerId` for one of your own layers:
+Optionally check server compatibility, then query a published layer. `nightly` and `dev` server builds report `supported: false` by release channel (below `preview`); use a tagged release or skip the `checkCompatibility()` check when running against a nightly or dev build. This uses the GeoServices/FeatureServer shape — swap `serviceId`/`layerId` for one of your own layers:
 
 ```ts
 const { supported, reasons } = await client.checkCompatibility();
@@ -90,7 +90,7 @@ A wrong or missing API key surfaces as a `HonuaHttpError` from the client (see T
 |---|---|
 | `HonuaHttpError` with `statusCode` 499 (FeatureServer) or 401 | `apiKey` is unset or wrong. FeatureServer reports this as GeoServices error code 499 in an HTTP 200 body; OGC API endpoints answer HTTP 401. Set the key and rerun the authenticated SDK query above. |
 | `ERR_REQUIRE_ESM` / import errors | The SDK is ESM-only; use `import`, `"type": "module"`, and Node ≥ 22.12. |
-| `checkCompatibility()` reports unsupported | The server is older than the SDK's minimum supported version, or it is a development (`dev` channel) build such as a nightly; align release channels per the [compatibility rules](../../concepts/ecosystem.md#sdk-to-server-compatibility). |
+| `checkCompatibility()` reports unsupported | `nightly` and `dev` builds report `supported: false` by release channel (below `preview`), or the server is older than the SDK's minimum supported version. Use a tagged release or skip the check; see the [compatibility rules](../../concepts/ecosystem.md#sdk-to-server-compatibility). |
 | CORS errors in the browser | Add your page origin to the server's allowed origins (see the [quickstart](../../get-started/quickstart.md) CORS note). |
 
 More general failures: [Troubleshooting](../../guides/deploy/troubleshooting.md).
