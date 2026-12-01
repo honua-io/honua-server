@@ -55,7 +55,7 @@ public sealed class CogHttpTileServingTests : IAsyncLifetime
     private const int RequestedTileRow = 1;
     private const int RequestedTileIndex = 3;
 
-    // Matches CogMetadataExtractor.InitialReadSize (64 KiB header prefetch introduced in #9829).
+    // Matches CogMetadataExtractor.InitialReadSize (bounded 64 KiB header prefetch).
     // On fixtures smaller than 64 KiB, S3 clamps the range response to EOF, while RecordingRangeReader
     // observes the requested 64 KiB ceiling.
     private const int HeaderPrefetchBytes = 65536;
@@ -239,9 +239,9 @@ public sealed class CogHttpTileServingTests : IAsyncLifetime
 
         _recorder.Reads.Should().NotBeEmpty("serving a tile must read from the object");
 
-        // PR #9829 prefetches a single bounded 64 KiB header window at offset 0 so metadata parsing
-        // finishes in one round-trip. Allow at most one such header prefetch; every other read must
-        // stay strictly smaller than the object and never match a whole-object GET.
+        // Metadata parsing prefetches a single bounded 64 KiB header window at offset 0 so header
+        // and IFD reads finish in one round-trip. Allow at most one such header prefetch; every
+        // other read must stay strictly smaller than the object and never match a whole-object GET.
         var headerPrefetches = _recorder.Reads.Where(IsHeaderPrefetch).ToArray();
         headerPrefetches.Should().HaveCountLessThanOrEqualTo(1,
             "metadata parsing should issue at most one bounded 64 KiB header prefetch");
