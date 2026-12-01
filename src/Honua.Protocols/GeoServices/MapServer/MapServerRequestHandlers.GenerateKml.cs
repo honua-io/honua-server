@@ -533,6 +533,10 @@ internal static partial class MapServerEndpoints
         // A publisher-hidden field is never the display field: identify/find "value" and
         // the KML placemark name would otherwise carry its value.
         var configuredDisplayField = resource.Display?.DisplayField;
+        if (configuredDisplayField == string.Empty)
+        {
+            return string.Empty;
+        }
         if (!string.IsNullOrWhiteSpace(configuredDisplayField))
         {
             var field = resource.FindVisibleSchemaField(configuredDisplayField);

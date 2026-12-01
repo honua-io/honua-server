@@ -497,6 +497,10 @@ internal static partial class FeatureServerEndpoints
         var visibleAttributes = ResolveVisibleAttributeFieldsV2(resource).ToArray();
 
         var configuredDisplayField = resource.Display?.DisplayField;
+        if (configuredDisplayField == string.Empty)
+        {
+            return string.Empty;
+        }
         if (!string.IsNullOrWhiteSpace(configuredDisplayField))
         {
             var configured = visibleAttributes.FirstOrDefault(

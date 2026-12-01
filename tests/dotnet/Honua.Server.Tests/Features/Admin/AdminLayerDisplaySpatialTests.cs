@@ -188,6 +188,32 @@ public sealed class AdminLayerDisplaySpatialTests
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
+    [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/display")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    public async Task Display_ExplicitSuppression_RoundTripsUntilReset()
+    {
+        using var client = _fixture.CreateAdminClient();
+        const string path = "/api/v1/admin/metadata/layers/0/display";
+        const string layer = "/rest/services/test/FeatureServer/0";
+        using var conflict = await PutAsync(client, path, """{"suppressDisplayField":true,"displayField":"name"}""");
+        conflict.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        using var suppressed = await PutAsync(client, path, """{"suppressDisplayField":true,"displayField":""}""");
+        suppressed.EnsureSuccessStatusCode();
+        using var updated = await PutAsync(client, path, """{"minScale":1000}""");
+        updated.EnsureSuccessStatusCode();
+        using var descriptor = JsonDocument.Parse(await client.GetStringAsync(layer + "?f=json"));
+        descriptor.RootElement.GetProperty("displayField").GetString().Should().BeEmpty();
+        using var query = JsonDocument.Parse(await client.GetStringAsync(layer + "/query?f=json&where=1%3D1&outFields=*&resultRecordCount=1"));
+        query.RootElement.GetProperty("displayFieldName").GetString().Should().BeEmpty();
+
+        using var reset = await PutAsync(client, path, """{"displayField":""}""");
+        reset.EnsureSuccessStatusCode();
+        using var restored = JsonDocument.Parse(await client.GetStringAsync(layer + "?f=json"));
+        restored.RootElement.GetProperty("displayField").GetString().Should().Be("name");
+    }
+
     [IntegrationTheory]
     [InlineData(" NAME ", "name")]
     [InlineData("   ", null)]

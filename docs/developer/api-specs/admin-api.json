@@ -55828,7 +55828,7 @@
       },
       "LayerDisplayUpdateRequest": {
         "type": "object",
-        "description": "Omitted or null values preserve existing display metadata.",
+        "description": "Omitted or null display settings preserve their existing values.",
         "properties": {
           "minScale": {
             "type": "number",
@@ -55860,7 +55860,13 @@
           },
           "displayField": {
             "type": "string",
-            "nullable": true
+            "nullable": true,
+            "description": "Select a field by name. An empty string restores automatic selection unless suppressDisplayField is true."
+          },
+          "suppressDisplayField": {
+            "type": "boolean",
+            "default": false,
+            "description": "Set to true to publish an empty display field. A nonblank displayField cannot be supplied with this option."
           }
         }
       },

@@ -618,6 +618,10 @@ internal sealed class QueryFormatter
         // The query response must echo the layer's configured display field (matching the
         // FeatureServer/{id} descriptor), NOT a field derived from the requested outFields.
         var configuredDisplayField = resource.Display?.DisplayField;
+        if (configuredDisplayField == string.Empty)
+        {
+            return string.Empty;
+        }
         if (!string.IsNullOrWhiteSpace(configuredDisplayField))
         {
             return configuredDisplayField;

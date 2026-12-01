@@ -13,6 +13,7 @@ internal sealed record LayerDisplayUpdateRequest
     public double? MaxScale { get; init; }
     public bool? DefaultVisibility { get; init; }
     public string? DisplayField { get; init; }
+    public bool SuppressDisplayField { get; init; }
     public bool? Queryable { get; init; }
     public bool? HasZ { get; init; }
     public bool? HasM { get; init; }

@@ -102,7 +102,13 @@ internal static partial class AdminLayerAuthoringEndpoints
             throw new LayerConfigurationValidationException("Scale denominators must be finite and nonnegative.");
         if (display.MinScale is > 0 && display.MaxScale is > 0 && display.MinScale < display.MaxScale)
             throw new LayerConfigurationValidationException("The minimum visible scale denominator must be at least the maximum visible denominator.");
-        if (!string.IsNullOrWhiteSpace(display.DisplayField))
+        if (request.SuppressDisplayField)
+        {
+            if (!string.IsNullOrWhiteSpace(request.DisplayField))
+                throw new LayerConfigurationValidationException("A suppressed display field cannot also specify a field name.");
+            display = display with { DisplayField = string.Empty };
+        }
+        else if (!string.IsNullOrWhiteSpace(display.DisplayField))
         {
             var field = resource.SchemaFields.FirstOrDefault(candidate =>
                 string.Equals(candidate.Name, display.DisplayField, StringComparison.OrdinalIgnoreCase));
