@@ -1018,7 +1018,13 @@ internal sealed partial class GeoservicesImportService
 
         // Add attribute fields (objectid/geometry fields are handled separately above/below).
         // Reserved and colliding names are renamed so CREATE TABLE cannot fail with 42701.
-        foreach (var column in GeoservicesImportColumns.Map(layerInfo).Columns)
+        var map = GeoservicesImportColumns.Map(layerInfo);
+        if (map.ObjectIdAlias is { } alias)
+        {
+            columns.Add($"{SqlIdentifier.QuoteIdentifier(alias.ColumnName)} BIGINT GENERATED ALWAYS AS ({FieldNames.ObjectId}) STORED");
+        }
+
+        foreach (var column in map.Columns)
         {
             var pgType = MapEsriTypeToPgType(column.Field.Type, column.Field.Length);
             columns.Add($"\"{column.ColumnName}\" {pgType}");

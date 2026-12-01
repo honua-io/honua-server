@@ -23,6 +23,21 @@ internal static class GeoservicesImportColumns
             used.Add("geom");
         }
 
+        // Keep a source-named projection for apps that explicitly request the OID field.
+        // Reserve it before mapping attributes so case or sanitizer collisions stay deterministic.
+        GeoservicesImportColumn? objectIdAlias = null;
+        var identity = layerInfo.Fields.FirstOrDefault(static field => field.IsObjectId);
+        if (identity is not null)
+        {
+            var sanitized = identity.Name.SanitizeFieldName();
+            if (sanitized != "objectid")
+            {
+                var name = used.Contains(sanitized) ? Disambiguate(sanitized, used) : sanitized;
+                used.Add(name);
+                objectIdAlias = new(identity, sanitized, name, name != sanitized);
+            }
+        }
+
         var columns = new List<GeoservicesImportColumn>();
         foreach (var field in layerInfo.Fields)
         {
@@ -44,7 +59,7 @@ internal static class GeoservicesImportColumns
             columns.Add(new GeoservicesImportColumn(field, sanitized, columnName, renamed));
         }
 
-        return new GeoservicesImportColumnMap(columns, spatial);
+        return new GeoservicesImportColumnMap(columns, spatial, objectIdAlias);
     }
 
     internal static Dictionary<string, MetadataV2FieldDomain> BuildFieldDomainMap(GeoservicesLayerInfo layerInfo)
@@ -344,13 +359,19 @@ internal sealed record GeoservicesImportColumn(
 
 internal sealed record GeoservicesImportColumnMap(
     IReadOnlyList<GeoservicesImportColumn> Columns,
-    bool Spatial)
+    bool Spatial,
+    GeoservicesImportColumn? ObjectIdAlias)
 {
     internal string MapReference(string? sourceName)
     {
         if (string.IsNullOrWhiteSpace(sourceName))
         {
             return sourceName ?? string.Empty;
+        }
+
+        if (ObjectIdAlias is { } alias && alias.Field.Name.Equals(sourceName, StringComparison.OrdinalIgnoreCase))
+        {
+            return alias.ColumnName;
         }
 
         foreach (var column in Columns)

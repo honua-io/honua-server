@@ -92,20 +92,22 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
         }
     }
 
-    [Fact]
-    public async Task ImportLayerAsync_ReplacingExistingTarget_LeavesOnlyTheTargetsOwnRelations()
+    [Theory]
+    [InlineData("OBJECTID")]
+    [InlineData("FID")]
+    public async Task ImportLayerAsync_ReplacingExistingTarget_LeavesOnlyTheTargetsOwnRelations(string objectIdField)
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync("ImportTransferRelations");
         try
         {
             await SeedPriorTargetAsync(schemaName);
 
-            using var source = new TransferFeatureServerHandler(["CCC", "DDD"]) { SourceIds = [5000000001L, 67L] };
+            using var source = new TransferFeatureServerHandler(["CCC", "DDD"]) { SourceIds = [5000000001L, 67L], ObjectIdField = objectIdField };
             var result = await CreateService(source, targetSchema: schemaName)
                 .ImportLayerAsync(BuildRequest(schemaName) with { OutputFields = ["code"] });
 
             result.Success.Should().BeTrue(result.ErrorMessage);
-            source.RequestedFields.Should().Be("code,OBJECTID");
+            source.RequestedFields.Should().Be($"code,{objectIdField}");
             (await ReadRelationsAsync(schemaName)).Should().Equal(
                 ($"{TableName}", "r"),
                 ($"{TableName}_geom_idx", "i"),
@@ -114,12 +116,12 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
 
             await using var connection = await fixture.DataSource.OpenConnectionAsync();
             await using var identities = new NpgsqlCommand(
-                $"""SELECT array_agg(objectid ORDER BY code) FROM "{schemaName}"."{TableName}" """,
+                $"""SELECT array_agg("{objectIdField.ToLowerInvariant()}" ORDER BY code) FROM "{schemaName}"."{TableName}" """,
                 connection);
             ((long[])(await identities.ExecuteScalarAsync())!).Should().Equal(source.SourceIds);
 
             await using var insert = new NpgsqlCommand(
-                $"""INSERT INTO "{schemaName}"."{TableName}" (code) VALUES ('EEE') RETURNING objectid""",
+                $"""INSERT INTO "{schemaName}"."{TableName}" (code) VALUES ('EEE') RETURNING "{objectIdField.ToLowerInvariant()}" """,
                 connection);
             (await insert.ExecuteScalarAsync()).Should().Be(5000000002L, "new features must receive a free identity after the greatest imported ID");
         }
@@ -608,6 +610,8 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
 
         public long[] SourceIds { get; init; } = Enumerable.Range(1, codes.Length).Select(static id => (long)id).ToArray();
 
+        public string ObjectIdField { get; init; } = "OBJECTID";
+
         public string? RequestedFields { get; private set; }
 
         public bool SupportsPagination { get; init; } = true;
@@ -648,7 +652,7 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
                       "advancedQueryCapabilities": { "supportsPagination": {{(SupportsPagination ? "true" : "false")}} },
                       "extent": { "xmin": -158, "ymin": 21, "xmax": -157, "ymax": 22, "spatialReference": { "wkid": 4326 } },
                       "fields": [
-                        { "name": "OBJECTID", "type": "esriFieldTypeOID", "nullable": false },
+                        { "name": "{{ObjectIdField}}", "type": "esriFieldTypeOID", "nullable": false },
                         { "name": "code", "type": "esriFieldTypeString", "length": 3, "nullable": true }
                       ]
                     }
@@ -670,7 +674,7 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
                 var ids = later && ObjectIdsAfterFirstEnumeration is { } changed
                     ? changed
                     : SourceIds;
-                payload = $$"""{ "objectIdFieldName": "OBJECTID", "objectIds": [{{string.Join(",", ids)}}] }""";
+                payload = $$"""{ "objectIdFieldName": "{{ObjectIdField}}", "objectIds": [{{string.Join(",", ids)}}] }""";
             }
             else if (TryReadObjectIdWindow(pathAndQuery, out var objectId))
             {
@@ -703,7 +707,7 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
         {
             var features = objectIds.Select(id => $$"""
                 {
-                  "attributes": { "OBJECTID": {{id}}, "code": "{{codes[Array.IndexOf(SourceIds, id)]}}" },
+                  "attributes": { "{{ObjectIdField}}": {{id}}, "code": "{{codes[Array.IndexOf(SourceIds, id)]}}" },
                   "geometry": { "x": -157.{{id}}, "y": 21.{{id}} }
                 }
                 """);
