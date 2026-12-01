@@ -222,7 +222,9 @@ class StoreProfileWorkflowTests(unittest.TestCase):
         self.assertEqual(selector['uses'], './.github/workflows/advisory-runner-select.yml')
         self.assertEqual(selector['with']['hosted-runner'], 'ubuntu-24.04')
         self.assertEqual(job['needs'], 'runner-select')
-        self.assertEqual(job['runs-on'], "${{ (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(needs.runner-select.outputs.runner || '\"ubuntu-24.04\"') || 'ubuntu-latest' }}")
+        self.assertEqual(
+            job['runs-on'],
+            "${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(needs.runner-select.outputs.runner || '\"ubuntu-24.04\"') || 'ubuntu-latest' }}")
         self.assertIn('always() && !cancelled()', job['if'])
         admission = workflow('advisory-runner-select.yml')['jobs']['select']
         # honua-light hosts only offer the snap AWS CLI, which cannot start in the runner sandbox.
@@ -416,17 +418,21 @@ class StoreProfileWorkflowTests(unittest.TestCase):
         self.assertIn('buildcache:honua-aot-amd64', candidate['with']['cache-from'])
 
     def test_store_measurement_verifies_arm64_aot_as_primary(self):
-        job = workflow('store-image-size.yml')['jobs']['measure-arm64']
-        self.assertEqual(job['runs-on'], 'ubuntu-24.04-arm')
-        self.assertNotIn('continue-on-error', job)
-        self.assertIn('postgis-aot-arm64', job['env']['IMAGE'])
+        jobs = workflow('store-image-size.yml')['jobs']
+        self.assertNotIn('measure-arm64', jobs, 'ARM64 measurement must reuse the parameterized measure matrix')
+        job = jobs['measure']
+        self.assertEqual(job['continue-on-error'], "${{ matrix.compilation == 'aot' && matrix.arch != 'arm64' }}")
+        self.assertIn('matrix.arch', job['env']['IMAGE'])
+        arm64_leg = next(
+            row for row in job['strategy']['matrix']['include']
+            if row.get('arch') == 'arm64' and row.get('compilation') == 'aot'
+        )
+        self.assertEqual(arm64_leg['profile'], 'postgis')
+        self.assertEqual(arm64_leg['platform'], 'linux/arm64')
+        self.assertEqual(arm64_leg['dockerfile'], 'docker/Dockerfile.aot')
+        self.assertEqual(arm64_leg['cache_scope'], 'honua-aot-arm64')
         build = next(step for step in job['steps'] if step.get('name') == 'Build serving image')
-        self.assertEqual(build['with']['platforms'], 'linux/arm64')
-        self.assertEqual(build['with']['file'], '${{ runner.temp }}/store-image-context/docker/Dockerfile.aot')
-        self.assertEqual(build['with']['cache-from'],
-                         'type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-aot-arm64')
-        for step in job['steps']:
-            self.assertNotIn('cache-to', step.get('with', {}), step.get('name'))
+        self.assertEqual(build['with']['platforms'], '${{ matrix.platform }}')
         smoke = next(step for step in job['steps'] if step.get('name') == 'Smoke import format support and rendering')
         self.assertIn('smoke-serving-formats.sh "$IMAGE"', smoke['run'])
 

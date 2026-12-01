@@ -82,18 +82,18 @@ When a backlog grows:
 
 Honua Server runs on .NET 11 with **Server GC** and **Dynamic Adaptation To Application Sizes (DATAS)** enabled by default, and the published container images intentionally set no `DOTNET_GC*` overrides.
 
-Paired Arm64 container benchmarks across the Launch Stack `Small` and `Medium` task shapes (8 complete pairs, 1–100 concurrent virtual users) compared the runtime defaults against disabling DATAS (`DOTNET_GCDynamicAdaptationMode=0`) and capping the managed heap at 60% (`DOTNET_GCHeapHardLimitPercent=60`):
+Paired Arm64 container benchmarks across the Launch Stack `Small` and `Medium` task shapes (8 complete pairs, 1–100 concurrent virtual users) compared the runtime defaults against disabling DATAS (`DOTNET_GCDynamicAdaptationMode=0`) and capping the managed heap at 60% (`DOTNET_GCHeapHardLimitPercent=3C`, encoded in hexadecimal as required by .NET):
 
 - Runtime defaults achieved the best balance of latency, throughput, and memory with zero errors, OOMs, or restarts (at 100 VU: Small median p95 327 ms / 377 RPS / ~522 MiB RSS; Medium median p95 237 ms / 571 RPS / ~606 MiB RSS).
 - Disabling DATAS (`DOTNET_GCDynamicAdaptationMode=0`) increased Medium RSS by ~43% (~870 MiB vs ~606 MiB) with no latency or throughput gain.
-- Setting `DOTNET_GCHeapHardLimitPercent=60` produced deltas within pair-to-pair noise and did not outperform the runtime defaults.
+- Setting `DOTNET_GCHeapHardLimitPercent=3C` (60%) produced deltas within pair-to-pair noise and did not outperform the runtime defaults.
 
-Leave both variables unset for standard deployments. When a specialized workload requires explicit overrides, set them on the container environment (for example in the ECS task definition):
+Leave both variables unset for standard deployments. When a specialized workload requires explicit overrides, set them on the container environment (for example in the ECS task definition). Note that .NET parses `DOTNET_GCHeapHardLimitPercent` in hexadecimal (`3C` = 60%, `4B` = 75%):
 
 ```bash
 # Optional overrides; leave unset to use the measured .NET 11 runtime defaults
 # DOTNET_GCDynamicAdaptationMode=1
-# DOTNET_GCHeapHardLimitPercent=75
+# DOTNET_GCHeapHardLimitPercent=4B  # hexadecimal: 0x4B = 75%
 ```
 
 ## Outbound HTTP resilience
