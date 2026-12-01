@@ -31,6 +31,15 @@ SF_BBOX = (-122.50, 37.70, -122.44, 37.74)
 SCRATCH_POINT = (-122.42, 37.76)
 
 
+def _clear_qgis_network_cache() -> None:
+    """Clear Qt's in-process HTTP disk cache so post-edit reloads hit the server."""
+    from qgis.core import QgsNetworkAccessManager
+
+    cache = QgsNetworkAccessManager.instance().cache()
+    if cache is not None:
+        cache.clear()
+
+
 def _make_featureserver_layer(layer_url: str, name: str = "honua_fs_day1"):
     from qgis.core import QgsVectorLayer
 
@@ -80,6 +89,7 @@ def _run_native_qgis_edit_roundtrip(layer_url: str, marker: str, updated: str) -
         assert layer.addFeature(feature), "Failed to stage feature insert."
         assert layer.commitChanges(), f"Insert commit failed: {layer.commitErrors()}"
 
+        _clear_qgis_network_cache()
         reloaded = _make_featureserver_layer(layer_url, "honua_fs_reload_insert")
         matches = _find_feature_by_name(reloaded, marker)
         assert len(matches) == 1, f"Expected 1 inserted feature {marker!r}, got {len(matches)}"
@@ -90,6 +100,7 @@ def _run_native_qgis_edit_roundtrip(layer_url: str, marker: str, updated: str) -
         assert reloaded.changeAttributeValue(matches[0].id(), name_idx, updated)
         assert reloaded.commitChanges(), f"Update commit failed: {reloaded.commitErrors()}"
 
+        _clear_qgis_network_cache()
         verified = _make_featureserver_layer(layer_url, "honua_fs_reload_update")
         updated_matches = _find_feature_by_name(verified, updated)
         assert len(updated_matches) == 1, f"Expected updated feature {updated!r} after reload."
@@ -114,6 +125,7 @@ def _run_apply_edits_with_qgis_reload(layer_url: str, marker: str, updated: str)
         assert len(add_rows) == 1 and add_rows[0].get("success"), f"Add failed: {add_result}"
         created_oid = int(add_rows[0]["objectId"])
 
+        _clear_qgis_network_cache()
         after_add = _make_featureserver_layer(layer_url, "honua_fs_verify_add")
         assert after_add.isValid(), after_add.error().message()
         assert len(_find_feature_by_name(after_add, marker)) == 1
@@ -123,6 +135,7 @@ def _run_apply_edits_with_qgis_reload(layer_url: str, marker: str, updated: str)
         upd_rows = upd_result.get("updateResults") or []
         assert len(upd_rows) == 1 and upd_rows[0].get("success"), f"Update failed: {upd_result}"
 
+        _clear_qgis_network_cache()
         after_upd = _make_featureserver_layer(layer_url, "honua_fs_verify_upd")
         assert after_upd.isValid(), after_upd.error().message()
         assert len(_find_feature_by_name(after_upd, updated)) == 1
@@ -132,6 +145,7 @@ def _run_apply_edits_with_qgis_reload(layer_url: str, marker: str, updated: str)
         assert len(del_rows) == 1 and del_rows[0].get("success"), f"Delete failed: {del_result}"
         created_oid = None
 
+        _clear_qgis_network_cache()
         after_del = _make_featureserver_layer(layer_url, "honua_fs_verify_del")
         assert after_del.isValid(), after_del.error().message()
         assert not _find_feature_by_name(after_del, updated)

@@ -207,7 +207,60 @@ class SweepTests(unittest.TestCase):
             sweep.publish_run(source(), [artifact(42)], set())
         self.assertEqual('42', download.call_args.args[1].name)
         self.assertEqual(1, publish.call_count)
+        self.assertEqual({}, publish.call_args.kwargs['changed_files'])
         self.assertTrue(os.environ['QUARANTINE_EVIDENCE_URL'].endswith('/runs/10/attempts/1'))
+
+    def test_pr_run_passes_pr_changed_files_and_rejects_untied_or_stale_head_runs(self):
+        pr_run = {**source(event='pull_request', head_sha='abc123',
+                           pull_requests=[dict(number=9317, base=dict(ref='trunk'))]),
+                  'head_branch': 'feat/stream'}
+        pr_meta = dict(number=9317, base=dict(ref='trunk'), head=dict(sha='abc123'))
+        files = [dict(filename='tests/FeatureStreamEndpointsTests.Authorization.cs',
+                      previous_filename='tests/Old.cs', patch='+public partial class FeatureStreamEndpointsTests')]
+        fake_api = lambda path: pr_meta if path == 'pulls/9317' else files
+        with patch.object(sweep, 'api', side_effect=fake_api), \
+                patch.object(sweep, 'download'), patch.object(sweep.PUBLISHER, 'publish') as publish:
+            sweep.publish_run(pr_run, [artifact(50)], set())
+        self.assertEqual(
+            {'tests/FeatureStreamEndpointsTests.Authorization.cs': '+public partial class FeatureStreamEndpointsTests',
+             'tests/Old.cs': '+public partial class FeatureStreamEndpointsTests'},
+            publish.call_args.kwargs['changed_files'])
+
+        stale_meta = dict(number=9317, base=dict(ref='trunk'), head=dict(sha='reverted999'))
+        with patch.object(sweep, 'api', return_value=stale_meta), \
+                patch.object(sweep, 'download') as download, patch.object(sweep.PUBLISHER, 'publish') as publish:
+            sweep.publish_run(pr_run, [artifact(53)], set())
+        download.assert_not_called()
+        publish.assert_not_called()
+
+        rejected = [
+            {**source(event='push'), 'head_branch': 'feat/branch'},
+            {**source(event='pull_request', pull_requests=[]), 'head_branch': 'feat/branch'},
+            {**source(event='pull_request',
+                      pull_requests=[dict(number=1, base=dict(ref='trunk')), dict(number=2, base=dict(ref='trunk'))]),
+             'head_branch': 'feat/branch'},
+            {**source(event='pull_request', head_sha='abc123', pull_requests=[dict(number=3, base=dict(ref='release/2026.1'))]),
+             'head_branch': 'feat/branch'},
+        ]
+        for run in rejected:
+            with self.subTest(run=run), patch.object(sweep, 'api', return_value=dict(base=dict(ref='release/2026.1'), head=dict(sha='abc123'))), \
+                    patch.object(sweep, 'download') as download, patch.object(sweep.PUBLISHER, 'publish') as publish:
+                sweep.publish_run(run, [artifact(51)], set())
+            download.assert_not_called()
+            publish.assert_not_called()
+
+    def test_pr_run_with_truncated_file_list_fails_closed(self):
+        pr_run = {**source(event='pull_request', head_sha='abc123',
+                           pull_requests=[dict(number=9999, base=dict(ref='trunk'))]),
+                  'head_branch': 'feat/huge'}
+        pr_meta = dict(number=9999, base=dict(ref='trunk'), head=dict(sha='abc123'))
+        full_page = [dict(filename=f'file_{i}.cs') for i in range(sweep.PAGE_SIZE)]
+        fake_api = lambda path: pr_meta if path == 'pulls/9999' else full_page
+        with patch.object(sweep, 'api', side_effect=fake_api), \
+                patch.object(sweep, 'download') as download, patch.object(sweep.PUBLISHER, 'publish') as publish:
+            sweep.publish_run(pr_run, [artifact(52)], set())
+        download.assert_not_called()
+        publish.assert_not_called()
 
 
 class CheckpointTests(unittest.TestCase):

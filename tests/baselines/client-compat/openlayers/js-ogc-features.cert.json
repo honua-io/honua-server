@@ -48,9 +48,9 @@
       "test_case_id": "CERT-DISC-01",
       "status": "pass",
       "duration_ms": 11,
-      "measured_count": 21,
+      "measured_count": 25,
       "measured_delta": null,
-      "notes": "21 conformance classes returned",
+      "notes": "25 conformance classes returned",
       "evidence_ref": ""
     },
     {

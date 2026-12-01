@@ -75,8 +75,11 @@ def wms_layer(wms: WebMapService, lane_config: LaneConfig) -> str:
 
 def _image(response) -> Image.Image:
     payload = response.read()
-    assert payload[:8] == b"\x89PNG\r\n\x1a\n" or payload[:3] == b"\xff\xd8\xff", (
-        f"response is not a PNG or JPEG: {payload[:40]!r}"
+    is_png = payload[:8] == b"\x89PNG\r\n\x1a\n"
+    is_jpeg = payload[:3] == b"\xff\xd8\xff"
+    is_webp = payload[:4] == b"RIFF" and payload[8:12] == b"WEBP"
+    assert is_png or is_jpeg or is_webp, (
+        f"response is not a PNG, JPEG, or WebP: {payload[:40]!r}"
     )
     return Image.open(io.BytesIO(payload))
 

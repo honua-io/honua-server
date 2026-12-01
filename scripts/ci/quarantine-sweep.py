@@ -10,8 +10,12 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from quarantine_pr_guard import resolve_run_changed_files
 
 SPEC = importlib.util.spec_from_file_location('quarantine_publisher', Path(__file__).with_name('quarantine-issues.py'))
 PUBLISHER = importlib.util.module_from_spec(SPEC)
@@ -231,9 +235,20 @@ def newest_shards(artifacts):
     return [item[1] for item in shards.values()]
 
 
+def resolve_changed_files(run):
+    config = {'default_branch': os.environ['QUARANTINE_DEFAULT_BRANCH'], 'repo': os.environ['GITHUB_REPOSITORY']}
+    changed = resolve_run_changed_files(run, api, config)
+    if changed is None:
+        print(f'Skipping run {run["id"]}: evidence is not tied to default branch or a matching PR head', flush=True)
+    return changed
+
+
 def publish_run(run, artifacts, seen):
     selected = [item for item in newest_shards(artifacts) if item['id'] not in seen]
     if not selected:
+        return
+    changed_files = resolve_changed_files(run)
+    if changed_files is None:
         return
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -244,7 +259,7 @@ def publish_run(run, artifacts, seen):
             _, attempt = ATTEMPT.fullmatch(artifact['name']).groups()
             os.environ['QUARANTINE_EVIDENCE_URL'] = run['html_url'] + (f'/attempts/{attempt}' if attempt else '')
             os.environ['QUARANTINE_EVIDENCE_CREATED_AT'] = artifact['created_at']
-            PUBLISHER.publish(destination)
+            PUBLISHER.publish(destination, changed_files=changed_files)
 
 
 def source_runs(since):

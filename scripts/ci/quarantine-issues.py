@@ -11,8 +11,9 @@ import subprocess
 import sys
 import time
 
-from flake_quarantine import (MAX_AGE, MAX_QUARANTINED, SCHEMA, active_entries,
+from flake_quarantine import (MAX_AGE, MAX_QUARANTINED, ROOT, SCHEMA, active_entries,
                               read_cases, retry_replacements, validate_identity)
+from quarantine_pr_guard import test_class_edited
 
 ISSUES_PER_PAGE = 100
 MAX_ISSUE_PAGES = 100
@@ -159,8 +160,20 @@ def repeats_evidence(issue, run_url):
     return already_known
 
 
-def publish(directory):
-    candidates = candidate_entries(directory)
+def filter_pr_local(candidates, changed_files):
+    if not changed_files:
+        return candidates
+    eligible = {}
+    for key, entry in candidates.items():
+        if test_class_edited(entry, changed_files, ROOT):
+            print(f'Skipping PR-local flake candidate {entry["test"]}: PR edits its test class file', flush=True)
+            continue
+        eligible[key] = entry
+    return eligible
+
+
+def publish(directory, changed_files=None):
+    candidates = filter_pr_local(candidate_entries(directory), changed_files)
     if not candidates:
         return
     ensure_labels()
