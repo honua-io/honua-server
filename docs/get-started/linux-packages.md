@@ -11,9 +11,9 @@ See the [Honua vocabulary](../concepts/domain/README.md) for the meanings of Con
 Use Docker Engine with Compose 2.23.1 or later, Python 3.11 or later with venv and pip 22.3+,
 OpenSSL 3, and a Bash terminal. The configuration runs the same Production image, registry
 clients and two-feature journey as the [Windows install](windows-packages.md).
-No source checkout, build or GitHub login is needed. This pre-cut profile
-selects `linux/amd64`; use an amd64 host for this rehearsal.
-On a virtual machine, check its CPU model first: releases from 2026.1 (.NET 11) need x86-64-v2.
+No source checkout, build or GitHub login is needed. The published multi-arch
+image runs natively on `linux/arm64` (primary deploy target) and `linux/amd64` hosts.
+On an `x86_64` virtual machine, check its CPU model first: releases from 2026.1 (.NET 11) need x86-64-v2.
 `grep -m1 -ow -e sse4_2 -e popcnt /proc/cpuinfo` must print both words; see
 [CPU baseline](../guides/deploy/troubleshooting.md#cpu-baseline-x86-64-v2) for the full check and the VM fix.
 
@@ -62,7 +62,6 @@ cat > compose.yaml <<'COMPOSE'
 services:
   honua:
     image: ${HONUA_IMAGE:?Set the server image}
-    platform: linux/amd64
     ports:
       - "127.0.0.1:${HONUA_HTTP_PORT:?Set an unused port}:8080"
       - "127.0.0.1:${HONUA_GRPC_PORT:-18081}:8081"

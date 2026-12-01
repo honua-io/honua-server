@@ -40,6 +40,8 @@ while [[ "$PG_PORT" == "$PORT" ]]; do
 done
 COMPOSE_FILE="$REPO_ROOT/docker/cng/compose.yml"
 SEED_FILE="$REPO_ROOT/docker/cng/seed.sql"
+# Multi-arch PostGIS 17-3.5 (linux/amd64 + linux/arm64) so serving format smokes run natively on arm64.
+POSTGIS_IMAGE="${HONUA_SMOKE_POSTGIS_IMAGE:-imresamu/postgis:17-3.5@sha256:35fe7dceda62bfe7d2965b0ba78d915ff9f901b5e0466d633ecc58421b5b5210}"
 PROJECT="honua-serving-formats-smoke-$$"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
@@ -48,6 +50,8 @@ work="$(mktemp -d)"
 : > "$work/empty-secret"
 cat > "$work/override.yml" <<EOF
 services:
+  postgres:
+    image: $POSTGIS_IMAGE
   honua-server:
     image: $IMAGE
     restart: "no"

@@ -5,8 +5,9 @@ description: "Choose the image that includes your database stores while retainin
 ---
 # How to choose the default or full serving image
 
-The rc.2 default is the **native-AOT image with PostGIS as its only database
-store**, on the plain chiseled runtime without ICU: the 2026.1 release channel
+The default serving image is the **native-AOT image with PostGIS as its only database
+store**, on the plain chiseled runtime without ICU, published as a multi-arch OCI index
+(`linux/arm64` primary deploy target, `linux/amd64` supported): the 2026.1 release channel
 and unsuffixed nightly and trunk tags select it. The chiseled JIT image remains
 available as the explicit `-jit` variant, and the tag-triggered `latest` and
 `vX.Y.Z` tags still select it. Choose the JIT **full** image

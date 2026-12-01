@@ -63,33 +63,46 @@ jobs:
 
   measure:
     needs: runner-select
-    name: Measure ${{ matrix.profile }} (${{ matrix.compilation }})
+    name: Measure ${{ matrix.profile }} (${{ matrix.compilation }}, ${{ matrix.arch }})
     if: ${{ always() && !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    runs-on: ${{ (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(needs.runner-select.outputs.runner || '"ubuntu-24.04"') || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(needs.runner-select.outputs.runner || '"ubuntu-24.04"') || 'ubuntu-latest' }}
     # Cold native code generation needs the nightly AOT budget; JIT builds
     # retain their shorter ceiling.
     timeout-minutes: ${{ matrix.compilation == 'aot' && 180 || 30 }}
     env:
-      IMAGE: honua-store-measure:${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.profile }}-${{ matrix.compilation }}
-    # AOT promotion needs separate full/live parity proof; its old size target must
-    # not hold the approved JIT fallback. Evidence is still uploaded on failure.
-    continue-on-error: ${{ matrix.compilation == 'aot' }}
+      IMAGE: honua-store-measure:${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.profile }}-${{ matrix.compilation }}-${{ matrix.arch }}
+    # ARM64 Native AOT is the primary rc.3 deploy target and stays blocking;
+    # the legacy amd64 AOT leg remains advisory while JIT fallback gates stay active.
+    continue-on-error: ${{ matrix.compilation == 'aot' && matrix.arch != 'arm64' }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - profile: postgis
             compilation: jit
+            arch: amd64
+            platform: linux/amd64
             dockerfile: Dockerfile
             cache_scope: honua-jit-amd64
             baseline: ghcr.io/honua-io/honua-server@sha256:e150fc0b7990cff9e161bfca3a4cf3231f3a8680c0d9622c3eb4ef6633c5278d
           - profile: full
             compilation: jit
+            arch: amd64
+            platform: linux/amd64
             dockerfile: Dockerfile
             cache_scope: honua-jit-full-amd64
             baseline: ghcr.io/honua-io/honua-server@sha256:e150fc0b7990cff9e161bfca3a4cf3231f3a8680c0d9622c3eb4ef6633c5278d
           - profile: postgis
             compilation: aot
+            arch: arm64
+            platform: linux/arm64
+            dockerfile: docker/Dockerfile.aot
+            cache_scope: honua-aot-arm64
+            baseline: ghcr.io/honua-io/honua-server@sha256:1320e634c1f3b304043f4423780ab76202136c07c5d4bde26c178c457f3796b5
+          - profile: postgis
+            compilation: aot
+            arch: amd64
+            platform: linux/amd64
             dockerfile: docker/Dockerfile.aot
             cache_scope: honua-aot-amd64
             baseline: ghcr.io/honua-io/honua-server@sha256:1320e634c1f3b304043f4423780ab76202136c07c5d4bde26c178c457f3796b5
@@ -129,7 +142,7 @@ jobs:
         with:
           context: ${{ runner.temp }}/store-image-context
           file: ${{ runner.temp }}/store-image-context/${{ matrix.dockerfile }}
-          platforms: linux/amd64
+          platforms: ${{ matrix.platform }}
           load: true
           tags: ${{ env.IMAGE }}
           build-args: |
@@ -149,7 +162,7 @@ jobs:
         with:
           context: ${{ runner.temp }}/store-image-context
           file: ${{ runner.temp }}/store-image-context/${{ matrix.dockerfile }}
-          platforms: linux/amd64
+          platforms: ${{ matrix.platform }}
           outputs: type=oci,dest=artifacts/image.oci.tar,compression=gzip,force-compression=true
           build-args: |
             HONUA_GIT_SHA=${{ github.sha }}
@@ -163,7 +176,7 @@ jobs:
           context: ${{ runner.temp }}/store-image-context
           file: ${{ runner.temp }}/store-image-context/${{ matrix.dockerfile }}
           target: store-evidence
-          platforms: linux/amd64
+          platforms: ${{ matrix.platform }}
           outputs: type=local,dest=artifacts/build-evidence
           build-args: |
             HONUA_GIT_SHA=${{ github.sha }}
@@ -176,7 +189,7 @@ jobs:
           BASELINE: ${{ matrix.baseline }}
           PROFILE: ${{ matrix.profile }}
         run: |
-          docker pull --platform linux/amd64 "$BASELINE"
+          docker pull --platform ${{ matrix.platform }} "$BASELINE"
           test "$(docker image inspect "$IMAGE" --format '{{ index .Config.Labels "honua.store.profile" }}')" = "$PROFILE"
           python3 scripts/ci/measure-serving-image.py "$IMAGE" \
             --profile "$PROFILE" --release-stage "${{ inputs.release_stage || 'rc' }}" --baseline "$BASELINE" --output artifacts/image-size.json \
@@ -242,7 +255,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: store-image-${{ matrix.profile }}-${{ matrix.compilation }}
+          name: store-image-${{ matrix.profile }}-${{ matrix.compilation }}${{ matrix.arch == 'arm64' && '-arm64' || '' }}
           path: |
             artifacts/
             !artifacts/image.oci.tar

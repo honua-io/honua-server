@@ -33,8 +33,8 @@ No LTS designation or new support duration is established by this page.
 | Runtime | .NET 11 and ASP.NET Core 11, bundled in the images |
 | Microsoft support for that runtime ends | 14 Nov 2028 (the same day as .NET 10 LTS) |
 | Primary server container base | Ubuntu 26.04, chiseled (no shell or package manager) |
+| Arm64 CPU | any arm64 (primary deploy target, e.g. AWS Graviton) |
 | x64 CPU | x86-64-v2 or newer ([CPU baseline](../guides/deploy/troubleshooting.md#cpu-baseline-x86-64-v2)) |
-| Arm64 CPU | any arm64 |
 
 .NET 11 is a standard-term .NET release, but its support ends on the same day as .NET 10 LTS,
 so moving to it does not shorten the runtime support window. Honua moves to .NET 12 LTS in the
