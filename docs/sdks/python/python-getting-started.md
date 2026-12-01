@@ -92,7 +92,7 @@ A wrong or missing key raises `HonuaAuthError` from the client. Confirm `HONUA_A
 
 | Symptom | Fix |
 |---|---|
-| `HonuaAuthError` (for example `HTTP 403: Unauthorized`) | `api_key` is unset or wrong; set it and rerun the authenticated SDK query above. |
+| `HonuaAuthError` (for example `HTTP 403: Unauthorized` on FeatureServer, or HTTP 401 on OGC/REST) | `api_key` is unset or wrong; set it and rerun the authenticated SDK query above. |
 | `ModuleNotFoundError: honua_sdk` | The import name uses an underscore (`honua_sdk`), the package name a hyphen (`honua-sdk`). |
 | Empty `result.features` | The `where` filtered everything out, or the layer is empty; try `Query(where="1=1")`. |
 
