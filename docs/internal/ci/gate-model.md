@@ -3853,3 +3853,18 @@ infrastructure cohort had 3,396 passes and five skips on each revision.
 The settings writer class used 5.174 and 0.172 summed case seconds before and
 after. Test-command wall time was 179.00 and 163.64 seconds, a difference of 0.26
 runner-minutes for the measured cohort. Full shard timing remains unmeasured.
+
+### Host-local managed test artifact handoff (#8701)
+
+The managed artifact action supports an opt-in shared host-local store, keyed by
+archive SHA-256 and indexed by workflow run and producer attempt. Consumers retain
+the same v2 identity and SHA-256 checks; identity mismatch remains fatal. Local
+misses fall back to remote retrieval and then the existing missing-project build.
+A local-only archive lost with a replaced host is rebuilt, since it has no remote
+copy. Publication falls back to remote upload if local staging fails.
+
+The planner can identify projects whose held-shard consumers all use the build
+host. PR Gate wiring and a host store with bounded retention and disk limits are
+still required before uploads can be skipped. This preparatory change does not
+modify workflow jobs, shard definitions, required checks or aggregate `needs`.
+No deployed upload or runner-time saving is claimed.
