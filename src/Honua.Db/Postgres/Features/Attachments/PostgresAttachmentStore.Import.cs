@@ -142,11 +142,6 @@ internal sealed partial class PostgresAttachmentStore
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(sourceObjectIds);
-        if (sourceObjectIds.Count == 0)
-        {
-            return;
-        }
-
         var parents = new long[sourceObjectIds.Count];
         var targets = new long[sourceObjectIds.Count];
         var index = 0;
@@ -179,23 +174,19 @@ internal sealed partial class PostgresAttachmentStore
             await remap.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        // A parent that was not loaded still carries its pre-swap feature id. When that id was
-        // assigned to a different loaded feature, leave the attachment off every live feature.
+        // The replacement and subsequent edits can both reuse an old target ID.
+        // Keep the bytes and the source parent identity for a future reimport.
         await using (var detach = new NpgsqlCommand($"""
             UPDATE {tables.Attachments} AS attachment
             SET feature_id = -attachment.id
             WHERE attachment.layer_id = $1
               AND attachment.import_parent_id IS NOT NULL
               AND attachment.feature_id > 0
-              AND attachment.feature_id = ANY($2::bigint[])
-              AND NOT EXISTS (
-                  SELECT 1
-                  FROM unnest($3::bigint[], $2::bigint[]) AS mapped(parent_id, target_id)
-                  WHERE mapped.parent_id = attachment.import_parent_id
-                    AND mapped.target_id = attachment.feature_id)
+              AND NOT (attachment.import_parent_id = ANY($2::bigint[]))
             """, connection, transaction))
         {
-            AddLayerAndObjectIdMap(detach, layerId, targets, parents);
+            detach.Parameters.AddWithValue(layerId);
+            detach.Parameters.AddWithValue(parents);
             await detach.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 

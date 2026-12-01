@@ -41,7 +41,7 @@ internal sealed partial class GeoservicesImportService
 
         // Build insert statement. Column names follow the same mapping as CREATE TABLE so a
         // source OBJECTID/GEOM attribute, or two names that sanitize identically, cannot collide
-        // with the surrogate key or with each other. Attribute values are still read by source name.
+        // with the public object ID or with each other. Attribute values are still read by source name.
         var columnMap = GeoservicesImportColumns.Map(layerInfo);
         var fields = columnMap.Columns.Select(column => column.Field).ToArray();
         var hasGeometry = !string.IsNullOrEmpty(layerInfo.GeometryType);
@@ -51,25 +51,23 @@ internal sealed partial class GeoservicesImportService
         var unconvertedGeometryTargetIds = new HashSet<long>();
         var invalidSourceGeometryTargetIds = new HashSet<long>();
 
-        var columnList = new List<string>(fields.Length + 1);
-        columnList.AddRange(columnMap.Columns.Select(column => $"\"{column.ColumnName}\""));
-        if (hasGeometry)
+        var columns = columnMap.Columns.Select(column => SqlIdentifier.QuoteIdentifier(column.ColumnName)).ToList();
+        var values = fields.Select((_, i) => $"@p{i}").ToList();
+        if (sourceObjectIdField is not null)
         {
-            columnList.Add("geom");
+            columns.Add(FieldNames.ObjectId);
+            values.Add("@source_id");
         }
 
-        var columnNames = string.Join(", ", columnList);
-
-        var parameterPlaceholders = string.Join(", ", fields.Select((_, i) => $"@p{i}"));
         if (hasGeometry)
         {
-            // A geometry-only layer has no attribute placeholders. Appending with a comma
-            // would emit VALUES (, geom-expr), which PostgreSQL rejects.
-            var geometryExpression = BuildGeometryInsertExpression(layerInfo.GeometryType, targetSrid);
-            parameterPlaceholders = parameterPlaceholders.Length == 0
-                ? geometryExpression
-                : $"{parameterPlaceholders}, {geometryExpression}";
+            columns.Add("geom");
+            values.Add(BuildGeometryInsertExpression(layerInfo.GeometryType, targetSrid));
         }
+
+        var insertValues = columns.Count == 0
+            ? "DEFAULT VALUES"
+            : $"({string.Join(", ", columns)}) VALUES ({string.Join(", ", values)})";
 
         // Classify the source WKT, not the geometry stored after ST_MakeValid. A repaired
         // polygon remains an inherited source defect or an unrepaired rewrite.
@@ -77,7 +75,7 @@ internal sealed partial class GeoservicesImportService
             ? $", CASE WHEN @geom IS NULL THEN NULL ELSE ST_IsValid(ST_GeomFromText(@geom, {targetSrid})) END"
             : string.Empty;
         var insertSql =
-            $"INSERT INTO {SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(tableName)} ({columnNames}) VALUES ({parameterPlaceholders}) RETURNING {FieldNames.ObjectId}{sourceValidity}";
+            $"INSERT INTO {SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(tableName)} {insertValues} RETURNING {FieldNames.ObjectId}{sourceValidity}";
 
         // Create the command once, add parameters with placeholder values, and prepare
         await using var cmd = connection.CreateCommand();
@@ -87,6 +85,11 @@ internal sealed partial class GeoservicesImportService
         for (var i = 0; i < fields.Length; i++)
         {
             cmd.Parameters.AddWithValue($"p{i}", DBNull.Value);
+        }
+
+        if (sourceObjectIdField is not null)
+        {
+            cmd.Parameters.Add("source_id", NpgsqlDbType.Bigint);
         }
 
         if (hasGeometry)
@@ -110,6 +113,17 @@ internal sealed partial class GeoservicesImportService
             await transaction.SaveAsync(savepointName, cancellationToken).ConfigureAwait(false);
             try
             {
+                long? sourceId = null;
+                if (sourceObjectIdField is not null)
+                {
+                    if (!TryReadSourceObjectId(feature, sourceObjectIdField, out var id))
+                    {
+                        throw new FormatException("Feature is missing a valid declared object ID.");
+                    }
+                    sourceId = id;
+                    cmd.Parameters["source_id"].Value = id;
+                }
+
                 // Update attribute parameter values
                 for (var i = 0; i < fields.Length; i++)
                 {
@@ -182,8 +196,7 @@ internal sealed partial class GeoservicesImportService
                         invalidSourceGeometryTargetIds.Add(targetFeatureId);
                     }
 
-                    if (sourceObjectIdField is not null
-                        && TryReadSourceObjectId(feature, sourceObjectIdField, out var sourceOid))
+                    if (sourceId is { } sourceOid)
                     {
                         objectIdMap[sourceOid] = targetFeatureId;
                     }
@@ -255,9 +268,10 @@ internal sealed partial class GeoservicesImportService
                     return true;
                 }
 
-                if (element.TryGetDouble(out var dbl) && !double.IsNaN(dbl) && !double.IsInfinity(dbl))
+                if (element.TryGetDecimal(out var number) && number == decimal.Truncate(number)
+                    && number is >= long.MinValue and <= long.MaxValue)
                 {
-                    sourceObjectId = (long)dbl;
+                    sourceObjectId = (long)number;
                     return true;
                 }
 

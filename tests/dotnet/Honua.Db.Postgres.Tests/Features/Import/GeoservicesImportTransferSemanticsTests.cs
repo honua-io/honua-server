@@ -100,10 +100,12 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
         {
             await SeedPriorTargetAsync(schemaName);
 
-            var result = await CreateService(new TransferFeatureServerHandler(["CCC", "DDD"]), targetSchema: schemaName)
-                .ImportLayerAsync(BuildRequest(schemaName));
+            using var source = new TransferFeatureServerHandler(["CCC", "DDD"]) { SourceIds = [5000000001L, 67L] };
+            var result = await CreateService(source, targetSchema: schemaName)
+                .ImportLayerAsync(BuildRequest(schemaName) with { OutputFields = ["code"] });
 
             result.Success.Should().BeTrue(result.ErrorMessage);
+            source.RequestedFields.Should().Be("code,OBJECTID");
             (await ReadRelationsAsync(schemaName)).Should().Equal(
                 ($"{TableName}", "r"),
                 ($"{TableName}_geom_idx", "i"),
@@ -111,10 +113,15 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
                 ($"{TableName}_pkey", "i"));
 
             await using var connection = await fixture.DataSource.OpenConnectionAsync();
+            await using var identities = new NpgsqlCommand(
+                $"""SELECT array_agg(objectid ORDER BY code) FROM "{schemaName}"."{TableName}" """,
+                connection);
+            ((long[])(await identities.ExecuteScalarAsync())!).Should().Equal(source.SourceIds);
+
             await using var insert = new NpgsqlCommand(
                 $"""INSERT INTO "{schemaName}"."{TableName}" (code) VALUES ('EEE') RETURNING objectid""",
                 connection);
-            (await insert.ExecuteScalarAsync()).Should().Be(3L, "the renamed sequence still owns the key after two imported rows");
+            (await insert.ExecuteScalarAsync()).Should().Be(5000000002L, "new features must receive a free identity after the greatest imported ID");
         }
         finally
         {
@@ -599,6 +606,10 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
         private int _countRequests;
         private int _objectIdEnumerations;
 
+        public long[] SourceIds { get; init; } = Enumerable.Range(1, codes.Length).Select(static id => (long)id).ToArray();
+
+        public string? RequestedFields { get; private set; }
+
         public bool SupportsPagination { get; init; } = true;
 
         public Action<long>? OnObjectIdWindow { get; init; }
@@ -658,7 +669,7 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
                 var later = Interlocked.Increment(ref _objectIdEnumerations) > 1;
                 var ids = later && ObjectIdsAfterFirstEnumeration is { } changed
                     ? changed
-                    : Enumerable.Range(1, codes.Length).Select(static id => (long)id).ToArray();
+                    : SourceIds;
                 payload = $$"""{ "objectIdFieldName": "OBJECTID", "objectIds": [{{string.Join(",", ids)}}] }""";
             }
             else if (TryReadObjectIdWindow(pathAndQuery, out var objectId))
@@ -668,7 +679,8 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
             }
             else if (pathAndQuery.Contains("resultOffset=0", StringComparison.Ordinal))
             {
-                payload = FeaturePage(Enumerable.Range(1, codes.Length).Select(static id => (long)id).ToArray());
+                RequestedFields = System.Web.HttpUtility.ParseQueryString(request.RequestUri!.Query)["outFields"];
+                payload = FeaturePage(SourceIds);
             }
             else if (pathAndQuery.Contains("resultOffset=", StringComparison.Ordinal))
             {
@@ -691,7 +703,7 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
         {
             var features = objectIds.Select(id => $$"""
                 {
-                  "attributes": { "OBJECTID": {{id}}, "code": "{{codes[id - 1]}}" },
+                  "attributes": { "OBJECTID": {{id}}, "code": "{{codes[Array.IndexOf(SourceIds, id)]}}" },
                   "geometry": { "x": -157.{{id}}, "y": 21.{{id}} }
                 }
                 """);

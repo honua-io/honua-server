@@ -100,8 +100,8 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
             result.AttachmentCount.Should().Be(1);
             var current = (await ReadStoredAsync(schema)).Should().ContainSingle().Subject;
             current.Id.Should().Be(photo.Id);
-            current.FeatureId.Should().Be(1, "the surviving source parent has a new target object id");
-            current.FeatureId.Should().NotBe(photo.FeatureId);
+            current.FeatureId.Should().Be(2, "the surviving source parent keeps its published object ID");
+            current.FeatureId.Should().Be(photo.FeatureId);
             current.Filename.Should().Be("updated.txt");
             current.ContentType.Should().Be("text/plain");
             current.Keywords.Should().Be("updated");
@@ -402,6 +402,15 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
             var handler = new AttachmentFeatureServerHandler();
             var service = CreateService(handler, store, new StubLayerPublishingService(42), schema);
             (await service.ImportLayerAsync(ReimportRequest(schema))).Success.Should().BeTrue();
+            // Older imports allocated local parent IDs and kept the source ID on the attachment.
+            await using (var connection = await fixture.DataSource.OpenConnectionAsync())
+            await using (var legacyIds = new NpgsqlCommand($"""
+                UPDATE {schema}.attachment_reimport SET objectid = objectid + 100;
+                UPDATE {schema}.attachments SET feature_id = feature_id + 100;
+                """, connection))
+            {
+                await legacyIds.ExecuteNonQueryAsync();
+            }
             var before = await ReadStoredAsync(schema);
             var photo = before.Single(attachment => attachment.Filename == "photo2.jpg");
             var previousPaths = before.Select(attachment => attachment.StoragePath).ToArray();

@@ -190,16 +190,15 @@ public sealed class GeoservicesImportReconciliationGateTests(PostgresFixture fix
             }
 
             stored.Should().HaveCount(4);
-            stored["explicit-null"].IsNull.Should().BeTrue();
-            stored["omitted"].IsNull.Should().BeTrue();
-            stored["unconverted"].IsNull.Should().BeTrue();
-            stored["present"].IsNull.Should().BeFalse();
+            stored["explicit-null"].Should().Be((8536L, true));
+            stored["omitted"].Should().Be((10590L, true));
+            stored["unconverted"].Should().Be((11252L, true));
+            stored["present"].Should().Be((11323L, false));
             layer.SourceGeometry!.AbsentTargetFeatureIds.Should().BeEquivalentTo(
                 new[] { stored["explicit-null"].Id, stored["omitted"].Id });
             layer.SourceGeometry.UnconvertedTargetFeatureIds.Should().BeEquivalentTo(
                 new[] { stored["unconverted"].Id });
             layer.SourceGeometry.InvalidTargetFeatureIds.Should().BeEmpty();
-            stored.Values.Select(row => row.Id).Should().NotIntersectWith(new long[] { 8536, 10590, 11252, 11323 });
         }
         finally
         {

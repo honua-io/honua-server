@@ -157,6 +157,14 @@ internal sealed partial class GeoservicesImportService
             var unconvertedGeometryTargetIds = new HashSet<long>();
             var invalidSourceGeometryTargetIds = new HashSet<long>();
             var seenSourceObjectIds = new HashSet<long>();
+            var objectIdField = layerInfo.Fields.FirstOrDefault(static field => field.IsObjectId)?.Name;
+            var outputFields = request.OutputFields;
+            if (outputFields is not null && objectIdField is not null
+                && !outputFields.Contains("*", StringComparer.Ordinal)
+                && !outputFields.Contains(objectIdField, StringComparer.OrdinalIgnoreCase))
+            {
+                outputFields = [.. outputFields, objectIdField];
+            }
             var sourceObjectIds = layerInfo.SupportsPagination == false
                 ? await _restClient.QueryObjectIdsAsync(
                     request.ServiceUrl,
@@ -204,7 +212,7 @@ internal sealed partial class GeoservicesImportService
                     offset,
                     batchSize,
                     request.WhereClause,
-                    request.OutputFields,
+                    outputFields,
                     request.TargetSrid,
                     request.RequestTimeoutSeconds,
                     request.MaxRetries,
@@ -230,7 +238,6 @@ internal sealed partial class GeoservicesImportService
                             $"ArcGIS object-id window {batchNumber} exceeded the source transfer limit; the import was not completed.");
                     }
 
-                    var objectIdField = layerInfo.Fields.FirstOrDefault(static field => field.IsObjectId)?.Name;
                     var returnedObjectIds = new HashSet<long>();
                     if (objectIdField is null || queryResult.Features.Any(feature =>
                             !TryReadSourceObjectId(feature, objectIdField, out var returnedObjectId)
@@ -351,6 +358,18 @@ internal sealed partial class GeoservicesImportService
                 sourceObjectIds,
                 sourceCountBeforeTransfer,
                 cancellationToken);
+
+            // Inserts used the source IDs explicitly. Start subsequent edits above their range.
+            var highestId = objectIdMap.Count == 0 ? 0 : objectIdMap.Keys.Max();
+            if (highestId > 0)
+            {
+                await using var sequence = connection.CreateCommand();
+                sequence.Transaction = transaction;
+                sequence.CommandText = "SELECT setval(pg_get_serial_sequence(@relation, 'objectid'), @highest, true)";
+                sequence.Parameters.AddWithValue("relation", $"{SqlIdentifier.QuoteIdentifier(targetSchema)}.{SqlIdentifier.QuoteIdentifier(loadTable)}");
+                sequence.Parameters.AddWithValue("highest", highestId);
+                await sequence.ExecuteNonQueryAsync(cancellationToken);
+            }
 
             if (replacingExistingTarget)
             {
