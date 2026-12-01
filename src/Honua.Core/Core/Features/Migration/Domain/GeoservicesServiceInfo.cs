@@ -53,6 +53,10 @@ public sealed record GeoservicesLayerInfo
 
     public int? SpatialReferenceWkid { get; init; }
 
+    /// <summary>Coordinate system of the stored source geometries, when advertised by the layer.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int? NativeSpatialReferenceWkid { get; init; }
+
     public int? MaxRecordCount { get; init; }
 
     public GeoservicesFieldInfo[] Fields { get; init; } = [];

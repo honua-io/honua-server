@@ -186,6 +186,7 @@ internal sealed partial class GeoServicesRestClient
             SupportsPagination = layerResponse.SupportsPagination
                 ?? GetOptionalSourceBoolean(layerResponse.AdvancedQueryCapabilities, "supportsPagination"),
             SpatialReferenceWkid = AdvertisedOrNull(layerResponse.Extent?.SpatialReference?.Wkid),
+            NativeSpatialReferenceWkid = ReadNativeSpatialReference(layerResponse.AdditionalProperties),
             MaxRecordCount = AdvertisedOrNull(layerResponse.MaxRecordCount),
             Fields = ParseFields(layerResponse.Fields),
             Relationships = layerResponse.Relationships is { ValueKind: JsonValueKind.Array } relationships
@@ -267,14 +268,17 @@ internal sealed partial class GeoServicesRestClient
         int timeoutSeconds,
         int maxRetries,
         CancellationToken cancellationToken,
-        GeoservicesCredentialDescriptor? credentials = null)
+        GeoservicesCredentialDescriptor? credentials = null,
+        int? outSrid = null)
     {
         var normalizedUrl = NormalizeServiceUrl(serviceUrl);
         var query = new FeatureServerQueryParams
         {
             // QueryExtentAsync supplies the extent flag. Setting it here as well sends
             // duplicate parameters, which source services reject instead of returning an extent.
-            Where = string.IsNullOrWhiteSpace(whereClause) ? "1=1" : whereClause
+            Where = string.IsNullOrWhiteSpace(whereClause) ? "1=1" : whereClause,
+            // Projecting an envelope can enlarge it beyond the bounds of the projected features.
+            OutSR = outSrid
         };
 
         var extent = await ExecuteSourceRequestAsync(
@@ -705,6 +709,21 @@ internal sealed partial class GeoServicesRestClient
             Ymax = extent.Ymax,
             SpatialReferenceWkid = AdvertisedOrNull(extent.SpatialReference?.Wkid)
         };
+    }
+
+    private static int? ReadNativeSpatialReference(Dictionary<string, JsonElement>? properties)
+    {
+        if (properties is null || !properties.TryGetValue("sourceSpatialReference", out var reference)
+            || reference.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        return PositiveWkid(reference, "latestWkid") ?? PositiveWkid(reference, "wkid");
+
+        static int? PositiveWkid(JsonElement reference, string name) =>
+            reference.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number
+            && value.TryGetInt32(out var wkid) && wkid > 0 ? wkid : null;
     }
 
     private static string? FormatVersion(JsonElement? version)

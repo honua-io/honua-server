@@ -151,12 +151,16 @@ public sealed class GeoservicesImportReconciliationGateTests(PostgresFixture fix
         }
     }
 
-    [Fact]
-    public async Task ImportLayerAsync_GeometryCensus_UsesStoredTargetIdsAndFilteredExtent()
+    [Theory]
+    [InlineData("null", null)]
+    [InlineData("{\"wkid\":102100,\"latestWkid\":3857}", "3857")]
+    [InlineData("{\"wkid\":3857}", "3857")]
+    public async Task ImportLayerAsync_GeometryCensus_UsesStoredTargetIdsAndFilteredExtent(
+        string nativeReference, string? expectedExtentSrid)
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync("GeometryCensus");
         var reconciliation = new CapturingReconciliationService();
-        var source = new GeometryCensusFeatureServerHandler();
+        using var source = new GeometryCensusFeatureServerHandler(nativeReference);
         var service = CreateService(source, publishedLayerId: 104, reconciliation, targetSchema: schemaName);
         try
         {
@@ -169,7 +173,11 @@ public sealed class GeoservicesImportReconciliationGateTests(PostgresFixture fix
             layer.SourceFeatureCount.Should().Be(4);
             layer.TargetContainsOnlyImportedFeatures.Should().BeTrue();
             source.ExtentFilterObserved.Should().BeTrue();
-            layer.QueriedSourceExtent.Should().Be(BoundingBox.Create(-157.2, 21.4, -157.2, 21.4, 4326));
+            layer.SourceExtent.Should().Be(BoundingBox.Create(-158, 21, -157, 22, 4326));
+            source.ExtentOutputSrid.Should().Be(expectedExtentSrid);
+            layer.QueriedSourceExtent.Should().Be(expectedExtentSrid is null
+                ? BoundingBox.Create(-157.2, 21.4, -157.2, 21.4, 4326)
+                : BoundingBox.Create(-17499504, 2439752, -17499504, 2439752, 3857));
 
             await using var connection = await fixture.DataSource.OpenConnectionAsync();
             await using var command = connection.CreateCommand();
@@ -309,9 +317,10 @@ public sealed class GeoservicesImportReconciliationGateTests(PostgresFixture fix
         }
     }
 
-    private sealed class GeometryCensusFeatureServerHandler : HttpMessageHandler
+    private sealed class GeometryCensusFeatureServerHandler(string nativeReference) : HttpMessageHandler
     {
         public const string Filter = "OBJECTID > 8000";
+        public string? ExtentOutputSrid { get; private set; }
         public bool ExtentFilterObserved { get; private set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -322,16 +331,19 @@ public sealed class GeoservicesImportReconciliationGateTests(PostgresFixture fix
             {
                 body = """
                     {"id":0,"name":"Inspections","geometryType":"esriGeometryPoint","maxRecordCount":10,
-                     "hasAttachments":false,
+                     "hasAttachments":false,"sourceSpatialReference":NATIVE_REFERENCE,
                      "extent":{"xmin":-158,"ymin":21,"xmax":-157,"ymax":22,"spatialReference":{"wkid":4326}},
                      "fields":[{"name":"OBJECTID","type":"esriFieldTypeOID","nullable":false},
                                {"name":"Name","type":"esriFieldTypeString","nullable":true}]}
-                    """;
+                    """.Replace("NATIVE_REFERENCE", nativeReference, StringComparison.Ordinal);
             }
             else if (uri.Query.Contains("returnExtentOnly=true", StringComparison.Ordinal))
             {
                 ExtentFilterObserved = uri.Query.Contains("where=" + Uri.EscapeDataString(Filter), StringComparison.Ordinal);
-                body = """{"extent":{"xmin":-157.2,"ymin":21.4,"xmax":-157.2,"ymax":21.4,"spatialReference":{"wkid":4326}}}""";
+                ExtentOutputSrid = System.Web.HttpUtility.ParseQueryString(uri.Query)["outSR"];
+                body = ExtentOutputSrid == "3857"
+                    ? """{"extent":{"xmin":-17499504,"ymin":2439752,"xmax":-17499504,"ymax":2439752,"spatialReference":{"wkid":3857}}}"""
+                    : """{"extent":{"xmin":-157.2,"ymin":21.4,"xmax":-157.2,"ymax":21.4,"spatialReference":{"wkid":4326}}}""";
             }
             else if (uri.Query.Contains("returnCountOnly=true", StringComparison.Ordinal))
             {

@@ -460,7 +460,7 @@ internal sealed partial class GeoservicesImportService
 
                 var queriedSourceExtent = string.IsNullOrEmpty(layerInfo.GeometryType)
                     ? null
-                    : await TryQuerySourceExtentAsync(request, cancellationToken).ConfigureAwait(false);
+                    : await TryQuerySourceExtentAsync(request, layerInfo.NativeSpatialReferenceWkid, cancellationToken).ConfigureAwait(false);
                 reconciliation = await _layerPublicationService.RunReconciliationGateAsync(
                     request,
                     jobId,
@@ -872,6 +872,7 @@ internal sealed partial class GeoservicesImportService
 
     private async Task<BoundingBox?> TryQuerySourceExtentAsync(
         GeoservicesImportRequest request,
+        int? nativeSpatialReferenceWkid,
         CancellationToken cancellationToken)
     {
         try
@@ -883,7 +884,8 @@ internal sealed partial class GeoservicesImportService
                 request.RequestTimeoutSeconds,
                 request.MaxRetries,
                 cancellationToken,
-                request.Credentials).ConfigureAwait(false);
+                request.Credentials,
+                nativeSpatialReferenceWkid).ConfigureAwait(false);
         }
         catch (Exception ex) when (IsUnreadableSourceFailure(ex, cancellationToken))
         {
