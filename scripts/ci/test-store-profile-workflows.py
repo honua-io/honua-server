@@ -415,6 +415,21 @@ class StoreProfileWorkflowTests(unittest.TestCase):
         self.assertEqual(candidate['with']['file'], 'docker/Dockerfile.aot')
         self.assertIn('buildcache:honua-aot-amd64', candidate['with']['cache-from'])
 
+    def test_store_measurement_verifies_arm64_aot_as_primary(self):
+        job = workflow('store-image-size.yml')['jobs']['measure-arm64']
+        self.assertEqual(job['runs-on'], 'ubuntu-24.04-arm')
+        self.assertNotIn('continue-on-error', job)
+        self.assertIn('postgis-aot-arm64', job['env']['IMAGE'])
+        build = next(step for step in job['steps'] if step.get('name') == 'Build serving image')
+        self.assertEqual(build['with']['platforms'], 'linux/arm64')
+        self.assertEqual(build['with']['file'], '${{ runner.temp }}/store-image-context/docker/Dockerfile.aot')
+        self.assertEqual(build['with']['cache-from'],
+                         'type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-aot-arm64')
+        for step in job['steps']:
+            self.assertNotIn('cache-to', step.get('with', {}), step.get('name'))
+        smoke = next(step for step in job['steps'] if step.get('name') == 'Smoke import format support and rendering')
+        self.assertIn('smoke-serving-formats.sh "$IMAGE"', smoke['run'])
+
     def test_nightly_jit_tag_mapping_uses_existing_architecture_tags(self):
         job = workflow('nightly-container-build.yml')['jobs']['manifest-jit']
         script = next(step['run'] for step in job['steps'] if step.get('id') == 'manifest')

@@ -121,11 +121,12 @@ public sealed class AotNativeLibraryRuntimeTests
         smoke.Should().Contain("steps.build.outputs.digest", "the smoke must boot the exact candidate digest");
         smoke.Should().Contain("scripts/ci/smoke-serving-formats.sh \"$CANDIDATE\"");
         smoke.Should().NotContain("continue-on-error");
-        smoke.Should().Contain("if: matrix.arch == 'amd64'",
-            "the CNG seed database image is amd64-only; any other condition would silently skip the smoke");
-        smoke.Should().NotContain("if: ${{", "the smoke must not gain an escape-hatch condition");
+        smoke.Should().NotContain("\n        if:",
+            "both linux/arm64 (primary deploy target) and linux/amd64 candidates must pass the live format smoke before publishing tags");
 
         var script = File.ReadAllText(Path.Join(repositoryRoot, "scripts/ci/smoke-serving-formats.sh"));
+        script.Should().Contain("imresamu/postgis:17-3.5@sha256:",
+            "the format smoke must use a digest-pinned multi-arch PostGIS image so arm64 runs natively");
         script.Should().Contain("f=parquet");
         script.Should().Contain("[[ \"$code\" == 200 ]]");
         script.Should().Contain("PAR1", "a 200 carrying the 501 capability envelope must not pass");

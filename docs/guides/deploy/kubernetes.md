@@ -7,9 +7,9 @@ description: "Install the honua-helm chart as one coordinated replica with a per
 
 > Kubernetes is not certified for 2026.1. These instructions do not establish release qualification.
 
-Kubernetes with Helm is Preview and not certified for 2026.1 rc.2; [ECS Fargate is the certified target](cloud-deployments.md#pick-a-pattern). It is available for evaluation, and outside
-the GA operational, SLA, and scale commitments. `x86_64` is the supported
-architecture. This guide starts with one coordinated Honua replica and a
+Kubernetes with Helm is Preview and not certified for 2026.1; [ECS Fargate is the certified target](cloud-deployments.md#pick-a-pattern). It is available for evaluation, and outside
+the GA operational, SLA, and scale commitments. Both `arm64` (primary) and `x86_64`
+node pools are supported via the multi-arch container image index. This guide starts with one coordinated Honua replica and a
 persistent volume. That is the safe Kubernetes baseline. Horizontal scaling is
 a separate, atomic topology change: `MultiNode` and shared cloud file storage
 must be enabled together.

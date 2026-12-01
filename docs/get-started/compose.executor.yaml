@@ -21,7 +21,6 @@ services:
   # its own database so installing the candidate cannot migrate the serving database early.
   compose-manager:
     image: ${HONUA_RELEASE_IMAGE:?Set the immutable release digest}
-    platform: linux/amd64
     entrypoint: *load-secrets
     command: ["/app/Honua.Server"]
     ports:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import platform
 import re
 import shlex
 import shutil
@@ -190,7 +191,8 @@ def main() -> int:
             # An empty config proves public access even on a logged-in workstation.
             anonymous = work / "anonymous-docker"
             anonymous.mkdir()
-            run(["docker", "--config", str(anonymous), "pull", "--platform", "linux/amd64", image], 600)
+            host_platform = "linux/arm64" if platform.machine().lower() in ("aarch64", "arm64") else "linux/amd64"
+            run(["docker", "--config", str(anonymous), "pull", "--platform", host_platform, image], 600)
             receipt["anonymousPull"] = True
             receipt["repoDigests"] = json.loads(run(
                 ["docker", "image", "inspect", image, "--format", "{{json .RepoDigests}}"]))

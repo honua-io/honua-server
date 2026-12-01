@@ -1,11 +1,11 @@
 ---
 type: runbook
 title: "Cloud deployments"
-description: "You'll pick a 2026.1 deployment pattern for Honua — ECS Fargate is the only certified rc.2 production target, Compose is for local evaluation, Lambda and Kubernetes are Preview, Azure is not offered — and know which image, configuration, and rollout mechanism each one uses."
+description: "You'll pick a 2026.1 deployment pattern for Honua — ECS Fargate (ARM64 / Graviton primary) is the certified 2026.1 production target, Compose is for local evaluation, Lambda and Kubernetes are Preview, Azure is not offered — and know which image, configuration, and rollout mechanism each one uses."
 ---
 # Cloud deployments
 
-You'll pick a 2026.1 deployment pattern for Honua — ECS Fargate is the only certified rc.2 production target, Compose is for local evaluation, Lambda and Kubernetes are Preview, Azure is not offered — and know which image, configuration, and rollout mechanism each one uses.
+You'll pick a 2026.1 deployment pattern for Honua — ECS Fargate (ARM64 / Graviton primary) is the certified 2026.1 production target, Compose is for local evaluation, Lambda and Kubernetes are Preview, Azure is not offered — and know which image, configuration, and rollout mechanism each one uses.
 
 **Prerequisites:** A PostGIS database (for example Amazon RDS for PostgreSQL), the required env vars from [Configure Honua Server](configuration.md) (`ConnectionStrings__DefaultConnection`, `HONUA_ADMIN_PASSWORD`, `Security__ConnectionEncryption__MasterKey`, `Cors__AllowedOrigins__0`), and TLS terminated at the edge (ALB or API Gateway) — Honua does not terminate TLS.
 
@@ -30,24 +30,24 @@ ref policy, and [deployment presets](https://github.com/honua-io/honua-iac/blob/
 
 ## Pick a pattern
 
-> **2026.1 rc.2 deployment scope:** Lambda and Kubernetes/Helm are not certified
+> **2026.1-rc.3 deployment scope:** Lambda and Kubernetes/Helm are not certified
 > in this release candidate. The supported production deployment is AWS ECS
-> Fargate with RDS PostGIS and Console in S3/CloudFront.
+> Fargate (`ARM64` / Graviton primary, `x86_64` supported) with RDS PostGIS and Console in S3/CloudFront.
 > Docker Compose remains the local evaluation path, not a certified production target.
 
 | Pattern | 2026.1 tier | Best for | Image family | Rollout mechanism | honua-iac module |
 |---|---|---|---|---|---|
 | Docker Compose | Local evaluation | Dev/test on one host | generic web image | Recreate the container | — |
-| AWS ECS/Fargate + ALB | Certified rc.2 target | Steady production traffic | generic web image (multi-arch index; runs `x86_64`) | ALB weighted target groups (canary) | `aws-ecs` |
+| AWS ECS/Fargate + ALB | Certified rc.3 target | Steady production traffic | generic web image (multi-arch index; primary `ARM64` / Graviton, `x86_64` supported) | ALB weighted target groups (canary) | `aws-ecs` |
 | AWS Lambda | Preview | Spiky/low traffic, scale-to-zero | `*-lambda-aot` (single-arch `x86_64`/amd64) | Alias weighted versions (canary) | `aws-serverless` |
-| Kubernetes (EKS) with Helm | Preview | Existing cluster estate | generic web image (`x86_64`) | See [Deploy on Kubernetes](kubernetes.md) | `aws-eks` |
+| Kubernetes (EKS) with Helm | Preview | Existing cluster estate | generic web image (`arm64` / `x86_64`) | See [Deploy on Kubernetes](kubernetes.md) | `aws-eks` |
 
-2026.1 certifies `x86_64` only. arm64 images, including `*-lambda-aot-arm64`, are unsupported. Preview patterns stay available for evaluation and are outside GA operational, SLA, and scale commitments. A tier label does not remove routes or change authorization.
+2026.1-rc.3 targets `ARM64` (AWS Graviton) as the primary ECS/Fargate deploy architecture, with `x86_64` also built and published in the same multi-arch generic web image index. Preview patterns stay available for evaluation and are outside GA operational, SLA, and scale commitments. A tier label does not remove routes or change authorization.
 
 The database and observability tiers are separate modules: `aws-data`
 for the managed PostGIS, and `observability-stack`.
 
-Generic web images are published to Docker Hub (`honuaio/honua-server`) and GHCR (`ghcr.io/honua-io/honua-server`). The rc.2 default is the native-AOT image with PostGIS as its only database store; the 2026.1 release channel and unsuffixed nightly and trunk tags select it. The tag-triggered `latest` and `vX.Y.Z` tags from `deploy.yml` still select the chiseled JIT image, and every channel keeps an explicit `-jit` variant. Use the matching JIT `-full` variant for additional database stores. See [choose the serving image](choose-serving-image.md) for availability, store inventory, and upgrade checks.
+Generic web images are published to Docker Hub (`honuaio/honua-server`) and GHCR (`ghcr.io/honua-io/honua-server`). The 2026.1 default is the native-AOT image with PostGIS as its only database store; the 2026.1 release channel and unsuffixed nightly and trunk tags select it. The tag-triggered `latest` and `vX.Y.Z` tags from `deploy.yml` still select the chiseled JIT image, and every channel keeps an explicit `-jit` variant. Use the matching JIT `-full` variant for additional database stores. See [choose the serving image](choose-serving-image.md) for availability, store inventory, and upgrade checks.
 
 Cloud-targeted tags select their runtime explicitly: `*-ecs-jit` and `*-ecs-jit-full` are JIT variants, while `*-ecs-aot` and `*-lambda-aot` select Native AOT. The shorter `*-ecs` and `*-lambda` compatibility aliases still resolve to the corresponding AOT images; they do not follow the generic default. A published tag does not change the platform support tier in the table above.
 
@@ -113,13 +113,13 @@ Compose file derives it from `HONUA_HOST`).
 
 ## AWS ECS/Fargate
 
-The release-certified AWS runtime target is `x86_64` Fargate behind an ALB. The release
+The primary AWS runtime target for `2026.1-rc.3` is `ARM64` (AWS Graviton) Fargate behind an ALB. The release
 manifest (`platform-manifest.yaml` in honua-release) pins the generic multi-arch web image
-index — not an `*-ecs-aot` tag — with `awsEcsArchitecture: x86_64`, and the `aws-ecs`
-module defaults to `X86_64` to match. ARM64 Fargate is not certified for 2026.1: it stays
-excluded until it is re-established on a live Fargate task (honua-release#98).
+index — not an `*-ecs-aot` tag — which carries both `linux/arm64` and `linux/amd64` native-AOT
+manifests so `ARM64` (primary) and `X86_64` deployments run the same immutable digest.
 
-- Use the generic web image at the release digest (mirrored to ECR if your account requires it), with the task definition's `runtimePlatform.cpuArchitecture` set to `X86_64`; container ports 8080 (HTTP) and 8081 (h2c gRPC).
+- Use the generic web image at the release digest (mirrored to ECR if your account requires it), with the task definition's `runtimePlatform.cpuArchitecture` set to `ARM64` (or `X86_64` where x86_64 is required); container ports 8080 (HTTP) and 8081 (h2c gRPC).
+- Keep the default .NET 11 container GC settings (Server GC with DATAS enabled, no `DOTNET_GC*` overrides required); see [container garbage collection](scaling-and-performance.md#container-garbage-collection-gc) for benchmark findings and optional override knobs.
 - Health checks: ALB target group on `/healthz/ready`; container health on `/healthz/live`.
 - Inject secrets via ECS task-definition `secrets` from Secrets Manager or SSM Parameter Store.
 - Supply the operation key-ring certificate: any deployment with a database outside Development and Test refuses to start without `Operations__SecretChannel__KeyRingCertificatePath` (a mounted PKCS#12), or `Operations__SecretChannel__KeyRingCertificatePkcs12` set to a Secrets Manager reference when the task cannot mount the file. Where no certificate can be created, set `Operations__SecretChannel__KeyRingSecret` instead to a random secret of at least 43 characters (for example a Secrets Manager generated string injected through task-definition `secrets`). Keep that secret for the life of the database and restore it with every database restore: a ring wrapped with one secret cannot be read with another, so turn secret rotation off; the server refuses to use the ring and names both fingerprints when they differ. A build older than this setting cannot start on a secret-only install, so application rollback past it needs a certificate-based install. When a certificate is also configured it keeps wrapping new keys, and keys wrapped with either stay readable. Retain that certificate and its private key while certificate-wrapped keys remain: setting `KeyRingSecret` does not rewrap existing keys, and startup refuses a secret-only configuration for such a ring.

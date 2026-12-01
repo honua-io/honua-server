@@ -265,7 +265,6 @@ services:
     restart: "no"
   honua:
     image: ${HONUA_IMAGE:?Set the server image}
-    platform: linux/amd64
     entrypoint: *load-secrets
     command: ["/app/Honua.Server"]
     ports:

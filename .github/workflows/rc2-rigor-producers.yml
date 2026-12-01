@@ -42,6 +42,14 @@ on:
           - all
           - soak-only
           - parity-only
+      soak_architecture:
+        description: Architecture for the memory-capped AOT soak (arm64 is the primary rc.3 deploy target)
+        required: false
+        default: arm64
+        type: choice
+        options:
+          - arm64
+          - amd64
 
 permissions:
   contents: read
@@ -173,8 +181,8 @@ jobs:
 
   aot-memory-soak:
     if: inputs.mode != 'parity-only'
-    name: Memory-capped Native AOT soak (1 GiB, swap disabled)
-    runs-on: ubuntu-24.04
+    name: Memory-capped Native AOT soak (${{ inputs.soak_architecture }}, 1 GiB, swap disabled)
+    runs-on: ${{ inputs.soak_architecture == 'amd64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 45
     steps:
       - name: Checkout repository
@@ -198,18 +206,21 @@ jobs:
         env:
           SERVER_SHA: ${{ inputs.server_sha }}
           SERVER_DIGEST: ${{ inputs.server_digest }}
+          SOAK_ARCH: ${{ inputs.soak_architecture }}
+          SOAK_DIGEST: ${{ inputs.soak_architecture == 'amd64' && inputs.amd64_digest || inputs.arm64_digest }}
           AMD64_DIGEST: ${{ inputs.amd64_digest }}
+          ARM64_DIGEST: ${{ inputs.arm64_digest }}
           LOCK_DIGEST: ${{ inputs.platform_lock_digest }}
           SOAK_DURATION: ${{ inputs.soak_duration_seconds }}
           POSTGIS_IMAGE: ${{ inputs.postgis_image }}
         run: |
           set -euo pipefail
-          docker pull "ghcr.io/honua-io/honua-server@${AMD64_DIGEST}"
+          docker pull "ghcr.io/honua-io/honua-server@${SOAK_DIGEST}"
           python3 scripts/ci/emit_rc2_rigor_proof.py verify-image \
             --server-sha "$SERVER_SHA" \
             --image-digest "$SERVER_DIGEST" \
-            --arch amd64 \
-            --platform-digest "$AMD64_DIGEST"
+            --arch "$SOAK_ARCH" \
+            --platform-digest "$SOAK_DIGEST"
           python3 scripts/ci/run-rc2-aot-soak.py
 
       - name: Upload AOT memory soak proof artifact

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 from pathlib import Path
 import sys
@@ -186,6 +187,24 @@ class EmitRc2RigorProofTests(unittest.TestCase):
         with mock.patch("subprocess.check_output", side_effect=[index_raw, jit_labels]):
             with self.assertRaisesRegex(ValueError, "native-aot"):
                 emitter.verify_candidate_image_identity(SHA, INDEX_DIGEST, ("amd64", AMD64_DIGEST))
+
+    def test_soak_digest_prefers_soak_then_arm64_then_amd64(self) -> None:
+        soak_path = Path(__file__).with_name("run-rc2-aot-soak.py")
+        spec = importlib.util.spec_from_file_location("run_rc2_aot_soak", soak_path)
+        assert spec and spec.loader
+        soak_module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(soak_module)
+        self.assertEqual(
+            soak_module.resolve_soak_digest({"SOAK_DIGEST": ARM64_DIGEST, "AMD64_DIGEST": AMD64_DIGEST}),
+            ARM64_DIGEST,
+        )
+        self.assertEqual(
+            soak_module.resolve_soak_digest({"ARM64_DIGEST": ARM64_DIGEST, "AMD64_DIGEST": AMD64_DIGEST}),
+            ARM64_DIGEST,
+        )
+        self.assertEqual(soak_module.resolve_soak_digest({"AMD64_DIGEST": AMD64_DIGEST}), AMD64_DIGEST)
+        with self.assertRaises(KeyError):
+            soak_module.resolve_soak_digest({})
 
 
 if __name__ == "__main__":

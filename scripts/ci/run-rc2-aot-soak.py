@@ -22,8 +22,21 @@ SCORECARD = "aot-soak-scorecard.json"
 SOAK_SCRIPT = Path(__file__).with_name("run-aot-soak.py")
 
 
+def resolve_soak_digest(env: dict[str, str] | None = None) -> str:
+    """Resolve the platform digest for the memory soak (SOAK_DIGEST, else ARM64_DIGEST, else AMD64_DIGEST)."""
+    source = os.environ if env is None else env
+    digest = (
+        source.get("SOAK_DIGEST")
+        or source.get("ARM64_DIGEST")
+        or source.get("AMD64_DIGEST")
+    )
+    if not digest:
+        raise KeyError("SOAK_DIGEST, ARM64_DIGEST, or AMD64_DIGEST must be set")
+    return digest
+
+
 def main() -> int:
-    image = f"ghcr.io/honua-io/honua-server@{os.environ['AMD64_DIGEST']}"
+    image = f"ghcr.io/honua-io/honua-server@{resolve_soak_digest()}"
     options = ContainerOptions(
         boot_timeout=90,
         environment=(

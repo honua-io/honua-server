@@ -28,7 +28,7 @@ Use the 2026.1 release channel `ghcr.io/honua-io/honua-server:2026.1-rc`
 digest is `server.image` in the release's `customer-install-manifest.json`.
 This page does not claim a clean Windows qualification.
 
-Docker Desktop runs Linux containers; this journey selects `linux/amd64`.
+Docker Desktop runs Linux containers matching the host architecture (`linux/arm64` or `linux/amd64`) from the multi-arch release image.
 `$Image` and `HONUA_IMAGE` are the channel tag; `docker pull` below
 resolves the tag, and the support step records the digest that ran. The control-plane package is
 [honua-admin 0.3.3](https://pypi.org/project/honua-admin/0.3.3/); the data-plane
@@ -100,7 +100,6 @@ becomes healthy. An existing incompatible database still fails server preflight.
 services:
   honua:
     image: ${HONUA_IMAGE:?Set the server image}
-    platform: linux/amd64
     ports:
       - "127.0.0.1:${HONUA_HTTP_PORT:?Set an unused port}:8080"
       - "127.0.0.1:${HONUA_GRPC_PORT:-18081}:8081"
