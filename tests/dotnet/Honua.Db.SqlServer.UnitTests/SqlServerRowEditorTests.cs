@@ -213,35 +213,20 @@ public sealed class SqlServerRowEditorTests
         Assert.Null(columns);
     }
 
-    [Theory]
-    [InlineData(241)]
-    [InlineData(242)]
-    [InlineData(245)]
-    [InlineData(257)]
-    [InlineData(515)]
-    [InlineData(544)]
-    [InlineData(547)]
-    [InlineData(2601)]
-    [InlineData(2627)]
-    [InlineData(2628)]
-    [InlineData(6522)]
-    [InlineData(8114)]
-    [InlineData(8115)]
-    [InlineData(8152)]
-    public void IsPerRowSqlError_ConstraintGeometryIdentityAndConversionCodes_ReturnsTrue(int errorNumber)
-    {
-        Assert.True(SqlServerFeatureStore.IsPerRowSqlError(errorNumber));
-    }
+    public static TheoryData<int> PerRowErrorCodes =>
+        [241, 242, 245, 257, 515, 544, 547, 2601, 2627, 2628, 6522, 8114, 8115, 8152];
+
+    public static TheoryData<int> TransientOrConnectionErrorCodes => [1205, 4060, 18456, -2];
 
     [Theory]
-    [InlineData(1205)]
-    [InlineData(4060)]
-    [InlineData(18456)]
-    [InlineData(-2)]
+    [MemberData(nameof(PerRowErrorCodes))]
+    public void IsPerRowSqlError_ConstraintGeometryIdentityAndConversionCodes_ReturnsTrue(int errorNumber)
+        => Assert.True(SqlServerFeatureStore.IsPerRowSqlError(errorNumber));
+
+    [Theory]
+    [MemberData(nameof(TransientOrConnectionErrorCodes))]
     public void IsPerRowSqlError_TransientOrConnectionCodes_ReturnsFalse(int errorNumber)
-    {
-        Assert.False(SqlServerFeatureStore.IsPerRowSqlError(errorNumber));
-    }
+        => Assert.False(SqlServerFeatureStore.IsPerRowSqlError(errorNumber));
 
     [Theory]
     [InlineData(6522)]
