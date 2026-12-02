@@ -86,4 +86,43 @@ public sealed class GeoJsonArtifactCodecTests
         feature!.Attributes["id"].Should().Be("feat-9");
         feature.Attributes["label"].Should().Be("ok");
     }
+
+    [UnitTest]
+    public void Reader_LargeInt64AttributeAndStreamSrid_PreservesExactLongWithoutDoublePromotion()
+    {
+        var factory = NtsGeometryServices.Instance.CreateGeometryFactory(3857);
+        var original = new Feature(
+            factory.CreatePoint(new Coordinate(1, 2)),
+            new AttributesTable { { "serial", 9007199254740993L } });
+
+        var line = FeatureStreamArtifact.SerializeLine(GeoJsonArtifactCodec.CreateWriter(), original);
+        var restored = FeatureStreamArtifact.DeserializeLine(
+            GeoJsonArtifactCodec.CreateReader(),
+            line,
+            out var hasProducerSpatialReference);
+
+        restored.Should().NotBeNull();
+        hasProducerSpatialReference.Should().BeTrue();
+        restored!.Geometry.SRID.Should().Be(3857);
+        restored.Attributes["serial"].Should().BeOfType<long>().Which.Should().Be(9007199254740993L);
+    }
+
+    [UnitTest]
+    public void TryParseJson_MalformedNestedMultiPointOrMultiPolygon_RejectsCleanlyWithJsonException()
+    {
+        const string badMultiPoint = """
+            {"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"MultiPoint","coordinates":[1]},"properties":{}}]}
+            """;
+        const string badMultiPolygon = """
+            {"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"MultiPolygon","coordinates":[1]},"properties":{}}]}
+            """;
+
+        FeatureCollectionArtifact.TryParseJson(badMultiPoint, out _, out var mpError)
+            .Should().BeFalse();
+        mpError.Should().Contain("JsonException");
+
+        FeatureCollectionArtifact.TryParseJson(badMultiPolygon, out _, out var mpolyError)
+            .Should().BeFalse();
+        mpolyError.Should().Contain("JsonException");
+    }
 }

@@ -210,16 +210,16 @@ internal static class GeoprocessingOutputArtifactEndpoints
         RasterContentIdentity content,
         CancellationToken cancellationToken)
     {
-        var checksum = content.Checksum!;
-        if (!TryParseExpectedChecksum(checksum, out var expected))
+        var expected = ParseExpectedChecksum(content.Checksum!);
+        if (expected is null)
         {
             await source.DisposeAsync().ConfigureAwait(false);
             return null;
         }
 
         return source is FileStream or MemoryStream
-            ? await VerifySeekableStreamAsync(source, expected, cancellationToken).ConfigureAwait(false)
-            : await SpoolAndVerifyStreamAsync(source, (expected, content.SizeBytes), cancellationToken).ConfigureAwait(false);
+            ? await VerifySeekableStreamAsync(source, expected.Value, cancellationToken).ConfigureAwait(false)
+            : await SpoolAndVerifyStreamAsync(source, (expected.Value, content.SizeBytes), cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<Stream?> VerifySeekableStreamAsync(
@@ -227,16 +227,24 @@ internal static class GeoprocessingOutputArtifactEndpoints
         ExpectedChecksum expected,
         CancellationToken cancellationToken)
     {
-        var actual = await ComputeHashAsync(source, (expected.Algorithm, null), cancellationToken)
-            .ConfigureAwait(false);
-        if (!CryptographicOperations.FixedTimeEquals(actual, expected.Digest))
+        try
+        {
+            var actual = await ComputeHashAsync(source, (expected.Algorithm, null), cancellationToken)
+                .ConfigureAwait(false);
+            if (!CryptographicOperations.FixedTimeEquals(actual, expected.Digest))
+            {
+                await source.DisposeAsync().ConfigureAwait(false);
+                return null;
+            }
+
+            source.Position = 0;
+            return source;
+        }
+        catch
         {
             await source.DisposeAsync().ConfigureAwait(false);
-            return null;
+            throw;
         }
-
-        source.Position = 0;
-        return source;
     }
 
     private static async Task<Stream?> SpoolAndVerifyStreamAsync(
@@ -294,9 +302,8 @@ internal static class GeoprocessingOutputArtifactEndpoints
         return hash.GetHashAndReset();
     }
 
-    private static bool TryParseExpectedChecksum(RasterChecksum checksum, out ExpectedChecksum expected)
+    private static ExpectedChecksum? ParseExpectedChecksum(RasterChecksum checksum)
     {
-        expected = default;
         var algorithm = checksum.Algorithm switch
         {
             "sha256" => HashAlgorithmName.SHA256,
@@ -305,17 +312,16 @@ internal static class GeoprocessingOutputArtifactEndpoints
         };
         if (string.IsNullOrEmpty(algorithm.Name))
         {
-            return false;
+            return null;
         }
 
         try
         {
-            expected = new ExpectedChecksum(algorithm, Convert.FromHexString(checksum.Value));
-            return true;
+            return new ExpectedChecksum(algorithm, Convert.FromHexString(checksum.Value));
         }
         catch (FormatException)
         {
-            return false;
+            return null;
         }
     }
 

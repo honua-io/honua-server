@@ -68,4 +68,17 @@ public sealed class BoundedArtifactWriterTests
         write.Should().Throw<OperationCanceledException>();
         _ = feature.DidNotReceive().Geometry;
     }
+
+    [UnitTest]
+    public void Write_SingleOversizedGeometry_StopsDuringSerialization()
+    {
+        var coordinates = Enumerable.Range(0, 5_000)
+            .Select(i => new Coordinate(i * 0.001, i * 0.002))
+            .ToArray();
+        var hugeLine = new Feature(new LineString(coordinates), new AttributesTable());
+
+        Action write = () => BoundedArtifactWriter.WriteFeatureCollection([hugeLine], "proof", 1024, CancellationToken.None);
+
+        write.Should().Throw<TransformInputException>().WithMessage("*MaxArtifactBytes=1024*stopped during serialization*");
+    }
 }

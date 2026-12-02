@@ -497,7 +497,7 @@ internal static partial class ProcessPlanValidator
     {
         if (!step.Inputs.TryGetValue("wkb", out var wkbRaw)
             || string.IsNullOrWhiteSpace(wkbRaw)
-            || !TryDecodeBase64Bytes(wkbRaw, out var wkbBytes))
+            || DecodeNonEmptyBase64(wkbRaw) is not { } wkbBytes)
         {
             return;
         }
@@ -516,17 +516,12 @@ internal static partial class ProcessPlanValidator
         }
     }
 
-    private static bool TryDecodeBase64Bytes(string value, out byte[] bytes)
+    private static byte[]? DecodeNonEmptyBase64(string value)
     {
         var buffer = new byte[value.Length];
-        if (!Convert.TryFromBase64String(value, buffer, out var written) || written == 0)
-        {
-            bytes = [];
-            return false;
-        }
-
-        bytes = buffer[..written];
-        return true;
+        return Convert.TryFromBase64String(value, buffer, out var written) && written > 0
+            ? buffer[..written]
+            : null;
     }
 
     private static void ValidateImageryClassifySemantics(

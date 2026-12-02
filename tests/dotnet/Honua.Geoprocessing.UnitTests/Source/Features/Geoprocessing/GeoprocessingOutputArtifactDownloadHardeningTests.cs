@@ -89,6 +89,19 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
         ((MemoryStream)context.Response.Body).ToArray().Should().Equal(payload);
     }
 
+    [UnitTest]
+    public async Task DownloadEndpoint_SeekableStreamThrowsDuringChecksum_DisposesStream()
+    {
+        var payload = Encoding.UTF8.GetBytes("seekable-payload");
+        var descriptor = BuildDescriptor("job-4", "image/tiff", payload);
+        var failingStream = new FailingSeekableMemoryStream(payload);
+
+        var act = async () => await ExecuteDownloadAsync(descriptor, failingStream);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        failingStream.WasDisposed.Should().BeTrue();
+    }
+
     private static async Task<DefaultHttpContext> ExecuteDownloadAsync(
         StagedObjectRasterOutputDescriptor descriptor,
         Stream storedStream)
@@ -211,6 +224,20 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
                 _inner.Dispose();
             }
 
+            base.Dispose(disposing);
+        }
+    }
+
+    private sealed class FailingSeekableMemoryStream(byte[] data) : MemoryStream(data, writable: false)
+    {
+        public bool WasDisposed { get; private set; }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            => ValueTask.FromException<int>(new OperationCanceledException("client disconnected"));
+
+        protected override void Dispose(bool disposing)
+        {
+            WasDisposed = true;
             base.Dispose(disposing);
         }
     }

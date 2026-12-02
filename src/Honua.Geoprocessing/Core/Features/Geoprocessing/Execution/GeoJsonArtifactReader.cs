@@ -56,7 +56,7 @@ internal sealed class GeoJsonArtifactReader
             throw new JsonException("GeoJSON FeatureCollection must be a JSON object.");
         }
 
-        if (!TryGetType(root, out var type) || !string.Equals(type, "FeatureCollection", StringComparison.Ordinal))
+        if (!string.Equals(ReadType(root), "FeatureCollection", StringComparison.Ordinal))
         {
             return null;
         }
@@ -68,7 +68,7 @@ internal sealed class GeoJsonArtifactReader
         }
 
         var collection = new FeatureCollection();
-        if (TryReadBoundingBox(root, out var bbox))
+        if (ReadBoundingBox(root) is { } bbox)
         {
             collection.BoundingBox = bbox;
         }
@@ -95,7 +95,7 @@ internal sealed class GeoJsonArtifactReader
             throw new JsonException("GeoJSON Feature must be a JSON object.");
         }
 
-        if (!TryGetType(element, out var type) || !string.Equals(type, "Feature", StringComparison.Ordinal))
+        if (!string.Equals(ReadType(element), "Feature", StringComparison.Ordinal))
         {
             return null;
         }
@@ -108,7 +108,7 @@ internal sealed class GeoJsonArtifactReader
         }
 
         var feature = new Feature(geometry, ReadProperties(element));
-        if (TryReadBoundingBox(element, out var bbox))
+        if (ReadBoundingBox(element) is { } bbox)
         {
             feature.BoundingBox = bbox;
         }
@@ -123,7 +123,7 @@ internal sealed class GeoJsonArtifactReader
             return null;
         }
 
-        if (element.ValueKind != JsonValueKind.Object || !TryGetType(element, out var type))
+        if (element.ValueKind != JsonValueKind.Object || ReadType(element) is not { } type)
         {
             throw new JsonException("GeoJSON geometry must be an object with a string 'type' property.");
         }
@@ -142,9 +142,16 @@ internal sealed class GeoJsonArtifactReader
     }
 
     private Point ReadPoint(JsonElement coordinates)
-        => coordinates.GetArrayLength() == 0
+    {
+        if (coordinates.ValueKind != JsonValueKind.Array)
+        {
+            throw new JsonException("GeoJSON Point coordinates must be an array.");
+        }
+
+        return coordinates.GetArrayLength() == 0
             ? _factory.CreatePoint()
             : _factory.CreatePoint(ReadPosition(coordinates));
+    }
 
     private LineString ReadLineString(JsonElement coordinates)
     {
@@ -154,6 +161,11 @@ internal sealed class GeoJsonArtifactReader
 
     private Polygon ReadPolygon(JsonElement coordinates)
     {
+        if (coordinates.ValueKind != JsonValueKind.Array)
+        {
+            throw new JsonException("GeoJSON Polygon coordinates must be an array.");
+        }
+
         var ringCount = coordinates.GetArrayLength();
         if (ringCount == 0)
         {
@@ -317,48 +329,50 @@ internal sealed class GeoJsonArtifactReader
     }
 
     private static object? ReadAttributeValue(JsonElement element)
-        => element.ValueKind switch
+    {
+        if (element.ValueKind == JsonValueKind.Number)
+        {
+            if (element.TryGetInt64(out var int64Value))
+            {
+                return int64Value;
+            }
+
+            return element.GetDouble();
+        }
+
+        return element.ValueKind switch
         {
             JsonValueKind.Null or JsonValueKind.Undefined => null,
             JsonValueKind.String => element.GetString(),
             JsonValueKind.True => true,
             JsonValueKind.False => false,
-            JsonValueKind.Number => element.TryGetInt64(out var int64Value) ? int64Value : element.GetDouble(),
             _ => element.Clone(),
         };
-
-    private static bool TryGetType(JsonElement element, out string? type)
-    {
-        if (element.TryGetProperty("type", out var typeElement) && typeElement.ValueKind == JsonValueKind.String)
-        {
-            type = typeElement.GetString();
-            return true;
-        }
-
-        type = null;
-        return false;
     }
 
-    private static bool TryReadBoundingBox(JsonElement element, out Envelope? bbox)
+    private static string? ReadType(JsonElement element)
+        => element.TryGetProperty("type", out var typeElement) && typeElement.ValueKind == JsonValueKind.String
+            ? typeElement.GetString()
+            : null;
+
+    private static Envelope? ReadBoundingBox(JsonElement element)
     {
-        bbox = null;
         if (!element.TryGetProperty("bbox", out var bboxElement) || bboxElement.ValueKind != JsonValueKind.Array)
         {
-            return false;
+            return null;
         }
 
         var len = bboxElement.GetArrayLength();
         if (len is not (4 or 6))
         {
-            return false;
+            return null;
         }
 
         var maxOffset = len == 4 ? 2 : 3;
-        bbox = new Envelope(
+        return new Envelope(
             ReadFiniteNumber(bboxElement[0]),
             ReadFiniteNumber(bboxElement[maxOffset]),
             ReadFiniteNumber(bboxElement[1]),
             ReadFiniteNumber(bboxElement[maxOffset + 1]));
-        return true;
     }
 }
