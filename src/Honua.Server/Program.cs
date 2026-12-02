@@ -1398,16 +1398,23 @@ if (serveApiDocs)
         options
             .WithTitle("Honua API Explorer")
             .WithTheme(ScalarTheme.BluePlanet)
-            .AddDocument("overview", "All protocols", "/docs/protocols.openapi.json", isDefault: true)
-            .AddDocument("features", "OGC API Features", "/openapi.json")
-            .AddDocument("coverages", "OGC API Coverages", "/ogc/coverages/openapi.json")
-            .AddDocument("tiles", "OGC API Tiles", "/ogc/tiles/openapi.json")
-            .AddDocument("maps", "OGC API Maps", "/ogc/maps/openapi.json")
-            .AddDocument("styles", "OGC API Styles", "/ogc/styles/openapi.json")
-            .AddDocument("processes", "OGC API Processes", "/ogc/processes/openapi.json")
-            .AddDocument("records", "OGC API Records", "/ogc/records/openapi.json")
-            .AddDocument("stac", "STAC API", "/stac/openapi.json")
-            .AddDocument("admin", "Admin API", "/api/v1/admin/openapi.json");
+            .AddDocument("overview", "All protocols", "/docs/protocols.openapi.json", isDefault: true);
+        if (Honua.Infrastructure.Hosting.ProtocolProfile.IsModuleEnabled(builder.Configuration, "ogc-api"))
+        {
+            options
+                .AddDocument("features", "OGC API Features", "/openapi.json")
+                .AddDocument("coverages", "OGC API Coverages", "/ogc/coverages/openapi.json")
+                .AddDocument("tiles", "OGC API Tiles", "/ogc/tiles/openapi.json")
+                .AddDocument("maps", "OGC API Maps", "/ogc/maps/openapi.json")
+                .AddDocument("styles", "OGC API Styles", "/ogc/styles/openapi.json")
+                .AddDocument("processes", "OGC API Processes", "/ogc/processes/openapi.json")
+                .AddDocument("records", "OGC API Records", "/ogc/records/openapi.json");
+        }
+        if (Honua.Infrastructure.Hosting.ProtocolProfile.IsModuleEnabled(builder.Configuration, "stac"))
+        {
+            options.AddDocument("stac", "STAC API", "/stac/openapi.json");
+        }
+        options.AddDocument("admin", "Admin API", "/api/v1/admin/openapi.json");
     }).WithMetadata(TenantIndependentControlPlaneMetadata.Instance);
 }
 
@@ -1548,12 +1555,18 @@ app.UseHonuaCors(app.Environment);
 // Add global exception handling middleware after request logging.
 app.UseGlobalExceptionHandling();
 
-// Emit the Esri/GeoServices error envelope for routing-level 404/405 (and
+// Emit the GeoServices error envelope for routing-level 404/405 (and
 // 406/415/501) terminations under /rest that would otherwise return a bodyless
 // status. Scoped to GeoServices paths so OGC/STAC/OData/admin contracts are
 // untouched. Runs after global exception handling so thrown exceptions keep their
 // existing protocol shaping and only status-only responses are re-shaped here.
-app.UseRestErrorEnvelope();
+// Skipped when GeoServices is disabled so unmatched /rest routes fail closed with 404.
+#if !HONUA_EXCLUDE_GEOSERVICES
+if (runtimeEnabledProtocols.Contains("geoservices"))
+{
+    app.UseRestErrorEnvelope();
+}
+#endif
 
 // Qualification gate stacks inject a serving fault here; without the setting this middleware is inert.
 Honua.Server.Features.HealthCheck.QualificationFaultExtensions.UseQualificationFault(app);

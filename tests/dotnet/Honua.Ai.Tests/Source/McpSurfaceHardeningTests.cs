@@ -42,7 +42,7 @@ public sealed class McpSurfaceHardeningTests
             await fixture.InitializeAsync();
             var client = fixture.CreateClient();
 
-            (await client.GetAsync("/ogc")).StatusCode.Should().Be(HttpStatusCode.OK);
+            (await client.GetAsync("/ogc/features")).StatusCode.Should().Be(HttpStatusCode.OK);
             (await client.GetAsync("/rest/services")).StatusCode.Should().Be(HttpStatusCode.NotFound);
             (await client.GetAsync("/stac")).StatusCode.Should().Be(HttpStatusCode.NotFound);
             (await client.GetAsync("/odata")).StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -78,7 +78,7 @@ public sealed class McpSurfaceHardeningTests
             var metadata = await client.GetAsync("/.well-known/oauth-protected-resource/mcp");
             metadata.StatusCode.Should().Be(HttpStatusCode.NotFound);
 
-            var capResp = await client.GetAsync("/api/v1/capabilities");
+            var capResp = await client.GetAsync("/api/v1/capabilities/manifest");
             capResp.StatusCode.Should().Be(HttpStatusCode.OK);
             using var doc = JsonDocument.Parse(await capResp.Content.ReadAsStringAsync());
             FindTransportAvailable(doc.RootElement, "mcp").Should().BeFalse();
@@ -125,7 +125,7 @@ public sealed class McpSurfaceHardeningTests
 
     private static async Task AssertDisabledProtocolOmittedFromDiscoveryAndOpenApiAsync(HttpClient client)
     {
-        var capResp = await client.GetAsync("/api/v1/capabilities");
+        var capResp = await client.GetAsync("/api/v1/capabilities/manifest");
         capResp.StatusCode.Should().Be(HttpStatusCode.OK);
         using var capDoc = JsonDocument.Parse(await capResp.Content.ReadAsStringAsync());
         FindTransportAvailable(capDoc.RootElement, "ogc-http").Should().BeTrue();
@@ -134,14 +134,15 @@ public sealed class McpSurfaceHardeningTests
         FindTransportAvailable(capDoc.RootElement, "stac").Should().BeFalse();
         FindTransportAvailable(capDoc.RootElement, "mcp").Should().BeFalse();
 
-        var openApiResp = await client.GetAsync("/openapi/v1.json");
-        openApiResp.StatusCode.Should().Be(HttpStatusCode.OK);
-        using var openApiDoc = JsonDocument.Parse(await openApiResp.Content.ReadAsStringAsync());
-        var paths = openApiDoc.RootElement.GetProperty("paths").EnumerateObject().Select(p => p.Name).ToArray();
-        paths.Should().NotContain("/mcp");
-        paths.Should().NotContain("/stac");
-        paths.Should().NotContain("/odata");
-        paths.Should().NotContain("/rest/services");
+        (await client.GetAsync("/openapi.json")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.GetAsync("/stac/openapi.json")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await client.GetAsync("/.well-known/oauth-protected-resource/mcp")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        var docsResp = await client.GetAsync("/docs");
+        docsResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        var docsHtml = await docsResp.Content.ReadAsStringAsync();
+        docsHtml.Should().Contain("/openapi.json");
+        docsHtml.Should().NotContain("/stac/openapi.json");
     }
 
     private static async Task AssertStrictRfc8707AudienceBindingAsync(HttpClient client)
