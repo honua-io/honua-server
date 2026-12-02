@@ -20,6 +20,9 @@ DECLARE
     legacy_locator_pattern constant text := '^([^.:/]+\s*\.\s*)?"?\s*(public|honua)\s*"?\s*\.\s*"?\s*features\s*"?$';
     legacy_schema_pattern constant text := '^"?\s*(public|honua)\s*"?$';
     legacy_table_pattern constant text := '^"?\s*features\s*"?$';
+    fn record;
+    fn_def text;
+    updated_def text;
 BEGIN
     IF target_schema IS NULL OR target_schema = 'honua' THEN
         RETURN;
@@ -27,6 +30,41 @@ BEGIN
 
     IF to_regclass(format('%I.%I', target_schema, 'metadata_v2_snapshots')) IS NULL THEN
         RETURN;
+    END IF;
+
+    -- Rebind moved-table references inside triggers attached to metadata_v2_current (and
+    -- sync_metadata_global_id_indexes) before rotating current ETags so a default-to-custom
+    -- schema switch does not fail on stale honua.metadata_v2_* paths left by migration 109.
+    IF to_regclass(format('%I.%I', target_schema, 'metadata_v2_current')) IS NOT NULL THEN
+        FOR fn IN
+            SELECT DISTINCT p.oid
+            FROM pg_catalog.pg_proc p
+            JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+            WHERE p.oid IN (
+                    SELECT t.tgfoid
+                    FROM pg_catalog.pg_trigger t
+                    WHERE t.tgrelid = to_regclass(format('%I.%I', target_schema, 'metadata_v2_current'))
+                      AND NOT t.tgisinternal
+                )
+               OR (n.nspname IN ('honua', target_schema) AND p.proname = 'sync_metadata_global_id_indexes')
+        LOOP
+            fn_def := pg_catalog.pg_get_functiondef(fn.oid);
+            updated_def := regexp_replace(
+                fn_def,
+                '"?honua"?\.metadata_v2_snapshots\y',
+                format('%I.metadata_v2_snapshots', target_schema),
+                'gi'
+            );
+            updated_def := regexp_replace(
+                updated_def,
+                '"?honua"?\.metadata_v2_current\y',
+                format('%I.metadata_v2_current', target_schema),
+                'gi'
+            );
+            IF updated_def IS DISTINCT FROM fn_def THEN
+                EXECUTE updated_def;
+            END IF;
+        END LOOP;
     END IF;
 
     target_locator := target_schema || '.features';
