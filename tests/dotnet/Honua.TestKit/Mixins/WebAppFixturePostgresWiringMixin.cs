@@ -63,6 +63,9 @@ internal static class WebAppFixturePostgresWiringMixin
             ["HONUA_SKIP_MIGRATIONS"] = "true",
             ["HONUA_TEST_SCHEMA_HEADERS"] = "true",
             ["Limits:Connections:RequestTimeout"] = "00:05:00",
+            ["Limits:Connections:MinConnectionPoolSize"] = "0",
+            ["Limits:Connections:ConnectionIdleLifetimeSeconds"] = "15",
+            ["Limits:Connections:ConnectionPruningIntervalSeconds"] = "5",
             ["Limits:Query:QueryTimeout"] = "00:02:00",
             // The shipped default is the fixed /tmp/honua-temp, which another OS user on a shared
             // CI host can own; each test process keeps temporary downloads in its own directory.
@@ -146,6 +149,9 @@ internal static class WebAppFixturePostgresWiringMixin
             ["ConnectionStrings:DefaultConnection"] = connectionString,
             ["HONUA_TEST_SCHEMA_HEADERS"] = "true",
             ["Limits:Connections:RequestTimeout"] = "00:05:00",
+            ["Limits:Connections:MinConnectionPoolSize"] = "0",
+            ["Limits:Connections:ConnectionIdleLifetimeSeconds"] = "15",
+            ["Limits:Connections:ConnectionPruningIntervalSeconds"] = "5",
             ["Limits:Query:QueryTimeout"] = "00:02:00",
             ["Security:ConnectionEncryption:MasterKey"] = _testEncryptionMasterKey,
             ["Security:ConnectionEncryption:Salt"] = _testEncryptionSalt,
@@ -166,13 +172,18 @@ internal static class WebAppFixturePostgresWiringMixin
 
     internal static void OverrideNonMultiplexingDataSource(
         IServiceCollection services,
-        string connectionString)
+        string connectionString,
+        int maxPoolSize = 32)
     {
         services.RemoveAll<NpgsqlDataSource>();
         services.AddSingleton<NpgsqlDataSource>(_ =>
         {
             var dataSourceBuilder = new NpgsqlDataSourceBuilder(connectionString);
             dataSourceBuilder.ConnectionStringBuilder.Multiplexing = false;
+            dataSourceBuilder.ConnectionStringBuilder.MinPoolSize = 0;
+            dataSourceBuilder.ConnectionStringBuilder.MaxPoolSize = maxPoolSize;
+            dataSourceBuilder.ConnectionStringBuilder.ConnectionIdleLifetime = 15;
+            dataSourceBuilder.ConnectionStringBuilder.ConnectionPruningInterval = 5;
             // Mirror production (PostgresDataSourceFactory): keep the password in the string
             // exposed by NpgsqlDataSource.ConnectionString so IDatabaseConnectionProvider
             // .GetConnectionString() returns a value that can open a fresh connection. Without
@@ -266,7 +277,7 @@ internal static class WebAppFixturePostgresWiringMixin
             Honua.Server.Startup.ServerCoreSchemaMigrations.Manifest);
         UseFixtureSchemaGuardBypass(services);
 
-        OverrideNonMultiplexingDataSource(services, connectionString);
+        OverrideNonMultiplexingDataSource(services, connectionString, maxPoolSize: 64);
         BindFixtureAttachmentStore(services);
 
         // Mirror the production composition root: wrap the provider raster-coverage

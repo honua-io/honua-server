@@ -139,6 +139,12 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
                 ["Geocoding:Providers:Nominatim:BaseUrl"] = StableTestGeocodingBaseUrl,
                 ["HONUA_SKIP_MIGRATIONS"] = "true",
                 ["HONUA_SERVE_API_DOCS"] = "true",
+                // Non-Test environments (e.g. Development/Production startup tests) run the production
+                // Postgres data source factory whose default MinConnectionPoolSize=20 would pre-warm
+                // 20 physical connections per test host against a shared CI Postgres container.
+                ["Limits:Connections:MinConnectionPoolSize"] = "0",
+                ["Limits:Connections:ConnectionIdleLifetimeSeconds"] = "15",
+                ["Limits:Connections:ConnectionPruningIntervalSeconds"] = "5",
                 ["FileStorage:Provider"] = "Local",
                 ["FileStorage:LocalStorage:BasePath"] = attachmentsPath,
                 ["FileStorage:LocalStorage:CreateDirectoryIfNotExists"] = "true"

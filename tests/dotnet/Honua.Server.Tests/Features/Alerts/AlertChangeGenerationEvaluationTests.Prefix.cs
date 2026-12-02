@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Reflection;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Db.Postgres.Features.Alerts;
@@ -19,10 +18,7 @@ public sealed partial class AlertChangeGenerationEvaluationTests
     {
         const int layerId = 386413;
         const long objectId = 38641301;
-        var schema = await database.CreateIsolatedSchemaAsync(nameof(GetChangesAfterAsync_DelayedPrefix_DefersLaterRowsUntilPrefixAdvances));
-        var migration = await database.RunEmbeddedMigrationsUnderLockAsync(schema, Assembly.GetAssembly(typeof(Program))!);
-        migration.Successful.Should().BeTrue(migration.Error?.ToString());
-        await database.DropSchemaAsync(schema);
+        await EnsureMigrationsAppliedAsync();
         var features = await FindFeatureTableAsync();
         await CleanupLayerAsync(features, layerId);
         try
