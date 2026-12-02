@@ -451,6 +451,7 @@ public sealed partial class CapabilityManifestEndpointTests
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/capabilities/manifest")]
+    [SecurityTest]
     public async Task GetManifest_AsAnonymous_OmitsInstalledStoreInventory()
     {
         using var response = await _anonymousClient.GetAsync("/api/v1/capabilities/manifest");
@@ -964,6 +965,7 @@ public sealed partial class CapabilityManifestEndpointTests
 
         [IntegrationTest]
         [Endpoint("GET /api/v1/capabilities/manifest")]
+        [SecurityTest]
         public async Task GetManifest_AnonymousCallerOmitsRollbackTargets()
         {
             const string targetId = "rollback-secret-target";

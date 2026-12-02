@@ -149,6 +149,7 @@ public sealed class WorkTaskCrewAccessTests : IAsyncLifetime
     [Operation(Operations.Security)]
     [Endpoint("GET /api/v1/tasks")]
     [Endpoint("POST /api/v1/tasks")]
+    [SecurityTest]
     public async Task Anonymous_IsRefusedEvenWhenTheServiceAllowsAnonymousWrites()
     {
         _fixture.UpdateV2ServiceMetadata(WebAppFixture.TestServiceId, accessPolicy: new AccessPolicy { AllowAnonymousWrite = true });

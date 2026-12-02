@@ -113,6 +113,7 @@ public sealed class PrintingToolsEndpointTests : IClassFixture<WebAppFixture>, I
     [IntegrationTest]
     [Operation(Operations.Print)]
     [Endpoint("POST /rest/services/Utilities/PrintingTools/GPServer/Export Web Map Task/execute")]
+    [SecurityTest]
     public async Task Execute_AnonymousPdfRequestWithoutGrant_RequiresPdfEntitlement()
     {
         var fixture = CreateAnonymousPdfFixture(devGrantEdition: "Community");

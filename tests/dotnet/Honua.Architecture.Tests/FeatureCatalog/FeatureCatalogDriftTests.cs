@@ -224,6 +224,26 @@ public sealed class FeatureCatalogDriftTests
     }
 
     [ArchitectureTest]
+    public void EveryEntrySecurityTests_AreSubsetOfProvingTests_AndExcludePermissiveNameMatches()
+    {
+        var entries = LoadCommittedCatalog().Entries;
+        foreach (var entry in entries)
+        {
+            entry.SecurityTests.Should().OnlyHaveUniqueItems($"{entry.Id} must not duplicate security_tests");
+            entry.SecurityTests.Should().BeInAscendingOrder(StringComparer.Ordinal, $"{entry.Id} security_tests must be sorted");
+            entry.SecurityTests.Should().BeSubsetOf(entry.ProvingTests, $"{entry.Id} security_tests must be a subset of proving_tests");
+        }
+
+        var allSecurityTests = entries.SelectMany(static entry => entry.SecurityTests).ToHashSet(StringComparer.Ordinal);
+        allSecurityTests.Should().NotContain(
+            static test => test.Contains("ReturnsClientErrorOrUnauthorized", StringComparison.Ordinal),
+            "tests whose names allow HTTP 400 do not prove an authentication or authorization refusal");
+        allSecurityTests.Should().NotContain(
+            static test => test.EndsWith(".Timeline_NewTraversal_IncludesNewlyCommittedRevisions", StringComparison.Ordinal),
+            "timeline traversal is not a path-traversal security test");
+    }
+
+    [ArchitectureTest]
     public void CommittedCatalog_EqualsFreshlyGeneratedOutput()
     {
         var committed = File.ReadAllText(FeatureCatalogPaths.CommittedArtifactPath());

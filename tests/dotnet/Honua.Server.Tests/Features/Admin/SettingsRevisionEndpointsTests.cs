@@ -186,6 +186,7 @@ public sealed class SettingsRevisionEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/oidc/providers/{id}/undo")]
+    [SecurityTest]
     public async Task OidcUndo_AgentAdministrator_IsForbidden()
     {
         var providerId = await CreateProviderAsync();

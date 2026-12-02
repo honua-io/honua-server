@@ -208,6 +208,7 @@ public sealed class MapServerDynamicJoinTests : IClassFixture<MapServerDynamicJo
     [IntegrationTest]
     [Operation(Operations.Identify)]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/identify")]
+    [SecurityTest]
     public async Task Identify_WithJoinKeyContainingInjection_ReturnsBadRequest()
     {
         // A join key is restricted to a plain field identifier; a key that is not a bare identifier

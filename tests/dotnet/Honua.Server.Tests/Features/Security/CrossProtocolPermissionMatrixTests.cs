@@ -765,6 +765,7 @@ public sealed partial class CrossProtocolPermissionMatrixTests
     [Protocol(TestProtocols.OgcApiTiles)]
     [Operation(Operations.Query)]
     [Endpoint("GET /ogc/tiles/collections/{collectionId}")]
+    [SecurityTest]
     public async Task OgcTilesRead_QueryGrant_DoesNotSkipRoleList()
     {
         using var client = ServiceRbacTestFixture.CreateClient(_readFixture.Application, GrantedRole);
@@ -779,6 +780,7 @@ public sealed partial class CrossProtocolPermissionMatrixTests
     [Protocol(TestProtocols.OgcApiTiles)]
     [Operation(Operations.Query)]
     [Endpoint("GET /ogc/tiles/collections/{collectionId}")]
+    [SecurityTest]
     public async Task OgcTilesRead_NoGrant_FallsBackToCoarseDeny()
     {
         using var client = ServiceRbacTestFixture.CreateClient(_readFixture.Application, UngrantedRole);

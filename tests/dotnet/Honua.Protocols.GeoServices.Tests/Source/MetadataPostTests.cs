@@ -141,12 +141,14 @@ public sealed class MetadataPostTests : IClassFixture<WebAppFixture>
     [IntegrationTest]
     [Operation(Operations.GetServiceInfo)]
     [Endpoint("POST /rest/services/{id}/ImageServer")]
+    [SecurityTest]
     public async Task ImageServer_ServiceInfo_Post_DeniedPrincipalsDiscloseNothingAndChangeNothing()
         => await AssertImageMetadataDeniedAsync("0");
 
     [IntegrationTest]
     [Operation(Operations.Metadata)]
     [Endpoint("POST /rest/services/{serviceId}/ImageServer")]
+    [SecurityTest]
     public async Task ImageServer_ServiceInfoByService_Post_DeniedPrincipalsDiscloseNothingAndChangeNothing()
         => await AssertImageMetadataDeniedAsync("test");
 

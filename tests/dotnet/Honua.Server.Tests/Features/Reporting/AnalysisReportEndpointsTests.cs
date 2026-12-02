@@ -42,6 +42,7 @@ public sealed class AnalysisReportEndpointsTests : IAsyncLifetime
     [Operation(Operations.Security)]
     [Endpoint("GET /api/v1/analysis/reports/{jobId}")]
     [Endpoint("GET /api/v1/analysis/reports/{jobId}/render")]
+    [SecurityTest]
     public async Task AnalysisReport_AnonymousReadIsUnauthorized(string path)
     {
         using var client = _fixture.CreateClient();

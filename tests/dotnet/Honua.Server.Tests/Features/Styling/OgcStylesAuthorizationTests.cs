@@ -60,6 +60,7 @@ public sealed class OgcStylesAuthorizationTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Update)]
     [Endpoint("PUT /ogc/styles/{styleId}")]
+    [SecurityTest]
     public async Task PutStyle_WithInvalidApiKey_Returns401()
     {
         var client = _fixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", "not-the-admin-key"));
@@ -73,6 +74,7 @@ public sealed class OgcStylesAuthorizationTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Create)]
     [Endpoint("POST /ogc/styles")]
+    [SecurityTest]
     public async Task PostStyle_WithoutApiKey_Returns401()
     {
         using var content = new StringContent("{}", Encoding.UTF8, MapboxStyleMediaType);
@@ -84,6 +86,7 @@ public sealed class OgcStylesAuthorizationTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Delete)]
     [Endpoint("DELETE /ogc/styles/{styleId}")]
+    [SecurityTest]
     public async Task DeleteStyle_WithoutApiKey_Returns401()
     {
         var response = await _anonymousClient.DeleteAsync("/ogc/styles/any-style");
