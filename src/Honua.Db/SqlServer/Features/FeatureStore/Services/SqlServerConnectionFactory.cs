@@ -30,6 +30,12 @@ internal sealed class SqlServerConnectionFactory : ISqlServerConnectionFactory
 
     public async Task<SqlConnection> OpenAsync(DataConnection? dataConnection, CancellationToken cancellationToken)
     {
+        if (_options.Value.EnableTransactionalEditing &&
+            string.Equals(dataConnection?.SecretType, "aws", StringComparison.OrdinalIgnoreCase))
+        {
+            return await OpenForEditingAsync(dataConnection!, cancellationToken).ConfigureAwait(false);
+        }
+
         var connectionString = await ResolveConnectionStringAsync(dataConnection, cancellationToken).ConfigureAwait(false);
         return await OpenVerifiedAsync(connectionString, cancellationToken).ConfigureAwait(false);
     }

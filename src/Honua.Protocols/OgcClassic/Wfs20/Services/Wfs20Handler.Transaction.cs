@@ -2691,7 +2691,7 @@ internal sealed partial class Wfs20Handler
                         // WFS GeometryWkbWriter does not embed SRID, so thread the resource
                         // SRID through as the enrichment fallback.
                         var layerSrid = operation.Descriptor.Resource.ReadSrid();
-                        await _mutationEventService.PublishAsync(
+                        await _mutationEventService.ForWriter(operation.Descriptor.EditStore?.Writer ?? _featureWriter).PublishAsync(
                             context,
                             layerId,
                             result.ObjectId.Value,
@@ -2719,7 +2719,7 @@ internal sealed partial class Wfs20Handler
 
                         var layerId = operation.Descriptor.StorageLayerId;
                         var layerSrid = operation.Descriptor.Resource.ReadSrid();
-                        await _mutationEventService.PublishAsync(
+                        await _mutationEventService.ForWriter(operation.Descriptor.EditStore?.Writer ?? _featureWriter).PublishAsync(
                             context,
                             layerId,
                             result.ObjectId.Value,
@@ -2747,7 +2747,7 @@ internal sealed partial class Wfs20Handler
 
                         var layerId = operation.Descriptor.StorageLayerId;
                         var layerSrid = operation.Descriptor.Resource.ReadSrid();
-                        await _mutationEventService.PublishAsync(
+                        await _mutationEventService.ForWriter(operation.Descriptor.EditStore?.Writer ?? _featureWriter).PublishAsync(
                             context,
                             layerId,
                             result.ObjectId.Value,

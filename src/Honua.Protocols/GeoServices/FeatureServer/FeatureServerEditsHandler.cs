@@ -51,7 +51,7 @@ internal sealed partial class FeatureServerEditsHandler(
     private readonly FeatureMutationValidator _mutationValidator = dependencies.MutationValidator;
     private readonly IFilterExpressionService _filterExpressionService = dependencies.FilterExpressionService;
     private readonly IHttpContextAccessor _httpContextAccessor = dependencies.HttpContextAccessor;
-    private readonly FeatureMutationEventService _mutationEventService = dependencies.MutationEventService;
+    private readonly FeatureMutationEventService _mutationEventService = dependencies.MutationEventService.ForWriter(dependencies.FeatureWriter);
     private readonly IPluginEditPipeline _pluginPipeline = dependencies.PluginPipeline;
     private readonly IApplyEditsIdempotencyStore _idempotencyStore = dependencies.IdempotencyStore;
     private readonly IFeatureEditGuard _editGuard = dependencies.EditGuard;

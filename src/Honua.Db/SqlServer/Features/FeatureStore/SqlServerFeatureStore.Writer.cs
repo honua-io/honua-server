@@ -6,14 +6,18 @@ using System.Data;
 using System.Data.Common;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Microsoft.Data.SqlClient;
 
 namespace Honua.Db.SqlServer.Features.FeatureStore;
 
 internal sealed partial class SqlServerFeatureStore
 {
-    private sealed class BoundWriter(SqlServerFeatureStore store) : IFeatureWriter
+    private sealed class BoundWriter(SqlServerFeatureStore store) : IFeatureWriter, IOutboxCapabilityProvider
     {
+        public bool SupportsTransactionalOutbox => false;
+        public string CapabilityLimitationDescription => "SQL Server publishes feature changes after commit.";
+
         public async Task<IFeatureWriterTransaction> BeginTransactionAsync(
             IsolationLevel isolationLevel = IsolationLevel.RepeatableRead, CancellationToken cancellationToken = default)
         {

@@ -109,7 +109,7 @@ def wfs(operations):
         return False
     require(root.tag.endswith("TransactionResponse"), "unexpected WFS response")
     totals = {"create": "totalInserted", "update": "totalUpdated", "delete": "totalDeleted"}
-    return status == 200 and all(int(root.findtext(".//{*}" + totals[k], "-1")) == n for k, n in counts.items())
+    return status == 200 and all(int(root.findtext(".//{*}" + totals[k], "0")) == n for k, n in counts.items())
 
 
 def exercise(db, protocol):

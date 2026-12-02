@@ -40,7 +40,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
     private readonly IQueryProcessor _queryProcessor = dependencies.QueryProcessor;
     private readonly IETagService _etagService = dependencies.ETagService;
     private readonly FeatureMutationValidator _mutationValidator = dependencies.MutationValidator;
-    private readonly FeatureMutationEventService _mutationEventService = dependencies.MutationEventService;
+    private readonly FeatureMutationEventService _mutationEventService = dependencies.MutationEventService.ForWriter(dependencies.FeatureWriter);
     private readonly ILogger<OgcFeaturesCrudHandler> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     private const string OgcFeaturesProtocolName = "OgcFeatures";
 
@@ -174,7 +174,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
             }
 
             await _mutationEventService.InvalidatePublishedLayerAsync(publication, layerId);
-            await TryPublishFeatureChangeAsync(
+            await handler.TryPublishFeatureChangeAsync(
                 context,
                 layerId,
                 created.Value.Id,
@@ -352,7 +352,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
             }
 
             await _mutationEventService.InvalidatePublishedLayerAsync(publication, layerId);
-            await TryPublishFeatureChangeAsync(
+            await handler.TryPublishFeatureChangeAsync(
                 context,
                 layerId,
                 objectId,

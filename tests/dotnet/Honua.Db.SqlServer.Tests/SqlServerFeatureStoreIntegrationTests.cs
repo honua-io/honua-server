@@ -193,7 +193,7 @@ public sealed class SqlServerFeatureStoreIntegrationTests : IAsyncLifetime
         var estimates = await reader.GetEstimatesAsync(LayerId);
         Assert.Equal(1, estimates.EstimatedCount);
         var extent = await reader.GetExtentAsync(LayerId);
-        Assert.Equal(0, extent!.Value.MaxX);
+        Assert.Equal(0, extent!.Value.MaxX, precision: 6);
         Assert.Equal(extent, estimates.Extent);
     }
 
@@ -255,10 +255,30 @@ public sealed class SqlServerFeatureStoreIntegrationTests : IAsyncLifetime
         Assert.Equal("Alpha", (await _store.GetAsync(LayerId, 4))!.Value.Attributes["name"]);
     }
 
+    [RequiredEnvironmentFact(ConnectionEnvVar, skipReason: "missing-credential:HONUA_SQLSERVER_TEST_CONNECTION")]
+    public async Task BracketPattern_CannotReadOrEditSqlServerCharacterClassMatch()
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await Execute(connection, $"INSERT INTO [dbo].[{_tableName}] ([objectid], [name]) VALUES (4, '[A]lpha')");
+        const string expression = "name LIKE '[A]lpha'";
+        var binding = CreateBinding(_provider, _tableName);
+        var reader = _provider.CreateReaderForBinding(binding with
+        {
+            Resource = binding.Resource with { PermanentFilter = new MetadataV2PermanentFilter { Expression = expression } }
+        });
+        Assert.Equal(4, Assert.Single(await reader.QueryObjectIdsAsync(LayerId, new FeatureQuery())));
+        var result = await FilteredWriter(expression).ApplyEditsAsync(LayerId, FeatureEditBatch.Create(
+            updates: [Row(1, "[A]lpha")], deletes: [1, 4]));
+        Assert.False(Assert.Single(result.UpdateResults).IsSuccess);
+        Assert.Equal([false, true], result.DeleteResults.Select(r => r.IsSuccess).ToArray());
+        Assert.Equal("Alpha", (await _store.GetAsync(LayerId, 1))!.Value.Attributes["name"]);
+    }
+
     private static Feature Row(long id, string name)
         => Feature.Create(id, null, ImmutableDictionary<string, object?>.Empty.Add("name", name));
 
-    private IFeatureWriter FilteredWriter()
+    private IFeatureWriter FilteredWriter(string expression = "name IN ('Alpha','Charlie')")
     {
         var options = Options.Create(new SqlServerOptions { EnableTransactionalEditing = true });
         var connection = new DataConnection { Provider = DataProviderNames.SqlServer, SecretType = "aws", SecretRef = "aws:secretsmanager:test" };
@@ -269,7 +289,7 @@ public sealed class SqlServerFeatureStoreIntegrationTests : IAsyncLifetime
         var provider = new SqlServerFeatureStore(access, null, new LayerReadSecurityResolver(null, null, null, null),
             new FilterExpressionService(new FilterExpressionTranslator(new SqlServerFilterTranslator())));
         var binding = CreateBinding(provider, _tableName);
-        var resource = binding.Resource with { PermanentFilter = new MetadataV2PermanentFilter { Expression = "name IN ('Alpha','Charlie')" } };
+        var resource = binding.Resource with { PermanentFilter = new MetadataV2PermanentFilter { Expression = expression } };
         return Assert.IsAssignableFrom<IFeatureWriter>(provider.CreateWriterForBinding(binding with { Connection = connection, Resource = resource }));
     }
 

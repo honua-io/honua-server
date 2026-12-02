@@ -44,7 +44,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
     private readonly IQueryProcessor _queryProcessor = dependencies.QueryProcessor;
     private readonly IETagService _etagService = dependencies.ETagService;
     private readonly FeatureMutationValidator _mutationValidator = dependencies.MutationValidator;
-    private readonly FeatureMutationEventService _mutationEventService = dependencies.MutationEventService;
+    private readonly FeatureMutationEventService _mutationEventService = dependencies.MutationEventService.ForWriter(dependencies.FeatureWriter);
     private readonly ILogger<OgcFeaturesTransactionHandler> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     private const string OgcFeaturesProtocolName = "OgcFeatures";
 
@@ -271,7 +271,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                                 && preparedOperation.ExistingHadGeometry));
                     try
                     {
-                        await _mutationEventService.PublishAsync(
+                        await handler._mutationEventService.PublishAsync(
                             context,
                             layerId,
                             objectId,
@@ -634,7 +634,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 // reports GeometryChanged=true, while null-to-null replace stays false.
                 try
                 {
-                    await _mutationEventService.PublishAsync(
+                    await handler._mutationEventService.PublishAsync(
                         context,
                         layerId,
                         updated.Value.Id,
@@ -1046,7 +1046,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 await _mutationEventService.InvalidatePublishedLayerAsync(publication, layerId);
                 try
                 {
-                    await _mutationEventService.PublishAsync(
+                    await handler._mutationEventService.PublishAsync(
                         context,
                         layerId,
                         updated.Value.Id,

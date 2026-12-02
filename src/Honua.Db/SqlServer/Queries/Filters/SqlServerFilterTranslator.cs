@@ -48,7 +48,15 @@ internal sealed class SqlServerFilterTranslator(SqlServerLayerMapping? mapping =
             BinaryOperator.Modulo => "%",
             _ => throw new NotSupportedException($"Unsupported SQL Server binary operator '{binary.Operator}'.")
         };
-        return $"({TranslateExpression(binary.Left, context)} {op} {TranslateExpression(binary.Right, context)})";
+        var left = TranslateExpression(binary.Left, context);
+        var right = TranslateExpression(binary.Right, context);
+        if (binary.Operator is BinaryOperator.Like or BinaryOperator.NotLike)
+        {
+            // Canonical LIKE treats brackets literally. SQL Server also recognizes bracket classes.
+            right = $"REPLACE({right}, N'[', N'[[]')";
+            left = $"{left} COLLATE Latin1_General_100_BIN2";
+        }
+        return $"({left} {op} {right})";
     }
 
     protected override string TranslateUnary(UnaryExpression unary, FilterTranslationContext context)
