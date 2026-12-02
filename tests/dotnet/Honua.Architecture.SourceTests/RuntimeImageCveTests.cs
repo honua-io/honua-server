@@ -37,20 +37,22 @@ public sealed class RuntimeImageCveTests
 
         dockerfile.Should().Contain(
             "ARG DOTNET_RUNTIME_DEPS_IMAGE=mcr.microsoft.com/dotnet/runtime-deps:11.0.0-resolute-chiseled@sha256:",
-            "the postgis image carries no ICU");
+            "the default PostGIS image uses the ICU-free runtime");
         dockerfile.Should().Contain(
             "ARG DOTNET_RUNTIME_DEPS_FULL_IMAGE=mcr.microsoft.com/dotnet/runtime-deps:11.0.0-resolute-chiseled-extra@sha256:",
-            "SQL Server and Oracle need ICU, so the full profile keeps it");
-        dockerfile.Should().Contain("FROM chiseled-base-${HONUA_STORE_PROFILE:-postgis} AS chiseled-base");
+            "SQL Server and the full profile need ICU");
+        dockerfile.Should().Contain("FROM chiseled-base-${HONUA_STORE_PROFILE:-postgis} AS chiseled-sqlserver-false");
+        dockerfile.Should().Contain("FROM chiseled-base-full AS chiseled-sqlserver-true");
+        dockerfile.Should().Contain("FROM chiseled-sqlserver-${HONUA_INCLUDE_SQLSERVER:-false} AS chiseled-base");
         dockerfile.Should().Contain(
-            "if [ \"${HONUA_STORE_PROFILE:-postgis}\" = postgis ]; then set -- \"$@\" \"-p:InvariantGlobalization=true\"; fi");
+            "if [ \"${HONUA_STORE_PROFILE:-postgis}\" = postgis ] && [ \"${HONUA_INCLUDE_SQLSERVER:-false}\" = false ]; then set -- \"$@\" \"-p:InvariantGlobalization=true\"; fi");
         runtimeStage.Should().NotContain("DOTNET_SYSTEM_GLOBALIZATION_INVARIANT",
             "the compiled setting decides; an environment override would contradict the postgis binary");
         dockerfile.Should().Contain("fonts-dejavu-core tzdata");
         staging.Should().Contain("cp -a /usr/share/zoneinfo \"$additions/usr/share/\"");
         staging.Should().Contain("printf '%s\\n' tzdata >> \"$packages\"");
         project.Should().Contain("<InvariantGlobalization>false</InvariantGlobalization>",
-            "JIT and full images keep ICU; only the postgis AOT publish switches it on");
+            "only a PostGIS AOT publish without SQL Server enables invariant globalization");
     }
 
     [ArchitectureTest]
@@ -65,8 +67,8 @@ public sealed class RuntimeImageCveTests
         jit.Should().Contain("sh docker/runtime/cut-rootfs.sh /rootfs &&",
             "the JIT image recuts the aspnet-extra slice set");
         aot.Should().Contain(
-            "if [ \"${HONUA_STORE_PROFILE:-postgis}\" = postgis ]; then slices=runtime-deps; else slices=runtime-deps-extra; fi",
-            "the postgis AOT image stays ICU-free; full keeps ICU and time zone data");
+            "if [ \"${HONUA_STORE_PROFILE:-postgis}\" = postgis ] && [ \"${HONUA_INCLUDE_SQLSERVER:-false}\" = false ]; then slices=runtime-deps; else slices=runtime-deps-extra; fi",
+            "SQL Server and the full profile require the extra runtime slices");
         aot.Should().Contain("sh docker/runtime/cut-rootfs.sh /rootfs \"$slices\"");
         foreach (var profile in new[] { "postgis", "full" })
         {
