@@ -426,21 +426,19 @@ public sealed partial class ProposalEndpointsTests : IClassFixture<ProposalEndpo
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
-    public async Task ApproveProposal_RequesterInteractiveSession_ExecutesOnce()
+    public async Task ApproveProposal_RequesterInteractiveSession_RefusesSelfApprovalByDefault()
     {
         using var human = await SignInAsync("requester");
         var proposal = await SeedProposalAsync(requestedBy: human.ActorId);
 
         using var response = await human.ApproveAsync(proposal.ProposalId);
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        _executor.ExecutionCount.Should().Be(1);
-        var resolved = await _proposalStore.GetAsync(proposal.ProposalId);
-        resolved!.HumanApproval.Should().NotBeNull();
-        resolved.HumanApproval!.Channel.Should().Be(OperationHumanApprovalEvidence.InteractiveOidcChannel);
-        resolved.HumanApproval.PlanHash.Should().Be(proposal.SealedPlanHash);
-        resolved.ResolvedBy.Should().Be(resolved.HumanApproval.ActorId);
-        resolved.ResolvedBy.Should().Be(proposal.RequestedBy);
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        _executor.ExecutionCount.Should().Be(0);
+        var stored = await _proposalStore.GetAsync(proposal.ProposalId);
+        stored!.Status.Should().Be(OperationProposalStatus.AwaitingApproval);
+        stored.HumanApproval.Should().BeNull();
+        stored.ResolvedBy.Should().BeNull();
     }
 
     [IntegrationTest]
@@ -448,7 +446,7 @@ public sealed partial class ProposalEndpointsTests : IClassFixture<ProposalEndpo
     public async Task ApproveProposal_PasswordBrowserSession_ExecutesOnceWithPasswordEvidence()
     {
         using var human = await SignInWithPasswordAsync();
-        var proposal = await SeedProposalAsync(requestedBy: human.ActorId);
+        var proposal = await SeedProposalAsync(requestedBy: "agent:proposer");
 
         using var response = await human.ApproveAsync(proposal.ProposalId);
 
