@@ -1,11 +1,13 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Cryptography;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Geoprocessing.Raster;
+using Honua.Core.Features.Security;
 using Honua.Infrastructure.Authentication;
 using Honua.ServiceDefaults;
 using Microsoft.Extensions.Options;
@@ -15,6 +17,8 @@ namespace Honua.Geoprocessing;
 internal static class GeoprocessingOutputArtifactEndpoints
 {
     private const string Tag = "Geoprocessing";
+    private const int VerifyBufferBytes = 81920;
+    private const long InMemorySpoolThresholdBytes = 1_048_576;
 
     public static IEndpointRouteBuilder MapGeoprocessingOutputArtifactEndpoints(
         this IEndpointRouteBuilder endpoints)
@@ -168,22 +172,175 @@ internal static class GeoprocessingOutputArtifactEndpoints
 
         var stream = await store.OpenReadAsync(staged.ObjectKey, context.RequestAborted)
             .ConfigureAwait(false);
-        if (stream is null)
+        return stream is null
+            ? ArtifactNotAvailable(jobId, artifactIndex)
+            : await ServeVerifiedArtifactAsync(context, staged, stream).ConfigureAwait(false);
+    }
+
+    private static async Task<IResult> ServeVerifiedArtifactAsync(
+        HttpContext context,
+        StagedObjectRasterOutputDescriptor staged,
+        Stream stream)
+    {
+        var checksum = staged.Content.Checksum!;
+        var verifiedStream = await VerifyChecksumAndRewindAsync(
+                stream, staged.Content, context.RequestAborted)
+            .ConfigureAwait(false);
+        if (verifiedStream is null)
         {
-            return ArtifactNotAvailable(jobId, artifactIndex);
+            return Results.Problem(
+                statusCode: StatusCodes.Status500InternalServerError,
+                title: "Artifact integrity check failed",
+                detail: "The staged output artifact failed checksum verification.");
         }
 
-        var checksum = staged.Content.Checksum!;
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers.XContentTypeOptions = "nosniff";
+        context.Response.Headers.ContentDisposition = "attachment";
+
+        var mediaType = RasterDescriptorChecks.ResolveSafeDownloadMediaType(staged.Content.MediaType);
         var entityTag = new Microsoft.Net.Http.Headers.EntityTagHeaderValue(
             $"\"{checksum.Algorithm}:{checksum.Value}\"");
         return Results.Stream(
-            stream,
-            staged.Content.MediaType,
+            verifiedStream,
+            mediaType,
             fileDownloadName: null,
             lastModified: null,
             entityTag: entityTag,
             enableRangeProcessing: true);
     }
+
+    private static async Task<Stream?> VerifyChecksumAndRewindAsync(
+        Stream source,
+        RasterContentIdentity content,
+        CancellationToken cancellationToken)
+    {
+        var expected = ParseExpectedChecksum(content.Checksum!);
+        if (expected is null)
+        {
+            await source.DisposeAsync().ConfigureAwait(false);
+            return null;
+        }
+
+        return source is FileStream or MemoryStream
+            ? await VerifySeekableStreamAsync(source, expected.Value, cancellationToken).ConfigureAwait(false)
+            : await SpoolAndVerifyStreamAsync(source, (expected.Value, content.SizeBytes), cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<Stream?> VerifySeekableStreamAsync(
+        Stream source,
+        ExpectedChecksum expected,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var actual = await ComputeHashAsync(source, (expected.Algorithm, null), cancellationToken)
+                .ConfigureAwait(false);
+            if (!CryptographicOperations.FixedTimeEquals(actual, expected.Digest))
+            {
+                await source.DisposeAsync().ConfigureAwait(false);
+                return null;
+            }
+
+            source.Position = 0;
+            return source;
+        }
+        catch
+        {
+            await source.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private static async Task<Stream?> SpoolAndVerifyStreamAsync(
+        Stream source,
+        (ExpectedChecksum Expected, long SizeBytes) target,
+        CancellationToken cancellationToken)
+    {
+        Stream spool = target.SizeBytes <= InMemorySpoolThresholdBytes
+            ? new MemoryStream((int)Math.Max(0, target.SizeBytes))
+            : CreateDeleteOnCloseSpool();
+        try
+        {
+            var actual = await ComputeHashAsync(source, (target.Expected.Algorithm, spool), cancellationToken)
+                .ConfigureAwait(false);
+            await source.DisposeAsync().ConfigureAwait(false);
+            if (!CryptographicOperations.FixedTimeEquals(actual, target.Expected.Digest))
+            {
+                await spool.DisposeAsync().ConfigureAwait(false);
+                return null;
+            }
+
+            spool.Position = 0;
+            return spool;
+        }
+        catch
+        {
+            await source.DisposeAsync().ConfigureAwait(false);
+            await spool.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private static async Task<byte[]> ComputeHashAsync(
+        Stream source,
+        (HashAlgorithmName Algorithm, Stream? Destination) target,
+        CancellationToken cancellationToken)
+    {
+        using var hash = IncrementalHash.CreateHash(target.Algorithm);
+        var buffer = new byte[VerifyBufferBytes];
+        int read;
+        while ((read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            hash.AppendData(buffer, 0, read);
+            if (target.Destination is not null)
+            {
+                await target.Destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        if (target.Destination is not null)
+        {
+            await target.Destination.FlushAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return hash.GetHashAndReset();
+    }
+
+    private static ExpectedChecksum? ParseExpectedChecksum(RasterChecksum checksum)
+    {
+        var algorithm = checksum.Algorithm switch
+        {
+            "sha256" => HashAlgorithmName.SHA256,
+            "sha512" => HashAlgorithmName.SHA512,
+            _ => default,
+        };
+        if (string.IsNullOrEmpty(algorithm.Name))
+        {
+            return null;
+        }
+
+        try
+        {
+            return new ExpectedChecksum(algorithm, Convert.FromHexString(checksum.Value));
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
+
+    private readonly record struct ExpectedChecksum(HashAlgorithmName Algorithm, byte[] Digest);
+
+    private static FileStream CreateDeleteOnCloseSpool()
+        => new(
+            PrivateTempFile.NewPath("honua-gp-dl-", ".spool"),
+            PrivateTempFile.ApplyPrivateCreateNew(new FileStreamOptions
+            {
+                Access = FileAccess.ReadWrite,
+                Share = FileShare.None,
+                Options = FileOptions.Asynchronous | FileOptions.DeleteOnClose
+            }));
 
     private static IResult AuthorizationError(bool requiresAuthentication)
         => Results.Problem(

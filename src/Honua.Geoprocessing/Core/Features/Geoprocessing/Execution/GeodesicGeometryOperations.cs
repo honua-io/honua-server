@@ -8,6 +8,9 @@ namespace Honua.Geoprocessing.Execution;
 
 internal static class GeodesicGeometryOperations
 {
+    // Just below half the WGS 84 meridional circumference (~20,003.9 km); larger buffers wrap past the antipode.
+    internal const double MaxGeodesicBufferMeters = 20_000_000.0;
+
     private const double Wgs84SemiMajorMeters = 6_378_137.0;
     private const double Wgs84Flattening = 1.0 / 298.257223563;
     private const double Wgs84SemiMinorMeters = Wgs84SemiMajorMeters * (1.0 - Wgs84Flattening);
@@ -178,6 +181,13 @@ internal static class GeodesicGeometryOperations
     internal static Geometry BufferGeodesic(Geometry geometry, double distanceMeters, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(geometry);
+        if (!double.IsFinite(distanceMeters) || distanceMeters <= 0d || distanceMeters > MaxGeodesicBufferMeters)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(distanceMeters),
+                $"Geodesic buffer distance must be positive, finite, and at most {MaxGeodesicBufferMeters} meters.");
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
 
         var centroid = geometry.Centroid;
@@ -393,49 +403,13 @@ internal static class GeodesicGeometryOperations
     }
 
     private static double NormalizeLongitudeRadians(double radians)
-    {
-        while (radians > Math.PI)
-        {
-            radians -= 2.0 * Math.PI;
-        }
-
-        while (radians < -Math.PI)
-        {
-            radians += 2.0 * Math.PI;
-        }
-
-        return radians;
-    }
+        => double.IsFinite(radians) ? Math.IEEERemainder(radians, 2.0 * Math.PI) : radians;
 
     private static double WrapLongitudeDeltaDegrees(double delta)
-    {
-        while (delta > 180.0)
-        {
-            delta -= 360.0;
-        }
-
-        while (delta < -180.0)
-        {
-            delta += 360.0;
-        }
-
-        return delta;
-    }
+        => double.IsFinite(delta) ? Math.IEEERemainder(delta, 360.0) : delta;
 
     private static double NormalizeLongitudeDegrees(double lon)
-    {
-        while (lon > 180.0)
-        {
-            lon -= 360.0;
-        }
-
-        while (lon < -180.0)
-        {
-            lon += 360.0;
-        }
-
-        return lon;
-    }
+        => double.IsFinite(lon) ? Math.IEEERemainder(lon, 360.0) : lon;
 
     private sealed class CoordinateTransformFilter(Func<double, double, (double X, double Y)> transform)
         : ICoordinateSequenceFilter

@@ -1107,7 +1107,7 @@ public sealed class GrpcProcessServiceTests
             Kind = "geoprocess"
         };
         SetProcessId(step, "geometry.buffer");
-        step.Inputs["wkb"] = ToProtoParameterValue("AAAA");
+        step.Inputs["wkb"] = ToProtoParameterValue("AQEAAAAAAAAAAAAAAAAAAAAAAAAA");
         step.Inputs["srid"] = ToProtoParameterValue("4326");
         step.Inputs["distance"] = ToProtoParameterValue("100");
         return step;

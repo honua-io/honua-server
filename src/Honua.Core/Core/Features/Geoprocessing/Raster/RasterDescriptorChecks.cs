@@ -6,6 +6,39 @@ namespace Honua.Core.Features.Geoprocessing.Raster;
 // Text checks shared by the raster source and raster output descriptor validators.
 internal static class RasterDescriptorChecks
 {
+    internal const string FallbackDownloadMediaType = "application/octet-stream";
+
+    private static readonly HashSet<string> AllowedDownloadMediaTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "image/tiff",
+        "image/geotiff",
+        "image/png",
+        "image/jpeg",
+        "image/webp",
+        "image/jp2",
+        "application/octet-stream",
+        "application/x-netcdf",
+        "application/netcdf",
+        "application/x-hdf",
+        "application/x-hdf5",
+        "application/grib",
+        "application/x-grib",
+        "application/geo+json",
+        "application/json",
+        "application/geopackage+sqlite3",
+        "application/vnd.apache.parquet",
+        "application/x-parquet",
+        "application/zip",
+        "application/gzip",
+        "text/csv",
+        "text/plain",
+    };
+
+    internal static string ResolveSafeDownloadMediaType(string? value)
+        => IsMediaType(value) && AllowedDownloadMediaTypes.Contains(value!)
+            ? value!
+            : FallbackDownloadMediaType;
+
     internal static bool IsOpaqueReference(string? value)
     {
         if (string.IsNullOrWhiteSpace(value) || value.Length > 160)

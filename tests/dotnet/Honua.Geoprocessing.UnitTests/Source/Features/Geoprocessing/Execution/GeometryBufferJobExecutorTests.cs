@@ -315,6 +315,61 @@ public sealed class GeometryBufferJobExecutorTests
         chunks.Should().Be(1);
     }
 
+    [UnitTest]
+    public async Task ExecuteAsync_ScaledDistanceOverflowsFiniteDouble_ReturnsNonRetryableInvalidInput()
+    {
+        var executor = CreateExecutor(out _);
+        var context = Substitute.For<IJobExecutionContext>();
+        context.OperationId.Returns("op-overflow");
+        var record = WithStepInput(
+            CreateJobRecord(
+                processId: GeometryBufferJobExecutor.HandledProcessId,
+                includeInputs: true,
+                distance: "1e308",
+                geodesic: "false"),
+            "unit",
+            "kilometers");
+
+        var result = await executor.ExecuteAsync(record, context, CancellationToken.None);
+
+        result.Status.Should().Be(ExecutionJobStatus.Failed);
+        result.IsRetryable.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("overflows finite");
+        await context.DidNotReceiveWithAnyArgs().PublishArtifactAsync(default!, default);
+    }
+
+    [UnitTest]
+    public async Task ExecuteAsync_GeodesicDistanceExceedsPhysicalCeiling_ReturnsNonRetryableInvalidInput()
+    {
+        var executor = CreateExecutor(out _);
+        var context = Substitute.For<IJobExecutionContext>();
+        context.OperationId.Returns("op-geodesic-ceiling");
+        var record = WithStepInput(
+            CreateJobRecord(
+                processId: GeometryBufferJobExecutor.HandledProcessId,
+                includeInputs: true,
+                distance: "25000",
+                geodesic: "true"),
+            "unit",
+            "kilometers");
+
+        var result = await executor.ExecuteAsync(record, context, CancellationToken.None);
+
+        result.Status.Should().Be(ExecutionJobStatus.Failed);
+        result.IsRetryable.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("physical limit");
+        await context.DidNotReceiveWithAnyArgs().PublishArtifactAsync(default!, default);
+    }
+
+    private static ExecutionJobRecord WithStepInput(ExecutionJobRecord job, string key, string value)
+    {
+        var parameters = new Dictionary<string, string>(job.Spec.Parameters, StringComparer.Ordinal)
+        {
+            [$"{ExecutionJobParameterKeys.GeoprocessingStepInputPrefix}0.{key}"] = value
+        };
+        return job with { Spec = job.Spec with { Parameters = parameters } };
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------

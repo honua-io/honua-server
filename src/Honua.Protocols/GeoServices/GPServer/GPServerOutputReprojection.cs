@@ -9,7 +9,6 @@ using Honua.Infrastructure.Rendering;
 using Honua.Core.Features.Shared.Models;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Geometries.Utilities;
-using NetTopologySuite.IO;
 
 namespace Honua.Protocols.GeoServices.GPServer;
 
@@ -17,12 +16,7 @@ internal static class GPServerOutputReprojection
 {
     private const string GeoJsonDataUriPrefix = "data:application/geo+json;base64,";
 
-    // GeoJsonWriter must not be shared across threads; a thread-static instance reuses one writer
-    // per thread instead of allocating one per served FeatureLayer artifact.
-    [ThreadStatic]
-    private static GeoJsonWriter? _geoJsonWriter;
-
-    private static GeoJsonWriter SharedWriter => _geoJsonWriter ??= GeoJsonArtifactCodec.CreateWriter();
+    private static GeoJsonArtifactWriter SharedWriter => GeoJsonArtifactCodec.SharedWriter;
 
     internal readonly record struct ReprojectionOutcome(
         bool Reprojected,
@@ -227,7 +221,7 @@ internal static class GPServerOutputReprojection
         }
     }
 
-    private static string? TryNormalizeGeometryJson(GeoJsonReader geoJsonReader, JsonElement geometryElement)
+    private static string? TryNormalizeGeometryJson(GeoJsonArtifactReader geoJsonReader, JsonElement geometryElement)
     {
         var geometry = geoJsonReader.Read<Geometry>(geometryElement.GetRawText());
         if (geometry is null || geometry.IsEmpty)
@@ -239,7 +233,7 @@ internal static class GPServerOutputReprojection
         return ReferenceEquals(normalized, geometry) ? null : SharedWriter.Write(normalized);
     }
 
-    private static string?[]? NormalizeFeatureGeometries(GeoJsonReader geoJsonReader, JsonElement featuresElement)
+    private static string?[]? NormalizeFeatureGeometries(GeoJsonArtifactReader geoJsonReader, JsonElement featuresElement)
     {
         string?[]? normalized = null;
         var index = 0;
@@ -309,7 +303,7 @@ internal static class GPServerOutputReprojection
     }
 
     private static string ReprojectGeometryElementToJson(
-        GeoJsonReader reader,
+        GeoJsonArtifactReader reader,
         JsonElement geometryElement,
         int fromSrid,
         int toSrid)
@@ -327,7 +321,7 @@ internal static class GPServerOutputReprojection
                 : ReprojectInMemory(geometry, fromSrid, toSrid);
 
         reprojected.SRID = toSrid;
-        return RingWindingNormalizer.WriteGeoJson(SharedWriter, reprojected);
+        return SharedWriter.Write(RingWindingNormalizer.NormalizeToRightHandRule(reprojected));
     }
 
     // Re-emits a GeoJSON Feature object, replacing its "geometry" member with pre-serialized

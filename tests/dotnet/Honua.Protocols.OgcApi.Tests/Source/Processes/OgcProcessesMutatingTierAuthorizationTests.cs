@@ -61,7 +61,7 @@ public sealed class OgcProcessesMutatingTierAuthorizationTests
 
         using var request = BuildExecutionRequest(
             """
-            {"inputs":{"plan":{"planId":"plan-buffer","steps":[{"stepId":"s1","kind":"geoprocess","processId":"geometry.buffer","inputs":{"wkb":"AAAA","srid":"4326","distance":"100"}}]}}}
+            {"inputs":{"plan":{"planId":"plan-buffer","steps":[{"stepId":"s1","kind":"geoprocess","processId":"geometry.buffer","inputs":{"wkb":"AQEAAAAAAAAAAAAAAAAAAAAAAAAA","srid":"4326","distance":"100"}}]}}}
             """);
 
         var response = await client.SendAsync(request);

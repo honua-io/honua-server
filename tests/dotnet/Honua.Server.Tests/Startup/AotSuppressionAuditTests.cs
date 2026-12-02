@@ -93,6 +93,28 @@ public sealed class AotSuppressionAuditTests
         context.MigrationParityEvidenceArtifact.Should().NotBeNull();
     }
 
+    [Fact]
+    [Trait("Category", "Unit")]
+    [Trait("Tier", "Fast")]
+    public void GeoJsonArtifactCodecAndReprojection_UseReflectionFreeSystemTextJson()
+    {
+        string[] files =
+        [
+            RepositoryPaths.Resolve("src", "Honua.Geoprocessing", "Core", "Features", "Geoprocessing", "Execution", "GeoJsonArtifactCodec.cs"),
+            RepositoryPaths.Resolve("src", "Honua.Geoprocessing", "Core", "Features", "Geoprocessing", "Execution", "FeatureCollectionArtifact.cs"),
+            RepositoryPaths.Resolve("src", "Honua.Geoprocessing", "Core", "Features", "Geoprocessing", "Execution", "BoundedArtifactWriter.cs"),
+            RepositoryPaths.Resolve("src", "Honua.Protocols", "GeoServices", "GPServer", "GPServerOutputReprojection.cs"),
+        ];
+
+        foreach (var path in files)
+        {
+            var source = File.ReadAllText(path);
+            source.Should().NotContain("Newtonsoft.Json", path);
+            source.Should().NotContain("GeoJsonReader", path);
+            source.Should().NotContain("GeoJsonWriter", path);
+        }
+    }
+
     private static string? GetPropertyValue(XDocument document, string propertyName)
         => document.Descendants(propertyName).FirstOrDefault()?.Value.Trim();
 

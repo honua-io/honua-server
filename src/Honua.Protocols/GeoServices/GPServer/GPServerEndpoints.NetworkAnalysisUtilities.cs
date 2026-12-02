@@ -36,16 +36,12 @@ internal static partial class GPServerEndpoints
 
     private static async Task<IResult?> ValidateRoutingUtilityTaskAsync(HttpContext context, string taskName, CancellationToken ct)
     {
-        if (!IsRoutingUtilityService(context.Request.RouteValues["serviceId"]?.ToString() ?? string.Empty))
+        var serviceId = context.Request.RouteValues["serviceId"]?.ToString() ?? string.Empty;
+        if (!IsRoutingUtilityService(serviceId)
+            || await HasRoutingCatalogServiceAsync(context, ct).ConfigureAwait(false))
         {
-            return null;
-        }
-
-        if (await HasRoutingCatalogServiceAsync(context, ct).ConfigureAwait(false))
-        {
-            var validation = await ValidateServiceAsync(context,
-                context.Request.RouteValues["serviceId"]?.ToString() ?? string.Empty,
-                ResolveLogger(context), ct).ConfigureAwait(false);
+            var validation = await ValidateServiceAsync(
+                context, serviceId, ResolveLogger(context), ct).ConfigureAwait(false);
             if (!validation.IsValid)
             {
                 return validation.ErrorResult!;

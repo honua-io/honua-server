@@ -192,6 +192,68 @@ public sealed class AnonymousComputeBodyLimitTests
         context.Request.Form["a"].ToString().Should().Be("b");
     }
 
+    [UnitTest]
+    public async Task InputValidation_HandlerAuthorizedEndpoint_AnonymousOverOneMib_SkipsPreAuthFormBuffering()
+    {
+        var called = false;
+        var middleware = new InputValidationMiddleware(
+            _ => { called = true; return Task.CompletedTask; },
+            NullLogger<InputValidationMiddleware>.Instance,
+            Options.Create(new InputValidationOptions()),
+            Options.Create(new LimitsOptions()));
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Post;
+        context.Request.Path = "/rest/services/test/GPServer/Buffer/submitJob";
+        context.Request.ContentType = "application/x-www-form-urlencoded";
+        var oversizedBytes = Encoding.UTF8.GetBytes("f=json&payload=" + new string('x', 1_048_600));
+        context.Request.Body = new MemoryStream(oversizedBytes);
+        context.Request.ContentLength = oversizedBytes.Length;
+        context.SetEndpoint(new Endpoint(
+            _ => Task.CompletedTask,
+            new EndpointMetadataCollection(
+                new Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute(),
+                HandlerAuthorizedEndpointMetadata.Instance),
+            "gp-submit"));
+
+        await middleware.InvokeAsync(context);
+
+        called.Should().BeTrue();
+        context.Features.Get<IFormFeature>()?.Form.Should().BeNull();
+        context.Request.Body.Position.Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task InputValidation_HandlerAuthorizedEndpoint_AuthenticatedOverOneMib_ParsesForm()
+    {
+        var called = false;
+        var middleware = new InputValidationMiddleware(
+            _ => { called = true; return Task.CompletedTask; },
+            NullLogger<InputValidationMiddleware>.Instance,
+            Options.Create(new InputValidationOptions { MaxParameterLength = 2_000_000 }),
+            Options.Create(new LimitsOptions()));
+        var context = new DefaultHttpContext();
+        context.RequestServices = new ServiceCollection().AddLogging().BuildServiceProvider();
+        context.Request.Method = HttpMethods.Post;
+        context.Request.Path = "/rest/services/test/GPServer/Buffer/submitJob";
+        context.Request.ContentType = "application/x-www-form-urlencoded";
+        context.Request.Headers.Authorization = "Bearer test-token";
+        var oversizedBytes = Encoding.UTF8.GetBytes("f=json&payload=" + new string('x', 1_048_600));
+        context.Request.Body = new MemoryStream(oversizedBytes);
+        context.Request.ContentLength = oversizedBytes.Length;
+        context.SetEndpoint(new Endpoint(
+            _ => Task.CompletedTask,
+            new EndpointMetadataCollection(
+                new Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute(),
+                HandlerAuthorizedEndpointMetadata.Instance),
+            "gp-submit"));
+
+        await middleware.InvokeAsync(context);
+
+        called.Should().BeTrue();
+        context.Features.Get<IFormFeature>()?.Form.Should().NotBeNull();
+        context.Request.Form["f"].ToString().Should().Be("json");
+    }
+
     private static DefaultHttpContext Post(string path, string contentType, long contentLength)
     {
         var context = new DefaultHttpContext();

@@ -444,6 +444,30 @@ public sealed class GdalRasterInterpolateExecutorTests
         }
     }
 
+    [UnitTest]
+    public void KrigingGridInputs_ExtentOverflowAndNonFiniteCoordinates_AreRejected()
+    {
+        const string overflowGeoJson = """
+            {"type":"FeatureCollection","features":[
+              {"type":"Feature","properties":{"value":1},"geometry":{"type":"Point","coordinates":[-1e308,0]}},
+              {"type":"Feature","properties":{"value":2},"geometry":{"type":"Point","coordinates":[1e308,0]}}]}
+            """;
+
+        KrigingGridInputs.TryReadSamples(
+            Encoding.UTF8.GetBytes(overflowGeoJson), "value", 10, out var samples, out var failure)
+            .Should().BeFalse();
+        samples.Should().BeEmpty();
+        failure.Should().Contain("finite bounds");
+
+        Action nonFiniteGrid = () => KrigingGridInputs.BuildGrid(
+            [new KrigingSample(double.NaN, 0, 1)], 4, 4);
+        nonFiniteGrid.Should().Throw<ArgumentException>();
+
+        Action overflowGrid = () => KrigingGridInputs.BuildGrid(
+            [new KrigingSample(-1e308, 0, 1), new KrigingSample(1e308, 0, 2)], 4, 4);
+        overflowGrid.Should().Throw<ArgumentException>();
+    }
+
     private const string PointsGeoJson = """
         {"type":"FeatureCollection","features":[
           {"type":"Feature","properties":{"value":10},"geometry":{"type":"Point","coordinates":[0,0]}},

@@ -1460,7 +1460,7 @@ public sealed partial class GeoprocessingJobServiceTests
         // Step-level inputs are projected under a stable prefix so worker-side
         // executors can read parameters without re-fetching the plan.
         job.Spec.Parameters.Should().ContainKey($"{ExecutionJobParameterKeys.GeoprocessingStepInputPrefix}0.wkb")
-            .WhoseValue.Should().Be("AAAA");
+            .WhoseValue.Should().Be("AQEAAAAAAAAAAAAAAAAAAAAAAAAA");
         job.Spec.Parameters.Should().ContainKey($"{ExecutionJobParameterKeys.GeoprocessingStepInputPrefix}0.srid")
             .WhoseValue.Should().Be("4326");
         job.Spec.Parameters.Should().ContainKey($"{ExecutionJobParameterKeys.GeoprocessingStepInputPrefix}0.distance")
@@ -5983,7 +5983,7 @@ public sealed partial class GeoprocessingJobServiceTests
         ProcessId = "geometry.buffer",
         Inputs = new Dictionary<string, string>
         {
-            ["wkb"] = "AAAA",
+            ["wkb"] = "AQEAAAAAAAAAAAAAAAAAAAAAAAAA",
             ["srid"] = "4326",
             ["distance"] = "100"
         }
