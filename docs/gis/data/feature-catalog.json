@@ -22406,7 +22406,7 @@
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ApproveProposal_HappyPath_ExecutesAndMarksSucceeded",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ApproveProposal_PasswordBrowserSession_ExecutesOnceWithPasswordEvidence",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ApproveProposal_RegisteredOperatorGatedDescriptors_RefusesApiKeyForEveryOperation",
-        "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ApproveProposal_RequesterInteractiveSession_ExecutesOnce",
+        "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ApproveProposal_RequesterInteractiveSession_RefusesSelfApprovalByDefault",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ApproveProposal_UnregisteredOperationType_ReturnsActionableProblem",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ApproveScopedKey_CanReadButRequiresHumanApprovalAndCannotMutateOtherAdminSurfaces",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.Gateway_BlockedTier_ReturnsBlocked",
