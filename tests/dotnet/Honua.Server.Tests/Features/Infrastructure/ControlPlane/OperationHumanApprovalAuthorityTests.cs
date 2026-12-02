@@ -27,28 +27,14 @@ namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 public sealed class OperationHumanApprovalAuthorityTests
 {
     [UnitTheory]
-    [InlineData(true, (int)AdminAuthSessionOrigin.InteractiveOidc)]
-    [InlineData(true, (int)AdminAuthSessionOrigin.Builtin)]
-    [InlineData(false, (int)AdminAuthSessionOrigin.InteractiveOidc)]
-    [InlineData(false, (int)AdminAuthSessionOrigin.Builtin)]
-    public async Task VerifyAsync_AuthorizedHuman_AllowsDistinctPersonAndHumanSelfApprovalOnly(bool requesterApproves, int originValue)
+    [InlineData((int)AdminAuthSessionOrigin.InteractiveOidc)]
+    [InlineData((int)AdminAuthSessionOrigin.Builtin)]
+    public async Task VerifyAsync_AuthorizedHuman_AllowsDistinctPersonByDefault(int originValue)
     {
         var origin = (AdminAuthSessionOrigin)originValue;
         using var host = new OperationHumanApprovalTestHost();
         var human = await host.CreateHumanAsync(origin: origin);
-        var requester = requesterApproves ? CanonicalSecurityActor.Resolve(human.Principal)!.ActorId : "agent:requester";
-        var proposal = OperationHumanApprovalTestHost.Proposal(requester);
-        if (requesterApproves)
-        {
-            proposal = proposal with
-            {
-                Initiation = proposal.Initiation! with
-                {
-                    Kind = OperationInitiationKind.Human,
-                    Channel = OperationInitiationChannel.InteractiveOidc,
-                },
-            };
-        }
+        var proposal = OperationHumanApprovalTestHost.Proposal("agent:requester");
 
         host.ReviewRequest(human);
         var review = await host.Authority.OpenReviewAsync(proposal, host.Context);
@@ -67,6 +53,65 @@ public sealed class OperationHumanApprovalAuthorityTests
         evidence.CapabilityReference.Should().HaveLength(64);
         evidence.SessionReference.Should().HaveLength(64).And.NotBe(human.SessionId);
         review.ExpiresAt.Should().BeOnOrBefore(host.Clock.GetUtcNow().AddMinutes(5));
+    }
+
+    [UnitTheory]
+    [InlineData((int)AdminAuthSessionOrigin.InteractiveOidc)]
+    [InlineData((int)AdminAuthSessionOrigin.Builtin)]
+    public async Task VerifyAsync_HumanProposalSelfApproval_RefusesByDefault(int originValue)
+    {
+        var origin = (AdminAuthSessionOrigin)originValue;
+        using var host = new OperationHumanApprovalTestHost();
+        var human = await host.CreateHumanAsync(origin: origin);
+        var actorId = CanonicalSecurityActor.Resolve(human.Principal)!.ActorId;
+        var proposal = OperationHumanApprovalTestHost.Proposal(actorId);
+        proposal = proposal with
+        {
+            Initiation = proposal.Initiation! with
+            {
+                Kind = OperationInitiationKind.Human,
+                Channel = OperationInitiationChannel.InteractiveOidc,
+            },
+        };
+
+        host.ReviewRequest(human);
+        var review = await host.Authority.OpenReviewAsync(proposal, host.Context);
+        host.ApproveRequest(human, review);
+
+        var verify = () => host.Authority.VerifyAsync(proposal, OperationHumanApprovalTestHost.Approval(human));
+
+        await verify.Should().ThrowAsync<HumanApprovalRequiredException>();
+    }
+
+    [UnitTheory]
+    [InlineData((int)AdminAuthSessionOrigin.InteractiveOidc)]
+    [InlineData((int)AdminAuthSessionOrigin.Builtin)]
+    public async Task VerifyAsync_HumanProposalSelfApproval_AllowsWhenExplicitlyConfigured(int originValue)
+    {
+        var origin = (AdminAuthSessionOrigin)originValue;
+        using var host = new OperationHumanApprovalTestHost(options: new() { AllowSelfApproval = true });
+        var human = await host.CreateHumanAsync(origin: origin);
+        var actorId = CanonicalSecurityActor.Resolve(human.Principal)!.ActorId;
+        var proposal = OperationHumanApprovalTestHost.Proposal(actorId);
+        proposal = proposal with
+        {
+            Initiation = proposal.Initiation! with
+            {
+                Kind = OperationInitiationKind.Human,
+                Channel = OperationInitiationChannel.InteractiveOidc,
+            },
+        };
+
+        host.ReviewRequest(human);
+        var review = await host.Authority.OpenReviewAsync(proposal, host.Context);
+        host.ApproveRequest(human, review);
+
+        var evidence = await host.Authority.VerifyAsync(proposal, OperationHumanApprovalTestHost.Approval(human));
+
+        evidence.ActorId.Should().Be(actorId);
+        evidence.Channel.Should().Be(origin == AdminAuthSessionOrigin.Builtin
+            ? OperationHumanApprovalEvidence.InteractivePasswordChannel
+            : OperationHumanApprovalEvidence.InteractiveOidcChannel);
     }
 
     [UnitTheory]

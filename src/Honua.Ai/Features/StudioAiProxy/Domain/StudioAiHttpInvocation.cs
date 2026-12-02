@@ -46,6 +46,7 @@ internal sealed class StudioAiHttpInvocation
         Kind = options.Kind,
         Endpoint = options.Endpoint,
         Model = options.Model,
+        AllowedModels = options.AllowedModels is { Count: > 0 } ? [.. options.AllowedModels] : [],
         Region = options.Region,
         ApiKey = options.ApiKey,
         ApiKeyFromEnvironment = options.ApiKeyFromEnvironment,

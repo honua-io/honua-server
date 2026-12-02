@@ -10,7 +10,6 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
-using Honua.Core.Features.Operations.Policy;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.MultiTenancy;
@@ -165,6 +164,8 @@ internal sealed partial class OperationHumanApprovalAuthority(
         };
     }
 
+    // Four-eyes separation is enabled by default for all gated operations, including human-initiated
+    // ones. Single-operator deployments may explicitly opt in via Operations:Approval:AllowSelfApproval=true.
     private bool IsSelfApprovalBlocked(HumanApprovalTarget target, string approverActorId)
     {
         if (!IsSameActor(target.RequestedBy, approverActorId))
@@ -173,12 +174,7 @@ internal sealed partial class OperationHumanApprovalAuthority(
         }
 
         var configured = configuration["Operations:Approval:AllowSelfApproval"];
-        if (bool.TryParse(configured, out var allowSelfApproval))
-        {
-            return !allowSelfApproval;
-        }
-
-        return target.IsAgentInitiated;
+        return !bool.TryParse(configured, out var allowSelfApproval) || !allowSelfApproval;
     }
 
     private static bool IsSameActor(string? requestedBy, string approverActorId)
@@ -196,34 +192,6 @@ internal sealed partial class OperationHumanApprovalAuthority(
         var requestedKey = CanonicalSecurityActor.ResolveIdentityKey(requestedBy);
         var approverKey = CanonicalSecurityActor.ResolveIdentityKey(approverActorId);
         return requestedKey is not null && string.Equals(requestedKey, approverKey, StringComparison.Ordinal);
-    }
-
-    private static bool IsAgentInitiatedProposal(OperationProposal proposal)
-        => proposal.Initiation?.Kind == OperationInitiationKind.Agent
-            || proposal.Initiation?.Channel is OperationInitiationChannel.Mcp or OperationInitiationChannel.InternalAgent
-            || !string.IsNullOrWhiteSpace(proposal.RequestedByAgent)
-            || (proposal.RequestedBy?.Contains(":support-agent:", StringComparison.OrdinalIgnoreCase) == true);
-
-    private static bool IsAgentInitiatedWorkflow(WorkflowOperationRecord operation, string? requestedBy)
-    {
-        if (!string.IsNullOrWhiteSpace(requestedBy)
-            && (requestedBy.Contains(":support-agent:", StringComparison.OrdinalIgnoreCase)
-                || requestedBy.StartsWith("agent:", StringComparison.OrdinalIgnoreCase)))
-        {
-            return true;
-        }
-
-        var submitter = operation.Audit.SubmitterSecurityContext;
-        if (submitter?.Claims is not { Count: > 0 } claims)
-        {
-            return false;
-        }
-
-        var roleType = submitter.RoleClaimType ?? ClaimTypes.Role;
-        return claims.Any(claim =>
-            (string.Equals(claim.Type, ClaimTypes.Role, StringComparison.Ordinal)
-                || string.Equals(claim.Type, roleType, StringComparison.Ordinal))
-            && string.Equals(claim.Value, AgentApprovalRule.AgentRole, StringComparison.OrdinalIgnoreCase));
     }
 
     private static string? ResolveRequestTenant(HumanApprovalTarget target, HttpContext context)
@@ -254,8 +222,7 @@ internal sealed partial class OperationHumanApprovalAuthority(
             "operation-proposal", proposal.ProposalId, proposal.Version, proposal.TenantId,
             bindingDigest, expiresAt,
             principal => OperationApprovalAuthorization.PermitsOperationScope(principal, proposal),
-            proposal.RequestedBy,
-            IsAgentInitiatedProposal(proposal));
+            proposal.RequestedBy);
     }
 
     public static void RefuseNonHumanTransport(HttpContext context)
@@ -352,7 +319,7 @@ internal sealed partial class OperationHumanApprovalAuthority(
 
     private sealed record HumanApprovalTarget(string Kind, string Id, long Version, string? TenantId,
         string BindingDigest, DateTimeOffset? ExpiresAt, Func<ClaimsPrincipal, bool> PermitsScope,
-        string? RequestedBy = null, bool IsAgentInitiated = false);
+        string? RequestedBy = null);
     private sealed record HumanApprovalGrant(DateTimeOffset ExpiresAt, string Capability);
     private sealed record VerifiedHumanDecision
     {

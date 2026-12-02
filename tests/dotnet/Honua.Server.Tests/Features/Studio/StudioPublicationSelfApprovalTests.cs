@@ -178,14 +178,24 @@ public sealed partial class StudioPublicationSelfApprovalTests : IAsyncLifetime
         var humanSubject = requesterApproves ? "studio-proposer-carol" : "studio-approver-dave";
         using var approver = await HumanApprovalHttpClient.AuthenticateAsync(_fixture, _identityProvider, humanSubject, Tenant);
 
-        // Agent/MCP proposals require a distinct human approver (HITL separation of duties);
-        // a verified human requester may self-approve only a human-initiated browser proposal.
+        // Four-eyes separation is enforced by default: self-approval is refused even for
+        // human-initiated proposals unless Operations:Approval:AllowSelfApproval is opted in.
         var proposalId = requesterApproves
             ? await ProposeInteractivelyAsync(proposer, approver.Client)
             : await ProposeAsync(proposer);
 
         using var response = await approver.ApproveAsync(proposalId);
         var body = await response.Content.ReadAsStringAsync();
+
+        if (requesterApproves)
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.Forbidden, body);
+            body.Should().Contain(HumanSessionRequired);
+            using var admin = CreateBearerClient(CreateToken("studio-audit-check", administrator: true));
+            (await GetProposalAsync(admin, proposalId)).GetProperty("status").GetString()
+                .Should().Be("AwaitingApproval", "human self-approval must be refused by default");
+            return;
+        }
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
         using var document = JsonDocument.Parse(body);
