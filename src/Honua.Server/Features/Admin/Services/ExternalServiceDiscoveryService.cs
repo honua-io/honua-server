@@ -777,7 +777,8 @@ internal sealed partial class ExternalServiceDiscoveryService(
         }
 
         using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token).ConfigureAwait(false);
-        using var reader = XmlReader.Create(stream, CreateSecureXmlReaderSettings());
+        using var innerReader = XmlReader.Create(stream, CreateSecureXmlReaderSettings());
+        using var reader = new BoundedDepthXmlReader(innerReader, RemoteXmlDocumentParser.DefaultMaxElementDepth);
         return await XDocument.LoadAsync(reader, LoadOptions.None, timeoutCts.Token).ConfigureAwait(false);
     }
 

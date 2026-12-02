@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Xml;
+using Honua.Core.Features.Infrastructure.Validation;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
 using Honua.Core.Features.Import.Abstractions;
@@ -19,20 +20,30 @@ namespace Honua.Core.Features.FileImport.Services;
 
 internal static class GpxFormatReader
 {
+    internal readonly record struct GpxReaderLimits(long MaxCharactersInDocument, int MaxXmlDepth);
+
+    internal static readonly GpxReaderLimits DefaultLimits = new(
+        BoundedXmlCoordinateTextReader.MaxDocumentCharacters,
+        BoundedXmlCoordinateTextReader.MaxXmlDepth);
+
+    internal static IAsyncEnumerable<IFeature> ReadStreamingAsync(
+        Stream stream,
+        CancellationToken cancellationToken)
+        => ReadStreamingAsync(stream, DefaultLimits, cancellationToken);
+
     internal static async IAsyncEnumerable<IFeature> ReadStreamingAsync(
         Stream stream,
+        GpxReaderLimits limits,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var settings = new XmlReaderSettings
-        {
-            Async = true,
-            IgnoreWhitespace = true,
-            IgnoreComments = true,
-            DtdProcessing = DtdProcessing.Prohibit,
-            XmlResolver = null
-        };
+        ArgumentOutOfRangeException.ThrowIfLessThan(limits.MaxCharactersInDocument, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(limits.MaxXmlDepth, 1);
 
-        using var reader = XmlReader.Create(stream, settings);
+        var settings = BoundedXmlCoordinateTextReader.CreateReaderSettings();
+        settings.MaxCharactersInDocument = limits.MaxCharactersInDocument;
+
+        using var innerReader = XmlReader.Create(stream, settings);
+        using var reader = new BoundedDepthXmlReader(innerReader, limits.MaxXmlDepth);
         var geometryFactory = new GeometryFactory(new PrecisionModel(), 4326);
 
         while (await reader.ReadAsync())
