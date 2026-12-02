@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Reflection;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -107,9 +108,9 @@ public sealed class ExportRetryHeadersTests
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
         context.Response.Body.Position = 0;
-        using var reader = new StreamReader(context.Response.Body);
-        var body = await reader.ReadToEndAsync();
-        body.Should().Contain("Invalid export format ''. Valid formats: csv, shapefile, gpkg, geoparquet");
+        using var document = await JsonDocument.ParseAsync(context.Response.Body);
+        document.RootElement.GetProperty("detail").GetString().Should()
+            .Be("Invalid export format ''. Valid formats: csv, shapefile, gpkg, geoparquet");
     }
 
     private sealed class ExportInvocation
