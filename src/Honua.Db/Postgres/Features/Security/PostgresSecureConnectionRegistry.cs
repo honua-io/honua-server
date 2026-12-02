@@ -1,7 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Data;
 using System.Data.Common;
+using System.Globalization;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
@@ -12,11 +14,13 @@ using CoreSslMode = Honua.Core.Features.Security.Domain.SslMode;
 
 namespace Honua.Db.Postgres.Features.Security;
 
-internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegistry
+internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegistry, IGuardedSecureConnectionRegistry
 {
     private readonly IPrimaryDatabaseConnectionProvider _connectionProvider;
     private readonly ILogger<PostgresSecureConnectionRegistry> _logger;
     private readonly SecureConnectionDataSourceCache _dataSources;
+    private readonly string _metadataCurrentTable;
+    private readonly string _storageBindingsIdxTable;
 
     private static string ToLowerString(ConnectionHealthStatus status) => status switch
     {
@@ -101,11 +105,15 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
     public PostgresSecureConnectionRegistry(
         IPrimaryDatabaseConnectionProvider connectionProvider,
         ILogger<PostgresSecureConnectionRegistry> logger,
-        SecureConnectionDataSourceCache dataSources)
+        SecureConnectionDataSourceCache dataSources,
+        PostgresSchemaConfiguration? schemaConfiguration = null)
     {
         _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _dataSources = dataSources ?? throw new ArgumentNullException(nameof(dataSources));
+        var metadataSchema = schemaConfiguration?.MetadataSchema ?? PostgresSchemaConfiguration.DefaultMetadataSchema;
+        _metadataCurrentTable = SchemaSearchPath.QualifyTable("metadata_v2_current", metadataSchema);
+        _storageBindingsIdxTable = SchemaSearchPath.QualifyTable("metadata_v2_storage_bindings_idx", metadataSchema);
     }
 
     public async Task<DataConnection> CreateConnectionAsync(DataConnection connection, CancellationToken cancellationToken = default)
@@ -347,6 +355,116 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
             _logConnectionDeletionFailure(_logger, connectionId, ex);
             throw;
         }
+    }
+
+    public async Task<SecureConnectionDeleteResult> DeleteConnectionIfUnusedAsync(
+        Guid connectionId,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var (connection, transaction) = await _connectionProvider
+                .OpenTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken)
+                .ConfigureAwait(false);
+            await using var ownedConnection = connection;
+            await using var ownedTransaction = transaction;
+
+            var connectionName = await LockConnectionForDeleteAsync(
+                ownedTransaction, connectionId, cancellationToken).ConfigureAwait(false);
+            if (connectionName is null)
+            {
+                await ownedTransaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                _logConnectionNotFoundForDeletion(_logger, connectionId, null);
+                return new SecureConnectionDeleteResult(Deleted: false, BoundLayerCount: 0);
+            }
+
+            var boundLayers = await CountPersistedBoundLayersAsync(
+                ownedTransaction, connectionId, cancellationToken).ConfigureAwait(false);
+            if (boundLayers > 0)
+            {
+                await ownedTransaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                return new SecureConnectionDeleteResult(Deleted: false, BoundLayerCount: boundLayers);
+            }
+
+            await DeleteLockedConnectionAsync(
+                ownedTransaction, connectionId, cancellationToken).ConfigureAwait(false);
+            await ownedTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+
+            _dataSources.RetireConnection(connectionId, connectionName);
+            _logConnectionDeleted(_logger, connectionId, null);
+            return new SecureConnectionDeleteResult(Deleted: true, BoundLayerCount: 0);
+        }
+        catch (Exception ex)
+        {
+            _logConnectionDeletionFailure(_logger, connectionId, ex);
+            throw;
+        }
+    }
+
+    private static async Task<string?> LockConnectionForDeleteAsync(
+        DbTransaction transaction,
+        Guid connectionId,
+        CancellationToken cancellationToken)
+    {
+        // FOR UPDATE waits behind any in-flight layer publish's FOR KEY SHARE lock so the
+        // bound-layer check below always observes storage bindings committed by that publish.
+        const string sql = "SELECT name FROM honua.data_connections WHERE connection_id = @connection_id FOR UPDATE";
+        await using var command = transaction.Connection!.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        command.Parameters.Add(new NpgsqlParameter("@connection_id", connectionId));
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
+    }
+
+    private async Task<int> CountPersistedBoundLayersAsync(
+        DbTransaction transaction,
+        Guid connectionId,
+        CancellationToken cancellationToken)
+    {
+        var connection = transaction.Connection!;
+        const string existsSql = """
+            SELECT to_regclass(@current_table) IS NOT NULL
+               AND to_regclass(@bindings_table) IS NOT NULL
+            """;
+        await using (var existsCommand = connection.CreateCommand())
+        {
+            existsCommand.Transaction = transaction;
+            existsCommand.CommandText = existsSql;
+            existsCommand.Parameters.Add(new NpgsqlParameter("@current_table", _metadataCurrentTable));
+            existsCommand.Parameters.Add(new NpgsqlParameter("@bindings_table", _storageBindingsIdxTable));
+            if (await existsCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not true)
+            {
+                return 0;
+            }
+        }
+
+        var countSql = $"""
+            SELECT COUNT(*)
+            FROM {_metadataCurrentTable} c
+            JOIN {_storageBindingsIdxTable} b
+              ON b.environment = c.environment
+             AND b.revision = c.revision
+            WHERE lower(b.connection_id) = lower(@connection_key)
+            """;
+        await using var countCommand = connection.CreateCommand();
+        countCommand.Transaction = transaction;
+        countCommand.CommandText = countSql;
+        countCommand.Parameters.Add(new NpgsqlParameter("@connection_key", connectionId.ToString("D")));
+        var result = await countCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        return Convert.ToInt32(result, CultureInfo.InvariantCulture);
+    }
+
+    private static async Task DeleteLockedConnectionAsync(
+        DbTransaction transaction,
+        Guid connectionId,
+        CancellationToken cancellationToken)
+    {
+        const string sql = "DELETE FROM honua.data_connections WHERE connection_id = @connection_id";
+        await using var command = transaction.Connection!.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        command.Parameters.Add(new NpgsqlParameter("@connection_id", connectionId));
+        _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<bool> TestConnectionAsync(Guid connectionId, CancellationToken cancellationToken = default)

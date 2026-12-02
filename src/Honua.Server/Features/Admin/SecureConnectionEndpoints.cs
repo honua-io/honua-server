@@ -986,7 +986,23 @@ internal static partial class SecureConnectionEndpoints
                     $"Connection is in use by {boundLayers} published layer(s)."));
             }
 
-            var deleted = await registry.DeleteConnectionAsync(id, context.RequestAborted);
+            bool deleted;
+            if (registry is IGuardedSecureConnectionRegistry guardedRegistry)
+            {
+                var deleteResult = await guardedRegistry.DeleteConnectionIfUnusedAsync(id, context.RequestAborted);
+                if (deleteResult.BoundLayerCount > 0)
+                {
+                    return TypedResults.Conflict(ApiResponse<object>.Failure(
+                        $"Connection is in use by {deleteResult.BoundLayerCount} published layer(s)."));
+                }
+
+                deleted = deleteResult.Deleted;
+            }
+            else
+            {
+                deleted = await registry.DeleteConnectionAsync(id, context.RequestAborted);
+            }
+
             if (!deleted)
             {
                 return TypedResults.NotFound(ApiResponse<object>.Failure("Connection not found"));

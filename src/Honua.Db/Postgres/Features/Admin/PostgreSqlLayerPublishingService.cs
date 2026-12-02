@@ -68,7 +68,10 @@ internal sealed partial class PostgreSqlLayerPublishingService(
     private string LayerFieldsTable => SchemaSearchPath.QualifyTable("layer_fields", MetadataSchemaName);
     private string ServicesTable => SchemaSearchPath.QualifyTable("services", MetadataSchemaName);
     private string ServiceLayersTable => SchemaSearchPath.QualifyTable("service_layers", MetadataSchemaName);
-    private string DataConnectionsTable => SchemaSearchPath.QualifyTable("data_connections", MetadataSchemaName);
+    // Secure connections always live in the honua schema regardless of Database:Schema (migration 006).
+    internal string DataConnectionsTable => SchemaSearchPath.QualifyTable(
+        "data_connections",
+        PostgresSchemaConfiguration.DefaultMetadataSchema);
     private readonly Honua.Core.Features.Infrastructure.Abstractions.ISchemaContext? _schemaContext = schemaContext;
     private readonly IMetadataV2GraphStore _metadataGraphStore = metadataGraphStore;
     private readonly Honua.Core.Features.MultiTenancy.Abstractions.ITenantContext? _tenantContext = tenantContext;
@@ -476,6 +479,9 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 .ConfigureAwait(false);
         }
 
+        await using var connectionLease = await AcquireConnectionPublishLeaseAsync(
+                transaction, request.ConnectionId, cancellationToken)
+            .ConfigureAwait(false);
         var serviceCreated = await EnsureServiceAsync(connection, transaction, serviceName, srid, request.ConnectionId, cancellationToken);
         await AcquireLayerPublishLockAsync(connection, transaction, schema, table, cancellationToken);
 

@@ -56,7 +56,12 @@ internal static class SecurityServiceCollectionExtensions
         services.AddSingleton<SecureConnectionDataSourceCache>();
 
         // Register secure connection registry as scoped (database operations)
-        services.AddScoped<ISecureConnectionRegistry, PostgresSecureConnectionRegistry>();
+        services.AddScoped<ISecureConnectionRegistry>(serviceProvider =>
+            new PostgresSecureConnectionRegistry(
+                serviceProvider.GetRequiredService<IPrimaryDatabaseConnectionProvider>(),
+                serviceProvider.GetRequiredService<ILogger<PostgresSecureConnectionRegistry>>(),
+                serviceProvider.GetRequiredService<SecureConnectionDataSourceCache>(),
+                serviceProvider.GetService<PostgresSchemaConfiguration>()));
 
         RegisterSecureConnectionResolver(services, configuration);
 
