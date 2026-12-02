@@ -38,20 +38,24 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Import;
 
-[Collection("Database")]
+[Collection(WebAppFixtureJobSubstrateExtensions.JobSubstrateCollection)]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Import)]
 public class GeoservicesImportEndpointTests(GeoservicesImportEndpointTests.ImportHost host)
     : IClassFixture<GeoservicesImportEndpointTests.ImportHost>
 {
-    private readonly WebAppFixture _fixture = host.Fixture;
     private readonly HttpClient _client = host.Client;
+    private readonly WebAppFixture _hostFixture = host.Fixture;
 
-    // One host per class for the cases that use the default host. Cases that replace the import
-    // service build fixtures of their own, as before.
+    // One host per class for the cases that use the default host. The shared fixture disables
+    // hosted import workers so it never races with isolated per-test hosts that replace
+    // IGeoservicesImportService over the same PostgreSQL job queue.
     public sealed class ImportHost : IAsyncLifetime
     {
-        internal WebAppFixture Fixture { get; } = new WebAppFixture().WithProductionJobSubstrate().WithTestLicense(HonuaEdition.Enterprise);
+        internal WebAppFixture Fixture { get; } = new WebAppFixture()
+            .WithProductionJobSubstrate()
+            .WithTestLicense(HonuaEdition.Enterprise)
+            .ConfigureServices(ImportWorkerTestServices.RemoveHostedImportWorkers);
 
         internal HttpClient Client { get; private set; } = null!;
 
@@ -439,6 +443,7 @@ public class GeoservicesImportEndpointTests(GeoservicesImportEndpointTests.Impor
             });
         var fixture = new WebAppFixture().WithProductionJobSubstrate().WithTestLicense(HonuaEdition.Enterprise)
             .ReplaceService<IGeoservicesImportService>(service);
+        await _hostFixture.Postgres.DataSource.ClearJobSubstrateAsync();
         await fixture.InitializeAsync();
         try
         {
@@ -524,6 +529,7 @@ public class GeoservicesImportEndpointTests(GeoservicesImportEndpointTests.Impor
 
         try
         {
+            await _hostFixture.Postgres.DataSource.ClearJobSubstrateAsync();
             await isolatedFixture.InitializeAsync();
 
             var startResponse = await isolatedFixture.Client.PostAsJsonAsync(
@@ -641,7 +647,13 @@ public class GeoservicesImportEndpointTests(GeoservicesImportEndpointTests.Impor
     [Endpoint("POST /api/v1/admin/import/geoservices/start")]
     public async Task BackgroundWorker_WithUnsafeStoredServiceUrl_FailsJobBeforeImport()
     {
-        using var scope = _fixture.Services.CreateScope();
+        await _hostFixture.Postgres.DataSource.ClearJobSubstrateAsync();
+        await using var workerFixture = new WebAppFixture()
+            .WithProductionJobSubstrate()
+            .WithTestLicense(HonuaEdition.Enterprise);
+        await workerFixture.InitializeAsync();
+
+        using var scope = workerFixture.Services.CreateScope();
         var jobManager = scope.ServiceProvider.GetRequiredService<IDistributedImportJobManager>();
 
         var jobId = Guid.NewGuid().ToString("N")[..12];

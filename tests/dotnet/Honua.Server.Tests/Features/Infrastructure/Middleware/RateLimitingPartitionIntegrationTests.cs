@@ -69,7 +69,10 @@ public sealed class RateLimitingPartitionIntegrationTests
 
     private static async Task<WebApplication> CreateStartedAppAsync(string clientIp)
     {
-        var builder = WebApplication.CreateBuilder();
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            EnvironmentName = Environments.Production,
+        });
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
         builder.Services.AddRouting();
@@ -80,6 +83,8 @@ public sealed class RateLimitingPartitionIntegrationTests
             Enabled = true,
             GlobalRequestsPerMinute = 1000,
         });
+        var fixedClock = new FixedTimeProvider(new DateTimeOffset(2026, 1, 1, 12, 0, 15, TimeSpan.Zero));
+        var counterStore = new ShardedRateLimitCounterStore(RateLimitingMiddleware.MaxMemoryCounterEntries);
 
         var app = builder.Build();
 
@@ -102,6 +107,8 @@ public sealed class RateLimitingPartitionIntegrationTests
                     PolicyStore = policyStore,
                     Options = options,
                     Logger = NullLogger<RateLimitingMiddleware>.Instance,
+                    TimeProvider = fixedClock,
+                    CounterStore = counterStore,
                 });
             return context => middleware.InvokeAsync(context);
         });
@@ -113,5 +120,10 @@ public sealed class RateLimitingPartitionIntegrationTests
 
         await app.StartAsync();
         return app;
+    }
+
+    private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => utcNow;
     }
 }

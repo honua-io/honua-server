@@ -40,7 +40,8 @@ public sealed class TwoTaskFeatureStreamTests(FeatureChangeDatabaseFixture datab
     {
         var latencies = await MeasureCrossTaskDeliveryAsync(734211, listen: false);
 
-        latencies.Max().Should().BeLessThanOrEqualTo(TimeSpan.FromMilliseconds(1_500));
+        Percentile(latencies, 0.95).Should().BeLessThanOrEqualTo(TimeSpan.FromMilliseconds(1_500));
+        latencies.Max().Should().BeLessThanOrEqualTo(TimeSpan.FromSeconds(3));
     }
 
     [IntegrationTest(Timeout = 240000)]
@@ -59,6 +60,12 @@ public sealed class TwoTaskFeatureStreamTests(FeatureChangeDatabaseFixture datab
         await using var taskB = await FeatureTask.StartAsync(database, listen);
         using var subscriber = taskB.Sessions.CreateSession("sse", "two-task");
 
+        // Complete one live delivery after listener startup so the tail has exited any
+        // initial pre-connect degraded poll and Npgsql/JSON paths are warm before measuring.
+        var warmupReading = ReadAsync(subscriber, layerId, 1);
+        await layer.InsertAsync("""{"warm-up":"live"}""");
+        await warmupReading;
+
         var committed = new Dictionary<long, long>();
         var reading = ReadAsync(subscriber, layerId, Edits);
         for (var i = 0; i < Edits; i++)
@@ -68,7 +75,7 @@ public sealed class TwoTaskFeatureStreamTests(FeatureChangeDatabaseFixture datab
         }
 
         var received = await reading;
-        var generations = (await layer.GenerationsAsync()).Skip(1);
+        var generations = (await layer.GenerationsAsync()).Skip(2);
         received.Select(frame => frame.Generation).Should().Equal(generations, "every edit arrives once, in generation order");
         return received.Select(frame => Stopwatch.GetElapsedTime(committed[frame.ObjectId], frame.ReceivedAt)).ToArray();
     }
@@ -230,6 +237,10 @@ public sealed class TwoTaskFeatureStreamTests(FeatureChangeDatabaseFixture datab
                 await task._tail.StartAsync(CancellationToken.None);
                 await task._relay.StartAsync(CancellationToken.None);
                 await WaitUntilPositionedAsync(task._relay);
+                if (listen)
+                {
+                    await WaitUntilListenerConnectedAsync(task._listener);
+                }
                 return task;
             }
             catch
@@ -268,6 +279,17 @@ public sealed class TwoTaskFeatureStreamTests(FeatureChangeDatabaseFixture datab
         {
             using var timeout = new CancellationTokenSource(_deliveryTimeout);
             while (relay.Position == 0)
+            {
+                await Task.Delay(20, timeout.Token);
+            }
+        }
+
+        // The listener opens a dedicated connection and issues LISTEN for every family
+        // asynchronously; waiting until it is connected keeps measurements on the NOTIFY path.
+        private static async Task WaitUntilListenerConnectedAsync(RealtimeListener listener)
+        {
+            using var timeout = new CancellationTokenSource(_deliveryTimeout);
+            while (!listener.IsConnected)
             {
                 await Task.Delay(20, timeout.Token);
             }

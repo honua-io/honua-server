@@ -18,6 +18,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Features.Infrastructure.MultiTenancy;
@@ -50,7 +51,10 @@ public class TenantSchemaRoutingMiddlewareTests
     {
         foreach (var multiTenancyEnabled in new string?[] { null, "false" })
         {
-            var builder = WebApplication.CreateBuilder();
+            var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+            {
+                EnvironmentName = Environments.Production,
+            });
             builder.WebHost.UseTestServer();
             var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
@@ -70,7 +74,10 @@ public class TenantSchemaRoutingMiddlewareTests
     [Endpoint("GET /schema")]
     public async Task StartAsync_UnconfiguredTenancy_UsesConsistentSingleTenantDefaults()
     {
-        var builder = WebApplication.CreateBuilder();
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            EnvironmentName = Environments.Production,
+        });
         builder.WebHost.UseTestServer();
         var configuration = new ConfigurationBuilder().Build();
         builder.Services.AddHonuaTenantContext(configuration, _ => { });
@@ -430,7 +437,10 @@ public class TenantSchemaRoutingMiddlewareTests
         bool rateLimitingEnabled = false,
         TimeProvider? timeProvider = null)
     {
-        var builder = WebApplication.CreateBuilder();
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            EnvironmentName = Environments.Production,
+        });
         builder.WebHost.UseTestServer();
 
         var settings = new Dictionary<string, string?>
