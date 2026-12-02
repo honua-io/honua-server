@@ -106,14 +106,38 @@ public sealed class SqlServerRowEditorTests
         Assert.Equal(FeatureStateToken.Compute(fromSelect), FeatureStateToken.Compute(locked));
     }
 
-    [Theory]
-    [InlineData(0xE0000001u, true, 4)]  // EWKB PointZM with SRID
-    [InlineData(1001u, false, 3)]       // ISO PointZ
-    [InlineData(2001u, false, 3)]       // ISO PointM
-    [InlineData(3001u, false, 4)]       // ISO PointZM
-    public void BindGeometry_3dOrMeasuredPointWkb_Emits2dOgcWkb(uint rawType, bool hasSrid, int ordinates)
+    [Fact]
+    public void BindGeometry_EwkbPointZmWithSrid_Emits2dOgcWkb()
     {
-        var input = CreatePointWkb(rawType, hasSrid, ordinates, -157.85, 21.31);
+        var input = CreatePointWkb(new PointWkbSpec
+        {
+            RawType = 0xE0000001u,
+            Srid = 4326u,
+            Ordinates = 4,
+            X = -157.85,
+            Y = 21.31
+        });
+        AssertBound2dPoint(input);
+    }
+
+    [Theory]
+    [InlineData(1001u, 3)] // ISO PointZ
+    [InlineData(2001u, 3)] // ISO PointM
+    [InlineData(3001u, 4)] // ISO PointZM
+    public void BindGeometry_Iso3dOrMeasuredPointWkb_Emits2dOgcWkb(uint rawType, int ordinates)
+    {
+        var input = CreatePointWkb(new PointWkbSpec
+        {
+            RawType = rawType,
+            Ordinates = ordinates,
+            X = -157.85,
+            Y = 21.31
+        });
+        AssertBound2dPoint(input);
+    }
+
+    private static void AssertBound2dPoint(byte[] input)
+    {
         var mapping = BuildMapping(SqlServerGeometryColumnType.Geometry);
         using var command = new SqlCommand();
 
@@ -190,27 +214,33 @@ public sealed class SqlServerRowEditorTests
     }
 
     [Theory]
-    [InlineData(241, true)]
-    [InlineData(242, true)]
-    [InlineData(245, true)]
-    [InlineData(257, true)]
-    [InlineData(515, true)]
-    [InlineData(544, true)]
-    [InlineData(547, true)]
-    [InlineData(2601, true)]
-    [InlineData(2627, true)]
-    [InlineData(2628, true)]
-    [InlineData(6522, true)]
-    [InlineData(8114, true)]
-    [InlineData(8115, true)]
-    [InlineData(8152, true)]
-    [InlineData(1205, false)]
-    [InlineData(4060, false)]
-    [InlineData(18456, false)]
-    [InlineData(-2, false)]
-    public void IsPerRowSqlError_ClassifiesConstraintGeometryIdentityAndConversionCodes(int errorNumber, bool expected)
+    [InlineData(241)]
+    [InlineData(242)]
+    [InlineData(245)]
+    [InlineData(257)]
+    [InlineData(515)]
+    [InlineData(544)]
+    [InlineData(547)]
+    [InlineData(2601)]
+    [InlineData(2627)]
+    [InlineData(2628)]
+    [InlineData(6522)]
+    [InlineData(8114)]
+    [InlineData(8115)]
+    [InlineData(8152)]
+    public void IsPerRowSqlError_ConstraintGeometryIdentityAndConversionCodes_ReturnsTrue(int errorNumber)
     {
-        Assert.Equal(expected, SqlServerFeatureStore.IsPerRowSqlError(errorNumber));
+        Assert.True(SqlServerFeatureStore.IsPerRowSqlError(errorNumber));
+    }
+
+    [Theory]
+    [InlineData(1205)]
+    [InlineData(4060)]
+    [InlineData(18456)]
+    [InlineData(-2)]
+    public void IsPerRowSqlError_TransientOrConnectionCodes_ReturnsFalse(int errorNumber)
+    {
+        Assert.False(SqlServerFeatureStore.IsPerRowSqlError(errorNumber));
     }
 
     [Theory]
@@ -241,12 +271,22 @@ public sealed class SqlServerRowEditorTests
     }
 
     [Theory]
-    [InlineData(3930, false)]
-    [InlineData(3903, false)]
-    [InlineData(3930, true)]
-    [InlineData(3903, true)]
-    public async Task ExecuteBatchAsync_UncommittableTransactionOnSavepointRollback_FallsBackToFullRollbackWithout500(
-        int rollbackError, bool rollbackOnFailure)
+    [InlineData(3930)]
+    [InlineData(3903)]
+    public Task ExecuteBatchAsync_UncommittableTransactionInPartialBatch_FallsBackToFullRollbackWithout500(int rollbackError)
+        => AssertUncommittableRollbackAsync(rollbackError, FeatureEditBatch.Create(
+            creates: [FeatureWithId(1), FeatureWithId(2), FeatureWithId(3)],
+            rollbackOnFailure: false));
+
+    [Theory]
+    [InlineData(3930)]
+    [InlineData(3903)]
+    public Task ExecuteBatchAsync_UncommittableTransactionWithRollbackOnFailure_FallsBackToFullRollbackWithout500(int rollbackError)
+        => AssertUncommittableRollbackAsync(rollbackError, FeatureEditBatch.Create(
+            creates: [FeatureWithId(1), FeatureWithId(2), FeatureWithId(3)],
+            rollbackOnFailure: true));
+
+    private static async Task AssertUncommittableRollbackAsync(int rollbackError, FeatureEditBatch batch)
     {
         var executedIds = new List<long>();
         var session = new FakeEditSession(
@@ -258,9 +298,6 @@ public sealed class SqlServerRowEditorTests
                     : Task.FromResult(EditOperationResult.Success(op.Feature!.Value.Id));
             },
             rollbackSavepoint: _ => throw new FakeSqlErrorException(rollbackError));
-        var batch = FeatureEditBatch.Create(
-            creates: [FeatureWithId(1), FeatureWithId(2), FeatureWithId(3)],
-            rollbackOnFailure: rollbackOnFailure);
 
         var result = await SqlServerFeatureStore.ExecuteBatchAsync(session, batch, CancellationToken.None);
 
@@ -295,21 +332,30 @@ public sealed class SqlServerRowEditorTests
         return SqlServerLayerMapping.FromStorage(1, storage);
     }
 
-    private static byte[] CreatePointWkb(uint rawType, bool hasSrid, int ordinates, double x, double y)
+    private sealed record PointWkbSpec
     {
-        var headerSize = 1 + sizeof(uint) + (hasSrid ? sizeof(uint) : 0);
-        var wkb = new byte[headerSize + (ordinates * sizeof(double))];
+        public required uint RawType { get; init; }
+        public uint? Srid { get; init; }
+        public required int Ordinates { get; init; }
+        public required double X { get; init; }
+        public required double Y { get; init; }
+    }
+
+    private static byte[] CreatePointWkb(PointWkbSpec spec)
+    {
+        var headerSize = 1 + sizeof(uint) + (spec.Srid.HasValue ? sizeof(uint) : 0);
+        var wkb = new byte[headerSize + (spec.Ordinates * sizeof(double))];
         wkb[0] = 1;
-        BinaryPrimitives.WriteUInt32LittleEndian(wkb.AsSpan(1), rawType);
+        BinaryPrimitives.WriteUInt32LittleEndian(wkb.AsSpan(1), spec.RawType);
         var offset = 5;
-        if (hasSrid)
+        if (spec.Srid is { } srid)
         {
-            BinaryPrimitives.WriteUInt32LittleEndian(wkb.AsSpan(offset), 4326u);
+            BinaryPrimitives.WriteUInt32LittleEndian(wkb.AsSpan(offset), srid);
             offset += sizeof(uint);
         }
-        BinaryPrimitives.WriteDoubleLittleEndian(wkb.AsSpan(offset), x);
-        BinaryPrimitives.WriteDoubleLittleEndian(wkb.AsSpan(offset + 8), y);
-        for (var i = 2; i < ordinates; i++)
+        BinaryPrimitives.WriteDoubleLittleEndian(wkb.AsSpan(offset), spec.X);
+        BinaryPrimitives.WriteDoubleLittleEndian(wkb.AsSpan(offset + 8), spec.Y);
+        for (var i = 2; i < spec.Ordinates; i++)
         {
             BinaryPrimitives.WriteDoubleLittleEndian(wkb.AsSpan(offset + (i * 8)), 10.5 + i);
         }

@@ -1,24 +1,19 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Immutable;
 using System.Security.Claims;
-using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.AuditLog;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Collaboration.FeatureLocks;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
-using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
-using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Core.Features.Security.Abstractions;
-using Honua.Core.Features.Security.Domain;
 using Honua.Infrastructure.Collaboration;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Validation;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Helpers;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
@@ -33,67 +28,31 @@ public sealed class PublicationEditStoreTests
     public async Task ResolveSourceAsync_WithAuditAndLockDecorators_WrapsExternalWriterInLockThenAuditOrder()
     {
         var connectionId = Guid.NewGuid();
-        var (snapshot, service, publication) = CreateSnapshot(connectionId);
-
-        var boundReader = Substitute.For<IFeatureReader>();
-        var boundWriter = new RecordingWriter(FeatureEditResult.Success(
-            createdCount: 0,
-            updatedCount: 0,
-            deletedCount: 1,
-            createdIds: [],
-            deleteResults: [EditOperationResult.Success(10)]));
-
-        var provider = Substitute.For<IFeatureDataProvider, IBindableFeatureDataProvider>();
-        provider.ProviderName.Returns(DataProviderNames.SqlServer);
-        provider.Capabilities.Returns(new FeatureProviderCapabilities { SupportsQuery = true });
-        provider.Reader.Returns(boundReader);
-        ((IBindableFeatureDataProvider)provider).CreateReaderForBinding(Arg.Any<FeatureProviderBinding>()).Returns(boundReader);
-        ((IBindableFeatureDataProvider)provider).CreateWriterForBinding(Arg.Any<FeatureProviderBinding>()).Returns(boundWriter);
-
-        var registry = Substitute.For<ISecureConnectionRegistry>();
-        registry.GetConnectionAsync(connectionId.ToString(), Arg.Any<CancellationToken>())
-            .Returns(new DataConnection
-            {
-                ConnectionId = connectionId,
-                Provider = DataProviderNames.SqlServer,
-                Name = "rds-sqlserver",
-                IsActive = true,
-                SecretType = "aws",
-                SecretRef = "aws:secretsmanager:test"
-            });
-
-        var auditLog = Substitute.For<IAuditLog>();
-        var snapshotProvider = Substitute.For<IMetadataV2GraphProvider>();
-        snapshotProvider.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(snapshot);
-
-        var services = new ServiceCollection();
-        services.AddSingleton(snapshotProvider);
-        services.AddSingleton(new FeatureProviderQueryRouter(
-            registry,
-            new FeatureDataProviderRegistry([provider]),
-            DataProviderNames.Postgis));
-        services.AddSingleton(auditLog);
-        services.AddSingleton(Substitute.For<IFeatureWriter>());
-        services.AddAuditingFeatureWriter();
-        services.AddFeatureLockEnforcingFeatureWriter();
-        services.AddSourceBackedWriteGuard();
-
-        await using var serviceProvider = services.BuildServiceProvider();
-        var httpContext = new DefaultHttpContext
+        var bundle = BoundSqlServerEditFixture.CreateSnapshot(connectionId);
+        var boundWriter = new StubOutboxFeatureWriter
         {
-            RequestServices = serviceProvider,
-            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "editor-b")], "test"))
+            FixedResult = FeatureEditResult.Success(0, 0, 1, [], deleteResults: [EditOperationResult.Success(10)])
         };
-        serviceProvider.GetRequiredService<IHttpContextAccessor>().HttpContext = httpContext;
+        var auditLog = Substitute.For<IAuditLog>();
+        var router = BoundSqlServerEditFixture.CreateRouter(connectionId, Substitute.For<IFeatureReader>(), boundWriter);
+        await using var serviceProvider = BuildServiceProvider(bundle.Snapshot, router, auditLog);
+        var httpContext = CreateHttpContext(serviceProvider, "editor-b");
 
-        var store = await new PublicationEditTarget(snapshot, service, publication)
+        var store = await new PublicationEditTarget(bundle.Snapshot, bundle.Service, bundle.Publication)
             .ResolveSourceAsync(httpContext, CancellationToken.None);
 
         store.Should().NotBeNull();
         store!.Writer.Should().BeOfType<FeatureLockEnforcingFeatureWriter>();
 
-        // 1. Leased feature held by another editor must be blocked BEFORE AuditingFeatureWriter or BoundWriter sees it.
-        var locks = serviceProvider.GetRequiredService<IFeatureLockService>();
+        await AssertLockedDeleteIsBlockedBeforeAuditAsync(serviceProvider, store.Writer, boundWriter);
+        await auditLog.DidNotReceive().RecordAsync(Arg.Any<AuditEvent>(), Arg.Any<CancellationToken>());
+        await AssertUnleasedDeleteReachesBoundWriterAndAuditsAsync(store.Writer, boundWriter, auditLog);
+    }
+
+    private static async Task AssertLockedDeleteIsBlockedBeforeAuditAsync(
+        IServiceProvider services, IFeatureWriter writer, StubOutboxFeatureWriter inner)
+    {
+        var locks = services.GetRequiredService<IFeatureLockService>();
         await locks.ClaimAsync(
             FeatureRef.Canonical("svc", 7, 42),
             new LockHolder("editor-a", "Editor A"),
@@ -101,99 +60,53 @@ public sealed class PublicationEditStoreTests
             FeatureLockAccessContext.AuthorizedWrite,
             CancellationToken.None);
 
-        var blocked = await store.Writer.ApplyEditsAsync(
-            7,
-            FeatureEditBatch.Create(deletes: [42]),
-            CancellationToken.None);
+        var blocked = await writer.ApplyEditsAsync(7, FeatureEditBatch.Create(deletes: [42]), CancellationToken.None);
 
         blocked.WasRolledBack.Should().BeTrue();
         blocked.DeleteResults.Should().ContainSingle()
             .Which.ErrorCode.Should().Be(FeatureLockEnforcingFeatureWriter.LockedErrorCode);
-        boundWriter.ApplyCalls.Should().Be(0);
-        await auditLog.DidNotReceive().RecordAsync(Arg.Any<AuditEvent>(), Arg.Any<CancellationToken>());
+        inner.ApplyCalls.Should().Be(0);
+    }
 
-        // 2. Unleased feature delete reaches BoundWriter and emits an audit event.
-        var applied = await store.Writer.ApplyEditsAsync(
-            7,
-            FeatureEditBatch.Create(deletes: [10]),
-            CancellationToken.None);
+    private static async Task AssertUnleasedDeleteReachesBoundWriterAndAuditsAsync(
+        IFeatureWriter writer, StubOutboxFeatureWriter inner, IAuditLog auditLog)
+    {
+        var applied = await writer.ApplyEditsAsync(7, FeatureEditBatch.Create(deletes: [10]), CancellationToken.None);
 
         applied.IsSuccess.Should().BeTrue();
-        boundWriter.ApplyCalls.Should().Be(1);
+        inner.ApplyCalls.Should().Be(1);
         await auditLog.Received(1).RecordAsync(
             Arg.Is<AuditEvent>(evt => evt.Outcome == AuditOutcome.Success),
             Arg.Any<CancellationToken>());
     }
 
-    private sealed class RecordingWriter(FeatureEditResult result) : IFeatureWriter
+    private static ServiceProvider BuildServiceProvider(
+        Honua.Core.Features.Metadata.Domain.V2.MetadataV2GraphSnapshot snapshot,
+        Honua.Core.Features.FeatureStore.Services.FeatureProviderQueryRouter router,
+        IAuditLog auditLog)
     {
-        public int ApplyCalls { get; private set; }
+        var snapshotProvider = Substitute.For<IMetadataV2GraphProvider>();
+        snapshotProvider.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(snapshot);
 
-        public Task<Feature> CreateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<Feature> UpdateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<bool> DeleteAsync(int layerId, long featureId, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<FeatureEditResult> ApplyEditsAsync(int layerId, FeatureEditBatch editBatch, CancellationToken cancellationToken = default)
-        {
-            ApplyCalls++;
-            return Task.FromResult(result);
-        }
+        var services = new ServiceCollection();
+        services.AddSingleton(snapshotProvider);
+        services.AddSingleton(router);
+        services.AddSingleton(auditLog);
+        services.AddSingleton(Substitute.For<IFeatureWriter>());
+        services.AddAuditingFeatureWriter();
+        services.AddFeatureLockEnforcingFeatureWriter();
+        services.AddSourceBackedWriteGuard();
+        return services.BuildServiceProvider();
     }
 
-    private static (MetadataV2GraphSnapshot Snapshot, MetadataV2Service Service, MetadataV2Layer Publication)
-        CreateSnapshot(Guid connectionId)
+    private static DefaultHttpContext CreateHttpContext(IServiceProvider serviceProvider, string userId)
     {
-        var graphJson = $$"""
-            {
-              "services": [
-                {
-                  "metadata": { "id": "svc", "name": "svc" },
-                  "options": { "capabilities": ["Query", "Create", "Update", "Delete", "Editing"] }
-                }
-              ],
-              "connections": [
-                { "metadata": { "id": "{{connectionId}}" }, "type": "database", "provider": "sqlserver" }
-              ],
-              "resources": [
-                {
-                  "metadata": { "id": "res-sql", "name": "parcels" },
-                  "type": "feature-dataset",
-                  "storageBindingIds": ["bind-sql"],
-                  "schemaFields": [
-                    { "name": "objectid", "type": "biginteger", "nullable": false, "semanticRoles": ["id.primary"] }
-                  ]
-                }
-              ],
-              "storageBindings": [
-                {
-                  "metadata": { "id": "bind-sql" },
-                  "resourceId": "res-sql",
-                  "connectionId": "{{connectionId}}",
-                  "storageType": "relational-table",
-                  "locator": "dbo.parcels",
-                  "storageLayerId": 7,
-                  "options": { "sourceBacked": true }
-                }
-              ],
-              "publications": [
-                {
-                  "metadata": { "id": "pub-sql", "name": "parcels" },
-                  "resourceId": "res-sql",
-                  "serviceId": "svc",
-                  "storageBindingId": "bind-sql",
-                  "identifier": { "value": "0", "isNumeric": true }
-                }
-              ]
-            }
-            """;
-
-        var graph = JsonSerializer.Deserialize(graphJson, MetadataV2JsonContext.Default.MetadataV2Graph)!;
-        var snapshot = new MetadataV2GraphSnapshot(graph, "etag", DateTimeOffset.UnixEpoch);
-        return (snapshot, graph.Services.Single(), graph.Publications.Single());
+        var context = new DefaultHttpContext
+        {
+            RequestServices = serviceProvider,
+            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId)], "test"))
+        };
+        serviceProvider.GetRequiredService<IHttpContextAccessor>().HttpContext = context;
+        return context;
     }
 }

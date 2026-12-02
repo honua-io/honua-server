@@ -171,6 +171,30 @@ internal sealed class SqlServerRowEditor(SqlTransaction transaction, SqlServerEd
     {
         var feature = operation.Feature ?? throw new ArgumentException("The edit has no feature.");
         var create = operation.Kind == FeatureEditOperationKind.Create;
+        var columns = TryAddAttributeValues(command, layer, operation);
+        if (columns is null)
+        {
+            return null;
+        }
+        if (create && feature.Id > 0)
+        {
+            columns.Add(layer.Mapping.QuotedPrimaryKeyColumn, "@id");
+        }
+        if (layer.Mapping.QuotedGeometryColumn is { } geo && (feature.Geometry != null || (!create && !feature.PreserveOmittedGeometry)))
+        {
+            columns.Add(geo, BindGeometry(command, layer.Mapping, feature.Geometry));
+        }
+        else if (feature.Geometry != null)
+        {
+            return null;
+        }
+        return columns;
+    }
+
+    private static Dictionary<string, string>? TryAddAttributeValues(
+        SqlCommand command, SqlServerEditLayer layer, FeatureEditOperation operation)
+    {
+        var feature = operation.Feature!.Value;
         var values = GetAttributeValues(layer, feature);
         if (values == null)
         {
@@ -196,18 +220,6 @@ internal sealed class SqlServerRowEditor(SqlTransaction transaction, SqlServerEd
             var parameter = "@v" + columns.Count.ToString(CultureInfo.InvariantCulture);
             columns.Add(SqlServerIdentifier.QuoteAttribute(name), parameter);
             command.Parameters.AddWithValue(parameter, dbValue);
-        }
-        if (create && feature.Id > 0)
-        {
-            columns.Add(layer.Mapping.QuotedPrimaryKeyColumn, "@id");
-        }
-        if (layer.Mapping.QuotedGeometryColumn is { } geo && (feature.Geometry != null || (!create && !feature.PreserveOmittedGeometry)))
-        {
-            columns.Add(geo, BindGeometry(command, layer.Mapping, feature.Geometry));
-        }
-        else if (feature.Geometry != null)
-        {
-            return null;
         }
         return columns;
     }
