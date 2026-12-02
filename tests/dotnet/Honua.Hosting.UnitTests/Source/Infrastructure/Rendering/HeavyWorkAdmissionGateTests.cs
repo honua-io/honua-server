@@ -208,20 +208,20 @@ public sealed class HeavyWorkAdmissionGateTests
         var tempRoot = Directory.CreateTempSubdirectory("honua-cgroup-v2-");
         try
         {
-            File.WriteAllText(Path.Combine(tempRoot.FullName, "memory.max"), "2147483648\n");
-            File.WriteAllText(Path.Combine(tempRoot.FullName, "memory.current"), "1073741824\n");
-            File.WriteAllText(Path.Combine(tempRoot.FullName, "memory.stat"), "anon 966367641\ninactive_file 107374182\n");
+            File.WriteAllText(Path.Join(tempRoot.FullName, "memory.max"), "2147483648\n");
+            File.WriteAllText(Path.Join(tempRoot.FullName, "memory.current"), "1073741824\n");
+            File.WriteAllText(Path.Join(tempRoot.FullName, "memory.stat"), "anon 966367641\ninactive_file 107374182\n");
             var probe = new GcMemoryPressureProbe(tempRoot.FullName, TimeSpan.Zero);
 
             var initial = probe.Sample();
             initial.TotalAvailableMemoryBytes.Should().Be(TwoGiB);
             initial.LoadRatio.Should().BeApproximately(0.45, 0.01);
 
-            File.WriteAllText(Path.Combine(tempRoot.FullName, "memory.current"), "1986422374\n");
+            File.WriteAllText(Path.Join(tempRoot.FullName, "memory.current"), "1986422374\n");
             var spiked = probe.Sample();
             spiked.LoadRatio.Should().BeApproximately(0.875, 0.01);
 
-            File.WriteAllText(Path.Combine(tempRoot.FullName, "memory.current"), "858993459\n");
+            File.WriteAllText(Path.Join(tempRoot.FullName, "memory.current"), "858993459\n");
             var drained = probe.Sample();
             drained.LoadRatio.Should().BeApproximately(0.35, 0.01);
         }
@@ -237,7 +237,7 @@ public sealed class HeavyWorkAdmissionGateTests
         var tempRoot = Directory.CreateTempSubdirectory("honua-cgroup-max-");
         try
         {
-            File.WriteAllText(Path.Combine(tempRoot.FullName, "memory.max"), "max\n");
+            File.WriteAllText(Path.Join(tempRoot.FullName, "memory.max"), "max\n");
             var probe = new GcMemoryPressureProbe(tempRoot.FullName, TimeSpan.Zero);
 
             var sample = probe.Sample();
