@@ -84,7 +84,7 @@ public sealed partial class GPServerDurableRuntimeTests
 
             refused.Body.TryGetProperty("jobId", out _).Should().BeFalse(refused.Body.GetRawText());
             var error = refused.Body.GetProperty("error");
-            error.GetProperty("code").GetInt32().Should().Be((int)HttpStatusCode.ServiceUnavailable);
+            error.GetProperty("code").GetInt32().Should().Be((int)HttpStatusCode.TooManyRequests);
             var rateLimitReason =
                 $"Principal submission rate limit reached ({SubmissionsAllowedPerWindow}/{SubmissionsAllowedPerWindow} in {RateWindowSeconds}s).";
             error.GetProperty("details").EnumerateArray().Select(detail => detail.GetString())
