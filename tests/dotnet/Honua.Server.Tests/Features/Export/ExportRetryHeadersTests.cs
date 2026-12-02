@@ -28,7 +28,8 @@ public sealed class ExportRetryHeadersTests
         var context = new DefaultHttpContext { RequestServices = services };
         context.Response.Body = new MemoryStream();
 
-        var result = await InvokeHandleExportAsync(context, CreateValidLayerValidator(), CreateLargeCountReader());
+        var result = await InvokeHandleExportAsync(
+            new ExportInvocation(context, CreateValidLayerValidator(), CreateLargeCountReader()));
         await result.ExecuteAsync(context);
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
@@ -92,10 +93,7 @@ public sealed class ExportRetryHeadersTests
         context.Response.Body = new MemoryStream();
 
         var result = await InvokeHandleExportAsync(
-            context,
-            CreateValidLayerValidator(),
-            CreateLargeCountReader(),
-            format: null);
+            new ExportInvocation(context, CreateValidLayerValidator(), CreateLargeCountReader(), Format: null));
         await result.ExecuteAsync(context);
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
@@ -105,11 +103,13 @@ public sealed class ExportRetryHeadersTests
         body.Should().Contain("Invalid export format ''. Valid formats: csv, shapefile, gpkg, geoparquet");
     }
 
-    private static Task<IResult> InvokeHandleExportAsync(
-        HttpContext context,
-        IResourceValidator resourceValidator,
-        IFeatureReader featureReader,
-        string? format = "csv")
+    private sealed record ExportInvocation(
+        HttpContext Context,
+        IResourceValidator ResourceValidator,
+        IFeatureReader FeatureReader,
+        string? Format = "csv");
+
+    private static Task<IResult> InvokeHandleExportAsync(ExportInvocation invocation)
     {
         var method = typeof(ExportEndpoints).GetMethod(
             "HandleExport",
@@ -118,13 +118,13 @@ public sealed class ExportRetryHeadersTests
         return (Task<IResult>)method.Invoke(
             null,
             [
-                "test", 0, format, null, null, null, null,
-                resourceValidator,
-                featureReader,
+                "test", 0, invocation.Format, null, null, null, null,
+                invocation.ResourceValidator,
+                invocation.FeatureReader,
                 Substitute.For<IStreamingFeatureStore>(),
                 Substitute.For<ICrsRegistry>(),
                 Substitute.For<IFeatureOutputFormatRegistry>(),
-                context,
+                invocation.Context,
                 CancellationToken.None,
             ])!;
     }
