@@ -15,12 +15,13 @@ CREATE TABLE IF NOT EXISTS $HonuaSchema$.work_task_attachments (
     expires_at TIMESTAMPTZ NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     cleanup_after TIMESTAMPTZ NOT NULL DEFAULT now(),
+    cleaned_at TIMESTAMPTZ,
     claimed_by UUID,
     CONSTRAINT work_task_attachments_claim CHECK ((status = 'claimed') = (claimed_by IS NOT NULL))
 );
 
 CREATE INDEX IF NOT EXISTS idx_work_task_attachments_cleanup
-    ON $HonuaSchema$.work_task_attachments (cleanup_after) WHERE status <> 'claimed';
+    ON $HonuaSchema$.work_task_attachments (cleanup_after) WHERE status <> 'claimed' AND cleaned_at IS NULL;
 
 CREATE OR REPLACE FUNCTION $HonuaSchema$.protect_work_task_attachment()
 RETURNS trigger AS $$
@@ -29,8 +30,10 @@ BEGIN
         RAISE EXCEPTION 'Attachment cleanup retains its upload tombstone' USING ERRCODE = 'restrict_violation';
     END IF;
     IF OLD.status = 'claimed'
-        OR (to_jsonb(NEW) - ARRAY['status', 'claimed_by', 'cleanup_after'])
-            IS DISTINCT FROM (to_jsonb(OLD) - ARRAY['status', 'claimed_by', 'cleanup_after'])
+        OR OLD.cleaned_at IS NOT NULL
+        OR (to_jsonb(NEW) - ARRAY['status', 'claimed_by', 'cleanup_after', 'cleaned_at'])
+            IS DISTINCT FROM (to_jsonb(OLD) - ARRAY['status', 'claimed_by', 'cleanup_after', 'cleaned_at'])
+        OR (NEW.cleaned_at IS NOT NULL AND NEW.status <> 'expired')
         OR NOT (NEW.status = OLD.status
             OR (OLD.status = 'pending' AND NEW.status IN ('ready', 'expired'))
             OR (OLD.status = 'ready' AND NEW.status IN ('claimed', 'expired'))) THEN

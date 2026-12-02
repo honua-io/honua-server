@@ -16,7 +16,12 @@ internal sealed class WorkTaskAttachmentCleanup(IWorkTaskAttachmentStore attachm
         {
             if (await storage.DeleteAsync(attachment.BlobKey, cancellationToken).ConfigureAwait(false))
             {
+                await attachments.MarkCleanedAsync(attachment.AttachmentId, cancellationToken).ConfigureAwait(false);
                 removed++;
+            }
+            else if (!await storage.ExistsAsync(attachment.BlobKey, cancellationToken).ConfigureAwait(false))
+            {
+                await attachments.MarkCleanedAsync(attachment.AttachmentId, cancellationToken).ConfigureAwait(false);
             }
         }
         return removed;

@@ -25,6 +25,7 @@ public interface IWorkTaskAttachmentStore
     Task<WorkTaskAttachment[]> FindReadyAsync(
         (Guid TaskId, string Owner, Guid[] Ids) lookup, CancellationToken cancellationToken = default);
     Task<WorkTaskAttachment[]> ScheduleCleanupAsync(CancellationToken cancellationToken = default);
+    Task MarkCleanedAsync(Guid attachmentId, CancellationToken cancellationToken = default);
 }
 
 public sealed record WorkTaskAttachmentLimits

@@ -129,7 +129,17 @@ internal sealed class PostgresWorkTaskCompletionStore : IWorkTaskCompletionStore
             writebackResult = written;
         }
         var completed = await _records.CompleteTaskAsync(transaction, completionRecord, cancellationToken).ConfigureAwait(false);
+        return await AcceptCompletionAsync(transaction, (current, completed, completion, recordId, writebackResult), cancellationToken)
+            .ConfigureAwait(false);
+    }
 
+    private async Task<AssetCommandResult> AcceptCompletionAsync(
+        NpgsqlTransaction transaction,
+        (WorkTask Current, WorkTask Completed, WorkTaskCompletionCommand Completion, Guid RecordId, FeatureEditResult? Writeback) commit,
+        CancellationToken cancellationToken)
+    {
+        var (current, completed, completion, recordId, writebackResult) = commit;
+        var command = completion.Command;
         var history = PostgresWorkTaskCommit.HistoryEvent(command, (current, completed), ["status", "completion"]) with
         {
             ObservedAt = completion.Request.ObservedAt,

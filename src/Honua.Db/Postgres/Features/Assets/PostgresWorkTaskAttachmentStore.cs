@@ -112,7 +112,7 @@ internal sealed class PostgresWorkTaskAttachmentStore(IAdoNetDatabaseConnectionP
         await using var command = new NpgsqlCommand($"""
             WITH due AS (
                 SELECT attachment_id FROM honua.work_task_attachments
-                WHERE status <> 'claimed' AND expires_at <= clock_timestamp() AND cleanup_after <= clock_timestamp()
+                WHERE status <> 'claimed' AND cleaned_at IS NULL AND expires_at <= clock_timestamp() AND cleanup_after <= clock_timestamp()
                 ORDER BY cleanup_after LIMIT 100 FOR UPDATE SKIP LOCKED
             )
             UPDATE honua.work_task_attachments SET status = 'expired', cleanup_after = clock_timestamp() + interval '15 minutes'
@@ -120,6 +120,17 @@ internal sealed class PostgresWorkTaskAttachmentStore(IAdoNetDatabaseConnectionP
             RETURNING {Columns}
             """, connection);
         return await ReadAsync(command, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task MarkCleanedAsync(Guid attachmentId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await connections.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand("""
+            UPDATE honua.work_task_attachments SET cleaned_at = clock_timestamp()
+            WHERE attachment_id = @id AND status = 'expired' AND cleaned_at IS NULL
+            """, connection);
+        command.Parameters.AddWithValue("id", attachmentId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<WorkTaskAttachment[]> ReadAsync(NpgsqlCommand command, CancellationToken cancellationToken)

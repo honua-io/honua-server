@@ -74,12 +74,18 @@ public sealed partial class WorkTaskCompletionTests
         }, null);
         uploaded.Success.Should().BeTrue();
 
-        var cleanup = new WorkTaskAttachmentCleanup(
-            scope.ServiceProvider.GetRequiredService<Honua.Core.Features.Assets.IWorkTaskAttachmentStore>(), storage);
+        var store = scope.ServiceProvider.GetRequiredService<Honua.Core.Features.Assets.IWorkTaskAttachmentStore>();
+        var cleanup = new WorkTaskAttachmentCleanup(store, storage);
         (await cleanup.RunAsync(CancellationToken.None)).Should().Be(1);
 
         (await storage.ExistsAsync($"task-evidence/{id}")).Should().BeFalse();
         (await AssetTestData.ScalarAsync(_fixture,
             $"SELECT status FROM honua.work_task_attachments WHERE attachment_id = '{id}'")).Should().Be("expired");
+        (await AssetTestData.ScalarAsync(_fixture,
+            $"SELECT cleaned_at IS NOT NULL FROM honua.work_task_attachments WHERE attachment_id = '{id}'")).Should().Be(true);
+        (await store.ScheduleCleanupAsync()).Should().BeEmpty();
+        var mutate = async () => await AssetTestData.ExecuteAsync(_fixture,
+            $"UPDATE honua.work_task_attachments SET cleanup_after = now() - interval '1 minute' WHERE attachment_id = '{id}'");
+        await mutate.Should().ThrowAsync<Npgsql.PostgresException>();
     }
 }
