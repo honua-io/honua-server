@@ -78,16 +78,30 @@ internal static class WorkflowGeometryBindingCodec
             return (null, decodeError);
         }
 
+        JsonDocument document;
         try
         {
-            using var document = JsonDocument.Parse(payloadBytes!);
-            return ExtractGeometries(document.RootElement);
+            document = JsonDocument.Parse(payloadBytes!);
         }
         catch (System.Text.Json.JsonException ex)
         {
             return (null, $"GeoJSON artifact could not be parsed as JSON: {ex.Message}");
         }
-        catch (Exception ex) when (ex is Newtonsoft.Json.JsonException
+
+        using (document)
+        {
+            return DecodeGeometries(document.RootElement);
+        }
+    }
+
+    private static (IReadOnlyList<Geometry>? Geometries, string? Error) DecodeGeometries(JsonElement root)
+    {
+        try
+        {
+            return ExtractGeometries(root);
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException
+            or Newtonsoft.Json.JsonException
             or ParseException
             or ArgumentException
             or FormatException
