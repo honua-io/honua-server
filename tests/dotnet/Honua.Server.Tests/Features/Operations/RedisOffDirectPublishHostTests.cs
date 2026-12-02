@@ -81,6 +81,8 @@ public sealed class RedisOffDirectPublishHostTests : IAsyncLifetime
                 builder.UseSetting("Public:BaseUrl", "https://localhost");
                 builder.UseSetting("HONUA_DEV_AUTH", "false");
                 builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);
+                // Production defaults MCP off; opt in explicitly because this suite exercises POST /mcp.
+                builder.UseSetting("Mcp:Enabled", "true");
 
                 // Operator rules, so the test does not depend on the Production built-in defaults.
                 builder.UseSetting("Operations:Policy:Enabled", "true");
