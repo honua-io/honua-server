@@ -18,5 +18,6 @@ public interface IGuardedSecureConnectionRegistry
 {
     Task<SecureConnectionDeleteResult> DeleteConnectionIfUnusedAsync(
         Guid connectionId,
+        Func<CancellationToken, Task<int>>? countBoundLayersAsync = null,
         CancellationToken cancellationToken = default);
 }

@@ -359,6 +359,7 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
 
     public async Task<SecureConnectionDeleteResult> DeleteConnectionIfUnusedAsync(
         Guid connectionId,
+        Func<CancellationToken, Task<int>>? countBoundLayersAsync = null,
         CancellationToken cancellationToken = default)
     {
         try
@@ -371,8 +372,8 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
                 .BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken)
                 .ConfigureAwait(false);
 
-            return await TryDeleteUnderLockAsync(ownedTransaction, connectionId, cancellationToken)
-                .ConfigureAwait(false);
+            var context = new GuardedDeleteContext(ownedTransaction, connectionId, countBoundLayersAsync);
+            return await TryDeleteUnderLockAsync(context, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -381,34 +382,52 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
         }
     }
 
+    private readonly record struct GuardedDeleteContext(
+        DbTransaction Transaction,
+        Guid ConnectionId,
+        Func<CancellationToken, Task<int>>? CountBoundLayersAsync);
+
     private async Task<SecureConnectionDeleteResult> TryDeleteUnderLockAsync(
-        DbTransaction transaction,
-        Guid connectionId,
+        GuardedDeleteContext context,
         CancellationToken cancellationToken)
     {
         var connectionName = await LockConnectionForDeleteAsync(
-            transaction, connectionId, cancellationToken).ConfigureAwait(false);
+            context.Transaction, context.ConnectionId, cancellationToken).ConfigureAwait(false);
         if (connectionName is null)
         {
-            await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
-            _logConnectionNotFoundForDeletion(_logger, connectionId, null);
+            await context.Transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            _logConnectionNotFoundForDeletion(_logger, context.ConnectionId, null);
             return new SecureConnectionDeleteResult(SecureConnectionDeleteStatus.NotFound);
         }
 
-        var boundLayers = await CountPersistedBoundLayersAsync(
-            transaction, connectionId, cancellationToken).ConfigureAwait(false);
+        var boundLayers = await CountBoundLayersUnderLockAsync(context, cancellationToken).ConfigureAwait(false);
         if (boundLayers > 0)
         {
-            await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            await context.Transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
             return new SecureConnectionDeleteResult(SecureConnectionDeleteStatus.InUse, boundLayers);
         }
 
-        await DeleteLockedConnectionAsync(transaction, connectionId, cancellationToken).ConfigureAwait(false);
-        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+        await DeleteLockedConnectionAsync(context.Transaction, context.ConnectionId, cancellationToken)
+            .ConfigureAwait(false);
+        await context.Transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
 
-        _dataSources.RetireConnection(connectionId, connectionName);
-        _logConnectionDeleted(_logger, connectionId, null);
+        _dataSources.RetireConnection(context.ConnectionId, connectionName);
+        _logConnectionDeleted(_logger, context.ConnectionId, null);
         return new SecureConnectionDeleteResult(SecureConnectionDeleteStatus.Deleted);
+    }
+
+    private async Task<int> CountBoundLayersUnderLockAsync(
+        GuardedDeleteContext context,
+        CancellationToken cancellationToken)
+    {
+        var persistedCount = await CountPersistedBoundLayersAsync(
+            context.Transaction, context.ConnectionId, cancellationToken).ConfigureAwait(false);
+        if (persistedCount > 0 || context.CountBoundLayersAsync is null)
+        {
+            return persistedCount;
+        }
+
+        return await context.CountBoundLayersAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<string?> LockConnectionForDeleteAsync(
