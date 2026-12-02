@@ -135,7 +135,7 @@ internal static partial class FeatureServerEndpoints
 
             var result = await MetadataDocumentByteCache.GetOrBuildJsonAsync(
                 context,
-                CreateServiceMetadataCacheRequest(cacheInput)).ConfigureAwait(false);
+                CreateServiceMetadataCacheRequest(cacheInput, IsPrettyJsonRequest(context.Request.Query))).ConfigureAwait(false);
 
             FeatureServerLog.ServiceMetadataReturned(logger, service.Metadata.Name, cacheInput.Publications.Count);
             return result;
@@ -334,7 +334,8 @@ internal static partial class FeatureServerEndpoints
                         ExtrusionInfo = extrusionInfo,
                         FeatureReader = featureReader,
                         CancellationToken = cancellationToken
-                    })).ConfigureAwait(false);
+                    },
+                    IsPrettyJsonRequest(context.Request.Query))).ConfigureAwait(false);
 
             FeatureServerLog.LayerMetadataReturned(logger, serviceId, resolvedLayerId, resource.Metadata.Name);
             return result;
@@ -407,12 +408,18 @@ internal static partial class FeatureServerEndpoints
         };
     }
 
+    private static bool IsPrettyJsonRequest(IQueryCollection query)
+        => query.TryGetValue("f", out var formatValue)
+           && string.Equals(formatValue.ToString().Trim(), "pjson", StringComparison.OrdinalIgnoreCase);
+
     private static JsonMetadataCacheRequest<FeatureServerResponse> CreateServiceMetadataCacheRequest(
-        ServiceMetadataCacheKeyInput input) =>
+        ServiceMetadataCacheKeyInput input,
+        bool prettyPrint) =>
         new()
         {
             CacheKey = FeatureServerMetadataCacheHelper.BuildServiceMetadataKey(input),
             TypeInfo = FeatureServerJsonContext.Default.FeatureServerResponse,
+            PrettyPrint = prettyPrint,
             BuildAsync = () => Task.FromResult(MapServiceToResponseV2(
                 input.Service,
                 input.Publications,
@@ -426,11 +433,14 @@ internal static partial class FeatureServerEndpoints
                 versionManagementServerUrl: input.VersionManagementServerUrl))
         };
 
-    private static JsonMetadataCacheRequest<LayerResponse> CreateLayerMetadataCacheRequest(LayerMetadataBuildArgs args) =>
+    private static JsonMetadataCacheRequest<LayerResponse> CreateLayerMetadataCacheRequest(
+        LayerMetadataBuildArgs args,
+        bool prettyPrint) =>
         new()
         {
             CacheKey = FeatureServerMetadataCacheHelper.BuildLayerMetadataKey(args.CacheInput),
             TypeInfo = FeatureServerJsonContext.Default.LayerResponse,
+            PrettyPrint = prettyPrint,
             BuildAsync = async () =>
             {
                 var input = args.CacheInput;

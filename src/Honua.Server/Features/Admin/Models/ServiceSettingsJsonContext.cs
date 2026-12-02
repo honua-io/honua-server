@@ -24,6 +24,9 @@ namespace Honua.Server.Features.Admin.Models;
 [JsonSerializable(typeof(UpdateAccessPolicyRequest))]
 [JsonSerializable(typeof(UpdateTimeInfoRequest))]
 [JsonSerializable(typeof(LayerMetadataResponse))]
+[JsonSerializable(typeof(LayerMetadataEditingPolicyResponse))]
+[JsonSerializable(typeof(LayerMetadataDisplayResponse))]
+[JsonSerializable(typeof(LayerDisplayUpdateRequest))]
 [JsonSerializable(typeof(UpdateLayerMetadataRequest))]
 [JsonSerializable(typeof(ServiceSummary))]
 internal sealed partial class ServiceSettingsJsonContext : JsonSerializerContext

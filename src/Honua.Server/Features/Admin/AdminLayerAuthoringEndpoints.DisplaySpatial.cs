@@ -86,11 +86,25 @@ internal static partial class AdminLayerAuthoringEndpoints
 
     private static MetadataV2Object ApplyDisplay(MetadataV2Object resource, LayerDisplayUpdateRequest request)
     {
+        if (!TryApplyDisplay(resource, request, out var updated, out var error))
+        {
+            throw new LayerConfigurationValidationException(error!);
+        }
+
+        return updated;
+    }
+
+    internal static bool TryApplyDisplay(
+        MetadataV2Object resource,
+        LayerDisplayUpdateRequest request,
+        out MetadataV2Object updated,
+        out string? error)
+    {
         var current = resource.Display ?? new();
         var display = current with
         {
-            MinScale = request.MinScale ?? current.MinScale,
-            MaxScale = request.MaxScale ?? current.MaxScale,
+            MinScale = request.ClearMinScale ? null : request.MinScale ?? current.MinScale,
+            MaxScale = request.ClearMaxScale ? null : request.MaxScale ?? current.MaxScale,
             DisplayField = request.DisplayField is null ? current.DisplayField : request.DisplayField.Trim(),
             DefaultVisibility = request.DefaultVisibility ?? current.DefaultVisibility,
             Queryable = request.Queryable ?? current.Queryable,
@@ -99,22 +113,69 @@ internal static partial class AdminLayerAuthoringEndpoints
         };
         if (display.MinScale is { } min && (!double.IsFinite(min) || min < 0) ||
             display.MaxScale is { } max && (!double.IsFinite(max) || max < 0))
-            throw new LayerConfigurationValidationException("Scale denominators must be finite and nonnegative.");
+        {
+            updated = resource;
+            error = "Scale denominators must be finite and nonnegative.";
+            return false;
+        }
+
         if (display.MinScale is > 0 && display.MaxScale is > 0 && display.MinScale < display.MaxScale)
-            throw new LayerConfigurationValidationException("The minimum visible scale denominator must be at least the maximum visible denominator.");
+        {
+            updated = resource;
+            error = "The minimum visible scale denominator must be at least the maximum visible denominator.";
+            return false;
+        }
+
         if (!string.IsNullOrWhiteSpace(display.DisplayField))
         {
             var field = resource.SchemaFields.FirstOrDefault(candidate =>
                 string.Equals(candidate.Name, display.DisplayField, StringComparison.OrdinalIgnoreCase));
             if (field is null)
-                throw new LayerConfigurationValidationException("The display field must name a declared field.");
+            {
+                updated = resource;
+                error = "The display field must name a declared field.";
+                return false;
+            }
+
             display = display with { DisplayField = field.Name };
         }
         else if (request.DisplayField is not null)
         {
             display = display with { DisplayField = null };
         }
-        return resource with { Display = display };
+
+        var next = resource with { Display = display };
+        if (request.TimeInfo is { } incomingTimeInfo)
+        {
+            var existingTemporal = next.Temporal;
+            var startTimeField = incomingTimeInfo.StartTimeField is ""
+                ? null
+                : incomingTimeInfo.StartTimeField ?? existingTemporal?.StartTimeField;
+            var endTimeField = incomingTimeInfo.EndTimeField is ""
+                ? null
+                : incomingTimeInfo.EndTimeField ?? existingTemporal?.EndTimeField;
+            var trackIdField = incomingTimeInfo.TrackIdField is ""
+                ? null
+                : incomingTimeInfo.TrackIdField ?? existingTemporal?.TrackIdField;
+            next = next with
+            {
+                Temporal = string.IsNullOrEmpty(startTimeField)
+                    && string.IsNullOrEmpty(endTimeField)
+                    && string.IsNullOrEmpty(trackIdField)
+                        ? null
+                        : new MetadataV2ObjectTemporal
+                        {
+                            StartTimeField = startTimeField,
+                            EndTimeField = endTimeField,
+                            TrackIdField = trackIdField,
+                            Extent = existingTemporal?.Extent,
+                        }
+            };
+        }
+
+        updated = next;
+        error = null;
+        return true;
     }
 
     private static MetadataV2Object ApplySpatial(MetadataV2Object resource, LayerSpatialUpdateRequest request)
@@ -145,6 +206,7 @@ internal static partial class AdminLayerAuthoringEndpoints
     private static IResult DisplayResponse(int storageLayerId, MetadataV2Object resource)
     {
         var display = resource.Display ?? new();
+        var temporal = resource.Temporal;
         return Results.Json(ApiResponse<LayerDisplayResponse>.CreateSuccess(new()
         {
             StorageLayerId = storageLayerId,
@@ -154,7 +216,13 @@ internal static partial class AdminLayerAuthoringEndpoints
             DisplayField = display.DisplayField,
             Queryable = display.Queryable,
             HasZ = display.HasZ,
-            HasM = display.HasM
+            HasM = display.HasM,
+            TimeInfo = temporal is not null ? new TimeInfoResponse
+            {
+                StartTimeField = temporal.StartTimeField,
+                EndTimeField = temporal.EndTimeField,
+                TrackIdField = temporal.TrackIdField,
+            } : null
         }), LayerDisplaySpatialJsonContext.Default.ApiResponseLayerDisplayResponse);
     }
 

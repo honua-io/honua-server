@@ -20,8 +20,11 @@ namespace Honua.Server.Features.Admin.Models;
 [JsonSerializable(typeof(LayerRelationshipResponse))]
 [JsonSerializable(typeof(LayerRelationshipItem))]
 [JsonSerializable(typeof(LayerAuthoringDocumentResponse))]
+[JsonSerializable(typeof(LayerForeignKeysResponse))]
+[JsonSerializable(typeof(LayerForeignKeyCandidate))]
 [JsonSerializable(typeof(ApiResponse<LayerRelationshipResponse>))]
 [JsonSerializable(typeof(ApiResponse<LayerAuthoringDocumentResponse>))]
+[JsonSerializable(typeof(ApiResponse<LayerForeignKeysResponse>))]
 [JsonSerializable(typeof(ApiResponse<object>))]
 [JsonSerializable(typeof(JsonElement))]
 public sealed partial class LayerAuthoringJsonContext : JsonSerializerContext

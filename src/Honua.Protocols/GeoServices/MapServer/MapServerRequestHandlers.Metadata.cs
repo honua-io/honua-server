@@ -4,6 +4,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -125,7 +126,7 @@ internal static partial class MapServerEndpoints
             scope.SetSuccess(visibleLayers.Length);
             scope.CategorizeLatency(stopwatch.Elapsed.TotalMilliseconds);
 
-            return Results.Json(response, MapServerJsonContext.Default.MapServerResponse, contentType: "application/json");
+            return SerializeMetadataJson(context, response, MapServerJsonContext.Default.MapServerResponse);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -228,7 +229,7 @@ internal static partial class MapServerEndpoints
             scope.SetSuccess(1);
             scope.CategorizeLatency(stopwatch.Elapsed.TotalMilliseconds);
 
-            return Results.Json(response, MapServerJsonContext.Default.MapServerLayerResponse, contentType: "application/json");
+            return SerializeMetadataJson(context, response, MapServerJsonContext.Default.MapServerLayerResponse);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -240,6 +241,26 @@ internal static partial class MapServerEndpoints
             throw;
         }
     }
+
+    private static IResult SerializeMetadataJson<T>(HttpContext context, T response, JsonTypeInfo<T> typeInfo)
+    {
+        if (!IsPrettyJsonRequest(context.Request.Query))
+        {
+            return Results.Json(response, typeInfo, contentType: "application/json");
+        }
+
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
+        {
+            JsonSerializer.Serialize(writer, response, typeInfo);
+        }
+
+        return Results.Bytes(stream.ToArray(), "application/json");
+    }
+
+    private static bool IsPrettyJsonRequest(IQueryCollection query)
+        => query.TryGetValue("f", out var formatValues)
+           && string.Equals(formatValues.ToString().Trim(), "pjson", StringComparison.OrdinalIgnoreCase);
 
     private static bool TryValidateMetadataFormat(IQueryCollection query, out string? error)
         => TryValidateMetadataFormat(query.TryGetValue("f", out var formatValues) ? formatValues.ToString() : null, out error);

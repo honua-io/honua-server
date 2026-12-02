@@ -11,11 +11,14 @@ internal sealed record LayerDisplayUpdateRequest
 {
     public double? MinScale { get; init; }
     public double? MaxScale { get; init; }
+    public bool ClearMinScale { get; init; }
+    public bool ClearMaxScale { get; init; }
     public bool? DefaultVisibility { get; init; }
     public string? DisplayField { get; init; }
     public bool? Queryable { get; init; }
     public bool? HasZ { get; init; }
     public bool? HasM { get; init; }
+    public UpdateTimeInfoRequest? TimeInfo { get; init; }
 }
 
 internal sealed record LayerDisplayResponse
@@ -28,6 +31,9 @@ internal sealed record LayerDisplayResponse
     public bool Queryable { get; init; }
     public bool HasZ { get; init; }
     public bool HasM { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TimeInfoResponse? TimeInfo { get; init; }
 }
 
 internal sealed record LayerSpatialUpdateRequest
@@ -54,6 +60,8 @@ internal sealed record LayerSpatialResponse
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(LayerDisplayUpdateRequest))]
 [JsonSerializable(typeof(LayerSpatialUpdateRequest))]
+[JsonSerializable(typeof(UpdateTimeInfoRequest))]
+[JsonSerializable(typeof(TimeInfoResponse))]
 [JsonSerializable(typeof(ApiResponse<LayerDisplayResponse>))]
 [JsonSerializable(typeof(ApiResponse<LayerSpatialResponse>))]
 internal sealed partial class LayerDisplaySpatialJsonContext : JsonSerializerContext;

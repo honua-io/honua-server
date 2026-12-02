@@ -410,6 +410,12 @@ internal static partial class ServiceSettingsEndpoints
                 return extrusionRefusal;
             }
 
+            if (request.Display is { } previewDisplay
+                && !AdminLayerAuthoringEndpoints.TryApplyDisplay(resource, previewDisplay, out _, out var displayError))
+            {
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(displayError ?? "Invalid display settings."));
+            }
+
             var extrusion = NormalizeExtrusionUnit(request.Extrusion);
 
             var connections = context.RequestServices.GetRequiredService<IAdoNetDatabaseConnectionProvider>();
@@ -421,6 +427,16 @@ internal static partial class ServiceSettingsEndpoints
                     request.Editing),
                 next =>
                 {
+                    if (request.Display is { } incomingDisplay)
+                    {
+                        if (!AdminLayerAuthoringEndpoints.TryApplyDisplay(next, incomingDisplay, out var displayUpdated, out var displayValidationError))
+                        {
+                            throw new ArgumentException(displayValidationError ?? "Invalid display settings.");
+                        }
+
+                        next = displayUpdated;
+                    }
+
                     if (request.AccessPolicy is { } incomingAccessPolicy)
                     {
                         var existingAccessPolicy = next.AccessPolicy ?? new AccessPolicy();
@@ -491,12 +507,19 @@ internal static partial class ServiceSettingsEndpoints
             }
 
             await InvalidateServiceCatalogCacheAsync(context, graphProvider, serviceName, logger,
-                request.Editing is not null ? persistedResource.Metadata.Id : null).ConfigureAwait(false);
+                request.Editing is not null || request.Display is not null ? persistedResource.Metadata.Id : null).ConfigureAwait(false);
 
-            var response = BuildLayerMetadataResponse(serviceLayerIndex, persistedResource);
+            var persistedTarget = mutation.SavedSnapshot is not null
+                ? ResolveFeatureLayerTarget(mutation.SavedSnapshot, serviceName, serviceLayerIndex)
+                : target;
+            var response = BuildLayerMetadataResponse(
+                serviceLayerIndex,
+                persistedResource,
+                persistedTarget.Service ?? target.Service,
+                persistedTarget.Publication ?? target.Publication);
             return TypedResults.Ok(ApiResponse<LayerMetadataResponse>.CreateSuccess(response));
         }
-        catch (ArgumentException ex) when (request.Editing is not null)
+        catch (ArgumentException ex) when (request.Editing is not null || request.Display is not null)
         {
             return TypedResults.BadRequest(ApiResponse<object>.Failure(ex.Message));
         }
@@ -625,16 +648,51 @@ internal static partial class ServiceSettingsEndpoints
         };
     }
 
-    private static LayerMetadataResponse BuildLayerMetadataResponse(int serviceLayerIndex, MetadataV2Object resource)
+    private static LayerMetadataResponse BuildLayerMetadataResponse(
+        int serviceLayerIndex,
+        MetadataV2Object resource,
+        MetadataV2Service? service = null,
+        MetadataV2Layer? publication = null)
     {
         var metadata = resource.Metadata;
         var accessPolicy = resource.AccessPolicy;
         var timeInfo = resource.Temporal;
+        var display = resource.Display ?? new MetadataV2ObjectDisplay();
+        var allowCreate = service is not null && publication is not null
+            && MetadataV2EditCapabilities.Supports(service, publication, MetadataV2EditCapabilities.Create);
+        var allowUpdate = service is not null && publication is not null
+            && MetadataV2EditCapabilities.Supports(service, publication, MetadataV2EditCapabilities.Update);
+        var allowDelete = service is not null && publication is not null
+            && MetadataV2EditCapabilities.Supports(service, publication, MetadataV2EditCapabilities.Delete);
+        var supportsAttachments = resource.Editing?.SupportsAttachments
+            ?? ReadAttachmentAnnotation(resource, "honua.io/attachments")
+            ?? ReadAttachmentAnnotation(resource, "supportsAttachments")
+            ?? false;
+
         return new LayerMetadataResponse
         {
             ServiceLayerIndex = serviceLayerIndex,
             LayerName = metadata.Name,
             Editing = resource.Editing,
+            EditingPolicy = new LayerMetadataEditingPolicyResponse
+            {
+                AllowCreate = allowCreate,
+                AllowUpdate = allowUpdate,
+                AllowDelete = allowDelete,
+                SupportsAttachments = supportsAttachments,
+                GlobalIdField = resource.Editing?.GlobalIdField,
+                CanModify = resource.Editing?.CanModify ?? (allowCreate || allowUpdate || allowDelete)
+            },
+            Display = new LayerMetadataDisplayResponse
+            {
+                MinScale = display.MinScale,
+                MaxScale = display.MaxScale,
+                DefaultVisibility = display.DefaultVisibility,
+                DisplayField = display.DisplayField,
+                Queryable = display.Queryable,
+                HasZ = display.HasZ,
+                HasM = display.HasM
+            },
             License = metadata.License,
             Attribution = metadata.Attribution,
             Publisher = metadata.Publisher,
@@ -656,6 +714,10 @@ internal static partial class ServiceSettingsEndpoints
             Extrusion = resource.Extrusion
         };
     }
+
+    private static bool? ReadAttachmentAnnotation(MetadataV2Object resource, string key)
+        => resource.Metadata.Annotations.TryGetValue(key, out var value) && bool.TryParse(value, out var parsed)
+            ? parsed : null;
 
     // Validates an incoming extrusion block against the layer's fields, as the scene guide documents:
     // an invalid block is refused with 422 and the validator's stable codes, never silently dropped.
@@ -874,7 +936,7 @@ internal static partial class ServiceSettingsEndpoints
         }
     }
 
-    private static async Task<(MetadataV2Object? Resource, bool BindingConflict)> MutateResourceByIdAsync(
+    private static async Task<(MetadataV2Object? Resource, MetadataV2GraphSnapshot? SavedSnapshot, bool BindingConflict)> MutateResourceByIdAsync(
         IMetadataV2GraphStore graphStore,
         LayerMetadataMutation mutation,
         Func<MetadataV2Object, MetadataV2Object> mutate,
@@ -890,11 +952,11 @@ internal static partial class ServiceSettingsEndpoints
                 mutation.Target.ResourceId);
             if (bindingState == FeatureLayerBindingState.Conflict)
             {
-                return (null, true);
+                return (null, null, true);
             }
             if (bindingState == FeatureLayerBindingState.NotFound)
             {
-                return (null, false);
+                return (null, null, false);
             }
 
             var resources = snapshot.Graph.Resources.ToArray();
@@ -902,7 +964,7 @@ internal static partial class ServiceSettingsEndpoints
                 string.Equals(resource.Metadata.Id, mutation.Target.ResourceId, StringComparison.Ordinal));
             if (resourceIndex < 0)
             {
-                return (null, false);
+                return (null, null, false);
             }
 
             var mutatedResource = mutate(resources[resourceIndex]);
@@ -922,8 +984,8 @@ internal static partial class ServiceSettingsEndpoints
 
             try
             {
-                _ = await graphStore.SaveAsync(updated, snapshot.Etag, cancellationToken).ConfigureAwait(false);
-                return (mutatedResource, false);
+                var saved = await graphStore.SaveAsync(updated, snapshot.Etag, cancellationToken).ConfigureAwait(false);
+                return (mutatedResource, saved, false);
             }
             catch (Exception ex) when (IsEtagMismatch(ex) && attempt < MetadataMutationMaxAttempts)
             {

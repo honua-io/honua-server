@@ -28,6 +28,8 @@ internal sealed class JsonMetadataCacheRequest<T>
 
     internal string ContentType { get; init; } = "application/json; charset=utf-8";
 
+    internal bool PrettyPrint { get; init; }
+
     internal required Func<Task<T>> BuildAsync { get; init; }
 }
 
@@ -147,10 +149,13 @@ internal sealed class MetadataDocumentByteCache
             context.RequestServices.GetService<MetadataDocumentByteCache>() is not { } docCache)
         {
             var uncached = await request.BuildAsync().ConfigureAwait(false);
-            return Results.Json(uncached, request.TypeInfo, contentType: request.ContentType);
+            return request.PrettyPrint
+                ? Results.Bytes(SerializeJsonBytes(uncached, request.TypeInfo, prettyPrint: true), request.ContentType)
+                : Results.Json(uncached, request.TypeInfo, contentType: request.ContentType);
         }
 
-        var scopedKey = ScopeKeyForRequest(context, cacheKey);
+        var effectiveKey = request.PrettyPrint ? $"{cacheKey}|pjson" : cacheKey;
+        var scopedKey = ScopeKeyForRequest(context, effectiveKey);
         var configGeneration = await ResolveConfigGenerationAsync(context, context.RequestAborted)
             .ConfigureAwait(false);
         var stamp = docCache.CaptureStamp(configGeneration);
@@ -162,13 +167,31 @@ internal sealed class MetadataDocumentByteCache
         var payload = await request.BuildAsync().ConfigureAwait(false);
         if (context.Response.GetTypedHeaders().CacheControl?.NoStore == true)
         {
-            return Results.Json(payload, request.TypeInfo, contentType: request.ContentType);
+            return request.PrettyPrint
+                ? Results.Bytes(SerializeJsonBytes(payload, request.TypeInfo, prettyPrint: true), request.ContentType)
+                : Results.Json(payload, request.TypeInfo, contentType: request.ContentType);
         }
 
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, request.TypeInfo);
+        var bytes = SerializeJsonBytes(payload, request.TypeInfo, request.PrettyPrint);
         var etag = context.RequestServices.GetService<IETagService>()?.ComputeETag(bytes);
         var document = new CachedMetadataDocument(bytes, request.ContentType, etag);
         return docCache.Set(stamp, scopedKey, document).ToResult();
+    }
+
+    private static byte[] SerializeJsonBytes<T>(T payload, JsonTypeInfo<T> typeInfo, bool prettyPrint)
+    {
+        if (!prettyPrint)
+        {
+            return JsonSerializer.SerializeToUtf8Bytes(payload, typeInfo);
+        }
+
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
+        {
+            JsonSerializer.Serialize(writer, payload, typeInfo);
+        }
+
+        return stream.ToArray();
     }
 
     // Partition every cached document centrally by tenant, active schema, test-schema override,

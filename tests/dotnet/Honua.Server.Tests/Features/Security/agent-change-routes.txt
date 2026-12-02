@@ -209,6 +209,7 @@ POST /api/v{version:apiVersion}/admin/metadata/coordinated-releases/operations/{
 POST /api/v{version:apiVersion}/admin/metadata/environment-bindings/query
 POST /api/v{version:apiVersion}/admin/metadata/layers/{storageLayerId:int}/style/import-sld
 POST /api/v{version:apiVersion}/admin/metadata/layers/{storageLayerId:int}/suggest-style
+POST /api/v{version:apiVersion}/admin/metadata/layers/{storageLayerId:int}/sync-schema
 POST /api/v{version:apiVersion}/admin/metadata/prevalidate
 POST /api/v{version:apiVersion}/admin/metadata/release-packages
 POST /api/v{version:apiVersion}/admin/metadata/releases/operations
