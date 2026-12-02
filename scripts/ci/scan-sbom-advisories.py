@@ -161,16 +161,24 @@ def resolve_affected_range(explicit_range: str | None, release_version: str | No
         raise ValueError(f"Invalid affected version range: {candidate!r}") from exc
 
 
+def _load_retained_helper() -> Any:
+    path = Path(__file__).resolve().parents[1] / "security/retained_modules.py"
+    spec = importlib.util.spec_from_file_location("retained_modules_for_advisories", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+_RETAINED_HELPER = _load_retained_helper()
+_RETAINED_MODULES = _RETAINED_HELPER.load_retained_modules()
+
 def match_vex_entry(entries: list[VexEntry], pkg_purl: str) -> VexEntry | None:
     return next((e for e in entries if not e.purls or (pkg_purl and pkg_purl in e.purls)), None)
-
 
 def is_kev_finding(vuln: dict[str, Any], kev_cves: frozenset[str]) -> bool:
     cve = (vuln.get("VulnerabilityID") or "").strip().upper()
     if cve in kev_cves or bool(vuln.get("CisaKev")):
         return True
     return any(KEV_URL_MARKER in str(ref).lower() for ref in vuln.get("References") or [])
-
 
 def extract_epss_score(vuln: dict[str, Any]) -> float | None:
     raw = vuln.get("EpssScore")
@@ -182,7 +190,6 @@ def extract_epss_score(vuln: dict[str, Any]) -> float | None:
         return None
     return score if MIN_EPSS <= score <= MAX_EPSS else None
 
-
 def _build_summary(vuln: dict[str, Any], severity: str, component: str) -> str:
     cve = (vuln.get("VulnerabilityID") or "").strip().upper()
     pkg = vuln.get("PkgName") or "unknown-package"
@@ -191,18 +198,12 @@ def _build_summary(vuln: dict[str, Any], severity: str, component: str) -> str:
     fix_note = f" Upstream package fix available in {fixed_pkg}." if fixed_pkg else " Upstream fix pending."
     return f"{cve} ({severity.upper()}) detected in {pkg}@{installed} within {component}.{fix_note}"
 
-
 def _attach_optional_fields(payload: dict[str, Any], vuln: dict[str, Any], scope: ReleaseScope) -> dict[str, Any]:
     out = dict(payload)
     if (epss := extract_epss_score(vuln)) is not None:
         out["epssScore"] = epss
-    extras = {
-        "affectedVersionRange": scope.affected_range,
-        "fixedVersion": scope.fixed_version,
-        "fixedDigest": scope.fixed_digest,
-    }
+    extras = {"affectedVersionRange": scope.affected_range, "fixedVersion": scope.fixed_version, "fixedDigest": scope.fixed_digest}
     return {**out, **{k: v for k, v in extras.items() if v}}
-
 
 def _classify_finding(vuln: dict[str, Any], kev_cves: frozenset[str]) -> tuple[str, bool] | None:
     cve = (vuln.get("VulnerabilityID") or "").strip().upper()
@@ -210,9 +211,7 @@ def _classify_finding(vuln: dict[str, Any], kev_cves: frozenset[str]) -> tuple[s
         return None
     sev = (vuln.get("Severity") or "").strip().lower()
     kev = is_kev_finding(vuln, kev_cves)
-    if sev in ACTIONABLE_SEVERITIES:
-        return sev, kev
-    return ("critical", True) if kev else None
+    return (sev, kev) if sev in ACTIONABLE_SEVERITIES else (("critical", True) if kev else None)
 
 
 def build_advisory_payload(vuln: dict[str, Any], policy: ScanPolicy) -> dict[str, Any] | None:
@@ -223,8 +222,11 @@ def build_advisory_payload(vuln: dict[str, Any], policy: ScanPolicy) -> dict[str
     cve = (vuln.get("VulnerabilityID") or "").strip().upper()
     pkg_purl = ((vuln.get("PkgIdentifier") or {}).get("PURL") or "").strip()
     vex = match_vex_entry(policy.vex_index.get(cve, []), pkg_purl)
+    is_retained = _RETAINED_HELPER.find_retained_module(pkg_purl or (vuln.get("PkgName") or ""), _RETAINED_MODULES) is not None
     if vex and vex.status == "not-affected":
-        return None
+        if not is_retained:
+            return None
+        vex = None
     scope = policy.scope
     title = (vuln.get("Title") or f"{cve} in {vuln.get('PkgName') or 'unknown-package'}").strip()
     summary = _build_summary(vuln, normalized_sev, scope.component) + (" Listed in CISA KEV." if kev else "")

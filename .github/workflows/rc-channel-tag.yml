@@ -50,6 +50,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
     steps:
       - name: Find the release record for the label
         id: lock
@@ -144,3 +146,64 @@ jobs:
             echo "- digest: ${DIGEST}"
             echo "- previous: ${before:-none}"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  prepare-supported-inventory:
+    name: Prepare supported-images.json linux/arm64 entry
+    needs: move
+    if: github.ref == 'refs/heads/trunk' && github.repository == 'honua-io/honua-server'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    env:
+      RELEASE: ${{ inputs.lock_label }}
+      INDEX_IMAGE: ${{ env.IMAGE }}@${{ needs.move.outputs.digest }}
+      PLATFORM: linux/arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Prepare linux/arm64 supported-images.json registration patch
+        run: |
+          set -euo pipefail
+          docker buildx imagetools inspect --raw "$INDEX_IMAGE" > release-manifest.json
+          revision="$(jq -r '.annotations["org.opencontainers.image.revision"] // empty' release-manifest.json)"
+          if [ -z "$revision" ]; then
+            platform_ref="$(python3 scripts/security/release_images.py resolve-scan-image --image "$INDEX_IMAGE" --platform "$PLATFORM" < release-manifest.json)"
+            docker pull --platform "$PLATFORM" "$platform_ref"
+            revision="$(docker image inspect --platform "$PLATFORM" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$platform_ref")"
+          fi
+          outcome="$(python3 scripts/security/monitor_targets.py register-release \
+            --manifest-file release-manifest.json \
+            --release "$RELEASE" \
+            --image "$INDEX_IMAGE" \
+            --platform "$PLATFORM" \
+            --revision "$revision")"
+          resolved="$(jq -r '.entry.image' <<< "$outcome")"
+          python3 scripts/security/release_images.py inventory-validate
+          git diff -- eng/security/supported-images.json > supported-images.patch
+          {
+            echo "### Register ${RELEASE} (${PLATFORM}) in eng/security/supported-images.json"
+            if [ -s supported-images.patch ]; then
+              echo "Commit this update on trunk in a pull request:"
+              echo '```'
+              echo "python3 scripts/security/release_images.py inventory-add --release '${RELEASE}' --image '${resolved}' --platform '${PLATFORM}' --revision '${revision}'"
+              echo '```'
+            else
+              echo "Already registered in eng/security/supported-images.json."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload supported-images.json patch
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: supported-images-${{ inputs.lock_label }}-arm64
+          path: supported-images.patch
+          if-no-files-found: error
+          retention-days: 90
