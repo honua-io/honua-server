@@ -19,6 +19,7 @@ using Honua.Core.Features.Security.Domain;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
+using Honua.Db.Postgres.Features.Infrastructure.Caching;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.ObjectPool;
@@ -44,6 +45,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     private readonly IFilterExpressionService? _filterExpressionService;
     private readonly LayerReadSecurityResolver _readSecurity;
     private readonly ILogger _logger;
+    private readonly CachedPlanHealContext _planHealContext;
     private readonly string _qualifiedTableName;
     private readonly string? _managedFeatureSchema;
     private readonly bool? _preferSerialBoundedSpatialReads;
@@ -100,6 +102,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             rlsFilterSource,
             fieldMaskSource);
         _logger = logger ?? NullLogger.Instance;
+        _planHealContext = new CachedPlanHealContext(StatementCache: null, _logger);
         _qualifiedTableName = QuoteQualifiedTableName(_mapping);
         _primaryKeyColumn = ValidateAndQuoteIdentifier(_mapping.PrimaryKeyColumn);
         (_primaryIdFieldName, _injectObjectId, _encodedPrimaryIdName) = ResolvePrimaryIdNames();
@@ -279,8 +282,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         AppendPagination(sql, query);
 
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = CreateReadCommand(connection, sql);
-        await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken).ConfigureAwait(false);
+        var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_objectids") with
+        {
+            Behavior = CommandBehavior.SingleResult
+        };
+        await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
+        var reader = ownedReader.Reader;
 
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -356,8 +363,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             """);
 
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = CreateReadCommand(connection, sql);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_extent");
+        await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
+        var reader = ownedReader.Reader;
 
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) || reader.IsDBNull(0))
         {
@@ -412,8 +420,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         sql.Append(CultureInfo.InvariantCulture, $"SELECT {minimum}, {maximum} FROM {BuildFeatureSource(query, sql)}");
         AppendFilter(sql, query);
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = CreateReadCommand(connection, sql);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_temporal_extent");
+        await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
+        var reader = ownedReader.Reader;
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             return null;
@@ -1026,8 +1035,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         CancellationToken cancellationToken)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = CreateReadCommand(connection, sql);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_statistics");
+        await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
+        var reader = ownedReader.Reader;
 
         var rows = ImmutableArray.CreateBuilder<IReadOnlyDictionary<string, object?>>();
         string[]? fieldNames = null;
@@ -1903,6 +1913,43 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         // in for the default connection. Safe to fall back.
         return false;
     }
+
+    private static CachedPlanReadRequest CreateCachedPlanReadRequest(
+        NpgsqlConnectionLease lease,
+        SqlBuilder sql,
+        string operation)
+    {
+        if (sql.SmallintComparison is not null)
+        {
+            throw new InvalidOperationException("A smallint query requires its type-verification batch.");
+        }
+
+        var parameters = sql.Parameters;
+        return new CachedPlanReadRequest
+        {
+            Connection = lease.Connection,
+            Sql = sql.ToString(),
+            ConfigureParameters = cmd =>
+            {
+                foreach (var parameter in parameters)
+                {
+                    cmd.Parameters.AddWithValue(FeatureDataAccess.NormalizeParameterValue(parameter));
+                }
+            },
+            Transaction = lease.Transaction,
+            Operation = operation
+        };
+    }
+
+    private Task<OwnedNpgsqlDataReader> ExecuteReaderWithPlanHealAsync(
+        CachedPlanReadRequest request,
+        CancellationToken cancellationToken)
+        => PostgresCachedPlanHealer.ExecuteReaderAsync(request, _planHealContext, cancellationToken);
+
+    private Task<object?> ExecuteScalarWithPlanHealAsync(
+        CachedPlanReadRequest request,
+        CancellationToken cancellationToken)
+        => PostgresCachedPlanHealer.ExecuteScalarAsync(request, _planHealContext, cancellationToken);
 
     private static NpgsqlCommand CreateReadCommand(NpgsqlConnection connection, SqlBuilder sql)
     {

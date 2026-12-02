@@ -807,6 +807,13 @@
       "source": "src/Honua.Core/Core/Features/Infrastructure/Monitoring/ConnectionPoolMetrics.cs"
     },
     {
+      "instrument": "honua_db_cached_plan_heals_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["honua_db_cached_plan_heals_total"],
+      "source": "src/Honua.Db/Postgres.Shared/Features/Infrastructure/Caching/PostgresCachedPlanHealer.cs"
+    },
+    {
       "instrument": "honua_db_connection_acquisition_failures_total",
       "kind": "Counter",
       "unit": null,

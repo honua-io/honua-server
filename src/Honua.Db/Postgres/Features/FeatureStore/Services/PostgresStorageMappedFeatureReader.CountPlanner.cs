@@ -77,8 +77,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             return reader.GetInt64(0);
         }
 
-        await using var command = CreateReadCommand(connection, sql);
-        var result = await command.ExecuteScalarAsync(options.CancellationToken).ConfigureAwait(false);
+        var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_count");
+        var result = await ExecuteScalarWithPlanHealAsync(readRequest, options.CancellationToken).ConfigureAwait(false);
         return Convert.ToInt64(result, CultureInfo.InvariantCulture);
     }
 

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Data;
 using System.Diagnostics;
 using System.Globalization;
 using Honua.Core.Configuration;
@@ -8,6 +9,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Monitoring;
 using Honua.Db.Postgres.Features.Attachments;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Infrastructure.Caching;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.ObjectPool;
@@ -37,6 +39,7 @@ internal sealed partial class FeatureDataAccess : IFeatureDataAccess
     private readonly IFeatureCacheManager _cacheManager;
     private readonly ObjectPool<Dictionary<string, object?>> _dictionaryPool;
     private readonly PreparedStatementCache? _statementCache;
+    private readonly CachedPlanHealContext _planHealContext;
     private readonly IPerformanceMonitor? _performanceMonitor;
     private readonly ILogger<FeatureDataAccess> _logger;
     private readonly Honua.Db.Postgres.Features.Infrastructure.Events.Outbox.IFeatureChangeOutboxWriter? _outboxRepository;
@@ -60,6 +63,7 @@ internal sealed partial class FeatureDataAccess : IFeatureDataAccess
         _statementCache = dependencies.StatementCache;
         _performanceMonitor = dependencies.PerformanceMonitor;
         _logger = dependencies.Logger ?? throw new ArgumentNullException(nameof(dependencies), "Logger is required.");
+        _planHealContext = new CachedPlanHealContext(_statementCache, _logger);
         _outboxRepository = dependencies.OutboxRepository;
         _attachmentCleanup = dependencies.AttachmentCleanup;
         _pendingAttachmentBlobs = new PendingAttachmentBlobs();
@@ -148,35 +152,52 @@ internal sealed partial class FeatureDataAccess : IFeatureDataAccess
         return Infrastructure.PostgresSqlSafety.CreateReadCommand(connection, sql);
     }
 
-    private async Task<NpgsqlCommand> CreateCommandAsync(
-        NpgsqlConnection connection,
+    private CachedPlanReadRequest CreateReadRequest(
+        NpgsqlConnectionLease lease,
         string sql,
-        Action<NpgsqlCommand> configureParameters,
+        Action<NpgsqlCommand>? configureParameters)
+        => new()
+        {
+            Connection = lease.Connection,
+            Sql = sql,
+            ConfigureParameters = configureParameters,
+            CommandTimeoutSeconds = _queryTimeoutSeconds,
+            Transaction = lease.Transaction,
+            Operation = "feature_read"
+        };
+
+    private CachedPlanReadRequest CreateSequentialReadRequest(
+        NpgsqlConnectionLease lease,
+        string sql,
+        Action<NpgsqlCommand>? configureParameters)
+        => CreateReadRequest(lease, sql, configureParameters) with
+        {
+            Behavior = CommandBehavior.SequentialAccess | CommandBehavior.SingleResult
+        };
+
+    private static CachedPlanReadRequest WithOperation(CachedPlanReadRequest request, string operation)
+        => request with
+        {
+            Operation = operation
+        };
+
+    private static Action<NpgsqlCommand> BindLayerWhereParameters(int layerId, IEnumerable<object?> whereParameters)
+        => cmd =>
+        {
+            cmd.Parameters.AddWithValue(layerId);
+            foreach (var param in whereParameters)
+            {
+                cmd.Parameters.AddWithValue(NormalizeParameterValue(param));
+            }
+        };
+
+    private Task<OwnedNpgsqlDataReader> ExecuteReaderWithPlanHealAsync(
+        CachedPlanReadRequest request,
         CancellationToken cancellationToken)
-    {
-        if (_statementCache == null)
-        {
-            var command = CreateSafeCommand(connection, sql);
-            configureParameters(command);
-            ApplyCommandTimeout(command, _queryTimeoutSeconds);
-            return command;
-        }
+        => PostgresCachedPlanHealer.ExecuteReaderAsync(request, _planHealContext, cancellationToken);
 
-        var prepared = await _statementCache.GetOrCreatePreparedCommandAsync(
-            connection,
-            sql,
-            configureParameters,
-            cancellationToken).ConfigureAwait(false);
-
-        if (prepared != null)
-        {
-            ApplyCommandTimeout(prepared, _queryTimeoutSeconds);
-            return prepared;
-        }
-
-        var fallback = CreateSafeCommand(connection, sql);
-        configureParameters(fallback);
-        ApplyCommandTimeout(fallback, _queryTimeoutSeconds);
-        return fallback;
-    }
+    private Task<object?> ExecuteScalarWithPlanHealAsync(
+        CachedPlanReadRequest request,
+        CancellationToken cancellationToken)
+        => PostgresCachedPlanHealer.ExecuteScalarAsync(request, _planHealContext, cancellationToken);
 }

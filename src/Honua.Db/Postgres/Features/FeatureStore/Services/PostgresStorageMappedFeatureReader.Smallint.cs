@@ -201,21 +201,20 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                     }
 
                     session.NativeAttributes = BindNativeAttributeDecoder(sql, session.Reader!);
+                    RecordStorageMappedSelectHealIfRetried(attempt);
                     return session;
                 }
                 catch (PostgresException exception) when (
-                    attempt == 0 && sql.NativeAttributeNames.Length > 0 &&
-                    connection.Transaction is null && System.Transactions.Transaction.Current is null &&
-                    !cancellationToken.IsCancellationRequested && IsNativeCachedResultTypeChange(exception))
+                    attempt == 0 && !cancellationToken.IsCancellationRequested &&
+                    CanHealStorageMappedSelect(connection, exception))
                 {
-                    // This exact top-level revalidation error occurs before the feature
-                    // executor starts. Npgsql invalidates the rejected prepared statement.
-                    // Finish the implicit rollback before one stable-JSON retry on the same
-                    // lease and already secured query; never replay a nested function error,
-                    // a caller's transaction, cancellation or an exposed feature row.
-                    await session.DisposeQueryAsync().ConfigureAwait(false);
-                    cancellationToken.ThrowIfCancellationRequested();
-                    sql = BuildFeatureSelectCore(query, probeLimit, comparison: null, projection: FeatureSelectProjection.Json);
+                    var retrySpec = new StorageMappedHealRetrySpec { Sql = sql, Query = query, ProbeLimit = probeLimit };
+                    sql = await RecoverFromCachedResultTypeChangeAsync(session, retrySpec, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (attempt > 0 && ex is not OutOfMemoryException)
+                {
+                    Honua.Db.Postgres.Features.Infrastructure.Caching.PostgresCachedPlanHealer.RecordHealOutcome("storage_mapped_select", "retry_failed");
+                    throw;
                 }
             }
         }
@@ -226,6 +225,51 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             await session.DisposeAsync().ConfigureAwait(false);
             throw;
         }
+    }
+
+    private sealed class StorageMappedHealRetrySpec
+    {
+        public required SqlBuilder Sql { get; init; }
+        public required FeatureQuery Query { get; init; }
+        public required bool ProbeLimit { get; init; }
+    }
+
+    private static void RecordStorageMappedSelectHealIfRetried(int attempt)
+    {
+        if (attempt > 0)
+        {
+            Honua.Db.Postgres.Features.Infrastructure.Caching.PostgresCachedPlanHealer.RecordHealOutcome(
+                "storage_mapped_select",
+                "healed");
+        }
+    }
+
+    private static bool CanHealStorageMappedSelect(NpgsqlConnectionLease connection, PostgresException exception)
+        => connection.Transaction is null &&
+           System.Transactions.Transaction.Current is null &&
+           IsNativeCachedResultTypeChange(exception);
+
+    private async Task<SqlBuilder> RecoverFromCachedResultTypeChangeAsync(
+        FeatureReadSession session,
+        StorageMappedHealRetrySpec spec,
+        CancellationToken cancellationToken)
+    {
+        await session.DisposeQueryAsync().ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        Honua.Db.Postgres.Features.Infrastructure.Caching.PostgresCachedPlanHealer.HealConnection(
+            session.Connection.Connection,
+            _planHealContext,
+            "storage_mapped_select");
+        if (spec.Sql.NativeAttributeNames.Length > 0)
+        {
+            return BuildFeatureSelectCore(
+                spec.Query,
+                spec.ProbeLimit,
+                comparison: null,
+                projection: FeatureSelectProjection.Json);
+        }
+
+        return spec.Sql;
     }
 
     private sealed class FeatureReadSession(

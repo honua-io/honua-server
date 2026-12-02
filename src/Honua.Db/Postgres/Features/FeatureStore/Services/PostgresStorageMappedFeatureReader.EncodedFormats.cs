@@ -61,8 +61,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFlatGeobufFe
         CancellationToken cancellationToken)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = CreateReadCommand(connection, sql);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_encoded");
+        await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
+        var reader = ownedReader.Reader;
 
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) || reader.IsDBNull(0))
         {

@@ -131,4 +131,62 @@ internal sealed partial class PreparedStatementCache
 
     internal int GetConnectionCountForTest(int connectionId)
         => GetConnectionCacheCount(connectionId);
+
+    internal void RecordPlanInvalidationHeal()
+        => Interlocked.Increment(ref _planInvalidationHeals);
+
+    private sealed record PreparedCommandCloneRequest
+    {
+        public required CachedStatement CachedStatement { get; init; }
+        public required NpgsqlConnection Connection { get; init; }
+        public Action<NpgsqlCommand>? ConfigureParameters { get; init; }
+        public StatementMetrics? Metrics { get; init; }
+        public required string Operation { get; init; }
+    }
+
+    private async Task<NpgsqlCommand?> TryCreatePreparedExecutionCommandAsync(
+        PreparedCommandCloneRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await CreatePreparedExecutionCommandAsync(
+                request.CachedStatement,
+                request.Connection,
+                request.ConfigureParameters,
+                request.Metrics,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (PostgresException ex) when (PostgresCachedPlanHealer.IsCachedPlanInvalidation(ex) &&
+                                           !cancellationToken.IsCancellationRequested &&
+                                           request.Connection.State == System.Data.ConnectionState.Open)
+        {
+            var healContext = new CachedPlanHealContext(this, _logger);
+            PostgresCachedPlanHealer.HealConnection(request.Connection, healContext, request.Operation);
+            PostgresCachedPlanHealer.RecordHealOutcome(request.Operation, "healed");
+            return null;
+        }
+    }
+}
+
+internal static partial class PreparedStatementCacheLog
+{
+    [Microsoft.Extensions.Logging.LoggerMessage(
+        EventId = 8716,
+        Level = Microsoft.Extensions.Logging.LogLevel.Warning,
+        Message = "Detected PostgreSQL 0A000 cached-plan invalidation on connection {ConnectionId} during {Operation}; evicted cached statements and retrying once.")]
+    public static partial void CachedPlanInvalidationHealed(
+        Microsoft.Extensions.Logging.ILogger logger,
+        int connectionId,
+        string operation);
+
+    [Microsoft.Extensions.Logging.LoggerMessage(
+        EventId = 8717,
+        Level = Microsoft.Extensions.Logging.LogLevel.Warning,
+        Message = "PostgreSQL 0A000 cached-plan invalidation retry failed on connection {ConnectionId} during {Operation}.")]
+    public static partial void CachedPlanInvalidationRetryFailed(
+        Microsoft.Extensions.Logging.ILogger logger,
+        int connectionId,
+        string operation,
+        Exception exception);
 }

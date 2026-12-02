@@ -23,12 +23,16 @@ internal sealed partial class FeatureDataAccess
         {
             databaseTime.Start();
             await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-            await using var command = await CreateCommandAsync(
+            var readRequest = CreateReadRequest(
                 connection,
                 request.Query.Sql,
-                cmd => AddQueryParameters(cmd, request.FeatureQuery, request.LayerId, request.Query.WhereParameters),
-                cancellationToken).ConfigureAwait(false);
-            await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken).ConfigureAwait(false);
+                cmd => AddQueryParameters(cmd, request.FeatureQuery, request.LayerId, request.Query.WhereParameters)) with
+            {
+                Behavior = CommandBehavior.SingleResult,
+                Operation = "select_objectids"
+            };
+            await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
+            var reader = ownedReader.Reader;
 
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
