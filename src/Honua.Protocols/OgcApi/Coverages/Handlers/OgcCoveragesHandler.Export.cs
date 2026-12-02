@@ -108,26 +108,12 @@ internal sealed partial class OgcCoveragesHandler
             return (null, admissionError);
         }
 
-        var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
-            .TryAcquireWithPriorLeaseAsync(context, work.HeavyOperation, (admissionLease, cancellationToken))
-            .ConfigureAwait(false);
-        if (heavyError is not null)
-        {
-            return (null, heavyError);
-        }
-
-        var limiter = context.RequestServices.GetService<RasterRenderCapacityLimiter>();
-        var scope = await RasterAdmissionLeaseScope.TryCombineWithRenderLimiterAsync(
-                (limiter, admissionLease, heavyLease),
-                work.RenderSize,
-                cancellationToken)
-            .ConfigureAwait(false);
-        return scope is not null
-            ? (scope, null)
-            : (null, StandardErrorHelpers.CreateServiceUnavailable(
+        return await HeavyWorkAdmissionHttpResults
+            .TryAcquireCombinedRenderLeaseAsync(
                 context,
-                RasterRenderCapacityLimiter.CapacityExceededMessage,
-                RasterRenderCapacityLimiter.RetryAfterSeconds));
+                (work.HeavyOperation, work.RenderSize.Width, work.RenderSize.Height),
+                (admissionLease, cancellationToken))
+            .ConfigureAwait(false);
     }
 
     private async ValueTask<((int Width, int Height) RenderSize, string? Error)> ValidateUnscaledCoverageSizeAsync(

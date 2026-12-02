@@ -60,27 +60,18 @@ internal static partial class OgcClassicRasterSupport
         CancellationToken cancellationToken)
     {
         var tileSpec = ResolveTileGridSpec(request);
-        var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
-            .TryAcquireAsync(context, "ogc-classic.raster-tile", cancellationToken)
-            .ConfigureAwait(false);
-        if (heavyError is not null)
-        {
-            return RasterTileRenderResult.Failure(heavyError);
-        }
-
-        using var heavyScope = heavyLease;
-
-        await using var renderLease = await context.RequestServices
-            .GetRequiredService<RasterRenderCapacityLimiter>()
-            .TryAcquireAsync(tileSpec.Width, tileSpec.Height, cancellationToken)
-            .ConfigureAwait(false);
-        if (renderLease is null)
-        {
-            return RasterTileRenderResult.Failure(StandardErrorHelpers.CreateServiceUnavailable(
+        var (renderLease, renderError) = await HeavyWorkAdmissionHttpResults
+            .TryAcquireCombinedRenderLeaseAsync(
                 context,
-                RasterRenderCapacityLimiter.CapacityExceededMessage,
-                RasterRenderCapacityLimiter.RetryAfterSeconds));
+                ("ogc-classic.raster-tile", tileSpec.Width, tileSpec.Height),
+                (null, cancellationToken))
+            .ConfigureAwait(false);
+        if (renderError is not null)
+        {
+            return RasterTileRenderResult.Failure(renderError);
         }
+
+        await using var renderScope = renderLease;
 
         var postgisTile = await TryRenderPostGisTileAsync(context, (request, tileSpec), cancellationToken)
             .ConfigureAwait(false);

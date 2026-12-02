@@ -299,27 +299,18 @@ internal static partial class StaticMapEndpoints
             var totalFeatureCount = 0;
             var spatialFilter = CreateBboxSpatialFilter(extent);
 
-            var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
-                .TryAcquireAsync(context, "staticmap.render", context.RequestAborted)
-                .ConfigureAwait(false);
-            if (heavyError is not null)
-            {
-                return heavyError;
-            }
-
-            using var heavyScope = heavyLease;
-
-            await using var renderLease = await context.RequestServices
-                .GetRequiredService<RasterRenderCapacityLimiter>()
-                .TryAcquireAsync(renderWidth, renderHeight, context.RequestAborted)
-                .ConfigureAwait(false);
-            if (renderLease is null)
-            {
-                return StandardErrorHelpers.CreateServiceUnavailable(
+            var (renderLease, renderError) = await HeavyWorkAdmissionHttpResults
+                .TryAcquireCombinedRenderLeaseAsync(
                     context,
-                    RasterRenderCapacityLimiter.CapacityExceededMessage,
-                    RasterRenderCapacityLimiter.RetryAfterSeconds);
+                    ("staticmap.render", renderWidth, renderHeight),
+                    (null, context.RequestAborted))
+                .ConfigureAwait(false);
+            if (renderError is not null)
+            {
+                return renderError;
             }
+
+            await using var renderScope = renderLease;
 
             using var surface = SKSurface.Create(new SKImageInfo(renderWidth, renderHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
             if (surface is null)

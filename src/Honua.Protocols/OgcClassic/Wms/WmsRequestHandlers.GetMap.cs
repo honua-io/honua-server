@@ -201,27 +201,14 @@ internal static partial class WmsRequestHandlers
         activity?.SetTag("wms.time_applied", layerTemporalFilters is not null);
 
         var effectiveTransparent = transparent && !string.Equals(imageFormat, "jpg", StringComparison.OrdinalIgnoreCase);
-        var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
-            .TryAcquireAsync(context, "wms.getmap", cancellationToken)
-            .ConfigureAwait(false);
-        if (heavyError is not null)
+        var (renderLease, renderError) = await TryAcquireWmsRenderLeaseAsync(
+            context, (imageWidth, imageHeight), cancellationToken).ConfigureAwait(false);
+        if (renderError is not null)
         {
-            return heavyError;
+            return renderError;
         }
 
-        using var heavyScope = heavyLease;
-
-        await using var renderLease = await context.RequestServices
-            .GetRequiredService<RasterRenderCapacityLimiter>()
-            .TryAcquireAsync(imageWidth, imageHeight, cancellationToken)
-            .ConfigureAwait(false);
-        if (renderLease is null)
-        {
-            return CreateWmsServiceException(context,
-                "NoApplicableCode",
-                RasterRenderCapacityLimiter.CapacityExceededMessage,
-                StatusCodes.Status503ServiceUnavailable);
-        }
+        await using var renderScope = renderLease;
 
         if (bboxOutsideCrsBounds)
         {
@@ -399,5 +386,36 @@ internal static partial class WmsRequestHandlers
         OgcClassicRasterSupport.DrawEncodedRaster(
             target.Canvas, rasterBytes, new SKRect(0, 0, input.Width, input.Height));
         return 1;
+    }
+
+    private static async Task<(RasterAdmissionLeaseScope? Lease, IResult? Error)> TryAcquireWmsRenderLeaseAsync(
+        HttpContext context,
+        (int Width, int Height) dimensions,
+        CancellationToken cancellationToken)
+    {
+        var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
+            .TryAcquireAsync(context, "wms.getmap", cancellationToken)
+            .ConfigureAwait(false);
+        if (heavyError is not null)
+        {
+            return (null, heavyError);
+        }
+
+        var limiter = context.RequestServices.GetRequiredService<RasterRenderCapacityLimiter>();
+        var scope = await RasterAdmissionLeaseScope.TryCombineWithRenderLimiterAsync(
+                (limiter, null, heavyLease),
+                dimensions,
+                cancellationToken)
+            .ConfigureAwait(false);
+        if (scope is not null)
+        {
+            return (scope, null);
+        }
+
+        return (null, CreateWmsServiceException(
+            context,
+            "NoApplicableCode",
+            RasterRenderCapacityLimiter.CapacityExceededMessage,
+            StatusCodes.Status503ServiceUnavailable));
     }
 }

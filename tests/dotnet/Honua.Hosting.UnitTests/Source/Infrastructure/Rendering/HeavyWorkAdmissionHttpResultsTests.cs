@@ -113,7 +113,7 @@ public sealed class HeavyWorkAdmissionHttpResultsTests
     {
         using var gate = CreatePressuredGate(retryAfterSeconds: 5);
         var context = CreateHttpContext("/ogc/coverages/collections/1/coverage", gate);
-        var priorLease = new TrackingDisposable();
+        using var priorLease = new TrackingDisposable();
 
         var (lease, error) = await HeavyWorkAdmissionHttpResults.TryAcquireWithPriorLeaseAsync(
             context,

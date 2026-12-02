@@ -302,6 +302,11 @@ internal static class InfrastructureCompositionRoot
             new Honua.Core.Features.Raster.Admission.InMemoryRasterAdmissionPolicy(
                 sp.GetRequiredService<IOptionsMonitor<Honua.Core.Features.Raster.Admission.RasterAdmissionOptions>>()));
 
+        ConfigureHeavyWorkAdmission(services, configuration);
+    }
+
+    private static void ConfigureHeavyWorkAdmission(IServiceCollection services, IConfiguration configuration)
+    {
         services.Configure<HeavyWorkAdmissionOptions>(options =>
         {
             configuration.GetSection(HeavyWorkAdmissionOptions.SectionName).Bind(options);

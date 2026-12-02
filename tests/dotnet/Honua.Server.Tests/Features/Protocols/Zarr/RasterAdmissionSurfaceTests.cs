@@ -167,22 +167,11 @@ public sealed class RasterAdmissionSurfaceTests
             MaxConcurrentGlobal = 1,
             MaxConcurrentPerTenant = 1
         });
-        var probe = Substitute.For<IMemoryPressureProbe>();
-        probe.Sample().Returns(new MemoryPressureSnapshot(920_000_000, 1_000_000_000));
-        using var gate = new HeavyWorkAdmissionGate(
-            new HeavyWorkAdmissionOptions
-            {
-                MaxConcurrentOperations = 2,
-                MemoryHighWaterMarkRatio = 0.85,
-                MemoryPressureRetryAfterSeconds = 6
-            },
-            probe);
+        using var gate = CreatePressuredHeavyWorkGate(retryAfterSeconds: 6);
         var context = CreateHttpContextWithGate(policy, "/ogc/coverages/collections/1/coverage", gate);
 
         var (lease, error) = await OgcCoveragesHandler.TryAcquireCoverageRenderLeaseAsync(
-            context,
-            (16, 16),
-            CancellationToken.None);
+            context, (16, 16), CancellationToken.None);
 
         lease.Should().BeNull();
         error.Should().NotBeNull();
@@ -202,6 +191,20 @@ public sealed class RasterAdmissionSurfaceTests
             followUpError.Should().BeNull();
             followUpLease.Should().NotBeNull();
         }
+    }
+
+    private static HeavyWorkAdmissionGate CreatePressuredHeavyWorkGate(int retryAfterSeconds)
+    {
+        var probe = Substitute.For<IMemoryPressureProbe>();
+        probe.Sample().Returns(new MemoryPressureSnapshot(920_000_000, 1_000_000_000));
+        return new HeavyWorkAdmissionGate(
+            new HeavyWorkAdmissionOptions
+            {
+                MaxConcurrentOperations = 2,
+                MemoryHighWaterMarkRatio = 0.85,
+                MemoryPressureRetryAfterSeconds = retryAfterSeconds
+            },
+            probe);
     }
 
     private static DefaultHttpContext CreateHttpContextWithGate(

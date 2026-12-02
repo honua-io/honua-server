@@ -435,27 +435,18 @@ internal static partial class RasterMapRenderingPipeline
         TemporalFilter? temporalFilter,
         CancellationToken cancellationToken)
     {
-        var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
-            .TryAcquireAsync(context, "ogc-maps.vector-render", cancellationToken)
-            .ConfigureAwait(false);
-        if (heavyError is not null)
-        {
-            return VectorCollectionRenderResult.Failure(heavyError);
-        }
-
-        using var heavyScope = heavyLease;
-
-        await using var renderLease = await context.RequestServices
-            .GetRequiredService<RasterRenderCapacityLimiter>()
-            .TryAcquireAsync(imageWidth, imageHeight, cancellationToken)
-            .ConfigureAwait(false);
-        if (renderLease is null)
-        {
-            return VectorCollectionRenderResult.Failure(StandardErrorHelpers.CreateServiceUnavailable(
+        var (renderLease, renderError) = await HeavyWorkAdmissionHttpResults
+            .TryAcquireCombinedRenderLeaseAsync(
                 context,
-                RasterRenderCapacityLimiter.CapacityExceededMessage,
-                RasterRenderCapacityLimiter.RetryAfterSeconds));
+                ("ogc-maps.vector-render", imageWidth, imageHeight),
+                (null, cancellationToken))
+            .ConfigureAwait(false);
+        if (renderError is not null)
+        {
+            return VectorCollectionRenderResult.Failure(renderError);
         }
+
+        await using var renderScope = renderLease;
 
         // Reproject the request extent into the storage CRS the feature reader expects,
         // mirroring WMS GetMap's per-layer handling.

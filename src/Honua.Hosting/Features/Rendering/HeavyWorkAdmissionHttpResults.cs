@@ -54,6 +54,38 @@ internal static class HeavyWorkAdmissionHttpResults
         }
     }
 
+    internal static async ValueTask<(RasterAdmissionLeaseScope? Lease, IResult? Error)> TryAcquireCombinedRenderLeaseAsync(
+        HttpContext context,
+        (string Operation, int Width, int Height) work,
+        (IDisposable? PriorLease, CancellationToken CancellationToken) scope)
+    {
+        var (heavyLease, heavyError) = await TryAcquireWithPriorLeaseAsync(
+                context,
+                work.Operation,
+                scope)
+            .ConfigureAwait(false);
+        if (heavyError is not null)
+        {
+            return (null, heavyError);
+        }
+
+        var limiter = context.RequestServices.GetService<RasterRenderCapacityLimiter>();
+        var combined = await RasterAdmissionLeaseScope.TryCombineWithRenderLimiterAsync(
+                (limiter, scope.PriorLease, heavyLease),
+                (work.Width, work.Height),
+                scope.CancellationToken)
+            .ConfigureAwait(false);
+        if (combined is not null)
+        {
+            return (combined, null);
+        }
+
+        return (null, StandardErrorHelpers.CreateServiceUnavailable(
+            context,
+            RasterRenderCapacityLimiter.CapacityExceededMessage,
+            RasterRenderCapacityLimiter.RetryAfterSeconds));
+    }
+
     internal static IResult CreateBackpressureResult(int? retryAfterSeconds)
         => new BackpressureHttpResult(BackpressureKind.Saturated, retryAfterSeconds);
 }

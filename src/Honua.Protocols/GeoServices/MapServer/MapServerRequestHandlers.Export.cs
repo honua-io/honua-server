@@ -276,27 +276,18 @@ internal static partial class MapServerEndpoints
                 BackgroundColor = backgroundColorValue
             };
 
-            var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
-                .TryAcquireAsync(context, "mapserver.export", cancellationToken)
-                .ConfigureAwait(false);
-            if (heavyError is not null)
-            {
-                return heavyError;
-            }
-
-            using var heavyScope = heavyLease;
-
-            await using var renderLease = await context.RequestServices
-                .GetRequiredService<RasterRenderCapacityLimiter>()
-                .TryAcquireAsync(imageWidth, imageHeight, cancellationToken)
-                .ConfigureAwait(false);
-            if (renderLease is null)
-            {
-                return StandardErrorHelpers.CreateServiceUnavailable(
+            var (renderLease, renderError) = await HeavyWorkAdmissionHttpResults
+                .TryAcquireCombinedRenderLeaseAsync(
                     context,
-                    RasterRenderCapacityLimiter.CapacityExceededMessage,
-                    RasterRenderCapacityLimiter.RetryAfterSeconds);
+                    ("mapserver.export", imageWidth, imageHeight),
+                    (null, cancellationToken))
+                .ConfigureAwait(false);
+            if (renderError is not null)
+            {
+                return renderError;
             }
+
+            await using var renderScope = renderLease;
 
             var (renderLayers, renderLayersError) = ResolveRenderLayers(
                 publishedLayers,

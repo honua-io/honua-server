@@ -50,26 +50,12 @@ internal sealed partial class ImageServerExportHandler
             return (null, admissionError);
         }
 
-        var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
-            .TryAcquireWithPriorLeaseAsync(context, "imageserver.export", (admissionLease, cancellationToken))
-            .ConfigureAwait(false);
-        if (heavyError is not null)
-        {
-            return (null, heavyError);
-        }
-
-        var limiter = context.RequestServices.GetService<RasterRenderCapacityLimiter>();
-        var scope = await RasterAdmissionLeaseScope.TryCombineWithRenderLimiterAsync(
-                (limiter, admissionLease, heavyLease),
-                (width, height),
-                cancellationToken)
-            .ConfigureAwait(false);
-        return scope is not null
-            ? (scope, null)
-            : (null, StandardErrorHelpers.CreateServiceUnavailable(
+        return await HeavyWorkAdmissionHttpResults
+            .TryAcquireCombinedRenderLeaseAsync(
                 context,
-                RasterRenderCapacityLimiter.CapacityExceededMessage,
-                RasterRenderCapacityLimiter.RetryAfterSeconds));
+                ("imageserver.export", width, height),
+                (admissionLease, cancellationToken))
+            .ConfigureAwait(false);
     }
 
     private async Task<IResult> CreateExportResponseAsync(

@@ -3,6 +3,7 @@
 
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using System.Globalization;
 using Honua.ServiceDefaults;
 using Microsoft.Extensions.Logging;
 
@@ -15,7 +16,8 @@ internal sealed class HeavyWorkAdmissionTelemetry : IDisposable
     internal const string ActiveConcurrencyMetricName = "honua_heavy_work_active_concurrency";
     internal const string MemoryLoadRatioMetricName = "honua_heavy_work_memory_load_ratio";
 
-    private readonly Meter? _ownedMeter;
+    private readonly Meter _meter;
+    private readonly bool _ownsMeter;
     private readonly Counter<long> _admittedCounter;
     private readonly Counter<long> _shedCounter;
     private readonly UpDownCounter<int> _activeConcurrencyCounter;
@@ -32,33 +34,31 @@ internal sealed class HeavyWorkAdmissionTelemetry : IDisposable
         ArgumentNullException.ThrowIfNull(logger);
 
         _logger = logger;
-        var meter = meterFactory?.Create(HonuaTelemetry.ServiceName);
-        if (meter is null)
-        {
-            _ownedMeter = new Meter(HonuaTelemetry.ServiceName);
-            meter = _ownedMeter;
-        }
+        _ownsMeter = meterFactory is null;
+        _meter = meterFactory is not null
+            ? meterFactory.Create(HonuaTelemetry.ServiceName, HonuaTelemetry.ServiceVersion)
+            : new Meter(HonuaTelemetry.ServiceName, HonuaTelemetry.ServiceVersion);
 
-        _admittedCounter = meter.CreateCounter<long>(
+        _admittedCounter = _meter.CreateCounter<long>(
             AdmittedMetricName,
             unit: null,
             description: "Total heavy rendering and raster decode operations admitted");
 
-        _shedCounter = meter.CreateCounter<long>(
+        _shedCounter = _meter.CreateCounter<long>(
             ShedMetricName,
             unit: null,
             description: "Total heavy rendering and raster decode operations shed due to memory pressure or concurrency limits");
 
-        _activeConcurrencyCounter = meter.CreateUpDownCounter<int>(
+        _activeConcurrencyCounter = _meter.CreateUpDownCounter<int>(
             ActiveConcurrencyMetricName,
             unit: null,
             description: "Currently active heavy rendering and raster decode operations");
 
-        _memoryLoadRatioGauge = meter.CreateObservableGauge<double>(
+        _memoryLoadRatioGauge = _meter.CreateObservableGauge<double>(
             MemoryLoadRatioMetricName,
             observeValue: () => memoryProbe.Sample().LoadRatio,
             unit: null,
-            description: "Current GC memory load ratio relative to container available memory");
+            description: "Current physical memory load ratio relative to container available memory");
     }
 
     internal void RecordAdmitted(string operation, MemoryPressureSnapshot memory, int activeConcurrency)
@@ -70,13 +70,12 @@ internal sealed class HeavyWorkAdmissionTelemetry : IDisposable
         _admittedCounter.Add(1, tags);
         _activeConcurrencyCounter.Add(1, tags);
 
-        if (Interlocked.Exchange(ref _isShedding, 0) == 1)
+        if (Interlocked.Exchange(ref _isShedding, 0) == 1 && _logger.IsEnabled(LogLevel.Information))
         {
-            HeavyWorkAdmissionLog.AdmissionRecovered(
-                _logger,
-                operation,
-                memory.LoadRatio * 100d,
-                activeConcurrency);
+            var details = string.Create(
+                CultureInfo.InvariantCulture,
+                $"memoryLoadPercent={memory.LoadRatio * 100d:F1}%, active={activeConcurrency}");
+            HeavyWorkAdmissionLog.AdmissionRecovered(_logger, operation, details);
         }
     }
 
@@ -102,13 +101,13 @@ internal sealed class HeavyWorkAdmissionTelemetry : IDisposable
         };
         _shedCounter.Add(1, tags);
 
-        HeavyWorkAdmissionLog.RequestShedMemoryPressure(
-            _logger,
-            operation,
-            memoryRatios.LoadRatio * 100d,
-            memoryRatios.ThresholdRatio * 100d,
-            state.ActiveConcurrency,
-            state.RetryAfterSeconds);
+        if (_logger.IsEnabled(LogLevel.Warning))
+        {
+            var details = string.Create(
+                CultureInfo.InvariantCulture,
+                $"{memoryRatios.LoadRatio * 100d:F1}% >= {memoryRatios.ThresholdRatio * 100d:F1}%, active={state.ActiveConcurrency}, retryAfter={state.RetryAfterSeconds}s");
+            HeavyWorkAdmissionLog.RequestShedMemoryPressure(_logger, operation, details);
+        }
     }
 
     internal void RecordShedConcurrency(
@@ -124,17 +123,21 @@ internal sealed class HeavyWorkAdmissionTelemetry : IDisposable
         };
         _shedCounter.Add(1, tags);
 
-        HeavyWorkAdmissionLog.RequestShedConcurrency(
-            _logger,
-            operation,
-            concurrency.ActiveConcurrency,
-            concurrency.MaxConcurrency,
-            retryAfterSeconds);
+        if (_logger.IsEnabled(LogLevel.Warning))
+        {
+            var details = string.Create(
+                CultureInfo.InvariantCulture,
+                $"active={concurrency.ActiveConcurrency}/{concurrency.MaxConcurrency}, retryAfter={retryAfterSeconds}s");
+            HeavyWorkAdmissionLog.RequestShedConcurrency(_logger, operation, details);
+        }
     }
 
     public void Dispose()
     {
         GC.KeepAlive(_memoryLoadRatioGauge);
-        _ownedMeter?.Dispose();
+        if (_ownsMeter)
+        {
+            _meter.Dispose();
+        }
     }
 }

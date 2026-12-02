@@ -14,25 +14,27 @@ public sealed class HeavyWorkAdmissionGateTests
 {
     private const long TwoGiB = 2L * 1024L * 1024L * 1024L;
 
+    public static TheoryData<ConcurrencySizingCase> ConcurrencySizingCases =>
+        new()
+        {
+            new ConcurrencySizingCase { ConfiguredMax = 0, AvailableBytes = 2L * 1024L * 1024L * 1024L, ProcessorCount = 1, Expected = 2 },
+            new ConcurrencySizingCase { ConfiguredMax = 0, AvailableBytes = 4L * 1024L * 1024L * 1024L, ProcessorCount = 2, Expected = 4 },
+            new ConcurrencySizingCase { ConfiguredMax = 0, AvailableBytes = 8L * 1024L * 1024L * 1024L, ProcessorCount = 4, Expected = 8 },
+            new ConcurrencySizingCase { ConfiguredMax = 0, AvailableBytes = 1L * 1024L * 1024L * 1024L, ProcessorCount = 4, Expected = 2 },
+            new ConcurrencySizingCase { ConfiguredMax = 0, AvailableBytes = 64L * 1024L * 1024L * 1024L, ProcessorCount = 16, Expected = 16 },
+            new ConcurrencySizingCase { ConfiguredMax = 6, AvailableBytes = 2L * 1024L * 1024L * 1024L, ProcessorCount = 1, Expected = 6 }
+        };
+
     [UnitTheory]
-    [InlineData(0, 2L * 1024L * 1024L * 1024L, 1, 2)]
-    [InlineData(0, 4L * 1024L * 1024L * 1024L, 2, 4)]
-    [InlineData(0, 8L * 1024L * 1024L * 1024L, 4, 8)]
-    [InlineData(0, 1L * 1024L * 1024L * 1024L, 4, 2)]
-    [InlineData(0, 64L * 1024L * 1024L * 1024L, 16, 16)]
-    [InlineData(6, 2L * 1024L * 1024L * 1024L, 1, 6)]
-    public void ResolveEffectiveConcurrency_SizesAdaptivelyForContainerAndOverrides(
-        int configuredMax,
-        long availableBytes,
-        int processorCount,
-        int expected)
+    [MemberData(nameof(ConcurrencySizingCases))]
+    public void ResolveEffectiveConcurrency_SizesAdaptivelyForContainerAndOverrides(ConcurrencySizingCase testCase)
     {
         var actual = HeavyWorkAdmissionGate.ResolveEffectiveConcurrency(
-            configuredMax,
-            availableBytes,
-            processorCount);
+            testCase.ConfiguredMax,
+            testCase.AvailableBytes,
+            testCase.ProcessorCount);
 
-        actual.Should().Be(expected);
+        actual.Should().Be(testCase.Expected);
     }
 
     [UnitTest]
@@ -61,7 +63,7 @@ public sealed class HeavyWorkAdmissionGateTests
         var probe = new FakeMemoryPressureProbe(
             memoryLoadBytes: (long)(TwoGiB * 0.86),
             totalAvailableMemoryBytes: TwoGiB);
-        var logger = new RecordingLogger<HeavyWorkAdmissionGate>();
+        var logger = HeavyWorkTestLogger.Create();
         using var telemetry = new HeavyWorkAdmissionTelemetry(probe, logger);
         using var gate = new HeavyWorkAdmissionGate(
             new HeavyWorkAdmissionOptions
@@ -80,21 +82,21 @@ public sealed class HeavyWorkAdmissionGateTests
         shed.RetryAfterSeconds.Should().Be(7);
         shed.Lease.Should().BeNull();
         gate.ActiveOperations.Should().Be(0);
-        logger.EventIds.Should().Contain(3474);
+        HeavyWorkTestLogger.GetEventIds(logger).Should().Contain(3474);
 
         probe.SetLoadRatio(0.65);
 
         await using var recovered = await gate.TryAcquireAsync("wms.getmap");
         recovered.IsAdmitted.Should().BeTrue();
         gate.ActiveOperations.Should().Be(1);
-        logger.EventIds.Should().Contain(3476);
+        HeavyWorkTestLogger.GetEventIds(logger).Should().Contain(3476);
     }
 
     [UnitTest]
     public async Task TryAcquireAsync_WhenConcurrencySaturated_ShedsExcessAndRecoversAfterDrain()
     {
         var probe = new FakeMemoryPressureProbe(memoryLoadBytes: TwoGiB / 4, totalAvailableMemoryBytes: TwoGiB);
-        var logger = new RecordingLogger<HeavyWorkAdmissionGate>();
+        var logger = HeavyWorkTestLogger.Create();
         using var telemetry = new HeavyWorkAdmissionTelemetry(probe, logger);
         using var gate = new HeavyWorkAdmissionGate(
             new HeavyWorkAdmissionOptions
@@ -116,7 +118,7 @@ public sealed class HeavyWorkAdmissionGateTests
         excess.ShedReason.Should().Be(HeavyWorkShedReason.ConcurrencyLimit);
         excess.RetryAfterSeconds.Should().Be(3);
         gate.ActiveOperations.Should().Be(2);
-        logger.EventIds.Should().Contain(3475);
+        HeavyWorkTestLogger.GetEventIds(logger).Should().Contain(3475);
 
         first.Dispose();
         second.Dispose();
@@ -124,7 +126,7 @@ public sealed class HeavyWorkAdmissionGateTests
 
         await using var afterDrain = await gate.TryAcquireAsync("imageserver.export");
         afterDrain.IsAdmitted.Should().BeTrue();
-        logger.EventIds.Should().Contain(3476);
+        HeavyWorkTestLogger.GetEventIds(logger).Should().Contain(3476);
     }
 
     [UnitTest]
@@ -174,7 +176,7 @@ public sealed class HeavyWorkAdmissionGateTests
     public async Task TryAcquireAsync_EmitsOpenTelemetryMetricsForAdmittedShedActiveAndMemoryRatio()
     {
         var probe = new FakeMemoryPressureProbe(memoryLoadBytes: TwoGiB / 2, totalAvailableMemoryBytes: TwoGiB);
-        var logger = new RecordingLogger<HeavyWorkAdmissionGate>();
+        var logger = HeavyWorkTestLogger.Create();
         using var meterFactory = new IsolatedMeterFactory();
         using var recorder = new HeavyWorkMetricRecorder(meterFactory);
         using var telemetry = new HeavyWorkAdmissionTelemetry(probe, logger, meterFactory);
@@ -198,6 +200,56 @@ public sealed class HeavyWorkAdmissionGateTests
         recorder.ShedReasons.Should().Contain("memory_pressure");
         recorder.ActiveDelta.Should().Be(0);
         recorder.ObservedMemoryRatio.Should().BeApproximately(0.92, 0.01);
+    }
+
+    [UnitTest]
+    public void GcMemoryPressureProbe_CgroupV2_TracksLiveContainerWorkingSetIndependentlyOfGc()
+    {
+        var tempRoot = Directory.CreateTempSubdirectory("honua-cgroup-v2-");
+        try
+        {
+            File.WriteAllText(Path.Combine(tempRoot.FullName, "memory.max"), "2147483648\n");
+            File.WriteAllText(Path.Combine(tempRoot.FullName, "memory.current"), "1073741824\n");
+            File.WriteAllText(Path.Combine(tempRoot.FullName, "memory.stat"), "anon 966367641\ninactive_file 107374182\n");
+            var probe = new GcMemoryPressureProbe(tempRoot.FullName, TimeSpan.Zero);
+
+            var initial = probe.Sample();
+            initial.TotalAvailableMemoryBytes.Should().Be(TwoGiB);
+            initial.LoadRatio.Should().BeApproximately(0.45, 0.01);
+
+            File.WriteAllText(Path.Combine(tempRoot.FullName, "memory.current"), "1986422374\n");
+            var spiked = probe.Sample();
+            spiked.LoadRatio.Should().BeApproximately(0.875, 0.01);
+
+            File.WriteAllText(Path.Combine(tempRoot.FullName, "memory.current"), "858993459\n");
+            var drained = probe.Sample();
+            drained.LoadRatio.Should().BeApproximately(0.35, 0.01);
+        }
+        finally
+        {
+            tempRoot.Delete(recursive: true);
+        }
+    }
+
+    [UnitTest]
+    public void GcMemoryPressureProbe_WhenCgroupUnlimited_FallsBackToProcessWorkingSet()
+    {
+        var tempRoot = Directory.CreateTempSubdirectory("honua-cgroup-max-");
+        try
+        {
+            File.WriteAllText(Path.Combine(tempRoot.FullName, "memory.max"), "max\n");
+            var probe = new GcMemoryPressureProbe(tempRoot.FullName, TimeSpan.Zero);
+
+            var sample = probe.Sample();
+
+            sample.MemoryLoadBytes.Should().BeGreaterThan(0);
+            sample.TotalAvailableMemoryBytes.Should().BeGreaterThan(0);
+            sample.LoadRatio.Should().BeInRange(0d, 1d);
+        }
+        finally
+        {
+            tempRoot.Delete(recursive: true);
+        }
     }
 
     [UnitTest]

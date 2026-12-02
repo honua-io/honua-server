@@ -5,8 +5,20 @@ using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
 using Honua.Infrastructure.Rendering;
 using Microsoft.Extensions.Logging;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Infrastructure.Rendering;
+
+public sealed class ConcurrencySizingCase
+{
+    public int ConfiguredMax { get; init; }
+
+    public long AvailableBytes { get; init; }
+
+    public int ProcessorCount { get; init; }
+
+    public int Expected { get; init; }
+}
 
 internal sealed class FakeMemoryPressureProbe : IMemoryPressureProbe
 {
@@ -139,9 +151,7 @@ internal sealed class HeavyWorkMetricRecorder : IDisposable
                 }
             }
         };
-        _listener.SetMeasurementEventCallback<long>(OnLongMeasurement);
-        _listener.SetMeasurementEventCallback<int>(OnIntMeasurement);
-        _listener.SetMeasurementEventCallback<double>(OnDoubleMeasurement);
+        AttachCallbacks();
         _listener.Start();
     }
 
@@ -157,44 +167,33 @@ internal sealed class HeavyWorkMetricRecorder : IDisposable
 
     public void Dispose() => _listener.Dispose();
 
-    private void OnLongMeasurement(
-        Instrument instrument,
-        long measurement,
-        ReadOnlySpan<KeyValuePair<string, object?>> tags,
-        object? state)
+    private void AttachCallbacks()
     {
-        if (instrument.Name == HeavyWorkAdmissionTelemetry.AdmittedMetricName)
+        _listener.SetMeasurementEventCallback<long>((instrument, measurement, tags, _) =>
         {
-            Interlocked.Add(ref _admitted, measurement);
-        }
-        else if (instrument.Name == HeavyWorkAdmissionTelemetry.ShedMetricName)
+            if (instrument.Name == HeavyWorkAdmissionTelemetry.AdmittedMetricName)
+            {
+                Interlocked.Add(ref _admitted, measurement);
+            }
+            else if (instrument.Name == HeavyWorkAdmissionTelemetry.ShedMetricName)
+            {
+                _shedReasons.Add(ExtractReasonTag(tags));
+            }
+        });
+        _listener.SetMeasurementEventCallback<int>((instrument, measurement, _, _) =>
         {
-            _shedReasons.Add(ExtractReasonTag(tags));
-        }
-    }
-
-    private void OnIntMeasurement(
-        Instrument instrument,
-        int measurement,
-        ReadOnlySpan<KeyValuePair<string, object?>> tags,
-        object? state)
-    {
-        if (instrument.Name == HeavyWorkAdmissionTelemetry.ActiveConcurrencyMetricName)
+            if (instrument.Name == HeavyWorkAdmissionTelemetry.ActiveConcurrencyMetricName)
+            {
+                Interlocked.Add(ref _activeDelta, measurement);
+            }
+        });
+        _listener.SetMeasurementEventCallback<double>((instrument, measurement, _, _) =>
         {
-            Interlocked.Add(ref _activeDelta, measurement);
-        }
-    }
-
-    private void OnDoubleMeasurement(
-        Instrument instrument,
-        double measurement,
-        ReadOnlySpan<KeyValuePair<string, object?>> tags,
-        object? state)
-    {
-        if (instrument.Name == HeavyWorkAdmissionTelemetry.MemoryLoadRatioMetricName)
-        {
-            Volatile.Write(ref _observedMemoryRatio, measurement);
-        }
+            if (instrument.Name == HeavyWorkAdmissionTelemetry.MemoryLoadRatioMetricName)
+            {
+                Volatile.Write(ref _observedMemoryRatio, measurement);
+            }
+        });
     }
 
     private static string ExtractReasonTag(ReadOnlySpan<KeyValuePair<string, object?>> tags)
@@ -211,21 +210,18 @@ internal sealed class HeavyWorkMetricRecorder : IDisposable
     }
 }
 
-internal sealed class RecordingLogger<T> : ILogger<T>
+internal static class HeavyWorkTestLogger
 {
-    private readonly ConcurrentQueue<int> _eventIds = new();
+    internal static ILogger<HeavyWorkAdmissionGate> Create()
+    {
+        var logger = Substitute.For<ILogger<HeavyWorkAdmissionGate>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        return logger;
+    }
 
-    public IReadOnlyCollection<int> EventIds => _eventIds;
-
-    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-    public bool IsEnabled(LogLevel logLevel) => true;
-
-    public void Log<TState>(
-        LogLevel logLevel,
-        EventId eventId,
-        TState state,
-        Exception? exception,
-        Func<TState, Exception?, string> formatter)
-        => _eventIds.Enqueue(eventId.Id);
+    internal static IReadOnlyList<int> GetEventIds(ILogger<HeavyWorkAdmissionGate> logger)
+        => logger.ReceivedCalls()
+            .Where(call => string.Equals(call.GetMethodInfo().Name, nameof(ILogger.Log), StringComparison.Ordinal))
+            .Select(call => ((EventId)call.GetArguments()[1]!).Id)
+            .ToArray();
 }

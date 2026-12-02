@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Diagnostics.CodeAnalysis;
 using Honua.Core.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -15,12 +16,32 @@ internal enum HeavyWorkShedReason
     ConcurrencyLimit
 }
 
-internal readonly record struct HeavyWorkAdmissionDecision(
-    bool IsAdmitted,
-    HeavyWorkShedReason ShedReason,
-    int? RetryAfterSeconds,
-    IDisposable? Lease) : IDisposable, IAsyncDisposable
+internal readonly struct HeavyWorkAdmissionDecision : IDisposable, IAsyncDisposable
 {
+    private HeavyWorkAdmissionDecision(
+        HeavyWorkShedReason shedReason,
+        int? retryAfterSeconds,
+        IDisposable? lease)
+    {
+        ShedReason = shedReason;
+        RetryAfterSeconds = retryAfterSeconds;
+        Lease = lease;
+    }
+
+    internal bool IsAdmitted => ShedReason == HeavyWorkShedReason.None;
+
+    internal HeavyWorkShedReason ShedReason { get; }
+
+    internal int? RetryAfterSeconds { get; }
+
+    internal IDisposable? Lease { get; }
+
+    internal static HeavyWorkAdmissionDecision Admitted(IDisposable? lease = null)
+        => new(HeavyWorkShedReason.None, null, lease);
+
+    internal static HeavyWorkAdmissionDecision Shed(HeavyWorkShedReason reason, int retryAfterSeconds)
+        => new(reason, retryAfterSeconds, null);
+
     public void Dispose() => Lease?.Dispose();
 
     public ValueTask DisposeAsync()
@@ -120,7 +141,7 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
         var options = CurrentOptions;
         if (!options.Enabled)
         {
-            return ValueTask.FromResult(new HeavyWorkAdmissionDecision(true, HeavyWorkShedReason.None, null, null));
+            return ValueTask.FromResult(HeavyWorkAdmissionDecision.Admitted());
         }
 
         var memory = _memoryProbe.Sample();
@@ -173,7 +194,6 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
             return ShedConcurrency(operation, options);
         }
 
-        // Re-check memory after waiting in case load rose while queued.
         var memory = _memoryProbe.Sample();
         if (IsMemoryPressured(memory, options))
         {
@@ -184,15 +204,12 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
         return AdmitAcquiredSlot(operation, memory);
     }
 
+    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Lease ownership is transferred to the returned decision and disposed by the caller.")]
     private HeavyWorkAdmissionDecision AdmitAcquiredSlot(string operation, MemoryPressureSnapshot memory)
     {
         var active = Interlocked.Increment(ref _activeOperations);
         _telemetry.RecordAdmitted(operation, memory, active);
-        return new HeavyWorkAdmissionDecision(
-            true,
-            HeavyWorkShedReason.None,
-            null,
-            new Lease(this, operation));
+        return HeavyWorkAdmissionDecision.Admitted(new Lease(this, operation));
     }
 
     private HeavyWorkAdmissionDecision ShedMemoryPressure(
@@ -204,11 +221,9 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
             operation,
             (memory.LoadRatio, options.MemoryHighWaterMarkRatio),
             (ActiveOperations, options.MemoryPressureRetryAfterSeconds));
-        return new HeavyWorkAdmissionDecision(
-            false,
+        return HeavyWorkAdmissionDecision.Shed(
             HeavyWorkShedReason.MemoryPressure,
-            options.MemoryPressureRetryAfterSeconds,
-            null);
+            options.MemoryPressureRetryAfterSeconds);
     }
 
     private HeavyWorkAdmissionDecision ShedConcurrency(string operation, HeavyWorkAdmissionOptions options)
@@ -217,11 +232,9 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
             operation,
             (ActiveOperations, _maxConcurrency),
             options.RetryAfterSeconds);
-        return new HeavyWorkAdmissionDecision(
-            false,
+        return HeavyWorkAdmissionDecision.Shed(
             HeavyWorkShedReason.ConcurrencyLimit,
-            options.RetryAfterSeconds,
-            null);
+            options.RetryAfterSeconds);
     }
 
     private void Release(string operation)
