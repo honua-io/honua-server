@@ -8,8 +8,97 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace Honua.Infrastructure.Authentication;
 
+internal readonly record struct AuthorityDefinition
+{
+    public required string Authority { get; init; }
+    public IReadOnlyList<string>? IssuerAliases { get; init; }
+}
+
+internal readonly record struct AuthoritySource
+{
+    public required string Authority { get; init; }
+    public IReadOnlyList<string>? IssuerAliases { get; init; }
+    public required Func<CancellationToken, Task<OpenIdConnectConfiguration>> FetchAsync { get; init; }
+}
+
 internal sealed partial class MultiAuthorityConfigurationManager
 {
+    private void StoreRefreshedConfiguration(AuthorityState state, OpenIdConnectConfiguration configuration)
+    {
+        var now = _timeProvider.GetUtcNow();
+        lock (state.Gate)
+        {
+            state.CachedConfiguration = configuration;
+            state.CachedAtUtc = now;
+            state.RefreshRequested = false;
+            state.NextScheduledRefreshAttemptUtc = null;
+        }
+
+        if (_logger is not null)
+        {
+            var keyCount = configuration.SigningKeys?.Count ?? 0;
+            OidcAuthenticationLog.JwksRefreshSucceededForUnknownKid(_logger, state.Authority, keyCount);
+        }
+    }
+
+    private void RecordRefreshFailure(AuthorityState state, Exception ex)
+    {
+        var retryAt = _timeProvider.GetUtcNow() + _unknownKidRefreshCooldown;
+        lock (state.Gate)
+        {
+            state.NextScheduledRefreshAttemptUtc = retryAt;
+        }
+
+        if (_logger is not null)
+        {
+            OidcAuthenticationLog.JwksRefreshFailedForUnknownKid(_logger, state.Authority, ex);
+        }
+    }
+
+    private static void ClearInFlightRefresh(AuthorityState state)
+    {
+        lock (state.Gate)
+        {
+            state.InFlightRefresh = null;
+        }
+    }
+
+    private OpenIdConnectConfiguration RebuildMergedFromCache()
+    {
+        var collected = new List<(AuthorityState State, OpenIdConnectConfiguration Configuration)>(_authorities.Length);
+        foreach (var state in _authorities)
+        {
+            lock (state.Gate)
+            {
+                if (state.CachedConfiguration is not null)
+                {
+                    collected.Add((state, state.CachedConfiguration));
+                }
+            }
+        }
+
+        return PublishMerged(collected);
+    }
+
+    private OpenIdConnectConfiguration PublishMerged(
+        IReadOnlyList<(AuthorityState State, OpenIdConnectConfiguration Configuration)> sources)
+    {
+        var accumulator = new PublishAccumulator(BuildInitialAuthorityIndex(_authorities));
+
+        foreach (var (state, configuration) in sources)
+        {
+            BindAuthorityKeysAndIndex(state, configuration, accumulator);
+        }
+
+        _keysByIssuer = accumulator.KeysByIssuer.ToDictionary(
+            static pair => pair.Key,
+            static pair => (IReadOnlyList<SecurityKey>)pair.Value.ToArray(),
+            StringComparer.OrdinalIgnoreCase);
+        _authorityByIssuer = accumulator.AuthorityIndex;
+        _mergedConfiguration = accumulator.Merged;
+        return accumulator.Merged;
+    }
+
     private IReadOnlyList<SecurityKey> LookupIssuerKeys(string? issuer)
     {
         if (string.IsNullOrWhiteSpace(issuer))
@@ -63,6 +152,39 @@ internal sealed partial class MultiAuthorityConfigurationManager
         }
     }
 
+    private sealed class PublishAccumulator(Dictionary<string, AuthorityState> authorityIndex)
+    {
+        public OpenIdConnectConfiguration Merged { get; } = new();
+        public Dictionary<string, List<SecurityKey>> KeysByIssuer { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, AuthorityState> AuthorityIndex { get; } = authorityIndex;
+    }
+
+    private static void BindAuthorityKeysAndIndex(
+        AuthorityState state,
+        OpenIdConnectConfiguration configuration,
+        PublishAccumulator accumulator)
+    {
+        accumulator.Merged.Issuer ??= configuration.Issuer;
+        var signingKeys = configuration.SigningKeys?.ToList() ?? [];
+        foreach (var key in signingKeys)
+        {
+            accumulator.Merged.SigningKeys.Add(key);
+        }
+
+        // Bind strictly to this authority's discovery issuer, authority URL, and explicitly
+        // configured issuer aliases (such as Azure AD v1 sts.windows.net) without cross-provider union.
+        AddIssuerKeys(accumulator.KeysByIssuer, configuration.Issuer, signingKeys);
+        AddIssuerKeys(accumulator.KeysByIssuer, state.Authority, signingKeys);
+        IndexAuthority(accumulator.AuthorityIndex, configuration.Issuer, state);
+        IndexAuthority(accumulator.AuthorityIndex, state.Authority, state);
+
+        foreach (var alias in state.IssuerAliases)
+        {
+            AddIssuerKeys(accumulator.KeysByIssuer, alias, signingKeys);
+            IndexAuthority(accumulator.AuthorityIndex, alias, state);
+        }
+    }
+
     internal static void AddIssuerKeys(
         Dictionary<string, List<SecurityKey>> keysByIssuer,
         string? issuer,
@@ -94,6 +216,10 @@ internal sealed partial class MultiAuthorityConfigurationManager
         foreach (var state in authorities)
         {
             IndexAuthority(index, state.Authority, state);
+            foreach (var alias in state.IssuerAliases)
+            {
+                IndexAuthority(index, alias, state);
+            }
         }
 
         return index;
@@ -131,8 +257,30 @@ internal sealed partial class MultiAuthorityConfigurationManager
         }
     }
 
-    private static (string Authority, Func<CancellationToken, Task<OpenIdConnectConfiguration>> FetchAsync)[] CreateHttpSources(
-        IReadOnlyCollection<string> authorities,
+    private static AuthorityDefinition[] ToDefinitions(IReadOnlyCollection<string> authorities)
+    {
+        ArgumentNullException.ThrowIfNull(authorities);
+        return authorities
+            .Where(static authority => !string.IsNullOrWhiteSpace(authority))
+            .Select(static authority => new AuthorityDefinition { Authority = authority })
+            .ToArray();
+    }
+
+    private static AuthoritySource[] WrapSources(
+        IReadOnlyList<(string Authority, Func<CancellationToken, Task<OpenIdConnectConfiguration>> FetchAsync)> sources)
+    {
+        ArgumentNullException.ThrowIfNull(sources);
+        return sources
+            .Select(static entry => new AuthoritySource
+            {
+                Authority = entry.Authority,
+                FetchAsync = entry.FetchAsync,
+            })
+            .ToArray();
+    }
+
+    private static AuthoritySource[] CreateHttpSources(
+        IReadOnlyCollection<AuthorityDefinition> authorities,
         DiscoveryEndpointPolicy policy)
     {
         ArgumentNullException.ThrowIfNull(authorities);
@@ -143,28 +291,31 @@ internal sealed partial class MultiAuthorityConfigurationManager
         var retriever = new HttpDocumentRetriever(httpClient) { RequireHttps = requireHttps };
 
         return authorities
-            .Where(static authority => !string.IsNullOrWhiteSpace(authority))
-            .Select(authority =>
+            .Where(static definition => !string.IsNullOrWhiteSpace(definition.Authority))
+            .Select(definition =>
             {
-                var normalized = authority.Trim().TrimEnd('/');
+                var normalized = definition.Authority.Trim().TrimEnd('/');
                 var metadataAddress = normalized + "/.well-known/openid-configuration";
-                return (
-                    Authority: normalized,
-                    FetchAsync: (Func<CancellationToken, Task<OpenIdConnectConfiguration>>)(
-                        cancel => OpenIdConnectConfigurationRetriever.GetAsync(metadataAddress, retriever, cancel)));
+                return new AuthoritySource
+                {
+                    Authority = normalized,
+                    IssuerAliases = definition.IssuerAliases,
+                    FetchAsync = cancel => OpenIdConnectConfigurationRetriever.GetAsync(metadataAddress, retriever, cancel),
+                };
             })
             .ToArray();
     }
 
-    private static (string Authority, Func<CancellationToken, Task<OpenIdConnectConfiguration>> FetchAsync)[] CreateSeededSources(
+    private static AuthoritySource[] CreateSeededSources(
         IReadOnlyList<(string Authority, OpenIdConnectConfiguration Configuration)> seeded)
     {
         ArgumentNullException.ThrowIfNull(seeded);
         return seeded
-            .Select(static entry => (
-                entry.Authority,
-                FetchAsync: (Func<CancellationToken, Task<OpenIdConnectConfiguration>>)(
-                    _ => Task.FromResult(entry.Configuration))))
+            .Select(static entry => new AuthoritySource
+            {
+                Authority = entry.Authority,
+                FetchAsync = _ => Task.FromResult(entry.Configuration),
+            })
             .ToArray();
     }
 
@@ -185,5 +336,23 @@ internal sealed partial class MultiAuthorityConfigurationManager
         }
 
         return builder.Length > 0 ? builder.ToString() : "<empty>";
+    }
+
+    private sealed class AuthorityState(
+        string authority,
+        IReadOnlyList<string> issuerAliases,
+        Func<CancellationToken, Task<OpenIdConnectConfiguration>> fetchAsync)
+    {
+        public string Authority { get; } = authority;
+        public IReadOnlyList<string> IssuerAliases { get; } = issuerAliases;
+        public Func<CancellationToken, Task<OpenIdConnectConfiguration>> FetchAsync { get; } = fetchAsync;
+        public Lock Gate { get; } = new();
+        public OpenIdConnectConfiguration? CachedConfiguration { get; set; }
+        public DateTimeOffset? CachedAtUtc { get; set; }
+        public DateTimeOffset? LastOnDemandRefreshUtc { get; set; }
+        public DateTimeOffset? NextScheduledRefreshAttemptUtc { get; set; }
+        public bool RefreshRequested { get; set; }
+        public Task<OpenIdConnectConfiguration?>? InFlightRefresh { get; set; }
+        public Task<(OpenIdConnectConfiguration? Configuration, Exception? Failure)>? InFlightColdLoad { get; set; }
     }
 }

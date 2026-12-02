@@ -187,6 +187,36 @@ public sealed class ReverseProxyDiagnosticsTrackerTests
         CountLogCalls(logger).Should().Be(2);
     }
 
+    [UnitTest]
+    public void ObserveRequest_TrustedProxyConsumesForwardedHeaders_PreservesPreForwardedObservationAndFlagsInternalHost()
+    {
+        var config = BuildConfig(new Dictionary<string, string?>
+        {
+            ["ForwardedHeaders:Enabled"] = "true",
+            ["ForwardedHeaders:KnownNetworks:0"] = "10.0.0.0/16",
+        });
+        var tracker = new ReverseProxyDiagnosticsTracker(config, CreateWarningLogger());
+
+        var context = CreateHttpContext(config, scheme: "http", localIp: IPAddress.Parse("10.0.1.5"));
+        context.Request.Headers["X-Forwarded-Proto"] = "https";
+        context.Request.Headers["X-Forwarded-Host"] = "maps.acme.example";
+
+        // Capture before UseForwardedHeaders consumes single-hop headers and updates Request.Scheme.
+        tracker.CapturePreForwardedHeaders(context);
+        context.Request.Headers.Remove("X-Forwarded-Proto");
+        context.Request.Headers.Remove("X-Forwarded-Host");
+        context.Request.Scheme = "https";
+
+        tracker.ObserveRequest(context);
+
+        var snapshot = tracker.GetSnapshot();
+        snapshot.HasMismatch.Should().BeTrue();
+        snapshot.MismatchReasons.Should().ContainSingle().Which.Should().Be("resolved_base_url_internal_host");
+        snapshot.ObservedForwardedProtoHttps.Should().BeTrue();
+        snapshot.ObservedForwardedHost.Should().BeTrue();
+        snapshot.RemediationHint.Should().Contain("PUBLIC_BASE_URL");
+    }
+
     [UnitTheory]
     [InlineData("localhost")]
     [InlineData("127.0.0.1")]

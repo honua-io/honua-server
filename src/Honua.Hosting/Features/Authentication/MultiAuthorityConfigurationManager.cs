@@ -30,6 +30,14 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
         IReadOnlyCollection<string> authorities,
         DiscoveryEndpointPolicy policy,
         JwksRefreshOptions? refreshOptions = null)
+        : this(CreateHttpSources(ToDefinitions(authorities), policy), refreshOptions)
+    {
+    }
+
+    internal MultiAuthorityConfigurationManager(
+        IReadOnlyCollection<AuthorityDefinition> authorities,
+        DiscoveryEndpointPolicy policy,
+        JwksRefreshOptions? refreshOptions = null)
         : this(CreateHttpSources(authorities, policy), refreshOptions)
     {
     }
@@ -43,6 +51,13 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
 
     internal MultiAuthorityConfigurationManager(
         IReadOnlyList<(string Authority, Func<CancellationToken, Task<OpenIdConnectConfiguration>> FetchAsync)> sources,
+        JwksRefreshOptions? refreshOptions = null)
+        : this(WrapSources(sources), refreshOptions)
+    {
+    }
+
+    internal MultiAuthorityConfigurationManager(
+        IReadOnlyList<AuthoritySource> sources,
         JwksRefreshOptions? refreshOptions = null)
     {
         ArgumentNullException.ThrowIfNull(sources);
@@ -63,7 +78,10 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
         _logger = options.Logger;
         _authorities = sources
             .Where(static source => !string.IsNullOrWhiteSpace(source.Authority))
-            .Select(static source => new AuthorityState(source.Authority.Trim().TrimEnd('/'), source.FetchAsync))
+            .Select(static source => new AuthorityState(
+                source.Authority.Trim().TrimEnd('/'),
+                source.IssuerAliases ?? [],
+                source.FetchAsync))
             .ToArray();
         _authorityByIssuer = BuildInitialAuthorityIndex(_authorities);
     }
@@ -224,11 +242,7 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (_logger is not null)
-            {
-                OidcAuthenticationLog.JwksRefreshFailedForUnknownKid(_logger, state.Authority, ex);
-            }
-
+            RecordRefreshFailure(state, ex);
             return null;
         }
         finally
@@ -237,139 +251,105 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
         }
     }
 
-    private void StoreRefreshedConfiguration(AuthorityState state, OpenIdConnectConfiguration configuration)
-    {
-        lock (state.Gate)
-        {
-            state.CachedConfiguration = configuration;
-            state.CachedAtUtc = _timeProvider.GetUtcNow();
-            state.RefreshRequested = false;
-        }
-
-        if (_logger is not null)
-        {
-            var keyCount = configuration.SigningKeys?.Count ?? 0;
-            OidcAuthenticationLog.JwksRefreshSucceededForUnknownKid(_logger, state.Authority, keyCount);
-        }
-    }
-
-    private static void ClearInFlightRefresh(AuthorityState state)
-    {
-        lock (state.Gate)
-        {
-            state.InFlightRefresh = null;
-        }
-    }
-
+    // Serves stale cached metadata immediately while coalescing scheduled background refreshes
+    // with failure backoff so an unreachable IdP never stalls the authentication hot path.
     private async Task<(OpenIdConnectConfiguration? Configuration, Exception? Failure)> GetOrFetchAuthorityAsync(
         AuthorityState state,
         CancellationToken cancel)
     {
-        var cached = TryGetFreshCachedConfiguration(state);
+        var cached = TryServeCachedAndScheduleRefresh(state);
         if (cached is not null)
         {
             return (cached, null);
         }
 
-        try
-        {
-            var fetched = await state.FetchAsync(cancel).ConfigureAwait(false);
-            lock (state.Gate)
-            {
-                state.CachedConfiguration = fetched;
-                state.CachedAtUtc = _timeProvider.GetUtcNow();
-                state.RefreshRequested = false;
-            }
-
-            return (fetched, null);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            // Keep serving the last known good configuration if one exists; otherwise tolerate
-            // an unreachable authority so other configured providers remain operational.
-            lock (state.Gate)
-            {
-                return (state.CachedConfiguration, ex);
-            }
-        }
+        return await FetchInitialColdAsync(state, cancel).ConfigureAwait(false);
     }
 
-    private OpenIdConnectConfiguration? TryGetFreshCachedConfiguration(AuthorityState state)
+    private OpenIdConnectConfiguration? TryServeCachedAndScheduleRefresh(AuthorityState state)
     {
         var now = _timeProvider.GetUtcNow();
         lock (state.Gate)
         {
-            if (state.CachedConfiguration is null || state.RefreshRequested)
+            if (state.CachedConfiguration is null)
             {
                 return null;
             }
 
             var age = state.CachedAtUtc is { } cachedAt ? now - cachedAt : TimeSpan.MaxValue;
-            return age < _automaticRefreshInterval ? state.CachedConfiguration : null;
+            var needsRefresh = state.RefreshRequested || age >= _automaticRefreshInterval;
+            var backoffElapsed = state.NextScheduledRefreshAttemptUtc is null
+                || now >= state.NextScheduledRefreshAttemptUtc.Value;
+
+            if (needsRefresh && backoffElapsed && state.InFlightRefresh is not { IsCompleted: false })
+            {
+                state.InFlightRefresh = RunBackgroundRefreshAsync(state);
+            }
+
+            return state.CachedConfiguration;
         }
     }
 
-    private OpenIdConnectConfiguration RebuildMergedFromCache()
+    private async Task<OpenIdConnectConfiguration?> RunBackgroundRefreshAsync(AuthorityState state)
     {
-        var collected = new List<(AuthorityState State, OpenIdConnectConfiguration Configuration)>(_authorities.Length);
-        foreach (var state in _authorities)
+        using var timeoutCts = new CancellationTokenSource(_refreshTimeout);
+        try
+        {
+            var configuration = await state.FetchAsync(timeoutCts.Token).ConfigureAwait(false);
+            StoreRefreshedConfiguration(state, configuration);
+            RebuildMergedFromCache();
+            return configuration;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            RecordRefreshFailure(state, ex);
+            return null;
+        }
+        finally
+        {
+            ClearInFlightRefresh(state);
+        }
+    }
+
+    private async Task<(OpenIdConnectConfiguration? Configuration, Exception? Failure)> FetchInitialColdAsync(
+        AuthorityState state,
+        CancellationToken cancel)
+    {
+        Task<(OpenIdConnectConfiguration? Configuration, Exception? Failure)> fetchTask;
+        lock (state.Gate)
+        {
+            if (state.CachedConfiguration is not null)
+            {
+                return (state.CachedConfiguration, null);
+            }
+
+            state.InFlightColdLoad ??= ExecuteInitialColdFetchAsync(state);
+            fetchTask = state.InFlightColdLoad;
+        }
+
+        return await fetchTask.WaitAsync(cancel).ConfigureAwait(false);
+    }
+
+    private async Task<(OpenIdConnectConfiguration? Configuration, Exception? Failure)> ExecuteInitialColdFetchAsync(
+        AuthorityState state)
+    {
+        using var timeoutCts = new CancellationTokenSource(_refreshTimeout);
+        try
+        {
+            var fetched = await state.FetchAsync(timeoutCts.Token).ConfigureAwait(false);
+            StoreRefreshedConfiguration(state, fetched);
+            return (fetched, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return (null, ex);
+        }
+        finally
         {
             lock (state.Gate)
             {
-                if (state.CachedConfiguration is not null)
-                {
-                    collected.Add((state, state.CachedConfiguration));
-                }
+                state.InFlightColdLoad = null;
             }
         }
-
-        return PublishMerged(collected);
-    }
-
-    private OpenIdConnectConfiguration PublishMerged(
-        IReadOnlyList<(AuthorityState State, OpenIdConnectConfiguration Configuration)> sources)
-    {
-        var merged = new OpenIdConnectConfiguration();
-        var keysByIssuer = new Dictionary<string, List<SecurityKey>>(StringComparer.OrdinalIgnoreCase);
-        var authorityIndex = BuildInitialAuthorityIndex(_authorities);
-
-        foreach (var (state, configuration) in sources)
-        {
-            merged.Issuer ??= configuration.Issuer;
-            var signingKeys = configuration.SigningKeys?.ToList() ?? [];
-            foreach (var key in signingKeys)
-            {
-                merged.SigningKeys.Add(key);
-            }
-
-            // Bind to the discovery issuer and to the configured authority URL. A token's
-            // iss usually matches discovery, but some providers emit the authority form.
-            AddIssuerKeys(keysByIssuer, configuration.Issuer, signingKeys);
-            AddIssuerKeys(keysByIssuer, state.Authority, signingKeys);
-            IndexAuthority(authorityIndex, configuration.Issuer, state);
-            IndexAuthority(authorityIndex, state.Authority, state);
-        }
-
-        _keysByIssuer = keysByIssuer.ToDictionary(
-            static pair => pair.Key,
-            static pair => (IReadOnlyList<SecurityKey>)pair.Value.ToArray(),
-            StringComparer.OrdinalIgnoreCase);
-        _authorityByIssuer = authorityIndex;
-        _mergedConfiguration = merged;
-        return merged;
-    }
-
-    private sealed class AuthorityState(
-        string authority,
-        Func<CancellationToken, Task<OpenIdConnectConfiguration>> fetchAsync)
-    {
-        public string Authority { get; } = authority;
-        public Func<CancellationToken, Task<OpenIdConnectConfiguration>> FetchAsync { get; } = fetchAsync;
-        public Lock Gate { get; } = new();
-        public OpenIdConnectConfiguration? CachedConfiguration { get; set; }
-        public DateTimeOffset? CachedAtUtc { get; set; }
-        public DateTimeOffset? LastOnDemandRefreshUtc { get; set; }
-        public bool RefreshRequested { get; set; }
-        public Task<OpenIdConnectConfiguration?>? InFlightRefresh { get; set; }
     }
 }

@@ -661,7 +661,7 @@ public static partial class OidcAuthenticationExtensions
             }
             else if (discoveryAuthorities.Count == 1)
             {
-                options.Authority = discoveryAuthorities[0];
+                options.Authority = discoveryAuthorities[0].Authority;
             }
 
             // For multiple issuers, we need to disable automatic issuer validation
@@ -776,32 +776,37 @@ public static partial class OidcAuthenticationExtensions
         ConfigureJwtBearerBackchannel(builder, discoveryAuthorities, oidcOptions);
     }
 
-    private static List<string> CollectDiscoveryAuthorities(OidcAuthenticationOptions oidcOptions)
+    private static List<AuthorityDefinition> CollectDiscoveryAuthorities(OidcAuthenticationOptions oidcOptions)
     {
-        var authorities = new List<string>();
+        var authorities = new List<AuthorityDefinition>();
         if (oidcOptions.AzureAd?.IsValid == true)
         {
-            authorities.Add($"{oidcOptions.AzureAd.Instance}{oidcOptions.AzureAd.TenantId}/v2.0");
+            var tenantId = oidcOptions.AzureAd.TenantId!;
+            authorities.Add(new AuthorityDefinition
+            {
+                Authority = $"{oidcOptions.AzureAd.Instance}{tenantId}/v2.0",
+                IssuerAliases = [$"https://sts.windows.net/{tenantId}/"],
+            });
         }
 
         if (oidcOptions.Generic?.IsValid == true && !string.IsNullOrWhiteSpace(oidcOptions.Generic.Authority))
         {
-            authorities.Add(oidcOptions.Generic.Authority);
+            authorities.Add(new AuthorityDefinition { Authority = oidcOptions.Generic.Authority });
         }
 
         if (oidcOptions.Okta?.IsValid == true)
         {
-            authorities.Add(oidcOptions.Okta.GetAuthority());
+            authorities.Add(new AuthorityDefinition { Authority = oidcOptions.Okta.GetAuthority() });
         }
 
         if (oidcOptions.Auth0?.IsValid == true)
         {
-            authorities.Add(oidcOptions.Auth0.GetAuthority());
+            authorities.Add(new AuthorityDefinition { Authority = oidcOptions.Auth0.GetAuthority() });
         }
 
         if (oidcOptions.Google?.IsValid == true)
         {
-            authorities.Add("https://accounts.google.com");
+            authorities.Add(new AuthorityDefinition { Authority = "https://accounts.google.com" });
         }
 
         return authorities;
@@ -809,7 +814,7 @@ public static partial class OidcAuthenticationExtensions
 
     private static void ConfigureJwtBearerBackchannel(
         AuthenticationBuilder builder,
-        List<string> discoveryAuthorities,
+        List<AuthorityDefinition> discoveryAuthorities,
         OidcAuthenticationOptions oidcOptions)
     {
         if (discoveryAuthorities.Count == 0)
@@ -833,7 +838,7 @@ public static partial class OidcAuthenticationExtensions
     }
 
     private static MultiAuthorityConfigurationManager CreateDiscoveryConfigurationManager(
-        IReadOnlyCollection<string> discoveryAuthorities,
+        IReadOnlyCollection<AuthorityDefinition> discoveryAuthorities,
         OidcAuthenticationOptions oidcOptions,
         IServiceProvider serviceProvider)
     {

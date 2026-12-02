@@ -28,6 +28,7 @@ internal sealed class ReverseProxyDiagnosticsTracker
 {
     private const string ForwardedProtoHeader = "X-Forwarded-Proto";
     private const string ForwardedHostHeader = "X-Forwarded-Host";
+    private static readonly object PreForwardedObservationKey = new();
     private static readonly TimeSpan WarningLogCooldown = TimeSpan.FromMinutes(5);
 
     private readonly ILogger<ReverseProxyDiagnosticsTracker> _logger;
@@ -145,15 +146,24 @@ internal sealed class ReverseProxyDiagnosticsTracker
         ReverseProxyDiagnosticsLog.StartupProxyConfigurationWarning(_logger, entry.Advisory, entry.Hint);
     }
 
+    // Captures raw forwarded-header presence before UseForwardedHeaders() consumes trusted
+    // single-hop headers, without modifying headers or relaxing trusted proxy enforcement.
+    public void CapturePreForwardedHeaders(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var observed = ReadForwardedHeaders(context.Request);
+        if (observed.HasAny)
+        {
+            context.Items[PreForwardedObservationKey] = observed;
+        }
+    }
+
     public void ObserveRequest(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
         var request = context.Request;
-        var observed = new ForwardedHeaderObservation
-        {
-            ForwardedProtoHttps = HasForwardedProtoHttps(request),
-            ForwardedExternalHost = HasExternalForwardedHost(request),
-        };
+        var postForwarded = ReadForwardedHeaders(request);
+        var observed = MergePreForwardedObservation(context, postForwarded);
         if (!observed.HasAny)
         {
             return;
@@ -177,6 +187,29 @@ internal sealed class ReverseProxyDiagnosticsTracker
             ObservedForwardedHost = observed.ForwardedExternalHost,
             RemediationHint = remediationHint,
         });
+    }
+
+    private ForwardedHeaderObservation ReadForwardedHeaders(HttpRequest request) => new()
+    {
+        ForwardedProtoHttps = HasForwardedProtoHttps(request),
+        ForwardedExternalHost = HasExternalForwardedHost(request),
+    };
+
+    private static ForwardedHeaderObservation MergePreForwardedObservation(
+        HttpContext context,
+        ForwardedHeaderObservation postForwarded)
+    {
+        if (context.Items.TryGetValue(PreForwardedObservationKey, out var stored)
+            && stored is ForwardedHeaderObservation preForwarded)
+        {
+            return new ForwardedHeaderObservation
+            {
+                ForwardedProtoHttps = preForwarded.ForwardedProtoHttps || postForwarded.ForwardedProtoHttps,
+                ForwardedExternalHost = preForwarded.ForwardedExternalHost || postForwarded.ForwardedExternalHost,
+            };
+        }
+
+        return postForwarded;
     }
 
     public ReverseProxyDiagnosticsSnapshot GetSnapshot()

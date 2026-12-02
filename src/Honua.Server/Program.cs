@@ -1224,6 +1224,8 @@ if (forwardedHeadersEnabled)
     {
         context.Items[ClientCertificateHttpContextItems.OriginalProxyPeerIpAddress] =
             context.Connection.RemoteIpAddress;
+        context.RequestServices.GetService<Honua.Infrastructure.Helpers.ReverseProxyDiagnosticsTracker>()
+            ?.CapturePreForwardedHeaders(context);
         return next(context);
     });
     app.UseForwardedHeaders();
