@@ -38,7 +38,6 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
     internal static readonly TimeSpan DefaultMigrationExecutionTimeout = TimeSpan.FromMinutes(5);
     internal static readonly TimeSpan MigrationUnlockTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan _migrationLockWaitTimeout = TimeSpan.FromMinutes(5);
-    private static readonly TimeSpan _migrationLockRetryDelay = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan _backupCommandTimeout = TimeSpan.FromHours(1);
     private static readonly IComparer<string> _migrationScriptNameComparer = new MigrationScriptNameComparer();
     private static readonly IReadOnlySet<string> _noReaderVerifiedMigrations = new HashSet<string>(StringComparer.Ordinal);
@@ -295,6 +294,10 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
     private static string CreateMigrationRunId()
         => "schema-migration-" + Guid.NewGuid().ToString("N");
 
+    internal TimeSpan LockWaitTimeout { get; init; } = _migrationLockWaitTimeout;
+
+    internal MigrationRetryPolicy RetryPolicy { get; init; } = MigrationRetryPolicy.Default;
+
     public async Task<DatabaseMigrationResult> RunMigrationsAsync(
         string connectionString,
         Assembly migrationsAssembly,
@@ -304,130 +307,137 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
         cancellationToken.ThrowIfCancellationRequested();
 
         var migrationConnectionString = BuildMigrationConnectionString(connectionString);
+        return await PostgresMigrationTransientRetry.ExecuteAsync(
+            ct => RunMigrationsAttemptAsync(migrationConnectionString, migrationsAssembly, ct),
+            RetryPolicy,
+            cancellationToken).ConfigureAwait(false);
+    }
 
-        await using var lockConnection = new NpgsqlConnection(migrationConnectionString);
-        await lockConnection.OpenAsync(cancellationToken).ConfigureAwait(false);
-
-        var lockAcquired = await TryAcquireMigrationLockAsync(lockConnection, cancellationToken).ConfigureAwait(false);
-        if (!lockAcquired)
-        {
-            var error = new TimeoutException(
-                $"Timed out waiting {_migrationLockWaitTimeout.TotalMinutes:F0} minute(s) for database migration lock.");
-            return DatabaseMigrationResult.Failed(error, error.Message);
-        }
-
+    private async Task<DatabaseMigrationResult> RunMigrationsAttemptAsync(
+        string migrationConnectionString,
+        Assembly migrationsAssembly,
+        CancellationToken cancellationToken)
+    {
         try
         {
-            var usesCanonicalMigrationRoots = UsesCanonicalMigrationRoots(migrationsAssembly);
-            var includeRasterProviderMigrations = usesCanonicalMigrationRoots &&
-                await HasPostGisRasterAsync(lockConnection, cancellationToken).ConfigureAwait(false);
-            var attachmentSchema = usesCanonicalMigrationRoots ? await PostgresAttachmentSchema.ResolveAsync(
-                lockConnection, _metadataSchema, _migrations.Attachments!, allowPendingCreation: true, cancellationToken: cancellationToken)
-                .ConfigureAwait(false) : null;
-            var registrySchema = usesCanonicalMigrationRoots ? await ResolveRegistrySchemaAsync(
-                lockConnection, cancellationToken).ConfigureAwait(false) : null;
-            UpgradeEngine CreateUpgrader() => BuildUpgrader(
+            await using var advisoryLock = await PostgresMigrationAdvisoryLock.AcquireAsync(
                 migrationConnectionString,
-                migrationsAssembly,
-                _metadataSchemaVariable,
-                includeRasterProviderMigrations,
-                _includeConfiguredSchemaAdoption,
-                _migrations.ConfiguredSchemaAdoptionMigration,
-                attachmentSchema, _migrations.Attachments,
-                _migrations.ResidentTables, _migrations.ConfiguredRegistryAdoptionMigration, registrySchema,
-                _migrations.ConfiguredFeatureStoreAdoptionMigration,
-                _migrations.ConfiguredFeatureStoreMetadataAdoptionMigration);
-            var upgrader = CreateUpgrader();
-            var journalIsNonEmpty = JournalIsNonEmpty(upgrader);
-            var readerVerified = await VerifyReaderCompatibilityAsync(
-                upgrader, migrationsAssembly, usesCanonicalMigrationRoots, lockConnection,
-                migrationConnectionString, cancellationToken).ConfigureAwait(false);
-            if (usesCanonicalMigrationRoots)
+                LockWaitTimeout,
+                cancellationToken).ConfigureAwait(false);
+            var lockConnection = advisoryLock.Connection;
+            try
             {
-                await VerifyPreMigrationConsistencyAsync(lockConnection, journalIsNonEmpty, readerVerified, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-
-            var classifications = ClassifyScripts(upgrader.GetScriptsToExecute());
-            var bindings = attachmentSchema is null ? Array.Empty<DatabaseMigrationScriptBinding>() :
-                AttachmentSchemaScriptProvider.Describe(migrationsAssembly, _metadataSchema, attachmentSchema, _migrations.Attachments!);
-            var migrationRunId = CreateMigrationRunId();
-
-            // 1. ADR-0060 fail-closed: reject unannotated contract scripts (default Enforce=true).
-            if (TryBuildSafetyRejection(classifications) is { } rejection)
-            {
-                return DatabaseMigrationResult.Failed(rejection, rejection.Message);
-            }
-
-            // 2. Journal-scoped contract-apply gate: block annotated contract scripts on an
-            //    existing database unless the operator approved them.
-            if (TryBuildContractGateRejection(classifications, journalIsNonEmpty, bindings) is { } gateRejection)
-            {
-                return DatabaseMigrationResult.Failed(gateRejection, gateRejection.Message);
-            }
-
-            // 3. Optional pre-migration backup hook: runs only when contract-class scripts are pending
-            //    on an existing database, immediately before they are applied. A hook failure fails the
-            //    run closed (nothing is applied).
-            if (await TryRunBackupHookAsync(classifications, journalIsNonEmpty, migrationRunId, cancellationToken)
-                    .ConfigureAwait(false) is { } backupFailure)
-            {
-                return DatabaseMigrationResult.Failed(backupFailure, backupFailure.Message);
-            }
-
-            // A backup hook can take time or execute operator-owned work. Re-read
-            // the physical authority while still holding the canonical migration
-            // lock; never execute a rendered plan against a changed binding.
-            if (attachmentSchema is not null)
-            {
-                var currentAttachmentSchema = await PostgresAttachmentSchema.ResolveAsync(
-                    lockConnection, _metadataSchema, _migrations.Attachments!, allowPendingCreation: true,
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
-                var currentBindings = AttachmentSchemaScriptProvider.Describe(
-                    migrationsAssembly, _metadataSchema, currentAttachmentSchema, _migrations.Attachments!);
-                if (!bindings.SequenceEqual(currentBindings))
+                var usesCanonicalMigrationRoots = UsesCanonicalMigrationRoots(migrationsAssembly);
+                var includeRasterProviderMigrations = usesCanonicalMigrationRoots &&
+                    await HasPostGisRasterAsync(lockConnection, cancellationToken).ConfigureAwait(false);
+                var attachmentSchema = usesCanonicalMigrationRoots ? await PostgresAttachmentSchema.ResolveAsync(
+                    lockConnection, _metadataSchema, _migrations.Attachments!, allowPendingCreation: true, cancellationToken: cancellationToken)
+                    .ConfigureAwait(false) : null;
+                var registrySchema = usesCanonicalMigrationRoots ? await ResolveRegistrySchemaAsync(
+                    lockConnection, cancellationToken).ConfigureAwait(false) : null;
+                UpgradeEngine CreateUpgrader() => BuildUpgrader(
+                    migrationConnectionString,
+                    migrationsAssembly,
+                    _metadataSchemaVariable,
+                    includeRasterProviderMigrations,
+                    _includeConfiguredSchemaAdoption,
+                    _migrations.ConfiguredSchemaAdoptionMigration,
+                    attachmentSchema, _migrations.Attachments,
+                    _migrations.ResidentTables, _migrations.ConfiguredRegistryAdoptionMigration, registrySchema,
+                    _migrations.ConfiguredFeatureStoreAdoptionMigration,
+                    _migrations.ConfiguredFeatureStoreMetadataAdoptionMigration);
+                var upgrader = CreateUpgrader();
+                var journalIsNonEmpty = JournalIsNonEmpty(upgrader);
+                var readerVerified = await VerifyReaderCompatibilityAsync(
+                    upgrader, migrationsAssembly, usesCanonicalMigrationRoots, lockConnection,
+                    migrationConnectionString, cancellationToken).ConfigureAwait(false);
+                if (usesCanonicalMigrationRoots)
                 {
-                    var error = new InvalidOperationException("Attachment physical binding changed after migration planning; re-plan before applying.");
-                    return DatabaseMigrationResult.Failed(error, error.Message);
+                    await VerifyPreMigrationConsistencyAsync(lockConnection, journalIsNonEmpty, readerVerified, cancellationToken)
+                        .ConfigureAwait(false);
                 }
+
+                var classifications = ClassifyScripts(upgrader.GetScriptsToExecute());
+                var bindings = attachmentSchema is null ? Array.Empty<DatabaseMigrationScriptBinding>() :
+                    AttachmentSchemaScriptProvider.Describe(migrationsAssembly, _metadataSchema, attachmentSchema, _migrations.Attachments!);
+                var migrationRunId = CreateMigrationRunId();
+
+                // 1. ADR-0060 fail-closed: reject unannotated contract scripts (default Enforce=true).
+                if (TryBuildSafetyRejection(classifications) is { } rejection)
+                {
+                    return DatabaseMigrationResult.Failed(rejection, rejection.Message);
+                }
+
+                // 2. Journal-scoped contract-apply gate: block annotated contract scripts on an
+                //    existing database unless the operator approved them.
+                if (TryBuildContractGateRejection(classifications, journalIsNonEmpty, bindings) is { } gateRejection)
+                {
+                    return DatabaseMigrationResult.Failed(gateRejection, gateRejection.Message);
+                }
+
+                // 3. Optional pre-migration backup hook: runs only when contract-class scripts are pending
+                //    on an existing database, immediately before they are applied. A hook failure fails the
+                //    run closed (nothing is applied).
+                if (await TryRunBackupHookAsync(classifications, journalIsNonEmpty, migrationRunId, cancellationToken)
+                        .ConfigureAwait(false) is { } backupFailure)
+                {
+                    return DatabaseMigrationResult.Failed(backupFailure, backupFailure.Message);
+                }
+
+                // A backup hook can take time or execute operator-owned work. Re-read
+                // the physical authority while still holding the canonical migration
+                // lock; never execute a rendered plan against a changed binding.
+                if (attachmentSchema is not null)
+                {
+                    var currentAttachmentSchema = await PostgresAttachmentSchema.ResolveAsync(
+                        lockConnection, _metadataSchema, _migrations.Attachments!, allowPendingCreation: true,
+                        cancellationToken: cancellationToken).ConfigureAwait(false);
+                    var currentBindings = AttachmentSchemaScriptProvider.Describe(
+                        migrationsAssembly, _metadataSchema, currentAttachmentSchema, _migrations.Attachments!);
+                    if (!bindings.SequenceEqual(currentBindings))
+                    {
+                        var error = new InvalidOperationException("Attachment physical binding changed after migration planning; re-plan before applying.");
+                        return DatabaseMigrationResult.Failed(error, error.Message);
+                    }
+                }
+
+                var result = await PostgresMigrationDeadlockRetry.RunAsync(CreateUpgrader, cancellationToken)
+                    .ConfigureAwait(false);
+                var appliedScripts = result.Scripts.Select(script => script.Name).ToArray();
+
+                if (!result.Successful)
+                {
+                    var error = result.Error ?? new InvalidOperationException("Database migration failed.");
+                    return DatabaseMigrationResult.Failed(error, SafeMigrationFailureMessage, appliedScripts);
+                }
+
+                // Record the forward-compatibility declaration an older rollback reader re-verifies.
+                // The planning engine still has the pre-upgrade journal cache, so load the journal
+                // the successful attempt committed.
+                var upgraded = CreateUpgrader();
+                await RecordReaderCompatibilityDeclarationsAsync(lockConnection, upgraded, cancellationToken)
+                    .ConfigureAwait(false);
+
+                // A successful DbUp result is not sufficient evidence by itself: guarded migrations
+                // may contain conditional/idempotent SQL. Reconcile the journal with required physical
+                // objects/effects before reporting readiness or an upgrade receipt.
+                if (usesCanonicalMigrationRoots)
+                {
+                    await (readerVerified.Count == 0
+                        ? _schemaGuard.VerifyAsync(lockConnection, cancellationToken)
+                        : _schemaGuard.VerifyAsync(lockConnection, readerVerified, cancellationToken)).ConfigureAwait(false);
+                }
+
+                return DatabaseMigrationResult.Succeeded(appliedScripts);
             }
-
-            var result = await PostgresMigrationDeadlockRetry.RunAsync(CreateUpgrader, cancellationToken)
-                .ConfigureAwait(false);
-            var appliedScripts = result.Scripts.Select(script => script.Name).ToArray();
-
-            if (!result.Successful)
+            catch (Exception ex) when (ex is DatabaseSchemaFloorException or DatabaseSchemaCompatibilityException or AttachmentSchemaBindingException)
             {
-                var error = result.Error ?? new InvalidOperationException("Database migration failed.");
-                return DatabaseMigrationResult.Failed(error, SafeMigrationFailureMessage, appliedScripts);
+                return DatabaseMigrationResult.Failed(ex, ex.Message);
             }
-
-            // Record the forward-compatibility declaration an older rollback reader re-verifies.
-            // The planning engine still has the pre-upgrade journal cache, so load the journal
-            // the successful attempt committed.
-            var upgraded = CreateUpgrader();
-            await RecordReaderCompatibilityDeclarationsAsync(lockConnection, upgraded, cancellationToken)
-                .ConfigureAwait(false);
-
-            // A successful DbUp result is not sufficient evidence by itself: guarded migrations
-            // may contain conditional/idempotent SQL. Reconcile the journal with required physical
-            // objects/effects before reporting readiness or an upgrade receipt.
-            if (usesCanonicalMigrationRoots)
-            {
-                await (readerVerified.Count == 0
-                    ? _schemaGuard.VerifyAsync(lockConnection, cancellationToken)
-                    : _schemaGuard.VerifyAsync(lockConnection, readerVerified, cancellationToken)).ConfigureAwait(false);
-            }
-
-            return DatabaseMigrationResult.Succeeded(appliedScripts);
         }
-        catch (Exception ex) when (ex is DatabaseSchemaFloorException or DatabaseSchemaCompatibilityException or AttachmentSchemaBindingException)
+        catch (MigrationAdvisoryLockTimeoutException ex)
         {
             return DatabaseMigrationResult.Failed(ex, ex.Message);
-        }
-        finally
-        {
-            await ReleaseMigrationLockAsync(lockConnection).ConfigureAwait(false);
         }
     }
 
@@ -699,48 +709,6 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
 
         [GeneratedRegex(@"(?:^|\.)0*(\d+)_", RegexOptions.CultureInvariant)]
         private static partial Regex MigrationNumberPattern();
-    }
-
-    private static async Task<bool> TryAcquireMigrationLockAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
-    {
-        var deadline = DateTime.UtcNow.Add(_migrationLockWaitTimeout);
-        while (DateTime.UtcNow < deadline)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            await using var command = new NpgsqlCommand("SELECT pg_try_advisory_lock(@lock_key);", connection);
-            _ = command.Parameters.AddWithValue("lock_key", MigrationLockKey);
-
-            var acquired = (bool?)await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) ?? false;
-            if (acquired)
-            {
-                return true;
-            }
-
-            await Task.Delay(_migrationLockRetryDelay, cancellationToken).ConfigureAwait(false);
-        }
-
-        return false;
-    }
-
-    private static async Task ReleaseMigrationLockAsync(NpgsqlConnection connection)
-    {
-        if (connection.State != ConnectionState.Open)
-        {
-            return;
-        }
-
-        try
-        {
-            using var unlockCts = new CancellationTokenSource(MigrationUnlockTimeout);
-            await using var command = new NpgsqlCommand("SELECT pg_advisory_unlock(@lock_key);", connection);
-            _ = command.Parameters.AddWithValue("lock_key", MigrationLockKey);
-            _ = await command.ExecuteScalarAsync(unlockCts.Token).ConfigureAwait(false);
-        }
-        catch (Exception caughtException) when (caughtException is not OutOfMemoryException)
-        {
-            Debug.WriteLine(caughtException);
-        }
     }
 
     internal static string BuildLockTimeoutSql(TimeSpan timeout)
