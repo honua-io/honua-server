@@ -17,11 +17,8 @@ public interface IChangeTracker
 
     Task<long> GetCurrentGenerationAsync(CancellationToken cancellationToken = default);
 
-    /// <summary>
-    /// Returns the highest committed feature generation visible to this transaction, including writes
-    /// ahead of the bounded download prefix. Use only for write/snapshot bookkeeping, never as a
-    /// resumable download cursor.
-    /// </summary>
+    // Highest committed generation visible to this transaction, including writes ahead of the
+    // download prefix; use only for write/snapshot bookkeeping, never as a resumable download cursor.
     Task<long> GetCommittedGenerationAsync(CancellationToken cancellationToken = default)
         => GetCurrentGenerationAsync(cancellationToken);
 
