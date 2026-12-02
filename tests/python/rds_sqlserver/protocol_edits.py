@@ -117,6 +117,18 @@ def wfs(operations):
     return status == 200 and all(int(root.findtext(".//{*}" + totals[k], "0")) == n for k, n in counts.items())
 
 
+def check_filtered_delete(row, stored, hidden):
+    target, survivor = row("filtered"), row("survivor")
+    require(geoservices([("create", None, target), ("create", None, survivor)]), "filtered delete setup failed")
+    expected = stored()
+    require(survivor["name"] in expected, "unselected visible row missing from fixture")
+    visible, _ = expected.pop(target["name"])
+    status, result = geo_request("deleteFeatures", {"f": "json", "where": f"objectid IN ({visible},{hidden})"})
+    require(status == 200 and [(r["objectId"], r["success"]) for r in result["deleteResults"]] == [(visible, True)],
+            "filtered delete returned unexpected rows")
+    require(stored() == expected, "filtered delete changed a hidden or unselected row")
+
+
 def exercise(db, protocol):
     tag = "gate" + os.environ["HONUA_RDS_EDIT_CANARY"] + protocol.__name__
     table = "dbo.honua_rds_edits"
@@ -149,12 +161,7 @@ def exercise(db, protocol):
         require(protocol([("delete", oid, {})]), "visible delete failed")
         require(stored() == {tag + "hidden": (hidden, "hidden")}, "delete affected the wrong rows")
         if protocol is geoservices:
-            require(protocol([("create", None, row("filtered"))]), "setup for filtered delete failed")
-            visible = stored()[tag + "filtered"][0]
-            status, result = geo_request("deleteFeatures", {"f": "json", "where": f"objectid IN ({visible},{hidden})"})
-            require(status == 200 and [(r["objectId"], r["success"]) for r in result["deleteResults"]] == [(visible, True)],
-                    "filtered delete returned unexpected rows")
-            require(stored() == {tag + "hidden": (hidden, "hidden")}, "filtered delete changed hidden rows")
+            check_filtered_delete(row, stored, hidden)
         print(protocol.__name__ + " CRUD, visibility and rollback passed", flush=True)
     finally:
         db.execute(f"DELETE FROM {table} WHERE name LIKE ?", tag + "%")

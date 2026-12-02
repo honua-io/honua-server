@@ -19,12 +19,7 @@ internal sealed class SqlServerFilterTranslator(SqlServerLayerMapping? mapping =
     {
         if (binary.Right is ValueList { Values.Count: 0 })
         {
-            return binary.Operator switch
-            {
-                BinaryOperator.In => "(1 = 0)",
-                BinaryOperator.NotIn => "(1 = 1)",
-                _ => throw new NotSupportedException("Empty value list in SQL Server filter.")
-            };
+            return TranslateEmptyList(binary.Operator);
         }
 
         var left = TranslateExpression(binary.Left, context);
@@ -56,6 +51,13 @@ internal sealed class SqlServerFilterTranslator(SqlServerLayerMapping? mapping =
         }
         return $"({left} {op} {right})";
     }
+
+    private static string TranslateEmptyList(BinaryOperator op) => op switch
+    {
+        BinaryOperator.In => "(1 = 0)",
+        BinaryOperator.NotIn => "(1 = 1)",
+        _ => throw new NotSupportedException("Empty value list in SQL Server filter.")
+    };
 
     private static bool IsText(FilterExpression expression, FilterTranslationContext context) => expression switch
     {
