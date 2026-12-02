@@ -82,7 +82,7 @@ public sealed class GdalJobInputReaderTests
 
         GdalJobInputReader.TryGetRasterInput(parameters, "source", InlineLimit, out _, out error)
             .Should().BeFalse();
-        error.Should().Contain("configured local storage root");
+        error.Should().Be("typed raster input 'source' specifies an invalid or unsupported storage location");
     }
 
     private static ObjectStoreCogRasterSourceDescriptor LocalCog() => new()
