@@ -112,7 +112,15 @@ public sealed class ResolvedConnectionPolicyTests
 
             var forbiddenHost = CreateResolver(provider, allowedString, secretReference, "other.example.com");
             var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => forbiddenHost.ResolveConnectionStringAsync("policy-test"));
-            Assert.Contains("host policy", failure.InnerException!.Message, StringComparison.OrdinalIgnoreCase);
+            if (provider == "sqlserver")
+            {
+                Assert.Equal("The SQL Server connection settings could not be resolved.", failure.Message);
+                Assert.Null(failure.InnerException);
+            }
+            else
+            {
+                Assert.Contains("host policy", failure.InnerException!.Message, StringComparison.OrdinalIgnoreCase);
+            }
         }
     }
 
