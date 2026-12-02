@@ -211,21 +211,45 @@ public sealed class PostgresMigrationTransientRetryTests
 
     [UnitTheory]
     [Operation(Operations.TestInfrastructure)]
-    [InlineData("55P03", true)]
-    [InlineData("40P01", true)]
-    [InlineData("40001", true)]
-    [InlineData("53300", true)]
-    [InlineData("57P03", true)]
-    [InlineData("08006", true)]
-    [InlineData("42601", false)]
-    [InlineData("28P01", false)]
-    [InlineData("23514", false)]
-    public void IsTransientMigrationError_ClassifiesLockContentionAndConnectivitySqlStates(string sqlState, bool expected)
+    [InlineData("55P03")]
+    [InlineData("40P01")]
+    [InlineData("40001")]
+    [InlineData("53300")]
+    [InlineData("57P03")]
+    [InlineData("08006")]
+    public void IsTransientMigrationError_TransientSqlStates_ReturnsTrue(string sqlState)
     {
         var exception = BuildPostgresException(sqlState);
 
-        StartupDatabaseResilience.IsTransientMigrationError(exception).Should().Be(expected);
-        StartupDatabaseResilience.IsTransientMigrationError(new NpgsqlException("wrapped", exception)).Should().Be(expected);
+        StartupDatabaseResilience.IsTransientMigrationError(exception).Should().BeTrue();
+        StartupDatabaseResilience.IsTransientMigrationError(new NpgsqlException("wrapped", exception)).Should().BeTrue();
+    }
+
+    [UnitTheory]
+    [Operation(Operations.TestInfrastructure)]
+    [InlineData("42601")]
+    [InlineData("28P01")]
+    [InlineData("23514")]
+    public void IsTransientMigrationError_PermanentSqlStates_ReturnsFalse(string sqlState)
+    {
+        var exception = BuildPostgresException(sqlState);
+
+        StartupDatabaseResilience.IsTransientMigrationError(exception).Should().BeFalse();
+        StartupDatabaseResilience.IsTransientMigrationError(new NpgsqlException("wrapped", exception)).Should().BeFalse();
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void IsTransientMigrationError_AdvisoryLockTimeoutWithQueryCanceledInner_RemainsTransientForDegradedRecovery()
+    {
+        var queryCanceled = BuildPostgresException(PostgresErrorCodes.QueryCanceled);
+        var lockTimeout = new MigrationAdvisoryLockTimeoutException(
+            PostgresMigrationAdvisoryLock.FormatTimeoutMessage(TimeSpan.FromMinutes(5)),
+            queryCanceled);
+
+        StartupDatabaseResilience.IsTransientConnectivityError(lockTimeout).Should().BeTrue();
+        StartupDatabaseResilience.IsTransientMigrationError(lockTimeout).Should().BeTrue();
+        PostgresMigrationTransientRetry.IsRetryableResultFailure(lockTimeout).Should().BeFalse();
     }
 
     [UnitTest]

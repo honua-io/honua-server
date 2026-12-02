@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Reflection;
-using System.Text;
 using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -13,6 +12,7 @@ using Honua.Server.Startup;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -26,6 +26,7 @@ public sealed class ConcurrentMigrationRecoveryIntegrationTests(PostgresFixture 
 {
     [IntegrationTest]
     [Operation(Operations.HealthCheck)]
+    [Endpoint("GET /healthz/ready")]
     public async Task DatabaseRecovery_TwoDegradedReplicasRecoverConcurrently_BothTransitionToReadyWithSingleApply()
     {
         var connectionString = await fixture.CreateIsolatedDatabaseAsync(nameof(ConcurrentMigrationRecoveryIntegrationTests));
@@ -40,27 +41,8 @@ public sealed class ConcurrentMigrationRecoveryIntegrationTests(PostgresFixture 
             using var replicaA = CreateDegradedReplica(connectionString, assembly);
             using var replicaB = CreateDegradedReplica(connectionString, assembly);
 
-            await Task.WhenAll(
-                replicaA.Recovery.StartAsync(CancellationToken.None),
-                replicaB.Recovery.StartAsync(CancellationToken.None));
-
-            await WaitForAsync(() => replicaA.Context.IsRecovered && replicaB.Context.IsRecovered);
-
-            await Task.WhenAll(
-                replicaA.Recovery.StopAsync(CancellationToken.None),
-                replicaB.Recovery.StopAsync(CancellationToken.None));
-
-            replicaA.Context.RecoveryFailure.Should().BeNull();
-            replicaB.Context.RecoveryFailure.Should().BeNull();
-            replicaA.MigrationState.IsReady.Should().BeTrue();
-            replicaB.MigrationState.IsReady.Should().BeTrue();
-
-            await using var connection = new NpgsqlConnection(connectionString);
-            await connection.OpenAsync();
-            await using var rowCommand = new NpgsqlCommand("SELECT count(*) FROM public.recovery_runs", connection);
-            ((long)(await rowCommand.ExecuteScalarAsync())!).Should().Be(1);
-            await using var journalCommand = new NpgsqlCommand("SELECT count(*) FROM public.schema_versions", connection);
-            ((long)(await journalCommand.ExecuteScalarAsync())!).Should().Be(2);
+            await RecoverBothReplicasAsync(replicaA, replicaB);
+            await AssertSingleApplyStateAsync(connectionString);
         }
         finally
         {
@@ -68,32 +50,59 @@ public sealed class ConcurrentMigrationRecoveryIntegrationTests(PostgresFixture 
         }
     }
 
+    private static async Task RecoverBothReplicasAsync(ReplicaHarness replicaA, ReplicaHarness replicaB)
+    {
+        await Task.WhenAll(
+            replicaA.Recovery.StartAsync(CancellationToken.None),
+            replicaB.Recovery.StartAsync(CancellationToken.None));
+        await WaitForAsync(() => replicaA.Context.IsRecovered && replicaB.Context.IsRecovered);
+        await Task.WhenAll(
+            replicaA.Recovery.StopAsync(CancellationToken.None),
+            replicaB.Recovery.StopAsync(CancellationToken.None));
+
+        replicaA.Context.RecoveryFailure.Should().BeNull();
+        replicaB.Context.RecoveryFailure.Should().BeNull();
+        replicaA.MigrationState.IsReady.Should().BeTrue();
+        replicaB.MigrationState.IsReady.Should().BeTrue();
+    }
+
+    private static async Task AssertSingleApplyStateAsync(string connectionString)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var rowCommand = new NpgsqlCommand("SELECT count(*) FROM public.recovery_runs", connection);
+        ((long)(await rowCommand.ExecuteScalarAsync())!).Should().Be(1);
+        await using var journalCommand = new NpgsqlCommand("SELECT count(*) FROM public.schema_versions", connection);
+        ((long)(await journalCommand.ExecuteScalarAsync())!).Should().Be(2);
+    }
+
     private static ReplicaHarness CreateDegradedReplica(string connectionString, Assembly assembly)
     {
         var context = new DegradedStartupContext();
         context.MarkDegraded(migrationsPending: true, migrationsAssembly: assembly);
-        var state = new MigrationState();
         var runner = new PostgresDatabaseMigrationRunner(
             Substitute.For<IDatabaseSchemaGuard>(),
             ServerCoreSchemaMigrations.Manifest);
-        var services = new ServiceCollection()
-            .AddSingleton<IDatabaseMigrationRunner>(runner)
-            .BuildServiceProvider();
-        var configuration = new ConfigurationBuilder()
+        var config = new ReplicaHarnessConfig(
+            runner,
+            BuildConfiguration(connectionString),
+            new StartupResilienceOptions
+            {
+                RetryBaseDelay = TimeSpan.FromMilliseconds(25),
+                RetryMaxDelay = TimeSpan.FromMilliseconds(100),
+            });
+        return new ReplicaHarness(context, new MigrationState(), config);
+    }
+
+    internal static IConfiguration BuildConfiguration(string connectionString)
+        => new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["ConnectionStrings:DefaultConnection"] = connectionString,
             })
             .Build();
-        var options = new StartupResilienceOptions
-        {
-            RetryBaseDelay = TimeSpan.FromMilliseconds(25),
-            RetryMaxDelay = TimeSpan.FromMilliseconds(100),
-        };
-        return new ReplicaHarness(context, state, services, configuration, options);
-    }
 
-    private static async Task WaitForAsync(Func<bool> condition)
+    internal static async Task WaitForAsync(Func<bool> condition)
     {
         var deadline = DateTime.UtcNow.AddSeconds(20);
         while (!condition() && DateTime.UtcNow < deadline)
@@ -101,8 +110,13 @@ public sealed class ConcurrentMigrationRecoveryIntegrationTests(PostgresFixture 
             await Task.Delay(25);
         }
 
-        condition().Should().BeTrue("both degraded replicas must finish recovery within the test window");
+        condition().Should().BeTrue("degraded recovery must complete within the test window");
     }
+
+    private sealed record ReplicaHarnessConfig(
+        IDatabaseMigrationRunner Runner,
+        IConfiguration Configuration,
+        StartupResilienceOptions Options);
 
     private sealed class ReplicaHarness : IDisposable
     {
@@ -111,20 +125,20 @@ public sealed class ConcurrentMigrationRecoveryIntegrationTests(PostgresFixture 
         public ReplicaHarness(
             DegradedStartupContext context,
             MigrationState migrationState,
-            ServiceProvider services,
-            IConfiguration configuration,
-            StartupResilienceOptions options)
+            ReplicaHarnessConfig config)
         {
             Context = context;
             MigrationState = migrationState;
-            _services = services;
+            _services = new ServiceCollection()
+                .AddSingleton(config.Runner)
+                .BuildServiceProvider();
             Recovery = new DatabaseRecoveryBackgroundService(
                 context,
                 migrationState,
                 new DatabaseCompatibilityState(),
-                configuration,
-                options,
-                services,
+                config.Configuration,
+                config.Options,
+                _services,
                 NullLogger<DatabaseRecoveryBackgroundService>.Instance);
         }
 
@@ -140,30 +154,6 @@ public sealed class ConcurrentMigrationRecoveryIntegrationTests(PostgresFixture 
             _services.Dispose();
         }
     }
-
-    private sealed class InMemoryMigrationAssembly : Assembly
-    {
-        private readonly AssemblyName _name;
-        private readonly Dictionary<string, string> _scripts;
-
-        public InMemoryMigrationAssembly(string assemblyName, params (string Name, string Sql)[] scripts)
-        {
-            _name = new AssemblyName(assemblyName);
-            _scripts = scripts.ToDictionary(
-                script => $"{assemblyName}.Migrations.{script.Name}",
-                script => script.Sql,
-                StringComparer.Ordinal);
-        }
-
-        public override AssemblyName GetName() => _name;
-
-        public override string[] GetManifestResourceNames() => [.. _scripts.Keys];
-
-        public override Stream? GetManifestResourceStream(string name)
-            => _scripts.TryGetValue(name, out var sql)
-                ? new MemoryStream(Encoding.UTF8.GetBytes(sql))
-                : null;
-    }
 }
 
 [Protocol(TestProtocols.Health)]
@@ -173,56 +163,58 @@ public sealed class MigrationLockTimeoutRecoveryUnitTests
     [Operation(Operations.HealthCheck)]
     public async Task DatabaseRecovery_MigrationLockTimeoutSqlState55P03_RetriesWithoutAbandoningAndRecovers()
     {
+        var lockTimeout = new PostgresException("lock timeout", "ERROR", "ERROR", PostgresErrorCodes.LockNotAvailable);
+        await AssertRecoveryRetriesTransientMigrationFailureAsync(lockTimeout);
+    }
+
+    [UnitTest]
+    [Operation(Operations.HealthCheck)]
+    public async Task DatabaseRecovery_AdvisoryLockWaitTimeoutWithQueryCanceledInner_RetriesWithoutAbandoningAndRecovers()
+    {
+        var queryCanceled = new PostgresException("canceled", "ERROR", "ERROR", PostgresErrorCodes.QueryCanceled);
+        var lockTimeout = new MigrationAdvisoryLockTimeoutException(
+            PostgresMigrationAdvisoryLock.FormatTimeoutMessage(TimeSpan.FromMinutes(5)),
+            queryCanceled);
+        await AssertRecoveryRetriesTransientMigrationFailureAsync(lockTimeout);
+    }
+
+    private static async Task AssertRecoveryRetriesTransientMigrationFailureAsync(Exception firstAttemptError)
+    {
         var context = new DegradedStartupContext();
         context.MarkDegraded(migrationsPending: true, Assembly.GetExecutingAssembly());
         var state = new MigrationState();
         var attempts = 0;
         var runner = Substitute.For<IDatabaseMigrationRunner>();
         runner.RunMigrationsAsync(Arg.Any<string>(), Arg.Any<Assembly>(), Arg.Any<CancellationToken>())
-            .Returns(_ =>
-            {
-                if (Interlocked.Increment(ref attempts) == 1)
-                {
-                    var lockTimeout = new PostgresException("lock timeout", "ERROR", "ERROR", PostgresErrorCodes.LockNotAvailable);
-                    return Task.FromResult(DatabaseMigrationResult.Failed(lockTimeout, "lock timeout"));
-                }
-
-                return Task.FromResult(DatabaseMigrationResult.Succeeded([]));
-            });
+            .Returns(_ => Interlocked.Increment(ref attempts) == 1
+                ? Task.FromResult(DatabaseMigrationResult.Failed(firstAttemptError, firstAttemptError.Message))
+                : Task.FromResult(DatabaseMigrationResult.Succeeded([])));
 
         using var services = new ServiceCollection().AddSingleton(runner).BuildServiceProvider();
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["ConnectionStrings:DefaultConnection"] = "Host=unused;Database=unused",
-            })
-            .Build();
-        var options = new StartupResilienceOptions
-        {
-            RetryBaseDelay = TimeSpan.FromMilliseconds(10),
-            RetryMaxDelay = TimeSpan.FromMilliseconds(25),
-        };
-        using var recovery = new DatabaseRecoveryBackgroundService(
-            context,
-            state,
-            new DatabaseCompatibilityState(),
-            configuration,
-            options,
-            services,
-            NullLogger<DatabaseRecoveryBackgroundService>.Instance);
-
+        using var recovery = CreateRecoveryService(context, state, services);
         await recovery.StartAsync(CancellationToken.None);
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (!context.IsRecovered && DateTime.UtcNow < deadline)
-        {
-            await Task.Delay(15);
-        }
-
+        await ConcurrentMigrationRecoveryIntegrationTests.WaitForAsync(() => context.IsRecovered);
         await recovery.StopAsync(CancellationToken.None);
 
-        context.IsRecovered.Should().BeTrue();
         attempts.Should().Be(2);
         context.RecoveryFailure.Should().BeNull();
         state.IsReady.Should().BeTrue();
     }
+
+    private static DatabaseRecoveryBackgroundService CreateRecoveryService(
+        DegradedStartupContext context,
+        MigrationState state,
+        IServiceProvider services)
+        => new(
+            context,
+            state,
+            new DatabaseCompatibilityState(),
+            ConcurrentMigrationRecoveryIntegrationTests.BuildConfiguration("Host=unused;Database=unused"),
+            new StartupResilienceOptions
+            {
+                RetryBaseDelay = TimeSpan.FromMilliseconds(10),
+                RetryMaxDelay = TimeSpan.FromMilliseconds(25),
+            },
+            services,
+            NullLogger<DatabaseRecoveryBackgroundService>.Instance);
 }

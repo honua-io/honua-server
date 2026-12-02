@@ -2,13 +2,12 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
-using System.Reflection;
-using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Db.Postgres.Features.Infrastructure.Migrations;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Infrastructure;
 using Npgsql;
 using NSubstitute;
 
@@ -32,17 +31,11 @@ public sealed class PostgresMigrationAdvisoryLockConcurrencyTests(PostgresFixtur
             var runners = Enumerable.Range(0, 3).Select(_ => CreateRunner()).ToArray();
             var results = await Task.WhenAll(runners.Select(runner => runner.RunMigrationsAsync(connectionString, assembly)));
 
-            results.Should().OnlyContain(result => result.Successful,
-                "every replica must complete cleanly without duplicate DDL or lock errors");
-            results.Count(result => result.AppliedScripts.Count == 2).Should().Be(1,
-                "exactly one replica applies the migration batch under the advisory lock");
-            results.Count(result => result.AppliedScripts.Count == 0).Should().Be(2,
-                "waiting replicas observe the updated journal as a fast no-op");
-
-            (await QueryScalarLongAsync(connectionString, "SELECT count(*) FROM public.concurrent_runs"))
-                .Should().Be(1, "the non-idempotent migration executed once");
-            (await QueryScalarLongAsync(connectionString, "SELECT count(*) FROM public.schema_versions"))
-                .Should().Be(2, "each script is recorded once in the DbUp journal");
+            results.Should().OnlyContain(result => result.Successful);
+            results.Count(result => result.AppliedScripts.Count == 2).Should().Be(1);
+            results.Count(result => result.AppliedScripts.Count == 0).Should().Be(2);
+            (await QueryScalarLongAsync(connectionString, "SELECT count(*) FROM public.concurrent_runs")).Should().Be(1);
+            (await QueryScalarLongAsync(connectionString, "SELECT count(*) FROM public.schema_versions")).Should().Be(2);
         }
         finally
         {
@@ -58,7 +51,6 @@ public sealed class PostgresMigrationAdvisoryLockConcurrencyTests(PostgresFixtur
         try
         {
             await ExecuteAsync(connectionString, "CREATE TABLE public.locked_target (id INTEGER PRIMARY KEY);");
-
             var assembly = new InMemoryMigrationAssembly(
                 "Honua.Synthetic.LockTimeout",
                 ("001_alter_locked_target.sql",
@@ -73,16 +65,13 @@ public sealed class PostgresMigrationAdvisoryLockConcurrencyTests(PostgresFixtur
             }
 
             var migrationTask = CreateRunner().RunMigrationsAsync(connectionString, assembly);
-
-            // Hold the table lock long enough to force at least one 55P03 lock timeout, then release.
             await Task.Delay(TimeSpan.FromMilliseconds(350));
             await transaction.RollbackAsync();
 
             var result = await migrationTask;
             result.Successful.Should().BeTrue($"migration should retry after transient 55P03: {result.ErrorMessage}");
             result.AppliedScripts.Should().ContainSingle();
-            (await QueryScalarLongAsync(connectionString, "SELECT count(*) FROM public.schema_versions"))
-                .Should().Be(1);
+            (await QueryScalarLongAsync(connectionString, "SELECT count(*) FROM public.schema_versions")).Should().Be(1);
         }
         finally
         {
@@ -106,21 +95,8 @@ public sealed class PostgresMigrationAdvisoryLockConcurrencyTests(PostgresFixtur
                 await holder.OpenAsync();
                 await SetAdvisoryLockAsync(holder, "SELECT pg_advisory_lock(@lock_key);");
 
-                // 1. Cancellation while blocked on pg_advisory_lock stops promptly.
-                using var cancelCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
-                var cancelWatch = Stopwatch.StartNew();
-                Func<Task> cancelledRun = () => CreateRunner().RunMigrationsAsync(connectionString, assembly, cancelCts.Token);
-                await cancelledRun.Should().ThrowAsync<OperationCanceledException>();
-                cancelWatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
-
-                // 2. Bounded wait timeout surfaces a MigrationAdvisoryLockTimeoutException without retrying the wait window.
-                var shortTimeoutRunner = CreateRunner(lockWaitTimeout: TimeSpan.FromMilliseconds(300));
-                var timeoutWatch = Stopwatch.StartNew();
-                var timedOut = await shortTimeoutRunner.RunMigrationsAsync(connectionString, assembly);
-                timeoutWatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
-                timedOut.Successful.Should().BeFalse();
-                timedOut.Error.Should().BeOfType<MigrationAdvisoryLockTimeoutException>();
-                timedOut.ErrorMessage.Should().Contain("migration lock");
+                await AssertCancelledWhileBlockedAsync(connectionString, assembly);
+                await AssertBoundedTimeoutWhileBlockedAsync(connectionString, assembly);
 
                 await SetAdvisoryLockAsync(holder, "SELECT pg_advisory_unlock(@lock_key);");
             }
@@ -133,6 +109,26 @@ public sealed class PostgresMigrationAdvisoryLockConcurrencyTests(PostgresFixtur
         {
             await fixture.DropDatabaseAsync(databaseName);
         }
+    }
+
+    private static async Task AssertCancelledWhileBlockedAsync(string connectionString, InMemoryMigrationAssembly assembly)
+    {
+        using var cancelCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+        var cancelWatch = Stopwatch.StartNew();
+        Func<Task> cancelledRun = () => CreateRunner().RunMigrationsAsync(connectionString, assembly, cancelCts.Token);
+        await cancelledRun.Should().ThrowAsync<OperationCanceledException>();
+        cancelWatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
+    }
+
+    private static async Task AssertBoundedTimeoutWhileBlockedAsync(string connectionString, InMemoryMigrationAssembly assembly)
+    {
+        var shortTimeoutRunner = CreateRunner(lockWaitTimeout: TimeSpan.FromMilliseconds(300));
+        var timeoutWatch = Stopwatch.StartNew();
+        var timedOut = await shortTimeoutRunner.RunMigrationsAsync(connectionString, assembly);
+        timeoutWatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
+        timedOut.Successful.Should().BeFalse();
+        timedOut.Error.Should().BeOfType<MigrationAdvisoryLockTimeoutException>();
+        timedOut.ErrorMessage.Should().Contain("migration lock");
     }
 
     private static PostgresDatabaseMigrationRunner CreateRunner(TimeSpan? lockWaitTimeout = null)
@@ -174,29 +170,5 @@ public sealed class PostgresMigrationAdvisoryLockConcurrencyTests(PostgresFixtur
         await connection.OpenAsync();
         await using var command = new NpgsqlCommand(sql, connection);
         return (long)(await command.ExecuteScalarAsync())!;
-    }
-
-    private sealed class InMemoryMigrationAssembly : Assembly
-    {
-        private readonly AssemblyName _name;
-        private readonly Dictionary<string, string> _scripts;
-
-        public InMemoryMigrationAssembly(string assemblyName, params (string Name, string Sql)[] scripts)
-        {
-            _name = new AssemblyName(assemblyName);
-            _scripts = scripts.ToDictionary(
-                script => $"{assemblyName}.Migrations.{script.Name}",
-                script => script.Sql,
-                StringComparer.Ordinal);
-        }
-
-        public override AssemblyName GetName() => _name;
-
-        public override string[] GetManifestResourceNames() => [.. _scripts.Keys];
-
-        public override Stream? GetManifestResourceStream(string name)
-            => _scripts.TryGetValue(name, out var sql)
-                ? new MemoryStream(Encoding.UTF8.GetBytes(sql))
-                : null;
     }
 }

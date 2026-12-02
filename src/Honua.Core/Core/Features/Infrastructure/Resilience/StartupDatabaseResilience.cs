@@ -33,11 +33,18 @@ public static class StartupDatabaseResilience
 
         // First walk for aggregates and authoritative server SQLSTATEs so an outer wrapper
         // cannot hide a permanent SQLSTATE (such as 42601 syntax error or 28P01 auth failure).
+        // TimeoutException (including bounded advisory-lock wait timeouts) is always transient
+        // even when its inner exception is a cancellation-induced SQLSTATE 57014.
         for (var current = exception; current is not null; current = current.InnerException)
         {
             if (current is AggregateException aggregate && aggregate.InnerExceptions.Count > 0)
             {
                 return aggregate.InnerExceptions.All(IsTransientMigrationError);
+            }
+
+            if (current is TimeoutException)
+            {
+                return true;
             }
 
             if (IsPostgresException(current))
@@ -130,7 +137,13 @@ public static class StartupDatabaseResilience
 
     private static bool IsTransientSingle(Exception exception)
     {
-        // TimeoutException and socket failures are always transient on the startup path.
+        // TimeoutException (including subclasses such as advisory-lock wait timeouts) and socket
+        // failures are always transient on the startup path.
+        if (exception is TimeoutException)
+        {
+            return true;
+        }
+
         var typeName = exception.GetType().FullName ?? exception.GetType().Name;
         if (typeName is "System.TimeoutException" or "System.Net.Sockets.SocketException")
         {
