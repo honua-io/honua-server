@@ -74,10 +74,7 @@ public sealed class StudioAiProxyProviderOptions
 
     public string Model { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Optional allowlist of model identifiers permitted for this provider.
-    /// When non-empty, both default and caller-overridden model selections must match an entry.
-    /// </summary>
+    // Optional model allowlist; when non-empty, both default and caller-overridden models must match.
     public List<string> AllowedModels { get; set; } = [];
 
     public string Region { get; set; } = string.Empty;

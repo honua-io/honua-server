@@ -13,7 +13,7 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Ai.StudioAiProxy;
 
-internal sealed class StudioAiProxyService
+internal sealed partial class StudioAiProxyService
 {
     private const int MaxToolCount = 128;
     private const int MaxMessageCount = 256;
@@ -258,43 +258,6 @@ internal sealed class StudioAiProxyService
         return null;
     }
 
-    private static bool IsModelAllowed(StudioAiChatRequest request, StudioAiProxyProviderOptions providerOptions)
-    {
-        if (providerOptions.AllowedModels is not { Count: > 0 } allowedModels)
-        {
-            return true;
-        }
-
-        var effectiveModel = string.IsNullOrWhiteSpace(request.Model) ? providerOptions.Model : request.Model;
-        return !string.IsNullOrWhiteSpace(effectiveModel)
-            && allowedModels.Contains(effectiveModel, StringComparer.Ordinal);
-    }
-
-    private static StudioAiChatRequest ClampMaxTokens(StudioAiChatRequest request, StudioAiProxyProviderOptions providerOptions)
-    {
-        if (request.MaxTokens is not { } requested
-            || providerOptions.MaxTokens <= 0
-            || requested <= providerOptions.MaxTokens)
-        {
-            return request;
-        }
-
-        return new StudioAiChatRequest
-        {
-            ExecutionContext = request.ExecutionContext,
-            AcceptedRequestJson = request.AcceptedRequestJson,
-            Certification = request.Certification,
-            Provider = request.Provider,
-            Model = request.Model,
-            System = request.System,
-            Messages = request.Messages,
-            Tools = request.Tools,
-            ToolChoice = request.ToolChoice,
-            MaxTokens = providerOptions.MaxTokens,
-            Temperature = request.Temperature
-        };
-    }
-
     private bool DisclosureAllowed(StudioAiChatRequest request, string provider, StudioAiProxyProviderOptions options)
     {
         var destination = string.Equals(options.Kind, StudioAiProxyConfiguration.BedrockKind, StringComparison.OrdinalIgnoreCase)
@@ -472,33 +435,9 @@ internal sealed class StudioAiProxyService
         summary.Model = model;
 
         // Enforce again for non-HTTP service callers before creating/enumerating an adapter.
-        if (!IsModelAllowed(request, providerOptions))
+        if (TryBuildStreamPreflightError(request, providerOptions, summary) is { } preflightError)
         {
-            summary.Succeeded = false;
-            summary.StopReason = StudioAiStopReason.Error;
-            summary.ErrorMessage = $"The requested model is not allowed for provider '{providerName}'.";
-            yield return new StudioAiChatEvent
-            {
-                Type = StudioAiChatEventType.Error,
-                Model = model,
-                ErrorCode = "studio_ai/model_not_allowed",
-                ErrorMessage = summary.ErrorMessage
-            };
-            yield break;
-        }
-
-        if (!DisclosureAllowed(request, providerName, providerOptions))
-        {
-            summary.Succeeded = false;
-            summary.StopReason = StudioAiStopReason.Error;
-            summary.ErrorMessage = "AI disclosure is not approved for this workload.";
-            yield return new StudioAiChatEvent
-            {
-                Type = StudioAiChatEventType.Error,
-                Model = model,
-                ErrorCode = "studio_ai/disclosure_denied",
-                ErrorMessage = summary.ErrorMessage
-            };
+            yield return preflightError;
             yield break;
         }
 
