@@ -175,12 +175,17 @@ public sealed class LicenseOperationMiddlewareTests
         ILicenseOperationPolicy policy,
         Func<int> executedCount)
     {
+        using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
+        using var responseBody = new MemoryStream();
         var httpDenied = CreateHttpContext("/ogc/features/collections");
+        httpDenied.RequestServices = services;
+        httpDenied.Response.Body = responseBody;
         await middleware.InvokeAsync(httpDenied, policy);
         Assert.Equal(1, executedCount());
         Assert.Equal(StatusCodes.Status402PaymentRequired, httpDenied.Response.StatusCode);
 
         var grpcDenied = CreateHttpContext("/honua.FeatureService/Query", "application/grpc");
+        grpcDenied.RequestServices = services;
         await middleware.InvokeAsync(grpcDenied, policy);
         Assert.Equal(1, executedCount());
         Assert.Equal("9", grpcDenied.Response.Headers["grpc-status"]);
