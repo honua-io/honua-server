@@ -1220,6 +1220,34 @@
       "source": "src/Honua.Core/Core/Features/Raster/Admission/InMemoryRasterAdmissionPolicy.cs"
     },
     {
+      "instrument": "honua_heavy_work_admitted_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["honua_heavy_work_admitted_total"],
+      "source": "src/Honua.Hosting/Features/Rendering/HeavyWorkAdmissionTelemetry.cs"
+    },
+    {
+      "instrument": "honua_heavy_work_shed_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["honua_heavy_work_shed_total"],
+      "source": "src/Honua.Hosting/Features/Rendering/HeavyWorkAdmissionTelemetry.cs"
+    },
+    {
+      "instrument": "honua_heavy_work_active_concurrency",
+      "kind": "UpDownCounter",
+      "unit": null,
+      "series": ["honua_heavy_work_active_concurrency"],
+      "source": "src/Honua.Hosting/Features/Rendering/HeavyWorkAdmissionTelemetry.cs"
+    },
+    {
+      "instrument": "honua_heavy_work_memory_load_ratio",
+      "kind": "ObservableGauge",
+      "unit": null,
+      "series": ["honua_heavy_work_memory_load_ratio"],
+      "source": "src/Honua.Hosting/Features/Rendering/HeavyWorkAdmissionTelemetry.cs"
+    },
+    {
       "instrument": "honua.license.expiry_warnings_total",
       "kind": "Counter",
       "unit": null,

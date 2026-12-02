@@ -34,9 +34,17 @@ internal sealed partial class Wcs20Handler
             return (null, admissionRefusal);
         }
 
+        var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
+            .TryAcquireWithPriorLeaseAsync(context, "wcs.getcoverage", (admissionLease, cancellationToken))
+            .ConfigureAwait(false);
+        if (heavyError is not null)
+        {
+            return (null, heavyError);
+        }
+
         var limiter = context.RequestServices.GetService<RasterRenderCapacityLimiter>();
         var scope = await RasterAdmissionLeaseScope.TryCombineWithRenderLimiterAsync(
-                (limiter, admissionLease),
+                (limiter, admissionLease, heavyLease),
                 (dimensions.Width, dimensions.Height),
                 cancellationToken)
             .ConfigureAwait(false);

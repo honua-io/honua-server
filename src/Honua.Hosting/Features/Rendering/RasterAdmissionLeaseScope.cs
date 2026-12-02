@@ -6,25 +6,28 @@ namespace Honua.Infrastructure.Rendering;
 internal sealed class RasterAdmissionLeaseScope : IDisposable, IAsyncDisposable
 {
     private readonly IDisposable? _admissionLease;
+    private readonly IDisposable? _heavyWorkLease;
     private readonly RasterRenderCapacityLimiter.Lease? _renderLease;
     private int _disposed;
 
     public RasterAdmissionLeaseScope(
         IDisposable? admissionLease,
-        RasterRenderCapacityLimiter.Lease? renderLease)
+        RasterRenderCapacityLimiter.Lease? renderLease,
+        IDisposable? heavyWorkLease = null)
     {
         _admissionLease = admissionLease;
         _renderLease = renderLease;
+        _heavyWorkLease = heavyWorkLease;
     }
 
     public static async Task<RasterAdmissionLeaseScope?> TryCombineWithRenderLimiterAsync(
-        (RasterRenderCapacityLimiter? Limiter, IDisposable? AdmissionLease) resources,
+        (RasterRenderCapacityLimiter? Limiter, IDisposable? AdmissionLease, IDisposable? HeavyWorkLease) resources,
         (int Width, int Height) dimensions,
         CancellationToken cancellationToken)
     {
         if (resources.Limiter is null)
         {
-            return new RasterAdmissionLeaseScope(resources.AdmissionLease, null);
+            return new RasterAdmissionLeaseScope(resources.AdmissionLease, null, resources.HeavyWorkLease);
         }
 
         RasterRenderCapacityLimiter.Lease? renderLease;
@@ -38,17 +41,19 @@ internal sealed class RasterAdmissionLeaseScope : IDisposable, IAsyncDisposable
         }
         catch
         {
+            resources.HeavyWorkLease?.Dispose();
             resources.AdmissionLease?.Dispose();
             throw;
         }
 
         if (renderLease is null)
         {
+            resources.HeavyWorkLease?.Dispose();
             resources.AdmissionLease?.Dispose();
             return null;
         }
 
-        return new RasterAdmissionLeaseScope(resources.AdmissionLease, renderLease);
+        return new RasterAdmissionLeaseScope(resources.AdmissionLease, renderLease, resources.HeavyWorkLease);
     }
 
     public void Dispose()
@@ -59,6 +64,7 @@ internal sealed class RasterAdmissionLeaseScope : IDisposable, IAsyncDisposable
         }
 
         _renderLease?.Dispose();
+        _heavyWorkLease?.Dispose();
         _admissionLease?.Dispose();
     }
 
