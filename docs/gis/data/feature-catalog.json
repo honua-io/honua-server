@@ -8577,6 +8577,7 @@
         "Honua.Server.Tests.Features.Geoprocessing.GeoprocessingOutputStoreReadinessEndpointTests.ReadinessProbe_AttestationMarkerRemoved_FailsClosedAndLivenessUnaffected",
         "Honua.Server.Tests.Features.Geoprocessing.GeoprocessingOutputStoreReadinessEndpointTests.ReadinessProbe_DevelopmentTopology_AttestationMarkerRemoved_FailsClosed",
         "Honua.Server.Tests.Features.Infrastructure.Hosting.ServerInstanceHeaderIntegrationTests.ReadinessProbe_CarriesInstanceHeader",
+        "Honua.Server.Tests.Features.Infrastructure.Resilience.ConcurrentMigrationRecoveryIntegrationTests.DatabaseRecovery_TwoDegradedReplicasRecoverConcurrently_BothTransitionToReadyWithSingleApply",
         "Honua.Server.Tests.Features.Security.SecurityComplianceTests.HTTPS_Redirection_ShouldBeEnforced",
         "Honua.Server.Tests.Features.Security.SecurityComplianceTests.SecurityHeaders_ShouldBePresent",
         "Honua.Server.Tests.HealthEndpointTests.ReadinessEndpoint_ReturnsReady",
