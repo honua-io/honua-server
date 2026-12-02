@@ -213,6 +213,14 @@ internal sealed partial class PostgreSqlLayerPublishingService
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         ArgumentException.ThrowIfNullOrWhiteSpace(schema);
         ArgumentException.ThrowIfNullOrWhiteSpace(table);
+        schema = schema.Trim();
+        table = table.Trim();
+        if (!CommittedSinkSchemaGate.Allows(_schemaConfiguration, _schemaContext?.CurrentSchema, schema))
+        {
+            // The publish answers 404 for a schema outside this tenant; answer the same here.
+            throw new LayerPublishingException(LayerPublishingErrorKind.NotFound,
+                $"Table '{schema}.{table}' was not found.");
+        }
 
         var sourceTable = $"{SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(table)}";
         try
@@ -784,23 +792,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return null;
         }
 
-        const string tableExistsSql = """
-            SELECT EXISTS (
-                SELECT 1
-                FROM information_schema.tables
-                WHERE table_schema = @metadataSchema
-                  AND table_name = 'data_connections'
-            );
-            """;
-
-        await using (var tableCommand = new NpgsqlCommand(tableExistsSql, connection, transaction))
+        if (!await HasDataConnectionsTableAsync(transaction, cancellationToken).ConfigureAwait(false))
         {
-            tableCommand.Parameters.AddWithValue("@metadataSchema", MetadataSchemaName);
-            var tableExists = (bool?)await tableCommand.ExecuteScalarAsync(cancellationToken) ?? false;
-            if (!tableExists)
-            {
-                return null;
-            }
+            return null;
         }
 
         var connectionExistsSql = $"""

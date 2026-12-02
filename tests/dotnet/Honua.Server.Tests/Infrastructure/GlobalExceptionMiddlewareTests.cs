@@ -21,6 +21,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Npgsql;
 using Polly.CircuitBreaker;
 using ValidationException = Honua.Core.Exceptions.ValidationException;
@@ -520,6 +521,41 @@ public class GlobalExceptionMiddlewareTests : IDisposable
         exception.InnerException!.StackTrace.Should().NotBeNullOrWhiteSpace();
     }
 
+    [UnitTheory]
+    [InlineData("/throw-key-notfound")]
+    [InlineData("/throw-options-validation")]
+    [InlineData("/throw-file-notfound")]
+    public async Task GlobalExceptionMiddleware_UnmappedNotFoundOrValidation500_LogsUnhandledError(string path)
+    {
+        _logger.LogEntries.Clear();
+
+        var response = await _client.GetAsync(path);
+
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        _logger.LogEntries.Should().ContainSingle(entry =>
+            entry.EventId.Id == 5005 &&
+            entry.LogLevel == LogLevel.Error);
+        _logger.LogEntries.Should().NotContain(entry => entry.EventId.Id == 5020);
+    }
+
+    [UnitTheory]
+    [InlineData("/throw-notfound", HttpStatusCode.NotFound)]
+    [InlineData("/throw-validation", HttpStatusCode.BadRequest)]
+    public async Task GlobalExceptionMiddleware_MappedFastPath4xx_LogsAtInformation(
+        string path,
+        HttpStatusCode expectedStatus)
+    {
+        _logger.LogEntries.Clear();
+
+        var response = await _client.GetAsync(path);
+
+        response.StatusCode.Should().Be(expectedStatus);
+        _logger.LogEntries.Should().ContainSingle(entry =>
+            entry.EventId.Id == 5020 &&
+            entry.LogLevel == LogLevel.Information);
+        _logger.LogEntries.Should().NotContain(entry => entry.EventId.Id == 5005);
+    }
+
     public void Dispose()
     {
         _client.Dispose();
@@ -552,6 +588,9 @@ public class GlobalExceptionMiddlewareTests : IDisposable
         _ when path.Contains("throw-postgres-53300") => BuildPostgresException("53300", "Host=db.internal;Password=secret; too_many_connections"),
         _ when path.Contains("throw-postgres-57p01") => BuildPostgresException("57P01", "terminating connection due to administrator command"),
         _ when path.Contains("throw-postgres-42601") => BuildPostgresException("42601", "syntax error at or near SELECT"),
+        _ when path.Contains("throw-key-notfound") => new KeyNotFoundException("x"),
+        _ when path.Contains("throw-options-validation") => new OptionsValidationException("Export", typeof(LimitsOptions), ["Invalid option"]),
+        _ when path.Contains("throw-file-notfound") => new FileNotFoundException("Missing file"),
         _ when path.Contains("throw-notfound") => new ResourceNotFoundException("Resource missing"),
         _ when path.Contains("throw-conflict") => new ResourceConflictException("Resource conflict"),
         _ when path.Contains("throw-validation") => new ValidationException("Field 'name' is required.", ["Missing required field: name"]),

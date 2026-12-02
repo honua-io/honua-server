@@ -1388,13 +1388,14 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
             $"the one forward adoption migration must be reachable before the configured-schema floor is enforced. Error: {plan.ErrorMessage}");
         plan.PendingScripts.Should().Contain(ServerCoreSchemaMigrations.Manifest.ConfiguredSchemaAdoptionMigration);
         plan.HasContractScripts.Should().BeTrue("moving guarded tables is a contract-phase operation");
-        // The default-schema baseline never discovers 227 or 231, so the configured upgrade also
-        // plans the registry and feature store adoptions that move those tables out of honua.
+        // The default-schema baseline never discovers 227, 231, or 242, so the configured upgrade also
+        // plans the registry, feature store, and metadata snapshot adoptions out of honua.
         plan.ContractScriptNames.Should().Equal(
             PostgresCoreSchemaGuard.RasterTablesMigration,
             ServerCoreSchemaMigrations.Manifest.ConfiguredSchemaAdoptionMigration,
             ServerCoreSchemaMigrations.Manifest.ConfiguredRegistryAdoptionMigration,
-            ServerCoreSchemaMigrations.Manifest.ConfiguredFeatureStoreAdoptionMigration);
+            ServerCoreSchemaMigrations.Manifest.ConfiguredFeatureStoreAdoptionMigration,
+            ServerCoreSchemaMigrations.Manifest.ConfiguredFeatureStoreMetadataAdoptionMigration);
         AssertLegacyAttachmentPlanBindings(plan, schema);
 
         var beforeBlockedRun = await CaptureAttachmentAuthorityStateAsync(connectionString);

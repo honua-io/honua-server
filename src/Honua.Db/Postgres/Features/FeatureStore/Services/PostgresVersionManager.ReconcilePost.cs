@@ -337,10 +337,7 @@ internal sealed partial class PostgresVersionManager
               -- reached the desired end state), not drift — exclude it so it does not spuriously
               -- block the post. Every other update/delete target must still match its captured base.
               AND NOT (ve.operation = 3 AND f.objectid IS NULL)
-              AND NOT (
-                    f.geometry IS NOT DISTINCT FROM ve.base_geometry
-                AND f.attributes IS NOT DISTINCT FROM ve.base_attributes
-              )
+              AND NOT ({DefaultMatchesBaseSql})
             """,
             connection)
         { Transaction = transaction })
@@ -368,7 +365,7 @@ internal sealed partial class PostgresVersionManager
         await using (var deleteCommand = new NpgsqlCommand(
             $"DELETE FROM {featuresTable} f USING honua.version_edits ve " +
             "WHERE ve.version_id = @version AND ve.operation = 3 AND f.layer_id = ve.layer_id AND f.objectid = ve.objectid " +
-            "AND f.geometry IS NOT DISTINCT FROM ve.base_geometry AND f.attributes IS NOT DISTINCT FROM ve.base_attributes",
+            $"AND {DefaultMatchesBaseSql}",
             connection)
         { Transaction = transaction })
         {
@@ -382,7 +379,7 @@ internal sealed partial class PostgresVersionManager
             $"UPDATE {featuresTable} f SET geometry = ve.geometry, attributes = ve.attributes " +
             "FROM honua.version_edits ve " +
             "WHERE ve.version_id = @version AND ve.operation = 2 AND f.layer_id = ve.layer_id AND f.objectid = ve.objectid " +
-            "AND f.geometry IS NOT DISTINCT FROM ve.base_geometry AND f.attributes IS NOT DISTINCT FROM ve.base_attributes",
+            $"AND {DefaultMatchesBaseSql}",
             connection)
         { Transaction = transaction })
         {
@@ -411,15 +408,25 @@ internal sealed partial class PostgresVersionManager
             await clearCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        long serverGeneration;
-        await using (var genCommand = new NpgsqlCommand("SELECT honua.feature_change_read_horizon()", connection) { Transaction = transaction })
-        {
-            var result = await genCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-            serverGeneration = result is long gen ? gen : 0;
-        }
-
+        // The ancestor must cover the replayed rows, or later reconciles see them as DEFAULT edits.
+        var postedThrough = await ReadVisibleHeadAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+        // Committed. The token still carries version-lock loss; a cancelled post leaves the overlay
+        // cleared, so a retry replays nothing and advances the ancestor.
+        var serverGeneration = await FeatureChangePrefix.SettleAndReadHorizonAsync(
+            connection, postedThrough, cancellationToken).ConfigureAwait(false);
         return new OverlayReplayResult(applied, serverGeneration, Conflicted: false, ConflictingKeys: conflictingKeys);
+    }
+
+    // The newest generation this transaction sees, including its own uncommitted rows.
+    private static async Task<long> ReadVisibleHeadAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT COALESCE(MAX(generation), 0)::BIGINT FROM honua.feature_changes", connection, transaction);
+        return (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
     }
 
     private sealed record OverlayReplayResult(
@@ -447,6 +454,8 @@ internal sealed partial class PostgresVersionManager
         CancellationToken cancellationToken)
     {
         var featuresTable = DatabaseSchema.GetFeaturesTableName(_schemaName);
+        await AdvancePrefixAsync(cancellationToken).ConfigureAwait(false);
+
         // OpenTransactionAsync sets search_path before BEGIN, so the first statement starts the snapshot.
         var (txConnection, dbTransaction) = await _connectionProvider
             .OpenTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken)
@@ -456,19 +465,15 @@ internal sealed partial class PostgresVersionManager
         var transaction = (NpgsqlTransaction)dbTransaction;
         await using var transactionScope = transaction;
 
-        // Committed watermark. Rolled-back nextval leaves holes in last_value, so a gap below last_value
-        // is not proof of an in-flight write. Migration 067 holds pg_advisory_xact_lock across commit,
-        // which makes this MAX gap-free for feature_changes (same rule as PostgresChangeTracker).
-        long visibleGeneration;
-        await using (var generationCommand = new NpgsqlCommand(
-            "SELECT honua.feature_change_read_horizon()", connection)
-        { Transaction = transaction })
-        {
-            var result = await generationCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-            visibleGeneration = result is long generation ? generation : 0;
-        }
+        // The ancestor this reconcile records is the published prefix (migration 241): every generation
+        // at or below it has committed or rolled back, so an in-flight lower one is never skipped. A
+        // change analysed above it is seen again by the next reconcile, where a resolved one matches its
+        // rebased base and a pending one is still pending.
+        var (visibleGeneration, analysedThrough) = await ReadAnalysisBoundsAsync(connection, transaction, cancellationToken)
+            .ConfigureAwait(false);
 
-        // default_changes: the net DEFAULT operation per (layer_id, objectid) since the merge base.
+        // default_changes: the net DEFAULT operation per (layer_id, objectid) since the merge base, up to
+        // the newest generation this snapshot sees, which is the state of the live rows it joins.
         // For each overlapping overlay row, join the live DEFAULT row (NULL when DEFAULT deleted it) and
         // the branch's captured base image. Geometry is rendered to WKT for display only.
         await using var command = new NpgsqlCommand($"""
@@ -476,7 +481,7 @@ internal sealed partial class PostgresVersionManager
                 SELECT layer_id, objectid,
                        (array_agg(operation ORDER BY generation DESC))[1] AS last_op
                 FROM honua.feature_changes
-                WHERE version_id IS NULL AND generation > @ancestor
+                WHERE version_id IS NULL AND generation > @ancestor AND generation <= @through
                 GROUP BY layer_id, objectid
             )
             SELECT ve.layer_id, ve.objectid, ve.operation AS branch_op, dc.last_op AS default_op,
@@ -485,7 +490,8 @@ internal sealed partial class PostgresVersionManager
                    ve.attributes::text        AS version_attrs,
                    ST_AsText(ve.base_geometry) AS base_geom,
                    ST_AsText(f.geometry)       AS default_geom,
-                   ST_AsText(ve.geometry)      AS version_geom
+                   ST_AsText(ve.geometry)      AS version_geom,
+                   ({DefaultMatchesBaseSql}) AS default_matches_base
             FROM honua.version_edits ve
             JOIN default_changes dc ON dc.layer_id = ve.layer_id AND dc.objectid = ve.objectid
             LEFT JOIN {featuresTable} f ON f.layer_id = ve.layer_id AND f.objectid = ve.objectid
@@ -493,6 +499,7 @@ internal sealed partial class PostgresVersionManager
             """, connection)
         { Transaction = transaction };
         command.Parameters.AddWithValue("ancestor", commonAncestorGen);
+        command.Parameters.AddWithValue("through", analysedThrough);
         command.Parameters.AddWithValue("version", versionId);
 
         var conflicts = new List<OverlapConflict>();
@@ -501,82 +508,16 @@ internal sealed partial class PostgresVersionManager
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            var layerId = reader.GetInt32(0);
-            var objectId = reader.GetInt64(1);
-            var branchOp = reader.GetInt16(2);
-            var defaultOp = reader.GetInt16(3);
-            var baseAttrs = reader.IsDBNull(4) ? null : reader.GetString(4);
-            var defaultAttrs = reader.IsDBNull(5) ? null : reader.GetString(5);
-            var versionAttrs = reader.IsDBNull(6) ? null : reader.GetString(6);
-            var baseGeom = reader.IsDBNull(7) ? null : reader.GetString(7);
-            var defaultGeom = reader.IsDBNull(8) ? null : reader.GetString(8);
-            var versionGeom = reader.IsDBNull(9) ? null : reader.GetString(9);
-
-            // Delete-vs-update pairs are always genuine conflicts.
-            if (branchOp == 2 && defaultOp == 3)
+            var (conflict, merge) = ClassifyOverlap(OverlapRow.Read(reader), detection);
+            if (conflict is not null)
             {
-                conflicts.Add(new OverlapConflict(layerId, objectId, ReplicaConflictType.UpdateDelete,
-                    baseAttrs, defaultAttrs, versionAttrs, baseGeom, defaultGeom, versionGeom, ImmutableArray<VersionConflictFieldDiff>.Empty));
-                continue;
+                conflicts.Add(conflict);
             }
 
-            if (branchOp == 3 && defaultOp == 2)
+            if (merge is not null)
             {
-                conflicts.Add(new OverlapConflict(layerId, objectId, ReplicaConflictType.DeleteUpdate,
-                    baseAttrs, defaultAttrs, versionAttrs, baseGeom, defaultGeom, versionGeom, ImmutableArray<VersionConflictFieldDiff>.Empty));
-                continue;
+                merges.Add(merge);
             }
-
-            if (branchOp == 3 && defaultOp == 3)
-            {
-                // Both deleted the same row: a no-op convergence, not a conflict.
-                continue;
-            }
-
-            // Update-vs-update: compute the field-level diffs and decide overlap vs auto-merge.
-            var baseFields = ParseAttributes(baseAttrs);
-            var defaultFields = ParseAttributes(defaultAttrs);
-            var versionFields = ParseAttributes(versionAttrs);
-
-            var defaultChangedFields = ChangedFields(baseFields, defaultFields);
-            var versionChangedFields = ChangedFields(baseFields, versionFields);
-            var overlappingFields = defaultChangedFields.Intersect(versionChangedFields, StringComparer.Ordinal).ToArray();
-
-            var geometryChangedOnBoth = !string.Equals(baseGeom, defaultGeom, StringComparison.Ordinal)
-                && !string.Equals(baseGeom, versionGeom, StringComparison.Ordinal)
-                && !string.Equals(defaultGeom, versionGeom, StringComparison.Ordinal);
-
-            // By-attribute detection auto-merges disjoint edits and only flags genuinely-overlapping
-            // edits (overlapping fields or geometry-vs-geometry). By-object detection flags ANY feature
-            // edited on both sides since the merge base as a conflict, with no field-level auto-merge —
-            // this is the documented Esri esriReconcileByObject behavior.
-            var autoMergeable = detection == VersionConflictDetection.ByAttribute
-                && overlappingFields.Length == 0
-                && !geometryChangedOnBoth;
-
-            if (autoMergeable)
-            {
-                // Disjoint edits: auto-merge DEFAULT's field changes (and a DEFAULT-only geometry change)
-                // into the overlay so a post carries both sides without a conflict.
-                var defaultOnlyGeometryChanged =
-                    !string.Equals(baseGeom, defaultGeom, StringComparison.Ordinal)
-                    && string.Equals(baseGeom, versionGeom, StringComparison.Ordinal);
-                merges.Add(new FieldMerge(layerId, objectId, defaultChangedFields, defaultFields, defaultOnlyGeometryChanged));
-                continue;
-            }
-
-            // Report the overlapping fields when present; under by-object detection a disjoint edit still
-            // surfaces the union of both sides' changed fields so the conflict carries a useful three-way
-            // diff for the manual-resolution UI.
-            var reportedFields = overlappingFields.Length > 0
-                ? overlappingFields
-                : defaultChangedFields.Union(versionChangedFields, StringComparer.Ordinal).ToArray();
-            var fieldDiffs = BuildFieldDiffs(reportedFields, baseFields, defaultFields, versionFields);
-            var conflictType = reportedFields.Length > 0
-                ? ReplicaConflictType.Attribute
-                : ReplicaConflictType.Geometry;
-            conflicts.Add(new OverlapConflict(layerId, objectId, conflictType,
-                baseAttrs, defaultAttrs, versionAttrs, baseGeom, defaultGeom, versionGeom, fieldDiffs));
         }
 
         return new OverlapAnalysis(conflicts, merges, visibleGeneration);
@@ -991,6 +932,13 @@ internal sealed partial class PostgresVersionManager
         {
             return ImmutableDictionary<string, JsonElement>.Empty;
         }
+    }
+
+    // The repeatable-read analysis snapshot reads the committed prefix; advance it first.
+    private async Task AdvancePrefixAsync(CancellationToken cancellationToken)
+    {
+        await using var publisher = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        _ = await FeatureChangePrefix.SettleAsync(publisher, cancellationToken).ConfigureAwait(false);
     }
 
     private static HashSet<string> ChangedFields(

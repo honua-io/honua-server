@@ -17,6 +17,11 @@ public interface IChangeTracker
 
     Task<long> GetCurrentGenerationAsync(CancellationToken cancellationToken = default);
 
+    // Highest committed generation visible to this transaction, including writes ahead of the
+    // download prefix; use only for write/snapshot bookkeeping, never as a resumable download cursor.
+    Task<long> GetCommittedGenerationAsync(CancellationToken cancellationToken = default)
+        => GetCurrentGenerationAsync(cancellationToken);
+
     // True when any committed change, including one that later nets out, touched the layer after
     // the generation. The default counts a change to any layer, so it can only over-report.
     async Task<bool> HasLayerChangedSinceAsync(long sinceGeneration, int layerId, CancellationToken cancellationToken = default)

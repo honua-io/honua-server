@@ -42,7 +42,7 @@ public sealed partial class FormPackageValidator
                 NormalizeXlsSubmission(package, new(request, target.Resource) { RequireVirtualAnswers = false }, issues);
             }
             ValidateSubmittedValues(package, request, target.Resource, issues);
-            ValidateSubmittedAttachments(package, request, target.Resource, issues);
+            ValidateSubmittedAttachments(package, (request, target.Resource), issues);
         }
 
         return CreateResult(issues);

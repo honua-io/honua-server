@@ -37,7 +37,7 @@ public sealed class WorkTaskAssetGeometryTests
         var wkb = new WKBWriter().Write(new Point(1000, 2000));
         boundReader.QueryAsync(17, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>()).Returns(
             QueryResult<Feature>.Create(1, [Feature.Create(-7, wkb, ImmutableDictionary<string, object?>.Empty)]));
-        var service = new WorkTaskAssetGeometry(router, filters, Substitute.For<ILayerAccessAuthorizer>());
+        var service = new WorkTaskAssetGeometry(new WorkTaskAssetReader(router, filters, Substitute.For<ILayerAccessAuthorizer>()));
 
         var result = await service.CopyAsync((snapshot, target), (CreateProfile(), "-007"), CancellationToken.None);
 

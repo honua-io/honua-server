@@ -124,7 +124,7 @@ public sealed partial class FormPackageValidator
         ValidateSubmissionPolicy(package, request, target.Resource, issues);
         ValidateSubmittedValues(package, request, target.Resource, issues);
         ValidateSubmittedGeometry(package, request, target.Resource, issues);
-        ValidateSubmittedAttachments(package, request, target.Resource, issues);
+        ValidateSubmittedAttachments(package, (request, target.Resource), issues);
 
         return CreateResult(issues);
     }
@@ -454,19 +454,19 @@ public sealed partial class FormPackageValidator
             AddError(issues, "attachmentsDisallowedBySubmitPolicy", "submitPolicy.allowAttachments must be true when attachment policy or fields are enabled.", path: "submitPolicy.allowAttachments");
         }
 
-        var maxCount = package.AttachmentPolicy.MaxAttachmentsPerSubmission ?? _attachmentLimits.MaxAttachmentsPerFeature;
+        var maxCount = Math.Min(package.AttachmentPolicy.MaxAttachmentsPerSubmission ?? _attachmentLimits.MaxAttachmentsPerFeature, _attachmentLimits.MaxAttachmentsPerFeature);
         if (maxCount <= 0 || maxCount > _attachmentLimits.MaxAttachmentsPerFeature)
         {
             AddError(issues, "attachmentCountLimitInvalid", $"Attachment max count must be between 1 and {_attachmentLimits.MaxAttachmentsPerFeature}.", path: "attachmentPolicy.maxAttachmentsPerSubmission");
         }
 
-        var maxSize = package.AttachmentPolicy.MaxAttachmentBytes ?? _attachmentLimits.MaxAttachmentSize;
+        var maxSize = Math.Min(package.AttachmentPolicy.MaxAttachmentBytes ?? _attachmentLimits.MaxAttachmentSize, _attachmentLimits.MaxAttachmentSize);
         if (maxSize <= 0 || maxSize > _attachmentLimits.MaxAttachmentSize)
         {
             AddError(issues, "attachmentSizeLimitInvalid", $"Attachment max size must be between 1 and {_attachmentLimits.MaxAttachmentSize} bytes.", path: "attachmentPolicy.maxAttachmentBytes");
         }
 
-        var maxTotal = package.AttachmentPolicy.MaxTotalBytes ?? _attachmentLimits.MaxTotalAttachmentSize;
+        var maxTotal = Math.Min(package.AttachmentPolicy.MaxTotalBytes ?? _attachmentLimits.MaxTotalAttachmentSize, _attachmentLimits.MaxTotalAttachmentSize);
         if (maxTotal <= 0 || maxTotal > _attachmentLimits.MaxTotalAttachmentSize)
         {
             AddError(issues, "attachmentTotalLimitInvalid", $"Attachment total size must be between 1 and {_attachmentLimits.MaxTotalAttachmentSize} bytes.", path: "attachmentPolicy.maxTotalBytes");
@@ -797,127 +797,6 @@ public sealed partial class FormPackageValidator
             NormalizeSrid(srid) != NormalizeSrid(targetSrid))
         {
             AddError(issues, "geometrySridMismatch", $"Submitted geometry SRID {srid} does not match target layer SRID {targetSrid}.", path: "geometry.spatialReference");
-        }
-    }
-
-    private void ValidateSubmittedAttachments(
-        FormPackageDocument package,
-        FormSubmissionRequest request,
-        MetadataV2Object resource,
-        List<FormValidationIssue> issues)
-    {
-        if (OperationEquals(request.Operation, FormSubmissionOperations.Delete))
-        {
-            if (request.Attachments.Length > 0)
-            {
-                AddError(issues, "attachmentsNotAllowedForDelete", "Delete submissions cannot include attachment descriptors.", path: "attachments");
-            }
-
-            return;
-        }
-
-        var attachmentFields = package.Fields
-            .Where(IsAttachmentField)
-            .Where(static field => !string.IsNullOrWhiteSpace(field.FieldId))
-            .ToArray();
-        var attachmentFieldIds = attachmentFields
-            .Select(static field => field.FieldId!)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var fieldPolicies = BuildAttachmentFieldPolicies(package.AttachmentPolicy);
-        var requiredAttachmentFields = attachmentFields
-            .Where(field => !FormXlsFormExpressions.IsEnabled(package) && field.Required ||
-                (fieldPolicies.TryGetValue(field.FieldId!, out var fieldPolicy) && fieldPolicy.Required))
-            .Select(static field => field.FieldId!)
-            .ToArray();
-
-        if (request.Attachments.Length == 0)
-        {
-            foreach (var fieldId in requiredAttachmentFields)
-            {
-                AddError(issues, "requiredAttachmentMissing", $"Required attachment field '{fieldId}' is missing.", fieldId);
-            }
-
-            return;
-        }
-
-        if (!package.SubmitPolicy.AllowAttachments || !package.AttachmentPolicy.Enabled)
-        {
-            AddError(issues, "attachmentsNotAllowed", "Attachments are not allowed by the published package.", path: "attachments");
-            return;
-        }
-
-        if (!ResourceSupportsAttachments(resource))
-        {
-            AddError(issues, "attachmentsNotSupported", $"Target layer '{resource.Metadata.Name}' does not support attachments.", path: "attachments");
-        }
-
-        var maxCount = package.AttachmentPolicy.MaxAttachmentsPerSubmission ?? _attachmentLimits.MaxAttachmentsPerFeature;
-        if (request.Attachments.Length > maxCount)
-        {
-            AddError(issues, "attachmentCountExceeded", $"Submission includes {request.Attachments.Length} attachments; maximum is {maxCount}.", path: "attachments");
-        }
-
-        long totalSize = 0;
-        foreach (var group in request.Attachments
-                     .Where(static attachment => !string.IsNullOrWhiteSpace(attachment.FieldId))
-                     .GroupBy(static attachment => attachment.FieldId!, StringComparer.OrdinalIgnoreCase))
-        {
-            switch (fieldPolicies.TryGetValue(group.Key, out var policy) ? policy.MaxCount : null)
-            {
-                case int fieldMaxCount when group.Count() > fieldMaxCount:
-                    AddError(
-                        issues,
-                        "attachmentFieldCountExceeded",
-                        $"Attachment field '{group.Key}' includes {group.Count()} attachments; maximum is {fieldMaxCount}.",
-                        group.Key);
-                    break;
-            }
-        }
-
-        foreach (var attachment in request.Attachments)
-        {
-            FormFieldAttachmentPolicy? fieldPolicy = null;
-            if (string.IsNullOrWhiteSpace(attachment.FieldId) || !attachmentFieldIds.Contains(attachment.FieldId))
-            {
-                AddError(issues, "attachmentFieldNotFound", $"Attachment field '{attachment.FieldId}' is not defined as an attachment field.", attachment.FieldId);
-            }
-            else
-            {
-                fieldPolicies.TryGetValue(attachment.FieldId, out fieldPolicy);
-            }
-
-            if (string.IsNullOrWhiteSpace(attachment.PartName))
-            {
-                AddError(issues, "attachmentPartNameRequired", "Attachment partName is required.", attachment.FieldId);
-            }
-
-            if (attachment.SizeBytes is long size)
-            {
-                totalSize += size;
-                var maxSize = package.AttachmentPolicy.MaxAttachmentBytes ?? _attachmentLimits.MaxAttachmentSize;
-                if (size <= 0 || size > maxSize)
-                {
-                    AddError(issues, "attachmentSizeInvalid", $"Attachment size must be between 1 and {maxSize} bytes.", attachment.FieldId);
-                }
-            }
-
-            if (!string.IsNullOrWhiteSpace(attachment.ContentType) &&
-                !AttachmentContentTypeAllowed(package.AttachmentPolicy, fieldPolicy, attachment.ContentType))
-            {
-                AddError(issues, "attachmentContentTypeNotAllowed", $"Attachment content type '{attachment.ContentType}' is not allowed.", attachment.FieldId);
-            }
-        }
-
-        foreach (var fieldId in requiredAttachmentFields.Where(fieldId =>
-            !request.Attachments.Any(attachment => string.Equals(attachment.FieldId, fieldId, StringComparison.OrdinalIgnoreCase))))
-        {
-            AddError(issues, "requiredAttachmentMissing", $"Required attachment field '{fieldId}' is missing.", fieldId);
-        }
-
-        var maxTotal = package.AttachmentPolicy.MaxTotalBytes ?? _attachmentLimits.MaxTotalAttachmentSize;
-        if (totalSize > maxTotal)
-        {
-            AddError(issues, "attachmentTotalSizeExceeded", $"Submission attachment total exceeds {maxTotal} bytes.", path: "attachments");
         }
     }
 

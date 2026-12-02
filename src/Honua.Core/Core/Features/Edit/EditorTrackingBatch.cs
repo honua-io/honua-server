@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Globalization;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 
@@ -37,6 +38,22 @@ public static class EditorTrackingBatch
                     : [.. feature.ExplicitAttributeRemovals.Where(name => !names.Contains(name))],
             };
         });
+
+    public static EditorTrackingStamp StoredCallerStamp(string? principalName, DateTimeOffset utcNow)
+        => new(principalName, field => StoredTimeValue(field, utcNow));
+
+    // Time-capable types only. Other types, including a 32-bit integer that cannot hold epoch
+    // milliseconds, stay unstamped rather than receiving a value nothing validates. An undeclared
+    // field takes the DateTime form. Exact timestamps are stored as canonical text after EnsureStorable.
+    public static object? StoredTimeValue(MetadataV2Field? field, DateTimeOffset utcNow) => field?.Type switch
+    {
+        null or MetadataV2FieldType.DateTime => utcNow.UtcDateTime,
+        MetadataV2FieldType.Date => DateOnly.FromDateTime(utcNow.UtcDateTime).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        MetadataV2FieldType.String or MetadataV2FieldType.TimestampOffset
+            => utcNow.ToString("O", CultureInfo.InvariantCulture),
+        MetadataV2FieldType.BigInteger or MetadataV2FieldType.Double => utcNow.ToUnixTimeMilliseconds(),
+        _ => null,
+    };
 
     public static FeatureEditBatch Stamp(MetadataV2Object resource, FeatureEditBatch batch, EditorTrackingStamp stamp)
         => resource.Editing is null ? batch : Map(batch, (feature, insert) =>
