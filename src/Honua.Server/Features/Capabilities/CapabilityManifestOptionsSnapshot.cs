@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Ai.Protocols.Mcp;
 using Honua.Core.Configuration;
 using Honua.Core.Features.ObjectStorage;
 using Honua.Core.Features.Alerts.Domain;
@@ -89,6 +90,30 @@ internal sealed class CapabilityManifestOptionsSnapshot
             SchemaVersion = deploymentProfile.SchemaVersion,
             EnabledCapabilities = deploymentProfile.EnabledCapabilities.ToArray()
         };
+    }
+
+    public IReadOnlySet<string> EnabledProtocolModules { get; private set; } =
+        Honua.Infrastructure.Hosting.ProtocolProfile.CompiledModules;
+
+    public bool McpEnabled { get; private set; } = true;
+
+    internal void ApplyRuntimeProtocols(IConfiguration configuration, McpOptions? mcpOptions)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        EnabledProtocolModules = Honua.Infrastructure.Hosting.ProtocolProfile.ResolveEnabledModules(configuration);
+        McpEnabled = mcpOptions?.Enabled ?? McpOptions.IsEnabled(configuration);
+    }
+
+    public bool IsProtocolModuleEnabled(string module) => EnabledProtocolModules.Contains(module);
+
+    public bool IsCapabilityEnabledByProtocols(string capabilityId)
+    {
+        if (!Honua.Infrastructure.Hosting.ProtocolProfile.IsCapabilityEnabled(EnabledProtocolModules, capabilityId))
+        {
+            return false;
+        }
+
+        return !string.Equals(capabilityId, "transport.mcp", StringComparison.Ordinal) || McpEnabled;
     }
 
     public Honua.Core.Features.FileImport.Abstractions.IBackgroundImportRunnerInfo? BackgroundImportRunner { get; }

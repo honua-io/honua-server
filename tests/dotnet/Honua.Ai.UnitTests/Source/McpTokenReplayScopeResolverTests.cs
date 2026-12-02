@@ -21,7 +21,7 @@ public sealed class McpTokenReplayScopeResolverTests
     [InlineData("/mcp/other", false)]
     [InlineData("/mcp-other", false)]
     [InlineData("/api/v1/studio/package-families", false)]
-    [InlineData("/.well-known/oauth-protected-resource/mcp", false)]
+    [InlineData("/.well-known/oauth-protected-resource/mcp/other", false)]
     public void Resolve_ModernHeaders_ClaimOnlyExactTransportPaths(string path, bool owned)
     {
         var context = ModernContext();
@@ -29,6 +29,22 @@ public sealed class McpTokenReplayScopeResolverTests
         var resolver = new McpTokenReplayScopeResolver();
         Assert.Equal(owned, resolver.OwnsRequest(context));
         Assert.Equal(owned ? TokenReplayScope.ReusableSurface("mcp", "validated-token") : TokenReplayScope.HttpApi,
+            resolver.ResolveScope(context, "validated-token"));
+    }
+
+    [UnitTheory]
+    [InlineData("/.well-known/oauth-protected-resource/mcp")]
+    [InlineData("/.well-known/oauth-protected-resource/mcp/")]
+    public void Resolve_ProtectedResourceMetadataPath_UsesIsolatedMetadataDiscoveryScope(string path)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Get;
+        context.Request.Path = path;
+        var resolver = new McpTokenReplayScopeResolver();
+
+        Assert.True(resolver.OwnsRequest(context));
+        Assert.Equal(
+            TokenReplayScope.MetadataDiscovery("mcp-metadata", "validated-token"),
             resolver.ResolveScope(context, "validated-token"));
     }
 

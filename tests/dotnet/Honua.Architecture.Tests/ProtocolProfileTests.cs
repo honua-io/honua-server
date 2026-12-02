@@ -205,7 +205,7 @@ public sealed class ProtocolProfileTests
     }
 
     [ArchitectureTest]
-    public void RuntimeRequest_ShouldRejectADifferentProfileAndUnknownModule()
+    public void RuntimeRequest_ShouldHonorNarrowedAllowlistAndRejectInvalidInputs()
     {
         ProtocolProfile.ValidateRuntime(Config());
         ProtocolProfile.ValidateRuntime(Config(("HONUA_PROTOCOL_PROFILE", "all")));
@@ -213,9 +213,18 @@ public sealed class ProtocolProfileTests
             "Protocols:Enabled",
             "geoservices,ogc-api,ogc-classic,odata,stac,sensorthings,scene,grpc,mcp")));
 
-        var narrowed = () => ProtocolProfile.ValidateRuntime(Config(("Protocols:Enabled", "odata,geoservices")));
-        narrowed.Should().Throw<InvalidOperationException>()
-            .WithMessage("*omits compiled module*narrowed allowlist*");
+        var narrowedConfig = Config(("Protocols:Enabled", "odata,geoservices"));
+        ProtocolProfile.ValidateRuntime(narrowedConfig);
+        ProtocolProfile.ResolveEnabledModules(narrowedConfig).Should().BeEquivalentTo(["odata", "geoservices"]);
+        ProtocolProfile.IsModuleEnabled(narrowedConfig, "odata").Should().BeTrue();
+        ProtocolProfile.IsModuleEnabled(narrowedConfig, "geoservices").Should().BeTrue();
+        ProtocolProfile.IsModuleEnabled(narrowedConfig, "stac").Should().BeFalse();
+        ProtocolProfile.IsModuleEnabled(narrowedConfig, "mcp").Should().BeFalse();
+
+        var arrayConfig = Config(("Protocols:Enabled:0", "ogc-api"), ("Protocols:Enabled:1", "stac"));
+        ProtocolProfile.ResolveEnabledModules(arrayConfig).Should().BeEquivalentTo(["ogc-api", "stac"]);
+        ProtocolProfile.IsCapabilityEnabled(ProtocolProfile.ResolveEnabledModules(arrayConfig), "serve.stac").Should().BeTrue();
+        ProtocolProfile.IsCapabilityEnabled(ProtocolProfile.ResolveEnabledModules(arrayConfig), "transport.mcp").Should().BeFalse();
 
         var mismatch = () => ProtocolProfile.ValidateRuntime(Config(("HONUA_PROTOCOL_PROFILE", "gsr")));
         mismatch.Should().Throw<InvalidOperationException>()

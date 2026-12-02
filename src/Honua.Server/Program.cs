@@ -1402,16 +1402,23 @@ if (serveApiDocs)
         options
             .WithTitle("Honua API Explorer")
             .WithTheme(ScalarTheme.BluePlanet)
-            .AddDocument("overview", "All protocols", "/docs/protocols.openapi.json", isDefault: true)
-            .AddDocument("features", "OGC API Features", "/openapi.json")
-            .AddDocument("coverages", "OGC API Coverages", "/ogc/coverages/openapi.json")
-            .AddDocument("tiles", "OGC API Tiles", "/ogc/tiles/openapi.json")
-            .AddDocument("maps", "OGC API Maps", "/ogc/maps/openapi.json")
-            .AddDocument("styles", "OGC API Styles", "/ogc/styles/openapi.json")
-            .AddDocument("processes", "OGC API Processes", "/ogc/processes/openapi.json")
-            .AddDocument("records", "OGC API Records", "/ogc/records/openapi.json")
-            .AddDocument("stac", "STAC API", "/stac/openapi.json")
-            .AddDocument("admin", "Admin API", "/api/v1/admin/openapi.json");
+            .AddDocument("overview", "All protocols", "/docs/protocols.openapi.json", isDefault: true);
+        if (Honua.Infrastructure.Hosting.ProtocolProfile.IsModuleEnabled(builder.Configuration, "ogc-api"))
+        {
+            options
+                .AddDocument("features", "OGC API Features", "/openapi.json")
+                .AddDocument("coverages", "OGC API Coverages", "/ogc/coverages/openapi.json")
+                .AddDocument("tiles", "OGC API Tiles", "/ogc/tiles/openapi.json")
+                .AddDocument("maps", "OGC API Maps", "/ogc/maps/openapi.json")
+                .AddDocument("styles", "OGC API Styles", "/ogc/styles/openapi.json")
+                .AddDocument("processes", "OGC API Processes", "/ogc/processes/openapi.json")
+                .AddDocument("records", "OGC API Records", "/ogc/records/openapi.json");
+        }
+        if (Honua.Infrastructure.Hosting.ProtocolProfile.IsModuleEnabled(builder.Configuration, "stac"))
+        {
+            options.AddDocument("stac", "STAC API", "/stac/openapi.json");
+        }
+        options.AddDocument("admin", "Admin API", "/api/v1/admin/openapi.json");
     }).WithMetadata(TenantIndependentControlPlaneMetadata.Instance);
 }
 
@@ -1518,16 +1525,29 @@ app.Use((context, next) =>
     return next(context);
 });
 
+var runtimeEnabledProtocols = Honua.Infrastructure.Hosting.ProtocolProfile.ResolveEnabledModules(builder.Configuration);
+var grpcSurfaceEnabled = runtimeEnabledProtocols.Contains("grpc");
+var mcpSurfaceEnabled = runtimeEnabledProtocols.Contains("mcp")
+    && (app.Services.GetService<Microsoft.Extensions.Options.IOptions<Honua.Ai.Protocols.Mcp.McpOptions>>()?.Value.Enabled ?? true);
+
 // Enable gRPC-Web for all gRPC services (before CORS and endpoint mapping)
 #if !HONUA_EXCLUDE_GRPC
-app.UseGrpcWeb(new GrpcWebOptions { DefaultEnabled = true });
+if (grpcSurfaceEnabled)
+{
+    app.UseGrpcWeb(new GrpcWebOptions { DefaultEnabled = true });
 
-// Record each gRPC call's grpc-status for the serving-latency sample while the gRPC-Web trailers
-// are still attached; the outer CorrelationIdMiddleware cannot see them.
-app.UseGrpcServingStatusCapture();
+    // Record each gRPC call's grpc-status for the serving-latency sample while the gRPC-Web trailers
+    // are still attached; the outer CorrelationIdMiddleware cannot see them.
+    app.UseGrpcServingStatusCapture();
+}
+#else
+_ = grpcSurfaceEnabled;
 #endif
 
-Honua.Ai.Protocols.Mcp.McpModernHttp.UseOriginValidation(app);
+if (mcpSurfaceEnabled)
+{
+    Honua.Ai.Protocols.Mcp.McpModernHttp.UseOriginValidation(app);
+}
 
 // Add CORS middleware before the exception handler so error responses (4xx/5xx) carry
 // Access-Control-Allow-Origin headers; otherwise browsers report every server error as
@@ -1539,12 +1559,18 @@ app.UseHonuaCors(app.Environment);
 // Add global exception handling middleware after request logging.
 app.UseGlobalExceptionHandling();
 
-// Emit the Esri/GeoServices error envelope for routing-level 404/405 (and
+// Emit the GeoServices error envelope for routing-level 404/405 (and
 // 406/415/501) terminations under /rest that would otherwise return a bodyless
 // status. Scoped to GeoServices paths so OGC/STAC/OData/admin contracts are
 // untouched. Runs after global exception handling so thrown exceptions keep their
 // existing protocol shaping and only status-only responses are re-shaped here.
-app.UseRestErrorEnvelope();
+// Skipped when GeoServices is disabled so unmatched /rest routes fail closed with 404.
+#if !HONUA_EXCLUDE_GEOSERVICES
+if (runtimeEnabledProtocols.Contains("geoservices"))
+{
+    app.UseRestErrorEnvelope();
+}
+#endif
 
 // Qualification gate stacks inject a serving fault here; without the setting this middleware is inert.
 Honua.Server.Features.HealthCheck.QualificationFaultExtensions.UseQualificationFault(app);
@@ -1610,7 +1636,10 @@ app.UseAnonymousImportPayloadClamp();
 // routing, or tenant status observes the request. The endpoint filter remains
 // defense-in-depth for non-standard hosting pipelines.
 #if !HONUA_EXCLUDE_MCP
-Honua.Ai.Protocols.Mcp.McpBearerAuthenticationEndpointExtensions.UseMcpBearerAuthentication(app);
+if (mcpSurfaceEnabled)
+{
+    Honua.Ai.Protocols.Mcp.McpBearerAuthenticationEndpointExtensions.UseMcpBearerAuthentication(app);
+}
 #endif
 
 // Audit enters after the bearer has been validated, so its actor context is the
@@ -1622,15 +1651,18 @@ app.UseHonuaAuditLog();
 // partitioned by source IP because there is no trusted actor/tenant. The branch
 // terminates before tenant context, schema routing, status checks, or endpoints.
 #if !HONUA_EXCLUDE_MCP
-app.UseWhen(
-    static context => Honua.Ai.Protocols.Mcp.McpBearerAuthenticationEndpointExtensions
-        .HasAuthenticationFailure(context),
-    static invalidBearer =>
-    {
-        invalidBearer.UseRateLimiting();
-        Honua.Ai.Protocols.Mcp.McpBearerAuthenticationEndpointExtensions
-            .UseMcpBearerAuthenticationRejection(invalidBearer);
-    });
+if (mcpSurfaceEnabled)
+{
+    app.UseWhen(
+        static context => Honua.Ai.Protocols.Mcp.McpBearerAuthenticationEndpointExtensions
+            .HasAuthenticationFailure(context),
+        static invalidBearer =>
+        {
+            invalidBearer.UseRateLimiting();
+            Honua.Ai.Protocols.Mcp.McpBearerAuthenticationEndpointExtensions
+                .UseMcpBearerAuthenticationRejection(invalidBearer);
+        });
+}
 #endif
 
 // Runs after every credential type is hydrated and before tenant, rate-limit, and authorization work.
@@ -1950,28 +1982,33 @@ app.MapCspViolationReportEndpoint();
 app.MapServerFeatureEndpoints();
 
 #if !HONUA_EXCLUDE_GRPC
-// Configure gRPC feature service endpoint (gRPC-Web enabled via middleware)
-app.MapGrpcService<Honua.Server.Features.Protocols.Grpc.HonuaFeatureService>();
-Honua.Server.Features.Protocols.Grpc.AttachmentDownloadEndpoints.MapAttachmentDownloadEndpoints(app);
-app.MapGrpcService<Honua.Geoprocessing.HonuaProcessService>();
-app.MapGrpcService<Honua.Server.Features.Spec.HonuaSpecService>()
-    .RequireAdminAuthorization()
-    .WithRouteAgentRule("/PlanSpec", "Changes nothing.");
-if (CapabilityFlagOptions.IsExperimentalEnabled(builder.Configuration, "scene.catalog"))
+if (grpcSurfaceEnabled)
 {
-    app.MapGrpcService<Honua.Scene.Grpc.HonuaSceneGrpcService>();
-}
-if (CapabilityFlagOptions.IsExperimentalEnabled(builder.Configuration, "serve.3d-tiles-scene"))
-{
-    app.MapGrpcService<Honua.Scene.Grpc.HonuaTileGrpcService>();
-}
-app.MapGrpcService<Honua.Scene.Grpc.HonuaElevationGrpcService>();
-app.MapGrpcHealthChecksService();
+    // Configure gRPC feature service endpoint (gRPC-Web enabled via middleware)
+    app.MapGrpcService<Honua.Server.Features.Protocols.Grpc.HonuaFeatureService>();
+    Honua.Server.Features.Protocols.Grpc.AttachmentDownloadEndpoints.MapAttachmentDownloadEndpoints(app);
+    app.MapGrpcService<Honua.Geoprocessing.HonuaProcessService>();
+    app.MapGrpcService<Honua.Server.Features.Spec.HonuaSpecService>()
+        .RequireAdminAuthorization()
+        .WithRouteAgentRule("/PlanSpec", "Changes nothing.");
+    if (runtimeEnabledProtocols.Contains("scene")
+        && CapabilityFlagOptions.IsExperimentalEnabled(builder.Configuration, "scene.catalog"))
+    {
+        app.MapGrpcService<Honua.Scene.Grpc.HonuaSceneGrpcService>();
+    }
+    if (runtimeEnabledProtocols.Contains("scene")
+        && CapabilityFlagOptions.IsExperimentalEnabled(builder.Configuration, "serve.3d-tiles-scene"))
+    {
+        app.MapGrpcService<Honua.Scene.Grpc.HonuaTileGrpcService>();
+    }
+    app.MapGrpcService<Honua.Scene.Grpc.HonuaElevationGrpcService>();
+    app.MapGrpcHealthChecksService();
 
-// Enable gRPC reflection for dev tooling (grpcurl, grpcui, Postman)
-if (app.Environment.IsDevelopment())
-{
-    app.MapGrpcReflectionService();
+    // Enable gRPC reflection for dev tooling (grpcurl, grpcui, Postman)
+    if (app.Environment.IsDevelopment())
+    {
+        app.MapGrpcReflectionService();
+    }
 }
 #endif
 

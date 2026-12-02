@@ -30,6 +30,12 @@ internal static class McpEndpointExtensions
     {
         ArgumentNullException.ThrowIfNull(endpoints);
 
+        var mcpOptions = endpoints.ServiceProvider.GetService<IOptions<McpOptions>>()?.Value;
+        if (mcpOptions is { Enabled: false })
+        {
+            return endpoints;
+        }
+
         endpoints.MapMcpProtectedResourceMetadata();
 
         endpoints.MapPost(RoutePath,
@@ -37,6 +43,7 @@ internal static class McpEndpointExtensions
             .AddEndpointFilter(ProtectedResourceChallengeFilter)
             .AddEndpointFilter(McpModernHttp.ValidateOriginAsync)
             .AddEndpointFilter(McpBearerAuthenticationEndpointExtensions.AuthenticateBearerAsync)
+            .AddEndpointFilter(McpBearerAuthenticationEndpointExtensions.RequireDiscoveryAuthenticationAsync)
             .WithDisplayName("MCP Operator Surface")
             .WithName("McpDataAccessSurface")
             .WithSummary("MCP JSON-RPC dispatcher for planning, execution, lifecycle, and results.")
@@ -48,6 +55,7 @@ internal static class McpEndpointExtensions
             .AddEndpointFilter(ProtectedResourceChallengeFilter)
             .AddEndpointFilter(McpModernHttp.ValidateOriginAsync)
             .AddEndpointFilter(McpBearerAuthenticationEndpointExtensions.AuthenticateBearerAsync)
+            .AddEndpointFilter(McpBearerAuthenticationEndpointExtensions.RequireDiscoveryAuthenticationAsync)
             .WithDisplayName("MCP Operator Surface (SSE stream)")
             .WithName("McpDataAccessSurfaceStream")
             .WithMetadata(LongLivedStreamEndpointMetadata.Instance)
@@ -60,6 +68,7 @@ internal static class McpEndpointExtensions
             .AddEndpointFilter(ProtectedResourceChallengeFilter)
             .AddEndpointFilter(McpModernHttp.ValidateOriginAsync)
             .AddEndpointFilter(McpBearerAuthenticationEndpointExtensions.AuthenticateBearerAsync)
+            .AddEndpointFilter(McpBearerAuthenticationEndpointExtensions.RequireDiscoveryAuthenticationAsync)
             .WithDisplayName("MCP Operator Surface (session termination)")
             .WithName("McpDataAccessSurfaceTerminate")
             .WithSummary("Terminates a legacy MCP session.")

@@ -316,132 +316,29 @@ internal static class FeatureRegistrationExtensions
     {
         ArgumentNullException.ThrowIfNull(endpoints);
 
-#if !HONUA_EXCLUDE_GEOSERVICES
-        endpoints.MapFeatureServerEndpoints();
-        endpoints.MapVersionManagementServerEndpoints();
-#endif
-        endpoints.MapCloudDemoEndpoints();
-#if !HONUA_EXCLUDE_GEOSERVICES
-        endpoints.MapGeocodingEndpoints();
-#endif
-        endpoints.MapFormPackageEndpoints();
-        endpoints.MapFieldReviewEndpoints();
-        endpoints.MapAssetProfileEndpoints();
-        endpoints.MapWorkTaskEndpoints();
-        endpoints.MapFieldExportEndpoints();
-        endpoints.MapCogEndpoints();
-        endpoints.MapMultidimensionalCoverageEndpoints();
-        endpoints.MapZarrEndpoints();
-#if !HONUA_EXCLUDE_GEOSERVICES
-        endpoints.MapGeoservicesCatalogEndpoints();
-        endpoints.MapSharingRestEndpoints();
-        endpoints.MapGeoServicesServerAdminEndpoints();
-        endpoints.MapImageServerEndpoints();
-        endpoints.MapMapServerEndpoints();
-        endpoints.MapVectorTileServerEndpoints();
-#endif
-#if !HONUA_EXCLUDE_OGC_CLASSIC
-        endpoints.MapOgcClassicEndpoints();
-#endif
-#if !HONUA_EXCLUDE_GEOSERVICES
-        endpoints.MapAttachmentEndpoints();
-#endif
-        endpoints.MapTileJsonEndpoints();
-        endpoints.MapTerrainEndpoints();
         var lifecycleConfiguration = endpoints.ServiceProvider.GetRequiredService<IConfiguration>();
+        var enabledProtocols = ProtocolProfile.ResolveEnabledModules(lifecycleConfiguration);
+        var mcpEnabled = enabledProtocols.Contains("mcp")
+            && (endpoints.ServiceProvider.GetService<Microsoft.Extensions.Options.IOptions<McpOptions>>()?.Value.Enabled ?? true);
+
+        MapCoreFeatureEndpoints(endpoints);
+        MapGeoServicesProtocolEndpoints(endpoints, enabledProtocols);
+        MapOgcApiProtocolEndpoints(endpoints, enabledProtocols);
+        MapClassicAndCatalogProtocolEndpoints(endpoints, enabledProtocols, lifecycleConfiguration);
 #if !HONUA_EXCLUDE_SCENE
-        if (CapabilityFlagOptions.IsExperimentalEnabled(lifecycleConfiguration, "scene.catalog"))
+        if (enabledProtocols.Contains("scene"))
         {
-            endpoints.MapSceneDiscoveryEndpoints();
-            endpoints.MapSceneDatasetEndpoints();
-        }
-        if (CapabilityFlagOptions.IsExperimentalEnabled(lifecycleConfiguration, "serve.3d-tiles-scene"))
-        {
-            endpoints.MapSceneEndpoints();
-            endpoints.MapSceneGenerationEndpoints();
-            endpoints.MapSceneIngestEndpoints();
-        }
-        if (CapabilityFlagOptions.IsExperimentalEnabled(lifecycleConfiguration, "serve.i3s-scene"))
-        {
-            endpoints.MapI3sSceneServerEndpoints();
-        }
-        endpoints.MapSceneWorkflowEndpoints();
-#else
-        _ = lifecycleConfiguration;
-#endif
-        endpoints.MapTravelTimeAreaEndpoints();
-        endpoints.MapNetworkDatasetAdminEndpoints();
-        endpoints.MapNetworkTopologyEditAdminEndpoints();
-        Honua.Server.Features.Admin.Routing.NetworkTopologyRebuildAdminEndpoints.MapNetworkTopologyRebuildAdminEndpoints(endpoints);
-        Honua.Server.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpoints.MapNetworkTopologyPromotionAdminEndpoints(endpoints);
-        endpoints.MapElevationEndpoints();
-        endpoints.MapSceneAnalysisEndpoints();
-        endpoints.MapVisibilityAnalysisEndpoints();
-#if !HONUA_EXCLUDE_SCENE
-        if (CapabilityFlagOptions.IsExperimentalEnabled(lifecycleConfiguration, "scene.bim-ingest"))
-        {
-            endpoints.MapSceneBimIngestEndpoints();
-        }
-        if (CapabilityFlagOptions.IsExperimentalEnabled(lifecycleConfiguration, "scene.pointcloud-ingest"))
-        {
-            endpoints.MapScenePointCloudIngestEndpoints();
+            MapSceneProtocolEndpoints(endpoints, lifecycleConfiguration);
+            MapSceneIngestProtocolEndpoints(endpoints, lifecycleConfiguration);
         }
 #endif
-        endpoints.MapPMTilesProxyEndpoints();
-        Honua.Server.Features.Protocols.Rasters.CogArtifacts.CogArtifactEndpoints.MapCogArtifactEndpoints(endpoints);
-        endpoints.MapStyleEndpoints();
-#if !HONUA_EXCLUDE_OGC_API
-        endpoints.MapOgcCoveragesEndpoints();
-        endpoints.MapEdrEndpoints();
-        endpoints.MapOgcFeaturesEndpoints();
-        endpoints.MapOgcMapsEndpoints();
-        endpoints.MapOgcStylesEndpoints();
-#endif
-        endpoints.MapGeoprocessingOutputArtifactEndpoints();
-#if !HONUA_EXCLUDE_OGC_API
-        endpoints.MapOgcProcessesEndpoints();
-        endpoints.MapOgcRecordsEndpoints();
-        endpoints.MapOgcTilesEndpoints();
-#endif
-#if !HONUA_EXCLUDE_OGC_CLASSIC
-        endpoints.MapWfs20Endpoints();
-        endpoints.MapWcs20Endpoints();
-#endif
-#if !HONUA_EXCLUDE_ODATA
-        endpoints.MapODataEndpoints();
-#endif
-#if !HONUA_EXCLUDE_GEOSERVICES
-        endpoints.MapGeometryServiceEndpoints();
-#endif
-#if !HONUA_EXCLUDE_STAC
-        endpoints.MapStacEndpoints();
-#endif
-#if !HONUA_EXCLUDE_SENSORTHINGS
-        // Experimental gate (PA-096/PA-103/PA-116/PA-145): SensorThings is off by default.
-        var staConfig = endpoints.ServiceProvider.GetRequiredService<IConfiguration>();
-        if (CapabilityFlagOptions.IsExperimentalEnabled(staConfig, "serve.sensorthings"))
-        {
-            endpoints.MapSensorThingsEndpoints();
-        }
-#endif
-        endpoints.MapStaticMapEndpoints();
-#if !HONUA_EXCLUDE_GEOSERVICES
-        endpoints.MapNAServerEndpoints();
-        endpoints.MapPrintingToolsEndpoints();
-        endpoints.MapSpatialAnalyticsRestEndpoints();
-        endpoints.MapSpatialAnalyticsOgcEndpoints();
-#endif
-        endpoints.MapDataEnrichmentEndpoints();
-#if !HONUA_EXCLUDE_GEOSERVICES
-        endpoints.MapGPServerEndpoints();
-#endif
-        endpoints.MapAnalysisContentEndpoints();
-        endpoints.MapTemporalHistoryEndpoints();
-        endpoints.MapTemporalHistorySliceEndpoints();
-        endpoints.MapAnalysisReporting();
-        endpoints.MapCapabilityManifestEndpoints();
 #if !HONUA_EXCLUDE_MCP
-        endpoints.MapMcpDataAccessSurface();
+        if (mcpEnabled)
+        {
+            endpoints.MapMcpDataAccessSurface();
+        }
+#else
+        _ = mcpEnabled;
 #endif
         endpoints.MapSpecGroundingEndpoints();
         endpoints.MapSpecEndpoints();
@@ -452,6 +349,172 @@ internal static class FeatureRegistrationExtensions
 
         return endpoints;
     }
+
+    private static void MapCoreFeatureEndpoints(IEndpointRouteBuilder endpoints)
+    {
+        endpoints.MapCloudDemoEndpoints();
+        endpoints.MapFormPackageEndpoints();
+        endpoints.MapFieldReviewEndpoints();
+        endpoints.MapAssetProfileEndpoints();
+        endpoints.MapWorkTaskEndpoints();
+        endpoints.MapFieldExportEndpoints();
+        endpoints.MapCogEndpoints();
+        endpoints.MapMultidimensionalCoverageEndpoints();
+        endpoints.MapZarrEndpoints();
+        endpoints.MapTileJsonEndpoints();
+        endpoints.MapTerrainEndpoints();
+        endpoints.MapTravelTimeAreaEndpoints();
+        endpoints.MapNetworkDatasetAdminEndpoints();
+        endpoints.MapNetworkTopologyEditAdminEndpoints();
+        Honua.Server.Features.Admin.Routing.NetworkTopologyRebuildAdminEndpoints.MapNetworkTopologyRebuildAdminEndpoints(endpoints);
+        Honua.Server.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpoints.MapNetworkTopologyPromotionAdminEndpoints(endpoints);
+        endpoints.MapElevationEndpoints();
+        endpoints.MapSceneAnalysisEndpoints();
+        endpoints.MapVisibilityAnalysisEndpoints();
+        endpoints.MapPMTilesProxyEndpoints();
+        Honua.Server.Features.Protocols.Rasters.CogArtifacts.CogArtifactEndpoints.MapCogArtifactEndpoints(endpoints);
+        endpoints.MapStyleEndpoints();
+        endpoints.MapGeoprocessingOutputArtifactEndpoints();
+        endpoints.MapStaticMapEndpoints();
+        endpoints.MapDataEnrichmentEndpoints();
+        endpoints.MapAnalysisContentEndpoints();
+        endpoints.MapTemporalHistoryEndpoints();
+        endpoints.MapTemporalHistorySliceEndpoints();
+        endpoints.MapAnalysisReporting();
+        endpoints.MapCapabilityManifestEndpoints();
+    }
+
+    private static void MapGeoServicesProtocolEndpoints(
+        IEndpointRouteBuilder endpoints,
+        IReadOnlySet<string> enabledProtocols)
+    {
+#if !HONUA_EXCLUDE_GEOSERVICES
+        if (!enabledProtocols.Contains("geoservices"))
+        {
+            return;
+        }
+
+        endpoints.MapFeatureServerEndpoints();
+        endpoints.MapVersionManagementServerEndpoints();
+        endpoints.MapGeocodingEndpoints();
+        endpoints.MapGeoservicesCatalogEndpoints();
+        endpoints.MapSharingRestEndpoints();
+        endpoints.MapGeoServicesServerAdminEndpoints();
+        endpoints.MapImageServerEndpoints();
+        endpoints.MapMapServerEndpoints();
+        endpoints.MapVectorTileServerEndpoints();
+        endpoints.MapAttachmentEndpoints();
+        endpoints.MapGeometryServiceEndpoints();
+        endpoints.MapNAServerEndpoints();
+        endpoints.MapPrintingToolsEndpoints();
+        endpoints.MapSpatialAnalyticsRestEndpoints();
+        endpoints.MapGPServerEndpoints();
+#else
+        _ = endpoints;
+        _ = enabledProtocols;
+#endif
+    }
+
+    private static void MapOgcApiProtocolEndpoints(
+        IEndpointRouteBuilder endpoints,
+        IReadOnlySet<string> enabledProtocols)
+    {
+#if !HONUA_EXCLUDE_OGC_API
+        if (!enabledProtocols.Contains("ogc-api"))
+        {
+            return;
+        }
+
+        endpoints.MapOgcCoveragesEndpoints();
+        endpoints.MapEdrEndpoints();
+        endpoints.MapOgcFeaturesEndpoints();
+        endpoints.MapOgcMapsEndpoints();
+        endpoints.MapOgcStylesEndpoints();
+        endpoints.MapOgcProcessesEndpoints();
+        endpoints.MapOgcRecordsEndpoints();
+        endpoints.MapOgcTilesEndpoints();
+#if !HONUA_EXCLUDE_GEOSERVICES
+        endpoints.MapSpatialAnalyticsOgcEndpoints();
+#endif
+#else
+        _ = endpoints;
+        _ = enabledProtocols;
+#endif
+    }
+
+    private static void MapClassicAndCatalogProtocolEndpoints(
+        IEndpointRouteBuilder endpoints,
+        IReadOnlySet<string> enabledProtocols,
+        IConfiguration configuration)
+    {
+#if !HONUA_EXCLUDE_OGC_CLASSIC
+        if (enabledProtocols.Contains("ogc-classic"))
+        {
+            endpoints.MapOgcClassicEndpoints();
+            endpoints.MapWfs20Endpoints();
+            endpoints.MapWcs20Endpoints();
+        }
+#endif
+#if !HONUA_EXCLUDE_ODATA
+        if (enabledProtocols.Contains("odata"))
+        {
+            endpoints.MapODataEndpoints();
+        }
+#endif
+#if !HONUA_EXCLUDE_STAC
+        if (enabledProtocols.Contains("stac"))
+        {
+            endpoints.MapStacEndpoints();
+        }
+#endif
+#if !HONUA_EXCLUDE_SENSORTHINGS
+        if (enabledProtocols.Contains("sensorthings")
+            && CapabilityFlagOptions.IsExperimentalEnabled(configuration, "serve.sensorthings"))
+        {
+            endpoints.MapSensorThingsEndpoints();
+        }
+#else
+        _ = configuration;
+#endif
+#if HONUA_EXCLUDE_OGC_CLASSIC && HONUA_EXCLUDE_ODATA && HONUA_EXCLUDE_STAC && HONUA_EXCLUDE_SENSORTHINGS
+        _ = endpoints;
+        _ = enabledProtocols;
+#endif
+    }
+
+#if !HONUA_EXCLUDE_SCENE
+    private static void MapSceneProtocolEndpoints(IEndpointRouteBuilder endpoints, IConfiguration configuration)
+    {
+        if (CapabilityFlagOptions.IsExperimentalEnabled(configuration, "scene.catalog"))
+        {
+            endpoints.MapSceneDiscoveryEndpoints();
+            endpoints.MapSceneDatasetEndpoints();
+        }
+        if (CapabilityFlagOptions.IsExperimentalEnabled(configuration, "serve.3d-tiles-scene"))
+        {
+            endpoints.MapSceneEndpoints();
+            endpoints.MapSceneGenerationEndpoints();
+            endpoints.MapSceneIngestEndpoints();
+        }
+        if (CapabilityFlagOptions.IsExperimentalEnabled(configuration, "serve.i3s-scene"))
+        {
+            endpoints.MapI3sSceneServerEndpoints();
+        }
+        endpoints.MapSceneWorkflowEndpoints();
+    }
+
+    private static void MapSceneIngestProtocolEndpoints(IEndpointRouteBuilder endpoints, IConfiguration configuration)
+    {
+        if (CapabilityFlagOptions.IsExperimentalEnabled(configuration, "scene.bim-ingest"))
+        {
+            endpoints.MapSceneBimIngestEndpoints();
+        }
+        if (CapabilityFlagOptions.IsExperimentalEnabled(configuration, "scene.pointcloud-ingest"))
+        {
+            endpoints.MapScenePointCloudIngestEndpoints();
+        }
+    }
+#endif
 
     // Calling module discovery and the direct feature registration registers the same services twice, so a host must pick one.
     public static IServiceCollection AddDiscoveredProtocolModules(

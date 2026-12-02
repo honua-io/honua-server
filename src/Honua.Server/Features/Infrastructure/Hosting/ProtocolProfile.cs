@@ -1,12 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Text.Json;
 using Honua.Core.Features.Capabilities;
 
 namespace Honua.Infrastructure.Hosting;
 
-// Runtime configuration cannot turn an excluded module back on, and a non-empty enabled list must name every compiled module.
+// Runtime configuration can narrow compiled modules via Protocols:Enabled, never turn an excluded module back on.
 internal static class ProtocolProfile
 {
     public const string Format = "honua.protocol-profile/v1";
@@ -81,6 +80,9 @@ internal static class ProtocolProfile
 
     public static IReadOnlySet<string> ExcludedContractNames { get; } = CreateExcludedContracts();
 
+    public static IReadOnlySet<string> CompiledModules { get; } =
+        new HashSet<string>(CompiledModuleNames(), StringComparer.Ordinal);
+
     public static bool IncludesModule(string module) => module switch
     {
         "geoservices" => IncludesGeoServices,
@@ -117,6 +119,27 @@ internal static class ProtocolProfile
                 "Supported profiles: gsr, ogc-api, ogc-api-classic, all.");
         }
 
+        _ = ResolveEnabledModules(configuration);
+
+        RejectExcludedExperimental(configuration, "sync.offline", IncludesGeoServices);
+        RejectExcludedExperimental(configuration, "serve.sensorthings", IncludesSensorThings);
+        RejectExcludedExperimental(configuration, "scene.catalog", IncludesScene);
+        RejectExcludedExperimental(configuration, "serve.3d-tiles-scene", IncludesScene);
+        RejectExcludedExperimental(configuration, "serve.i3s-scene", IncludesScene);
+        RejectExcludedExperimental(configuration, "scene.bim-ingest", IncludesScene);
+        RejectExcludedExperimental(configuration, "scene.pointcloud-ingest", IncludesScene);
+
+        var receiptPath = Path.Combine(AppContext.BaseDirectory, "honua-protocol-profile.json");
+        if (File.Exists(receiptPath))
+        {
+            ProtocolProfileReceipt.Check(Name, File.ReadAllText(receiptPath));
+        }
+    }
+
+    public static IReadOnlySet<string> ResolveEnabledModules(IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+
         var enabled = new HashSet<string>(StringComparer.Ordinal);
         foreach (var requestedModule in ReadEnabledModules(configuration))
         {
@@ -138,34 +161,22 @@ internal static class ProtocolProfile
             enabled.Add(canonical);
         }
 
-        if (enabled.Count > 0)
-        {
-            foreach (var compiled in CompiledModuleNames())
-            {
-                if (!enabled.Contains(compiled))
-                {
-                    throw new InvalidOperationException(
-                        $"Protocols:Enabled omits compiled module '{compiled}'. " +
-                        "A narrowed allowlist is rejected until registration can honor it. " +
-                        $"Omit Protocols:Enabled or list every module compiled into profile '{Name}'. " +
-                        "Supported modules: geoservices, ogc-api, ogc-classic, odata, stac, sensorthings, scene, grpc, mcp.");
-                }
-            }
-        }
+        return enabled.Count > 0 ? enabled : CompiledModules;
+    }
 
-        RejectExcludedExperimental(configuration, "sync.offline", IncludesGeoServices);
-        RejectExcludedExperimental(configuration, "serve.sensorthings", IncludesSensorThings);
-        RejectExcludedExperimental(configuration, "scene.catalog", IncludesScene);
-        RejectExcludedExperimental(configuration, "serve.3d-tiles-scene", IncludesScene);
-        RejectExcludedExperimental(configuration, "serve.i3s-scene", IncludesScene);
-        RejectExcludedExperimental(configuration, "scene.bim-ingest", IncludesScene);
-        RejectExcludedExperimental(configuration, "scene.pointcloud-ingest", IncludesScene);
+    public static bool IsModuleEnabled(IConfiguration configuration, string module)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentException.ThrowIfNullOrWhiteSpace(module);
+        return IncludesModule(module) && ResolveEnabledModules(configuration).Contains(module);
+    }
 
-        var receiptPath = Path.Combine(AppContext.BaseDirectory, "honua-protocol-profile.json");
-        if (File.Exists(receiptPath))
-        {
-            ProtocolProfileReceipt.Check(Name, File.ReadAllText(receiptPath));
-        }
+    public static bool IsCapabilityEnabled(IReadOnlySet<string> enabledModules, string capabilityId)
+    {
+        ArgumentNullException.ThrowIfNull(enabledModules);
+        ArgumentException.ThrowIfNullOrWhiteSpace(capabilityId);
+        var module = ModuleForCapability(capabilityId);
+        return module is null || (IncludesModule(module) && enabledModules.Contains(module));
     }
 
     internal static string? ModuleForCapability(string capabilityId)
@@ -330,66 +341,4 @@ internal static class ProtocolProfile
         };
         return canonical.Length > 0;
     }
-}
-
-internal static class ProtocolProfileReceipt
-{
-    public static void Check(string expectedProfile, string receiptJson)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(expectedProfile);
-        ArgumentException.ThrowIfNullOrWhiteSpace(receiptJson);
-
-        JsonDocument document;
-        try
-        {
-            document = JsonDocument.Parse(receiptJson);
-        }
-        catch (JsonException ex)
-        {
-            throw new InvalidOperationException("honua-protocol-profile.json is not valid JSON.", ex);
-        }
-
-        using (document)
-        {
-            var root = document.RootElement;
-            if (!root.TryGetProperty("format", out var formatNode)
-                || formatNode.GetString() != ProtocolProfile.Format)
-            {
-                throw new InvalidOperationException(
-                    $"honua-protocol-profile.json format is not {ProtocolProfile.Format}.");
-            }
-
-            var profile = root.TryGetProperty("profile", out var profileNode) ? profileNode.GetString() : null;
-            if (!string.Equals(profile, expectedProfile, StringComparison.Ordinal))
-            {
-                throw new InvalidOperationException(
-                    $"honua-protocol-profile.json profile is '{profile}' but '{expectedProfile}' was required. " +
-                    "Do not reuse a publish output or intermediate cache from a different protocol profile.");
-            }
-
-            if (!root.TryGetProperty("modules", out var modulesNode) || modulesNode.ValueKind != JsonValueKind.Array)
-            {
-                throw new InvalidOperationException("honua-protocol-profile.json is missing modules.");
-            }
-
-            var modules = modulesNode.EnumerateArray().Select(static item => item.GetString() ?? string.Empty).ToArray();
-            var expected = ExpectedModules(expectedProfile);
-            if (!modules.SequenceEqual(expected, StringComparer.Ordinal))
-            {
-                throw new InvalidOperationException(
-                    $"honua-protocol-profile.json modules [{string.Join(",", modules)}] do not match profile '{expectedProfile}' " +
-                    $"[{string.Join(",", expected)}].");
-            }
-        }
-    }
-
-    public static string[] ExpectedModules(string profile) => profile switch
-    {
-        "gsr" => ["geoservices"],
-        "ogc-api" => ["ogc-api"],
-        "ogc-api-classic" => ["ogc-api", "ogc-classic"],
-        "all" => ["geoservices", "ogc-api", "ogc-classic", "odata", "stac", "sensorthings", "scene", "grpc", "mcp"],
-        _ => throw new InvalidOperationException(
-            $"Unsupported protocol profile '{profile}'. Supported profiles: gsr, ogc-api, ogc-api-classic, all."),
-    };
 }

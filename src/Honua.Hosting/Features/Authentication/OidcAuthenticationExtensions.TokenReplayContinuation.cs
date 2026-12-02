@@ -80,7 +80,10 @@ public static partial class OidcAuthenticationExtensions
 
     internal readonly record struct TokenReplayPresentation(string TokenKey, DateTime ExpiresOn, TokenReplayScope Scope);
 
-    internal readonly record struct TokenReplayScope(string RegistrationValue, string? ContinuationMarker)
+    internal readonly record struct TokenReplayScope(
+        string RegistrationValue,
+        string? ContinuationMarker,
+        string? KeyPrefix = null)
     {
         public static TokenReplayScope HttpApi => new(HttpApiTokenReplayValue, null);
 
@@ -89,6 +92,9 @@ public static partial class OidcAuthenticationExtensions
 
         public static TokenReplayScope ReusableSurface(string surface, string validatedTokenFingerprint) =>
             new($"surface:{surface}:{validatedTokenFingerprint}", null);
+
+        public static TokenReplayScope MetadataDiscovery(string surface, string validatedTokenFingerprint) =>
+            new($"surface:{surface}:{validatedTokenFingerprint}", null, $"{surface}:");
 
         public bool CanBindContinuation => RegistrationValue == RegisteredTokenReplayValue;
     }
