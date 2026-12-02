@@ -6,6 +6,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -22,7 +23,16 @@ public sealed partial class WorkTaskCompletionTests
     {
         services.RemoveAll<IFeatureEditHooks>();
         services.AddSingleton<IFeatureEditHooks>(_editHooks);
+        services.RemoveAll<IOutboxCapabilityProvider>();
+        services.AddSingleton<IOutboxCapabilityProvider, TransactionalOutboxCapability>();
     }
+
+    private sealed class TransactionalOutboxCapability : IOutboxCapabilityProvider
+    {
+        public bool SupportsTransactionalOutbox => true;
+        public string? CapabilityLimitationDescription => null;
+    }
+
     [IntegrationTest]
     [Operation(Operations.Update)]
     [Endpoint("POST /api/v1/tasks/{taskId}/completion")]

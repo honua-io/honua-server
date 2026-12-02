@@ -51,8 +51,12 @@ with time-zone data and the same fonts and native libraries, and no ICU.
 
 Use the JIT full variant for additional stores: `nightly-jit-full`,
 `nightly-jit-<candidate-sha7>-full`, or a release's `-ecs-jit-full` tag. Pin the selected
-image by digest. Full includes DuckDB, SQL Server, MySQL, Oracle, Redshift, Snowflake,
-Databricks and the REST read-through backend. Oracle and Snowflake require the JIT
+image by digest. Full includes DuckDB, SQL Server, MySQL, Redshift, Snowflake,
+Databricks and the REST read-through backend. Oracle (`Honua.Oracle` /
+`Oracle.ManagedDataAccess.Core`) is excluded from all default builds and shipped images so
+distributions carry no proprietary Oracle assemblies; build with
+`--build-arg HONUA_STORE_PROFILE=full --build-arg HONUA_INCLUDE_ORACLE=true` (or
+`-p:HonuaIncludeOracle=true`) to opt in. Oracle and Snowflake require the JIT
 runtime; the full variant preserves that existing constraint. Both variants use the
 same source revision and workflow. The full variant retains the JIT image's existing
 support classification.
