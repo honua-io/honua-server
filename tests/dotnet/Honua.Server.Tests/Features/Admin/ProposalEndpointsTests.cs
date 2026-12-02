@@ -434,7 +434,9 @@ public sealed partial class ProposalEndpointsTests : IClassFixture<ProposalEndpo
         using var response = await human.ApproveAsync(proposal.ProposalId);
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
         _executor.ExecutionCount.Should().Be(0);
+        _notifier.ResolvedCount.Should().Be(0);
         var stored = await _proposalStore.GetAsync(proposal.ProposalId);
         stored!.Status.Should().Be(OperationProposalStatus.AwaitingApproval);
         stored.HumanApproval.Should().BeNull();
