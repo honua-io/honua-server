@@ -363,11 +363,13 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
     {
         try
         {
-            var (connection, transaction) = await _connectionProvider
-                .OpenTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken)
+            // Open a direct connection so waiting on FOR UPDATE behind an in-flight publish
+            // does not retain a QueryConcurrencyGate slot required by metadata projection.
+            await using var ownedConnection = new NpgsqlConnection(_connectionProvider.GetConnectionString());
+            await ownedConnection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var ownedTransaction = await ownedConnection
+                .BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken)
                 .ConfigureAwait(false);
-            await using var ownedConnection = connection;
-            await using var ownedTransaction = transaction;
 
             return await TryDeleteUnderLockAsync(ownedTransaction, connectionId, cancellationToken)
                 .ConfigureAwait(false);
