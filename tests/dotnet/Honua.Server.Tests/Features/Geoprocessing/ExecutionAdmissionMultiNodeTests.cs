@@ -714,7 +714,7 @@ public sealed class ExecutionAdmissionMultiNodeTests
             ],
             "Test"));
 
-    private static AnalysisPlan BufferPlan() => new()
+    internal static AnalysisPlan BufferPlan() => new()
     {
         PlanId = "plan-buffer",
         IntentId = "intent-buffer",
@@ -727,7 +727,7 @@ public sealed class ExecutionAdmissionMultiNodeTests
                 ProcessId = "geometry.buffer",
                 Inputs = new Dictionary<string, string>
                 {
-                    ["wkb"] = "AAAA",
+                    ["wkb"] = "AQEAAAAAAAAAAAAAAAAAAAAAAAAA",
                     ["srid"] = "4326",
                     ["distance"] = "100"
                 }
@@ -735,7 +735,7 @@ public sealed class ExecutionAdmissionMultiNodeTests
         ]
     };
 
-    private static AnalysisPlan WarpPlan() => new()
+    internal static AnalysisPlan WarpPlan() => new()
     {
         PlanId = "plan-warp",
         IntentId = "intent-warp",

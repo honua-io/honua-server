@@ -72,7 +72,7 @@ internal sealed partial class GeometryBufferJobExecutor : IProcessExecutor
             var reader = new WKBReader { HandleSRID = true };
             geometry = reader.Read(inputs.WkbBytes);
         }
-        catch (Exception ex) when (ex is ParseException or ArgumentException or IndexOutOfRangeException)
+        catch (Exception ex) when (ex is ParseException or ArgumentException or IndexOutOfRangeException or EndOfStreamException)
         {
             Log.InvalidWkb(_logger, job.OperationId, ex.Message);
             return JobExecutionResult.InvalidInput("Invalid buffer inputs: WKB payload could not be decoded.");
@@ -285,25 +285,50 @@ internal sealed partial class GeometryBufferJobExecutor : IProcessExecutor
             return false;
         }
 
-        byte[] wkbBytes;
+        var maxGeodesicMeters = geodesic ? GeodesicGeometryOperations.MaxGeodesicBufferMeters : (double?)null;
+        if (ValidateScaledBufferDistance(distance, metersPerUnit, maxGeodesicMeters) is { } scaleError)
+        {
+            error = scaleError;
+            return false;
+        }
+
+        var (wkbBytes, wkbError) = DecodeWkbPayload(wkb);
+        if (wkbError is not null)
+        {
+            error = wkbError;
+            return false;
+        }
+
+        inputs = new BufferInputs(wkbBytes!, srid, distance, geodesic, metersPerUnit);
+        return true;
+    }
+
+    private static string? ValidateScaledBufferDistance(double distance, double metersPerUnit, double? maxMeters)
+    {
+        var scaledDistance = distance * metersPerUnit;
+        if (!double.IsFinite(scaledDistance))
+        {
+            return "invalid input 'distance'; scaled distance overflows finite numeric range";
+        }
+
+        return maxMeters is { } limit && scaledDistance > limit
+            ? $"invalid input 'distance'; geodesic buffer distance exceeds maximum supported physical limit ({limit.ToString("0", CultureInfo.InvariantCulture)} meters)"
+            : null;
+    }
+
+    private static (byte[]? Bytes, string? Error) DecodeWkbPayload(string wkb)
+    {
         try
         {
-            wkbBytes = Convert.FromBase64String(wkb);
+            var bytes = Convert.FromBase64String(wkb);
+            return bytes.Length == 0
+                ? (null, "input 'wkb' decoded to zero bytes")
+                : (bytes, null);
         }
         catch (FormatException)
         {
-            error = "input 'wkb' is not valid base64";
-            return false;
+            return (null, "input 'wkb' is not valid base64");
         }
-
-        if (wkbBytes.Length == 0)
-        {
-            error = "input 'wkb' decoded to zero bytes";
-            return false;
-        }
-
-        inputs = new BufferInputs(wkbBytes, srid, distance, geodesic, metersPerUnit);
-        return true;
     }
 
     private static bool TryGetPrefixed(

@@ -170,6 +170,9 @@ public sealed class TokenValidationOptions
 
     // When the replay store is unreachable a token is refused, so single-use holds during a store outage; set false only to trade that guarantee for availability.
     public bool ReplayProtectionFailClosed { get; set; } = true;
+
+    // Minimum cooldown between on-demand JWKS refreshes triggered by an unknown signing key ID (kid) per issuer.
+    public TimeSpan UnknownKidRefreshCooldown { get; set; } = TimeSpan.FromSeconds(30);
 }
 
 public sealed class OktaProviderOptions

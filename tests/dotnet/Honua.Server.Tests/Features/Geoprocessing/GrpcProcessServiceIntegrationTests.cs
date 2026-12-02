@@ -204,7 +204,7 @@ public sealed class GrpcProcessServiceIntegrationTests : IAsyncLifetime
             Kind = "geoprocess"
         };
         step.Inputs["processId"] = new Proto.ParameterValue { StringValue = "geometry.buffer" };
-        step.Inputs["wkb"] = new Proto.ParameterValue { StringValue = "AAAA" };
+        step.Inputs["wkb"] = new Proto.ParameterValue { StringValue = "AQEAAAAAAAAAAAAAAAAAAAAAAAAA" };
         step.Inputs["srid"] = new Proto.ParameterValue { StringValue = "4326" };
         step.Inputs["distance"] = new Proto.ParameterValue { StringValue = "100" };
         plan.Steps.Add(step);

@@ -415,24 +415,36 @@ internal sealed class OgcMapsRenderingHandler
         }
     }
 
-    private static async Task<(RasterRenderCapacityLimiter.Lease? Lease, IResult? Error)> TryAcquireMapRenderLeaseAsync(
+    private static async Task<(RasterAdmissionLeaseScope? Lease, IResult? Error)> TryAcquireMapRenderLeaseAsync(
         HttpContext? context,
         (int Width, int Height) dimensions,
         CancellationToken cancellationToken)
     {
-        var limiter = context?.RequestServices.GetService<RasterRenderCapacityLimiter>();
-        if (limiter is null)
+        if (context is null)
         {
             return (null, null);
         }
 
-        var lease = await limiter.TryAcquireAsync(dimensions.Width, dimensions.Height, cancellationToken).ConfigureAwait(false);
-        return lease is null
-            ? (null, StandardErrorHelpers.CreateServiceUnavailable(
-                context!,
+        var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
+            .TryAcquireAsync(context, "ogc-maps.render", cancellationToken)
+            .ConfigureAwait(false);
+        if (heavyError is not null)
+        {
+            return (null, heavyError);
+        }
+
+        var limiter = context.RequestServices.GetService<RasterRenderCapacityLimiter>();
+        var scope = await RasterAdmissionLeaseScope.TryCombineWithRenderLimiterAsync(
+                (limiter, null, heavyLease),
+                dimensions,
+                cancellationToken)
+            .ConfigureAwait(false);
+        return scope is not null
+            ? (scope, null)
+            : (null, StandardErrorHelpers.CreateServiceUnavailable(
+                context,
                 RasterRenderCapacityLimiter.CapacityExceededMessage,
-                RasterRenderCapacityLimiter.RetryAfterSeconds))
-            : (lease, null);
+                RasterRenderCapacityLimiter.RetryAfterSeconds));
     }
 
     private static bool IsOgcApiMapsEnabled(MetadataV2Service? service)

@@ -51,45 +51,27 @@ internal static class KrigingGridInputs
             return false;
         }
 
-        var hasZField = !string.IsNullOrWhiteSpace(zField);
-        var field = zField?.Trim() ?? "";
-
+        var field = string.IsNullOrWhiteSpace(zField) ? null : zField.Trim();
+        var extent = CoordinateExtent.Empty;
         foreach (var feature in features)
         {
-            if (feature.Geometry is not Point point || point.IsEmpty)
+            var sampleResult = ReadSample(feature, field);
+            if (sampleResult.Error is not null)
             {
-                failure = "every 'points' feature must carry a non-empty Point geometry";
+                failure = sampleResult.Error;
+                samples.Clear();
                 return false;
             }
 
-            double value;
-            if (hasZField)
-            {
-                if (!TryReadAttribute(feature, field, out value))
-                {
-                    failure = $"feature is missing a finite numeric '{field}' attribute";
-                    return false;
-                }
-            }
-            else if (double.IsFinite(point.Coordinate.Z))
-            {
-                value = point.Coordinate.Z;
-            }
-            else
-            {
-                failure = "features carry no Z ordinate; supply 'zField' to name the attribute to interpolate";
-                return false;
-            }
+            extent = extent.Expand(sampleResult.Sample.X, sampleResult.Sample.Y);
+            samples.Add(sampleResult.Sample);
+        }
 
-            if (Math.Abs(value) > MaxAbsValue)
-            {
-                failure = $"sample value {value.ToString("R", CultureInfo.InvariantCulture)} exceeds the "
-                    + $"supported magnitude {MaxAbsValue.ToString("R", CultureInfo.InvariantCulture)}; "
-                    + "rescale the values (for example to different units) before interpolating";
-                return false;
-            }
-
-            samples.Add(new KrigingSample(point.X, point.Y, value));
+        if (!extent.HasFiniteSpan)
+        {
+            failure = "'points' coordinate extent exceeds finite bounds";
+            samples.Clear();
+            return false;
         }
 
         return true;
@@ -98,30 +80,123 @@ internal static class KrigingGridInputs
     public static KrigingGrid BuildGrid(IReadOnlyList<KrigingSample> samples, int width, int height)
     {
         ArgumentNullException.ThrowIfNull(samples);
+        var extent = ComputeFiniteExtent(samples).WithMinimumSpan();
+        if (!extent.HasFiniteSpan)
+        {
+            throw new ArgumentException("Kriging sample coordinate extent exceeds finite bounds.", nameof(samples));
+        }
 
-        double minX = double.MaxValue, maxX = double.MinValue;
-        double minY = double.MaxValue, maxY = double.MinValue;
+        return new KrigingGrid(
+            extent.MinX, extent.MinY, extent.SpanX / width, extent.SpanY / height, width, height);
+    }
+
+    private static (KrigingSample Sample, string? Error) ReadSample(IFeature feature, string? zField)
+    {
+        if (feature.Geometry is not Point point || point.IsEmpty)
+        {
+            return (default, "every 'points' feature must carry a non-empty Point geometry");
+        }
+
+        if (!double.IsFinite(point.X) || !double.IsFinite(point.Y))
+        {
+            return (default, "every 'points' feature must carry finite X and Y coordinates");
+        }
+
+        var (value, valueError) = ReadSampleValue(feature, point, zField);
+        if (valueError is not null)
+        {
+            return (default, valueError);
+        }
+
+        if (Math.Abs(value) > MaxAbsValue)
+        {
+            return (default, $"sample value {value.ToString("R", CultureInfo.InvariantCulture)} exceeds the "
+                + $"supported magnitude {MaxAbsValue.ToString("R", CultureInfo.InvariantCulture)}; "
+                + "rescale the values (for example to different units) before interpolating");
+        }
+
+        return (new KrigingSample(point.X, point.Y, value), null);
+    }
+
+    private static (double Value, string? Error) ReadSampleValue(IFeature feature, Point point, string? zField)
+    {
+        if (zField is not null)
+        {
+            return TryReadAttribute(feature, zField, out var attrValue)
+                ? (attrValue, null)
+                : (0d, $"feature is missing a finite numeric '{zField}' attribute");
+        }
+
+        return double.IsFinite(point.Coordinate.Z)
+            ? (point.Coordinate.Z, null)
+            : (0d, "features carry no Z ordinate; supply 'zField' to name the attribute to interpolate");
+    }
+
+    private static CoordinateExtent ComputeFiniteExtent(IReadOnlyList<KrigingSample> samples)
+    {
+        if (samples.Count == 0)
+        {
+            throw new ArgumentException("At least one sample is required to build a kriging grid.", nameof(samples));
+        }
+
+        var extent = CoordinateExtent.Empty;
         foreach (var sample in samples)
         {
-            minX = Math.Min(minX, sample.X);
-            maxX = Math.Max(maxX, sample.X);
-            minY = Math.Min(minY, sample.Y);
-            maxY = Math.Max(maxY, sample.Y);
+            if (!double.IsFinite(sample.X) || !double.IsFinite(sample.Y))
+            {
+                throw new ArgumentException("Kriging sample coordinates must be finite.", nameof(samples));
+            }
+
+            extent = extent.Expand(sample.X, sample.Y);
         }
 
-        if (maxX <= minX)
+        return extent;
+    }
+
+    private readonly record struct CoordinateExtent
+    {
+        public double MinX { get; init; }
+
+        public double MaxX { get; init; }
+
+        public double MinY { get; init; }
+
+        public double MaxY { get; init; }
+
+        public static CoordinateExtent Empty => new()
         {
-            minX -= 0.5d;
-            maxX += 0.5d;
-        }
+            MinX = double.MaxValue,
+            MaxX = double.MinValue,
+            MinY = double.MaxValue,
+            MaxY = double.MinValue,
+        };
 
-        if (maxY <= minY)
+        public double SpanX => MaxX - MinX;
+
+        public double SpanY => MaxY - MinY;
+
+        public bool HasFiniteSpan => double.IsFinite(SpanX) && double.IsFinite(SpanY);
+
+        public CoordinateExtent Expand(double x, double y) => new()
         {
-            minY -= 0.5d;
-            maxY += 0.5d;
-        }
+            MinX = Math.Min(MinX, x),
+            MaxX = Math.Max(MaxX, x),
+            MinY = Math.Min(MinY, y),
+            MaxY = Math.Max(MaxY, y),
+        };
 
-        return new KrigingGrid(minX, minY, (maxX - minX) / width, (maxY - minY) / height, width, height);
+        public CoordinateExtent WithMinimumSpan()
+        {
+            var (minX, maxX) = MaxX <= MinX ? (MinX - 0.5d, MaxX + 0.5d) : (MinX, MaxX);
+            var (minY, maxY) = MaxY <= MinY ? (MinY - 0.5d, MaxY + 0.5d) : (MinY, MaxY);
+            return new()
+            {
+                MinX = minX,
+                MaxX = maxX,
+                MinY = minY,
+                MaxY = maxY,
+            };
+        }
     }
 
     public static async Task WriteGridAsync(

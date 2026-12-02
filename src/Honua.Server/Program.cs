@@ -761,6 +761,7 @@ builder.Services.AddSingleton<IReadinessCheckService,
     Honua.Server.Features.HealthCheck.CoalescingReadinessCheckService>();
 builder.Services.AddSingleton<Honua.Server.Features.HealthCheck.DeepProbe>();
 Honua.Server.Features.HealthCheck.QualificationFaultExtensions.AddQualificationFault(builder.Services);
+builder.Services.AddReverseProxyDiagnostics();
 builder.Services.AddProductionHealthChecks(builder.Configuration);
 
 // Edition guardrail ladder: resolves DirectExecute/RequiresApproval/Blocked
@@ -1223,6 +1224,8 @@ if (forwardedHeadersEnabled)
     {
         context.Items[ClientCertificateHttpContextItems.OriginalProxyPeerIpAddress] =
             context.Connection.RemoteIpAddress;
+        context.RequestServices.GetService<Honua.Infrastructure.Helpers.ReverseProxyDiagnosticsTracker>()
+            ?.CapturePreForwardedHeaders(context);
         return next(context);
     });
     app.UseForwardedHeaders();
@@ -1233,6 +1236,7 @@ if (forwardedHeadersEnabled)
 app.UseSecurityHeaders();
 
 app.UseHostValidation();
+app.UseReverseProxyDiagnostics();
 
 // Add HTTPS redirection middleware to enforce HTTPS for all requests
 // This ensures API keys and sensitive data are never transmitted over HTTP

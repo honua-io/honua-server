@@ -330,8 +330,9 @@ internal sealed class InputValidationMiddleware
                || request.ContentLength.Value > PreAuthMaxFormBodyBytes);
 
     private static bool RequiresAnonymousFormCap(HttpContext context, Endpoint endpoint)
-        => endpoint.Metadata.GetMetadata<IAuthorizeData>() is not null
-           && endpoint.Metadata.GetMetadata<IAllowAnonymous>() is null
+        => (endpoint.Metadata.GetMetadata<HandlerAuthorizedEndpointMetadata>() is not null
+            || (endpoint.Metadata.GetMetadata<IAuthorizeData>() is not null
+                && endpoint.Metadata.GetMetadata<IAllowAnonymous>() is null))
            && !LimitsEnforcementMiddleware.HasCallerCredential(context);
 
     private static async Task ReadBoundedFormAsync(

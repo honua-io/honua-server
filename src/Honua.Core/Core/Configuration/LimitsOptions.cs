@@ -43,6 +43,8 @@ public class LimitsOptions
 
     public RasterAdmissionOptions Raster { get; set; } = new();
 
+    public HeavyWorkAdmissionOptions HeavyWork { get; set; } = new();
+
     public ReplicaLimits Replica { get; set; } = new();
 }
 

@@ -151,6 +151,7 @@ public sealed class GeometryProjectJobExecutorTests
         var result = await executor.ExecuteAsync(record, context, CancellationToken.None);
 
         result.Status.Should().Be(ExecutionJobStatus.Failed);
+        result.IsRetryable.Should().BeFalse();
         result.ErrorMessage.Should().Contain("not supported");
         result.ErrorMessage.Should().Contain("4269");
         await context.DidNotReceiveWithAnyArgs().PublishArtifactAsync(default!, default);

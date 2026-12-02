@@ -677,15 +677,17 @@ internal static class ProcessEndpoints
         }
         catch (GeoprocessingAdmissionException admissionEx)
         {
-            context.Response.Headers["Retry-After"] = admissionEx.RetryAfterSeconds.ToString();
+            context.Response.Headers["Retry-After"] =
+                admissionEx.RetryAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
             OgcProcessesLog.ExecutionRejectedByAdmission(
                 logger,
                 admissionEx.Outcome.ToString(),
                 admissionEx.DenyingDimension.ToString(),
                 admissionEx.PolicyRef);
+            var isThrottled = admissionEx.Outcome == ExecutionAdmissionOutcome.Throttled;
             return OgcProcessesResults.Error(
-                StatusCodes.Status503ServiceUnavailable,
-                "Service unavailable",
+                isThrottled ? StatusCodes.Status429TooManyRequests : StatusCodes.Status503ServiceUnavailable,
+                isThrottled ? "Too many requests" : "Service unavailable",
                 admissionEx.Message);
         }
         catch (GeoprocessingIdempotencyConflictException conflictEx)

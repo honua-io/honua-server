@@ -130,6 +130,28 @@ class AdvisoryConversionTests(unittest.TestCase):
             self.assertEqual(("critical", True, True), (adv3["severity"], adv3["cisaKev"], adv3["embargoed"]))
             self.assertIn("Listed in CISA KEV.", adv3["summary"])
 
+    def test_retained_ai_and_geoprocessing_modules_are_never_suppressed_as_not_affected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            trivy_path = _write_json(os.path.join(tmp, "retained.trivy.json"), {"Results": [{"Vulnerabilities": [
+                {"VulnerabilityID": "CVE-2026-81001", "Severity": "HIGH", "PkgName": "Honua.Ai",
+                 "InstalledVersion": "1.0.0", "FixedVersion": "1.0.1",
+                 "PkgIdentifier": {"PURL": "pkg:nuget/Honua.Ai@1.0.0"}},
+                {"VulnerabilityID": "CVE-2026-81002", "Severity": "CRITICAL", "PkgName": "Honua.Geoprocessing",
+                 "InstalledVersion": "1.0.0", "FixedVersion": "1.0.1",
+                 "PkgIdentifier": {"PURL": "pkg:nuget/Honua.Geoprocessing@1.0.0"}},
+            ]}]})
+            vex_path = _write_json(os.path.join(tmp, "vex.json"), {"statements": [
+                {"vulnerability": {"name": "CVE-2026-81001"}, "products": [{"@id": "pkg:nuget/Honua.Ai@1.0.0"}],
+                 "status": "not_affected", "justification": "component_not_present"},
+                {"vulnerability": {"name": "CVE-2026-81002"}, "products": [{"@id": "pkg:nuget/Honua.Geoprocessing@1.0.0"}],
+                 "status": "not_affected", "justification": "component_not_present"},
+            ]})
+            scope = conv.ReleaseScope(component=conv.DEFAULT_COMPONENT, digests=("sha256:aaaa1111",))
+            policy = conv.ScanPolicy(conv.load_vex_index(vex_path), frozenset(), scope)
+            advisories = conv.build_advisories([trivy_path], policy)
+            self.assertEqual(["CVE-2026-81002", "CVE-2026-81001"], [a["cveId"] for a in advisories])
+            self.assertTrue(all(a["vexStatus"] == "affected" for a in advisories))
+
 
 if __name__ == "__main__":
     unittest.main()

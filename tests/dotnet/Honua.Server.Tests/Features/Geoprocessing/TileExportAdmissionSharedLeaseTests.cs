@@ -347,46 +347,9 @@ public sealed class TileExportAdmissionSharedLeaseTests
             RetentionSeconds = 3600
         };
 
-    private static AnalysisPlan BufferPlan() => new()
-    {
-        PlanId = "plan-buffer",
-        IntentId = "intent-buffer",
-        Steps =
-        [
-            new AnalysisPlanStep
-            {
-                StepId = "step-1",
-                Kind = AnalysisPlanStepKind.Geoprocess,
-                ProcessId = "geometry.buffer",
-                Inputs = new Dictionary<string, string>
-                {
-                    ["wkb"] = "AAAA",
-                    ["srid"] = "4326",
-                    ["distance"] = "100"
-                }
-            }
-        ]
-    };
+    private static AnalysisPlan BufferPlan() => ExecutionAdmissionMultiNodeTests.BufferPlan();
 
-    private static AnalysisPlan WarpPlan() => new()
-    {
-        PlanId = "plan-warp",
-        IntentId = "intent-warp",
-        Steps =
-        [
-            new AnalysisPlanStep
-            {
-                StepId = "step-1",
-                Kind = AnalysisPlanStepKind.Geoprocess,
-                ProcessId = "gdal.gdalwarp",
-                Inputs = new Dictionary<string, string>
-                {
-                    ["source"] = "AAAA",
-                    ["targetSrs"] = "3857"
-                }
-            }
-        ]
-    };
+    private static AnalysisPlan WarpPlan() => ExecutionAdmissionMultiNodeTests.WarpPlan();
 
     private static string ScopeKey(ExecutionJobRecord job)
         => $"{job.Spec.Kind}:{ReadPartition(job) ?? "(default)"}";
