@@ -14,7 +14,7 @@ internal static class LicenseStatusResponseMapper
     {
         ArgumentNullException.ThrowIfNull(info);
 
-        var daysUntilExpiry = GetDaysUntilExpiry(info.ExpiresAt);
+        var daysUntilExpiry = info.DaysUntilExpiry ?? GetDaysUntilExpiry(info.ExpiresAt);
 
         return new LicenseStatusResponse
         {
@@ -26,6 +26,10 @@ internal static class LicenseStatusResponseMapper
             LicensedTo = info.LicensedTo,
             LicenseId = info.LicenseId,
             IssuedAt = info.IssuedAt,
+            LastVerifiedAt = info.LastVerifiedAt,
+            InGracePeriod = info.InGracePeriod,
+            GraceDeadline = info.GraceDeadline,
+            GraceReason = info.GraceReason,
             DaysUntilExpiry = daysUntilExpiry,
             ExpiryWarning = IsExpiryWarning(daysUntilExpiry, expiryWarningDays),
             Entitlements = info.Entitlements.Select(ToEntitlementResponse).ToList(),
@@ -50,6 +54,10 @@ internal static class LicenseStatusResponseMapper
             LicensedTo = status.LicensedTo,
             LicenseId = status.LicenseId,
             IssuedAt = status.IssuedAt,
+            LastVerifiedAt = status.LastVerifiedAt,
+            InGracePeriod = status.InGracePeriod,
+            GraceDeadline = status.GraceDeadline,
+            GraceReason = status.GraceReason,
             DaysUntilExpiry = daysUntilExpiry,
             ExpiryWarning = IsExpiryWarning(daysUntilExpiry, expiryWarningDays),
             Entitlements = (status.Entitlements ?? []).Select(ToEntitlementResponse).ToList(),

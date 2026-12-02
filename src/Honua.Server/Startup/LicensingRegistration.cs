@@ -7,7 +7,9 @@ using Honua.Core.Features.Licensing.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Extensions;
 using Honua.Infrastructure.Licensing;
+using Honua.Server.Features.HealthCheck;
 using Honua.Server.Features.Infrastructure.Configuration;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -49,6 +51,8 @@ internal static class LicensingRegistration
             }
         }
 
+        services.TryAddSingleton<LicenseDeepProbeCheck>();
+
         // Named HTTP clients for identity provider connectivity tests with resilience.
         services.AddResilientHttpClient(
             "IdentityProviderTest",
@@ -84,7 +88,8 @@ internal static class LicensingRegistration
             .AddAzureLicenseSecretResolver(services, configuration);
 #endif
 
-        services.AddSingleton<FileBackedLicenseService>();
+        services.TryAddSingleton<ILicenseAlertNotifier, Honua.Alerts.Ops.OpsLicenseAlertNotifier>();
+        services.AddSingleton(CreateFileBackedLicenseService);
         services.AddSingleton<ILicenseOperationPolicy>(sp =>
             sp.GetRequiredService<FileBackedLicenseService>());
         services.AddSingleton<ILicenseEntitlementService>(sp =>
@@ -96,6 +101,19 @@ internal static class LicensingRegistration
         services.AddHostedService(sp =>
             sp.GetRequiredService<FileBackedLicenseService>());
     }
+
+    private static FileBackedLicenseService CreateFileBackedLicenseService(IServiceProvider sp)
+        => new(
+            sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<LicenseOptions>>(),
+            sp.GetRequiredService<IEd25519Verifier>(),
+            new LicenseServiceCollaborators
+            {
+                Logger = sp.GetRequiredService<ILogger<FileBackedLicenseService>>(),
+                SecretResolvers = sp.GetServices<ILicenseContentSecretResolver>(),
+                TimeProvider = sp.GetService<TimeProvider>(),
+                AlertNotifier = sp.GetService<ILicenseAlertNotifier>(),
+                OptionsMonitor = sp.GetService<Microsoft.Extensions.Options.IOptionsMonitor<LicenseOptions>>(),
+            });
 
     // The dev-grant guard applies in every mode, including Disabled, and allows only the
     // Development and Test environments so a renamed production environment cannot use it.

@@ -275,6 +275,10 @@ public sealed class LicenseBlockedCredentialResponseCacheTests : IAsyncLifetime
     {
         public bool IsBlocked => true;
 
+        public bool InGracePeriod => false;
+
+        public DateTimeOffset? GraceDeadline => null;
+
         public CancellationToken OperationCancellation => CancellationToken.None;
     }
 }

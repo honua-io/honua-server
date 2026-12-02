@@ -250,6 +250,14 @@ internal static class HealthEndpoints
             context.Response.Headers[ReadinessReasonCodes.HeaderName] = reasonCode;
         }
 
+        if (result.Headers is not null)
+        {
+            foreach (var (name, value) in result.Headers)
+            {
+                context.Response.Headers[name] = value;
+            }
+        }
+
         await context.Response.WriteAsync(result.IsReady ? "Ready" : "Not Ready");
     }
 
