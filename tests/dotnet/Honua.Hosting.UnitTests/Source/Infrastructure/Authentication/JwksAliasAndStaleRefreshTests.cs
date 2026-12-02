@@ -31,7 +31,8 @@ public sealed class JwksAliasAndStaleRefreshTests
         var otherKey = new RsaSecurityKey(rsaOther) { KeyId = "other-1" };
 
         var azureKeys = new List<SecurityKey> { key1 };
-        var manager = CreateAliasedManager(azureKeys, otherKey);
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
+        var manager = CreateAliasedManager(azureKeys, otherKey, clock);
         var config = await manager.GetConfigurationAsync(CancellationToken.None);
 
         var parameters = CreateParameters([AzureV2Authority, AzureV1Issuer, OtherAuthority], manager, config);
@@ -42,7 +43,8 @@ public sealed class JwksAliasAndStaleRefreshTests
         (await handler.ValidateTokenAsync(v1Initial, parameters)).IsValid.Should().BeTrue();
         (await handler.ValidateTokenAsync(crossSigned, parameters)).IsValid.Should().BeFalse();
 
-        // Rotate Azure AD key and confirm v1 issuer alias triggers on-demand refresh cleanly.
+        // Advance past the cooldown triggered by the cross-signed unknown kid, then rotate Azure AD keys.
+        clock.Advance(TimeSpan.FromSeconds(31));
         azureKeys.Add(key2);
         var v1Rotated = CreateSignedToken(AzureV1Issuer, key2);
         (await handler.ValidateTokenAsync(v1Rotated, parameters)).IsValid.Should().BeTrue();
@@ -98,7 +100,8 @@ public sealed class JwksAliasAndStaleRefreshTests
 
     private static MultiAuthorityConfigurationManager CreateAliasedManager(
         List<SecurityKey> azureKeys,
-        SecurityKey otherKey)
+        SecurityKey otherKey,
+        TimeProvider clock)
         => new(
             [
                 new AuthoritySource
@@ -116,7 +119,7 @@ public sealed class JwksAliasAndStaleRefreshTests
             new JwksRefreshOptions
             {
                 UnknownKidRefreshCooldown = TimeSpan.FromSeconds(30),
-                TimeProvider = new MutableTimeProvider(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero)),
+                TimeProvider = clock,
                 Logger = NullLogger.Instance,
             });
 
