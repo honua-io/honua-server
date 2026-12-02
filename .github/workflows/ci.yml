@@ -1902,18 +1902,7 @@ jobs:
         id: raster-execution-proof
         timeout-minutes: 10
         run: |
-          image=$(sed -n 's/^ARG GDAL_BASE_IMAGE=//p' docker/worker-gdal/Dockerfile)
-          test -n "$image"
-          for attempt in 1 2 3; do
-            if docker pull "$image"; then
-              break
-            fi
-            if [[ "$attempt" -eq 3 ]]; then
-              echo "::error::Failed to pull GDAL image $image after 3 attempts" >&2
-              exit 1
-            fi
-            sleep "$((attempt * 5))"
-          done
+          scripts/ci/pull-gdal-proof-image.sh
           dotnet test tests/dotnet/Honua.Worker.Gdal.Tests/Honua.Worker.Gdal.Tests.csproj \
             --no-build --no-restore --configuration Release -maxcpucount:4 \
             --filter 'Category=RasterExecutionProof' \
@@ -3539,18 +3528,7 @@ jobs:
         id: server-execution-proof
         timeout-minutes: 10
         run: |
-          image=$(sed -n 's/^ARG GDAL_BASE_IMAGE=//p' docker/worker-gdal/Dockerfile)
-          test -n "$image"
-          for attempt in 1 2 3; do
-            if docker pull "$image"; then
-              break
-            fi
-            if [[ "$attempt" -eq 3 ]]; then
-              echo "::error::Failed to pull GDAL image $image after 3 attempts" >&2
-              exit 1
-            fi
-            sleep "$((attempt * 5))"
-          done
+          scripts/ci/pull-gdal-proof-image.sh
           dotnet test tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj \
             --no-build --no-restore --configuration Release -maxcpucount:4 \
             --filter 'Category=CopyFeaturesExecutionProof' \
