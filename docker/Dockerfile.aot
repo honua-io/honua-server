@@ -28,7 +28,7 @@ FROM ${DOTNET_RUNTIME_DEPS_FULL_IMAGE} AS chiseled-publisher-full
 
 # Recut the publisher's Ubuntu slices from the security archive (as the JIT Dockerfile does),
 # so libc and the package manifest track Ubuntu security fixes between publisher rebuilds.
-# The postgis profile keeps the plain slice set; full adds ICU and time zone data.
+# The full profile and the SQL Server opt-in include the ICU slices.
 FROM ${DOTNET_SDK_IMAGE} AS chiseled-rootfs
 ARG HONUA_STORE_PROFILE
 ARG HONUA_INCLUDE_SQLSERVER
