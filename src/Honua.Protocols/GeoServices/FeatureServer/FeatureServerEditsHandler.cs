@@ -268,20 +268,10 @@ internal sealed partial class FeatureServerEditsHandler(
                 }
             }
 
-            var handler = this;
-            if (ManagedWriteStorage.SourceTableOf(snapshot, publication) is not null)
+            var handler = await BindEditHandlerAsync(new(snapshot, service, publication), ambientTransaction, cancellationToken).ConfigureAwait(false);
+            if (handler is null)
             {
-                var store = ambientTransaction is null
-                    ? await new PublicationEditTarget(snapshot, service, publication)
-                        .ResolveSourceAsync(httpContext, cancellationToken).ConfigureAwait(false)
-                    : null;
-                if (store is null)
-                {
-                    return PublicationEditStore.Refusal(httpContext);
-                }
-
-                handler = new FeatureServerEditsHandler(
-                    dependencies with { FeatureReader = store.Reader, FeatureWriter = store.Writer }, _logger);
+                return PublicationEditStore.Refusal(httpContext);
             }
 
             // Resolve the authenticated principal once so owner-based edit policies
@@ -522,6 +512,22 @@ internal sealed partial class FeatureServerEditsHandler(
                 await _idempotencyStore.ReleaseAsync(releaseScope, releaseToken).ConfigureAwait(false);
             }
         }
+    }
+
+    private async Task<FeatureServerEditsHandler?> BindEditHandlerAsync(
+        PublicationEditTarget target, AmbientFeatureEditTransaction? ambient, CancellationToken cancellationToken)
+    {
+        if (ManagedWriteStorage.SourceTableOf(target.Snapshot, target.Publication) is null)
+        {
+            return this;
+        }
+        if (ambient is not null)
+        {
+            return null;
+        }
+        var store = await target.ResolveSourceAsync(_httpContextAccessor.HttpContext!, cancellationToken).ConfigureAwait(false);
+        return store is null ? null : new FeatureServerEditsHandler(
+            dependencies with { FeatureReader = store.Reader, FeatureWriter = store.Writer }, _logger);
     }
 
     private static IResult? ValidateEditLimits(ApplyEditsRequest request, Honua.Core.Configuration.EditLimits editLimits, HttpContext context)

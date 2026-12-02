@@ -134,20 +134,20 @@ public static class GeoServicesServerAdminEndpoints
             }
 
             var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
+            var writableSources = await FeatureServerEndpoints.ResolveWritableSourcesAsync(context,
+                visiblePairs.Select(pair => new PublicationEditTarget(snapshot, service, pair.Publication)),
+                context.RequestAborted).ConfigureAwait(false);
             var effectiveFeatureMetadata = FeatureServerEndpoints.MapServiceToResponseV2(
                 service,
                 visiblePairs,
-                snapshot,
+                new(snapshot, writableSources),
                 queryLimits,
                 supportsGeobufOutput: featureReader is IGeobufFeatureStore,
                 supportsAttachmentUploads: FeatureServerEndpoints.HasAttachmentSurface(context.RequestServices),
                 branchVersioningEnabled: branchVersioning,
                 versionManagementEnabled: versionManagement,
                 offlineSyncEnabled: CapabilityFlagOptions.IsExperimentalEnabled(
-                    context.RequestServices.GetRequiredService<IConfiguration>(), "sync.offline"),
-                writableSources: await FeatureServerEndpoints.ResolveWritableSourcesAsync(context,
-                    visiblePairs.Select(pair => new PublicationEditTarget(snapshot, service, pair.Publication)),
-                    context.RequestAborted).ConfigureAwait(false));
+                    context.RequestServices.GetRequiredService<IConfiguration>(), "sync.offline"));
             featureCapabilities = effectiveFeatureMetadata.Capabilities;
             allowGeometryUpdates = effectiveFeatureMetadata.AllowGeometryUpdates;
         }

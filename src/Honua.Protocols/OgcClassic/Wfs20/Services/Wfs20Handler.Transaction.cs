@@ -1343,12 +1343,13 @@ internal sealed partial class Wfs20Handler
                 "Transaction");
         }
 
-        return await BindTransactionStoreAsync(context, descriptor, editPublication, cancellationToken).ConfigureAwait(false);
+        return await BindTransactionStoreAsync(context, (descriptor, editPublication), cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<IResult?> BindTransactionStoreAsync(
-        HttpContext context, WfsFeatureTypeDescriptor descriptor, MetadataV2Layer editPublication, CancellationToken cancellationToken)
+        HttpContext context, (WfsFeatureTypeDescriptor Descriptor, MetadataV2Layer EditPublication) target, CancellationToken cancellationToken)
     {
+        var (descriptor, editPublication) = target;
         if (ManagedWriteStorage.SourceTableOf(descriptor.Snapshot, editPublication) is null &&
             ManagedWriteStorage.SourceTableOf(descriptor.Snapshot, descriptor.Publication) is null)
         {

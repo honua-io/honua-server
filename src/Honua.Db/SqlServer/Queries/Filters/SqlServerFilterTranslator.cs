@@ -27,27 +27,6 @@ internal sealed class SqlServerFilterTranslator(SqlServerLayerMapping? mapping =
             };
         }
 
-        var op = binary.Operator switch
-        {
-            BinaryOperator.And => "AND",
-            BinaryOperator.Or => "OR",
-            BinaryOperator.Equal => "=",
-            BinaryOperator.NotEqual => "<>",
-            BinaryOperator.LessThan => "<",
-            BinaryOperator.LessThanOrEqual => "<=",
-            BinaryOperator.GreaterThan => ">",
-            BinaryOperator.GreaterThanOrEqual => ">=",
-            BinaryOperator.In => "IN",
-            BinaryOperator.NotIn => "NOT IN",
-            BinaryOperator.Like => "LIKE",
-            BinaryOperator.NotLike => "NOT LIKE",
-            BinaryOperator.Add => "+",
-            BinaryOperator.Subtract => "-",
-            BinaryOperator.Multiply => "*",
-            BinaryOperator.Divide => "/",
-            BinaryOperator.Modulo => "%",
-            _ => throw new NotSupportedException($"Unsupported SQL Server binary operator '{binary.Operator}'.")
-        };
         var left = TranslateExpression(binary.Left, context);
         var right = TranslateExpression(binary.Right, context);
         if (binary.Operator is BinaryOperator.Like or BinaryOperator.NotLike)
@@ -56,8 +35,30 @@ internal sealed class SqlServerFilterTranslator(SqlServerLayerMapping? mapping =
             right = $"REPLACE({right}, N'[', N'[[]')";
             left = $"{left} COLLATE Latin1_General_100_BIN2";
         }
-        return $"({left} {op} {right})";
+        return $"({left} {OperatorToken(binary.Operator)} {right})";
     }
+
+    private static string OperatorToken(BinaryOperator op) => op switch
+    {
+        BinaryOperator.And => "AND",
+        BinaryOperator.Or => "OR",
+        BinaryOperator.Equal => "=",
+        BinaryOperator.NotEqual => "<>",
+        BinaryOperator.LessThan => "<",
+        BinaryOperator.LessThanOrEqual => "<=",
+        BinaryOperator.GreaterThan => ">",
+        BinaryOperator.GreaterThanOrEqual => ">=",
+        BinaryOperator.In => "IN",
+        BinaryOperator.NotIn => "NOT IN",
+        BinaryOperator.Like => "LIKE",
+        BinaryOperator.NotLike => "NOT LIKE",
+        BinaryOperator.Add => "+",
+        BinaryOperator.Subtract => "-",
+        BinaryOperator.Multiply => "*",
+        BinaryOperator.Divide => "/",
+        BinaryOperator.Modulo => "%",
+        _ => throw new NotSupportedException($"Unsupported SQL Server binary operator '{op}'.")
+    };
 
     protected override string TranslateUnary(UnaryExpression unary, FilterTranslationContext context)
     {

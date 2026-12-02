@@ -71,9 +71,9 @@ public sealed class ManagedWriteStorageTests
         var snapshot = Snapshot();
         var publication = Publication(snapshot, "p-src");
         var service = snapshot.Graph.Services.Single();
-        ManagedWriteStorage.WithoutUnservableEdits(snapshot, service, publication, new HashSet<string> { "p-src" })
+        new PublicationEditAvailability(snapshot, new HashSet<string> { "p-src" }).Project(service, publication)
             .Should().BeSameAs(publication);
-        ManagedWriteStorage.WithoutUnservableEdits(snapshot, service, publication, new HashSet<string> { "p-man" })
+        new PublicationEditAvailability(snapshot, new HashSet<string> { "p-man" }).Project(service, publication)
             .Capabilities.Should().Equal("Query");
     }
 

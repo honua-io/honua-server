@@ -12,27 +12,81 @@ using Microsoft.Data.SqlClient;
 
 namespace Honua.Db.SqlServer.Features.FeatureStore.Services;
 
-internal sealed class SqlServerRowEditor(
-    SqlConnection connection, SqlTransaction transaction, int timeout, SqlServerLayerMapping mapping,
-    IReadOnlyList<string> attributes, SqlFragment? policy)
+internal sealed record SqlServerEditLayer(SqlServerLayerMapping Mapping, IReadOnlyList<string> Attributes, SqlFragment? Policy);
+
+internal sealed record SqlServerEditOptions(int CommandTimeout, ImmutableArray<FeatureEditPrecondition> Preconditions);
+
+internal sealed class SqlServerRowEditor(SqlTransaction transaction, SqlServerEditOptions options, SqlServerEditLayer layer)
 {
-    private string VisibleRow => $"{mapping.QuotedPrimaryKeyColumn} = @id" +
-        (policy == null ? string.Empty : $" AND ({policy.Sql})");
+    private string VisibleRow => $"{layer.Mapping.QuotedPrimaryKeyColumn} = @id" +
+        (layer.Policy == null ? string.Empty : $" AND ({layer.Policy.Sql})");
 
     internal async Task<EditOperationResult> ApplyAsync(
-        FeatureEditOperation operation, ImmutableArray<FeatureEditPrecondition> preconditions, CancellationToken ct)
+        FeatureEditOperation operation, CancellationToken ct)
     {
-        var create = operation.Kind == FeatureEditOperationKind.Create;
+        var id = GetObjectId(operation);
+        if (await CheckPreconditionsAsync(operation, ct) is { } earlyResult)
+        {
+            return earlyResult;
+        }
         var delete = operation.Kind == FeatureEditOperationKind.Delete;
-        var id = operation.ObjectId ?? operation.Feature?.Id ?? throw new ArgumentException("The edit has no object ID.");
-        foreach (var precondition in preconditions)
+        await using var command = CreateCommand(id);
+        var key = layer.Mapping.QuotedPrimaryKeyColumn;
+        var table = layer.Mapping.QuotedTableReference;
+        var output = $"OUTPUT {(delete ? "DELETED" : "INSERTED")}.{key} INTO @edited";
+        string sql;
+        if (delete)
+        {
+            sql = $"DELETE FROM {table} {output} WHERE {VisibleRow}";
+        }
+        else
+        {
+            var columns = BuildValues(command, operation);
+            if (columns == null)
+            {
+                return EditOperationResult.Failure("The edit contains an invalid column or value.");
+            }
+            if (operation.Kind == FeatureEditOperationKind.Update && columns.Count == 0)
+            {
+                return await ReadLockedAsync(id, ct) == null ? Unavailable(id) : EditOperationResult.Success(id);
+            }
+            sql = operation.Kind == FeatureEditOperationKind.Create
+                ? InsertStatement(columns, output)
+                : UpdateStatement(columns, output);
+        }
+
+        command.CommandText = $"DECLARE @edited TABLE (id bigint); {sql}; SELECT id FROM @edited;";
+        return await ExecuteCheckedAsync(command, operation, ct);
+    }
+
+    private string InsertStatement(Dictionary<string, string> columns, string output)
+    {
+        var table = layer.Mapping.QuotedTableReference;
+        return columns.Count == 0 ? $"INSERT INTO {table} {output} DEFAULT VALUES"
+            : $"INSERT INTO {table} ({string.Join(", ", columns.Keys)}) {output} VALUES ({string.Join(", ", columns.Values)})";
+    }
+
+    private string UpdateStatement(Dictionary<string, string> columns, string output)
+    {
+        var assignments = string.Join(", ", columns.Select(pair => $"{pair.Key} = {pair.Value}"));
+        return $"UPDATE {layer.Mapping.QuotedTableReference} SET {assignments} {output} WHERE {VisibleRow}";
+    }
+
+    private static long GetObjectId(FeatureEditOperation operation) =>
+        operation.ObjectId ?? operation.Feature?.Id ?? throw new ArgumentException("The edit has no object ID.");
+
+    private async Task<EditOperationResult?> CheckPreconditionsAsync(
+        FeatureEditOperation operation, CancellationToken ct)
+    {
+        var id = GetObjectId(operation);
+        foreach (var precondition in options.Preconditions)
         {
             if (precondition.ObjectId != id)
             {
                 continue;
             }
             var current = await ReadLockedAsync(id, ct);
-            if (precondition.ExpectedRowAbsent && current == null && delete)
+            if (precondition.ExpectedRowAbsent && current == null && operation.Kind == FeatureEditOperationKind.Delete)
             {
                 return EditOperationResult.Success(id);
             }
@@ -42,54 +96,24 @@ internal sealed class SqlServerRowEditor(
                 return EditOperationResult.PreconditionFailed(id);
             }
         }
+        return null;
+    }
 
-        await using var command = CreateCommand(id);
-        var key = mapping.QuotedPrimaryKeyColumn;
-        var table = mapping.QuotedTableReference;
-        var output = $"OUTPUT {(delete ? "DELETED" : "INSERTED")}.{key} INTO @edited";
-        string sql;
-        if (delete)
-        {
-            sql = $"DELETE FROM {table} {output} WHERE {VisibleRow}";
-        }
-        else
-        {
-            var feature = operation.Feature ?? throw new ArgumentException("The edit has no feature.");
-            var columns = BuildValues(command, feature, create);
-            if (columns == null)
-            {
-                return EditOperationResult.Failure("The edit contains an invalid column or value.");
-            }
-            if (create)
-            {
-                sql = columns.Count == 0 ? $"INSERT INTO {table} {output} DEFAULT VALUES"
-                    : $"INSERT INTO {table} ({string.Join(", ", columns.Keys)}) {output} VALUES ({string.Join(", ", columns.Values)})";
-            }
-            else if (columns.Count == 0)
-            {
-                return await ReadLockedAsync(id, ct) == null ? Unavailable(id) : EditOperationResult.Success(id);
-            }
-            else
-            {
-                var assignments = string.Join(", ", columns.Select(pair => $"{pair.Key} = {pair.Value}"));
-                sql = $"UPDATE {table} SET {assignments} {output} WHERE {VisibleRow}";
-            }
-        }
-
-        command.CommandText = $"DECLARE @edited TABLE (id bigint); {sql}; SELECT id FROM @edited;";
+    private async Task<EditOperationResult> ExecuteCheckedAsync(SqlCommand command, FeatureEditOperation operation, CancellationToken ct)
+    {
         var result = await command.ExecuteScalarAsync(ct);
         if (result is null or DBNull)
         {
-            return Unavailable(id);
+            return Unavailable(GetObjectId(operation));
         }
         var editedId = Convert.ToInt64(result, CultureInfo.InvariantCulture);
-        if (!delete && policy != null)
+        if (operation.Kind != FeatureEditOperationKind.Delete && layer.Policy != null)
         {
             command.Parameters["@id"].Value = editedId;
-            command.CommandText = $"SELECT 1 FROM {table} WITH (UPDLOCK,HOLDLOCK) WHERE {VisibleRow}";
+            command.CommandText = $"SELECT 1 FROM {layer.Mapping.QuotedTableReference} WITH (UPDLOCK,HOLDLOCK) WHERE {VisibleRow}";
             if (await command.ExecuteScalarAsync(ct) == null)
             {
-                return Unavailable(id);
+                return Unavailable(GetObjectId(operation));
             }
         }
         return EditOperationResult.Success(editedId);
@@ -100,15 +124,15 @@ internal sealed class SqlServerRowEditor(
 
     private SqlCommand CreateCommand(long id)
     {
-        var command = connection.CreateCommand();
+        var command = transaction.Connection!.CreateCommand();
         command.Transaction = transaction;
-        command.CommandTimeout = timeout;
+        command.CommandTimeout = options.CommandTimeout;
         command.Parameters.Add("@id", SqlDbType.BigInt).Value = id;
-        if (policy != null)
+        if (layer.Policy != null)
         {
-            for (var index = 0; index < policy.Parameters.Count; ++index)
+            for (var index = 0; index < layer.Policy.Parameters.Count; ++index)
             {
-                command.Parameters.AddWithValue("@p" + index.ToString(CultureInfo.InvariantCulture), policy.Parameters[index] ?? DBNull.Value);
+                command.Parameters.AddWithValue("@p" + index.ToString(CultureInfo.InvariantCulture), layer.Policy.Parameters[index] ?? DBNull.Value);
             }
         }
         return command;
@@ -117,38 +141,33 @@ internal sealed class SqlServerRowEditor(
     private async Task<Feature?> ReadLockedAsync(long id, CancellationToken ct)
     {
         await using var command = CreateCommand(id);
-        var columns = attributes.Select(SqlServerIdentifier.QuoteAttribute);
-        var geometry = mapping.QuotedGeometryColumn is { } name ? $"{name}.STAsBinary()" : "NULL";
-        command.CommandText = $"SELECT {string.Join(", ", columns.Prepend(geometry))} FROM {mapping.QuotedTableReference} WITH (UPDLOCK,HOLDLOCK) WHERE {VisibleRow}";
+        var columns = layer.Attributes.Select(SqlServerIdentifier.QuoteAttribute);
+        var geometry = layer.Mapping.QuotedGeometryColumn is { } name ? $"{name}.STAsBinary()" : "NULL";
+        command.CommandText = $"SELECT {string.Join(", ", columns.Prepend(geometry))} FROM {layer.Mapping.QuotedTableReference} WITH (UPDLOCK,HOLDLOCK) WHERE {VisibleRow}";
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct))
         {
             return null;
         }
         var values = ImmutableDictionary.CreateBuilder<string, object?>();
-        for (var index = 0; index < attributes.Count; ++index)
+        for (var index = 0; index < layer.Attributes.Count; ++index)
         {
-            values[attributes[index]] = reader.IsDBNull(index + 1) ? null : reader.GetValue(index + 1);
+            values[layer.Attributes[index]] = reader.IsDBNull(index + 1) ? null : reader.GetValue(index + 1);
         }
         return Feature.Create(id, reader.IsDBNull(0) ? null : (byte[])reader.GetValue(0), values.ToImmutable());
     }
 
-    private Dictionary<string, string>? BuildValues(SqlCommand command, Feature feature, bool create)
+    private Dictionary<string, string>? BuildValues(SqlCommand command, FeatureEditOperation operation)
     {
-        var columns = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var values = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-        foreach (var pair in feature.Attributes)
+        var feature = operation.Feature ?? throw new ArgumentException("The edit has no feature.");
+        var create = operation.Kind == FeatureEditOperationKind.Create;
+        var values = GetAttributeValues(feature);
+        if (values == null)
         {
-            if (string.Equals(pair.Key, mapping.PrimaryKeyColumn, StringComparison.OrdinalIgnoreCase))
-            {
-                continue; // The protocol has already resolved the object ID.
-            }
-            if (!attributes.Contains(pair.Key, StringComparer.OrdinalIgnoreCase) || !values.TryAdd(pair.Key, pair.Value))
-            {
-                return null;
-            }
+            return null;
         }
-        foreach (var name in attributes)
+        var columns = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in layer.Attributes)
         {
             if (!values.TryGetValue(name, out var raw) &&
                 (create || ((feature.PreserveOmittedMaskedAttributes ||
@@ -163,29 +182,48 @@ internal sealed class SqlServerRowEditor(
         }
         if (create && feature.Id > 0)
         {
-            columns.Add(mapping.QuotedPrimaryKeyColumn, "@id");
+            columns.Add(layer.Mapping.QuotedPrimaryKeyColumn, "@id");
         }
-        if (mapping.QuotedGeometryColumn is { } geo && (feature.Geometry != null || (!create && !feature.PreserveOmittedGeometry)))
+        if (layer.Mapping.QuotedGeometryColumn is { } geo && (feature.Geometry != null || (!create && !feature.PreserveOmittedGeometry)))
         {
-            if (feature.Geometry == null)
-            {
-                columns.Add(geo, "NULL");
-            }
-            else
-            {
-                var wkb = mapping.GeometryColumnType == SqlServerGeometryColumnType.Geography
-                    ? SqlServerGeographyWinding.NormalizeToCcwExterior(feature.Geometry)
-                    : SqlServerGeographyWinding.NormalizeToPlainWkb(feature.Geometry);
-                command.Parameters.Add("@shape", SqlDbType.VarBinary, -1).Value = WkbSridNormalizer.RemoveEmbeddedSrid(wkb);
-                command.Parameters.Add("@srid", SqlDbType.Int).Value = mapping.Srid ?? 0;
-                columns.Add(geo, $"{mapping.GeometryTypeToken}::STGeomFromWKB(@shape,@srid)");
-            }
+            columns.Add(geo, BindGeometry(command, feature.Geometry));
         }
         else if (feature.Geometry != null)
         {
             return null;
         }
         return columns;
+    }
+
+    private Dictionary<string, object?>? GetAttributeValues(Feature feature)
+    {
+        var values = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in feature.Attributes)
+        {
+            if (string.Equals(pair.Key, layer.Mapping.PrimaryKeyColumn, StringComparison.OrdinalIgnoreCase))
+            {
+                continue; // The protocol has already resolved the object ID.
+            }
+            if (!layer.Attributes.Contains(pair.Key, StringComparer.OrdinalIgnoreCase) || !values.TryAdd(pair.Key, pair.Value))
+            {
+                return null;
+            }
+        }
+        return values;
+    }
+
+    private string BindGeometry(SqlCommand command, byte[]? geometry)
+    {
+        if (geometry == null)
+        {
+            return "NULL";
+        }
+        var wkb = layer.Mapping.GeometryColumnType == SqlServerGeometryColumnType.Geography
+            ? SqlServerGeographyWinding.NormalizeToCcwExterior(geometry)
+            : SqlServerGeographyWinding.NormalizeToPlainWkb(geometry);
+        command.Parameters.Add("@shape", SqlDbType.VarBinary, -1).Value = WkbSridNormalizer.RemoveEmbeddedSrid(wkb);
+        command.Parameters.Add("@srid", SqlDbType.Int).Value = layer.Mapping.Srid ?? 0;
+        return $"{layer.Mapping.GeometryTypeToken}::STGeomFromWKB(@shape,@srid)";
     }
 
     private static object ToDbValue(object? value) => value switch

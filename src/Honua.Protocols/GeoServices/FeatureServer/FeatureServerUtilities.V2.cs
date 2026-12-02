@@ -26,21 +26,20 @@ internal static partial class FeatureServerEndpoints
     internal static FeatureServerResponse MapServiceToResponseV2(
         MetadataV2Service service,
         IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Object Resource)> publications,
-        MetadataV2GraphSnapshot snapshot,
+        PublicationEditAvailability editAvailability,
         QueryLimits queryLimits,
         bool supportsGeobufOutput,
         bool supportsAttachmentUploads,
         bool branchVersioningEnabled,
         bool versionManagementEnabled,
         bool offlineSyncEnabled,
-        string? versionManagementServerUrl = null,
-        IReadOnlySet<string>? writableSources = null)
+        string? versionManagementServerUrl = null)
     {
         ArgumentNullException.ThrowIfNull(service);
         ArgumentNullException.ThrowIfNull(publications);
-        ArgumentNullException.ThrowIfNull(snapshot);
+        var snapshot = editAvailability.Snapshot;
         publications = [.. publications.Select(pair =>
-            (ManagedWriteStorage.WithoutUnservableEdits(snapshot, service, pair.Publication, writableSources), pair.Resource))];
+            (editAvailability.Project(service, pair.Publication), pair.Resource))];
 
         var objectIdField = ResolveServiceObjectIdFieldV2(service, snapshot);
         var supportsStatistics = true;
@@ -110,7 +109,7 @@ internal static partial class FeatureServerEndpoints
         MetadataV2Service service,
         MetadataV2Object resource,
         MetadataV2Layer publication,
-        MetadataV2GraphSnapshot snapshot,
+        PublicationEditAvailability editAvailability,
         QueryLimits queryLimits,
         FeatureServerTimeInfo? timeInfo,
         JsonElement? drawingInfo,
@@ -120,14 +119,13 @@ internal static partial class FeatureServerEndpoints
         bool supportsAttachmentUploads,
         bool branchVersioningEnabled,
         bool offlineSyncEnabled,
-        LayerRelationshipInfo[]? authorizedRelationships = null,
-        IReadOnlySet<string>? writableSources = null)
+        LayerRelationshipInfo[]? authorizedRelationships = null)
     {
         ArgumentNullException.ThrowIfNull(service);
         ArgumentNullException.ThrowIfNull(resource);
         ArgumentNullException.ThrowIfNull(publication);
-        ArgumentNullException.ThrowIfNull(snapshot);
-        publication = ManagedWriteStorage.WithoutUnservableEdits(snapshot, service, publication, writableSources);
+        var snapshot = editAvailability.Snapshot;
+        publication = editAvailability.Project(service, publication);
 
         var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
         var displayField = ResolveDisplayFieldFromResource(resource, objectIdField);
@@ -345,15 +343,15 @@ internal static partial class FeatureServerEndpoints
         return writable;
     }
 
-    internal static async Task<string> BuildListedServiceCapabilitiesAsync(
-        HttpContext context, ListedService listed, bool offlineSyncEnabled, CancellationToken cancellationToken)
+    internal static async Task<ListedService> ResolveListedWritersAsync(
+        HttpContext context, ListedService listed, CancellationToken cancellationToken)
     {
         var targets = listed.Snapshot.PublicationsForService(listed.Service.Metadata.Id)
             .Where(listed.Snapshot.IsRoutable)
             .Where(p => listed.Snapshot.ResolveResource(p) is { } resource && listed.VisibleResources.Contains(resource))
             .Select(p => new PublicationEditTarget(listed.Snapshot, listed.Service, p));
         var writable = await ResolveWritableSourcesAsync(context, targets, cancellationToken).ConfigureAwait(false);
-        return BuildListedServiceCapabilitiesV2(listed with { WritableSources = writable }, offlineSyncEnabled);
+        return listed with { WritableSources = writable };
     }
 
     // The service capabilities a directory listing shows: editing only where a publication the caller can see
@@ -361,11 +359,12 @@ internal static partial class FeatureServerEndpoints
     internal static string BuildListedServiceCapabilitiesV2(ListedService listed, bool offlineSyncEnabled)
     {
         var (service, snapshot, visible) = listed;
+        var editAvailability = new PublicationEditAvailability(snapshot, listed.WritableSources);
         IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Object Resource)> publications =
         [
             .. snapshot.PublicationsForService(service.Metadata.Id)
                 .Where(snapshot.IsRoutable)
-                .Select(publication => (Publication: ManagedWriteStorage.WithoutUnservableEdits(snapshot, service, publication, listed.WritableSources),
+                .Select(publication => (Publication: editAvailability.Project(service, publication),
                     Resource: snapshot.ResolveResource(publication)))
                 .Where(pair => pair.Resource is not null && visible.Contains(pair.Resource))
                 .Select(static pair => (pair.Publication, pair.Resource!))

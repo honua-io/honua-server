@@ -122,18 +122,18 @@ public sealed class CompositeRelationshipMetadataTests
 
         var snapshot = new MetadataV2GraphSnapshot(new MetadataV2Graph(), "test", DateTimeOffset.UnixEpoch);
         var layer = FeatureServerEndpoints.MapLayerToResponseV2(
-            service, composite, publication, snapshot, new QueryLimits(),
+            service, composite, publication, new(snapshot), new QueryLimits(),
             null, null, null, null, false, false, false, offlineSyncEnabled: false);
         layer.AllowGeometryUpdates.Should().BeFalse();
         layer.SupportsRollbackOnFailureParameter.Should().BeFalse();
         layer.EditingInfo.Should().BeNull();
 
         var readOnlyService = FeatureServerEndpoints.MapServiceToResponseV2(
-            service, [(publication, composite)], snapshot, new QueryLimits(), false, false, false, false, offlineSyncEnabled: false);
+            service, [(publication, composite)], new(snapshot), new QueryLimits(), false, false, false, false, offlineSyncEnabled: false);
         readOnlyService.AllowGeometryUpdates.Should().BeFalse();
         var mixedService = FeatureServerEndpoints.MapServiceToResponseV2(
             service, [(publication, composite), (new MetadataV2Layer(), new MetadataV2Object())],
-            snapshot, new QueryLimits(), false, false, false, false, offlineSyncEnabled: false);
+            new(snapshot), new QueryLimits(), false, false, false, false, offlineSyncEnabled: false);
         mixedService.AllowGeometryUpdates.Should().BeTrue();
     }
 
@@ -211,7 +211,7 @@ public sealed class CompositeRelationshipMetadataTests
             .ToArray();
 
         var response = FeatureServerEndpoints.MapServiceToResponseV2(
-            service, pairs, snapshot, new QueryLimits(), false, false, false, false, offlineSyncEnabled: false);
+            service, pairs, new(snapshot), new QueryLimits(), false, false, false, false, offlineSyncEnabled: false);
         response.Layers.Should().ContainSingle();
         response.Layers[0].Id.Should().Be(0);
         response.Layers[0].Name.Should().Be("Aggregated Polygons");
@@ -270,7 +270,7 @@ public sealed class CompositeRelationshipMetadataTests
         MetadataV2Layer publication,
         MetadataV2GraphSnapshot snapshot)
         => FeatureServerEndpoints.MapLayerToResponseV2(
-            service, resource, publication, snapshot, new QueryLimits(),
+            service, resource, publication, new(snapshot), new QueryLimits(),
             null, null, null, null, false, false, false, offlineSyncEnabled: false);
 
     private static (MetadataV2Service Service, MetadataV2GraphSnapshot Snapshot) RelationshipSnapshot(

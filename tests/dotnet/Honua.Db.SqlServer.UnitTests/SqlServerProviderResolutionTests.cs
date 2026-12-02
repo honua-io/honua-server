@@ -14,6 +14,7 @@ using Honua.Db.SqlServer.Features.FeatureStore.Services;
 using Honua.Tests.ProviderUnitSupport;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace Honua.Db.SqlServer.Tests;
 
@@ -155,6 +156,25 @@ public class SqlServerProviderResolutionTests
 
         Assert.NotNull(factory.LastDataConnection);
         Assert.Equal(connectionId, factory.LastDataConnection!.ConnectionId);
+    }
+
+    [Fact]
+    public async Task EditEnabledAwsRead_RequiresThePrivateSecretResolver()
+    {
+        var binding = new DataConnection
+        {
+            ConnectionId = Guid.NewGuid(), Provider = DataProviderNames.SqlServer, SecretType = "aws",
+            Name = "rds", Host = "db.example", Port = 1433, DatabaseName = "spatial", Username = "reader"
+        };
+        var resolver = Substitute.For<ISecureConnectionResolver>();
+        var failure = new InvalidOperationException("Private endpoint unavailable.");
+        resolver.ResolvePrivateSqlServerSecretAsync(binding, CancellationToken.None).Returns(Task.FromException<string>(failure));
+        var factory = new SqlServerConnectionFactory(Options.Create(new SqlServerOptions { EnableTransactionalEditing = true }), resolver);
+
+        var actual = await Assert.ThrowsAsync<InvalidOperationException>(() => factory.OpenAsync(binding, CancellationToken.None));
+
+        Assert.Same(failure, actual);
+        await resolver.DidNotReceive().ResolveConnectionStringAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]

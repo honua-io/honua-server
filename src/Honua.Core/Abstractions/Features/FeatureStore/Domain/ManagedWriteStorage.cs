@@ -50,10 +50,9 @@ public static class ManagedWriteStorage
     // The publication as editing clients should see it: unchanged when the managed writer serves its
     // storage, otherwise with every edit capability removed.
     public static MetadataV2Layer WithoutUnservableEdits(
-        MetadataV2GraphSnapshot snapshot, MetadataV2Service service, MetadataV2Layer publication,
-        IReadOnlySet<string>? writableSources = null)
+        MetadataV2GraphSnapshot snapshot, MetadataV2Service service, MetadataV2Layer publication)
     {
-        if (writableSources?.Contains(publication.Metadata.Id) == true || SourceTableOf(snapshot, publication) is null)
+        if (SourceTableOf(snapshot, publication) is null)
         {
             return publication;
         }
@@ -63,4 +62,13 @@ public static class ManagedWriteStorage
             .ToArray();
         return publication with { Capabilities = readOnly.Length == 0 ? ["Query"] : readOnly };
     }
+}
+
+// Source writer availability belongs to the same metadata snapshot as the publication IDs.
+public sealed record PublicationEditAvailability(MetadataV2GraphSnapshot Snapshot, IReadOnlySet<string>? WritableSources = null)
+{
+    public MetadataV2Layer Project(MetadataV2Service service, MetadataV2Layer publication) =>
+        WritableSources?.Contains(publication.Metadata.Id) == true
+            ? publication
+            : ManagedWriteStorage.WithoutUnservableEdits(Snapshot, service, publication);
 }

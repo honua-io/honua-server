@@ -96,65 +96,8 @@ internal sealed partial class SqlServerFeatureStore
             }
             try
             {
-                await store.EnsureReadPolicyEnforceableAsync(layerId, cancellationToken);
-                var (mapping, attributes) = await store.ResolveLayerAsync(layerId, cancellationToken);
-                if (editBatch.VersionContext != null || editBatch.UseGlobalIds || editBatch.RowSecurityWriteCheck != null ||
-                    !editBatch.OwnerGuards.IsDefaultOrEmpty)
-                {
-                    throw new NotSupportedException("The bound SQL Server writer cannot enforce the requested edit mode.");
-                }
-                var filter = store.PrepareQuery(new FeatureQuery(), mapping).EnforcedSqlFilter;
-                var editor = new Services.SqlServerRowEditor(connection, transaction, store._dataAccess.CommandTimeout, mapping, attributes, filter);
-                var creates = ImmutableArray.CreateBuilder<EditOperationResult>();
-                var updates = ImmutableArray.CreateBuilder<EditOperationResult>();
-                var deletes = ImmutableArray.CreateBuilder<EditOperationResult>();
-                var failed = false;
-                var operations = editBatch.Operations.IsDefaultOrEmpty
-                    ? editBatch.Creates.Select(FeatureEditOperation.Create).Concat(editBatch.Updates.Select(FeatureEditOperation.Update))
-                        .Concat(editBatch.Deletes.Select(FeatureEditOperation.Delete))
-                    : editBatch.Operations.AsEnumerable();
-
-                foreach (var operation in operations)
-                {
-                    var results = operation.Kind switch
-                    {
-                        FeatureEditOperationKind.Create => creates,
-                        FeatureEditOperationKind.Update => updates,
-                        FeatureEditOperationKind.Delete => deletes,
-                        _ => throw new NotSupportedException("Unsupported SQL Server edit operation.")
-                    };
-                    EditOperationResult result;
-                    if (failed && editBatch.RollbackOnFailure)
-                    {
-                        result = EditOperationResult.Failure("Operation rolled back.");
-                    }
-                    else
-                    {
-                        await transaction.SaveAsync("honua_edit", cancellationToken);
-                        try
-                        {
-                            result = await editor.ApplyAsync(operation, editBatch.Preconditions, cancellationToken);
-                        }
-                        catch (SqlException ex) when (ex.Number is 2601 or 2627 or 515 or 547 or 2628 or 8152)
-                        {
-                            result = EditOperationResult.Failure("The edit violates a SQL Server column or table constraint.");
-                        }
-                        if (!result.IsSuccess)
-                        {
-                            await transaction.RollbackAsync("honua_edit", cancellationToken);
-                            failed = true;
-                        }
-                    }
-                    results.Add(result);
-                }
-                if (failed && editBatch.RollbackOnFailure)
-                {
-                    await RollbackAsync(CancellationToken.None);
-                    return FeatureEditResult.Rollback(creates.ToImmutable(), updates.ToImmutable(), deletes.ToImmutable());
-                }
-                var ids = creates.Where(r => r.IsSuccess).Select(r => r.ObjectId!.Value).ToImmutableArray();
-                return FeatureEditResult.Success(ids.Length, updates.Count(r => r.IsSuccess), deletes.Count(r => r.IsSuccess),
-                    ids, creates.ToImmutable(), updates.ToImmutable(), deletes.ToImmutable());
+                var editor = await CreateEditorAsync(layerId, editBatch, cancellationToken);
+                return await ApplyBatchAsync(editor, editBatch, cancellationToken);
             }
             catch (DbException)
             {
@@ -166,6 +109,74 @@ internal sealed partial class SqlServerFeatureStore
                 await RollbackAsync(CancellationToken.None);
                 throw;
             }
+        }
+
+        private async Task<Services.SqlServerRowEditor> CreateEditorAsync(int layerId, FeatureEditBatch editBatch, CancellationToken cancellationToken)
+        {
+            await store.EnsureReadPolicyEnforceableAsync(layerId, cancellationToken);
+            var (mapping, attributes) = await store.ResolveLayerAsync(layerId, cancellationToken);
+            if (editBatch.VersionContext != null || editBatch.UseGlobalIds || editBatch.RowSecurityWriteCheck != null ||
+                !editBatch.OwnerGuards.IsDefaultOrEmpty)
+            {
+                throw new NotSupportedException("The bound SQL Server writer cannot enforce the requested edit mode.");
+            }
+            var filter = store.PrepareQuery(new FeatureQuery(), mapping).EnforcedSqlFilter;
+            return new Services.SqlServerRowEditor(transaction, new(store._dataAccess.CommandTimeout, editBatch.Preconditions), new(mapping, attributes, filter));
+        }
+
+        private async Task<FeatureEditResult> ApplyBatchAsync(Services.SqlServerRowEditor editor, FeatureEditBatch editBatch, CancellationToken cancellationToken)
+        {
+            var creates = ImmutableArray.CreateBuilder<EditOperationResult>();
+            var updates = ImmutableArray.CreateBuilder<EditOperationResult>();
+            var deletes = ImmutableArray.CreateBuilder<EditOperationResult>();
+            var failed = false;
+            var operations = editBatch.Operations.IsDefaultOrEmpty
+                ? editBatch.Creates.Select(FeatureEditOperation.Create).Concat(editBatch.Updates.Select(FeatureEditOperation.Update))
+                    .Concat(editBatch.Deletes.Select(FeatureEditOperation.Delete))
+                : editBatch.Operations.AsEnumerable();
+
+            foreach (var operation in operations)
+            {
+                var results = operation.Kind switch
+                {
+                    FeatureEditOperationKind.Create => creates,
+                    FeatureEditOperationKind.Update => updates,
+                    FeatureEditOperationKind.Delete => deletes,
+                    _ => throw new NotSupportedException("Unsupported SQL Server edit operation.")
+                };
+                var result = failed && editBatch.RollbackOnFailure
+                    ? EditOperationResult.Failure("Operation rolled back.")
+                    : await ApplyRowAsync(editor, operation, cancellationToken);
+                failed |= !result.IsSuccess;
+                results.Add(result);
+            }
+            if (failed && editBatch.RollbackOnFailure)
+            {
+                await RollbackAsync(CancellationToken.None);
+                return FeatureEditResult.Rollback(creates.ToImmutable(), updates.ToImmutable(), deletes.ToImmutable());
+            }
+            var ids = creates.Where(r => r.IsSuccess).Select(r => r.ObjectId!.Value).ToImmutableArray();
+            return FeatureEditResult.Success(ids.Length, updates.Count(r => r.IsSuccess), deletes.Count(r => r.IsSuccess),
+                ids, creates.ToImmutable(), updates.ToImmutable(), deletes.ToImmutable());
+        }
+
+        private async Task<EditOperationResult> ApplyRowAsync(Services.SqlServerRowEditor editor, FeatureEditOperation operation, CancellationToken cancellationToken)
+        {
+            await transaction.SaveAsync("honua_edit", cancellationToken);
+            EditOperationResult result;
+            try
+            {
+                result = await editor.ApplyAsync(operation, cancellationToken);
+            }
+            catch (SqlException ex) when (ex.Number is 2601 or 2627 or 515 or 547 or 2628 or 8152)
+            {
+                result = EditOperationResult.Failure("The edit violates a SQL Server column or table constraint.");
+            }
+            if (!result.IsSuccess)
+            {
+                await transaction.RollbackAsync("honua_edit", cancellationToken);
+            }
+            return result;
         }
 
         public async Task<FeatureWriterTransactionCommitOutcome> CommitAsync(CancellationToken cancellationToken = default)

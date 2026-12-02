@@ -421,15 +421,14 @@ internal static partial class FeatureServerEndpoints
             BuildAsync = () => Task.FromResult(MapServiceToResponseV2(
                 input.Service,
                 input.Publications,
-                input.Snapshot,
+                new(input.Snapshot, input.WritableSources),
                 input.Limits,
                 supportsGeobufOutput: input.SupportsGeobufOutput,
                 supportsAttachmentUploads: input.SupportsAttachmentUploads,
                 branchVersioningEnabled: input.BranchVersioningEnabled,
                 versionManagementEnabled: input.VersionManagementEnabled,
                 offlineSyncEnabled: input.OfflineSyncEnabled,
-                versionManagementServerUrl: input.VersionManagementServerUrl,
-                writableSources: input.WritableSources))
+                versionManagementServerUrl: input.VersionManagementServerUrl))
         };
 
     private static JsonMetadataCacheRequest<LayerResponse> CreateLayerMetadataCacheRequest(LayerMetadataBuildArgs args) =>
@@ -456,7 +455,7 @@ internal static partial class FeatureServerEndpoints
                     input.Service,
                     input.SchemaResource,
                     input.Publication,
-                    input.Snapshot,
+                    new(input.Snapshot, input.WritableSources),
                     input.Limits,
                     timeInfo,
                     drawingInfo: drawingInfo,
@@ -466,8 +465,7 @@ internal static partial class FeatureServerEndpoints
                     supportsAttachmentUploads: input.SupportsAttachmentUploads,
                     branchVersioningEnabled: input.BranchVersioningEnabled,
                     offlineSyncEnabled: input.OfflineSyncEnabled,
-                    authorizedRelationships: BuildRelationshipResponseV2(args.MetadataResource, input.Snapshot, input.Service),
-                    writableSources: input.WritableSources);
+                    authorizedRelationships: BuildRelationshipResponseV2(args.MetadataResource, input.Snapshot, input.Service));
             }
         };
 

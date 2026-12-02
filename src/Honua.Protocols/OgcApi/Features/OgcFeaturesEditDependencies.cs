@@ -45,14 +45,14 @@ internal sealed record OgcFeaturesEditDependencies
     }
 
     internal async Task<(int LayerId, MetadataV2GraphSnapshot Snapshot, OgcFeaturesEditDependencies Dependencies, IResult? Error)> BindAsync(
-        HttpContext context, LayerValidationHelpers.MetadataV2ValidationResult validation, string collectionId, CancellationToken cancellationToken)
+        HttpContext context, LayerValidationHelpers.MetadataV2ValidationResult validation, CancellationToken cancellationToken)
     {
         var snapshot = validation.Snapshot ?? await context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>()
             .GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var publication = validation.Publication!;
         if (snapshot.ResolveStorageLayerId(publication, validation.Resource!) is not { } layerId)
         {
-            return (0, snapshot, this, StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' has no storage binding."));
+            return (0, snapshot, this, StandardErrorHelpers.CreateNotFound(context, "The collection has no storage binding."));
         }
         if (ManagedWriteStorage.SourceTableOf(snapshot, publication) is null)
         {

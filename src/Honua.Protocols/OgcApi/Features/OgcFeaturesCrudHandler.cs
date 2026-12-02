@@ -64,7 +64,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
             var resource = layerValidation.Resource!;
             var publication = layerValidation.Publication!;
 
-            var (layerId, snapshot, bound, bindingError) = await dependencies.BindAsync(context, layerValidation, collectionId, cancellationToken)
+            var (layerId, snapshot, bound, bindingError) = await dependencies.BindAsync(context, layerValidation, cancellationToken)
                 .ConfigureAwait(false);
             if (bindingError is not null)
             {
@@ -229,7 +229,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
             var resource = layerValidation.Resource!;
             var publication = layerValidation.Publication!;
 
-            var (layerId, snapshot, bound, bindingError) = await dependencies.BindAsync(context, layerValidation, collectionId, cancellationToken)
+            var (layerId, snapshot, bound, bindingError) = await dependencies.BindAsync(context, layerValidation, cancellationToken)
                 .ConfigureAwait(false);
             if (bindingError is not null)
             {
