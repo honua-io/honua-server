@@ -40,11 +40,13 @@ public sealed partial class LayerPublishingIntegrationTests
         var payload = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.Created, payload);
         using var created = JsonDocument.Parse(payload);
-        var layerId = created.RootElement.GetProperty("data").GetProperty("storageLayerId").GetInt32();
+        var data = created.RootElement.GetProperty("data");
+        var layerId = data.GetProperty("storageLayerId").GetInt32();
+        var layerIndex = data.GetProperty("serviceLayerIndex").GetInt32();
         _layerId = layerId;
 
         using var query = JsonDocument.Parse(await _client.GetStringAsync(
-            $"/rest/services/{_serviceName}/FeatureServer/{layerId}/query?f=json&where=1%3D1&outFields=*&returnGeometry=false"));
+            $"/rest/services/{_serviceName}/FeatureServer/{layerIndex}/query?f=json&where=1%3D1&outFields=*&returnGeometry=false"));
         query.RootElement.GetProperty("features").GetArrayLength().Should().Be(1);
     }
 

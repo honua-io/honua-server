@@ -98,17 +98,19 @@ public sealed partial class LayerPublishingIntegrationTests
             Capabilities = ["Query", "Extract", "Create", "Update", "Delete"],
             ServiceName = _serviceName
         });
-        _layerId = published.StorageLayerId;
+        TrackPublishedLayer(published);
 
         var snapshot = _fixture.GetCurrentV2GraphSnapshot();
+        var datasetId = snapshot.Graph.StorageBindings.Single(binding => binding.StorageLayerId == _layerId).ObjectId;
         var publication = snapshot.Graph.Publications.Single(candidate =>
-            candidate.LayerIndex == _layerId && candidate.PublicationType == MetadataV2LayerType.EsriFeatureLayer);
-        var resource = snapshot.Graph.Resources.Single(candidate => candidate.Metadata.Id == publication.ResourceId);
+            candidate.ObjectId == datasetId && candidate.LayerIndex == _layerIndex &&
+            candidate.LayerTypeValue.Value == MetadataV2LayerType.EsriFeatureLayer);
+        var resource = snapshot.Graph.Resources.Single(candidate => candidate.Metadata.Id == publication.ObjectId);
         resource.Editing.Should().NotBeNull();
         resource.Editing!.SupportsAttachments.Should().BeTrue();
         resource.Editing.CanModify.Should().BeTrue();
 
-        var validation = await CreateAndValidateManagedFormAsync(_serviceName, _layerId.Value);
+        var validation = await CreateAndValidateManagedFormAsync(_serviceName, _layerIndex!.Value);
         validation.IsValid.Should().BeTrue();
     }
 

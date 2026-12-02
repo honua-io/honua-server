@@ -123,6 +123,7 @@ internal sealed partial class OutputCacheInvalidationService : IQueryResponseCac
                 if (int.TryParse(ogcCollectionId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var odataLayerId)
                     && odataLayerId != serviceLayerIndex.Value)
                 {
+                    tags.Add($"layer:{odataLayerId}");
                     responsePatterns.Add(ResponseCacheUtilities.BuildODataLayerPattern(odataLayerId));
                 }
             }

@@ -1,11 +1,13 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using FluentAssertions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security;
 using Honua.Core.Features.Security.Abstractions;
+using Honua.Protocols.Stac;
 using Honua.Protocols.Stac.Services;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Infrastructure;
@@ -137,6 +139,30 @@ public sealed class StacV2LookupsMatchesCollectionIdTests
                 CancellationToken.None);
             resolved.Publication!.Value.Resource.Metadata.Id.Should().Be(advertised.Resource.Metadata.Id);
         }
+    }
+
+    [UnitTest]
+    public async Task SelectRequestedCollections_SecondaryPublicationAliasOnSameStorageLayer_MatchesBeforeDeduplication()
+    {
+        var anonymousAccess = new AccessPolicy { AllowAnonymous = true };
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddService("svc-a", "svc-a", protocols: ["Stac"], accessPolicy: anonymousAccess)
+            .AddService("svc-b", "svc-b", protocols: ["Stac"], accessPolicy: anonymousAccess)
+            .AddResource("res-shared", "shared_imagery")
+            .AddStorageBinding("bind-shared", "res-shared", "public.shared_imagery", storageLayerId: 42)
+            .AddPublication("pub-a", "svc-a", "res-shared", null, 0, "bind-shared", "alpha-alias", MetadataV2LayerType.StacCollection)
+            .AddPublication("pub-b", "svc-b", "res-shared", null, 1, "bind-shared", "beta-alias", MetadataV2LayerType.StacCollection)
+            .Build();
+        var services = new ServiceCollection();
+        services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
+        services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(graph));
+        var context = new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
+
+        var visible = await StacV2Lookups.ResolveVisibleStacPublicationsAsync(context, CancellationToken.None);
+        var selection = SearchEndpoints.SelectRequestedCollections(visible, ImmutableArray.Create("beta-alias"));
+
+        selection.AmbiguityError.Should().BeNull();
+        selection.Targets.Should().ContainSingle().Which.Publication.Metadata.Id.Should().Be("pub-b");
     }
 
     private static DefaultHttpContext BuildTwoServiceLayerZeroContext()

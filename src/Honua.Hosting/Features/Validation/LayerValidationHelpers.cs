@@ -315,6 +315,29 @@ internal static partial class LayerValidationHelpers
         return string.IsNullOrWhiteSpace(collectionId) ? resource?.Metadata.Id : collectionId;
     }
 
+    internal static string? AdvertisedCollectionId(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Layer publication,
+        MetadataV2Object? resource)
+    {
+        var localId = publication.ServiceLocalId;
+        if (!string.IsNullOrWhiteSpace(localId))
+        {
+            // Numeric service-local IDs are per-service GeoServices layer indexes; on unscoped
+            // OGC collection catalogs advertise the globally unique storage layer id instead.
+            if (int.TryParse(localId, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)
+                && snapshot.ResolveStorageLayerId(publication, resource) is int storageLayerId)
+            {
+                return storageLayerId.ToString(CultureInfo.InvariantCulture);
+            }
+
+            return localId;
+        }
+
+        var fallback = publication.Path ?? resource?.Metadata.Name;
+        return string.IsNullOrWhiteSpace(fallback) ? resource?.Metadata.Id : fallback;
+    }
+
     internal static MetadataV2Layer? SelectMatchingCollectionPublication(
         IEnumerable<MetadataV2Layer> publications,
         Func<MetadataV2Layer, bool> matches,
@@ -443,7 +466,7 @@ internal static partial class LayerValidationHelpers
             publication = SelectMatchingCollectionPublication(
                 snapshot.Graph.Publications,
                 publication => string.Equals(
-                    AdvertisedCollectionId(publication, snapshot.ResolveResource(publication)),
+                    AdvertisedCollectionId(snapshot, publication, snapshot.ResolveResource(publication)),
                     collectionId,
                     StringComparison.OrdinalIgnoreCase),
                 IsTenantVisible,

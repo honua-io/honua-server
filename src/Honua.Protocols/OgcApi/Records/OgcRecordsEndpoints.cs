@@ -606,7 +606,7 @@ internal static partial class OgcRecordsEndpoints
     {
         var publicationId = publication.Metadata.Id;
         var collectionId = Uri.EscapeDataString(
-            LayerValidationHelpers.AdvertisedCollectionId(publication, resource) ?? resource.Metadata.Id);
+            LayerValidationHelpers.AdvertisedCollectionId(snapshot, publication, resource) ?? resource.Metadata.Id);
 
         var links = ImmutableArray.CreateBuilder<Link>();
         var selfHref = $"{baseUrl}/ogc/records/collections/{CatalogCollectionId}/items/{Uri.EscapeDataString($"layer:{publicationId}")}";

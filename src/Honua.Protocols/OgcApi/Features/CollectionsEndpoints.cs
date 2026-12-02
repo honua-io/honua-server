@@ -522,8 +522,7 @@ internal static class CollectionsEndpoints
         ICoordinateTransformService coordinateTransformService,
         CancellationToken cancellationToken)
     {
-        var collectionId = publication.ServiceLocalId
-            ?? publication.Path
+        var collectionId = LayerValidationHelpers.AdvertisedCollectionId(snapshot, publication, resource)
             ?? resource.Metadata.Name;
         var descriptive = DescriptiveMetadataResolver.ForDataset(snapshot.Graph, new(resource, service, publication));
         var displayName = descriptive.Title;

@@ -261,11 +261,19 @@ public static class GeoServicesServerAdminEndpoints
             return SelectService([identityMatch], requestedType);
         if (!int.TryParse(serviceName, NumberStyles.Integer, CultureInfo.InvariantCulture, out var layerId))
             return null;
-        var storagePublications = snapshot.PublicationsForStorageLayer(layerId).ToArray();
+        return ResolveServiceByLayerId(context, snapshot, (layerId, requestedType));
+    }
+
+    private static MetadataV2Service? ResolveServiceByLayerId(
+        HttpContext context,
+        MetadataV2GraphSnapshot snapshot,
+        (int LayerId, string RequestedType) lookup)
+    {
+        var storagePublications = snapshot.PublicationsForStorageLayer(lookup.LayerId).ToArray();
         var matchingPublications = storagePublications.Length > 0
             ? storagePublications
             : snapshot.Graph.Publications
-                .Where(publication => publication.LayerIndex == layerId && snapshot.IsRoutable(publication))
+                .Where(publication => publication.LayerIndex == lookup.LayerId && snapshot.IsRoutable(publication))
                 .ToArray();
         var layerServices = matchingPublications
             .Select(publication => (Publication: publication, Service: snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service) ? service : null))
@@ -276,7 +284,7 @@ public static class GeoServicesServerAdminEndpoints
             .ToArray();
         if (storagePublications.Length == 0 && layerServices.Length > 1)
             return null;
-        return SelectService(layerServices, requestedType);
+        return SelectService(layerServices, lookup.RequestedType);
     }
 
     private static MetadataV2Service? SelectService(IEnumerable<MetadataV2Service> services, string requestedType)

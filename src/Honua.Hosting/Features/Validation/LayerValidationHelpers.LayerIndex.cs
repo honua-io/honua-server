@@ -167,39 +167,54 @@ internal static partial class LayerValidationHelpers
         var indexCandidates = snapshot.Graph.Publications
             .Where(p => p.LayerIndex == numericId && isVisible(p))
             .ToList();
-        if (indexCandidates.Count == 0)
+        return await ResolveNumericIndexCandidatesAsync(
+            context, (snapshot, numericId, requiredProtocol, indexCandidates), cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<(MetadataV2Layer? Publication, string? AmbiguityError)> ResolveNumericIndexCandidatesAsync(
+        HttpContext context,
+        (MetadataV2GraphSnapshot Snapshot, int NumericId, string? RequiredProtocol, List<MetadataV2Layer> Candidates) lookup,
+        CancellationToken cancellationToken)
+    {
+        var (snapshot, numericId, requiredProtocol, candidates) = lookup;
+        if (candidates.Count == 0)
         {
             return (null, null);
         }
 
-        var ambiguity = CheckAmbiguousLayerCandidates(snapshot, indexCandidates, (numericId, requiredProtocol));
-        if (ambiguity is not null)
+        if (CheckAmbiguousLayerCandidates(snapshot, candidates, (numericId, requiredProtocol)) is not null)
         {
-            var readable = new List<MetadataV2Layer>();
-            foreach (var candidate in indexCandidates)
-            {
-                if (await IsReadablePublicationAsync(context, (snapshot, candidate), cancellationToken).ConfigureAwait(false))
-                {
-                    readable.Add(candidate);
-                }
-            }
-
-            if (readable.Count == 0)
+            candidates = await FilterReadablePublicationsAsync(context, (snapshot, candidates), cancellationToken).ConfigureAwait(false);
+            if (candidates.Count == 0)
             {
                 return (null, null);
             }
 
-            var readableAmbiguity = CheckAmbiguousLayerCandidates(snapshot, readable, (numericId, requiredProtocol));
-            if (readableAmbiguity is not null)
+            if (CheckAmbiguousLayerCandidates(snapshot, candidates, (numericId, requiredProtocol)) is { } readableAmbiguity)
             {
                 return (null, readableAmbiguity);
             }
-
-            indexCandidates = readable;
         }
 
-        var (matched, _, _, _) = SelectTripleFromCandidates(snapshot, indexCandidates, requiredProtocol);
+        var (matched, _, _, _) = SelectTripleFromCandidates(snapshot, candidates, requiredProtocol);
         return (matched, null);
+    }
+
+    private static async Task<List<MetadataV2Layer>> FilterReadablePublicationsAsync(
+        HttpContext context,
+        (MetadataV2GraphSnapshot Snapshot, List<MetadataV2Layer> Candidates) lookup,
+        CancellationToken cancellationToken)
+    {
+        var readable = new List<MetadataV2Layer>(lookup.Candidates.Count);
+        foreach (var candidate in lookup.Candidates)
+        {
+            if (await IsReadablePublicationAsync(context, (lookup.Snapshot, candidate), cancellationToken).ConfigureAwait(false))
+            {
+                readable.Add(candidate);
+            }
+        }
+
+        return readable;
     }
 
     private static string? CheckAmbiguousLayerCandidates(

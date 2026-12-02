@@ -76,6 +76,44 @@ public sealed class LayerValidationHelpersV2Tests
         primaryByResource["res-b"].Metadata.Id.Should().Be("svc-b");
     }
 
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task AdvertisedCollectionId_NumericServiceIndex_UsesStorageLayerIdAndResolvesUniquely()
+    {
+        var policy = new AccessPolicy { AllowAnonymous = true };
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddService("svc-a", "svc-a", protocols: [ServiceProtocols.FeatureServer, ServiceProtocols.OgcFeatures])
+            .AddResource("res-a", "parcels_a")
+            .AddResource("res-b", "roads_b")
+            .AddStorageBinding("bind-1", "res-a", "public.parcels_a", storageLayerId: 1)
+            .AddStorageBinding("bind-2", "res-b", "public.roads_b", storageLayerId: 2)
+            .AddPublication("pub-0", "svc-a", "res-a", null, 0, "bind-1", null, MetadataV2LayerType.EsriFeatureLayer)
+            .AddPublication("pub-1", "svc-a", "res-b", null, 1, "bind-2", null, MetadataV2LayerType.EsriFeatureLayer)
+            .Build();
+        graph = graph with
+        {
+            Services = graph.Services.Select(s => s with { AccessPolicy = policy }).ToArray(),
+            Resources = graph.Resources.Select(r => r with { AccessPolicy = policy }).ToArray(),
+        };
+        var snapshot = new MetadataV2GraphSnapshot(graph, "\"ogc-advertised\"", DateTimeOffset.UtcNow);
+        var services = new ServiceCollection();
+        services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
+        services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(graph));
+        var context = new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
+
+        var firstAdvertised = LayerValidationHelpers.AdvertisedCollectionId(snapshot, graph.Publications[0], graph.Resources[0]);
+        var secondAdvertised = LayerValidationHelpers.AdvertisedCollectionId(snapshot, graph.Publications[1], graph.Resources[1]);
+        firstAdvertised.Should().Be("1");
+        secondAdvertised.Should().Be("2");
+
+        var resolvedFirst = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
+            context, firstAdvertised!, AccessScope.Read, ServiceProtocols.OgcFeatures, preferAdvertisedCollectionId: true);
+        var resolvedSecond = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
+            context, secondAdvertised!, AccessScope.Read, ServiceProtocols.OgcFeatures, preferAdvertisedCollectionId: true);
+        resolvedFirst.Resource!.Metadata.Id.Should().Be("res-a");
+        resolvedSecond.Resource!.Metadata.Id.Should().Be("res-b");
+    }
+
     private static DefaultHttpContext BuildTwoServiceLayerZeroContext()
     {
         var policy = new AccessPolicy { AllowAnonymous = true };

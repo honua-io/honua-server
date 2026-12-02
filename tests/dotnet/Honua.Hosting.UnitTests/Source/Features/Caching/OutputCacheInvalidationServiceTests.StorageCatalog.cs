@@ -2,13 +2,16 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Caching.Abstractions;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Caching;
 using Honua.Infrastructure.Caching;
+using Honua.Infrastructure.SharedCaching;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.OutputCaching;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Caching;
@@ -157,5 +160,46 @@ public sealed partial class OutputCacheInvalidationServiceTests
         await responseCache.Received().RemoveByPatternAsync("response:query:featureserver:service:alpha:layer:3:*", Arg.Any<CancellationToken>());
         await outputCache.Received().EvictByTagAsync("collection:pub-alpha-3", Arg.Any<CancellationToken>());
         await outputCache.DidNotReceive().EvictByTagAsync("collection:pub-beta-9", Arg.Any<CancellationToken>());
+    }
+
+    [UnitTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Operation(Operations.Cache)]
+    public async Task InvalidateEditedLayerAsync_DivergentStorageId_InvalidatesStorageKeyedCdnTiles(bool tagsEnabled)
+    {
+        var graph = CreateFeatureServerGraph(("alpha", [7]), ("beta", [41]));
+        graph = graph with
+        {
+            StorageBindings = graph.StorageBindings
+                .Select(b => b.StorageLayerId == 7 ? b with { StorageLayerId = 741 } : b with { StorageLayerId = 742 })
+                .ToArray(),
+            Publications = graph.Publications.Select(p => p with { LayerIndex = 0 }).ToArray(),
+        };
+        var captured = new List<string>();
+        var cdnClient = Substitute.For<ICdnInvalidator>();
+        cdnClient.InvalidateAsync(Arg.Do<IReadOnlyCollection<string>>(items => captured.AddRange(items)), Arg.Any<CancellationToken>())
+            .Returns(new CdnInvalidationResult(CdnInvalidationOutcome.Submitted));
+        var options = Substitute.For<IOptionsMonitor<SharedCacheOptions>>();
+        options.CurrentValue.Returns(new SharedCacheOptions { CacheTagHeader = tagsEnabled ? "Cache-Tag" : null });
+        var cdnService = new CdnInvalidationService(
+            cdnClient, NullLogger<CdnInvalidationService>.Instance, new CdnPurgeCoordination { Options = options });
+        var outputCache = Substitute.For<IOutputCacheStore>();
+        var invalidator = new OutputCacheInvalidationService(outputCache, null, null,
+            CreateScopeFactory(graph), null, NullLogger<OutputCacheInvalidationService>.Instance, cdnService);
+
+        await invalidator.InvalidateEditedLayerAsync("alpha", 0, CancellationToken.None);
+
+        await outputCache.Received().EvictByTagAsync("layer:741", Arg.Any<CancellationToken>());
+        if (tagsEnabled)
+        {
+            captured.Should().Contain("#honua-scope:tiles/0").And.Contain("#honua-scope:tiles/741");
+            captured.Should().NotContain("#honua-scope:tiles/742");
+        }
+        else
+        {
+            captured.Should().Contain("/tiles/0/*").And.Contain("/tiles/741/*");
+            captured.Should().NotContain("/tiles/742/*");
+        }
     }
 }

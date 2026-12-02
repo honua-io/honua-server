@@ -225,12 +225,34 @@ public sealed class CogArtifactEndpointTests : IAsyncLifetime
         bytesA[16] ^= 0xAA;
         var bytesB = CogBytes.ToArray();
         bytesB[16] ^= 0x55;
-        var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
+        SetGraph(BuildTwoServiceLayerZeroGraph(_fixture.GetCurrentV2GraphSnapshot().Graph.Revision, storageA, storageB));
+        ConfigureStubRaster(storageA, 101, bytesA);
+        ConfigureStubRaster(storageB, 102, bytesB);
+
+        var descriptorA = await PublishAsync(storageA);
+        var descriptorB = await PublishAsync(storageB);
+        descriptorA.GetProperty("artifactId").GetString().Should().Be($"cog/{storageA}/101.tif");
+        descriptorB.GetProperty("artifactId").GetString().Should().Be($"cog/{storageB}/102.tif");
+
+        using var ambiguous = await _client.PostAsJsonAsync("/api/v1/admin/raster-artifacts/cog", new { layerId = 0 });
+        ambiguous.StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        using var readA = await _client.GetAsync(descriptorA.GetProperty("url").GetString()!);
+        readA.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await readA.Content.ReadAsByteArrayAsync()).Should().Equal(bytesA);
+
+        using var readB = await _client.GetAsync(descriptorB.GetProperty("url").GetString()!);
+        readB.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await readB.Content.ReadAsByteArrayAsync()).Should().Equal(bytesB);
+    }
+
+    private static MetadataV2Graph BuildTwoServiceLayerZeroGraph(long revision, int storageA, int storageB)
+    {
         var active = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active };
         var allowAnon = new AccessPolicy { AllowAnonymous = true };
-        SetGraph(new MetadataV2Graph
+        return new MetadataV2Graph
         {
-            Revision = graph.Revision,
+            Revision = revision,
             Services =
             [
                 new MetadataV2Service { Metadata = new() { Id = "svc-cog-a", Name = "svc-cog-a" }, Protocols = [ServiceProtocols.ImageServer], AccessPolicy = allowAnon, Status = active },
@@ -251,25 +273,7 @@ public sealed class CogArtifactEndpointTests : IAsyncLifetime
                 new MetadataV2Layer { Metadata = new() { Id = "pub-cog-a", Name = "0" }, ServiceId = "svc-cog-a", ObjectId = "res-cog-a", StorageBindingId = "bind-cog-a", LayerTypeValue = MetadataV2LayerType.EsriImageLayer, LayerIndex = 0, IsPrimary = true, Status = active },
                 new MetadataV2Layer { Metadata = new() { Id = "pub-cog-b", Name = "0" }, ServiceId = "svc-cog-b", ObjectId = "res-cog-b", StorageBindingId = "bind-cog-b", LayerTypeValue = MetadataV2LayerType.EsriImageLayer, LayerIndex = 0, IsPrimary = true, Status = active },
             ],
-        });
-        ConfigureStubRaster(storageA, 101, bytesA);
-        ConfigureStubRaster(storageB, 102, bytesB);
-
-        var descriptorA = await PublishAsync(storageA);
-        var descriptorB = await PublishAsync(storageB);
-        descriptorA.GetProperty("artifactId").GetString().Should().Be($"cog/{storageA}/101.tif");
-        descriptorB.GetProperty("artifactId").GetString().Should().Be($"cog/{storageB}/102.tif");
-
-        using var ambiguous = await _client.PostAsJsonAsync("/api/v1/admin/raster-artifacts/cog", new { layerId = 0 });
-        ambiguous.StatusCode.Should().Be(HttpStatusCode.NotFound);
-
-        using var readA = await _client.GetAsync(descriptorA.GetProperty("url").GetString()!);
-        readA.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await readA.Content.ReadAsByteArrayAsync()).Should().Equal(bytesA);
-
-        using var readB = await _client.GetAsync(descriptorB.GetProperty("url").GetString()!);
-        readB.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await readB.Content.ReadAsByteArrayAsync()).Should().Equal(bytesB);
+        };
     }
 
     private void ConfigureStubRaster(int storageLayerId, long rasterId, byte[] bytes)

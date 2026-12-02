@@ -99,12 +99,12 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             var resource = layerValidation.Resource!;
             var publication = layerValidation.Publication!;
+            var snapshot = layerValidation.Snapshot!;
             var ogcCacheCollectionId = ResponseCacheUtilities.CanonicalOgcCollectionId(
                 publication.Metadata.Id,
-                LayerValidationHelpers.AdvertisedCollectionId(publication, resource));
+                LayerValidationHelpers.AdvertisedCollectionId(snapshot, publication, resource));
             var service = layerValidation.Service;
 
-            var snapshot = layerValidation.Snapshot!;
             // Storage handle resolution mirrors the FeatureServer V2 ports: when the V2
             // graph carries no explicit storage binding for the publication, fall back to
             // the service-local layer index. This is what test fixtures and the Postgres
@@ -614,12 +614,12 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             var resource = layerValidation.Resource!;
             var publication = layerValidation.Publication!;
+            var snapshot = layerValidation.Snapshot!;
             var ogcCacheCollectionId = ResponseCacheUtilities.CanonicalOgcCollectionId(
                 publication.Metadata.Id,
-                LayerValidationHelpers.AdvertisedCollectionId(publication, resource));
+                LayerValidationHelpers.AdvertisedCollectionId(snapshot, publication, resource));
             var service = layerValidation.Service;
 
-            var snapshot = layerValidation.Snapshot!;
             // Storage handle resolution mirrors the FeatureServer V2 ports: when the V2
             // graph carries no explicit storage binding for the publication, fall back to
             // the service-local layer index. This is what test fixtures and the Postgres

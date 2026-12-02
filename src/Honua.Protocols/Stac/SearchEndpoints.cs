@@ -242,33 +242,31 @@ internal static partial class SearchEndpoints
             var visible = await StacV2Lookups.ResolveVisibleStacPublicationsAsync(
                 context, cancellationToken).ConfigureAwait(false);
 
-            // Multiple STAC-enabled publications can resolve to the same storage layer
-            // (e.g. one resource published through two services). Deduplicate by storage
-            // layer (or resource id when unbound) rather than per-service LayerIndex so
-            // distinct services that both publish layer 0 are both searchable.
-            IEnumerable<StacV2Lookups.ResolvedStacPublication> targets = visible
-                .GroupBy(static t => t.StorageLayerId is { } storageId
-                    ? $"storage:{storageId}"
-                    : $"resource:{t.Resource.Metadata.Id}", StringComparer.Ordinal)
-                .Select(g => g.First())
-                .ToArray();
-
+            IEnumerable<StacV2Lookups.ResolvedStacPublication> matchedPublications = visible;
             if (request.Collections is { IsDefault: false } requestedCollections && requestedCollections.Length > 0)
             {
-                // STAC API Item Search spec: collections is an array of string collection IDs.
-                // Filter using the same multi-field matching logic as the single-collection lookup
-                // path (ServiceLocalId, Path, Metadata.Name, Metadata.Id, storage layer ID, or
-                // legacy numeric ID) so human-readable slugs (e.g. "sentinel-2-l2a") and numeric
-                // IDs both work without requiring integer parsing.
-                var selection = SelectRequestedCollections(targets.ToArray(), requestedCollections);
+                // Match requested collection IDs against all visible STAC publications before
+                // storage-layer deduplication so an alias on a secondary publication is not dropped.
+                var selection = SelectRequestedCollections(visible, requestedCollections);
                 if (selection.AmbiguityError is not null)
                 {
                     StacTelemetry.SetFailed(activity, "ambiguous_collection");
                     return StandardErrorHelpers.CreateConflict(context, selection.AmbiguityError);
                 }
 
-                targets = selection.Targets;
+                matchedPublications = selection.Targets;
             }
+
+            // Multiple STAC-enabled publications can resolve to the same storage layer
+            // (e.g. one resource published through two services). Deduplicate by storage
+            // layer (or resource id when unbound) rather than per-service LayerIndex so
+            // distinct services that both publish layer 0 are both searchable.
+            IEnumerable<StacV2Lookups.ResolvedStacPublication> targets = matchedPublications
+                .GroupBy(static t => t.StorageLayerId is { } storageId
+                    ? $"storage:{storageId}"
+                    : $"resource:{t.Resource.Metadata.Id}", StringComparer.Ordinal)
+                .Select(g => g.First())
+                .ToArray();
 
             if (request.Ids is { IsDefault: false } requestedIds && requestedIds.Length > 0)
             {
@@ -2115,12 +2113,12 @@ internal static partial class SearchEndpoints
         return false;
     }
 
-    private readonly record struct RequestedCollectionSelection(
+    internal readonly record struct RequestedCollectionSelection(
         StacV2Lookups.ResolvedStacPublication[] Targets,
         string? AmbiguityError);
 
     // A numeric id names a storage layer when one has it; otherwise it falls back to a layer index held by one collection only.
-    private static RequestedCollectionSelection SelectRequestedCollections(
+    internal static RequestedCollectionSelection SelectRequestedCollections(
         StacV2Lookups.ResolvedStacPublication[] targets,
         ImmutableArray<string> requestedCollections)
     {
