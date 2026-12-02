@@ -36,7 +36,6 @@ public static partial class GeoParquetFeatureWriter
                 {
                     throw new GeoParquetLimitExceededException();
                 }
-                inspect(feature);
                 var envelope = EnvelopeFor(feature);
                 if (HasFiniteEnvelope(envelope))
                 {
@@ -48,6 +47,21 @@ public static partial class GeoParquetFeatureWriter
             writer.Flush();
             BuildSortedRuns(cancellationToken);
             MergeRuns(cancellationToken);
+            InspectOrderedFeatures(inspect, cancellationToken);
+        }
+
+        private void InspectOrderedFeatures(Action<Feature> inspect, CancellationToken cancellationToken)
+        {
+            _index!.Position = 0;
+            using var indexReader = new BinaryReader(_index, Encoding.UTF8, leaveOpen: true);
+            using var featureReader = new BinaryReader(_features!, Encoding.UTF8, leaveOpen: true);
+            for (long row = 0; row < _count; row++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var entry = ReadEntry(indexReader);
+                _features!.Position = entry.Offset;
+                inspect(ReadScratchFeature(featureReader));
+            }
         }
 
         private Envelope? EnvelopeFor(Feature feature)
