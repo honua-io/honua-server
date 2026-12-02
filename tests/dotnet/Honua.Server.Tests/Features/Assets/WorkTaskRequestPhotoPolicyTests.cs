@@ -166,10 +166,15 @@ public sealed class WorkTaskRequestPhotoPolicyTests
         storage.DeleteAsync("key-b", Arg.Any<CancellationToken>()).Returns(false);
         storage.ExistsAsync("key-b", Arg.Any<CancellationToken>()).Returns(false);
 
+        Task MarkCleaned(Guid id, CancellationToken _)
+        {
+            cleaned.Add(id);
+            return Task.CompletedTask;
+        }
+
         var removed = await TaskEvidenceCleanup.RunAsync(
             storage,
-            (_ => Task.FromResult<ExpiredTaskBlob[]>([new(idA, "key-a"), new(idB, "key-b")]),
-             (id, _) => { cleaned.Add(id); return Task.CompletedTask; }),
+            (_ => Task.FromResult<ExpiredTaskBlob[]>([new(idA, "key-a"), new(idB, "key-b")]), MarkCleaned),
             CancellationToken.None);
 
         removed.Should().Be(1);
