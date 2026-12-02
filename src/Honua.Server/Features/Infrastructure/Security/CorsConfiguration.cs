@@ -1,7 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Admin.Abstractions;
 using Microsoft.AspNetCore.Cors.Infrastructure;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.Security;
 
@@ -56,6 +58,10 @@ public static class CorsConfiguration
         }
 
         services.AddCors();
+        services.AddSingleton<ICorsPolicyProvider>(sp => new RuntimeCorsPolicyProvider(
+            sp.GetRequiredService<IOptions<CorsOptions>>(),
+            configuration,
+            sp.GetService<IRuntimeCorsSettingsStore>()));
         // Policies are built when CorsOptions is first resolved, so they log through the
         // host's ILoggerFactory instead of a factory that would outlive the host.
         services.AddOptions<CorsOptions>().Configure<ILoggerFactory>((options, loggerFactory) =>
@@ -171,11 +177,89 @@ public static class CorsConfiguration
     }
 
     internal static bool IsExplicitOriginAllowed(IConfiguration configuration, string origin)
+        => IsExplicitOriginAllowed(configuration, runtimeCorsStore: null, origin);
+
+    internal static bool IsExplicitOriginAllowed(
+        IConfiguration configuration,
+        IRuntimeCorsSettingsStore? runtimeCorsStore,
+        string origin)
     {
+        var configuredOrigins = runtimeCorsStore?.GetCached()?.AllowedOrigins.ToArray()
+            ?? ResolveAllowedOrigins(configuration);
         return Uri.TryCreate(origin, UriKind.Absolute, out var uri)
             && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp)
             && string.Equals(origin, uri.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase)
-            && FilterExplicitOrigins(ResolveAllowedOrigins(configuration)).Contains(origin, StringComparer.OrdinalIgnoreCase);
+            && FilterExplicitOrigins(configuredOrigins).Contains(origin, StringComparer.OrdinalIgnoreCase);
+    }
+
+    internal static string[] ResolveStartupAllowedOrigins(IConfiguration configuration)
+        => ResolveAllowedOrigins(configuration);
+
+    internal static bool IsValidOriginPattern(string origin)
+    {
+        if (string.IsNullOrWhiteSpace(origin))
+        {
+            return false;
+        }
+
+        var trimmed = origin.Trim();
+        if (trimmed == "*")
+        {
+            return true;
+        }
+
+        if (trimmed.Contains('*'))
+        {
+            return TryParseWildcardOrigin(trimmed, out _, out _);
+        }
+
+        return Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
+            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+            && string.Equals(trimmed, uri.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static CorsPolicy BuildRuntimeCorsPolicy(
+        RuntimeCorsSettingsRecord settings,
+        IConfiguration configuration)
+    {
+        var builder = new CorsPolicyBuilder();
+        var allowedOrigins = settings.AllowedOrigins.ToArray();
+
+        if (allowedOrigins.Length == 0)
+        {
+            builder.SetIsOriginAllowed(_ => false);
+            return builder.Build();
+        }
+
+        var allowAll = !settings.AllowCredentials
+            && allowedOrigins.Any(static o => string.Equals(o.Trim(), "*", StringComparison.Ordinal));
+        var explicitOrigins = FilterExplicitOrigins(allowedOrigins);
+        if (!allowAll && explicitOrigins.Length > 0)
+        {
+            builder.WithOrigins(explicitOrigins);
+        }
+
+        builder.WithMethods("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+               .WithHeaders(ResolveAllowedHeaders(configuration))
+               .WithExposedHeaders(BrowserExposedHeaders)
+               .SetPreflightMaxAge(TimeSpan.FromMinutes(settings.PreflightMaxAgeMinutes));
+
+        if (allowAll)
+        {
+            builder.AllowAnyOrigin();
+        }
+        else
+        {
+            builder.SetIsOriginAllowed(origin => settings.AllowCredentials
+                ? explicitOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase)
+                : IsOriginAllowed(origin, allowedOrigins));
+            if (settings.AllowCredentials)
+            {
+                builder.AllowCredentials();
+            }
+        }
+
+        return builder.Build();
     }
 
     private static string[] ResolveAllowedOrigins(IConfiguration configuration)
@@ -366,6 +450,41 @@ public static class CorsConfiguration
         {
             app.UseCors(ProductionPolicy);
         }
+    }
+}
+
+internal sealed class RuntimeCorsPolicyProvider : ICorsPolicyProvider
+{
+    private readonly DefaultCorsPolicyProvider _fallback;
+    private readonly IConfiguration _configuration;
+    private readonly IRuntimeCorsSettingsStore? _runtimeStore;
+
+    public RuntimeCorsPolicyProvider(
+        IOptions<CorsOptions> options,
+        IConfiguration configuration,
+        IRuntimeCorsSettingsStore? runtimeStore = null)
+    {
+        _fallback = new DefaultCorsPolicyProvider(options);
+        _configuration = configuration;
+        _runtimeStore = runtimeStore;
+    }
+
+    public async Task<CorsPolicy?> GetPolicyAsync(HttpContext context, string? policyName)
+    {
+        var isDynamicPolicy = string.IsNullOrEmpty(policyName)
+            || string.Equals(policyName, CorsConfiguration.ProductionPolicy, StringComparison.Ordinal)
+            || string.Equals(policyName, CorsConfiguration.DevelopmentPolicy, StringComparison.Ordinal);
+
+        if (isDynamicPolicy && _runtimeStore is not null)
+        {
+            var persisted = await _runtimeStore.GetAsync(context.RequestAborted).ConfigureAwait(false);
+            if (persisted is not null)
+            {
+                return CorsConfiguration.BuildRuntimeCorsPolicy(persisted, _configuration);
+            }
+        }
+
+        return await _fallback.GetPolicyAsync(context, policyName).ConfigureAwait(false);
     }
 }
 

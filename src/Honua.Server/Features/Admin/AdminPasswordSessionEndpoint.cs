@@ -20,15 +20,35 @@ internal sealed class AdminPasswordSessionEndpoint(
             return TypedResults.BadRequest();
         }
 
-        var validation = await authenticator.ValidateAsync(context, request.Password).ConfigureAwait(false);
-        if (validation.Success?.Principal is not { } principal)
+        AdminAuthSessionClaim[] claims;
+        string providerKey;
+        if (AdminPasswordAuthenticator.IsBuiltInAdminUsername(request.Username))
         {
-            return AdminPasswordAuthenticator.Reject(context, validation);
+            var validation = await authenticator.ValidateAsync(context, request.Password).ConfigureAwait(false);
+            if (validation.Success?.Principal is not { } principal)
+            {
+                return AdminPasswordAuthenticator.Reject(context, validation);
+            }
+
+            claims = AdminPasswordAuthenticator.CreateClaims(principal);
+            providerKey = "builtin";
+        }
+        else
+        {
+            var (localClaims, _) = await AdminPasswordAuthenticator.ValidateLocalUserAsync(
+                context, request.Username!, request.Password).ConfigureAwait(false);
+            if (localClaims is null)
+            {
+                return TypedResults.Unauthorized();
+            }
+
+            claims = localClaims;
+            providerKey = "local";
         }
 
         try
         {
-            return await CreateSessionAsync(context, principal).ConfigureAwait(false);
+            return await CreateSessionAsync(context, claims, providerKey).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
         {
@@ -38,7 +58,10 @@ internal sealed class AdminPasswordSessionEndpoint(
         }
     }
 
-    private async Task<IResult> CreateSessionAsync(HttpContext context, System.Security.Claims.ClaimsPrincipal principal)
+    private async Task<IResult> CreateSessionAsync(
+        HttpContext context,
+        AdminAuthSessionClaim[] claims,
+        string providerKey)
     {
         var lifetime = TimeSpan.FromMinutes(30);
         await sessionStore.RemoveAuthenticatedSessionAsync(
@@ -47,9 +70,9 @@ internal sealed class AdminPasswordSessionEndpoint(
         var sessionId = await sessionStore.CreateAuthenticatedSessionAsync(new AdminAuthAuthenticatedSession
         {
             Origin = AdminAuthSessionOrigin.Builtin,
-            ProviderKey = "builtin",
+            ProviderKey = providerKey,
             AccessToken = string.Empty,
-            Claims = AdminPasswordAuthenticator.CreateClaims(principal),
+            Claims = claims,
             ExpiresAt = DateTimeOffset.UtcNow.Add(lifetime)
         }, context.RequestAborted).ConfigureAwait(false);
         context.Response.Cookies.Append(AdminAuthSessionStore.AuthSessionCookieName, sessionId,

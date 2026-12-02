@@ -120,7 +120,7 @@ public sealed class ConsoleAccessEndpointsTests : IAsyncLifetime
             grant.Service == "console-access" && grant.Layer == EnvironmentId && grant.Operation == "environment-membership");
         Assert.DoesNotContain(persistedCreate.Permissions, static grant => grant.Operation == "workspace-membership");
         Assert.Contains(persistedCreate.Permissions, static grant => grant.Operation == "query");
-        Assert.Contains(persistedCreate.Permissions, static grant => grant.Operation == "publish");
+        Assert.Contains(persistedCreate.Permissions, static grant => grant.Operation == "approve");
         Assert.DoesNotContain(persistedCreate.Permissions, static grant => grant.Operation == "view-public");
 
         var updateRequest = createRequest with
@@ -145,7 +145,7 @@ public sealed class ConsoleAccessEndpointsTests : IAsyncLifetime
         Assert.Contains(persistedUpdate.Permissions, static grant =>
             grant.Service == "console-access" && grant.Layer == EnvironmentId && grant.Operation == "environment-membership");
         Assert.DoesNotContain(persistedUpdate.Permissions, static grant => grant.Operation == "workspace-membership");
-        Assert.Contains(persistedUpdate.Permissions, static grant => grant.Operation == "write");
+        Assert.Contains(persistedUpdate.Permissions, static grant => grant.Operation == "insert");
         Assert.DoesNotContain(persistedUpdate.Permissions, static grant => grant.Operation == "comment");
 
         var auditResponse = await _client.GetAsync(

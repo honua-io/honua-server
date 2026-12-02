@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Security.Claims;
+using Honua.Core.Features.Identity.Abstractions;
+using Honua.Core.Features.Identity.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
@@ -18,6 +20,71 @@ internal sealed class AdminPasswordAuthenticator(
         ApiKeyAuthenticationHandler.ValidateAdminPasswordAsync(
             new AdminPasswordAttempt(password, OidcAuthenticationExtensions.AdminSessionScheme, ClientConnection.From(context)),
             dependencies, logger, context.RequestAborted);
+
+    internal static bool IsBuiltInAdminUsername(string? username) =>
+        string.IsNullOrWhiteSpace(username) || username.Trim().Equals("admin", StringComparison.OrdinalIgnoreCase);
+
+    internal static async Task<(AdminAuthSessionClaim[]? Claims, string? PasswordVersionMarker)> ValidateLocalUserAsync(
+        HttpContext context,
+        string username,
+        string password)
+    {
+        var store = context.RequestServices.GetService<ILocalUserStore>();
+        if (store is null)
+        {
+            return (null, null);
+        }
+
+        var credential = await store.FindLocalUserWithPasswordAsync(username.Trim(), context.RequestAborted).ConfigureAwait(false);
+        if (credential is null || !credential.User.IsActive || !LocalUserPasswordHasher.Verify(password, credential.PasswordHash))
+        {
+            return (null, null);
+        }
+
+        return (CreateLocalUserClaims(credential.User), PortalCredentialSourceVersion.ForAdminPassword(credential.PasswordHash));
+    }
+
+    internal static AdminAuthSessionClaim[] CreateLocalUserClaims(ManagedUser user)
+    {
+        var claims = new List<AdminAuthSessionClaim>
+        {
+            new() { Type = ClaimTypes.NameIdentifier, Value = user.UserId },
+            new() { Type = ClaimTypes.Name, Value = user.DisplayName },
+            new() { Type = "auth_method", Value = "local_password" },
+        };
+
+        if (!string.IsNullOrWhiteSpace(user.Email))
+        {
+            claims.Add(new AdminAuthSessionClaim { Type = ClaimTypes.Email, Value = user.Email });
+        }
+
+        var hasAdminRole = false;
+        foreach (var role in user.Roles)
+        {
+            if (string.IsNullOrWhiteSpace(role))
+            {
+                continue;
+            }
+
+            var trimmed = role.Trim();
+            claims.Add(new AdminAuthSessionClaim { Type = ClaimTypes.Role, Value = trimmed });
+            if (trimmed.Equals("admin", StringComparison.OrdinalIgnoreCase))
+            {
+                hasAdminRole = true;
+            }
+        }
+
+        if (hasAdminRole)
+        {
+            claims.Add(new AdminAuthSessionClaim
+            {
+                Type = AdminApiKeyPermission.PermissionClaimType,
+                Value = "admin:*"
+            });
+        }
+
+        return claims.ToArray();
+    }
 
     internal static IResult Reject(HttpContext context, ApiKeyValidation validation) => validation.Rejection switch
     {
@@ -47,24 +114,41 @@ internal sealed class AdminPasswordTokenEndpoint(
     internal async Task<IResult> HandleAsync(HttpContext context, AdminPasswordSignInRequest request)
     {
         context.Response.Headers.CacheControl = "no-store";
-        if (!CorsConfiguration.IsExplicitOriginAllowed(configuration, context.Request.Headers.Origin.ToString())
+        var runtimeCorsStore = context.RequestServices.GetService<Honua.Core.Features.Admin.Abstractions.IRuntimeCorsSettingsStore>();
+        if (!CorsConfiguration.IsExplicitOriginAllowed(configuration, runtimeCorsStore, context.Request.Headers.Origin.ToString())
             || context.Request.Cookies.ContainsKey(AdminAuthSessionStore.AuthSessionCookieName)
             || string.IsNullOrEmpty(request.Password) || request.Password.Length > 1024)
         {
             return TypedResults.BadRequest();
         }
 
-        var validation = await authenticator.ValidateAsync(context, request.Password).ConfigureAwait(false);
-        if (validation.Success?.Principal is not { } principal)
+        AdminAuthSessionClaim[] claims;
+        OperatorBearerBinding binding;
+        if (AdminPasswordAuthenticator.IsBuiltInAdminUsername(request.Username))
         {
-            return AdminPasswordAuthenticator.Reject(context, validation);
+            var validation = await authenticator.ValidateAsync(context, request.Password).ConfigureAwait(false);
+            if (validation.Success?.Principal is not { } principal)
+            {
+                return AdminPasswordAuthenticator.Reject(context, validation);
+            }
+
+            claims = AdminPasswordAuthenticator.CreateClaims(principal);
+            binding = new OperatorBearerBinding(AdminPasswordVersion: PortalCredentialSourceVersion.ForAdminPassword(request.Password));
+        }
+        else
+        {
+            var (localClaims, _) = await AdminPasswordAuthenticator.ValidateLocalUserAsync(
+                context, request.Username!, request.Password).ConfigureAwait(false);
+            if (localClaims is null)
+            {
+                return TypedResults.Unauthorized();
+            }
+
+            claims = localClaims;
+            binding = new OperatorBearerBinding();
         }
 
-        // The password just matched the configured one, so its marker is the configured password's:
-        // rotating the password then revokes this bearer (OperatorBearerAuthenticationHandler).
-        var issuance = bearerTokenService.Issue(AdminPasswordAuthenticator.CreateClaims(principal),
-            DateTimeOffset.UtcNow.AddMinutes(30),
-            new OperatorBearerBinding(AdminPasswordVersion: PortalCredentialSourceVersion.ForAdminPassword(request.Password)));
+        var issuance = bearerTokenService.Issue(claims, DateTimeOffset.UtcNow.AddMinutes(30), binding);
         if (issuance is null)
         {
             return StandardErrorHelpers.CreateServiceUnavailable(context,
