@@ -558,7 +558,7 @@ public sealed class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFixture
                 }
                 finally
                 {
-                    await ExecuteAdvisoryLockCommandAsync(lockConnection, "SELECT pg_advisory_unlock(@key);", cancellationToken).ConfigureAwait(false);
+                    await ExecuteAdvisoryLockCommandAsync(lockConnection, "SELECT pg_advisory_unlock(@key);", CancellationToken.None).ConfigureAwait(false);
                 }
             }
 
