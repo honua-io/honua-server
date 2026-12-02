@@ -301,6 +301,21 @@ internal static class InfrastructureCompositionRoot
         services.TryAddSingleton<Honua.Core.Features.Raster.Admission.IRasterAdmissionPolicy>(sp =>
             new Honua.Core.Features.Raster.Admission.InMemoryRasterAdmissionPolicy(
                 sp.GetRequiredService<IOptionsMonitor<Honua.Core.Features.Raster.Admission.RasterAdmissionOptions>>()));
+
+        services.Configure<HeavyWorkAdmissionOptions>(options =>
+        {
+            configuration.GetSection(HeavyWorkAdmissionOptions.SectionName).Bind(options);
+            var failures = new List<string>();
+            options.Validate(failures);
+            if (failures.Count > 0)
+            {
+                throw new InvalidOperationException(
+                    "Invalid heavy-work admission configuration:" + Environment.NewLine + string.Join(Environment.NewLine, failures));
+            }
+        });
+        services.TryAddSingleton<Honua.Infrastructure.Rendering.IMemoryPressureProbe, Honua.Infrastructure.Rendering.GcMemoryPressureProbe>();
+        services.TryAddSingleton<Honua.Infrastructure.Rendering.HeavyWorkAdmissionTelemetry>();
+        services.TryAddSingleton<Honua.Infrastructure.Rendering.HeavyWorkAdmissionGate>();
     }
 
     public static void ConfigureTileOptions(IServiceCollection services, IConfiguration configuration)

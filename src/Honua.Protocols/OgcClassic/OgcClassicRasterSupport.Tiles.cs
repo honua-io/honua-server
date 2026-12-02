@@ -60,6 +60,16 @@ internal static partial class OgcClassicRasterSupport
         CancellationToken cancellationToken)
     {
         var tileSpec = ResolveTileGridSpec(request);
+        var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
+            .TryAcquireAsync(context, "ogc-classic.raster-tile", cancellationToken)
+            .ConfigureAwait(false);
+        if (heavyError is not null)
+        {
+            return RasterTileRenderResult.Failure(heavyError);
+        }
+
+        using var heavyScope = heavyLease;
+
         await using var renderLease = await context.RequestServices
             .GetRequiredService<RasterRenderCapacityLimiter>()
             .TryAcquireAsync(tileSpec.Width, tileSpec.Height, cancellationToken)

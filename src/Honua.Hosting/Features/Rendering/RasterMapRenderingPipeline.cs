@@ -191,6 +191,22 @@ internal static partial class RasterMapRenderingPipeline
             tileBounds.XMax,
             tileBounds.YMax);
 
+        IDisposable? heavyLease = null;
+        if (services.GetService<HeavyWorkAdmissionGate>() is { } heavyGate)
+        {
+            var decision = await heavyGate.TryAcquireAsync("tile.render", cancellationToken).ConfigureAwait(false);
+            if (!decision.IsAdmitted)
+            {
+                throw new RasterRenderCapacityExceededException(
+                    RasterRenderCapacityLimiter.CapacityExceededMessage,
+                    decision.RetryAfterSeconds ?? RasterRenderCapacityLimiter.RetryAfterSeconds);
+            }
+
+            heavyLease = decision.Lease;
+        }
+
+        using var heavyScope = heavyLease;
+
         await using var renderLease = await services
             .GetRequiredService<RasterRenderCapacityLimiter>()
             .TryAcquireAsync(TileSize, TileSize, cancellationToken)
@@ -419,6 +435,16 @@ internal static partial class RasterMapRenderingPipeline
         TemporalFilter? temporalFilter,
         CancellationToken cancellationToken)
     {
+        var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
+            .TryAcquireAsync(context, "ogc-maps.vector-render", cancellationToken)
+            .ConfigureAwait(false);
+        if (heavyError is not null)
+        {
+            return VectorCollectionRenderResult.Failure(heavyError);
+        }
+
+        using var heavyScope = heavyLease;
+
         await using var renderLease = await context.RequestServices
             .GetRequiredService<RasterRenderCapacityLimiter>()
             .TryAcquireAsync(imageWidth, imageHeight, cancellationToken)

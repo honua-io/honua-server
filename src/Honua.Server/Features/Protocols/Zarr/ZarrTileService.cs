@@ -156,6 +156,15 @@ internal sealed class ZarrTileService : IZarrTileService
         }
 
         using var admissionScope = admissionLease;
+        var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
+            .TryAcquireAsync(context, "zarr.tile", cancellationToken)
+            .ConfigureAwait(false);
+        if (heavyError is not null)
+        {
+            return heavyError;
+        }
+
+        using var heavyScope = heavyLease;
         var rangeReader = _rangeReaders.FirstOrDefault(reader => reader.Provider == servable.Provider);
         if (rangeReader is null)
         {

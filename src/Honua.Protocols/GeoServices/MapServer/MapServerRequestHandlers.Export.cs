@@ -276,6 +276,16 @@ internal static partial class MapServerEndpoints
                 BackgroundColor = backgroundColorValue
             };
 
+            var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
+                .TryAcquireAsync(context, "mapserver.export", cancellationToken)
+                .ConfigureAwait(false);
+            if (heavyError is not null)
+            {
+                return heavyError;
+            }
+
+            using var heavyScope = heavyLease;
+
             await using var renderLease = await context.RequestServices
                 .GetRequiredService<RasterRenderCapacityLimiter>()
                 .TryAcquireAsync(imageWidth, imageHeight, cancellationToken)

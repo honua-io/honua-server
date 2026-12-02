@@ -1,0 +1,256 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using Honua.Core.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+namespace Honua.Infrastructure.Rendering;
+
+internal enum HeavyWorkShedReason
+{
+    None,
+    MemoryPressure,
+    ConcurrencyLimit
+}
+
+internal readonly record struct HeavyWorkAdmissionDecision(
+    bool IsAdmitted,
+    HeavyWorkShedReason ShedReason,
+    int? RetryAfterSeconds,
+    IDisposable? Lease) : IDisposable, IAsyncDisposable
+{
+    public void Dispose() => Lease?.Dispose();
+
+    public ValueTask DisposeAsync()
+    {
+        Lease?.Dispose();
+        return ValueTask.CompletedTask;
+    }
+}
+
+internal sealed class HeavyWorkAdmissionGate : IDisposable
+{
+    private const int MinAutoConcurrency = 2;
+    private const int MaxAutoConcurrency = 16;
+    private const long BytesPerAutoRenderSlot = 512L * 1024L * 1024L;
+
+    private readonly IOptionsMonitor<HeavyWorkAdmissionOptions>? _optionsMonitor;
+    private readonly HeavyWorkAdmissionOptions _staticOptions;
+    private readonly IMemoryPressureProbe _memoryProbe;
+    private readonly HeavyWorkAdmissionTelemetry _telemetry;
+    private readonly bool _ownsTelemetry;
+    private readonly SemaphoreSlim _concurrencyGate;
+    private readonly int _maxConcurrency;
+    private int _activeOperations;
+
+    [ActivatorUtilitiesConstructor]
+    public HeavyWorkAdmissionGate(
+        IOptionsMonitor<HeavyWorkAdmissionOptions> optionsMonitor,
+        IMemoryPressureProbe memoryProbe,
+        HeavyWorkAdmissionTelemetry telemetry)
+    {
+        _optionsMonitor = optionsMonitor ?? throw new ArgumentNullException(nameof(optionsMonitor));
+        _staticOptions = optionsMonitor.CurrentValue;
+        _memoryProbe = memoryProbe ?? throw new ArgumentNullException(nameof(memoryProbe));
+        _telemetry = telemetry ?? throw new ArgumentNullException(nameof(telemetry));
+
+        _maxConcurrency = ResolveEffectiveConcurrency(
+            _staticOptions.MaxConcurrentOperations,
+            _memoryProbe.Sample().TotalAvailableMemoryBytes,
+            Environment.ProcessorCount);
+        _concurrencyGate = new SemaphoreSlim(_maxConcurrency, _maxConcurrency);
+    }
+
+    internal HeavyWorkAdmissionGate(
+        HeavyWorkAdmissionOptions? options = null,
+        IMemoryPressureProbe? memoryProbe = null,
+        HeavyWorkAdmissionTelemetry? telemetry = null)
+    {
+        _staticOptions = options ?? new HeavyWorkAdmissionOptions();
+        _memoryProbe = memoryProbe ?? new GcMemoryPressureProbe();
+        _ownsTelemetry = telemetry is null;
+        _telemetry = telemetry ?? new HeavyWorkAdmissionTelemetry(
+            _memoryProbe,
+            NullLogger<HeavyWorkAdmissionGate>.Instance);
+
+        _maxConcurrency = ResolveEffectiveConcurrency(
+            _staticOptions.MaxConcurrentOperations,
+            _memoryProbe.Sample().TotalAvailableMemoryBytes,
+            Environment.ProcessorCount);
+        _concurrencyGate = new SemaphoreSlim(_maxConcurrency, _maxConcurrency);
+    }
+
+    internal int MaxConcurrency => _maxConcurrency;
+
+    internal int ActiveOperations => Volatile.Read(ref _activeOperations);
+
+    internal HeavyWorkAdmissionOptions CurrentOptions => _optionsMonitor?.CurrentValue ?? _staticOptions;
+
+    internal static int ResolveEffectiveConcurrency(
+        int configuredMax,
+        long totalAvailableMemoryBytes,
+        int processorCount)
+    {
+        if (configuredMax > 0)
+        {
+            return configuredMax;
+        }
+
+        var cpuBound = Math.Max(MinAutoConcurrency, processorCount * 2);
+        if (totalAvailableMemoryBytes <= 0)
+        {
+            return Math.Clamp(cpuBound, MinAutoConcurrency, MaxAutoConcurrency);
+        }
+
+        var memoryBound = (int)Math.Clamp(
+            totalAvailableMemoryBytes / BytesPerAutoRenderSlot,
+            MinAutoConcurrency,
+            MaxAutoConcurrency);
+        return Math.Clamp(Math.Min(cpuBound, memoryBound), MinAutoConcurrency, MaxAutoConcurrency);
+    }
+
+    public ValueTask<HeavyWorkAdmissionDecision> TryAcquireAsync(
+        string operation,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(operation);
+
+        var options = CurrentOptions;
+        if (!options.Enabled)
+        {
+            return ValueTask.FromResult(new HeavyWorkAdmissionDecision(true, HeavyWorkShedReason.None, null, null));
+        }
+
+        var memory = _memoryProbe.Sample();
+        if (IsMemoryPressured(memory, options))
+        {
+            return ValueTask.FromResult(ShedMemoryPressure(operation, memory, options));
+        }
+
+        if (options.AcquireTimeoutMs == 0)
+        {
+            return ValueTask.FromResult(TryAcquireImmediate(operation, memory, options));
+        }
+
+        return TryAcquireWithWaitAsync(operation, options, cancellationToken);
+    }
+
+    public void Dispose()
+    {
+        _concurrencyGate.Dispose();
+        if (_ownsTelemetry)
+        {
+            _telemetry.Dispose();
+        }
+    }
+
+    private static bool IsMemoryPressured(MemoryPressureSnapshot memory, HeavyWorkAdmissionOptions options)
+        => memory.HasMemoryLimit && memory.LoadRatio >= options.MemoryHighWaterMarkRatio;
+
+    private HeavyWorkAdmissionDecision TryAcquireImmediate(
+        string operation,
+        MemoryPressureSnapshot memory,
+        HeavyWorkAdmissionOptions options)
+    {
+        if (!_concurrencyGate.Wait(0))
+        {
+            return ShedConcurrency(operation, options);
+        }
+
+        return AdmitAcquiredSlot(operation, memory);
+    }
+
+    private async ValueTask<HeavyWorkAdmissionDecision> TryAcquireWithWaitAsync(
+        string operation,
+        HeavyWorkAdmissionOptions options,
+        CancellationToken cancellationToken)
+    {
+        var timeout = TimeSpan.FromMilliseconds(options.AcquireTimeoutMs);
+        if (!await _concurrencyGate.WaitAsync(timeout, cancellationToken).ConfigureAwait(false))
+        {
+            return ShedConcurrency(operation, options);
+        }
+
+        // Re-check memory after waiting in case load rose while queued.
+        var memory = _memoryProbe.Sample();
+        if (IsMemoryPressured(memory, options))
+        {
+            _concurrencyGate.Release();
+            return ShedMemoryPressure(operation, memory, options);
+        }
+
+        return AdmitAcquiredSlot(operation, memory);
+    }
+
+    private HeavyWorkAdmissionDecision AdmitAcquiredSlot(string operation, MemoryPressureSnapshot memory)
+    {
+        var active = Interlocked.Increment(ref _activeOperations);
+        _telemetry.RecordAdmitted(operation, memory, active);
+        return new HeavyWorkAdmissionDecision(
+            true,
+            HeavyWorkShedReason.None,
+            null,
+            new Lease(this, operation));
+    }
+
+    private HeavyWorkAdmissionDecision ShedMemoryPressure(
+        string operation,
+        MemoryPressureSnapshot memory,
+        HeavyWorkAdmissionOptions options)
+    {
+        _telemetry.RecordShedMemoryPressure(
+            operation,
+            (memory.LoadRatio, options.MemoryHighWaterMarkRatio),
+            (ActiveOperations, options.MemoryPressureRetryAfterSeconds));
+        return new HeavyWorkAdmissionDecision(
+            false,
+            HeavyWorkShedReason.MemoryPressure,
+            options.MemoryPressureRetryAfterSeconds,
+            null);
+    }
+
+    private HeavyWorkAdmissionDecision ShedConcurrency(string operation, HeavyWorkAdmissionOptions options)
+    {
+        _telemetry.RecordShedConcurrency(
+            operation,
+            (ActiveOperations, _maxConcurrency),
+            options.RetryAfterSeconds);
+        return new HeavyWorkAdmissionDecision(
+            false,
+            HeavyWorkShedReason.ConcurrencyLimit,
+            options.RetryAfterSeconds,
+            null);
+    }
+
+    private void Release(string operation)
+    {
+        Interlocked.Decrement(ref _activeOperations);
+        _telemetry.RecordCompleted(operation);
+        _concurrencyGate.Release();
+    }
+
+    private sealed class Lease : IDisposable
+    {
+        private readonly HeavyWorkAdmissionGate _owner;
+        private readonly string _operation;
+        private int _disposed;
+
+        public Lease(HeavyWorkAdmissionGate owner, string operation)
+        {
+            _owner = owner;
+            _operation = operation;
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            {
+                return;
+            }
+
+            _owner.Release(_operation);
+        }
+    }
+}

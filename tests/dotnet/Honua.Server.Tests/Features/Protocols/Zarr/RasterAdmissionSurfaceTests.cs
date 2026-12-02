@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Raster.Abstractions;
@@ -156,6 +157,69 @@ public sealed class RasterAdmissionSurfaceTests
         ex.Which.Decision.Breach!.Dimension.Should().Be("maxOutputCells");
         await rasterStore.DidNotReceiveWithAnyArgs()
             .ExportImageAsync(default, default, default, default);
+    }
+
+    [UnitTest]
+    public async Task TryAcquireCoverageRenderLeaseAsync_UnderMemoryPressure_Returns503AndReleasesRasterAdmissionSlot()
+    {
+        var policy = new InMemoryRasterAdmissionPolicy(new RasterAdmissionOptions
+        {
+            MaxConcurrentGlobal = 1,
+            MaxConcurrentPerTenant = 1
+        });
+        var probe = Substitute.For<IMemoryPressureProbe>();
+        probe.Sample().Returns(new MemoryPressureSnapshot(920_000_000, 1_000_000_000));
+        using var gate = new HeavyWorkAdmissionGate(
+            new HeavyWorkAdmissionOptions
+            {
+                MaxConcurrentOperations = 2,
+                MemoryHighWaterMarkRatio = 0.85,
+                MemoryPressureRetryAfterSeconds = 6
+            },
+            probe);
+        var context = CreateHttpContextWithGate(policy, "/ogc/coverages/collections/1/coverage", gate);
+
+        var (lease, error) = await OgcCoveragesHandler.TryAcquireCoverageRenderLeaseAsync(
+            context,
+            (16, 16),
+            CancellationToken.None);
+
+        lease.Should().BeNull();
+        error.Should().NotBeNull();
+        await error!.ExecuteAsync(context);
+        context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        context.Response.Headers.RetryAfter.ToString().Should().Be("6");
+
+        var (followUpLease, followUpError) = RasterAdmissionHttpResults.TryAdmit(context, new RasterWorkEstimate
+        {
+            Surface = RasterSurface.OgcCoverages,
+            Operation = "get-coverage",
+            OutputCells = 16,
+            DecodedBytes = 64
+        });
+        using (followUpLease)
+        {
+            followUpError.Should().BeNull();
+            followUpLease.Should().NotBeNull();
+        }
+    }
+
+    private static DefaultHttpContext CreateHttpContextWithGate(
+        IRasterAdmissionPolicy policy,
+        string path,
+        HeavyWorkAdmissionGate gate)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(policy);
+        services.AddSingleton(gate);
+        services.AddLogging();
+        var context = new DefaultHttpContext
+        {
+            RequestServices = services.BuildServiceProvider()
+        };
+        context.Request.Path = path;
+        context.Response.Body = new MemoryStream();
+        return context;
     }
 
     private static DefaultHttpContext CreateHttpContext(

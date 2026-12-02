@@ -201,6 +201,16 @@ internal static partial class WmsRequestHandlers
         activity?.SetTag("wms.time_applied", layerTemporalFilters is not null);
 
         var effectiveTransparent = transparent && !string.Equals(imageFormat, "jpg", StringComparison.OrdinalIgnoreCase);
+        var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
+            .TryAcquireAsync(context, "wms.getmap", cancellationToken)
+            .ConfigureAwait(false);
+        if (heavyError is not null)
+        {
+            return heavyError;
+        }
+
+        using var heavyScope = heavyLease;
+
         await using var renderLease = await context.RequestServices
             .GetRequiredService<RasterRenderCapacityLimiter>()
             .TryAcquireAsync(imageWidth, imageHeight, cancellationToken)

@@ -96,6 +96,15 @@ internal sealed class CogTileEndpointService
                 "Cloud COG serving requires an active raster.cloud-cog-serving entitlement.");
         }
 
+        var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
+            .TryAcquireAsync(route.Context, "cog.tile", cancellationToken)
+            .ConfigureAwait(false);
+        if (heavyError is not null)
+        {
+            return heavyError;
+        }
+
+        using var heavyScope = heavyLease;
         var outcome = await _resolver.ResolveStandaloneTileAsync(
                 BuildTileRequest(route, registration, outputFormat),
                 cancellationToken)

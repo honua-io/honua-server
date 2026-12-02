@@ -299,6 +299,16 @@ internal static partial class StaticMapEndpoints
             var totalFeatureCount = 0;
             var spatialFilter = CreateBboxSpatialFilter(extent);
 
+            var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
+                .TryAcquireAsync(context, "staticmap.render", context.RequestAborted)
+                .ConfigureAwait(false);
+            if (heavyError is not null)
+            {
+                return heavyError;
+            }
+
+            using var heavyScope = heavyLease;
+
             await using var renderLease = await context.RequestServices
                 .GetRequiredService<RasterRenderCapacityLimiter>()
                 .TryAcquireAsync(renderWidth, renderHeight, context.RequestAborted)
