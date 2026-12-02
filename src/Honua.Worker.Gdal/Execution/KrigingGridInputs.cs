@@ -153,9 +153,23 @@ internal static class KrigingGridInputs
         return extent;
     }
 
-    private readonly record struct CoordinateExtent(double MinX, double MaxX, double MinY, double MaxY)
+    private readonly record struct CoordinateExtent
     {
-        public static CoordinateExtent Empty => new(double.MaxValue, double.MinValue, double.MaxValue, double.MinValue);
+        public double MinX { get; init; }
+
+        public double MaxX { get; init; }
+
+        public double MinY { get; init; }
+
+        public double MaxY { get; init; }
+
+        public static CoordinateExtent Empty => new()
+        {
+            MinX = double.MaxValue,
+            MaxX = double.MinValue,
+            MinY = double.MaxValue,
+            MaxY = double.MinValue,
+        };
 
         public double SpanX => MaxX - MinX;
 
@@ -163,14 +177,25 @@ internal static class KrigingGridInputs
 
         public bool HasFiniteSpan => double.IsFinite(SpanX) && double.IsFinite(SpanY);
 
-        public CoordinateExtent Expand(double x, double y)
-            => new(Math.Min(MinX, x), Math.Max(MaxX, x), Math.Min(MinY, y), Math.Max(MaxY, y));
+        public CoordinateExtent Expand(double x, double y) => new()
+        {
+            MinX = Math.Min(MinX, x),
+            MaxX = Math.Max(MaxX, x),
+            MinY = Math.Min(MinY, y),
+            MaxY = Math.Max(MaxY, y),
+        };
 
         public CoordinateExtent WithMinimumSpan()
         {
             var (minX, maxX) = MaxX <= MinX ? (MinX - 0.5d, MaxX + 0.5d) : (MinX, MaxX);
             var (minY, maxY) = MaxY <= MinY ? (MinY - 0.5d, MaxY + 0.5d) : (MinY, MaxY);
-            return new(minX, maxX, minY, maxY);
+            return new()
+            {
+                MinX = minX,
+                MaxX = maxX,
+                MinY = minY,
+                MaxY = maxY,
+            };
         }
     }
 

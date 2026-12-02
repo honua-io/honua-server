@@ -74,7 +74,8 @@ internal static class ManagedExecutorTestHarness
     {
         var bytes = Convert.FromBase64String(dataUri[DataUriPrefix.Length..]);
         var json = Encoding.UTF8.GetString(bytes);
-        return GeoJsonArtifactCodec.CreateReader().Read<FeatureCollection>(json).ToList();
+        return (GeoJsonArtifactCodec.CreateReader().Read<FeatureCollection>(json)
+            ?? throw new InvalidOperationException("Expected GeoJSON FeatureCollection.")).ToList();
     }
 
     public static async Task<(ExecutionJobStatus Status, string? Uri)> RunAsync(
