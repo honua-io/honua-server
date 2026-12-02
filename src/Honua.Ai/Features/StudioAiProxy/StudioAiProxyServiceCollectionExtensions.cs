@@ -1,9 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Net;
 using Honua.Ai.StudioAiProxy.Abstractions;
 using Honua.Ai.StudioAiProxy.Adapters.Bedrock;
 using Honua.Ai.StudioAiProxy.Adapters;
+using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Infrastructure.Security.Admission;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -14,6 +16,10 @@ namespace Honua.Ai.StudioAiProxy;
 
 internal static class StudioAiProxyServiceCollectionExtensions
 {
+    private static readonly PinnedDnsFailureMessages PinnedConnectionFailures = new(
+        "Studio AI provider host resolves to a private, loopback, or unresolvable network address, which is not allowed.",
+        "Unable to establish a connection to the Studio AI provider host.");
+
     public static IServiceCollection AddStudioAiProxy(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddAiExecutionAdmission(configuration);
@@ -44,11 +50,14 @@ internal static class StudioAiProxyServiceCollectionExtensions
 
         // Per-provider TimeoutSeconds (up to 600s) is the sole timeout authority; avoid both
         // the default 100s HttpClient.Timeout and a shared cross-tenant circuit breaker.
+        var pinOutboundDns = section.GetValue("PinOutboundDns", defaultValue: false);
         services.AddHttpClient("studio-ai-proxy", static client =>
             {
                 client.Timeout = Timeout.InfiniteTimeSpan;
             })
-            .ConfigurePrimaryHttpMessageHandler(static () => new HttpClientHandler { AllowAutoRedirect = false });
+            .ConfigurePrimaryHttpMessageHandler(() => pinOutboundDns
+                ? CreatePinnedDnsHandler()
+                : PinnedDnsConnector.CreateDirectHandler());
         services.TryAddSingleton<StudioAiProxyApiKeyResolver>();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<StudioAiTranscriptSigner>();
@@ -65,4 +74,10 @@ internal static class StudioAiProxyServiceCollectionExtensions
         services.TryAddSingleton<StudioAiProxyService>();
         return services;
     }
+
+    private static SocketsHttpHandler CreatePinnedDnsHandler()
+        => new PinnedDnsConnector(
+                static (host, cancellationToken) => Dns.GetHostAddressesAsync(host, cancellationToken),
+                PinnedConnectionFailures)
+            .CreateHandler(maxConnectionsPerServer: int.MaxValue);
 }

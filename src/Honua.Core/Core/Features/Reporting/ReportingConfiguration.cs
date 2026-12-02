@@ -34,6 +34,13 @@ public sealed class ReportingNarrativeConfiguration
 
     public bool Enabled { get; set; }
 
+    /// <summary>
+    /// When true, outbound narrative HTTP requests resolve and pin public IP addresses at connect
+    /// time via <see cref="Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector"/>,
+    /// blocking private and loopback destinations.
+    /// </summary>
+    public bool PinOutboundDns { get; set; }
+
     public string Provider { get; set; } = ProviderOpenAi;
 
     // Endpoint is a base URL, such as https://api.openai.com/v1. The provider appends /chat/completions, including for an OpenAI-compatible proxy.

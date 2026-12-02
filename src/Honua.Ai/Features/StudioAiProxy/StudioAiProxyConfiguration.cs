@@ -22,6 +22,13 @@ public sealed class StudioAiProxyConfiguration
 
     public bool Enabled { get; set; }
 
+    /// <summary>
+    /// When true, outbound Studio AI HTTP requests resolve and pin public IP addresses at connect
+    /// time via <see cref="Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector"/>,
+    /// blocking private and loopback destinations.
+    /// </summary>
+    public bool PinOutboundDns { get; set; }
+
     public string DefaultProvider { get; set; } = string.Empty;
 
     // The default leaves headroom for about 17 KB of Studio tool definitions plus a growing transcript.
