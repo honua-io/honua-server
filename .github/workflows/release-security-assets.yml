@@ -21,8 +21,8 @@ on:
       platform:
         description: 'Image platform'
         type: choice
-        options: [linux/amd64, linux/arm64]
-        default: linux/amd64
+        options: [linux/arm64, linux/amd64]
+        default: linux/arm64
       source_revision:
         description: 'Full server source SHA the image was built from'
         required: true
