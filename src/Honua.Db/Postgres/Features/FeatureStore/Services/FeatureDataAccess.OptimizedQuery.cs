@@ -91,8 +91,10 @@ internal sealed partial class FeatureDataAccess
             var readRequest = CreateReadRequest(
                 connection,
                 request.Query.Sql,
-                cmd => AddQueryParameters(cmd, request.FeatureQuery, request.LayerId, request.Query.WhereParameters))
-                with { Operation = plan.MetricName };
+                cmd => AddQueryParameters(cmd, request.FeatureQuery, request.LayerId, request.Query.WhereParameters)) with
+            {
+                Operation = plan.MetricName
+            };
 
             var (items, totalCount) = await ReadSelectRowsAsync(readRequest, plan, cancellationToken).ConfigureAwait(false);
 
@@ -152,8 +154,10 @@ internal sealed partial class FeatureDataAccess
         var readRequest = CreateReadRequest(
             connection,
             request.Query.Sql,
-            cmd => AddQueryParameters(cmd, request.FeatureQuery, request.LayerId, request.Query.WhereParameters))
-            with { Operation = "stream_select" };
+            cmd => AddQueryParameters(cmd, request.FeatureQuery, request.LayerId, request.Query.WhereParameters)) with
+        {
+            Operation = "stream_select"
+        };
 
         await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
         var reader = ownedReader.Reader;

@@ -169,20 +169,22 @@ public sealed class PostgresCachedPlanAutoHealEndpointTests : IAsyncLifetime
     private static MetadataV2Service CreateService() => new()
     {
         Metadata = new MetadataV2ObjectMetadata { Id = ServiceId, Name = ServiceName },
-        ServiceName = ServiceName,
+        PublicName = ServiceName,
+        ServiceType = MetadataV2ServiceType.Custom,
         Protocols = [ServiceProtocols.FeatureServer],
-        Enabled = true
+        PublicationIds = [PublicationId]
     };
 
-    private static MetadataV2Publication CreatePublication() => new()
+    private static MetadataV2Layer CreatePublication() => new()
     {
-        Metadata = new MetadataV2ObjectMetadata { Id = PublicationId, Name = PublicationId },
+        Metadata = new MetadataV2ObjectMetadata { Id = PublicationId, Name = TableName },
         ServiceId = ServiceId,
         ResourceId = ResourceId,
         StorageBindingId = BindingId,
+        PublicationType = MetadataV2LayerType.OgcCollection,
         LayerIndex = 0,
-        LayerName = TableName,
-        Enabled = true
+        IsPrimary = true,
+        Capabilities = ["Query"]
     };
 
     private static MeterListener StartHealCounterListener(Action onHealed)

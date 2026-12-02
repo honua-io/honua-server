@@ -175,6 +175,12 @@ internal sealed partial class FeatureDataAccess : IFeatureDataAccess
             Behavior = CommandBehavior.SequentialAccess | CommandBehavior.SingleResult
         };
 
+    private static CachedPlanReadRequest WithOperation(CachedPlanReadRequest request, string operation)
+        => request with
+        {
+            Operation = operation
+        };
+
     private static Action<NpgsqlCommand> BindLayerWhereParameters(int layerId, IEnumerable<object?> whereParameters)
         => cmd =>
         {

@@ -282,8 +282,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         AppendPagination(sql, query);
 
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_objectids")
-            with { Behavior = CommandBehavior.SingleResult };
+        var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_objectids") with
+        {
+            Behavior = CommandBehavior.SingleResult
+        };
         await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
         var reader = ownedReader.Reader;
 

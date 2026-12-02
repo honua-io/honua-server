@@ -26,8 +26,11 @@ internal sealed partial class FeatureDataAccess
             var readRequest = CreateReadRequest(
                 connection,
                 request.Query.Sql,
-                cmd => AddQueryParameters(cmd, request.FeatureQuery, request.LayerId, request.Query.WhereParameters))
-                with { Behavior = CommandBehavior.SingleResult, Operation = "select_objectids" };
+                cmd => AddQueryParameters(cmd, request.FeatureQuery, request.LayerId, request.Query.WhereParameters)) with
+            {
+                Behavior = CommandBehavior.SingleResult,
+                Operation = "select_objectids"
+            };
             await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
             var reader = ownedReader.Reader;
 
