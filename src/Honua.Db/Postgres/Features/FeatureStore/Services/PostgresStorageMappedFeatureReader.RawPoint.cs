@@ -62,9 +62,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
             return features;
         }
 
-        await using var command = CreateReadCommand(connection, sql);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        await AddRawPointsAsync(reader, features, cancellationToken).ConfigureAwait(false);
+        var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_raw_points");
+        await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
+        await AddRawPointsAsync(ownedReader.Reader, features, cancellationToken).ConfigureAwait(false);
         return features;
     }
 

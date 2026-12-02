@@ -123,11 +123,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     }
 
     private static bool IsNativeCachedResultTypeChange(PostgresException exception)
-        => exception.SqlState == PostgresErrorCodes.FeatureNotSupported &&
-           string.Equals(exception.Routine, "RevalidateCachedQuery", StringComparison.Ordinal) &&
-           string.Equals(exception.File, "plancache.c", StringComparison.Ordinal) &&
-           string.Equals(exception.MessageText, "cached plan must not change result type", StringComparison.Ordinal) &&
-           string.IsNullOrEmpty(exception.Where) && string.IsNullOrEmpty(exception.InternalQuery);
+        => Honua.Db.Postgres.Features.Infrastructure.Caching.PostgresCachedPlanHealer.IsCachedPlanInvalidation(exception);
 
     private enum NativeAttributeKind
     {

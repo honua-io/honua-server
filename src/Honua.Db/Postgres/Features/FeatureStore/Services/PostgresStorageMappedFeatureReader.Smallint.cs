@@ -201,21 +201,42 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                     }
 
                     session.NativeAttributes = BindNativeAttributeDecoder(sql, session.Reader!);
+                    if (attempt > 0)
+                    {
+                        Honua.Db.Postgres.Features.Infrastructure.Caching.PostgresCachedPlanHealer.RecordHealOutcome(
+                            "storage_mapped_select",
+                            "healed");
+                    }
+
                     return session;
                 }
                 catch (PostgresException exception) when (
-                    attempt == 0 && sql.NativeAttributeNames.Length > 0 &&
+                    attempt == 0 &&
                     connection.Transaction is null && System.Transactions.Transaction.Current is null &&
                     !cancellationToken.IsCancellationRequested && IsNativeCachedResultTypeChange(exception))
                 {
                     // This exact top-level revalidation error occurs before the feature
-                    // executor starts. Npgsql invalidates the rejected prepared statement.
-                    // Finish the implicit rollback before one stable-JSON retry on the same
-                    // lease and already secured query; never replay a nested function error,
-                    // a caller's transaction, cancellation or an exposed feature row.
+                    // executor starts. Evict cached statements and unprepare the connection
+                    // before one bounded retry on the same lease and already secured query;
+                    // never replay a nested function error, a caller's transaction,
+                    // cancellation or an exposed feature row.
                     await session.DisposeQueryAsync().ConfigureAwait(false);
                     cancellationToken.ThrowIfCancellationRequested();
-                    sql = BuildFeatureSelectCore(query, probeLimit, comparison: null, projection: FeatureSelectProjection.Json);
+                    Honua.Db.Postgres.Features.Infrastructure.Caching.PostgresCachedPlanHealer.HealConnection(
+                        connection.Connection,
+                        _planHealContext,
+                        "storage_mapped_select");
+                    if (sql.NativeAttributeNames.Length > 0)
+                    {
+                        sql = BuildFeatureSelectCore(query, probeLimit, comparison: null, projection: FeatureSelectProjection.Json);
+                    }
+                }
+                catch (Exception ex) when (attempt > 0 && ex is not OutOfMemoryException)
+                {
+                    Honua.Db.Postgres.Features.Infrastructure.Caching.PostgresCachedPlanHealer.RecordHealOutcome(
+                        "storage_mapped_select",
+                        "retry_failed");
+                    throw;
                 }
             }
         }

@@ -25,6 +25,7 @@ internal sealed partial class PreparedStatementCache : IPreparedStatementCacheSt
     private readonly ConcurrentDictionary<int, byte> _subscribedConnections = new();
     private readonly ConcurrentDictionary<string, ConnectionPreparePolicy> _connectionPolicies = new(StringComparer.Ordinal);
     private readonly Timer _cleanupTimer;
+    private long _planInvalidationHeals;
     private volatile bool _disposed;
 
     private enum ConnectionPreparePolicy
@@ -274,11 +275,8 @@ internal sealed partial class PreparedStatementCache : IPreparedStatementCacheSt
 
             // Pass metrics so configureParameters is invoked exactly once and parameter
             // distributions are recorded from the same invocation that applies values.
-            var cachedClone = await CreatePreparedExecutionCommandAsync(
-                cached,
-                connection,
-                configureParameters,
-                metrics,
+            var cachedClone = await TryCreatePreparedExecutionCommandAsync(
+                new PreparedCommandCloneRequest(cached, connection, configureParameters, metrics, "prepare_cache_hit"),
                 cancellationToken).ConfigureAwait(false);
 
             if (cachedClone != null)
@@ -387,11 +385,8 @@ internal sealed partial class PreparedStatementCache : IPreparedStatementCacheSt
         {
             existing.LastUsed = DateTime.UtcNow;
             existing.IncrementHitCount();
-            var cachedClone = await CreatePreparedExecutionCommandAsync(
-                existing,
-                connection,
-                configureParameters,
-                metrics: null,
+            var cachedClone = await TryCreatePreparedExecutionCommandAsync(
+                new PreparedCommandCloneRequest(existing, connection, configureParameters, null, "prepare_priority_hit"),
                 cancellationToken).ConfigureAwait(false);
 
             if (cachedClone != null)
@@ -456,8 +451,43 @@ internal sealed partial class PreparedStatementCache : IPreparedStatementCacheSt
             TotalStatements = _executionCounts.Count,
             CacheHits = totalHits,
             CacheMisses = Math.Max(0, totalCachedEligibleExecutions - totalHits),
-            PreparedStatements = _cache.Count
+            PreparedStatements = _cache.Count,
+            PlanInvalidationHeals = Volatile.Read(ref _planInvalidationHeals)
         };
+    }
+
+    internal void RecordPlanInvalidationHeal()
+        => Interlocked.Increment(ref _planInvalidationHeals);
+
+    private sealed record PreparedCommandCloneRequest(
+        CachedStatement CachedStatement,
+        NpgsqlConnection Connection,
+        Action<NpgsqlCommand>? ConfigureParameters,
+        StatementMetrics? Metrics,
+        string Operation);
+
+    private async Task<NpgsqlCommand?> TryCreatePreparedExecutionCommandAsync(
+        PreparedCommandCloneRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await CreatePreparedExecutionCommandAsync(
+                request.CachedStatement,
+                request.Connection,
+                request.ConfigureParameters,
+                request.Metrics,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (PostgresException ex) when (PostgresCachedPlanHealer.IsCachedPlanInvalidation(ex) &&
+                                           !cancellationToken.IsCancellationRequested &&
+                                           request.Connection.State == System.Data.ConnectionState.Open)
+        {
+            var healContext = new CachedPlanHealContext(this, _logger);
+            PostgresCachedPlanHealer.HealConnection(request.Connection, healContext, request.Operation);
+            PostgresCachedPlanHealer.RecordHealOutcome(request.Operation, "healed");
+            return null;
+        }
     }
 
     public void ClearConnectionCache(NpgsqlConnection connection)
@@ -1024,4 +1054,16 @@ internal static partial class PreparedStatementCacheLog
         Level = LogLevel.Debug,
         Message = "Failed to parse connection string to detect multiplexing; assuming statement preparation is unsupported.")]
     public static partial void PreparationSupportDetectionFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(
+        EventId = 8716,
+        Level = LogLevel.Warning,
+        Message = "Detected PostgreSQL 0A000 cached-plan invalidation on connection {ConnectionId} during {Operation}; evicted cached statements and retrying once.")]
+    public static partial void CachedPlanInvalidationHealed(ILogger logger, int connectionId, string operation);
+
+    [LoggerMessage(
+        EventId = 8717,
+        Level = LogLevel.Warning,
+        Message = "PostgreSQL 0A000 cached-plan invalidation retry failed on connection {ConnectionId} during {Operation}.")]
+    public static partial void CachedPlanInvalidationRetryFailed(ILogger logger, int connectionId, string operation, Exception exception);
 }

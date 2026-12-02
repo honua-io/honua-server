@@ -259,8 +259,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
     private async Task<PooledTileData?> ExecuteTilePooledAsync(SqlBuilder sql, long maxTileSize, CancellationToken token)
     {
         await using var connection = await OpenConnectionAsync(token).ConfigureAwait(false);
-        await using var command = CreateReadCommand(connection, sql);
-        return await PostgresMvtReader.ReadPooledAsync(command, maxTileSize, token).ConfigureAwait(false);
+        var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_mvt_tile");
+        return await PostgresMvtReader.ReadPooledWithPlanHealAsync(
+            readRequest,
+            new MvtTileHealReadOptions(_planHealContext, maxTileSize),
+            token).ConfigureAwait(false);
     }
 
     public Task<byte[]?> GetH3MvtTileAsync(
