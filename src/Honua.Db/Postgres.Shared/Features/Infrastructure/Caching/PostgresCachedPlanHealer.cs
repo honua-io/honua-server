@@ -146,26 +146,23 @@ internal static class PostgresCachedPlanHealer
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(context);
 
-        NpgsqlCommand? command = await CreateInitialCommandAsync(request, context, cancellationToken).ConfigureAwait(false);
+        var command = await CreateInitialCommandAsync(request, context, cancellationToken).ConfigureAwait(false);
+        NpgsqlCommand? disposableCommand = command;
         try
         {
             var reader = await command.ExecuteReaderAsync(request.Behavior, cancellationToken).ConfigureAwait(false);
-            var ownedCommand = command;
-            command = null;
-            return new OwnedNpgsqlDataReader(ownedCommand, reader);
+            disposableCommand = null;
+            return new OwnedNpgsqlDataReader(command, reader);
         }
         catch (PostgresException ex) when (CanHeal(request, ex, cancellationToken))
         {
-            await command.DisposeAsync().ConfigureAwait(false);
-            command = null;
+            disposableCommand?.Dispose();
+            disposableCommand = null;
             return await HealAndRetryReaderAsync(request, context, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
-            if (command is not null)
-            {
-                await command.DisposeAsync().ConfigureAwait(false);
-            }
+            disposableCommand?.Dispose();
         }
     }
 
@@ -219,10 +216,7 @@ internal static class PostgresCachedPlanHealer
         }
         finally
         {
-            if (retryCommand is not null)
-            {
-                await retryCommand.DisposeAsync().ConfigureAwait(false);
-            }
+            retryCommand?.Dispose();
         }
     }
 
