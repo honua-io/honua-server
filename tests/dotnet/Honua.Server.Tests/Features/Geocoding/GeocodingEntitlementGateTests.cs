@@ -48,6 +48,7 @@ public sealed class GeocodingEntitlementGateTests
     [Endpoint("POST /rest/services/{locatorName}/GeocodeServer/reverseGeocode")]
     [Endpoint("GET /rest/services/GeocodeServer/reverseGeocode")]
     [Endpoint("POST /rest/services/GeocodeServer/reverseGeocode")]
+    [SecurityTest]
     public async Task ReverseGeocode_ProviderAuthenticationDenied_HidesProviderDiagnostic(string method, string locator)
     {
         var provider = new FakeGeocodeProvider(BatchCapableCapabilities)
@@ -102,6 +103,7 @@ public sealed class GeocodingEntitlementGateTests
     [Endpoint("POST /rest/services/{locatorName}/GeocodeServer/geocodeAddresses")]
     [Endpoint("GET /rest/services/GeocodeServer/geocodeAddresses")]
     [Endpoint("POST /rest/services/GeocodeServer/geocodeAddresses")]
+    [SecurityTest]
     public async Task BatchGeocode_EntitlementDenied_DoesNotCallProvider(string method, string locator)
     {
         var provider = new FakeGeocodeProvider(BatchCapableCapabilities);
@@ -242,6 +244,7 @@ public sealed class GeocodingEntitlementGateTests
     [IntegrationTest]
     [Operation(Operations.GetMetadata)]
     [Endpoint("GET /rest/services/{locatorName}/GeocodeServer")]
+    [SecurityTest]
     public async Task GeocodeServerMetadata_AnonymousCallerWithoutEntitlement_DoesNotAdvertiseBatch()
     {
         var locatorProperties = await GetAnonymousLocatorPropertiesAsync(devGrantEdition: "Community");

@@ -60,6 +60,7 @@ public sealed partial class CapabilityManifestEndpointTests
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/capabilities/manifest")]
+    [SecurityTest]
     public async Task GetManifest_AnonymousCaller_OmitsDataStoreInventory()
     {
         using var response = await _anonymousClient.GetAsync("/api/v1/capabilities/manifest");

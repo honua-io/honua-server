@@ -77,6 +77,7 @@ public sealed class GlobalAdminDataAuthorizationTests(GlobalAdminDataAuthorizati
     [Endpoint("GET /api/v1/admin/observability/audit")]
     [Endpoint("POST /api/v1/analysis/content/items")]
     [Endpoint("GET /api/v1/admin/live")]
+    [SecurityTest]
     public async Task GlobalAdministration_TenantAdministrator_IsForbidden(string method, string path)
     {
         using var client = CreateClient("admin", "tenant-a");

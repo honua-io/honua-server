@@ -42,6 +42,7 @@ public sealed class StagedImportMcpIntegrationTests
     [IntegrationTest]
     [Operation(Operations.Import)]
     [Endpoint("POST /mcp")]
+    [SecurityTest]
     public async Task AgentProposal_ImportsOnlyAfterHumanApproval_AndNonAdminIsRefused()
     {
         var artifact = FeatureCollectionArtifact.BuildDataUri(Encoding.UTF8.GetBytes(GeoJson));
@@ -97,6 +98,7 @@ public sealed class StagedImportMcpIntegrationTests
     [IntegrationTest]
     [Operation(Operations.Import)]
     [Endpoint("POST /mcp")]
+    [SecurityTest]
     public async Task Preview_ForbiddenSchemas_ReturnsFailedEnvelopeWithoutPreviewBinding()
     {
         var artifact = FeatureCollectionArtifact.BuildDataUri(Encoding.UTF8.GetBytes(GeoJson));

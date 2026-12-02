@@ -418,6 +418,7 @@ public class NetworkTopologyEditAdminEndpointsTests
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/network-datasets/{id}/generations")]
+    [SecurityTest]
     public async Task ListGenerations_Anonymous_IsDenied()
     {
         var datasetId = await RegisterDatasetAsync("anon");

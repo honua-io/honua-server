@@ -39,6 +39,7 @@ public sealed class ElevationAuthorizationTests : IAsyncLifetime
     [Operation(Operations.Security)]
     [Endpoint("GET /elevation/{datasetId}/value")]
     [Endpoint("GET /elevation/{datasetId}/profile")]
+    [SecurityTest]
     public async Task GetElevation_ProtectedDataset_WithoutCredentials_IsDeniedWithoutElevation(string path)
     {
         await using var heldRasters = await TerrainTestRasters.HoldFullWorldAsync(_fixture, 321);

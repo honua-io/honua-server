@@ -59,6 +59,7 @@ public sealed class Wcs20AuthorizationProofTests : OgcClassicAuthorizationProofT
     [Operation(Operations.SecurityTesting)]
     [Endpoint("GET /ogc/wcs/{serviceId}")]
     [InterfaceOperation(TestProtocols.Wcs201, "GetCoverage")]
+    [SecurityTest]
     public async Task Wcs_GetCoverage_DesktopPathWithoutReadRole_ReturnsForbiddenLikeTheServiceRoute()
     {
         // The desktop path must enforce the service policy exactly as the

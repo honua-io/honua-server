@@ -198,6 +198,7 @@ public sealed partial class ExportEndpointTests
     [IntegrationTest]
     [Endpoint("GET /api/v1/exports/{exportId}/current.json")]
     [Endpoint("GET /api/v1/exports/{exportId}/{version}/{fileName}")]
+    [SecurityTest]
     public async Task PublicationRead_Anonymous_IsRefusedBeforeExistenceOrConditionChecks()
     {
         var published = await PublishAsync(IdentityField);
@@ -218,6 +219,7 @@ public sealed partial class ExportEndpointTests
     [Endpoint("HEAD /api/v1/exports/{exportId}/{version}/{fileName}")]
     [InlineData("GET")]
     [InlineData("HEAD")]
+    [SecurityTest]
     public async Task PublicationRead_DeniedExport_IsRefusedBeforeArchivedVersionExistence(string method)
     {
         var published = await PublishAsync(IdentityField);

@@ -369,6 +369,7 @@ public class NetworkTopologyPromotionAdminEndpointsTests
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/network-datasets/{id}/promotions")]
+    [SecurityTest]
     public async Task ListHistory_Anonymous_IsDenied()
     {
         var datasetId = await RegisterDatasetAsync("anon");

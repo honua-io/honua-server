@@ -525,6 +525,7 @@ public class ScimProvisioningEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("GET /scim/v2/ServiceProviderConfig")]
+    [SecurityTest]
     public async Task ServiceProviderConfig_WithoutToken_ReturnsUnauthorized()
     {
         using var anon = _fixture.CreateClient();
@@ -599,6 +600,7 @@ public class ScimProvisioningEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("GET /scim/v2/Users")]
+    [SecurityTest]
     public async Task Request_WithoutBearerToken_ReturnsUnauthorized()
     {
         using var anon = _fixture.CreateClient();
@@ -608,6 +610,7 @@ public class ScimProvisioningEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("GET /scim/v2/Users")]
+    [SecurityTest]
     public async Task Request_WithWrongBearerToken_ReturnsUnauthorized()
     {
         using var wrong = _fixture.CreateClient(c =>

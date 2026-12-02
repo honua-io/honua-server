@@ -379,6 +379,7 @@ public class NetworkDatasetAdminEndpointsTests
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/network-datasets")]
+    [SecurityTest]
     public async Task List_Anonymous_IsDenied()
     {
         using var anonymous = _fixture.CreateClient();

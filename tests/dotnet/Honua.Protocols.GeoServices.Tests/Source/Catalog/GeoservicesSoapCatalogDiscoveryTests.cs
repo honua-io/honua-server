@@ -239,6 +239,7 @@ public sealed class GeoservicesSoapCatalogDiscoveryTests : IClassFixture<Geoserv
     [Endpoint("GET /rest/services/{serviceId}/MapServer")]
     [Endpoint("GET /rest/services/{serviceId}/GPServer")]
     [Endpoint("GET /rest/services/{serviceId}/VectorTileServer")]
+    [SecurityTest]
     public async Task PostSoapCatalog_DeniedDirectory_UsesSoapFaultWithRestStatus()
     {
         var protectedPolicy = ServiceRbacTestFixture.CreateServiceMetadata(readRoles: ["catalog-reader"]);

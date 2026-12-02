@@ -48,6 +48,7 @@ public class ZarrEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/zarr-stores")]
+    [SecurityTest]
     public async Task RegisterZarr_WithTraversalRootPath_Returns400()
     {
         var request = new

@@ -265,6 +265,7 @@ public class SamlBridgeEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /saml/acs")]
+    [SecurityTest]
     public async Task Acs_ForgedSignature_IsRejected()
     {
         var samlResponse = SamlTestAssertions.CreateTamperedResponse(_certificate, "attacker@example.com");

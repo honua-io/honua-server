@@ -213,6 +213,7 @@ public sealed class HealthEndpointsTests : IClassFixture<TestWebApplicationFacto
     [IntegrationTest]
     [Operation(Operations.HealthCheck)]
     [Endpoint("GET /metrics")]
+    [SecurityTest]
     public async Task PrometheusMetricsEndpoint_WithoutAuthentication_ReturnsUnauthorized()
     {
         var factory = _factory.WithWebHostBuilder(builder =>

@@ -121,6 +121,7 @@ public sealed class PublicLayerSharedCacheTests : IAsyncLifetime
     [InlineData(VectorTile)]
     [InlineData(VectorTileServerTile)]
     [InlineData(FeatureQuery)]
+    [SecurityTest]
     public async Task SecuredLayer_AnonymousRequest_IsNeverShared(string address)
     {
         using var client = _fixture.CreateClient();
