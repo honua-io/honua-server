@@ -143,6 +143,7 @@ public sealed class HeavyWorkAdmissionHttpResultsTests
     private static DefaultHttpContext CreateHttpContext(string path, HeavyWorkAdmissionGate? gate)
     {
         var services = new ServiceCollection();
+        services.AddLogging();
         if (gate is not null)
         {
             services.AddSingleton(gate);

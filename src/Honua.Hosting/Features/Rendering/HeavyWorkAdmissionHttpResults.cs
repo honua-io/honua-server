@@ -85,9 +85,6 @@ internal static class HeavyWorkAdmissionHttpResults
             RasterRenderCapacityLimiter.CapacityExceededMessage,
             RasterRenderCapacityLimiter.RetryAfterSeconds));
     }
-
-    internal static IResult CreateBackpressureResult(int? retryAfterSeconds)
-        => new BackpressureHttpResult(BackpressureKind.Saturated, retryAfterSeconds);
 }
 
 internal sealed class BackpressureHttpResult : IResult
