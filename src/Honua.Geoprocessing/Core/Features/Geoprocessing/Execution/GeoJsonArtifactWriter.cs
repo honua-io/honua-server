@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using NetTopologySuite.Algorithm;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
 
@@ -212,26 +213,36 @@ internal sealed class GeoJsonArtifactWriter
         writer.WriteEndObject();
     }
 
+    private enum RingWinding { CounterClockwise, Clockwise }
+
     private static void WritePolygonRings(Utf8JsonWriter writer, Polygon polygon)
     {
         writer.WriteStartArray();
         if (!polygon.IsEmpty)
         {
-            WriteCoordinateSequence(writer, polygon.ExteriorRing.CoordinateSequence);
+            WriteOrientedRing(writer, polygon.ExteriorRing.CoordinateSequence, RingWinding.CounterClockwise);
             for (var i = 0; i < polygon.NumInteriorRings; i++)
             {
-                WriteCoordinateSequence(writer, polygon.GetInteriorRingN(i).CoordinateSequence);
+                WriteOrientedRing(writer, polygon.GetInteriorRingN(i).CoordinateSequence, RingWinding.Clockwise);
             }
         }
 
         writer.WriteEndArray();
     }
 
-    private static void WriteCoordinateSequence(Utf8JsonWriter writer, CoordinateSequence sequence)
+    private static void WriteOrientedRing(Utf8JsonWriter writer, CoordinateSequence sequence, RingWinding expected)
+    {
+        var reverse = sequence.Count >= 4 && (expected == RingWinding.CounterClockwise) != Orientation.IsCCW(sequence);
+        WriteCoordinateSequence(writer, sequence, reverse ? -1 : 1);
+    }
+
+    private static void WriteCoordinateSequence(Utf8JsonWriter writer, CoordinateSequence sequence, int step = 1)
     {
         writer.WriteStartArray();
         var hasZ = sequence.HasZ;
-        for (var i = 0; i < sequence.Count; i++)
+        var start = step > 0 ? 0 : sequence.Count - 1;
+        var end = step > 0 ? sequence.Count : -1;
+        for (var i = start; i != end; i += step)
         {
             writer.WriteStartArray();
             writer.WriteNumberValue(sequence.GetX(i));
