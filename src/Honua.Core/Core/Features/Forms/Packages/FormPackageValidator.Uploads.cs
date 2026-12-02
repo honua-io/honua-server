@@ -43,7 +43,10 @@ public sealed partial class FormPackageValidator
         var (request, _) = submission;
         if (OperationEquals(request.Operation, FormSubmissionOperations.Delete))
         {
-            ValidateSubmittedAttachmentDescriptors(package, submission, issues);
+            if (request.Attachments.Length > 0)
+            {
+                AddError(issues, "attachmentsNotAllowedForDelete", "Delete submissions cannot include attachment descriptors.", path: "attachments");
+            }
             return;
         }
 
@@ -69,15 +72,6 @@ public sealed partial class FormPackageValidator
         List<FormValidationIssue> issues)
     {
         var (request, resource) = submission;
-        if (OperationEquals(request.Operation, FormSubmissionOperations.Delete))
-        {
-            if (request.Attachments.Length > 0)
-            {
-                AddError(issues, "attachmentsNotAllowedForDelete", "Delete submissions cannot include attachment descriptors.", path: "attachments");
-            }
-            return;
-        }
-
         if (request.Attachments.Length == 0)
         {
             return;

@@ -94,6 +94,42 @@ public sealed partial class WorkTaskCompletionTests
         (await AssetTestData.CountAsync(_fixture, "work_task_attachments")).Should().Be(0);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /api/v1/tasks/{taskId}/attachments")]
+    public async Task Reserve_AssigneeMatchedByHandle_ReservesAttachment()
+    {
+        var taskId = await StartedInspectionAsync(_assets[0].AssetId);
+        var generation = await AttachmentGenerationAsync();
+        using var scope = _fixture.Services.CreateScope();
+        var store = scope.ServiceProvider.GetRequiredService<IWorkTaskAttachmentStore>();
+        var id = Guid.NewGuid();
+
+        var reserved = await store.ReserveAsync(new WorkTaskAttachment
+        {
+            AttachmentId = id,
+            TaskId = taskId,
+            OwnerSubject = "canonical-crew-b-id",
+            FieldId = "photo",
+            Filename = "inspection.txt",
+            ContentType = "text/plain",
+            SizeBytes = 16,
+            BlobKey = $"task-evidence/{taskId}/{id}",
+            ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
+        }, new WorkTaskAttachmentLimits
+        {
+            ConfigurationGeneration = generation,
+            IsPlanner = false,
+            OwnerHandles = ["crew-b"],
+            MaxCount = 5,
+            MaxFieldCount = 5,
+            MaxTotalBytes = 1024,
+        });
+
+        reserved.Should().BeTrue();
+        (await store.GetAsync(id)).Should().NotBeNull();
+    }
+
     private static async Task ChangeTaskAsync(NpgsqlTransaction transaction, Guid taskId, TaskChange change)
     {
         await using var update = new NpgsqlCommand(change == TaskChange.Cancelled

@@ -22,11 +22,7 @@ internal sealed class PostgresWorkTaskAttachmentStore(IAdoNetDatabaseConnectionP
         {
             return false;
         }
-        await using var task = new NpgsqlCommand("SELECT status FROM honua.work_tasks WHERE task_id = @task AND (assignee = @owner OR @planner) FOR UPDATE", connection, transaction);
-        task.Parameters.AddWithValue("task", attachment.TaskId);
-        task.Parameters.AddWithValue("owner", attachment.OwnerSubject);
-        task.Parameters.AddWithValue("planner", limits.IsPlanner);
-        if (await task.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not string status || status != "in_progress")
+        if (!await LockPermittedTaskAsync(transaction, (attachment, limits), cancellationToken).ConfigureAwait(false))
         {
             return false;
         }
@@ -45,6 +41,27 @@ internal sealed class PostgresWorkTaskAttachmentStore(IAdoNetDatabaseConnectionP
         var reserved = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1;
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         return reserved;
+    }
+
+    private static async Task<bool> LockPermittedTaskAsync(
+        NpgsqlTransaction transaction,
+        (WorkTaskAttachment Attachment, WorkTaskAttachmentLimits Limits) reservation,
+        CancellationToken cancellationToken)
+    {
+        var (attachment, limits) = reservation;
+        await using var task = new NpgsqlCommand(
+            "SELECT status, assignee FROM honua.work_tasks WHERE task_id = @task FOR UPDATE",
+            transaction.Connection, transaction);
+        task.Parameters.AddWithValue("task", attachment.TaskId);
+        await using var reader = await task.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) || reader.GetString(0) != "in_progress")
+        {
+            return false;
+        }
+
+        var assignee = reader.IsDBNull(1) ? null : reader.GetString(1);
+        var actor = new WorkTaskActor(attachment.OwnerSubject) { IsPlanner = limits.IsPlanner, Handles = limits.OwnerHandles };
+        return actor.IsPlanner || actor.IsAssignee(assignee);
     }
 
     private async Task<bool> ConfigurationMatchesAsync(NpgsqlTransaction transaction, long expected, CancellationToken cancellationToken)

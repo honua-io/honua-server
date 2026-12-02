@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
-using System.Globalization;
 using Honua.Core.Features.Assets;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -86,7 +85,7 @@ internal sealed class WorkTaskCompletionEdits(
 
         var now = (context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
         var stamped = EditorTrackingBatch.Stamp(resource, prepared.Batch,
-            new EditorTrackingStamp(principal.Name, field => TrackingTimeValue(field, now)));
+            EditorTrackingBatch.StoredCallerStamp(principal.Name, now));
         var hooks = context.RequestServices.GetService<IFeatureEditHooks>() ?? NoOpFeatureEditHooks.Instance;
         var rejections = await FeatureEditGate.CheckAsync(hooks, check with { Batch = stamped, Rejections = rules.Rejections },
             cancellationToken).ConfigureAwait(false);
@@ -106,15 +105,6 @@ internal sealed class WorkTaskCompletionEdits(
             UserName = context.User?.Identity?.Name,
             TraceId = context.TraceIdentifier,
         };
-
-    private static object? TrackingTimeValue(MetadataV2Field? field, DateTimeOffset now) => field?.Type switch
-    {
-        null or MetadataV2FieldType.DateTime => now.UtcDateTime,
-        MetadataV2FieldType.Date => DateOnly.FromDateTime(now.UtcDateTime).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-        MetadataV2FieldType.String or MetadataV2FieldType.TimestampOffset => now.ToString("O", CultureInfo.InvariantCulture),
-        MetadataV2FieldType.BigInteger or MetadataV2FieldType.Double => now.ToUnixTimeMilliseconds(),
-        _ => null,
-    };
 
     public Task InvalidateAsync(CompletionWritebackPreparation preparation)
         => preparation.Target is { Publication: { } publication, StorageLayerId: int layerId }

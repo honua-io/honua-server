@@ -56,6 +56,7 @@ internal sealed class WorkTaskAttachmentPolicy(IOptions<LimitsOptions> limits)
         {
             ConfigurationGeneration = authorization.Generation,
             IsPlanner = authorization.Actor.IsPlanner,
+            OwnerHandles = authorization.Actor.Handles,
             MaxCount = maximum,
             MaxFieldCount = Math.Min(policy.Fields.FirstOrDefault(field =>
                 string.Equals(field.FieldId, fieldId, StringComparison.OrdinalIgnoreCase))?.MaxCount ?? maximum, maximum),

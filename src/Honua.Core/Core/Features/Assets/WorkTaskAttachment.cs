@@ -32,6 +32,7 @@ public sealed record WorkTaskAttachmentLimits
 {
     public required long ConfigurationGeneration { get; init; }
     public required bool IsPlanner { get; init; }
+    public IReadOnlyList<string> OwnerHandles { get; init; } = [];
     public required int MaxCount { get; init; }
     public required int MaxFieldCount { get; init; }
     public required long MaxTotalBytes { get; init; }
