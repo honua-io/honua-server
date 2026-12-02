@@ -48,6 +48,18 @@ public sealed class GrpcWkbProjectionTests
         }
     }
 
+    [UnitTheory]
+    [MemberData(nameof(SimpleGeometries))]
+    public void Project_PackedSimpleGeometry_MatchesTheNetTopologySuitePathAndRoundTrips(string wkt, int precision)
+    {
+        foreach (var wkb in Encodings(wkt))
+        {
+            var projected = GrpcWkbProjection.Project(wkb, precision, CoordinateEncoding.PackedOrdinates);
+            projected.Should().Be(ThroughNtsPacked(wkb, precision), wkt);
+            AssertPackedSequencesValid(projected!);
+        }
+    }
+
     [UnitTest]
     public void Project_IsoZPoint_MatchesTheNetTopologySuitePath()
     {
@@ -228,6 +240,32 @@ public sealed class GrpcWkbProjectionTests
     private static Proto.Geometry ThroughNts(byte[] wkb, int precision)
         => GrpcConversionHelpers.ToProtoGeometryThroughNts(
             wkb, precision < 0 ? null : new GeometryLimits { MaxCoordinatePrecision = precision });
+
+    private static Proto.Geometry ThroughNtsPacked(byte[] wkb, int precision)
+        => GrpcConversionHelpers.ToProtoGeometryThroughNts(
+            wkb,
+            precision < 0 ? null : new GeometryLimits { MaxCoordinatePrecision = precision },
+            CoordinateEncoding.PackedOrdinates);
+
+    private static void AssertPackedSequencesValid(Proto.Geometry geometry)
+    {
+        IEnumerable<Proto.CoordinateSequence> sequences = geometry.ShapeCase switch
+        {
+            Proto.Geometry.ShapeOneofCase.Polyline => geometry.Polyline.Paths,
+            Proto.Geometry.ShapeOneofCase.Polygon => geometry.Polygon.Rings,
+            Proto.Geometry.ShapeOneofCase.MultiPolygon => geometry.MultiPolygon.Polygons.SelectMany(static p => p.Rings),
+            _ => [],
+        };
+
+        foreach (var sequence in sequences)
+        {
+            sequence.Coords.Should().BeEmpty();
+            sequence.Stride.Should().BeOneOf(2u, 3u, 4u);
+            sequence.Ordinates.Should().NotBeEmpty();
+            (sequence.Ordinates.Count % (int)sequence.Stride).Should().Be(0);
+            GrpcPackedOrdinates.Decode(sequence).Should().HaveCount(sequence.Ordinates.Count / (int)sequence.Stride);
+        }
+    }
 
     private static byte[] LittleEndianPolygon(params (double X, double Y)[] ring)
     {

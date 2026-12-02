@@ -572,20 +572,26 @@ internal static partial class GrpcConversionHelpers
         return proto;
     }
 
-    internal static Proto.Geometry ToProtoGeometry(byte[] wkb, GeometryLimits? geometryLimits)
+    internal static Proto.Geometry ToProtoGeometry(
+        byte[] wkb,
+        GeometryLimits? geometryLimits,
+        CoordinateEncoding encoding = CoordinateEncoding.PerVertex)
     {
         // Without simplification the stored WKB maps straight onto the response geometry.
         if (geometryLimits is not { SimplifyTolerance: > 0 }
-            && GrpcWkbProjection.Project(wkb, geometryLimits?.MaxCoordinatePrecision ?? -1) is { } projected)
+            && GrpcWkbProjection.Project(wkb, geometryLimits?.MaxCoordinatePrecision ?? -1, encoding) is { } projected)
         {
             return projected;
         }
 
-        return ToProtoGeometryThroughNts(wkb, geometryLimits);
+        return ToProtoGeometryThroughNts(wkb, geometryLimits, encoding);
     }
 
     // The general path: decode, apply simplification and precision limits, then project.
-    internal static Proto.Geometry ToProtoGeometryThroughNts(byte[] wkb, GeometryLimits? geometryLimits)
+    internal static Proto.Geometry ToProtoGeometryThroughNts(
+        byte[] wkb,
+        GeometryLimits? geometryLimits,
+        CoordinateEncoding encoding = CoordinateEncoding.PerVertex)
     {
         var geometry = WkbReader.Read(wkb);
         if (geometryLimits != null)
@@ -621,7 +627,7 @@ internal static partial class GrpcConversionHelpers
 
             case LineString lineString:
                 var polyline = new Proto.PolylineGeometry();
-                polyline.Paths.Add(ToCoordinateSequence(lineString.CoordinateSequence));
+                polyline.Paths.Add(ToCoordinateSequence(lineString.CoordinateSequence, encoding));
                 proto.Polyline = polyline;
                 break;
 
@@ -629,17 +635,17 @@ internal static partial class GrpcConversionHelpers
                 var mlPoly = new Proto.PolylineGeometry();
                 foreach (var ls in multiLineString.Geometries.Cast<LineString>())
                 {
-                    mlPoly.Paths.Add(ToCoordinateSequence(ls.CoordinateSequence));
+                    mlPoly.Paths.Add(ToCoordinateSequence(ls.CoordinateSequence, encoding));
                 }
                 proto.Polyline = mlPoly;
                 break;
 
             case Polygon polygon:
                 var poly = new Proto.PolygonGeometry();
-                poly.Rings.Add(ToCoordinateSequence(polygon.ExteriorRing.CoordinateSequence));
+                poly.Rings.Add(ToCoordinateSequence(polygon.ExteriorRing.CoordinateSequence, encoding));
                 foreach (var hole in polygon.InteriorRings)
                 {
-                    poly.Rings.Add(ToCoordinateSequence(hole.CoordinateSequence));
+                    poly.Rings.Add(ToCoordinateSequence(hole.CoordinateSequence, encoding));
                 }
                 proto.Polygon = poly;
                 break;
@@ -649,10 +655,10 @@ internal static partial class GrpcConversionHelpers
                 foreach (var pg in multiPolygon.Geometries.Cast<Polygon>())
                 {
                     var polyPart = new Proto.PolygonGeometry();
-                    polyPart.Rings.Add(ToCoordinateSequence(pg.ExteriorRing.CoordinateSequence));
+                    polyPart.Rings.Add(ToCoordinateSequence(pg.ExteriorRing.CoordinateSequence, encoding));
                     foreach (var hole in pg.InteriorRings)
                     {
-                        polyPart.Rings.Add(ToCoordinateSequence(hole.CoordinateSequence));
+                        polyPart.Rings.Add(ToCoordinateSequence(hole.CoordinateSequence, encoding));
                     }
                     mpoly.Polygons.Add(polyPart);
                 }
@@ -660,7 +666,7 @@ internal static partial class GrpcConversionHelpers
                 break;
 
             case GeometryCollection collection:
-                TryProjectGeometryCollection(collection, proto);
+                TryProjectGeometryCollection(collection, proto, encoding);
                 break;
         }
 
@@ -668,8 +674,14 @@ internal static partial class GrpcConversionHelpers
     }
 
     private static Proto.CoordinateSequence ToCoordinateSequence(
-        NetTopologySuite.Geometries.CoordinateSequence coords)
+        NetTopologySuite.Geometries.CoordinateSequence coords,
+        CoordinateEncoding encoding)
     {
+        if (encoding == CoordinateEncoding.PackedOrdinates)
+        {
+            return GrpcPackedOrdinates.Encode(coords);
+        }
+
         var seq = new Proto.CoordinateSequence { Coords = { Capacity = coords.Count } };
         for (var i = 0; i < coords.Count; i++)
         {
@@ -865,7 +877,10 @@ internal static partial class GrpcConversionHelpers
     private static int? ResolveSpatialFilterSrid(Proto.SpatialReference? spatialReference)
         => TryResolveOutputSrid(spatialReference);
 
-    private static void TryProjectGeometryCollection(GeometryCollection collection, Proto.Geometry proto)
+    private static void TryProjectGeometryCollection(
+        GeometryCollection collection,
+        Proto.Geometry proto,
+        CoordinateEncoding encoding)
     {
         var flattened = FlattenGeometryCollection(collection).ToArray();
         if (flattened.Length == 0)
@@ -901,7 +916,7 @@ internal static partial class GrpcConversionHelpers
             var polyline = new Proto.PolylineGeometry();
             foreach (var lineString in flattened.Cast<LineString>())
             {
-                polyline.Paths.Add(ToCoordinateSequence(lineString.CoordinateSequence));
+                polyline.Paths.Add(ToCoordinateSequence(lineString.CoordinateSequence, encoding));
             }
 
             proto.Polyline = polyline;
@@ -914,10 +929,10 @@ internal static partial class GrpcConversionHelpers
             foreach (var polygon in flattened.Cast<Polygon>())
             {
                 var polygonPart = new Proto.PolygonGeometry();
-                polygonPart.Rings.Add(ToCoordinateSequence(polygon.ExteriorRing.CoordinateSequence));
+                polygonPart.Rings.Add(ToCoordinateSequence(polygon.ExteriorRing.CoordinateSequence, encoding));
                 foreach (var hole in polygon.InteriorRings)
                 {
-                    polygonPart.Rings.Add(ToCoordinateSequence(hole.CoordinateSequence));
+                    polygonPart.Rings.Add(ToCoordinateSequence(hole.CoordinateSequence, encoding));
                 }
 
                 multiPolygon.Polygons.Add(polygonPart);
