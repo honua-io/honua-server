@@ -110,6 +110,9 @@ internal static partial class InputValidationRules
            || IsOAuth2CredentialParameter(parameter)
            || IsGenerateTokenPasswordParameter(parameter);
 
+    internal static bool ShouldSkipCommandInspection(ParameterInspectionContext parameter)
+        => IsOAuth2CredentialParameter(parameter);
+
     internal static bool IsGeometryServiceGeometryField(ParameterInspectionContext parameter)
         => parameter.ParamType is "form" or "query"
            && _geometryServiceGeometryFields.Contains(parameter.Name)
@@ -230,7 +233,15 @@ internal static partial class InputValidationRules
     private static bool IsOAuth2CredentialParameter(ParameterInspectionContext parameter)
         => parameter.ParamType is "form" or "query"
            && _oauth2CredentialFields.Contains(parameter.Name)
-           && parameter.Request.Path.Value?.Contains("/sharing/rest/oauth2/", StringComparison.OrdinalIgnoreCase) == true;
+           && (parameter.Request.Path.Value?.Contains("/sharing/rest/oauth2/", StringComparison.OrdinalIgnoreCase) == true
+               || IsOidcCallbackPath(parameter.Request.Path.Value));
+
+    private static bool IsOidcCallbackPath(string? path)
+        => !string.IsNullOrEmpty(path)
+           && (string.Equals(path, "/admin/auth/callback", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(path, "/admin/auth/callback/", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(path, "/signin-oidc", StringComparison.OrdinalIgnoreCase)
+               || path.StartsWith("/signin-oidc-", StringComparison.OrdinalIgnoreCase));
 
     private static bool IsFeatureEditPayloadField(ParameterInspectionContext parameter)
         => parameter.ParamType is "form" or "query"
