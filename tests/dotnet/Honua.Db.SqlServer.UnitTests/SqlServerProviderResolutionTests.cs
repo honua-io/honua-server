@@ -19,7 +19,7 @@ using NSubstitute;
 namespace Honua.Db.SqlServer.Tests;
 
 [global::Xunit.Trait("Tier", "Fast")]
-public class SqlServerProviderResolutionTests
+public sealed class SqlServerProviderResolutionTests
 {
     private const int LayerId = 1;
 
