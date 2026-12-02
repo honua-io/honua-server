@@ -178,8 +178,9 @@ public partial class GrpcFeatureServiceTests
         };
 
         var writer = new TestServerStreamWriter<Proto.FeaturePage>();
+        using var receipts = new GrpcApplyEditsReceipts();
         using var callContext = CreateCallContext();
-        await CreateCompactStreamingService(batchSize: 1).QueryFeaturesStream(request, writer, callContext);
+        await CreateCompactStreamingService(batchSize: 1, receipts).QueryFeaturesStream(request, writer, callContext);
 
         writer.Pages.Should().HaveCount(2);
         writer.Pages[0].Fields.Select(static field => field.Name).Should().Equal("objectid", "name");
@@ -238,7 +239,7 @@ public partial class GrpcFeatureServiceTests
         path.Coords.Should().HaveCount(2);
     }
 
-    private HonuaFeatureService CreateCompactStreamingService(int batchSize)
+    private HonuaFeatureService CreateCompactStreamingService(int batchSize, GrpcApplyEditsReceipts receipts)
         => new(
             _resourceValidator,
             _featureReader,
@@ -252,7 +253,7 @@ public partial class GrpcFeatureServiceTests
             Options.Create(new LimitsOptions()),
             Options.Create(new GrpcOptions { StreamBatchSize = batchSize }),
             NullLogger<HonuaFeatureService>.Instance,
-            new GrpcApplyEditsReceipts());
+            receipts);
 
     private static MetadataV2Object CreateCompactEncodingResource()
         => new()
