@@ -12,10 +12,10 @@ public sealed class StreamingFileImportScratchPathTests
     [UnitTest]
     public void CombineScratchComponentPath_ValidRelativePaths_ReturnsCanonicalChildPath()
     {
-        var scratchRoot = Path.Combine(Path.GetTempPath(), "honua-scratch-test-root");
+        var scratchRoot = Path.Join(Path.GetTempPath(), "honua-scratch-test-root");
 
         var simple = StreamingFileImportService.CombineScratchComponentPath(scratchRoot, "parcels.shp");
-        var nested = StreamingFileImportService.CombineScratchComponentPath(scratchRoot, Path.Combine("sub", "a00000001.gdbtable"));
+        var nested = StreamingFileImportService.CombineScratchComponentPath(scratchRoot, Path.Join("sub", "a00000001.gdbtable"));
 
         var canonicalRoot = Path.GetFullPath(scratchRoot) + Path.DirectorySeparatorChar;
         simple.Should().StartWith(canonicalRoot);
@@ -32,7 +32,7 @@ public sealed class StreamingFileImportScratchPathTests
     [InlineData("   ")]
     public void CombineScratchComponentPath_TraversalOrRootedPath_ThrowsInvalidDataException(string componentName)
     {
-        var scratchRoot = Path.Combine(Path.GetTempPath(), "honua-scratch-test-root");
+        var scratchRoot = Path.Join(Path.GetTempPath(), "honua-scratch-test-root");
 
         var act = () => StreamingFileImportService.CombineScratchComponentPath(scratchRoot, componentName);
 
@@ -42,8 +42,8 @@ public sealed class StreamingFileImportScratchPathTests
     [UnitTest]
     public void CombineScratchComponentPath_SiblingPrefixDirectoryEscape_ThrowsInvalidDataException()
     {
-        var scratchRoot = Path.Combine(Path.GetTempPath(), "honua-scratch-root");
-        var siblingEscape = Path.Combine("..", "honua-scratch-root-evil", "payload.shp");
+        var scratchRoot = Path.Join(Path.GetTempPath(), "honua-scratch-root");
+        var siblingEscape = Path.Join("..", "honua-scratch-root-evil", "payload.shp");
 
         var act = () => StreamingFileImportService.CombineScratchComponentPath(scratchRoot, siblingEscape);
 
