@@ -28,7 +28,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Honua.Protocols.Ogc.Api.Features;
 
 internal sealed partial class OgcFeaturesCrudHandler(
-    OgcFeaturesCrudDependencies dependencies,
+    OgcFeaturesEditDependencies dependencies,
     ILogger<OgcFeaturesCrudHandler> logger)
 {
     private readonly IFeatureReader _featureReader = dependencies?.FeatureReader ?? throw new ArgumentNullException(nameof(dependencies));
@@ -64,27 +64,13 @@ internal sealed partial class OgcFeaturesCrudHandler(
             var resource = layerValidation.Resource!;
             var publication = layerValidation.Publication!;
 
-            var graphProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
-            var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-            var storageLayerId = snapshot.ResolveStorageLayerId(publication, resource);
-            if (storageLayerId is not { } layerId)
+            var (layerId, snapshot, bound, bindingError) = await dependencies.BindAsync(context, layerValidation, collectionId, cancellationToken)
+                .ConfigureAwait(false);
+            if (bindingError is not null)
             {
-                return StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' has no storage binding.");
+                return bindingError;
             }
-
-            var handler = this;
-            if (ManagedWriteStorage.SourceTableOf(snapshot, publication) is not null)
-            {
-                var store = await PublicationEditStore.ResolveSourceAsync(context, snapshot, layerValidation.Service,
-                    resource, publication, layerId, cancellationToken).ConfigureAwait(false);
-                if (store is null)
-                {
-                    return PublicationEditStore.Refusal(context);
-                }
-
-                handler = new OgcFeaturesCrudHandler(
-                    dependencies with { FeatureReader = store.Reader, FeatureWriter = store.Writer }, _logger);
-            }
+            var handler = ReferenceEquals(bound, dependencies) ? this : new OgcFeaturesCrudHandler(bound, _logger);
 
             using var activity = HonuaTelemetry.ActivitySource.StartActivity(
                 HonuaTelemetry.Activities.FeatureEdit, ActivityKind.Internal);
@@ -243,27 +229,13 @@ internal sealed partial class OgcFeaturesCrudHandler(
             var resource = layerValidation.Resource!;
             var publication = layerValidation.Publication!;
 
-            var graphProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
-            var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-            var storageLayerId = snapshot.ResolveStorageLayerId(publication, resource);
-            if (storageLayerId is not { } layerId)
+            var (layerId, snapshot, bound, bindingError) = await dependencies.BindAsync(context, layerValidation, collectionId, cancellationToken)
+                .ConfigureAwait(false);
+            if (bindingError is not null)
             {
-                return StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' has no storage binding.");
+                return bindingError;
             }
-
-            var handler = this;
-            if (ManagedWriteStorage.SourceTableOf(snapshot, publication) is not null)
-            {
-                var store = await PublicationEditStore.ResolveSourceAsync(context, snapshot, layerValidation.Service,
-                    resource, publication, layerId, cancellationToken).ConfigureAwait(false);
-                if (store is null)
-                {
-                    return PublicationEditStore.Refusal(context);
-                }
-
-                handler = new OgcFeaturesCrudHandler(
-                    dependencies with { FeatureReader = store.Reader, FeatureWriter = store.Writer }, _logger);
-            }
+            var handler = ReferenceEquals(bound, dependencies) ? this : new OgcFeaturesCrudHandler(bound, _logger);
 
             using var activity = HonuaTelemetry.ActivitySource.StartActivity(
                 HonuaTelemetry.Activities.FeatureEdit, ActivityKind.Internal);

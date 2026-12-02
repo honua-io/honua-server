@@ -312,6 +312,8 @@ internal static partial class FeatureServerEndpoints
                 Service = service,
                 Publication = publication,
                 SchemaResource = schemaResource,
+                WritableSources = await ResolveWritableSourcesAsync(context,
+                    [new PublicationEditTarget(snapshot, service, publication)], cancellationToken).ConfigureAwait(false),
                 Limits = limits,
                 SupportsGeobufOutput = featureReader is IGeobufFeatureStore,
                 SupportsAttachmentUploads = HasAttachmentSurface(context.RequestServices),
@@ -394,6 +396,9 @@ internal static partial class FeatureServerEndpoints
             Snapshot = input.Snapshot,
             Service = input.Service,
             Publications = maskedPublications,
+            WritableSources = await ResolveWritableSourcesAsync(context,
+                maskedPublications.Select(pair => new PublicationEditTarget(input.Snapshot, input.Service, pair.Publication)),
+                cancellationToken).ConfigureAwait(false),
             Limits = input.Limits,
             SupportsGeobufOutput = featureReader is IGeobufFeatureStore,
             SupportsAttachmentUploads = HasAttachmentSurface(context.RequestServices),
@@ -423,7 +428,8 @@ internal static partial class FeatureServerEndpoints
                 branchVersioningEnabled: input.BranchVersioningEnabled,
                 versionManagementEnabled: input.VersionManagementEnabled,
                 offlineSyncEnabled: input.OfflineSyncEnabled,
-                versionManagementServerUrl: input.VersionManagementServerUrl))
+                versionManagementServerUrl: input.VersionManagementServerUrl,
+                writableSources: input.WritableSources))
         };
 
     private static JsonMetadataCacheRequest<LayerResponse> CreateLayerMetadataCacheRequest(LayerMetadataBuildArgs args) =>
@@ -460,7 +466,8 @@ internal static partial class FeatureServerEndpoints
                     supportsAttachmentUploads: input.SupportsAttachmentUploads,
                     branchVersioningEnabled: input.BranchVersioningEnabled,
                     offlineSyncEnabled: input.OfflineSyncEnabled,
-                    authorizedRelationships: BuildRelationshipResponseV2(args.MetadataResource, input.Snapshot, input.Service));
+                    authorizedRelationships: BuildRelationshipResponseV2(args.MetadataResource, input.Snapshot, input.Service),
+                    writableSources: input.WritableSources);
             }
         };
 

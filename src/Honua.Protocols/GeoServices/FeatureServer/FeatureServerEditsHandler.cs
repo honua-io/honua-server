@@ -272,8 +272,8 @@ internal sealed partial class FeatureServerEditsHandler(
             if (ManagedWriteStorage.SourceTableOf(snapshot, publication) is not null)
             {
                 var store = ambientTransaction is null
-                    ? await PublicationEditStore.ResolveSourceAsync(httpContext, snapshot, service, resource,
-                        publication, storageLayerId.Value, cancellationToken).ConfigureAwait(false)
+                    ? await new PublicationEditTarget(snapshot, service, publication)
+                        .ResolveSourceAsync(httpContext, cancellationToken).ConfigureAwait(false)
                     : null;
                 if (store is null)
                 {

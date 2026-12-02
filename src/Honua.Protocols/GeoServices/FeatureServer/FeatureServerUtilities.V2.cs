@@ -17,6 +17,8 @@ using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Honua.Protocols.GeoServices.Models;
 using Microsoft.Extensions.Primitives;
 
+using Honua.Infrastructure.Validation;
+
 namespace Honua.Protocols.GeoServices.FeatureServer;
 
 internal static partial class FeatureServerEndpoints
@@ -31,13 +33,14 @@ internal static partial class FeatureServerEndpoints
         bool branchVersioningEnabled,
         bool versionManagementEnabled,
         bool offlineSyncEnabled,
-        string? versionManagementServerUrl = null)
+        string? versionManagementServerUrl = null,
+        IReadOnlySet<string>? writableSources = null)
     {
         ArgumentNullException.ThrowIfNull(service);
         ArgumentNullException.ThrowIfNull(publications);
         ArgumentNullException.ThrowIfNull(snapshot);
         publications = [.. publications.Select(pair =>
-            (ManagedWriteStorage.WithoutUnservableEdits(snapshot, service, pair.Publication), pair.Resource))];
+            (ManagedWriteStorage.WithoutUnservableEdits(snapshot, service, pair.Publication, writableSources), pair.Resource))];
 
         var objectIdField = ResolveServiceObjectIdFieldV2(service, snapshot);
         var supportsStatistics = true;
@@ -117,13 +120,14 @@ internal static partial class FeatureServerEndpoints
         bool supportsAttachmentUploads,
         bool branchVersioningEnabled,
         bool offlineSyncEnabled,
-        LayerRelationshipInfo[]? authorizedRelationships = null)
+        LayerRelationshipInfo[]? authorizedRelationships = null,
+        IReadOnlySet<string>? writableSources = null)
     {
         ArgumentNullException.ThrowIfNull(service);
         ArgumentNullException.ThrowIfNull(resource);
         ArgumentNullException.ThrowIfNull(publication);
         ArgumentNullException.ThrowIfNull(snapshot);
-        publication = ManagedWriteStorage.WithoutUnservableEdits(snapshot, service, publication);
+        publication = ManagedWriteStorage.WithoutUnservableEdits(snapshot, service, publication, writableSources);
 
         var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
         var displayField = ResolveDisplayFieldFromResource(resource, objectIdField);
@@ -322,7 +326,35 @@ internal static partial class FeatureServerEndpoints
 
     // A service as a directory listing sees it: the resources the caller may discover through it.
     internal sealed record ListedService(
-        MetadataV2Service Service, MetadataV2GraphSnapshot Snapshot, IReadOnlyCollection<MetadataV2Object> VisibleResources);
+        MetadataV2Service Service, MetadataV2GraphSnapshot Snapshot, IReadOnlyCollection<MetadataV2Object> VisibleResources)
+    {
+        internal IReadOnlySet<string>? WritableSources { get; init; }
+    }
+
+    internal static async Task<IReadOnlySet<string>> ResolveWritableSourcesAsync(
+        HttpContext context, IEnumerable<PublicationEditTarget> targets, CancellationToken cancellationToken)
+    {
+        var writable = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var target in targets)
+        {
+            if (await target.HasSourceWriterAsync(context, cancellationToken).ConfigureAwait(false))
+            {
+                writable.Add(target.Publication.Metadata.Id);
+            }
+        }
+        return writable;
+    }
+
+    internal static async Task<string> BuildListedServiceCapabilitiesAsync(
+        HttpContext context, ListedService listed, bool offlineSyncEnabled, CancellationToken cancellationToken)
+    {
+        var targets = listed.Snapshot.PublicationsForService(listed.Service.Metadata.Id)
+            .Where(listed.Snapshot.IsRoutable)
+            .Where(p => listed.Snapshot.ResolveResource(p) is { } resource && listed.VisibleResources.Contains(resource))
+            .Select(p => new PublicationEditTarget(listed.Snapshot, listed.Service, p));
+        var writable = await ResolveWritableSourcesAsync(context, targets, cancellationToken).ConfigureAwait(false);
+        return BuildListedServiceCapabilitiesV2(listed with { WritableSources = writable }, offlineSyncEnabled);
+    }
 
     // The service capabilities a directory listing shows: editing only where a publication the caller can see
     // has storage that takes managed writes, the same rule the service metadata applies.
@@ -333,7 +365,7 @@ internal static partial class FeatureServerEndpoints
         [
             .. snapshot.PublicationsForService(service.Metadata.Id)
                 .Where(snapshot.IsRoutable)
-                .Select(publication => (Publication: ManagedWriteStorage.WithoutUnservableEdits(snapshot, service, publication),
+                .Select(publication => (Publication: ManagedWriteStorage.WithoutUnservableEdits(snapshot, service, publication, listed.WritableSources),
                     Resource: snapshot.ResolveResource(publication)))
                 .Where(pair => pair.Resource is not null && visible.Contains(pair.Resource))
                 .Select(static pair => (pair.Publication, pair.Resource!))

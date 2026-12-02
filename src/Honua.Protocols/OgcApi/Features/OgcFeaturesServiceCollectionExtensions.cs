@@ -35,9 +35,8 @@ internal static class OgcFeaturesServiceCollectionExtensions
         services.TryAddScoped<IEditParameterAdapter<OgcFeaturesEditRequest>, OgcFeaturesEditParameterAdapter>();
         services.AddScoped<OgcFeaturesQueryDependencies>();
         services.AddScoped<OgcFeaturesQueryHandler>();
-        services.AddScoped<OgcFeaturesCrudDependencies>();
+        services.AddScoped<OgcFeaturesEditDependencies>();
         services.AddScoped<OgcFeaturesCrudHandler>();
-        services.AddScoped<OgcFeaturesTransactionDependencies>();
         services.AddScoped<OgcFeaturesTransactionHandler>();
 
         return services;

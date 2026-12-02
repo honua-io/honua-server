@@ -64,6 +64,19 @@ public sealed class ManagedWriteStorageTests
             .Should().BeSameAs(publication);
     }
 
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public void WithoutUnservableEdits_OnlyPreservesEditCapabilitiesForTheBoundPublication()
+    {
+        var snapshot = Snapshot();
+        var publication = Publication(snapshot, "p-src");
+        var service = snapshot.Graph.Services.Single();
+        ManagedWriteStorage.WithoutUnservableEdits(snapshot, service, publication, new HashSet<string> { "p-src" })
+            .Should().BeSameAs(publication);
+        ManagedWriteStorage.WithoutUnservableEdits(snapshot, service, publication, new HashSet<string> { "p-man" })
+            .Capabilities.Should().Equal("Query");
+    }
+
     private static MetadataV2Layer Publication(MetadataV2GraphSnapshot snapshot, string id)
         => snapshot.Graph.Publications.Single(publication => publication.Metadata.Id == id);
 

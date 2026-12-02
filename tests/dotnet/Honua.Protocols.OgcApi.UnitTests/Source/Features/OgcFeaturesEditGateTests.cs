@@ -274,12 +274,12 @@ public sealed partial class OgcFeaturesEditGateTests
         var validator = new FeatureMutationValidator(Substitute.For<IGeometryValidator>());
         var events = new FeatureMutationEventService(Substitute.For<IFeatureChangeEventPublisher>());
         var crud = new OgcFeaturesCrudHandler(
-            new OgcFeaturesCrudDependencies(
+            new OgcFeaturesEditDependencies(
                 reader, writer, new WellKnownCrsRegistry(), geometry, adapter, processor,
                 Substitute.For<IQueryProcessor>(), new ETagService(), validator, events),
             NullLogger<OgcFeaturesCrudHandler>.Instance);
         var transaction = new OgcFeaturesTransactionHandler(
-            new OgcFeaturesTransactionDependencies(
+            new OgcFeaturesEditDependencies(
                 reader, writer, new WellKnownCrsRegistry(), geometry, adapter, processor,
                 Substitute.For<IQueryProcessor>(), new ETagService(), validator, events),
             NullLogger<OgcFeaturesTransactionHandler>.Instance);

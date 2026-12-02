@@ -18,6 +18,8 @@ using Honua.Protocols.GeoServices.FeatureServer;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 
+using Honua.Infrastructure.Validation;
+
 namespace Honua.Protocols.GeoServices.Sharing;
 
 // arcpy reads this admin resource without the workspace token, so an unauthenticated read is allowed and a hidden service is 404 rather than 403, publishing no more than the public service root already does.
@@ -142,7 +144,10 @@ public static class GeoServicesServerAdminEndpoints
                 branchVersioningEnabled: branchVersioning,
                 versionManagementEnabled: versionManagement,
                 offlineSyncEnabled: CapabilityFlagOptions.IsExperimentalEnabled(
-                    context.RequestServices.GetRequiredService<IConfiguration>(), "sync.offline"));
+                    context.RequestServices.GetRequiredService<IConfiguration>(), "sync.offline"),
+                writableSources: await FeatureServerEndpoints.ResolveWritableSourcesAsync(context,
+                    visiblePairs.Select(pair => new PublicationEditTarget(snapshot, service, pair.Publication)),
+                    context.RequestAborted).ConfigureAwait(false));
             featureCapabilities = effectiveFeatureMetadata.Capabilities;
             allowGeometryUpdates = effectiveFeatureMetadata.AllowGeometryUpdates;
         }
