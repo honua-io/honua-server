@@ -43,12 +43,13 @@ internal sealed partial class JobExecutionService(
     private readonly TimeSpan _partitionLeaseRenewInterval = DefaultPartitionLeaseRenewInterval;
     private readonly TimeSpan _partitionLeaseContentionDelay = DefaultPartitionLeaseContentionDelay;
     private readonly CancellationTokenSource _draining = new();
+    private int _disposed;
     private int _drainDeadlineExpired;
 
     // Stop taking work before cancelling the owned job, so a rolling deployment can finish it while its heartbeat is still live.
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
-        await _draining.CancelAsync().ConfigureAwait(false);
+        await CancelDrainingAsync().ConfigureAwait(false);
         if (RequeueOnShutdown)
         {
             // A run-to-completion execution worker has no replacement revision to drain into: the
@@ -86,8 +87,30 @@ internal sealed partial class JobExecutionService(
 
     public override void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
         base.Dispose();
         _draining.Dispose();
+    }
+
+    private async Task CancelDrainingAsync()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await _draining.CancelAsync().ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException) when (Volatile.Read(ref _disposed) != 0)
+        {
+            // Dispose raced with StopAsync; the draining token is already torn down.
+        }
     }
 
     internal bool RequeueOnShutdown { get; set; }
