@@ -822,20 +822,31 @@ public static partial class OidcAuthenticationExtensions
             {
                 var environment = serviceProvider.GetService<IHostEnvironment>();
                 options.BackchannelHttpHandler ??= OidcBackchannelHttpHandler.CreateForEnvironment(environment);
-                if (discoveryAuthorities.Count > 1 && options.ConfigurationManager is null)
+                if (options.ConfigurationManager is not null)
                 {
-                    var policy = oidcOptions.RequireHttps
-                        ? DiscoveryEndpointPolicy.Strict
-                        : DiscoveryEndpointPolicy.AllowHttp;
-                    if (OidcBackchannelHttpHandler.AllowsPrivateNetworks(environment))
-                    {
-                        policy |= DiscoveryEndpointPolicy.AllowPrivateNetworks;
-                    }
-
-                    var manager = new MultiAuthorityConfigurationManager(discoveryAuthorities, policy);
-                    options.ConfigurationManager = manager;
-                    manager.BindIssuerSigningKeys(options.TokenValidationParameters);
+                    return;
                 }
+
+                var policy = oidcOptions.RequireHttps
+                    ? DiscoveryEndpointPolicy.Strict
+                    : DiscoveryEndpointPolicy.AllowHttp;
+                if (OidcBackchannelHttpHandler.AllowsPrivateNetworks(environment))
+                {
+                    policy |= DiscoveryEndpointPolicy.AllowPrivateNetworks;
+                }
+
+                var refreshOptions = new JwksRefreshOptions
+                {
+                    UnknownKidRefreshCooldown = oidcOptions.TokenValidation.UnknownKidRefreshCooldown,
+                    TimeProvider = serviceProvider.GetService<TimeProvider>(),
+                    Logger = serviceProvider.GetService<ILogger<MultiAuthorityConfigurationManager>>(),
+                };
+                var manager = new MultiAuthorityConfigurationManager(discoveryAuthorities, policy, refreshOptions);
+                options.ConfigurationManager = manager;
+                options.RefreshOnIssuerKeyNotFound = false;
+                manager.BindIssuerSigningKeys(options.TokenValidationParameters);
+                options.TokenHandlers.Clear();
+                options.TokenHandlers.Add(new JwksAutoRefreshTokenHandler(manager));
             });
     }
 

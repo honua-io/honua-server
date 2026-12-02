@@ -398,6 +398,14 @@ internal sealed class OidcAuthenticationOptionsValidator : ConfigurationValidato
         // Clock skew validation
         ValidateTimeSpan(tokenValidation.ClockSkew, TimeSpan.Zero, TimeSpan.FromMinutes(30), "TokenValidation.ClockSkew", errors);
 
+        // Unknown-kid JWKS refresh cooldown validation
+        ValidateTimeSpan(
+            tokenValidation.UnknownKidRefreshCooldown,
+            TimeSpan.FromSeconds(1),
+            TimeSpan.FromHours(1),
+            "TokenValidation.UnknownKidRefreshCooldown",
+            errors);
+
         // Token replay protection validation
         if (tokenValidation.EnableTokenReplayProtection)
         {
