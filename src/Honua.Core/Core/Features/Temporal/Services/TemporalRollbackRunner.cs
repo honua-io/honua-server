@@ -38,7 +38,7 @@ public sealed class TemporalRollbackRunner : ITemporalRollbackRunner
     {
         ArgumentNullException.ThrowIfNull(target);
 
-        var currentGeneration = await _changeTracker.GetCurrentGenerationAsync(cancellationToken).ConfigureAwait(false);
+        var currentGeneration = await _changeTracker.GetCommittedGenerationAsync(cancellationToken).ConfigureAwait(false);
 
         // Snapshot the corrective object ids at submission time so the background job re-reads a stable
         // window. The corrective deletes target features inserted after the target checkpoint.

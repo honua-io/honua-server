@@ -737,9 +737,9 @@ internal sealed partial class ReplicaConflictResolutionService
         long? resolvedGeneration = claimed.ResolvedServerGeneration;
         if (plan.CommittedNewServerState && resolvedGeneration is null)
         {
-            // The cursor is read AFTER the write so it names the generation the resolution actually
-            // produced, not the one that happened to be current when the request arrived.
-            resolvedGeneration = await _changeTracker.GetCurrentGenerationAsync(cancellationToken)
+            // The generation is read AFTER the write so it covers the committed change even while
+            // an unrelated writer holds the download prefix back.
+            resolvedGeneration = await _changeTracker.GetCommittedGenerationAsync(cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -820,12 +820,11 @@ internal sealed partial class ReplicaConflictResolutionService
 
         try
         {
-            // State, then generation, then a re-read that proves the state did not move across BOTH
-            // intervals. The generation must not be older than the envelope it is paired with — a base
-            // behind the refreshed state makes every later probe find the very edit the envelope
-            // describes and answer Stale forever — and it must not be newer either, which would hide a
-            // real edit from the probe. Reading it between the two state reads gives both, because the
-            // confirmation covers the whole span.
+            // State, then committed max, then settled prefix horizon, then a re-read. Requiring
+            // prefix >= committed guarantees (1) every edit already reflected in snapshot is
+            // <= prefix, and (2) every generation <= prefix had already committed before the
+            // confirmation read, so no in-flight lower-generation edit to this row can hide behind
+            // the recorded base generation.
             var snapshot = await _applier
                 .CaptureStateTokenAsync(
                     conflict.ServiceId,
@@ -833,6 +832,8 @@ internal sealed partial class ReplicaConflictResolutionService
                     storageLayerId,
                     conflict.ObjectId,
                     cancellationToken)
+                .ConfigureAwait(false);
+            var committedGeneration = await _changeTracker.GetCommittedGenerationAsync(cancellationToken)
                 .ConfigureAwait(false);
             var generation = await _changeTracker.GetCurrentGenerationAsync(cancellationToken)
                 .ConfigureAwait(false);
@@ -844,12 +845,13 @@ internal sealed partial class ReplicaConflictResolutionService
                     conflict.ObjectId,
                     cancellationToken)
                 .ConfigureAwait(false);
-            if (confirmation.Exists != snapshot.Exists ||
+            if (generation < committedGeneration ||
+                confirmation.Exists != snapshot.Exists ||
                 !string.Equals(confirmation.StateToken, snapshot.StateToken, StringComparison.Ordinal))
             {
-                // The row moved while it was being re-baselined. Leave the conflict as it was rather
-                // than pairing an envelope with a generation that does not describe it; the operator
-                // gets the unchanged (safe, possibly stale) record instead.
+                // Either an in-flight lower-generation writer prevented the prefix from fencing
+                // the committed snapshot, or the row moved while re-baselining. Leave the conflict
+                // unchanged rather than pairing an envelope with an unfenced base generation.
                 Log.ResolutionRebaselineSkipped(_logger, conflict.ConflictId);
                 return;
             }
