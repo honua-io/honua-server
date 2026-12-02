@@ -45,7 +45,7 @@ internal sealed class WorkTaskCompletionEdits(
 
         var batch = EditorTrackingBatch.OmitClientValues(target.Resource!,
             edits.ToFeatureEditBatch(edits.OptimizeEdit(edit, target.Resource!), target.Resource!));
-        var (checkedBatch, denied, rejected) = await CheckAsync(context, (completion, batch), cancellationToken).ConfigureAwait(false);
+        var (checkedBatch, editHooks, denied, rejected) = await CheckAsync(context, (completion, batch), cancellationToken).ConfigureAwait(false);
         if (denied is not null)
         {
             return CompletionWritebackPreparation.Fail(denied);
@@ -58,19 +58,20 @@ internal sealed class WorkTaskCompletionEdits(
 
         var scope = await events.ResolveOutboxScopeAsync(context, target.StorageLayerId!.Value, "tasks",
             serviceId: completion.ServiceId, requestId: completion.CommandId.ToString("D"), cancellationToken: cancellationToken).ConfigureAwait(false);
-        return new() { Plan = plan with { Batch = checkedBatch }, Scope = scope, Target = target };
+        return new() { Plan = plan with { Batch = checkedBatch }, Scope = scope, Target = target, EditHooks = editHooks };
     }
 
     // The same pre-write path as protocol edits: attribute rules, owner policy, editor
     // tracking stamped with the completing principal, then contingent values and plugin hooks.
-    private async Task<(FeatureEditBatch Batch, string? Denied, string? Rejected)> CheckAsync(
+    private async Task<(FeatureEditBatch Batch, CompletionEditHookContext? EditHooks, string? Denied, string? Rejected)> CheckAsync(
         HttpContext context, (CompletionMappedEdit Completion, FeatureEditBatch Batch) edit, CancellationToken cancellationToken)
     {
         var (completion, batch) = edit;
         var target = completion.Target;
         var resource = target.Resource!;
         var principal = ServiceDataEditorAuthorization.ResolveEditPrincipal(context);
-        var check = new FeatureEditCheck(resource, Scope(context, completion), batch)
+        var hookScope = Scope(context, completion);
+        var check = new FeatureEditCheck(resource, hookScope, batch)
         {
             // The write-back row already carries the stored attributes it updates.
             EffectiveAttributes = static row => row.Feature?.Attributes ?? ImmutableDictionary<string, object?>.Empty,
@@ -80,7 +81,7 @@ internal sealed class WorkTaskCompletionEdits(
             target.StorageLayerId!.Value, resource.OwnerEditPolicy, rules.Batch, principal, cancellationToken).ConfigureAwait(false);
         if (!prepared.IsAllowed)
         {
-            return (rules.Batch, "The mapped asset update is not permitted.", null);
+            return (rules.Batch, null, "The mapped asset update is not permitted.", null);
         }
 
         var now = (context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
@@ -89,7 +90,8 @@ internal sealed class WorkTaskCompletionEdits(
         var hooks = context.RequestServices.GetService<IFeatureEditHooks>() ?? NoOpFeatureEditHooks.Instance;
         var rejections = await FeatureEditGate.CheckAsync(hooks, check with { Batch = stamped, Rejections = rules.Rejections },
             cancellationToken).ConfigureAwait(false);
-        return (stamped, null, rejections.Count == 0 ? null : "The mapped asset update was rejected by the layer's edit rules.");
+        var hookContext = new CompletionEditHookContext(hooks, hookScope, stamped);
+        return (stamped, hookContext, null, rejections.Count == 0 ? null : "The mapped asset update was rejected by the layer's edit rules.");
     }
 
     // Field and edit-rule refusals depend on whether the write happens, which the

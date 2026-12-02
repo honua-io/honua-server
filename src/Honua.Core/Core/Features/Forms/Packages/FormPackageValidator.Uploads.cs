@@ -28,7 +28,7 @@ public sealed partial class FormPackageValidator
         if (target.Resource is not null)
         {
             var request = new FormSubmissionRequest { Attachments = [attachment] };
-            ValidateSubmittedAttachments(package, (request, target.Resource, false), issues);
+            ValidateSubmittedAttachmentDescriptors(package, (request, target.Resource), issues);
         }
         return CreateResult(issues);
     }

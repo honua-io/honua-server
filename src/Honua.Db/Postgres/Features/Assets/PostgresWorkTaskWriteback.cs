@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Assets;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Db.Postgres.Features.FeatureStore;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
@@ -33,21 +34,22 @@ internal sealed class PostgresWorkTaskWriteback(PostgresFeatureStoreRefactored f
             : AssetCommandResult.VersionConflict(completion.Command.CommandId, reader.GetInt64(0), "profile");
     }
 
-    public async Task<AssetCommandResult?> ApplyAsync(NpgsqlTransaction transaction, WorkTaskAssetWriteback? plan, CancellationToken cancellationToken)
+    public async Task<(AssetCommandResult? Failure, FeatureEditResult? EditResult)> ApplyAsync(
+        NpgsqlTransaction transaction, WorkTaskAssetWriteback? plan, CancellationToken cancellationToken)
     {
         if (plan?.Refusal is { } refusal)
         {
-            return new AssetCommandResult(AssetCommandStatus.Rejected, null, refusal) { Field = "assetId" };
+            return (new AssetCommandResult(AssetCommandStatus.Rejected, null, refusal) { Field = "assetId" }, null);
         }
 
         if (plan?.Batch is not { } batch)
         {
-            return null;
+            return (null, null);
         }
 
         var result = await features.ApplyWithinTransactionAsync(transaction, (plan.StorageLayerId, batch), cancellationToken).ConfigureAwait(false);
         return !result.WasRolledBack && result.UpdatedCount == 1
-            ? null
-            : new AssetCommandResult(AssetCommandStatus.Rejected, null, "The mapped asset changed or the update was refused; reload and retry.") { Field = "assetId" };
+            ? (null, result)
+            : (new AssetCommandResult(AssetCommandStatus.Rejected, null, "The mapped asset changed or the update was refused; reload and retry.") { Field = "assetId" }, null);
     }
 }

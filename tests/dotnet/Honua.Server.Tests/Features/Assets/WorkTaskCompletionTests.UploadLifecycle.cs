@@ -54,6 +54,8 @@ public sealed partial class WorkTaskCompletionTests
     }
 
     [IntegrationTest]
+    [Operation(Operations.Delete)]
+    [Endpoint("POST /api/v1/tasks/{taskId}/attachments")]
     public async Task Cleanup_ExpiredUpload_DeletesBlobAndPreservesMetadataTombstone()
     {
         var taskId = await StartedInspectionAsync(_assets[0].AssetId);

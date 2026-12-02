@@ -46,7 +46,7 @@ internal sealed class WorkTaskAssetReader(
     {
         var (target, profile, assetId) = subject;
         var resource = target.Resource!;
-        if (AssetIdLiteral(resource, profile.Fields.AssetId!, assetId) is not { } literal)
+        if (WorkTaskAssetIdentity.AssetIdLiteral(resource, profile.Fields.AssetId!, assetId) is not { } literal)
         {
             return WorkTaskAsset.Fail("assetId", "No asset with this ID exists on the layer.");
         }
@@ -84,8 +84,8 @@ internal sealed class WorkTaskAssetReader(
         var feature = await reader.GetAsync(target.StorageLayerId!.Value, featureId, cancellationToken).ConfigureAwait(false);
         var idField = asset.Profile!.Fields.AssetId!;
         if (feature is not { } snapshot || !snapshot.Attributes.TryGetValue(idField, out var value) ||
-            AssetIdLiteral(target.Resource!, idField, Convert.ToString(value, CultureInfo.InvariantCulture)!) is not { } literal ||
-            CanonicalId(literal) != asset.CanonicalId)
+            WorkTaskAssetIdentity.AssetIdLiteral(target.Resource!, idField, Convert.ToString(value, CultureInfo.InvariantCulture)!) is not { } literal ||
+            WorkTaskAssetIdentity.CanonicalId(literal) != asset.CanonicalId)
         {
             return WorkTaskAsset.Fail("assetId", "No asset with this ID exists on the layer.");
         }
@@ -100,25 +100,8 @@ internal sealed class WorkTaskAssetReader(
         return features switch
         {
             [] => WorkTaskAsset.Fail("assetId", "No asset with this ID exists on the layer."),
-            [var feature] => new WorkTaskAsset { Profile = profile, Target = target, Feature = feature, CanonicalId = CanonicalId(literal) },
+            [var feature] => new WorkTaskAsset { Profile = profile, Target = target, Feature = feature, CanonicalId = WorkTaskAssetIdentity.CanonicalId(literal) },
             _ => WorkTaskAsset.Fail("assetId", "The asset ID is not unique on the layer; fix the data or the profile's ID field."),
         };
     }
-
-    // Tasks and summaries key on this spelling, so "007" and "7" name one numeric asset.
-    private static string CanonicalId(Literal literal) => Convert.ToString(literal.Value, CultureInfo.InvariantCulture)!;
-
-    // Numeric and UUID identity fields compare in their canonical form; an ID that does not parse cannot match one.
-    private static Literal? AssetIdLiteral(MetadataV2Object resource, string fieldName, string assetId)
-    {
-        var field = resource.SchemaFields.FirstOrDefault(f => string.Equals(f.Name, fieldName, StringComparison.Ordinal));
-        return field?.Type switch
-        {
-            MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger
-                => long.TryParse(assetId, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number) ? new Literal(number, LiteralType.Number) : null,
-            MetadataV2FieldType.Uuid => Guid.TryParse(assetId, out var uuid) ? new Literal(uuid.ToString("D"), LiteralType.Text) : null,
-            _ => new Literal(assetId, LiteralType.Text),
-        };
-    }
-
 }

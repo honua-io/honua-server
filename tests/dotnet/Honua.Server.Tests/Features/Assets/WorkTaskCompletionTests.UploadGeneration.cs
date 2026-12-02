@@ -14,6 +14,8 @@ public sealed partial class WorkTaskCompletionTests
     [IntegrationTheory]
     [InlineData(ConfigurationWriteTiming.Committed)]
     [InlineData(ConfigurationWriteTiming.Concurrent)]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /api/v1/tasks/{taskId}/attachments")]
     public async Task Reserve_ConfigurationChangesAfterAuthorization_RejectsWithoutMetadata(ConfigurationWriteTiming timing)
     {
         var taskId = await StartedInspectionAsync(_assets[0].AssetId);
@@ -41,6 +43,8 @@ public sealed partial class WorkTaskCompletionTests
     }
 
     [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /api/v1/tasks/{taskId}/attachments")]
     public async Task Reserve_ConfigurationWriterWaitsUntilReservationCommits()
     {
         var taskId = await StartedInspectionAsync(_assets[0].AssetId);

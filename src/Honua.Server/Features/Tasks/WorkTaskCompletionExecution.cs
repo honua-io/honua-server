@@ -35,6 +35,10 @@ internal sealed class WorkTaskCompletionExecution(IWorkTaskCompletionStore compl
         if (result.Status == AssetCommandStatus.Accepted)
         {
             await writeback.InvalidateAsync(preparation).ConfigureAwait(false);
+            if (result.AssetWritebackResult is { } written)
+            {
+                await writeback.RunAfterWritebackAsync(preparation, written).ConfigureAwait(false);
+            }
         }
         return AssetCommandHttp.ToResult(context, result, StatusCodes.Status200OK);
     }

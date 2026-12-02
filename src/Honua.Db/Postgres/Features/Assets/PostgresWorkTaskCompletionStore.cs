@@ -3,6 +3,7 @@
 
 using System.Data;
 using Honua.Core.Features.Assets;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.FeatureStore;
@@ -117,9 +118,15 @@ internal sealed class PostgresWorkTaskCompletionStore : IWorkTaskCompletionStore
         var completionRecord = new WorkTaskCompletionRecord { RecordId = recordId, Task = current, Request = completion.Request, Actor = command.Actor };
         await _records.InsertRecordAsync(transaction, completionRecord, cancellationToken).ConfigureAwait(false);
         var advanced = await _records.AdvanceSummaryAsync(transaction, completionRecord, cancellationToken).ConfigureAwait(false);
-        if (advanced && await _writeback.ApplyAsync(transaction, completion.AssetWriteback, cancellationToken).ConfigureAwait(false) is { } failed)
+        FeatureEditResult? writebackResult = null;
+        if (advanced)
         {
-            return failed;
+            var (failed, written) = await _writeback.ApplyAsync(transaction, completion.AssetWriteback, cancellationToken).ConfigureAwait(false);
+            if (failed is not null)
+            {
+                return failed;
+            }
+            writebackResult = written;
         }
         var completed = await _records.CompleteTaskAsync(transaction, completionRecord, cancellationToken).ConfigureAwait(false);
 
@@ -133,7 +140,8 @@ internal sealed class PostgresWorkTaskCompletionStore : IWorkTaskCompletionStore
             InspectionId = inspection ? recordId : null,
             ServiceRecordId = inspection ? null : recordId,
         };
-        return await _commit.AcceptAsync(transaction, (command, history, response), cancellationToken).ConfigureAwait(false);
+        var accepted = await _commit.AcceptAsync(transaction, (command, history, response), cancellationToken).ConfigureAwait(false);
+        return writebackResult is null ? accepted : accepted with { AssetWritebackResult = writebackResult };
     }
 
     // Checked under the row lock, so the decision and the write see the same task.

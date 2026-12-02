@@ -28,7 +28,7 @@ public sealed partial class WorkTaskCompletionTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        await _fixture.InitializeAsync();
+        await _fixture.ConfigureServices(ConfigureWritebackHooks).InitializeAsync();
         await AssetTestData.ResetAsync(_fixture);
         _form = await AssetTestData.PublishFormAsync(_fixture);
         _assets = await AssetTestData.DiscoverAssetsAsync(_fixture);

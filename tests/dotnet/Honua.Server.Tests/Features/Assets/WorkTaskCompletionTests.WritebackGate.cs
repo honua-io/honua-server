@@ -4,14 +4,25 @@
 using System.Net;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Edit;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Honua.Server.Tests.Features.Assets;
 
 public sealed partial class WorkTaskCompletionTests
 {
+    private readonly RecordingWritebackHooks _editHooks = new();
+
+    private void ConfigureWritebackHooks(IServiceCollection services)
+    {
+        services.RemoveAll<IFeatureEditHooks>();
+        services.AddSingleton<IFeatureEditHooks>(_editHooks);
+    }
     [IntegrationTest]
     [Operation(Operations.Update)]
     [Endpoint("POST /api/v1/tasks/{taskId}/completion")]
@@ -110,6 +121,48 @@ public sealed partial class WorkTaskCompletionTests
         late.StatusCode.Should().Be(HttpStatusCode.OK, await late.Content.ReadAsStringAsync());
         (await ReadMappedFeatureAsync(assetId)).Should().Be(after);
         (await SummaryAsync(assetId)).Should().Be((2, 1L));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Endpoint("POST /api/v1/tasks/{taskId}/completion")]
+    public async Task Complete_MappedWriteback_RunsAfterEditHooksOnlyWhenWriteCommits()
+    {
+        await MapInspectionFieldsAsync();
+        var assetId = _assets[0].AssetId;
+        var newer = await StartedInspectionAsync(assetId);
+        var older = await StartedInspectionAsync(assetId);
+        var firstRequest = Completion(3, Later, 4);
+
+        var accepted = await CompleteAsync(newer, firstRequest);
+        accepted.StatusCode.Should().Be(HttpStatusCode.OK, await accepted.Content.ReadAsStringAsync());
+        _editHooks.AfterCalls.Should().ContainSingle();
+        _editHooks.AfterCalls[0].Scope.LayerId.Should().Be(WebAppFixture.TestLayerId);
+        _editHooks.AfterCalls[0].Outcome.Result.UpdatedCount.Should().Be(1);
+        _editHooks.AfterCalls[0].Outcome.Batch.Updates.Should().ContainSingle();
+
+        // Replayed receipts and older observations that skip write-back must not invoke after-edit hooks.
+        var replay = await CompleteAsync(newer, firstRequest);
+        replay.StatusCode.Should().Be(HttpStatusCode.OK, await replay.Content.ReadAsStringAsync());
+        var late = await CompleteAsync(older, Completion(3, Earlier, 1));
+        late.StatusCode.Should().Be(HttpStatusCode.OK, await late.Content.ReadAsStringAsync());
+        _editHooks.AfterCalls.Should().ContainSingle();
+    }
+
+    private sealed class RecordingWritebackHooks : IFeatureEditHooks
+    {
+        public List<(FeatureEditHookScope Scope, FeatureEditOutcome Outcome)> AfterCalls { get; } = [];
+        public bool HasHooks => true;
+
+        public Task<IReadOnlyList<FeatureEditHookRejection>> RunBeforeAsync(
+            FeatureEditHookScope scope, FeatureEditBatch batch, CancellationToken cancellationToken)
+            => Task.FromResult<IReadOnlyList<FeatureEditHookRejection>>([]);
+
+        public Task RunAfterAsync(FeatureEditHookScope scope, FeatureEditOutcome outcome, CancellationToken cancellationToken)
+        {
+            AfterCalls.Add((scope, outcome));
+            return Task.CompletedTask;
+        }
     }
 
     private Task RestrictConditionDomainAsync()

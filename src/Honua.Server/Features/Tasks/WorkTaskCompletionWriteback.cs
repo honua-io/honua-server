@@ -100,6 +100,18 @@ internal sealed class WorkTaskCompletionWriteback(
 
     public Task InvalidateAsync(CompletionWritebackPreparation preparation)
         => edits.InvalidateAsync(preparation);
+
+    public Task RunAfterWritebackAsync(CompletionWritebackPreparation preparation, FeatureEditResult written)
+        => preparation.EditHooks?.RunAfterAsync(written) ?? Task.CompletedTask;
+}
+
+internal sealed record CompletionEditHookContext(
+    IFeatureEditHooks Hooks, FeatureEditHookScope Scope, FeatureEditBatch Written)
+{
+    public Task RunAfterAsync(FeatureEditResult written)
+        => Hooks.HasHooks
+            ? Hooks.RunAfterAsync(Scope, new FeatureEditOutcome(Written, written), CancellationToken.None)
+            : Task.CompletedTask;
 }
 
 internal sealed record CompletionWritebackPreparation
@@ -107,6 +119,7 @@ internal sealed record CompletionWritebackPreparation
     public WorkTaskAssetWriteback? Plan { get; init; }
     public FeatureMutationOutboxScopeData? Scope { get; init; }
     public FormTargetMetadataResolution? Target { get; init; }
+    public CompletionEditHookContext? EditHooks { get; init; }
     public AssetFieldError? Error { get; init; }
 
     public static CompletionWritebackPreparation Fail(string message) => new() { Error = new("assetId", message) };

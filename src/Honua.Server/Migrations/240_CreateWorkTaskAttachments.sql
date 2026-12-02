@@ -1,7 +1,7 @@
 -- Copyright (c) Honua Geo Inc. All rights reserved.
 -- Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
--- Task completion attachment reservations, claims and retention tombstones (#7432).
+-- Task completion attachment reservations, claims and retention tombstones.
 CREATE TABLE IF NOT EXISTS $HonuaSchema$.work_task_attachments (
     attachment_id UUID PRIMARY KEY,
     task_id UUID NOT NULL REFERENCES $HonuaSchema$.work_tasks(task_id),

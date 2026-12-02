@@ -15,6 +15,8 @@ public sealed partial class WorkTaskCompletionTests
     [InlineData("photo", 1024, ReservationOutcome.Rejected)]
     [InlineData("receipt", 32, ReservationOutcome.Accepted)]
     [InlineData("receipt", 31, ReservationOutcome.Rejected)]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /api/v1/tasks/{taskId}/attachments")]
     public async Task Reserve_ExistingUpload_EnforcesFieldAndTotalLimits(string field, long totalLimit, ReservationOutcome outcome)
     {
         var taskId = await StartedInspectionAsync(_assets[0].AssetId);
@@ -52,6 +54,8 @@ public sealed partial class WorkTaskCompletionTests
     [IntegrationTheory]
     [InlineData(TaskChange.Reassigned)]
     [InlineData(TaskChange.Cancelled)]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /api/v1/tasks/{taskId}/attachments")]
     public async Task Reserve_TaskChangesWhileUploadWaits_RejectsWithoutMetadata(TaskChange change)
     {
         var taskId = await StartedInspectionAsync(_assets[0].AssetId);
