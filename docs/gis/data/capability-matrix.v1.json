@@ -30,7 +30,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 441,
-      "provingTestCount": 2119,
+      "provingTestCount": 2127,
       "maturity": {
         "implemented": 439,
         "experimental": 2
@@ -139,7 +139,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 4,
-      "provingTestCount": 186,
+      "provingTestCount": 189,
       "maturity": {
         "implemented": 4
       },
@@ -856,10 +856,10 @@
       "category": "FieldOps",
       "edition": "Community",
       "status": null,
-      "entryCount": 33,
-      "provingTestCount": 116,
+      "entryCount": 35,
+      "provingTestCount": 155,
       "maturity": {
-        "implemented": 33
+        "implemented": 35
       },
       "noSurface": null,
       "cite": [],
@@ -1275,7 +1275,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 22,
-      "provingTestCount": 99,
+      "provingTestCount": 101,
       "maturity": {
         "implemented": 22
       },
@@ -2174,7 +2174,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 20,
-      "provingTestCount": 398,
+      "provingTestCount": 399,
       "maturity": {
         "implemented": 20
       },
@@ -2876,7 +2876,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 6,
-      "provingTestCount": 25,
+      "provingTestCount": 26,
       "maturity": {
         "implemented": 6
       },
