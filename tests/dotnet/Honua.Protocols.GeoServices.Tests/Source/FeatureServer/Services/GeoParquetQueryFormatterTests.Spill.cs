@@ -36,7 +36,9 @@ public sealed partial class GeoParquetQueryFormatterTests
         };
         var options = new GeoParquetStreamEncodingOptions
         {
-            ObjectIdFieldName = "objectid", ReturnGeometry = true, OutputSrid = 4326,
+            ObjectIdFieldName = "objectid",
+            ReturnGeometry = true,
+            OutputSrid = 4326,
             EncodingLimits = limits,
         };
         var (stream, _) = await GeoParquetFeatureWriter.FormatAsGeoParquetStreamAsync(
@@ -62,7 +64,9 @@ public sealed partial class GeoParquetQueryFormatterTests
         var resource = CreateResource();
         var options = new GeoParquetStreamEncodingOptions
         {
-            ObjectIdFieldName = "objectid", ReturnGeometry = true, OutputSrid = 4326,
+            ObjectIdFieldName = "objectid",
+            ReturnGeometry = true,
+            OutputSrid = 4326,
             OutFields = ["label"],
             EncodingLimits = new GeoParquetLimits { OrderByBboxHilbert = true },
         };
@@ -121,7 +125,8 @@ public sealed partial class GeoParquetQueryFormatterTests
             CreateResource(Field("LABEL", MetadataV2FieldType.String)),
             new GeoParquetStreamEncodingOptions
             {
-                ReturnGeometry = true, OutputSrid = 4326,
+                ReturnGeometry = true,
+                OutputSrid = 4326,
                 EncodingLimits = new GeoParquetLimits { OrderByBboxHilbert = true },
             });
         await using (stream)
@@ -145,11 +150,15 @@ public sealed partial class GeoParquetQueryFormatterTests
         var (stream, _) = await GeoParquetFeatureWriter.FormatAsGeoParquetStreamAsync(ToAsyncFeatures(features),
             CreateResource(), new GeoParquetStreamEncodingOptions
             {
-                ObjectIdFieldName = "objectid", ReturnGeometry = true, OutputSrid = 4326,
+                ObjectIdFieldName = "objectid",
+                ReturnGeometry = true,
+                OutputSrid = 4326,
                 EncodingLimits = new GeoParquetLimits
                 {
-                    OrderByBboxHilbert = true, MaxRowsPerBatch = 2,
-                    MaxEstimatedBatchBytes = 2048, MaxEstimatedInputBytes = 2048,
+                    OrderByBboxHilbert = true,
+                    MaxRowsPerBatch = 2,
+                    MaxEstimatedBatchBytes = 2048,
+                    MaxEstimatedInputBytes = 2048,
                 },
             });
         await using (stream)
@@ -228,7 +237,9 @@ public sealed partial class GeoParquetQueryFormatterTests
         var (stream, _) = await GeoParquetFeatureWriter.FormatAsGeoParquetStreamAsync(ToAsyncFeatures([feature]),
             CreateResource(Field("label", MetadataV2FieldType.String)), new GeoParquetStreamEncodingOptions
             {
-                ReturnGeometry = true, OutputSrid = 4326, OutFields = ["label"],
+                ReturnGeometry = true,
+                OutputSrid = 4326,
+                OutFields = ["label"],
                 EncodingLimits = new GeoParquetLimits { OrderByBboxHilbert = true },
             });
         await using (stream)
@@ -266,7 +277,8 @@ public sealed partial class GeoParquetQueryFormatterTests
             new GeoParquetStreamEncodingOptions
             {
                 EncodingLimits = new GeoParquetLimits { OrderByBboxHilbert = true },
-                ReturnGeometry = true, OutputSrid = 4326,
+                ReturnGeometry = true,
+                OutputSrid = 4326,
             }, cancellation.Token);
         if (failure == SpillFailure.Cancellation)
         {
@@ -290,10 +302,13 @@ public sealed partial class GeoParquetQueryFormatterTests
         var act = () => GeoParquetFeatureWriter.FormatAsGeoParquetStreamAsync(ToAsyncFeatures([feature]), CreateResource(),
             new GeoParquetStreamEncodingOptions
             {
-                ReturnGeometry = true, OutputSrid = 4326,
+                ReturnGeometry = true,
+                OutputSrid = 4326,
                 EncodingLimits = new GeoParquetLimits
                 {
-                    OrderByBboxHilbert = true, MaxScratchBytes = scratchBytes, MaxResponseBytes = outputBytes,
+                    OrderByBboxHilbert = true,
+                    MaxScratchBytes = scratchBytes,
+                    MaxResponseBytes = outputBytes,
                 },
             });
         await act.Should().ThrowAsync<GeoParquetLimitExceededException>();
@@ -321,21 +336,27 @@ public sealed partial class GeoParquetQueryFormatterTests
                 await Task.Yield();
             }
         }
-        var (stream, _) = await GeoParquetFeatureWriter.FormatAsGeoParquetStreamAsync(Source(), CreateResource(),
-            new GeoParquetStreamEncodingOptions
-            {
-                ObjectIdFieldName = "objectid", ReturnGeometry = true, OutputSrid = 4326,
-                EncodingLimits = new GeoParquetLimits
-                {
-                    OrderByBboxHilbert = true, MaxRowsPerBatch = 4,
-                    MaxEstimatedBatchBytes = 16384, MaxEstimatedInputBytes = 16384,
-                },
-            });
+        var options = CreateRetentionSpillOptions();
+        var (stream, _) = await GeoParquetFeatureWriter.FormatAsGeoParquetStreamAsync(Source(), CreateResource(), options);
         await using (stream)
         {
             (await ReadSpillIdsAsync(stream)).Should().HaveCount(64);
         }
     }
+
+    private static GeoParquetStreamEncodingOptions CreateRetentionSpillOptions() => new()
+    {
+        ObjectIdFieldName = "objectid",
+        ReturnGeometry = true,
+        OutputSrid = 4326,
+        EncodingLimits = new GeoParquetLimits
+        {
+            OrderByBboxHilbert = true,
+            MaxRowsPerBatch = 4,
+            MaxEstimatedBatchBytes = 16384,
+            MaxEstimatedInputBytes = 16384,
+        },
+    };
 
     private static async Task<List<long>> ReadSpillIdsAsync(Stream stream)
     {

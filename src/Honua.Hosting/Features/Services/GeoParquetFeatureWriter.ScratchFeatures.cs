@@ -70,16 +70,24 @@ public static partial class GeoParquetFeatureWriter
             return new ScratchOpaque(value.ToString() ?? string.Empty);
         }
         using var array = BuildAttributeArray([feature], key, field, encoding.Options.Logger);
-        return array switch
-        {
-            Int64Array a => a.GetValue(0), Int32Array a => a.GetValue(0), Int16Array a => a.GetValue(0),
-            DoubleArray a => a.GetValue(0), FloatArray a => a.GetValue(0), BooleanArray a => a.GetValue(0),
-            StringArray a => a.GetString(0), Date32Array a => a.GetDateOnly(0),
-            TimestampArray a => a.GetTimestamp(0), Time64Array a => a.GetValue(0) is { } ticks ? TimeSpan.FromTicks(ticks * 10) : null,
-            BinaryArray a => a.IsNull(0) ? null : a.GetBytes(0).ToArray(),
-            _ => null,
-        };
+        return ReadSingleArrowValue(array);
     }
+
+    private static object? ReadSingleArrowValue(IArrowArray array) => array switch
+    {
+        Int64Array a => a.GetValue(0),
+        Int32Array a => a.GetValue(0),
+        Int16Array a => a.GetValue(0),
+        DoubleArray a => a.GetValue(0),
+        FloatArray a => a.GetValue(0),
+        BooleanArray a => a.GetValue(0),
+        StringArray a => a.GetString(0),
+        Date32Array a => a.GetDateOnly(0),
+        TimestampArray a => a.GetTimestamp(0),
+        Time64Array a => a.GetValue(0) is { } ticks ? TimeSpan.FromTicks(ticks * 10) : null,
+        BinaryArray a => a.IsNull(0) ? null : a.GetBytes(0).ToArray(),
+        _ => null,
+    };
 
     private sealed record ScratchOpaque(string Text)
     {
