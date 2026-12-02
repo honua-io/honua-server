@@ -243,73 +243,86 @@ public sealed partial class DatabaseMigrationTests
             $"SELECT '{legacyTable}'::regclass::oid::bigint;");
     }
 
-    private static Task<object?> SeedLegacyMetadataV2SnapshotAsync(Npgsql.NpgsqlConnection connection)
-    {
-        const string document = """
+    private const string LegacyMetadataV2SnapshotDocument = """
+        {
+          "schemaVersion": "2.0.0-alpha.1",
+          "apiVersion": "metadata.honua.io/v2alpha1",
+          "revision": 1,
+          "environment": "default",
+          "storageBindings": [
             {
-              "schemaVersion": "2.0.0-alpha.1",
-              "apiVersion": "metadata.honua.io/v2alpha1",
-              "revision": 1,
-              "environment": "default",
-              "storageBindings": [
-                {
-                  "metadata": { "id": "storage-compat", "name": "storage-compat" },
-                  "resourceId": "res-compat",
-                  "connectionId": null,
-                  "storageType": "relational-table",
-                  "locator": "public.features",
-                  "storageLayerId": 1,
-                  "options": {
-                    "schemaName": "public",
-                    "tableName": "features",
-                    "attributesColumn": "attributes",
-                    "layerDiscriminatorColumn": "layer_id"
-                  }
-                },
-                {
-                  "metadata": { "id": "storage-managed", "name": "storage-managed", "title": "public.features" },
-                  "resourceId": "res-managed",
-                  "connectionId": null,
-                  "storageType": "relational-table",
-                  "locator": "public.features",
-                  "storageLayerId": 2,
-                  "options": {
-                    "schemaName": "public",
-                    "tableName": "features",
-                    "managedStore": "true"
-                  }
-                },
-                {
-                  "metadata": { "id": "storage-source", "name": "storage-source", "title": "public.features" },
-                  "resourceId": "res-source",
-                  "connectionId": "conn-user",
-                  "storageType": "relational-table",
-                  "locator": "public.features",
-                  "storageLayerId": 3,
-                  "options": {
-                    "schemaName": "public",
-                    "tableName": "features",
-                    "sourceBacked": true
-                  }
-                }
-              ]
+              "metadata": { "id": "storage-compat", "name": "storage-compat" },
+              "resourceId": "res-compat",
+              "connectionId": null,
+              "storageType": "relational-table",
+              "locator": "public.features",
+              "storageLayerId": 1,
+              "options": {
+                "schemaName": "public",
+                "tableName": "features",
+                "attributesColumn": "attributes",
+                "layerDiscriminatorColumn": "layer_id"
+              }
+            },
+            {
+              "metadata": { "id": "storage-managed", "name": "storage-managed", "title": "public.features" },
+              "resourceId": "res-managed",
+              "connectionId": null,
+              "storageType": "relational-table",
+              "locator": "public.features",
+              "storageLayerId": 2,
+              "options": {
+                "schemaName": "public",
+                "tableName": "features",
+                "managedStore": "true"
+              }
+            },
+            {
+              "metadata": { "id": "storage-alias", "name": "storage-alias" },
+              "resourceId": "res-alias",
+              "connectionId": null,
+              "storageType": "relational-table",
+              "locator": "public.features",
+              "storageLayerId": 3,
+              "options": {
+                "schema": "public",
+                "table": "features",
+                "managedStore": "true"
+              }
+            },
+            {
+              "metadata": { "id": "storage-source", "name": "storage-source", "title": "public.features" },
+              "resourceId": "res-source",
+              "connectionId": "conn-user",
+              "storageType": "relational-table",
+              "locator": "public.features",
+              "storageLayerId": 4,
+              "options": {
+                "schemaName": "public",
+                "tableName": "features",
+                "sourceBacked": true
+              }
             }
-            """;
-        return ScalarAsync(connection, $"""
+          ]
+        }
+        """;
+
+    private static Task<object?> SeedLegacyMetadataV2SnapshotAsync(Npgsql.NpgsqlConnection connection)
+        => ScalarAsync(connection, $"""
             INSERT INTO honua.metadata_v2_snapshots
                 (environment, revision, schema_version, api_version, document, etag, generated_at)
             VALUES
-                ('default', 1, '2.0.0-alpha.1', 'metadata.honua.io/v2alpha1', $doc${document}$doc$::jsonb, 'etag-1', NOW());
+                ('default', 1, '2.0.0-alpha.1', 'metadata.honua.io/v2alpha1', $doc${LegacyMetadataV2SnapshotDocument}$doc$::jsonb, '"etag-1"', NOW());
             INSERT INTO honua.metadata_v2_current (environment, revision, etag)
-            VALUES ('default', 1, 'etag-1');
+            VALUES ('default', 1, '"etag-1"');
             INSERT INTO honua.metadata_v2_storage_bindings_idx
                 (environment, revision, storage_binding_id, resource_id, connection_id, storage_type, locator)
             VALUES
                 ('default', 1, 'storage-compat', 'res-compat', NULL, 'relational-table', 'public.features'),
                 ('default', 1, 'storage-managed', 'res-managed', NULL, 'relational-table', 'public.features'),
+                ('default', 1, 'storage-alias', 'res-alias', NULL, 'relational-table', 'public.features'),
                 ('default', 1, 'storage-source', 'res-source', 'conn-user', 'relational-table', 'public.features');
             """);
-    }
 
     private static async Task AssertRewrittenMetadataV2SnapshotAsync(Npgsql.NpgsqlConnection connection)
     {
@@ -329,11 +342,19 @@ public sealed partial class DatabaseMigrationTests
             "SELECT document -> 'storageBindings' -> 1 -> 'metadata' ->> 'title' FROM custom_registry.metadata_v2_snapshots WHERE environment = 'default' AND revision = 1;"))
             .Should().Be("custom_registry.features");
         (await ScalarAsync(connection,
-            "SELECT document -> 'storageBindings' -> 2 ->> 'locator' FROM custom_registry.metadata_v2_snapshots WHERE environment = 'default' AND revision = 1;"))
+            "SELECT document -> 'storageBindings' -> 2 -> 'options' ->> 'schema' FROM custom_registry.metadata_v2_snapshots WHERE environment = 'default' AND revision = 1;"))
+            .Should().Be("custom_registry");
+        (await ScalarAsync(connection,
+            "SELECT document -> 'storageBindings' -> 3 ->> 'locator' FROM custom_registry.metadata_v2_snapshots WHERE environment = 'default' AND revision = 1;"))
             .Should().Be("public.features", "source-backed bindings must not be rewritten");
         (await ScalarAsync(connection,
-            "SELECT document -> 'storageBindings' -> 2 -> 'options' ->> 'schemaName' FROM custom_registry.metadata_v2_snapshots WHERE environment = 'default' AND revision = 1;"))
+            "SELECT document -> 'storageBindings' -> 3 -> 'options' ->> 'schemaName' FROM custom_registry.metadata_v2_snapshots WHERE environment = 'default' AND revision = 1;"))
             .Should().Be("public");
+        await AssertRewrittenMetadataSidecarAndEtagsAsync(connection);
+    }
+
+    private static async Task AssertRewrittenMetadataSidecarAndEtagsAsync(Npgsql.NpgsqlConnection connection)
+    {
         (await ScalarAsync(connection,
             "SELECT locator FROM custom_registry.metadata_v2_storage_bindings_idx WHERE storage_binding_id = 'storage-compat';"))
             .Should().Be("custom_registry.features");
@@ -341,8 +362,17 @@ public sealed partial class DatabaseMigrationTests
             "SELECT locator FROM custom_registry.metadata_v2_storage_bindings_idx WHERE storage_binding_id = 'storage-managed';"))
             .Should().Be("custom_registry.features");
         (await ScalarAsync(connection,
+            "SELECT locator FROM custom_registry.metadata_v2_storage_bindings_idx WHERE storage_binding_id = 'storage-alias';"))
+            .Should().Be("custom_registry.features");
+        (await ScalarAsync(connection,
             "SELECT locator FROM custom_registry.metadata_v2_storage_bindings_idx WHERE storage_binding_id = 'storage-source';"))
             .Should().Be("public.features");
+        var snapshotEtag = (string)(await ScalarAsync(connection,
+            "SELECT etag FROM custom_registry.metadata_v2_snapshots WHERE environment = 'default' AND revision = 1;"))!;
+        var currentEtag = (string)(await ScalarAsync(connection,
+            "SELECT etag FROM custom_registry.metadata_v2_current WHERE environment = 'default';"))!;
+        snapshotEtag.Should().NotBe("\"etag-1\"", "rewriting the snapshot document must rotate its ETag");
+        currentEtag.Should().Be(snapshotEtag, "metadata_v2_current.etag must rotate together with the snapshot");
     }
 
     private static Task<object?> ReplaceManagedFeatureTableAsync(
