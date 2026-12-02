@@ -21,7 +21,8 @@ export HONUA_RDS_EDIT_CANARY
 docker run -d --name "$container" --network host --env-file "$server_env" \
     -e AWS_REGION -e HONUA_AWS_SECRETS_VPCE_DNS -e SqlServer__EnableTransactionalEditing=true \
     -e Security__RequestSecretReferences__AllowedSecretReferencePrefixes__0="aws:secretsmanager:$HONUA_RDS_APP_SECRET_ARN" \
-    -e ASPNETCORE_URLS=http://127.0.0.1:18081 "$image" >/dev/null
+    -e Kestrel__Endpoints__Http__Url=http://127.0.0.1:18081 \
+    -e Kestrel__Endpoints__Grpc__Url=http://127.0.0.1:18082 "$image" >/dev/null
 for ((i=0; i<90; ++i)); do
     if curl --silent --fail --output /dev/null http://127.0.0.1:18081/healthz/ready; then break; fi
     sleep 2
