@@ -68,14 +68,7 @@ internal static class BoundedArtifactWriter
     }
 
     private static void WriteSpatialReferenceMember(Utf8JsonWriter json, int srid)
-    {
-        json.WritePropertyName(FeatureArtifactSpatialReference.MemberName);
-        json.WriteStartObject();
-        json.WriteNumber("schemaVersion", FeatureArtifactSpatialReference.SchemaVersion);
-        json.WriteString("state", "known");
-        json.WriteNumber("srid", srid);
-        json.WriteEndObject();
-    }
+        => new FeatureArtifactSpatialReference("known", srid).Write(json);
 
     private static int ResolveExplicitSrid(
         int explicitSrid,
@@ -125,10 +118,7 @@ internal static class BoundedArtifactWriter
         public void Advance(int count)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (count < 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(count));
-            }
+            ArgumentOutOfRangeException.ThrowIfNegative(count);
 
             if (count > maxBytes - _written)
             {

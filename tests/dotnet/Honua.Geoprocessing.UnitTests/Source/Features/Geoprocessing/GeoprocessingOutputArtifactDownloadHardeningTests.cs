@@ -106,6 +106,52 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
         StagedObjectRasterOutputDescriptor descriptor,
         Stream storedStream)
     {
+        var app = BuildDownloadApp(CreateJobService(descriptor), CreateOutputStore(descriptor, storedStream));
+        var endpoint = ((IEndpointRouteBuilder)app).DataSources
+            .SelectMany(ds => ds.Endpoints)
+            .OfType<RouteEndpoint>()
+            .Single();
+
+        var context = new DefaultHttpContext
+        {
+            RequestServices = app.Services,
+            Response = { Body = new MemoryStream() },
+        };
+        context.Request.Method = HttpMethods.Get;
+        context.Request.Path = $"/api/geoprocessing/jobs/{descriptor.JobId}/artifacts/0/content";
+        context.Request.RouteValues["jobId"] = descriptor.JobId;
+        context.Request.RouteValues["artifactIndex"] = "0";
+
+        await endpoint.RequestDelegate!(context);
+        return context;
+    }
+
+    private static WebApplication BuildDownloadApp(
+        IGeoprocessingJobService jobService,
+        IGeoprocessingOutputObjectStore outputStore)
+    {
+        var auth = Substitute.For<IOperatorAuthorizationEvaluator>();
+        auth.EvaluateAsync(
+                Arg.Any<ClaimsPrincipal>(),
+                Arg.Any<OperatorAuthorizationRequest>(),
+                Arg.Any<CancellationToken>())
+            .Returns(AccessDecision.Allowed());
+        var approval = Substitute.For<IOperatorApprovalEvaluator>();
+        approval.Evaluate(Arg.Any<ClaimsPrincipal>(), Arg.Any<OperatorAuthorizationRequest>())
+            .Returns(ApprovalRequirement.NotRequired());
+
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddLogging();
+        builder.Services.AddSingleton(jobService);
+        builder.Services.AddSingleton(outputStore);
+        builder.Services.AddSingleton(new OperatorApprovalGate(auth, approval, NullLogger<OperatorApprovalGate>.Instance));
+        var app = builder.Build();
+        app.MapGeoprocessingOutputArtifactEndpoints();
+        return app;
+    }
+
+    private static IGeoprocessingJobService CreateJobService(StagedObjectRasterOutputDescriptor descriptor)
+    {
         var job = new ExecutionJobRecord
         {
             OperationId = descriptor.JobId,
@@ -133,7 +179,13 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
                 [],
                 [],
                 new ProvenanceRecord { Sources = [], ProcessDefinitions = [] }));
+        return jobService;
+    }
 
+    private static IGeoprocessingOutputObjectStore CreateOutputStore(
+        StagedObjectRasterOutputDescriptor descriptor,
+        Stream storedStream)
+    {
         var outputStore = Substitute.For<IGeoprocessingOutputObjectStore>();
         outputStore.Provider.Returns(CloudStorageProvider.Local);
         outputStore.StoreReference.Returns("gp-outputs");
@@ -141,42 +193,7 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
             .Returns(true);
         outputStore.OpenReadAsync(descriptor.ObjectKey, Arg.Any<CancellationToken>())
             .Returns(storedStream);
-
-        var auth = Substitute.For<IOperatorAuthorizationEvaluator>();
-        auth.EvaluateAsync(
-                Arg.Any<ClaimsPrincipal>(),
-                Arg.Any<OperatorAuthorizationRequest>(),
-                Arg.Any<CancellationToken>())
-            .Returns(AccessDecision.Allowed());
-        var approval = Substitute.For<IOperatorApprovalEvaluator>();
-        approval.Evaluate(Arg.Any<ClaimsPrincipal>(), Arg.Any<OperatorAuthorizationRequest>())
-            .Returns(ApprovalRequirement.NotRequired());
-
-        var builder = WebApplication.CreateBuilder();
-        builder.Services.AddLogging();
-        builder.Services.AddSingleton(jobService);
-        builder.Services.AddSingleton(outputStore);
-        builder.Services.AddSingleton(new OperatorApprovalGate(auth, approval, NullLogger<OperatorApprovalGate>.Instance));
-        var app = builder.Build();
-        app.MapGeoprocessingOutputArtifactEndpoints();
-
-        var endpoint = ((IEndpointRouteBuilder)app).DataSources
-            .SelectMany(ds => ds.Endpoints)
-            .OfType<RouteEndpoint>()
-            .Single();
-
-        var context = new DefaultHttpContext
-        {
-            RequestServices = app.Services,
-            Response = { Body = new MemoryStream() },
-        };
-        context.Request.Method = HttpMethods.Get;
-        context.Request.Path = $"/api/geoprocessing/jobs/{job.OperationId}/artifacts/0/content";
-        context.Request.RouteValues["jobId"] = job.OperationId;
-        context.Request.RouteValues["artifactIndex"] = "0";
-
-        await endpoint.RequestDelegate!(context);
-        return context;
+        return outputStore;
     }
 
     private static StagedObjectRasterOutputDescriptor BuildDescriptor(
@@ -217,15 +234,6 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                _inner.Dispose();
-            }
-
-            base.Dispose(disposing);
-        }
     }
 
     private sealed class FailingSeekableMemoryStream(byte[] data) : MemoryStream(data, writable: false)
@@ -235,10 +243,10 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
             => ValueTask.FromException<int>(new OperationCanceledException("client disconnected"));
 
-        protected override void Dispose(bool disposing)
+        public override ValueTask DisposeAsync()
         {
             WasDisposed = true;
-            base.Dispose(disposing);
+            return base.DisposeAsync();
         }
     }
 }

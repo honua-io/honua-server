@@ -321,12 +321,14 @@ public sealed class GeometryBufferJobExecutorTests
         var executor = CreateExecutor(out _);
         var context = Substitute.For<IJobExecutionContext>();
         context.OperationId.Returns("op-overflow");
-        var record = CreateJobRecord(
-            processId: GeometryBufferJobExecutor.HandledProcessId,
-            includeInputs: true,
-            distance: "1e308",
-            geodesic: "false",
-            unit: "kilometers");
+        var record = WithStepInput(
+            CreateJobRecord(
+                processId: GeometryBufferJobExecutor.HandledProcessId,
+                includeInputs: true,
+                distance: "1e308",
+                geodesic: "false"),
+            "unit",
+            "kilometers");
 
         var result = await executor.ExecuteAsync(record, context, CancellationToken.None);
 
@@ -342,12 +344,14 @@ public sealed class GeometryBufferJobExecutorTests
         var executor = CreateExecutor(out _);
         var context = Substitute.For<IJobExecutionContext>();
         context.OperationId.Returns("op-geodesic-ceiling");
-        var record = CreateJobRecord(
-            processId: GeometryBufferJobExecutor.HandledProcessId,
-            includeInputs: true,
-            distance: "25000",
-            geodesic: "true",
-            unit: "kilometers");
+        var record = WithStepInput(
+            CreateJobRecord(
+                processId: GeometryBufferJobExecutor.HandledProcessId,
+                includeInputs: true,
+                distance: "25000",
+                geodesic: "true"),
+            "unit",
+            "kilometers");
 
         var result = await executor.ExecuteAsync(record, context, CancellationToken.None);
 
@@ -355,6 +359,15 @@ public sealed class GeometryBufferJobExecutorTests
         result.IsRetryable.Should().BeFalse();
         result.ErrorMessage.Should().Contain("physical limit");
         await context.DidNotReceiveWithAnyArgs().PublishArtifactAsync(default!, default);
+    }
+
+    private static ExecutionJobRecord WithStepInput(ExecutionJobRecord job, string key, string value)
+    {
+        var parameters = new Dictionary<string, string>(job.Spec.Parameters, StringComparer.Ordinal)
+        {
+            [$"{ExecutionJobParameterKeys.GeoprocessingStepInputPrefix}0.{key}"] = value
+        };
+        return job with { Spec = job.Spec with { Parameters = parameters } };
     }
 
     // -------------------------------------------------------------------------
@@ -382,8 +395,7 @@ public sealed class GeometryBufferJobExecutorTests
         string? geodesic = null,
         bool omitWkb = false,
         string wkb = PointWkbBase64,
-        string srid = "4326",
-        string? unit = null)
+        string srid = "4326")
     {
         var parameters = new Dictionary<string, string>(StringComparer.Ordinal);
 
@@ -404,10 +416,6 @@ public sealed class GeometryBufferJobExecutorTests
             if (!string.IsNullOrEmpty(geodesic))
             {
                 parameters[$"{ExecutionJobParameterKeys.GeoprocessingStepInputPrefix}0.geodesic"] = geodesic;
-            }
-            if (!string.IsNullOrEmpty(unit))
-            {
-                parameters[$"{ExecutionJobParameterKeys.GeoprocessingStepInputPrefix}0.unit"] = unit;
             }
         }
 

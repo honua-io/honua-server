@@ -1,7 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Text;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Geoprocessing.Execution;
 using Honua.TestKit.Attributes;
@@ -17,30 +17,9 @@ public sealed class GeoJsonArtifactCodecTests
     [UnitTest]
     public void RoundTrip_AllGeometryTypesWith3DZAndAttributes_PreservesValuesWithoutReflection()
     {
-        var factory = NtsGeometryServices.Instance.CreateGeometryFactory(3857);
-        var point3d = factory.CreatePoint(new CoordinateZ(10.5, 20.25, 30.75));
-        var line = factory.CreateLineString([new CoordinateZ(0, 0, 1), new CoordinateZ(1, 1, 2)]);
-        var polygonWithHole = factory.CreatePolygon(
-            factory.CreateLinearRing([new Coordinate(0, 0), new Coordinate(10, 0), new Coordinate(10, 10), new Coordinate(0, 10), new Coordinate(0, 0)]),
-            [factory.CreateLinearRing([new Coordinate(2, 2), new Coordinate(2, 4), new Coordinate(4, 4), new Coordinate(4, 2), new Coordinate(2, 2)])]);
-        var multiPoint = factory.CreateMultiPoint([point3d, factory.CreatePoint(new Coordinate(3, 4))]);
-        var multiLine = factory.CreateMultiLineString([line]);
-        var multiPolygon = factory.CreateMultiPolygon([polygonWithHole]);
-        var collection = factory.CreateGeometryCollection([point3d, line]);
-
-        var features = new IFeature[]
-        {
-            new Feature(point3d, new AttributesTable { { "name", "p1" }, { "count", 42L }, { "flag", true }, { "empty", null! } }),
-            new Feature(line, new AttributesTable { { "ratio", 1.5 } }),
-            new Feature(polygonWithHole, new AttributesTable()),
-            new Feature(multiPoint, new AttributesTable()),
-            new Feature(multiLine, new AttributesTable()),
-            new Feature(multiPolygon, new AttributesTable()),
-            new Feature(collection, new AttributesTable()),
-        };
-
-        var payload = FeatureCollectionArtifact.WriteFeatureCollection(features, "codec.test");
-        var dataUri = FeatureCollectionArtifact.BuildDataUri(payload);
+        var features = BuildSampleFeatures(NtsGeometryServices.Instance.CreateGeometryFactory(3857));
+        var dataUri = FeatureCollectionArtifact.BuildDataUri(
+            FeatureCollectionArtifact.WriteFeatureCollection(features, "codec.test"));
 
         FeatureCollectionArtifact.TryParseDataUri(dataUri, out var parsed, out var error)
             .Should().BeTrue(error);
@@ -55,12 +34,22 @@ public sealed class GeoJsonArtifactCodecTests
         parsed[0].Attributes["count"].Should().Be(42L);
         parsed[0].Attributes["flag"].Should().Be(true);
         parsed[0].Attributes["empty"].Should().BeNull();
+        ((Polygon)parsed[2].Geometry).NumInteriorRings.Should().Be(1);
+        ((GeometryCollection)parsed[6].Geometry).NumGeometries.Should().Be(2);
+    }
 
-        var parsedPolygon = (Polygon)parsed[2].Geometry;
-        parsedPolygon.NumInteriorRings.Should().Be(1);
+    [UnitTest]
+    public void Writer_ByteArrayAttribute_EmitsBase64StringInsteadOfNumericArray()
+    {
+        var bytes = new byte[] { 1, 2, 3, 255 };
+        var feature = new Feature(new Point(0, 0), new AttributesTable { { "blob", bytes } });
 
-        var parsedCollection = (GeometryCollection)parsed[6].Geometry;
-        parsedCollection.NumGeometries.Should().Be(2);
+        var json = GeoJsonArtifactCodec.CreateWriter().Write(feature);
+        using var document = JsonDocument.Parse(json);
+        var blobProp = document.RootElement.GetProperty("properties").GetProperty("blob");
+
+        blobProp.ValueKind.Should().Be(JsonValueKind.String);
+        Convert.FromBase64String(blobProp.GetString()!).Should().Equal(bytes);
     }
 
     [UnitTest]
@@ -124,5 +113,24 @@ public sealed class GeoJsonArtifactCodecTests
         FeatureCollectionArtifact.TryParseJson(badMultiPolygon, out _, out var mpolyError)
             .Should().BeFalse();
         mpolyError.Should().Contain("JsonException");
+    }
+
+    private static IFeature[] BuildSampleFeatures(GeometryFactory factory)
+    {
+        var point3d = factory.CreatePoint(new CoordinateZ(10.5, 20.25, 30.75));
+        var line = factory.CreateLineString([new CoordinateZ(0, 0, 1), new CoordinateZ(1, 1, 2)]);
+        var polygon = factory.CreatePolygon(
+            factory.CreateLinearRing([new Coordinate(0, 0), new Coordinate(10, 0), new Coordinate(10, 10), new Coordinate(0, 10), new Coordinate(0, 0)]),
+            [factory.CreateLinearRing([new Coordinate(2, 2), new Coordinate(2, 4), new Coordinate(4, 4), new Coordinate(4, 2), new Coordinate(2, 2)])]);
+        return
+        [
+            new Feature(point3d, new AttributesTable { { "name", "p1" }, { "count", 42L }, { "flag", true }, { "empty", null! } }),
+            new Feature(line, new AttributesTable { { "ratio", 1.5 } }),
+            new Feature(polygon, new AttributesTable()),
+            new Feature(factory.CreateMultiPoint([point3d, factory.CreatePoint(new Coordinate(3, 4))]), new AttributesTable()),
+            new Feature(factory.CreateMultiLineString([line]), new AttributesTable()),
+            new Feature(factory.CreateMultiPolygon([polygon]), new AttributesTable()),
+            new Feature(factory.CreateGeometryCollection([point3d, line]), new AttributesTable()),
+        ];
     }
 }

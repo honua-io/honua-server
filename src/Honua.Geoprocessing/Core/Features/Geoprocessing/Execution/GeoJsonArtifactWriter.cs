@@ -317,6 +317,7 @@ internal sealed class GeoJsonArtifactWriter
         switch (value)
         {
             case string s: writer.WriteStringValue(s); return true;
+            case byte[] bytes: writer.WriteBase64StringValue(bytes); return true;
             case bool b: writer.WriteBooleanValue(b); return true;
             case int i: writer.WriteNumberValue(i); return true;
             case long l: writer.WriteNumberValue(l); return true;

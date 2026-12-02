@@ -3,7 +3,6 @@
 
 using System.Text;
 using FluentAssertions;
-using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
@@ -69,7 +68,7 @@ public sealed class GPServerSecurityHardeningTests
         routing.GetCapabilitiesAsync(Arg.Any<CancellationToken>())
             .Returns(new RoutingProviderCapabilities { SupportsRoute = true, SupportsServiceArea = true });
 
-        var context = BuildHttpContext("private-service", taskName, validator, routing);
+        var context = BuildHttpContext("private-service", taskName, new ServiceValidationDeps(validator, routing));
         var result = await GPServerEndpoints.HandleTaskInfo(context, CancellationToken.None);
         await result.ExecuteAsync(context);
 
@@ -80,14 +79,13 @@ public sealed class GPServerSecurityHardeningTests
     }
 
     [Theory]
-    [InlineData("FindRoutes", false, true)]
-    [InlineData("GenerateServiceAreas", true, false)]
-    [InlineData("GetTravelModes", false, false)]
-    [InlineData("GetToolInfo", false, false)]
+    [InlineData("FindRoutes", "service-area-only")]
+    [InlineData("GenerateServiceAreas", "route-only")]
+    [InlineData("GetTravelModes", "none")]
+    [InlineData("GetToolInfo", "none")]
     public async Task RoutingUtilityTasks_NonRoutingServiceId_EnforcesProviderCapabilities(
         string taskName,
-        bool supportsRoute,
-        bool supportsServiceArea)
+        string capabilityProfile)
     {
         var service = new MetadataV2Service
         {
@@ -100,13 +98,9 @@ public sealed class GPServerSecurityHardeningTests
             .Returns(ResourceValidationResult.Success(service));
         var routing = Substitute.For<IRoutingProvider>();
         routing.GetCapabilitiesAsync(Arg.Any<CancellationToken>())
-            .Returns(new RoutingProviderCapabilities
-            {
-                SupportsRoute = supportsRoute,
-                SupportsServiceArea = supportsServiceArea,
-            });
+            .Returns(CreateCapabilities(capabilityProfile));
 
-        var context = BuildHttpContext("public-svc", taskName, validator, routing);
+        var context = BuildHttpContext("public-svc", taskName, new ServiceValidationDeps(validator, routing));
         var result = await GPServerEndpoints.HandleTaskInfo(context, CancellationToken.None);
         await result.ExecuteAsync(context);
 
@@ -190,21 +184,27 @@ public sealed class GPServerSecurityHardeningTests
         timeoutBody.Should().NotContain("internal socket timeout details");
     }
 
+    private static RoutingProviderCapabilities CreateCapabilities(string profile)
+        => profile switch
+        {
+            "route-only" => new RoutingProviderCapabilities { SupportsRoute = true, SupportsServiceArea = false },
+            "service-area-only" => new RoutingProviderCapabilities { SupportsRoute = false, SupportsServiceArea = true },
+            _ => new RoutingProviderCapabilities { SupportsRoute = false, SupportsServiceArea = false },
+        };
+
     private static DefaultHttpContext BuildHttpContext(
         string serviceId,
         string taskName,
-        IResourceValidator validator,
-        IRoutingProvider routing)
+        ServiceValidationDeps deps)
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddSingleton(validator);
-        services.AddSingleton(routing);
-        var provider = services.BuildServiceProvider();
+        services.AddSingleton(deps.Validator);
+        services.AddSingleton(deps.Routing);
 
         var context = new DefaultHttpContext
         {
-            RequestServices = provider,
+            RequestServices = services.BuildServiceProvider(),
             Response = { Body = new MemoryStream() },
         };
         context.Request.Method = HttpMethods.Get;
@@ -229,4 +229,6 @@ public sealed class GPServerSecurityHardeningTests
         context.Request.QueryString = new QueryString("?f=json");
         return context;
     }
+
+    private sealed record ServiceValidationDeps(IResourceValidator Validator, IRoutingProvider Routing);
 }

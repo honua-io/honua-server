@@ -172,11 +172,16 @@ internal static class GeoprocessingOutputArtifactEndpoints
 
         var stream = await store.OpenReadAsync(staged.ObjectKey, context.RequestAborted)
             .ConfigureAwait(false);
-        if (stream is null)
-        {
-            return ArtifactNotAvailable(jobId, artifactIndex);
-        }
+        return stream is null
+            ? ArtifactNotAvailable(jobId, artifactIndex)
+            : await ServeVerifiedArtifactAsync(context, staged, stream).ConfigureAwait(false);
+    }
 
+    private static async Task<IResult> ServeVerifiedArtifactAsync(
+        HttpContext context,
+        StagedObjectRasterOutputDescriptor staged,
+        Stream stream)
+    {
         var checksum = staged.Content.Checksum!;
         var verifiedStream = await VerifyChecksumAndRewindAsync(
                 stream, staged.Content, context.RequestAborted)

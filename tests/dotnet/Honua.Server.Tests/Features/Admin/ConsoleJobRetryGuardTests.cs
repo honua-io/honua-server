@@ -30,8 +30,8 @@ public sealed class ConsoleJobRetryGuardTests
         ExecutionJobRecord? saved = null;
         var store = CreateJobStore(job, updated => saved = updated);
         var queue = Substitute.For<IJobQueue>();
-        using var services = BuildServices(store, queue);
-        var console = CreateConsole(services, [new CustomCodeArtifactRetryGuard()]);
+        using var services = BuildServices(store, queue, [new CustomCodeArtifactRetryGuard()]);
+        var console = CreateConsole(services);
 
         var response = await console.RetryAsync(new DefaultHttpContext(), job.OperationId, CancellationToken.None);
 
@@ -54,8 +54,8 @@ public sealed class ConsoleJobRetryGuardTests
         var job = CustomCodeJob(exhaustedReceipts);
         var store = CreateJobStore(job, _ => { });
         var queue = Substitute.For<IJobQueue>();
-        using var services = BuildServices(store, queue);
-        var console = CreateConsole(services, [new CustomCodeArtifactRetryGuard()]);
+        using var services = BuildServices(store, queue, [new CustomCodeArtifactRetryGuard()]);
+        var console = CreateConsole(services);
 
         var act = async () => await console.RetryAsync(new DefaultHttpContext(), job.OperationId, CancellationToken.None);
 
@@ -72,8 +72,8 @@ public sealed class ConsoleJobRetryGuardTests
         var job = CustomCodeJob([invalidReceipt]);
         var store = CreateJobStore(job, _ => { });
         var queue = Substitute.For<IJobQueue>();
-        using var services = BuildServices(store, queue);
-        var console = CreateConsole(services, [new CustomCodeArtifactRetryGuard()]);
+        using var services = BuildServices(store, queue, [new CustomCodeArtifactRetryGuard()]);
+        var console = CreateConsole(services);
 
         var actions = await console.GetActionsAsync(new DefaultHttpContext(), job.OperationId, CancellationToken.None);
 
@@ -96,17 +96,23 @@ public sealed class ConsoleJobRetryGuardTests
         return store;
     }
 
-    private static ServiceProvider BuildServices(IExecutionJobStore store, IJobQueue queue)
+    private static ServiceProvider BuildServices(
+        IExecutionJobStore store,
+        IJobQueue queue,
+        IEnumerable<IExecutionJobRetryGuard> guards)
     {
         var services = new ServiceCollection();
         services.AddSingleton(store);
         services.AddSingleton(queue);
+        foreach (var guard in guards)
+        {
+            services.AddSingleton(guard);
+        }
+
         return services.BuildServiceProvider();
     }
 
-    private static ConsoleJobService CreateConsole(
-        IServiceProvider services,
-        IEnumerable<IExecutionJobRetryGuard> guards)
+    private static ConsoleJobService CreateConsole(IServiceProvider services)
     {
         var authorization = Substitute.For<IOperatorAuthorizationEvaluator>();
         authorization.EvaluateAsync(
@@ -121,8 +127,7 @@ public sealed class ConsoleJobRetryGuardTests
             services,
             new OperatorApprovalGate(authorization, approval, NullLogger<OperatorApprovalGate>.Instance),
             NullLogger<ConsoleJobService>.Instance,
-            TimeProvider.System,
-            guards);
+            TimeProvider.System);
     }
 
     private static string Receipt(int index, long bytes) => new CustomCodeArtifactDescriptor

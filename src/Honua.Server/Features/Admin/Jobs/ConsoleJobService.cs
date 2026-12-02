@@ -28,14 +28,10 @@ internal sealed partial class ConsoleJobService(
     IServiceProvider serviceProvider,
     OperatorApprovalGate approvalGate,
     ILogger<ConsoleJobService> logger,
-    TimeProvider timeProvider,
-    IEnumerable<IExecutionJobRetryGuard>? retryGuards = null) : IConsoleJobService
+    TimeProvider timeProvider) : IConsoleJobService
 {
     private const int MaxMetadataValueLength = 512;
     private const int MaxArtifactPageSize = 200;
-
-    private readonly IReadOnlyList<IExecutionJobRetryGuard> _retryGuards =
-        (retryGuards ?? serviceProvider.GetServices<IExecutionJobRetryGuard>()).ToArray();
 
     private static readonly string[] SafeMetadataKeys =
     [
@@ -423,7 +419,7 @@ internal sealed partial class ConsoleJobService(
         }
 
         var retryGuard = EvaluateRetryGuards(job);
-        if (!retryGuard.Allowed)
+        if (!retryGuard.IsAllowed)
         {
             throw new ConsoleJobConflictException(retryGuard.RefusalReason!);
         }
@@ -852,25 +848,15 @@ internal sealed partial class ConsoleJobService(
                     throwOnCapabilityFailure: false,
                     cancellationToken)
                 .ConfigureAwait(false);
-            var retryGuard = retryDispatch.IsAllowed
-                ? EvaluateRetryGuards(job)
-                : new RetryGuardEvaluation(true, null, Array.Empty<string>());
-            var allowed = canExecute && retryDispatch.IsAllowed && retryGuard.Allowed;
-            actions.Add(new ConsoleJobActionDescriptor
-            {
-                Name = "retry",
-                Method = "POST",
-                Href = links.Retry!,
-                Allowed = allowed,
-                DisabledReason = allowed
-                    ? null
-                    : !canExecute
-                        ? "execute permission required"
-                        : !retryDispatch.IsAllowed
-                            ? ResolveRetryDisabledReason(canExecute, retryDispatch.DisabledReason)
-                            : retryGuard.RefusalReason ?? "not retryable",
-                RequiresApproval = retryApproval.IsRequired
-            });
+            actions.Add(BuildRetryActionDescriptor(
+                job,
+                retryDispatch,
+                new RetryActionContext
+                {
+                    CanExecute = canExecute,
+                    RetryHref = links.Retry!,
+                    RequiresApproval = retryApproval.IsRequired
+                }));
         }
 
         return actions.ToArray();
@@ -981,42 +967,6 @@ internal sealed partial class ConsoleJobService(
             _ => new ConsoleJobConflictException("Job is not retryable.")
         };
     }
-
-    private RetryGuardEvaluation EvaluateRetryGuards(ExecutionJobRecord job)
-    {
-        IReadOnlyList<string> retainedArtifacts = Array.Empty<string>();
-        foreach (var guard in _retryGuards)
-        {
-            var decision = guard.EvaluateRetry(job);
-            if (decision is null)
-            {
-                continue;
-            }
-
-            if (!decision.Allowed)
-            {
-                return new RetryGuardEvaluation(
-                    false,
-                    decision.RefusalReason ?? "The durable resource budget does not permit another attempt.",
-                    Array.Empty<string>());
-            }
-
-            if (decision.ArtifactReferences.Count > 0)
-            {
-                retainedArtifacts = retainedArtifacts
-                    .Concat(decision.ArtifactReferences)
-                    .Distinct(StringComparer.Ordinal)
-                    .ToArray();
-            }
-        }
-
-        return new RetryGuardEvaluation(true, null, retainedArtifacts);
-    }
-
-    private readonly record struct RetryGuardEvaluation(
-        bool Allowed,
-        string? RefusalReason,
-        IReadOnlyList<string> RetainedArtifacts);
 
     private static bool IsLocalBackend(ExecutionJobRecord job)
         => string.Equals(job.Spec.Backend, LocalBatchComputeBackend.BackendId, StringComparison.Ordinal);

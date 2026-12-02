@@ -23,6 +23,10 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Processes;
 [Trait("Tier", "Fast")]
 public sealed class ProcessEndpointsAdmissionTests
 {
+    private const string BufferExecutionBody = """
+        {"inputs":{"plan":{"planId":"p1","steps":[{"stepId":"s1","kind":"geoprocess","processId":"geometry.buffer","inputs":{"wkb":"AQEAAAAAAAAAAAAAAAAAAAAAAAAA","srid":"4326","distance":"10"}}]}}}
+        """;
+
     [Theory]
     [InlineData(ExecutionAdmissionOutcome.Throttled, StatusCodes.Status429TooManyRequests, "Too many requests")]
     [InlineData(ExecutionAdmissionOutcome.Denied, StatusCodes.Status503ServiceUnavailable, "Service unavailable")]
@@ -30,6 +34,23 @@ public sealed class ProcessEndpointsAdmissionTests
         ExecutionAdmissionOutcome outcome,
         int expectedStatus,
         string expectedTitle)
+    {
+        var app = BuildProcessExecutionApp(CreateRejectingJobService(outcome));
+        var executeEndpoint = ((IEndpointRouteBuilder)app).DataSources
+            .SelectMany(ds => ds.Endpoints)
+            .OfType<RouteEndpoint>()
+            .Single(ep => ep.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "OgcProcessExecute");
+
+        var context = BuildExecutionContext(app.Services);
+        await executeEndpoint.RequestDelegate!(context);
+
+        context.Response.StatusCode.Should().Be(expectedStatus);
+        context.Response.Headers.RetryAfter.ToString().Should().Be("23");
+        var responseText = Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray());
+        responseText.Should().Contain(expectedTitle);
+    }
+
+    private static IGeoprocessingJobService CreateRejectingJobService(ExecutionAdmissionOutcome outcome)
     {
         var jobService = Substitute.For<IGeoprocessingJobService>();
         jobService.EnsureCallerAuthorizedAsync(
@@ -51,7 +72,11 @@ public sealed class ProcessEndpointsAdmissionTests
                 retryAfterSeconds: 23,
                 policyRef: "test-policy",
                 message: "Admission rejected."));
+        return jobService;
+    }
 
+    private static WebApplication BuildProcessExecutionApp(IGeoprocessingJobService jobService)
+    {
         var catalog = Substitute.For<IOgcProcessesCatalog>();
         var canonical = new BuiltInProcessCatalog();
         catalog.CanonicalCatalog.Returns(canonical);
@@ -66,31 +91,21 @@ public sealed class ProcessEndpointsAdmissionTests
         builder.Services.AddSingleton(Substitute.For<IGeoprocessingJobTerminalService>());
         var app = builder.Build();
         app.MapOgcProcessesProcessEndpoints();
+        return app;
+    }
 
-        var executeEndpoint = ((IEndpointRouteBuilder)app).DataSources
-            .SelectMany(ds => ds.Endpoints)
-            .OfType<RouteEndpoint>()
-            .Single(ep => ep.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "OgcProcessExecute");
-
-        var bodyJson = """
-            {"inputs":{"plan":{"planId":"p1","steps":[{"stepId":"s1","kind":"geoprocess","processId":"geometry.buffer","inputs":{"wkb":"AQEAAAAAAAAAAAAAAAAAAAAAAAAA","srid":"4326","distance":"10"}}]}}}
-            """;
+    private static DefaultHttpContext BuildExecutionContext(IServiceProvider services)
+    {
         var context = new DefaultHttpContext
         {
-            RequestServices = app.Services,
+            RequestServices = services,
             Response = { Body = new MemoryStream() },
         };
         context.Request.Method = HttpMethods.Post;
         context.Request.Path = "/ogc/processes/processes/honua-geoprocessing/execution";
         context.Request.RouteValues["processId"] = "honua-geoprocessing";
         context.Request.ContentType = "application/json";
-        context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(bodyJson));
-
-        await executeEndpoint.RequestDelegate!(context);
-
-        context.Response.StatusCode.Should().Be(expectedStatus);
-        context.Response.Headers.RetryAfter.ToString().Should().Be("23");
-        var responseText = Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray());
-        responseText.Should().Contain(expectedTitle);
+        context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(BufferExecutionBody));
+        return context;
     }
 }

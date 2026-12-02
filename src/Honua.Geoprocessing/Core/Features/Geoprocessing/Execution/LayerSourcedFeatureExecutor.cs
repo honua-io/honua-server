@@ -617,7 +617,7 @@ internal abstract partial class LayerSourcedFeatureExecutor : IProcessExecutor
             {
                 geometry = reader.Read<NtsGeometry>(sourceFeature.GeometryGeoJson);
             }
-            catch (Exception ex) when (ex is Newtonsoft.Json.JsonException or ArgumentException or FormatException)
+            catch (Exception ex) when (ex is System.Text.Json.JsonException or ArgumentException or FormatException)
             {
                 geometry = null;
             }
