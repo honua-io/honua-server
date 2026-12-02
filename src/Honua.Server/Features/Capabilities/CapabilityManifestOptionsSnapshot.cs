@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Ai.Protocols.Mcp;
 using Honua.Core.Configuration;
 using Honua.Core.Features.ObjectStorage;
 using Honua.Core.Features.Alerts.Domain;
@@ -45,7 +46,9 @@ internal sealed class CapabilityManifestOptionsSnapshot
         IJobQueue? jobQueue = null,
         Honua.Core.Features.FileImport.Abstractions.IBackgroundImportRunnerInfo? backgroundImportRunner = null,
         ObjectStoreImportAvailability? objectStoreImport = null,
-        IOperationProposalStore? proposalStore = null)
+        IOperationProposalStore? proposalStore = null,
+        IConfiguration? configuration = null,
+        IOptions<McpOptions>? mcpOptions = null)
     {
         BackgroundImportRunner = backgroundImportRunner;
         ObjectStoreImport = objectStoreImport;
@@ -89,6 +92,26 @@ internal sealed class CapabilityManifestOptionsSnapshot
             SchemaVersion = deploymentProfile.SchemaVersion,
             EnabledCapabilities = deploymentProfile.EnabledCapabilities.ToArray()
         };
+        EnabledProtocolModules = configuration is null
+            ? Honua.Infrastructure.Hosting.ProtocolProfile.CompiledModules
+            : Honua.Infrastructure.Hosting.ProtocolProfile.ResolveEnabledModules(configuration);
+        McpEnabled = mcpOptions?.Value.Enabled ?? (configuration is null || McpOptions.IsEnabled(configuration));
+    }
+
+    public IReadOnlySet<string> EnabledProtocolModules { get; }
+
+    public bool McpEnabled { get; }
+
+    public bool IsProtocolModuleEnabled(string module) => EnabledProtocolModules.Contains(module);
+
+    public bool IsCapabilityEnabledByProtocols(string capabilityId)
+    {
+        if (!Honua.Infrastructure.Hosting.ProtocolProfile.IsCapabilityEnabled(EnabledProtocolModules, capabilityId))
+        {
+            return false;
+        }
+
+        return !string.Equals(capabilityId, "transport.mcp", StringComparison.Ordinal) || McpEnabled;
     }
 
     public Honua.Core.Features.FileImport.Abstractions.IBackgroundImportRunnerInfo? BackgroundImportRunner { get; }

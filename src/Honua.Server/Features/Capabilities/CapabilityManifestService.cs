@@ -945,28 +945,54 @@ internal sealed class CapabilityManifestService(
             && Array.IndexOf(profile.EnabledCapabilities, capability) < 0;
     }
 
-    private static CapabilityManifestCapability[] ApplyCompiledProtocolProfile(
+    private CapabilityManifestCapability[] ApplyCompiledProtocolProfile(
         CapabilityManifestCapability[] capabilities)
     {
         for (var i = 0; i < capabilities.Length; i++)
         {
             var capability = capabilities[i];
-            if (Honua.Infrastructure.Hosting.ProtocolProfile.IsCapabilityCompiled(capability.Id))
+            if (!Honua.Infrastructure.Hosting.ProtocolProfile.IsCapabilityCompiled(capability.Id))
+            {
+                var excludedReason = Core.Features.Capabilities.CapabilityReasonCodes.ProtocolProfileExcluded;
+                capabilities[i] = capability with
+                {
+                    Supported = false,
+                    Available = false,
+                    ReasonCode = excludedReason,
+                    MessageKey = $"capabilities.{capability.Id}.{excludedReason}",
+                };
+                continue;
+            }
+
+            if (options.IsCapabilityEnabledByProtocols(capability.Id))
             {
                 continue;
             }
 
-            var reason = Core.Features.Capabilities.CapabilityReasonCodes.ProtocolProfileExcluded;
+            var disabledReason = CapabilityReasonCodes.DisabledByConfiguration;
             capabilities[i] = capability with
             {
-                Supported = false,
                 Available = false,
-                ReasonCode = reason,
-                MessageKey = $"capabilities.{capability.Id}.{reason}",
+                ReasonCode = disabledReason,
+                MessageKey = $"capabilities.{capability.Id}.{disabledReason}",
             };
         }
 
         return capabilities;
+    }
+
+    private CapabilityManifestTransportState ProtocolTransport(
+        string id,
+        string module,
+        string? contractVersion = null)
+    {
+        var enabled = options.IsProtocolModuleEnabled(module);
+        return Transport(
+            id,
+            supported: true,
+            available: enabled,
+            reasonCode: enabled ? null : CapabilityReasonCodes.DisabledByConfiguration,
+            contractVersion: contractVersion);
     }
 
     private CapabilityManifestTransports BuildTransports()
@@ -974,6 +1000,8 @@ internal sealed class CapabilityManifestService(
         var clientCertificate = options.ClientCertificate;
         var mtlsAvailable = clientCertificate.Mode != ClientCertificateAuthenticationMode.Disabled &&
             options.ExperimentalCapabilityFlags.IsExperimentalEnabled("security.mtls");
+        var ogcHttpEnabled = options.IsProtocolModuleEnabled("ogc-api") || options.IsProtocolModuleEnabled("ogc-classic");
+        var mcpTransportEnabled = options.IsProtocolModuleEnabled("mcp") && options.McpEnabled;
         return new CapabilityManifestTransports
         {
             MtlsMode = ToWireValue(clientCertificate.Mode),
@@ -989,28 +1017,27 @@ internal sealed class CapabilityManifestService(
                 Transport("geoservices-rest", supported: false, available: false,
                     Core.Features.Capabilities.CapabilityReasonCodes.ProtocolProfileExcluded),
 #else
-                Transport("geoservices-rest", supported: true, available: true,
-                    contractVersion: GeoServicesContract.Version),
+                ProtocolTransport("geoservices-rest", "geoservices", contractVersion: GeoServicesContract.Version),
 #endif
 #if HONUA_EXCLUDE_OGC_API && HONUA_EXCLUDE_OGC_CLASSIC
                 Transport("ogc-http", supported: false, available: false,
                     Core.Features.Capabilities.CapabilityReasonCodes.ProtocolProfileExcluded),
 #else
-                Transport("ogc-http", supported: true, available: true,
+                Transport("ogc-http", supported: true, available: ogcHttpEnabled,
+                    reasonCode: ogcHttpEnabled ? null : CapabilityReasonCodes.DisabledByConfiguration,
                     contractVersion: OgcContract.Version),
 #endif
 #if HONUA_EXCLUDE_ODATA
                 Transport("odata", supported: false, available: false,
                     Core.Features.Capabilities.CapabilityReasonCodes.ProtocolProfileExcluded),
 #else
-                Transport("odata", supported: true, available: true),
+                ProtocolTransport("odata", "odata"),
 #endif
 #if HONUA_EXCLUDE_STAC
                 Transport("stac", supported: false, available: false,
                     Core.Features.Capabilities.CapabilityReasonCodes.ProtocolProfileExcluded),
 #else
-                Transport("stac", supported: true, available: true,
-                    contractVersion: StacContract.Version),
+                ProtocolTransport("stac", "stac", contractVersion: StacContract.Version),
 #endif
                 Transport("tiles", supported: true, available: true),
 #if HONUA_EXCLUDE_GRPC
@@ -1021,15 +1048,16 @@ internal sealed class CapabilityManifestService(
                 Transport("native-grpc", supported: false, available: false,
                     Core.Features.Capabilities.CapabilityReasonCodes.ProtocolProfileExcluded),
 #else
-                Transport("grpc", supported: true, available: true),
-                Transport("grpc-web", supported: true, available: true),
-                Transport("native-grpc", supported: true, available: true),
+                ProtocolTransport("grpc", "grpc"),
+                ProtocolTransport("grpc-web", "grpc"),
+                ProtocolTransport("native-grpc", "grpc"),
 #endif
 #if HONUA_EXCLUDE_MCP
                 Transport("mcp", supported: false, available: false,
                     Core.Features.Capabilities.CapabilityReasonCodes.ProtocolProfileExcluded),
 #else
-                Transport("mcp", supported: true, available: true),
+                Transport("mcp", supported: true, available: mcpTransportEnabled,
+                    reasonCode: mcpTransportEnabled ? null : CapabilityReasonCodes.DisabledByConfiguration),
 #endif
                 Transport("qgis", supported: true, available: true),
                 Transport("mtls", supported: true, available: mtlsAvailable,

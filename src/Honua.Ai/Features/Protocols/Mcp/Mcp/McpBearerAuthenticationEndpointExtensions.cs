@@ -142,6 +142,24 @@ internal static class McpBearerAuthenticationEndpointExtensions
         return BuildInvalidTokenResult();
     }
 
+    public static ValueTask<object?> RequireDiscoveryAuthenticationAsync(
+        EndpointFilterInvocationContext context,
+        EndpointFilterDelegate next)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(next);
+
+        var httpContext = context.HttpContext;
+        var options = httpContext.RequestServices.GetService<IOptions<McpOptions>>()?.Value;
+        if (options is { RequireAuthForDiscovery: true }
+            && httpContext.User.Identity?.IsAuthenticated != true)
+        {
+            return ValueTask.FromResult<object?>(BuildAuthenticationRequiredResult());
+        }
+
+        return next(context);
+    }
+
     internal static bool HasEarlyValidatedBearerPrincipal(HttpContext context) =>
         context.Items.TryGetValue(ValidatedPrincipalKey, out var principal)
         && ReferenceEquals(principal, context.User)
@@ -229,12 +247,16 @@ internal static class McpBearerAuthenticationEndpointExtensions
         return new ClaimsPrincipal(identity);
     }
 
-    internal static IResult BuildInvalidTokenResult()
+    internal static IResult BuildInvalidTokenResult() => BuildUnauthorizedResult(McpErrorMapper.InvalidToken());
+
+    internal static IResult BuildAuthenticationRequiredResult() => BuildUnauthorizedResult(McpErrorMapper.Unauthenticated());
+
+    private static IResult BuildUnauthorizedResult(McpJsonRpcError error)
     {
         var response = new McpJsonRpcResponse
         {
             Id = McpEndpointExtensions.JsonNullId,
-            Error = McpErrorMapper.InvalidToken()
+            Error = error
         };
 
         return Results.Json(

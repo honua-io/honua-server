@@ -16,6 +16,12 @@ internal static class McpProtectedResourceMetadataEndpointExtensions
     {
         ArgumentNullException.ThrowIfNull(endpoints);
 
+        var mcpOptions = endpoints.ServiceProvider.GetService<IOptions<McpOptions>>()?.Value;
+        if (mcpOptions is { Enabled: false })
+        {
+            return endpoints;
+        }
+
         var options = endpoints.ServiceProvider.GetRequiredService<IOptions<OidcAuthenticationOptions>>().Value;
         var authorizationServers = McpProtectedResourceMetadata.ResolveAuthorizationServers(options);
         if (authorizationServers.Count == 0)
@@ -25,6 +31,7 @@ internal static class McpProtectedResourceMetadataEndpointExtensions
 
         endpoints.MapGet(McpProtectedResourceMetadata.RoutePath,
                 (HttpContext context) => HandleGet(context, authorizationServers))
+            .AddEndpointFilter(McpBearerAuthenticationEndpointExtensions.AuthenticateBearerAsync)
             .AllowAnonymous()
             .WithDisplayName("MCP Protected Resource Metadata")
             .WithName("McpProtectedResourceMetadata")
@@ -76,6 +83,14 @@ internal static class McpProtectedResourceMetadataEndpointExtensions
 
     private static IResult HandleGet(HttpContext context, IReadOnlyList<string> authorizationServers)
     {
+        var mcpOptions = context.RequestServices.GetService<IOptions<McpOptions>>()?.Value;
+        if (mcpOptions is { RequireAuthForDiscovery: true }
+            && context.User.Identity?.IsAuthenticated != true)
+        {
+            StampChallengeOnUnauthorized(context);
+            return Results.Unauthorized();
+        }
+
         if (!McpProtectedResourceMetadata.TryResolveResourceIdentifier(context, out var resource))
         {
             return Results.NotFound();
