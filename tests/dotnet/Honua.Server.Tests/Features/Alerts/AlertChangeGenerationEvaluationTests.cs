@@ -38,16 +38,44 @@ public sealed partial class AlertChangeGenerationEvaluationTests(DatabaseFixture
     private const long ThresholdRuleId = 38641001;
     private const long EnterRuleId = 38641101;
     private const long ExitRuleId = 38641102;
+    private static readonly SemaphoreSlim _migrationGate = new(1, 1);
+    private static readonly HashSet<string> _migratedConnections = new(StringComparer.Ordinal);
+
+    private async Task EnsureMigrationsAppliedAsync()
+    {
+        var key = database.ConnectionString;
+        await _migrationGate.WaitAsync();
+        try
+        {
+            if (_migratedConnections.Contains(key))
+            {
+                return;
+            }
+
+            var migrationSchema = await database.CreateIsolatedSchemaAsync(nameof(AlertChangeGenerationEvaluationTests));
+            try
+            {
+                var migration = await database.RunEmbeddedMigrationsUnderLockAsync(
+                    migrationSchema,
+                    Assembly.GetAssembly(typeof(Program))!);
+                migration.Successful.Should().BeTrue(migration.Error?.ToString());
+                _migratedConnections.Add(key);
+            }
+            finally
+            {
+                await database.DropSchemaAsync(migrationSchema);
+            }
+        }
+        finally
+        {
+            _migrationGate.Release();
+        }
+    }
 
     [IntegrationTest(Timeout = 180000)]
     public async Task OrderedBursts_UseTheCommittedGeneration_AcrossBatchAndRestart()
     {
-        var migrationSchema = await database.CreateIsolatedSchemaAsync(nameof(AlertChangeGenerationEvaluationTests));
-        var migration = await database.RunEmbeddedMigrationsUnderLockAsync(
-            migrationSchema,
-            Assembly.GetAssembly(typeof(Program))!);
-        migration.Successful.Should().BeTrue(migration.Error?.ToString());
-        await database.DropSchemaAsync(migrationSchema);
+        await EnsureMigrationsAppliedAsync();
 
         var features = await FindFeatureTableAsync();
         await CleanupAsync(features);
@@ -115,12 +143,7 @@ public sealed partial class AlertChangeGenerationEvaluationTests(DatabaseFixture
         const int layerId = 386412;
         const long objectId = 38641201;
         const long branchObjectId = 38641299;
-        var migrationSchema = await database.CreateIsolatedSchemaAsync(nameof(CommittedSnapshots_ProjectVisibility_RestoreObjectId_AndSkipVersionedRows));
-        var migration = await database.RunEmbeddedMigrationsUnderLockAsync(
-            migrationSchema,
-            Assembly.GetAssembly(typeof(Program))!);
-        migration.Successful.Should().BeTrue(migration.Error?.ToString());
-        await database.DropSchemaAsync(migrationSchema);
+        await EnsureMigrationsAppliedAsync();
 
         var features = await FindFeatureTableAsync();
         var provider = new TestConnectionProvider(database.DataSource);

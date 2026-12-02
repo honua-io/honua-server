@@ -15,7 +15,7 @@ namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
 
 [Protocol(TestProtocols.TestQuality)]
 [Collection("Performance")]
-public sealed class SloMetricContractTests : IClassFixture<TestWebApplicationFactory>
+public sealed class SloMetricContractTests : IClassFixture<TestWebApplicationFactory>, IDisposable
 {
     private const string AdminPassword = "slo-metric-contract-admin-key";
 
@@ -36,6 +36,8 @@ public sealed class SloMetricContractTests : IClassFixture<TestWebApplicationFac
             builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);
         });
     }
+
+    public void Dispose() => _factory.Dispose();
 
     [IntegrationTest]
     [Operation(Operations.TestInfrastructure)]
