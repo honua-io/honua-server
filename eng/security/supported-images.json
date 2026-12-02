@@ -4,5 +4,13 @@
   "unsupportedReleases": [
     "2026.1-rc.1"
   ],
-  "images": []
+  "images": [
+    {
+      "release": "2026.1-rc.2",
+      "image": "ghcr.io/honua-io/honua-server@sha256:7de9774a0fde82cb45cf2bc826776b9817f5224eb9943f7c8069f05b87a69bee",
+      "platform": "linux/arm64",
+      "sourceRevision": "786dc6e3094dab77dd2a8c98d297524e97bd3980",
+      "registeredAt": "2026-12-01"
+    }
+  ]
 }

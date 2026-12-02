@@ -3,7 +3,6 @@
 
 using System.Text;
 using NetTopologySuite.Features;
-using NetTopologySuite.IO;
 
 namespace Honua.Geoprocessing.Execution;
 
@@ -99,7 +98,6 @@ internal static class FeatureCollectionArtifact
             return true;
         }
         catch (Exception ex) when (ex is System.Text.Json.JsonException
-            or Newtonsoft.Json.JsonException
             or ArgumentException
             or FormatException)
         {
@@ -116,21 +114,13 @@ internal static class FeatureCollectionArtifact
         ArgumentNullException.ThrowIfNull(features);
         ArgumentNullException.ThrowIfNull(processId);
 
-        var collection = new FeatureCollection();
         var crs = new FeatureArtifactSpatialReferenceAccumulator();
         foreach (var feature in features)
         {
-            collection.Add(feature);
             crs.Add(feature.Geometry);
         }
 
-        var writer = GeoJsonArtifactCodec.CreateWriter();
-        var serialized = writer.Write(collection);
-
-        // GeoJsonWriter emits a complete FeatureCollection object. Re-emit it with
-        // the provenance foreign members injected, preserving the features array
-        // verbatim via raw-text copy so geometry/attribute fidelity is unchanged.
-        using var source = System.Text.Json.JsonDocument.Parse(serialized);
+        var featureWriter = GeoJsonArtifactCodec.CreateWriter();
         using var buffer = new MemoryStream();
         using (var jsonWriter = new System.Text.Json.Utf8JsonWriter(buffer))
         {
@@ -138,7 +128,7 @@ internal static class FeatureCollectionArtifact
             jsonWriter.WriteString("type", "FeatureCollection");
             crs.Value.Write(jsonWriter);
             jsonWriter.WriteString("processId", processId);
-            jsonWriter.WriteNumber("featureCount", collection.Count);
+            jsonWriter.WriteNumber("featureCount", features.Count);
 
             if (extraMembers is not null)
             {
@@ -155,16 +145,13 @@ internal static class FeatureCollectionArtifact
             }
 
             jsonWriter.WritePropertyName("features");
-            if (source.RootElement.TryGetProperty("features", out var featuresElement))
+            jsonWriter.WriteStartArray();
+            foreach (var feature in features)
             {
-                featuresElement.WriteTo(jsonWriter);
-            }
-            else
-            {
-                jsonWriter.WriteStartArray();
-                jsonWriter.WriteEndArray();
+                featureWriter.Write(jsonWriter, feature);
             }
 
+            jsonWriter.WriteEndArray();
             jsonWriter.WriteEndObject();
         }
 

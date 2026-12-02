@@ -14,6 +14,7 @@ using Honua.Geoprocessing;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Middleware;
+using Honua.Infrastructure.Security;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.GeoServices.GPServer.Models;
 using Honua.Protocols.GeoServices.NAServer;
@@ -56,6 +57,7 @@ internal static partial class GPServerEndpoints
             .WithSummary("Get GPServer service metadata")
             .WithDescription("Returns metadata about the GPServer service including available tasks")
             .WithTags("GPServer")
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance)
             .AllowAnonymous();
 
         // Task info
@@ -78,9 +80,10 @@ internal static partial class GPServerEndpoints
             .WithSummary("Get GP task metadata")
             .WithDescription("Returns metadata about a specific GP task including parameters")
             .WithTags("GPServer")
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance)
             .AllowAnonymous();
 
-        // Async submit job (POST + GET per Esri GP contract)
+        // Async submit job (POST + GET per GeoServices GP contract)
         // HANDLER-AUTHORIZED: the handler calls
         // IGeoprocessingJobService.EnsureCallerAuthorizedAsync before reading the
         // request body, so 401/403 are returned ahead of 400 for unauth
@@ -92,6 +95,7 @@ internal static partial class GPServerEndpoints
             .WithSummary("Submit an asynchronous GP job")
             .WithDescription("Queues a GP task for background processing and returns a job ID")
             .WithTags("GPServer")
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance)
             .AllowAnonymous();
 
         endpoints.MapGet($"{RouteBase}/{{taskName}}/submitJob",
@@ -118,6 +122,7 @@ internal static partial class GPServerEndpoints
             .WithSummary("Execute a synchronous GP task")
             .WithDescription("Runs a sync-eligible GP task inline and returns its result envelope")
             .WithTags("GPServer")
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance)
             .AllowAnonymous();
 
         endpoints.MapGet($"{RouteBase}/{{taskName}}/execute",
@@ -190,6 +195,7 @@ internal static partial class GPServerEndpoints
             .WithSummary("Cancel a GP job")
             .WithDescription("Cancels an in-flight GP job")
             .WithTags("GPServer")
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance)
             .AllowAnonymous();
 
         return endpoints;
@@ -2344,7 +2350,7 @@ internal static partial class GPServerEndpoints
         return BuildOutputParameterName(artifact.Kind, index, allKinds);
     }
 
-    private static IResult MapExceptionToResult(
+    internal static IResult MapExceptionToResult(
         HttpContext context, ILogger logger, string operation, Exception ex)
     {
         HonuaTelemetry.RecordException(Activity.Current, ex);
@@ -2384,6 +2390,11 @@ internal static partial class GPServerEndpoints
                 LogAndReturn(logger, operation, conflictEx.Message,
                     StandardErrorHelpers.CreateConflict(context, conflictEx.Message)),
 
+            GeoprocessingAdmissionException admissionEx when admissionEx.Outcome == ExecutionAdmissionOutcome.Throttled =>
+                LogAndReturn(logger, operation, admissionEx.Message,
+                    StandardErrorHelpers.CreateTooManyRequests(
+                        context, admissionEx.Message, admissionEx.RetryAfterSeconds)),
+
             GeoprocessingAdmissionException admissionEx =>
                 LogAndReturn(logger, operation, admissionEx.Message,
                     StandardErrorHelpers.CreateServiceUnavailable(
@@ -2391,11 +2402,15 @@ internal static partial class GPServerEndpoints
 
             TimeoutException timeoutEx =>
                 LogAndReturn(logger, operation, timeoutEx.Message,
-                    StandardErrorHelpers.CreateRequestTimeout(context, timeoutEx.Message)),
+                    StandardErrorHelpers.CreateRequestTimeout(context, "The request timed out.")),
+
+            OperationCanceledException canceledEx when context.RequestAborted.IsCancellationRequested =>
+                LogAndReturn(logger, operation, canceledEx.Message,
+                    Results.StatusCode(499)),
 
             OperationCanceledException canceledEx =>
                 LogAndReturn(logger, operation, canceledEx.Message,
-                    StandardErrorHelpers.CreateRequestTimeout(context, canceledEx.Message)),
+                    StandardErrorHelpers.CreateRequestTimeout(context, "The request timed out.")),
 
             _ => LogAndReturn(logger, operation, ex.Message,
                 StandardErrorHelpers.CreateInternalServerError(context,

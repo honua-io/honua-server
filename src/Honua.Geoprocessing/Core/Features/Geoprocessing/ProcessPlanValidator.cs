@@ -9,10 +9,12 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Infrastructure.Sql;
+using Honua.Core.Queries.Filters;
 using Honua.Core.Queries.Filters.GeoServicesSql;
 using Honua.Core.Serialization;
 using Honua.Core.Features.SpatialAnalytics.Domain;
 using Honua.Geoprocessing.Execution;
+using NetTopologySuite.IO;
 
 namespace Honua.Geoprocessing;
 
@@ -480,12 +482,46 @@ internal static partial class ProcessPlanValidator
         }
     }
 
-    // Buffer requires a strictly positive finite distance; both planar and geodesic buffering are supported.
+    // Buffer requires a strictly positive finite distance and decodable non-empty WKB geometry.
     private static void ValidateGeometryBufferSemantics(
         AnalysisPlanStep step,
         List<GeoprocessingValidationFailure> violations)
     {
         RequirePositiveFiniteDouble(step, "distance", violations);
+        ValidateBufferWkbPayload(step, violations);
+    }
+
+    private static void ValidateBufferWkbPayload(
+        AnalysisPlanStep step,
+        List<GeoprocessingValidationFailure> violations)
+    {
+        if (!step.Inputs.TryGetValue("wkb", out var wkbRaw)
+            || string.IsNullOrWhiteSpace(wkbRaw)
+            || DecodeNonEmptyBase64(wkbRaw) is not { } wkbBytes)
+        {
+            return;
+        }
+
+        try
+        {
+            var geometry = FilterParserGeometryGuard.ParseWkbGeometry(wkbBytes, "wkb");
+            if (geometry.IsEmpty)
+            {
+                AddRangeViolationIfNew(step, "wkb", "expected non-empty WKB geometry payload", violations);
+            }
+        }
+        catch (Exception ex) when (ex is EndOfStreamException or ParseException or ArgumentException or IndexOutOfRangeException or IOException)
+        {
+            AddRangeViolationIfNew(step, "wkb", "expected valid WKB geometry payload", violations);
+        }
+    }
+
+    private static byte[]? DecodeNonEmptyBase64(string value)
+    {
+        var buffer = new byte[value.Length];
+        return Convert.TryFromBase64String(value, buffer, out var written) && written > 0
+            ? buffer[..written]
+            : null;
     }
 
     private static void ValidateImageryClassifySemantics(

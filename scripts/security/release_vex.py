@@ -6,9 +6,15 @@ eng/security/vex-statements.json, lists not_affected decisions with justificatio
 """
 
 import hashlib
+import importlib.util
 import json
+from pathlib import Path
 import re
 from urllib.parse import quote, unquote
+
+_rm_spec = importlib.util.spec_from_file_location("retained_modules_for_vex", Path(__file__).with_name("retained_modules.py"))
+_rm = importlib.util.module_from_spec(_rm_spec)
+_rm_spec.loader.exec_module(_rm)
 
 IMAGE_REPOSITORY = "ghcr.io/honua-io/honua-server"
 IMAGE_PATTERN = re.compile(r"ghcr\.io/honua-io/honua-server@sha256:[0-9a-f]{64}")
@@ -39,6 +45,7 @@ def validate_vex_source(source):
     require(isinstance(source.get("author"), str) and source["author"].strip(), "VEX author is required")
     statements = source.get("statements")
     require(isinstance(statements, list), "VEX statements must be a list")
+    retained = _rm.load_retained_modules()
     seen = set()
     for statement in statements:
         require(isinstance(statement, dict), "VEX statement must be an object")
@@ -58,16 +65,39 @@ def validate_vex_source(source):
                  f"{vulnerability}: reviewedAt must be a YYYY-MM-DD date")
         packages = statement.get("packages")
         require(isinstance(packages, list) and packages, f"{vulnerability}: packages are required")
-        for purl in packages:
-            require(isinstance(purl, str) and PURL_PATTERN.fullmatch(purl),
-                     f"{vulnerability}: package must be a versioned purl, got {purl!r}")
-            version = purl.split("@", 1)[1].split("?", 1)[0]
-            require(":" not in unquote(version),
-                     f"{vulnerability}: put a Debian epoch in the epoch= qualifier, not the version ({purl})")
-            key = (vulnerability, purl)
-            require(key not in seen, f"Duplicate VEX decision: {vulnerability} {purl}")
+        for key in _validated_statement_keys(statement, retained):
+            require(key not in seen, f"Duplicate VEX decision: {key[0]} {key[1]}")
             seen.add(key)
     return statements
+
+
+def _validated_statement_keys(statement, retained):
+    vulnerability = statement["vulnerability"]
+    keys = []
+    for purl in statement["packages"]:
+        require(isinstance(purl, str) and PURL_PATTERN.fullmatch(purl),
+                f"{vulnerability}: package must be a versioned purl, got {purl!r}")
+        version = purl.split("@", 1)[1].split("?", 1)[0]
+        require(":" not in unquote(version),
+                f"{vulnerability}: put a Debian epoch in the epoch= qualifier, not the version ({purl})")
+        matched = _rm.find_retained_module(purl, retained)
+        require(matched is None,
+                f"{vulnerability}: cannot emit not_affected for retained module '{matched}' "
+                "while eng/Honua.ProtocolProfiles.props retains it")
+        keys.append((vulnerability, purl))
+    return keys
+
+
+def extract_vex_purls(stmt):
+    """Extract normalized product/subcomponent PURLs from one OpenVEX statement."""
+    purls = []
+    for product in stmt.get("products") or []:
+        subs = product.get("subcomponents") or []
+        if subs:
+            purls.extend(sid for s in subs if (sid := (s.get("@id") or "").strip()))
+        elif pid := (product.get("@id") or "").strip():
+            purls.append(pid)
+    return tuple(purls)
 
 
 def oci_purl(image):

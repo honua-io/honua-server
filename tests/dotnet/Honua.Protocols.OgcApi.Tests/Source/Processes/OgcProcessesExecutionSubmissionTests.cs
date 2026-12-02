@@ -107,7 +107,7 @@ public sealed class OgcProcessesExecutionSubmissionTests : IAsyncLifetime
         // and exercises the rollback branch. geometry.buffer requires wkb,
         // srid, and distance.
         request.Content = new StringContent(
-            """{"inputs":{"plan":{"planId":"plan-rollback","steps":[{"stepId":"s1","kind":"geoprocess","processId":"geometry.buffer","inputs":{"wkb":"AAAA","srid":"4326","distance":"100"}}]}}}""",
+            """{"inputs":{"plan":{"planId":"plan-rollback","steps":[{"stepId":"s1","kind":"geoprocess","processId":"geometry.buffer","inputs":{"wkb":"AQEAAAAAAAAAAAAAAAAAAAAAAAAA","srid":"4326","distance":"100"}}]}}}""",
             Encoding.UTF8,
             "application/json");
 
@@ -305,7 +305,7 @@ public sealed class OgcProcessesExecutionSubmissionTests : IAsyncLifetime
             HttpMethod.Post,
             "/ogc/processes/processes/honua-geoprocessing/execution");
         request.Content = new StringContent(
-            """{"inputs":{"plan":{"planId":"plan-create-fail","steps":[{"stepId":"s1","kind":"geoprocess","processId":"geometry.buffer","inputs":{"wkb":"AAAA","srid":"4326","distance":"100"}}]}}}""",
+            """{"inputs":{"plan":{"planId":"plan-create-fail","steps":[{"stepId":"s1","kind":"geoprocess","processId":"geometry.buffer","inputs":{"wkb":"AQEAAAAAAAAAAAAAAAAAAAAAAAAA","srid":"4326","distance":"100"}}]}}}""",
             Encoding.UTF8,
             "application/json");
 

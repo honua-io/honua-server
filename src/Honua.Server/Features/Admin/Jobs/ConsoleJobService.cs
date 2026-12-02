@@ -418,6 +418,12 @@ internal sealed partial class ConsoleJobService(
             ThrowForRetryDisabledReason(policyDisabledReason);
         }
 
+        var retryGuard = EvaluateRetryGuards(job);
+        if (!retryGuard.IsAllowed)
+        {
+            throw new ConsoleJobConflictException(retryGuard.RefusalReason!);
+        }
+
         var approval = approvalGate.EvaluateApproval(
             context,
             OperatorResourceType.Job,
@@ -453,7 +459,7 @@ internal sealed partial class ConsoleJobService(
             PercentComplete = null,
             NextRetryAt = retryDispatch.IsRemote ? now : null,
             Warnings = Array.Empty<string>(),
-            ArtifactReferences = Array.Empty<string>(),
+            ArtifactReferences = retryGuard.RetainedArtifacts,
             CurrentPhase = "Queued for manual retry",
             ManualRetryGeneration = checked(job.ManualRetryGeneration + 1)
         };
@@ -842,18 +848,15 @@ internal sealed partial class ConsoleJobService(
                     throwOnCapabilityFailure: false,
                     cancellationToken)
                 .ConfigureAwait(false);
-            var allowed = canExecute && retryDispatch.IsAllowed;
-            actions.Add(new ConsoleJobActionDescriptor
-            {
-                Name = "retry",
-                Method = "POST",
-                Href = links.Retry!,
-                Allowed = allowed,
-                DisabledReason = allowed
-                    ? null
-                    : ResolveRetryDisabledReason(canExecute, retryDispatch.DisabledReason),
-                RequiresApproval = retryApproval.IsRequired
-            });
+            actions.Add(BuildRetryActionDescriptor(
+                job,
+                retryDispatch,
+                new RetryActionContext
+                {
+                    CanExecute = canExecute,
+                    RetryHref = links.Retry!,
+                    RequiresApproval = retryApproval.IsRequired
+                }));
         }
 
         return actions.ToArray();

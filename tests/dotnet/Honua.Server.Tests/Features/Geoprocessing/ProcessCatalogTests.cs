@@ -453,7 +453,7 @@ public sealed class ProcessCatalogTests
                     ProcessId = "geometry.buffer",
                     Inputs = new Dictionary<string, string>
                     {
-                        ["wkb"] = "AAAA",
+                        ["wkb"] = "AQEAAAAAAAAAAAAAAAAAAAAAAAAA",
                         ["srid"] = "4326",
                         ["distance"] = "100"
                     }
@@ -475,7 +475,7 @@ public sealed class ProcessCatalogTests
             "geometry.buffer",
             new Dictionary<string, string>
             {
-                ["wkb"] = "AAAA",
+                ["wkb"] = "AQEAAAAAAAAAAAAAAAAAAAAAAAAA",
                 ["srid"] = "4326",
                 ["distance"] = "100",
                 ["geodesic"] = "true"
@@ -495,7 +495,7 @@ public sealed class ProcessCatalogTests
             "geometry.buffer",
             new Dictionary<string, string>
             {
-                ["wkb"] = "AAAA",
+                ["wkb"] = "AQEAAAAAAAAAAAAAAAAAAAAAAAAA",
                 ["srid"] = "4326",
                 ["distance"] = "100",
                 ["geodesic"] = "false"
@@ -509,13 +509,34 @@ public sealed class ProcessCatalogTests
     [UnitTest]
     [Operation(Operations.Query)]
     [Endpoint("POST /geospatial.v1.ProcessService/ValidatePlan")]
-    public void Validator_GeometryBuffer_ZeroDistance_RejectsPlan()
+    public void Validator_GeometryBuffer_InvalidBinaryWkb_RejectsPlanImmediately()
     {
         var plan = CreateSingleStepPlan(
             "geometry.buffer",
             new Dictionary<string, string>
             {
                 ["wkb"] = "AAAA",
+                ["srid"] = "4326",
+                ["distance"] = "100"
+            });
+
+        var (violations, _) = ProcessPlanValidator.Validate(plan, _catalog);
+
+        violations.Should().Contain(v =>
+            v.FieldPath == "steps[s1].inputs.wkb" &&
+            v.Code == "INVALID_PARAMETER_VALUE");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /geospatial.v1.ProcessService/ValidatePlan")]
+    public void Validator_GeometryBuffer_ZeroDistance_RejectsPlan()
+    {
+        var plan = CreateSingleStepPlan(
+            "geometry.buffer",
+            new Dictionary<string, string>
+            {
+                ["wkb"] = "AQEAAAAAAAAAAAAAAAAAAAAAAAAA",
                 ["srid"] = "4326",
                 ["distance"] = "0"
             });
@@ -536,7 +557,7 @@ public sealed class ProcessCatalogTests
             "geometry.buffer",
             new Dictionary<string, string>
             {
-                ["wkb"] = "AAAA",
+                ["wkb"] = "AQEAAAAAAAAAAAAAAAAAAAAAAAAA",
                 ["srid"] = "4326",
                 ["distance"] = "-5"
             });
@@ -703,7 +724,7 @@ public sealed class ProcessCatalogTests
                     ProcessId = "geometry.buffer",
                     Inputs = new Dictionary<string, string>
                     {
-                        ["wkb"] = "AAAA"
+                        ["wkb"] = "AQEAAAAAAAAAAAAAAAAAAAAAAAAA"
                     }
                 }
             ]
@@ -763,7 +784,7 @@ public sealed class ProcessCatalogTests
                     ProcessId = "geometry.buffer",
                     Inputs = new Dictionary<string, string>
                     {
-                        ["wkb"] = "AAAA",
+                        ["wkb"] = "AQEAAAAAAAAAAAAAAAAAAAAAAAAA",
                         ["srid"] = "4326",
                         ["distance"] = "100",
                         ["distnace"] = "200"
@@ -797,7 +818,7 @@ public sealed class ProcessCatalogTests
                     ProcessId = "geometry.buffer",
                     Inputs = new Dictionary<string, string>
                     {
-                        ["wkb"] = "AAAA",
+                        ["wkb"] = "AQEAAAAAAAAAAAAAAAAAAAAAAAAA",
                         ["srid"] = "4326",
                         ["distance"] = "100"
                     }
@@ -1482,7 +1503,7 @@ public sealed class ProcessCatalogTests
                     ProcessId = "geometry.buffer",
                     Inputs = new Dictionary<string, string>
                     {
-                        ["wkb"] = "AAAA",
+                        ["wkb"] = "AQEAAAAAAAAAAAAAAAAAAAAAAAAA",
                         ["srid"] = "0",
                         ["distance"] = "100"
                     }

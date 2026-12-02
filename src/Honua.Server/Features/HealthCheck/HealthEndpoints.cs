@@ -114,6 +114,11 @@ internal static class HealthEndpoints
             return;
         }
 
+        if (await DeepHealthDiagnosticsWriter.TryWriteAdminDiagnosticsAsync(context, result))
+        {
+            return;
+        }
+
         await WriteHealthCheckResponse(context, result);
     }
 

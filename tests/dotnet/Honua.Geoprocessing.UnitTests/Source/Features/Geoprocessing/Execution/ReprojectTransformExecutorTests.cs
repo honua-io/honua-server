@@ -226,7 +226,8 @@ public sealed class ReprojectTransformExecutorTests
         var bytes = Convert.FromBase64String(dataUri[DataUriPrefix.Length..]);
         var json = Encoding.UTF8.GetString(bytes);
         // Dimension-3 reader so Z assertions can observe the third ordinate.
-        return GeoJsonArtifactCodec.CreateReader().Read<FeatureCollection>(json).ToList();
+        return (GeoJsonArtifactCodec.CreateReader().Read<FeatureCollection>(json)
+            ?? throw new InvalidOperationException("Expected GeoJSON FeatureCollection.")).ToList();
     }
 
     private static async Task<(ExecutionJobStatus Status, string? Uri)> RunAsync(

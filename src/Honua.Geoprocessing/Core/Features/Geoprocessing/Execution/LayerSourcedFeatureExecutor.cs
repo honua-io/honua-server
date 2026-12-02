@@ -608,7 +608,7 @@ internal abstract partial class LayerSourcedFeatureExecutor : IProcessExecutor
         services.GetServices<IDagFeatureSource>()
             .FirstOrDefault(candidate => string.Equals(candidate.SourceId, HonuaLayerSourceId, StringComparison.Ordinal));
 
-    internal static Feature ToNtsFeature(DagSourceFeature sourceFeature, GeoJsonReader reader)
+    internal static Feature ToNtsFeature(DagSourceFeature sourceFeature, GeoJsonArtifactReader reader)
     {
         NtsGeometry? geometry = null;
         if (!string.IsNullOrWhiteSpace(sourceFeature.GeometryGeoJson))
@@ -617,7 +617,7 @@ internal abstract partial class LayerSourcedFeatureExecutor : IProcessExecutor
             {
                 geometry = reader.Read<NtsGeometry>(sourceFeature.GeometryGeoJson);
             }
-            catch (Exception ex) when (ex is Newtonsoft.Json.JsonException or ArgumentException or FormatException)
+            catch (Exception ex) when (ex is System.Text.Json.JsonException or ArgumentException or FormatException)
             {
                 geometry = null;
             }
