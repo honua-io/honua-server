@@ -78,10 +78,38 @@ public sealed class ExportRetryHeadersTests
         return reader;
     }
 
+    [UnitTest]
+    public async Task HandleExport_WhenFormatIsMissing_Returns400WithValidFormats()
+    {
+        var method = typeof(ExportEndpoints).GetMethod(
+            "HandleExport",
+            BindingFlags.Static | BindingFlags.NonPublic)!;
+        var formatParameter = method.GetParameters().Single(parameter => parameter.Name == "format");
+        new NullabilityInfoContext().Create(formatParameter).ReadState.Should().Be(NullabilityState.Nullable);
+
+        await using var services = CreateQueueFullServices();
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Response.Body = new MemoryStream();
+
+        var result = await InvokeHandleExportAsync(
+            context,
+            CreateValidLayerValidator(),
+            CreateLargeCountReader(),
+            format: null);
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        context.Response.Body.Position = 0;
+        using var reader = new StreamReader(context.Response.Body);
+        var body = await reader.ReadToEndAsync();
+        body.Should().Contain("Invalid export format ''. Valid formats: csv, shapefile, gpkg, geoparquet");
+    }
+
     private static Task<IResult> InvokeHandleExportAsync(
         HttpContext context,
         IResourceValidator resourceValidator,
-        IFeatureReader featureReader)
+        IFeatureReader featureReader,
+        string? format = "csv")
     {
         var method = typeof(ExportEndpoints).GetMethod(
             "HandleExport",
@@ -90,7 +118,7 @@ public sealed class ExportRetryHeadersTests
         return (Task<IResult>)method.Invoke(
             null,
             [
-                "test", 0, "csv", null, null, null, null,
+                "test", 0, format, null, null, null, null,
                 resourceValidator,
                 featureReader,
                 Substitute.For<IStreamingFeatureStore>(),

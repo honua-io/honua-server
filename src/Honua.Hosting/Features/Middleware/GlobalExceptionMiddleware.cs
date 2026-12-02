@@ -59,74 +59,12 @@ internal sealed class GlobalExceptionMiddleware(
             return;
         }
 
-        // WEEK 5 FIX: Categorize exception for fast-path handling
-        var category = ExceptionCategorizer.CategorizeException(ex);
-
-        // WEEK 5 FIX: Fast-path for common exceptions (avoid full logging and processing)
-        if (category.IsFastPath)
-        {
-            await HandleFastPathException(context, ex, category);
-            return;
-        }
-
-        if (ExceptionMapper.IsTransientDatabaseFailure(ex))
-        {
-            GlobalExceptionLog.DatabaseUnavailable(
-                _logger,
-                context.Request.Path.Value ?? string.Empty,
-                context.TraceIdentifier,
-                StartupDatabaseResilience.DescribeFailureClass(ex));
-        }
-        else
-        {
-            // Log the unhandled exception with correlation ID (only for non-fast-path)
-            InfrastructureLog.UnhandledException(_logger, context.Request.Path, context.TraceIdentifier, ex.Message, ex);
-        }
-
-        // Convert to standardized error response based on protocol
-        await HandleExceptionAsync(context, ex);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private async Task HandleFastPathException(HttpContext context, Exception ex, ExceptionCategory category)
-    {
-        if (category.Type == ExceptionType.Timeout)
-        {
-            InfrastructureLog.RequestTimedOut(
-                _logger,
-                context.Request.Path.Value ?? string.Empty,
-                _limitsOptions.Value.Connections.RequestTimeout.TotalSeconds);
-        }
-
-        // An exception that reaches this middleware is unhandled by definition and may
-        // indicate a server bug (e.g. an internal ArgumentNullException surfacing as a
-        // 400), so fast-path exceptions must still leave a log/correlation trail. Log
-        // at Information so common client-triggered validation noise stays filterable
-        // while keeping the exception type, path, and trace identifier diagnosable.
-        if (_logger.IsEnabled(LogLevel.Information))
-        {
-            var exceptionType = ex.GetType().Name;
-            string requestPath = context.Request.Path;
-            GlobalExceptionLog.FastPathExceptionHandled(
-                _logger,
-                exceptionType,
-                requestPath,
-                context.TraceIdentifier,
-                ex.Message,
-                ex);
-        }
-
-        // Preserve protocol-specific error contracts even on the fast path.
-        await HandleExceptionAsync(context, ex);
-    }
-
-    private async Task HandleExceptionAsync(HttpContext context, Exception exception)
-    {
         // Add correlation ID header for traceability
         context.Response.Headers["X-Correlation-ID"] = context.TraceIdentifier;
 
-        if (exception is CapabilityUnavailableException capabilityException)
+        if (ex is CapabilityUnavailableException capabilityException)
         {
+            LogUnhandledError(context, ex);
             await ProblemDetailsHelpers.CreateCapabilityUnavailableProblem(
                     context,
                     capabilityException.Message,
@@ -139,10 +77,11 @@ internal sealed class GlobalExceptionMiddleware(
             return;
         }
 
-        // Use standardized error handling system
-        var errorResponse = StandardErrorResponse.FromException(exception, _includeDebugDetails);
+        // Map before logging so the logging tier follows the status actually returned:
+        // a 5xx response is logged as an unhandled error regardless of the exception type name.
+        var errorResponse = StandardErrorResponse.FromException(ex, _includeDebugDetails);
+        LogMappedException(context, ex, errorResponse.StatusCode);
 
-        // Prepare formatter options with debug info if enabled
         var options = new ErrorResponseFormatterOptions
         {
             IncludeDebugInfo = _includeDebugDetails
@@ -152,11 +91,67 @@ internal sealed class GlobalExceptionMiddleware(
         // the retryable contract metadata (plus Retry-After when the exception carries one).
         if (errorResponse.StatusCode == StatusCodes.Status503ServiceUnavailable)
         {
-            options = CreateServiceUnavailableOptions(options, ExceptionMapper.GetRetryAfterSeconds(exception));
+            options = CreateServiceUnavailableOptions(options, ExceptionMapper.GetRetryAfterSeconds(ex));
         }
 
         // Use standardized error formatter for protocol-appropriate response
         await StandardErrorResponseFormatter.WriteErrorAsync(context, errorResponse, options);
+    }
+
+    private void LogMappedException(HttpContext context, Exception ex, int statusCode)
+    {
+        if (statusCode >= StatusCodes.Status500InternalServerError)
+        {
+            LogUnhandledError(context, ex);
+            return;
+        }
+
+        var category = ExceptionCategorizer.CategorizeException(ex);
+        if (statusCode == StatusCodes.Status408RequestTimeout || category.Type == ExceptionType.Timeout)
+        {
+            InfrastructureLog.RequestTimedOut(
+                _logger,
+                context.Request.Path.Value ?? string.Empty,
+                _limitsOptions.Value.Connections.RequestTimeout.TotalSeconds);
+        }
+
+        if (!category.IsFastPath)
+        {
+            LogUnhandledError(context, ex);
+            return;
+        }
+
+        // An exception that reaches this middleware is unhandled by definition and may
+        // indicate a server bug (e.g. an internal ArgumentNullException surfacing as a
+        // 400), so fast-path 4xx exceptions still leave a log/correlation trail at
+        // Information so client-triggered validation noise stays filterable.
+        if (_logger.IsEnabled(LogLevel.Information))
+        {
+            var exceptionType = ex.GetType().Name;
+            string requestPath = context.Request.Path;
+            GlobalExceptionLog.FastPathExceptionHandled(
+                _logger,
+                exceptionType,
+                requestPath,
+                context.TraceIdentifier,
+                ex.Message,
+                ex);
+        }
+    }
+
+    private void LogUnhandledError(HttpContext context, Exception ex)
+    {
+        if (ExceptionMapper.IsTransientDatabaseFailure(ex))
+        {
+            GlobalExceptionLog.DatabaseUnavailable(
+                _logger,
+                context.Request.Path.Value ?? string.Empty,
+                context.TraceIdentifier,
+                StartupDatabaseResilience.DescribeFailureClass(ex));
+            return;
+        }
+
+        InfrastructureLog.UnhandledException(_logger, context.Request.Path, context.TraceIdentifier, ex.Message, ex);
     }
 
     private static ErrorResponseFormatterOptions CreateServiceUnavailableOptions(

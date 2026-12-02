@@ -48,7 +48,7 @@ internal static partial class ExportEndpoints
     private static async Task<IResult> HandleExport(
         string serviceName,
         int serviceLayerIndex,
-        [FromQuery] string format,
+        [FromQuery] string? format,
         [FromQuery] string? where,
         [FromQuery] string? bbox,
         [FromQuery] string? outFields,
@@ -70,7 +70,7 @@ internal static partial class ExportEndpoints
         var pluginFormatResolved = !isBuiltInFormat
             && !string.IsNullOrEmpty(format)
             && pluginFormats.TryGetFormat(format, out _);
-        if (!isBuiltInFormat && !pluginFormatResolved)
+        if (string.IsNullOrEmpty(format) || (!isBuiltInFormat && !pluginFormatResolved))
         {
             ExportLog.FormatValidationFailed(logger, format ?? "(empty)");
             var advertised = pluginFormats.AdvertisedFormats.Count > 0
