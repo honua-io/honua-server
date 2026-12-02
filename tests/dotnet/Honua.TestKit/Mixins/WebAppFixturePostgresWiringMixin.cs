@@ -173,7 +173,7 @@ internal static class WebAppFixturePostgresWiringMixin
     internal static void OverrideNonMultiplexingDataSource(
         IServiceCollection services,
         string connectionString,
-        int maxPoolSize = 16)
+        int maxPoolSize = 32)
     {
         services.RemoveAll<NpgsqlDataSource>();
         services.AddSingleton<NpgsqlDataSource>(_ =>
@@ -277,7 +277,7 @@ internal static class WebAppFixturePostgresWiringMixin
             Honua.Server.Startup.ServerCoreSchemaMigrations.Manifest);
         UseFixtureSchemaGuardBypass(services);
 
-        OverrideNonMultiplexingDataSource(services, connectionString, maxPoolSize: 32);
+        OverrideNonMultiplexingDataSource(services, connectionString, maxPoolSize: 64);
         BindFixtureAttachmentStore(services);
 
         // Mirror the production composition root: wrap the provider raster-coverage

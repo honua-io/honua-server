@@ -35,6 +35,7 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
         public bool SharedInitialized { get; set; }
         public bool BoundedResources { get; set; }
         public TimeSpan IdleReleaseDelay { get; set; }
+        public SemaphoreSlim SchemaMutationGate { get; } = new(1, 1);
         internal CancellationTokenSource? PendingRelease { get; set; }
 
         internal void CancelPendingRelease()
@@ -146,7 +147,6 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
                         ?? throw new InvalidOperationException("Postgres fixture has no connection string.");
                     var dataSourceBuilder = new NpgsqlDataSourceBuilder(connectionString);
                     dataSourceBuilder.ConnectionStringBuilder.MinPoolSize = 0;
-                    dataSourceBuilder.ConnectionStringBuilder.MaxPoolSize = 32;
                     dataSourceBuilder.ConnectionStringBuilder.ConnectionIdleLifetime = 15;
                     dataSourceBuilder.ConnectionStringBuilder.ConnectionPruningInterval = 5;
                     SharedState.SharedDataSource = dataSourceBuilder.Build();
@@ -541,31 +541,21 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
         const int maxAttempts = 4;
         for (var attempt = 1; ; attempt++)
         {
-            var retry = false;
-            await using (var lockConnection = await GetConnectionAsync().ConfigureAwait(false))
+            try
             {
-                await ExecuteAdvisoryLockCommandAsync(lockConnection, "SELECT pg_advisory_lock(@key);", cancellationToken).ConfigureAwait(false);
-                try
+                await using (await AcquireSchemaMutationLockAsync(cancellationToken).ConfigureAwait(false))
                 {
                     await action().ConfigureAwait(false);
                     return;
                 }
-                catch (PostgresException ex) when (attempt < maxAttempts && IsTransientLockFailure(ex))
-                {
-                    // Deadlock / serialization victim: its transaction is fully rolled back, so retry
-                    // is safe. Release the advisory lock before backing off and retrying.
-                    retry = true;
-                }
-                finally
-                {
-                    await ExecuteAdvisoryLockCommandAsync(lockConnection, "SELECT pg_advisory_unlock(@key);", CancellationToken.None).ConfigureAwait(false);
-                }
+            }
+            catch (PostgresException ex) when (attempt < maxAttempts && IsTransientLockFailure(ex))
+            {
+                // Deadlock / serialization victim: its transaction is fully rolled back, so retry
+                // is safe. The lock lease is already disposed before backing off and retrying.
             }
 
-            if (retry)
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(50 * attempt), cancellationToken).ConfigureAwait(false);
-            }
+            await Task.Delay(TimeSpan.FromMilliseconds(50 * attempt), cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -575,21 +565,31 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
     // RunUnderSchemaMutationLockAsync covers a single action instead.
     public async Task<IAsyncDisposable> AcquireSchemaMutationLockAsync(CancellationToken cancellationToken = default)
     {
-        var lockConnection = await GetConnectionAsync().ConfigureAwait(false);
+        // Serialize in-process waiters before checking out a physical connection so parallel test
+        // classes cannot exhaust SharedDataSource while queued behind pg_advisory_lock.
+        await SharedState.SchemaMutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        NpgsqlConnection? lockConnection = null;
         try
         {
+            lockConnection = await GetConnectionAsync().ConfigureAwait(false);
             await ExecuteAdvisoryLockCommandAsync(lockConnection, "SELECT pg_advisory_lock(@key);", cancellationToken).ConfigureAwait(false);
+            return new SchemaMutationLockLease(lockConnection, SharedState.SchemaMutationGate);
         }
         catch
         {
-            await lockConnection.DisposeAsync().ConfigureAwait(false);
+            if (lockConnection is not null)
+            {
+                await lockConnection.DisposeAsync().ConfigureAwait(false);
+            }
+
+            SharedState.SchemaMutationGate.Release();
             throw;
         }
-
-        return new SchemaMutationLockLease(lockConnection);
     }
 
-    private sealed class SchemaMutationLockLease(NpgsqlConnection lockConnection) : IAsyncDisposable
+    private sealed class SchemaMutationLockLease(
+        NpgsqlConnection lockConnection,
+        SemaphoreSlim schemaMutationGate) : IAsyncDisposable
     {
         private NpgsqlConnection? _lockConnection = lockConnection;
 
@@ -607,7 +607,14 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
             }
             finally
             {
-                await connection.DisposeAsync().ConfigureAwait(false);
+                try
+                {
+                    await connection.DisposeAsync().ConfigureAwait(false);
+                }
+                finally
+                {
+                    schemaMutationGate.Release();
+                }
             }
         }
     }
