@@ -65,12 +65,15 @@ def validate_vex_source(source):
                  f"{vulnerability}: reviewedAt must be a YYYY-MM-DD date")
         packages = statement.get("packages")
         require(isinstance(packages, list) and packages, f"{vulnerability}: packages are required")
-        _validate_statement_packages(statement, seen, retained)
+        for key in _validated_statement_keys(statement, retained):
+            require(key not in seen, f"Duplicate VEX decision: {key[0]} {key[1]}")
+            seen.add(key)
     return statements
 
 
-def _validate_statement_packages(statement, seen, retained):
+def _validated_statement_keys(statement, retained):
     vulnerability = statement["vulnerability"]
+    keys = []
     for purl in statement["packages"]:
         require(isinstance(purl, str) and PURL_PATTERN.fullmatch(purl),
                 f"{vulnerability}: package must be a versioned purl, got {purl!r}")
@@ -81,9 +84,20 @@ def _validate_statement_packages(statement, seen, retained):
         require(matched is None,
                 f"{vulnerability}: cannot emit not_affected for retained module '{matched}' "
                 "while eng/Honua.ProtocolProfiles.props retains it")
-        key = (vulnerability, purl)
-        require(key not in seen, f"Duplicate VEX decision: {vulnerability} {purl}")
-        seen.add(key)
+        keys.append((vulnerability, purl))
+    return keys
+
+
+def extract_vex_purls(stmt):
+    """Extract normalized product/subcomponent PURLs from one OpenVEX statement."""
+    purls = []
+    for product in stmt.get("products") or []:
+        subs = product.get("subcomponents") or []
+        if subs:
+            purls.extend(sid for s in subs if (sid := (s.get("@id") or "").strip()))
+        elif pid := (product.get("@id") or "").strip():
+            purls.append(pid)
+    return tuple(purls)
 
 
 def oci_purl(image):

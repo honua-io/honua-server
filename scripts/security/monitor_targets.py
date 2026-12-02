@@ -27,6 +27,7 @@ def _load_sibling(name: str, filename: str) -> Any:
 
 _ri = _load_sibling("release_images_for_monitor", "release_images.py")
 _rm = _load_sibling("retained_modules_for_monitor", "retained_modules.py")
+_rv = _load_sibling("release_vex_for_monitor", "release_vex.py")
 
 
 def _manual_key(image: str, platform: str) -> str:
@@ -68,14 +69,6 @@ def build_monitor_matrix(inventory: dict[str, Any], override: dict[str, str]) ->
     return {"include": include}, len(include)
 
 
-def _statement_purls(stmt: dict[str, Any]) -> list[str]:
-    purls: list[str] = []
-    for product in stmt.get("products") or []:
-        subs = product.get("subcomponents") or []
-        purls.extend(s.get("@id", "") for s in subs) if subs else purls.append(product.get("@id", ""))
-    return purls
-
-
 def _suppressed_keys(vex_doc: dict[str, Any] | None, retained: frozenset[str]) -> set[tuple[str, str]]:
     suppressed: set[tuple[str, str]] = set()
     for stmt in (vex_doc or {}).get("statements") or []:
@@ -85,9 +78,9 @@ def _suppressed_keys(vex_doc: dict[str, Any] | None, retained: frozenset[str]) -
         if not cve:
             continue
         suppressed.update(
-            (cve, purl.strip())
-            for purl in _statement_purls(stmt)
-            if purl.strip() and not _rm.find_retained_module(purl, retained)
+            (cve, purl)
+            for purl in _rv.extract_vex_purls(stmt)
+            if not _rm.find_retained_module(purl, retained)
         )
     return suppressed
 

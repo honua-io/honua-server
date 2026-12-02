@@ -82,15 +82,19 @@ def _load_json(path: str | None) -> Any:
     with open(path, "r", encoding="utf-8") as fh:
         return json.load(fh)
 
+def _load_security_module(name: str, filename: str) -> Any:
+    path = Path(__file__).resolve().parents[1] / "security" / filename
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+_RELEASE_VEX = _load_security_module("release_vex_for_advisories", "release_vex.py")
+_RETAINED_HELPER = _load_security_module("retained_modules_for_advisories", "retained_modules.py")
+_RETAINED_MODULES = _RETAINED_HELPER.load_retained_modules()
+
 def extract_vex_purls(stmt: dict[str, Any]) -> tuple[str, ...]:
-    purls: list[str] = []
-    for product in stmt.get("products") or []:
-        subs = product.get("subcomponents") or []
-        if subs:
-            purls.extend(sid for s in subs if (sid := (s.get("@id") or "").strip()))
-        elif pid := (product.get("@id") or "").strip():
-            purls.append(pid)
-    return tuple(purls)
+    return _RELEASE_VEX.extract_vex_purls(stmt)
 
 def load_vex_index(vex_path: str | None) -> dict[str, list[VexEntry]]:
     doc = _load_json(vex_path)
@@ -160,16 +164,6 @@ def resolve_affected_range(explicit_range: str | None, release_version: str | No
     except ValueError as exc:
         raise ValueError(f"Invalid affected version range: {candidate!r}") from exc
 
-
-def _load_retained_helper() -> Any:
-    path = Path(__file__).resolve().parents[1] / "security/retained_modules.py"
-    spec = importlib.util.spec_from_file_location("retained_modules_for_advisories", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-_RETAINED_HELPER = _load_retained_helper()
-_RETAINED_MODULES = _RETAINED_HELPER.load_retained_modules()
 
 def match_vex_entry(entries: list[VexEntry], pkg_purl: str) -> VexEntry | None:
     return next((e for e in entries if not e.purls or (pkg_purl and pkg_purl in e.purls)), None)

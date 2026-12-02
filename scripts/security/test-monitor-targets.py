@@ -47,6 +47,25 @@ def _inventory(*entries: dict[str, str]) -> dict[str, object]:
     return {"schemaVersion": 1, "unsupportedReleases": ["2026.1-rc.1"], "images": list(entries)}
 
 
+def _vuln(cve: str, severity: str, spec: dict[str, str]) -> dict[str, object]:
+    return {
+        "VulnerabilityID": cve,
+        "Severity": severity,
+        "PkgName": spec["pkg"],
+        "InstalledVersion": "1.0.0",
+        "FixedVersion": spec["fixed"],
+        "PkgIdentifier": {"PURL": spec["purl"]},
+    }
+
+
+def _vex_stmt(cve: str, purl: str) -> dict[str, object]:
+    return {
+        "vulnerability": {"name": cve},
+        "status": "not_affected",
+        "products": [{"@id": purl}],
+    }
+
+
 class RetainedModuleGuardTests(unittest.TestCase):
     def test_props_retains_ai_and_geoprocessing(self) -> None:
         retained = rm.load_retained_modules()
@@ -62,50 +81,15 @@ class RetainedModuleGuardTests(unittest.TestCase):
 
     def test_check_fixable_refuses_to_suppress_retained_modules(self) -> None:
         retained = rm.load_retained_modules()
-        trivy_doc = {
-            "Results": [{
-                "Vulnerabilities": [
-                    {
-                        "VulnerabilityID": "CVE-2026-90001",
-                        "Severity": "HIGH",
-                        "PkgName": "Honua.Ai",
-                        "InstalledVersion": "1.0.0",
-                        "FixedVersion": "1.0.1",
-                        "PkgIdentifier": {"PURL": "pkg:nuget/Honua.Ai@1.0.0"},
-                    },
-                    {
-                        "VulnerabilityID": "CVE-2026-90002",
-                        "Severity": "CRITICAL",
-                        "PkgName": "libicu74",
-                        "InstalledVersion": "74.2-1ubuntu3.1",
-                        "FixedVersion": "74.2-1ubuntu3.2",
-                        "PkgIdentifier": {"PURL": "pkg:deb/ubuntu/libicu74@74.2-1ubuntu3.1"},
-                    },
-                    {
-                        "VulnerabilityID": "CVE-2026-90003",
-                        "Severity": "HIGH",
-                        "PkgName": "Honua.Geoprocessing",
-                        "InstalledVersion": "1.0.0",
-                        "FixedVersion": "",
-                        "PkgIdentifier": {"PURL": "pkg:nuget/Honua.Geoprocessing@1.0.0"},
-                    },
-                ]
-            }]
-        }
-        vex_doc = {
-            "statements": [
-                {
-                    "vulnerability": {"name": "CVE-2026-90001"},
-                    "status": "not_affected",
-                    "products": [{"@id": "pkg:nuget/Honua.Ai@1.0.0"}],
-                },
-                {
-                    "vulnerability": {"name": "CVE-2026-90002"},
-                    "status": "not_affected",
-                    "products": [{"@id": "pkg:deb/ubuntu/libicu74@74.2-1ubuntu3.1"}],
-                },
-            ]
-        }
+        trivy_doc = {"Results": [{"Vulnerabilities": [
+            _vuln("CVE-2026-90001", "HIGH", {"pkg": "Honua.Ai", "fixed": "1.0.1", "purl": "pkg:nuget/Honua.Ai@1.0.0"}),
+            _vuln("CVE-2026-90002", "CRITICAL", {"pkg": "libicu74", "fixed": "74.2-1ubuntu3.2", "purl": "pkg:deb/ubuntu/libicu74@74.2-1ubuntu3.1"}),
+            _vuln("CVE-2026-90003", "HIGH", {"pkg": "Honua.Geoprocessing", "fixed": "", "purl": "pkg:nuget/Honua.Geoprocessing@1.0.0"}),
+        ]}]}
+        vex_doc = {"statements": [
+            _vex_stmt("CVE-2026-90001", "pkg:nuget/Honua.Ai@1.0.0"),
+            _vex_stmt("CVE-2026-90002", "pkg:deb/ubuntu/libicu74@74.2-1ubuntu3.1"),
+        ]}
         findings = mt.find_fixable_actionable(trivy_doc, vex_doc, retained)
         self.assertEqual(["CVE-2026-90001"], [f["VulnerabilityID"] for f in findings])
 
