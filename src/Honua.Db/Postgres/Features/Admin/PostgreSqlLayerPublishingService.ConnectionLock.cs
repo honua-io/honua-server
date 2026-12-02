@@ -23,10 +23,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         // Always lock the primary registry database when available: a registered external
         // database may contain an empty migrated honua.data_connections table without the
-        // primary registry row.
-        if (_managedConnectionProvider is not null)
+        // primary registry row. Open a direct connection so holding the lease across
+        // Metadata v2 projection does not retain a QueryConcurrencyGate admission slot.
+        var primaryConnectionString = _managedConnectionProvider?.GetConnectionString();
+        if (!string.IsNullOrWhiteSpace(primaryConnectionString))
         {
-            return await LockRegistryConnectionAsync(connectionId.Value, cancellationToken)
+            return await LockRegistryConnectionAsync(primaryConnectionString, connectionId.Value, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -97,34 +99,39 @@ internal sealed partial class PostgreSqlLayerPublishingService
     }
 
     private async Task<IAsyncDisposable?> LockRegistryConnectionAsync(
+        string primaryConnectionString,
         Guid connectionId,
         CancellationToken cancellationToken)
     {
-        var (primaryConnection, primaryTransaction) = await _managedConnectionProvider!
-            .OpenTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken)
-            .ConfigureAwait(false);
-        var lease = new ConnectionPublishLease(primaryConnection, primaryTransaction);
+        var resolved = (sessionLockConnections?.Value ?? PostgresSessionLockConnections.Pooled)
+            .Resolve(primaryConnectionString);
+        var primaryConnection = new NpgsqlConnection(resolved);
+        NpgsqlTransaction? primaryTransaction = null;
         try
         {
-            await using (var existsCommand = primaryConnection.CreateCommand())
+            await primaryConnection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            primaryTransaction = await primaryConnection
+                .BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken)
+                .ConfigureAwait(false);
+            var lease = new ConnectionPublishLease(primaryConnection, primaryTransaction);
+            if (!await HasDataConnectionsTableAsync(primaryTransaction, cancellationToken).ConfigureAwait(false))
             {
-                existsCommand.Transaction = primaryTransaction;
-                existsCommand.CommandText = "SELECT to_regclass(@table) IS NOT NULL";
-                existsCommand.Parameters.Add(new NpgsqlParameter("@table", DataConnectionsTable));
-                if (await existsCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not true)
-                {
-                    await lease.DisposeAsync().ConfigureAwait(false);
-                    return null;
-                }
+                await lease.DisposeAsync().ConfigureAwait(false);
+                return null;
             }
 
-            await LockConnectionRowForKeyShareAsync(
-                primaryTransaction, connectionId, cancellationToken).ConfigureAwait(false);
+            await LockConnectionRowForKeyShareAsync(primaryTransaction, connectionId, cancellationToken)
+                .ConfigureAwait(false);
             return lease;
         }
         catch
         {
-            await lease.DisposeAsync().ConfigureAwait(false);
+            if (primaryTransaction is not null)
+            {
+                await primaryTransaction.DisposeAsync().ConfigureAwait(false);
+            }
+
+            await primaryConnection.DisposeAsync().ConfigureAwait(false);
             throw;
         }
     }
