@@ -168,7 +168,6 @@ public partial class GrpcFeatureServiceTests
         _streamingStore.StreamFeaturesAsync(0, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .Returns(features);
 
-        var service = CreateCompactStreamingService(batchSize: 1);
         var request = new Proto.QueryFeaturesRequest
         {
             ServiceId = "test",
@@ -180,28 +179,35 @@ public partial class GrpcFeatureServiceTests
 
         var writer = new TestServerStreamWriter<Proto.FeaturePage>();
         using var callContext = CreateCallContext();
-        await service.QueryFeaturesStream(request, writer, callContext);
+        await CreateCompactStreamingService(batchSize: 1).QueryFeaturesStream(request, writer, callContext);
 
         writer.Pages.Should().HaveCount(2);
         writer.Pages[0].Fields.Select(static field => field.Name).Should().Equal("objectid", "name");
         writer.Pages[1].Fields.Should().BeEmpty();
+        AssertCompactStreamFeature(writer.Pages[0].Features.Single(), new ExpectedCompactFeature(1, "First", [0, 0, 1, 2]));
+        AssertCompactStreamFeature(writer.Pages[1].Features.Single(), new ExpectedCompactFeature(2, null, [3, 4, 5, 6]));
+    }
 
-        var first = writer.Pages[0].Features.Single();
-        first.Attributes.Should().BeEmpty();
-        first.AttributeValues.Select(static value => value.ValueCase)
-            .Should().Equal(Proto.AttributeValue.ValueOneofCase.Int32Value, Proto.AttributeValue.ValueOneofCase.StringValue);
-        first.AttributeValues[0].Int32Value.Should().Be(1);
-        first.AttributeValues[1].StringValue.Should().Be("First");
-        first.Geometry.Polyline.Paths[0].Coords.Should().BeEmpty();
-        first.Geometry.Polyline.Paths[0].Stride.Should().Be(2u);
-        first.Geometry.Polyline.Paths[0].Ordinates.Should().Equal(0, 0, 1, 2);
+    private sealed record ExpectedCompactFeature(int Id, string? Name, double[] Ordinates);
 
-        var second = writer.Pages[1].Features.Single();
-        second.Attributes.Should().BeEmpty();
-        second.AttributeValues[0].Int32Value.Should().Be(2);
-        second.AttributeValues[1].ValueCase.Should().Be(Proto.AttributeValue.ValueOneofCase.NullValue);
-        second.Geometry.Polyline.Paths[0].Coords.Should().BeEmpty();
-        second.Geometry.Polyline.Paths[0].Ordinates.Should().Equal(3, 4, 5, 6);
+    private static void AssertCompactStreamFeature(Proto.Feature feature, ExpectedCompactFeature expected)
+    {
+        feature.Attributes.Should().BeEmpty();
+        feature.AttributeValues.Should().HaveCount(2);
+        feature.AttributeValues[0].Int32Value.Should().Be(expected.Id);
+        if (expected.Name is null)
+        {
+            feature.AttributeValues[1].ValueCase.Should().Be(Proto.AttributeValue.ValueOneofCase.NullValue);
+        }
+        else
+        {
+            feature.AttributeValues[1].StringValue.Should().Be(expected.Name);
+        }
+
+        var path = feature.Geometry.Polyline.Paths.Single();
+        path.Coords.Should().BeEmpty();
+        path.Stride.Should().Be(2u);
+        path.Ordinates.Should().Equal(expected.Ordinates);
     }
 
     [UnitTest]
