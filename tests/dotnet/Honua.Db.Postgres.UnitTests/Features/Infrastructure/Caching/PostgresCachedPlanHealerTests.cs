@@ -5,6 +5,7 @@ using System.Diagnostics.Metrics;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Db.Postgres.Features.Infrastructure.Caching;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -31,7 +32,7 @@ public sealed class PostgresCachedPlanHealerTests
         }
     ];
 
-    [Fact]
+    [UnitTest]
     public void IsCachedPlanInvalidation_RevalidateCachedQueryFromPlanCache_ReturnsTrue()
     {
         var exception = CreatePostgresException(new PostgresErrorSpec
@@ -45,7 +46,7 @@ public sealed class PostgresCachedPlanHealerTests
         PostgresCachedPlanHealer.IsCachedPlanInvalidation(exception).Should().BeTrue();
     }
 
-    [Fact]
+    [UnitTest]
     public void IsCachedPlanInvalidation_RevalidateCachedPlanLocalizedMessage_ReturnsTrue()
     {
         var exception = CreatePostgresException(new PostgresErrorSpec
@@ -59,7 +60,7 @@ public sealed class PostgresCachedPlanHealerTests
         PostgresCachedPlanHealer.IsCachedPlanInvalidation(exception).Should().BeTrue();
     }
 
-    [Fact]
+    [UnitTest]
     public void IsCachedPlanInvalidation_SyntheticCachedPlanErrorWithoutRoutine_ReturnsTrue()
     {
         var exception = CreatePostgresException(new PostgresErrorSpec
@@ -71,6 +72,7 @@ public sealed class PostgresCachedPlanHealerTests
         PostgresCachedPlanHealer.IsCachedPlanInvalidation(exception).Should().BeTrue();
     }
 
+    [Trait("Tier", "Fast")]
     [Theory]
     [MemberData(nameof(NonPlanInvalidationCases))]
     public void IsCachedPlanInvalidation_NonPlanInvalidationError_ReturnsFalse(PostgresErrorSpec spec)
@@ -80,7 +82,7 @@ public sealed class PostgresCachedPlanHealerTests
         PostgresCachedPlanHealer.IsCachedPlanInvalidation(exception).Should().BeFalse();
     }
 
-    [Fact]
+    [UnitTest]
     public void IsCachedPlanInvalidation_NestedFunctionErrorWithWhere_ReturnsFalse()
     {
         var exception = CreatePostgresException(new PostgresErrorSpec
@@ -95,7 +97,7 @@ public sealed class PostgresCachedPlanHealerTests
         PostgresCachedPlanHealer.IsCachedPlanInvalidation(exception).Should().BeFalse();
     }
 
-    [Fact]
+    [UnitTest]
     public void IsCachedPlanInvalidation_InternalQueryPresent_ReturnsFalse()
     {
         var exception = CreatePostgresException(new PostgresErrorSpec
@@ -110,7 +112,7 @@ public sealed class PostgresCachedPlanHealerTests
         PostgresCachedPlanHealer.IsCachedPlanInvalidation(exception).Should().BeFalse();
     }
 
-    [Fact]
+    [UnitTest]
     public void RecordPlanInvalidationHeal_IncrementsCacheStatistics()
     {
         using var cache = new PreparedStatementCache(
@@ -125,7 +127,7 @@ public sealed class PostgresCachedPlanHealerTests
         cache.GetStatistics().PlanInvalidationHeals.Should().Be(2);
     }
 
-    [Fact]
+    [UnitTest]
     public void RecordHealOutcome_EmitsOpenTelemetryCounterWithTags()
     {
         var measurements = new List<(long Value, string? Operation, string? Outcome)>();

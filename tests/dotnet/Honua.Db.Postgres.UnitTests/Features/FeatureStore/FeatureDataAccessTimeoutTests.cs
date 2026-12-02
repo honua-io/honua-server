@@ -45,8 +45,12 @@ public sealed class FeatureDataAccessTimeoutTests
         var applyTimeout = typeof(FeatureDataAccess).GetMethod(
             "ApplyCommandTimeout",
             BindingFlags.NonPublic | BindingFlags.Static);
+        var createReadRequest = typeof(FeatureDataAccess).GetMethod(
+            "CreateReadRequest",
+            BindingFlags.NonPublic | BindingFlags.Instance);
 
         applyTimeout.Should().NotBeNull();
+        createReadRequest.Should().NotBeNull();
 
         var stateMachineType = method.GetCustomAttribute<AsyncStateMachineAttribute>()?.StateMachineType;
         var implementation = stateMachineType is null
@@ -58,7 +62,10 @@ public sealed class FeatureDataAccessTimeoutTests
         var il = implementation!.GetMethodBody()?.GetILAsByteArray();
         var ilBytes = il ?? throw new InvalidOperationException("Expected IL bytes for the async method implementation.");
 
-        ContainsMethodCall(ilBytes, implementation.Module, applyTimeout!).Should().BeTrue();
+        var callsTimeoutDirectly = ContainsMethodCall(ilBytes, implementation.Module, applyTimeout!);
+        var callsReadRequest = ContainsMethodCall(ilBytes, implementation.Module, createReadRequest!);
+        (callsTimeoutDirectly || callsReadRequest).Should().BeTrue(
+            "GetTemporalExtentAsync must apply the configured query timeout directly or via CreateReadRequest");
     }
 
     private static bool ContainsMethodCall(byte[] il, Module module, MethodInfo target)

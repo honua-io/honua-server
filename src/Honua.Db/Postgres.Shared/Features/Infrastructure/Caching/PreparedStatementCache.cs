@@ -727,7 +727,7 @@ internal sealed partial class PreparedStatementCache : IPreparedStatementCacheSt
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int GetConnectionId(NpgsqlConnection connection)
+    internal static int GetConnectionId(NpgsqlConnection connection)
     {
         try
         {

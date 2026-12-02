@@ -4,7 +4,6 @@
 using System.Data;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
-using System.Runtime.CompilerServices;
 using System.Transactions;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -126,7 +125,7 @@ internal static class PostgresCachedPlanHealer
 
         PreparedStatementCacheLog.CachedPlanInvalidationHealed(
             context.Logger,
-            GetConnectionId(connection),
+            PreparedStatementCache.GetConnectionId(connection),
             operation);
     }
 
@@ -211,7 +210,7 @@ internal static class PostgresCachedPlanHealer
             RecordHealOutcome(request.Operation, "retry_failed");
             PreparedStatementCacheLog.CachedPlanInvalidationRetryFailed(
                 context.Logger,
-                GetConnectionId(request.Connection),
+                PreparedStatementCache.GetConnectionId(request.Connection),
                 request.Operation,
                 ex);
             throw;
@@ -240,7 +239,7 @@ internal static class PostgresCachedPlanHealer
             RecordHealOutcome(request.Operation, "retry_failed");
             PreparedStatementCacheLog.CachedPlanInvalidationRetryFailed(
                 context.Logger,
-                GetConnectionId(request.Connection),
+                PreparedStatementCache.GetConnectionId(request.Connection),
                 request.Operation,
                 ex);
             throw;
@@ -297,16 +296,4 @@ internal static class PostgresCachedPlanHealer
 
     private static void DefaultUnprepareConnection(NpgsqlConnection connection)
         => connection.UnprepareAll();
-
-    private static int GetConnectionId(NpgsqlConnection connection)
-    {
-        try
-        {
-            return connection.ProcessID;
-        }
-        catch (InvalidOperationException)
-        {
-            return RuntimeHelpers.GetHashCode(connection);
-        }
-    }
 }

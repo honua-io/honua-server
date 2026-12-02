@@ -6,6 +6,7 @@ using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Db.Postgres.Features.Infrastructure.Caching;
 using Honua.TestKit;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -34,7 +35,7 @@ public sealed class PostgresCachedPlanHealerIntegrationTests : IDisposable
             NullLogger<PreparedStatementCache>.Instance);
     }
 
-    [Fact]
+    [IntegrationTest]
     public async Task ExecuteReaderAsync_AfterAlterTableColumnTypeChange_AutoHealsAndRecachesCleanly()
     {
         var tableName = CreateTableName("plan_heal_reader");
@@ -71,7 +72,7 @@ public sealed class PostgresCachedPlanHealerIntegrationTests : IDisposable
         }
     }
 
-    [Fact]
+    [IntegrationTest]
     public async Task ExecuteScalarAsync_AfterAlterTableColumnTypeChange_AutoHealsTransparently()
     {
         var tableName = CreateTableName("plan_heal_scalar");
@@ -109,7 +110,7 @@ public sealed class PostgresCachedPlanHealerIntegrationTests : IDisposable
         }
     }
 
-    [Fact]
+    [IntegrationTest]
     public async Task ExecuteReaderAsync_WithNpgsqlAutoPrepare_AfterAlterTable_AutoHealsTransparently()
     {
         var tableName = CreateTableName("plan_heal_auto");

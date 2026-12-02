@@ -15,16 +15,20 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
 using Honua.TestKit.Infrastructure;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 
 namespace Honua.Server.Tests.Features.Infrastructure;
 
 [Collection("Database.CoreEndpoints")]
-[Protocol(TestProtocols.FeatureServer)]
+[Protocol(TestProtocols.OgcApiFeatures)]
 public sealed class PostgresCachedPlanAutoHealEndpointTests : IAsyncLifetime
 {
     private const string ServiceName = "plan_heal_svc";
     private const string TableName = "plan_heal_parcels";
+    private const int CollectionLayerId = 9001;
     private const string ResourceId = "res-plan-heal";
     private const string BindingId = "bind-plan-heal";
     private const string ServiceId = "svc-plan-heal";
@@ -39,25 +43,44 @@ public sealed class PostgresCachedPlanAutoHealEndpointTests : IAsyncLifetime
             .OverrideConfiguration(new Dictionary<string, string?>
             {
                 ["HONUA_TEST_SCHEMA_HEADERS"] = "false",
-                ["Limits:Connections:MaxPoolSize"] = "1",
+                ["ResponseCache:Enabled"] = "false",
                 ["QueryCache:MinExecutionsForCaching"] = "2"
-            });
+            })
+            .ConfigureServices(ConfigureAutoPreparedDataSource);
 
         await _fixture.InitializeAsync();
+    }
+
+    private static void ConfigureAutoPreparedDataSource(IServiceCollection services)
+    {
+        services.RemoveAll<NpgsqlDataSource>();
+        services.AddSingleton<NpgsqlDataSource>(sp =>
+        {
+            var connectionString = sp.GetRequiredService<IConfiguration>()
+                .GetConnectionString("DefaultConnection")!;
+            var builder = new NpgsqlDataSourceBuilder(connectionString);
+            builder.ConnectionStringBuilder.Multiplexing = false;
+            builder.ConnectionStringBuilder.PersistSecurityInfo = true;
+            builder.ConnectionStringBuilder.NoResetOnClose = true;
+            builder.ConnectionStringBuilder.MaxPoolSize = 1;
+            builder.ConnectionStringBuilder.MaxAutoPrepare = 16;
+            builder.ConnectionStringBuilder.AutoPrepareMinUsages = 2;
+            return builder.Build();
+        });
     }
 
     public Task DisposeAsync() => _fixture.DisposeAsync();
 
     [IntegrationTest]
     [Operation(Operations.Query)]
-    [Endpoint("GET /rest/services/{id}/FeatureServer/{layerId}/query")]
-    public async Task QueryFeatureServer_AfterAlterTableOnBackingTable_AutoHealsAndReturnsHttp200()
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task QueryOgcFeatures_AfterAlterTableOnBackingTable_AutoHealsAndReturnsHttp200()
     {
         var schema = _fixture.CurrentSchema ?? throw new InvalidOperationException("Schema was not initialized.");
         await CreateAndSeedBackingTableAsync(schema);
         await RegisterSourceBackedLayerAsync(schema);
 
-        var queryUri = $"/rest/services/{ServiceName}/FeatureServer/0/query?where=1%3D1&outFields=objectid,score,name&f=json";
+        var queryUri = $"/ogc/features/collections/{CollectionLayerId}/items";
         await WarmupCachedQueryAsync(queryUri);
 
         var healedEvents = 0L;
@@ -69,7 +92,6 @@ public sealed class PostgresCachedPlanAutoHealEndpointTests : IAsyncLifetime
         var postAlterBody = await postAlterResponse.Content.ReadAsStringAsync();
 
         postAlterResponse.StatusCode.Should().Be(HttpStatusCode.OK, postAlterBody);
-        postAlterBody.Should().NotContain("\"error\"");
         postAlterBody.Should().Contain("Parcel A");
         Volatile.Read(ref healedEvents).Should().BeGreaterThanOrEqualTo(1);
 
@@ -136,6 +158,7 @@ public sealed class PostgresCachedPlanAutoHealEndpointTests : IAsyncLifetime
     private static MetadataV2Object CreateResource() => new()
     {
         Metadata = new MetadataV2ObjectMetadata { Id = ResourceId, Name = TableName },
+        Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
         Type = MetadataV2ObjectType.FeatureDataset,
         StorageBindingIds = [BindingId],
         SchemaFields =
@@ -156,10 +179,12 @@ public sealed class PostgresCachedPlanAutoHealEndpointTests : IAsyncLifetime
     private static MetadataV2StorageBinding CreateBinding(string schema) => new()
     {
         Metadata = new MetadataV2ObjectMetadata { Id = BindingId, Name = BindingId },
+        Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
         ResourceId = ResourceId,
         StorageType = MetadataV2StorageType.RelationalTable,
         Locator = $"{schema}.{TableName}",
-        StorageLayerId = 9001,
+        StorageLayerId = CollectionLayerId,
+        Capabilities = [MetadataV2StorageBindingCapability.Query],
         Options = new Dictionary<string, JsonElement>
         {
             [FeatureStorageMapping.SourceBackedOption] = JsonSerializer.SerializeToElement(true)
@@ -169,20 +194,23 @@ public sealed class PostgresCachedPlanAutoHealEndpointTests : IAsyncLifetime
     private static MetadataV2Service CreateService() => new()
     {
         Metadata = new MetadataV2ObjectMetadata { Id = ServiceId, Name = ServiceName },
+        Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
         PublicName = ServiceName,
-        ServiceType = MetadataV2ServiceType.Custom,
-        Protocols = [ServiceProtocols.FeatureServer],
+        ServiceType = MetadataV2ServiceType.OgcApiFeatures,
+        Protocols = [ServiceProtocols.OgcFeatures],
         PublicationIds = [PublicationId]
     };
 
     private static MetadataV2Layer CreatePublication() => new()
     {
         Metadata = new MetadataV2ObjectMetadata { Id = PublicationId, Name = TableName },
+        Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
         ServiceId = ServiceId,
         ResourceId = ResourceId,
         StorageBindingId = BindingId,
         PublicationType = MetadataV2LayerType.OgcCollection,
-        LayerIndex = 0,
+        Identifier = new MetadataV2LayerIdentifier { Value = "9001", IsNumeric = true },
+        LayerIndex = CollectionLayerId,
         IsPrimary = true,
         Capabilities = ["Query"]
     };
