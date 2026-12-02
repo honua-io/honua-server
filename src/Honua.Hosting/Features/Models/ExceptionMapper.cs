@@ -10,9 +10,16 @@ using Polly.CircuitBreaker;
 
 namespace Honua.Infrastructure.Models;
 
-internal static class ExceptionMapper
+internal static partial class ExceptionMapper
 {
     internal const int DatabaseUnavailableRetryAfterSeconds = 5;
+    private const int RegexMatchTimeoutMilliseconds = 200;
+
+    [GeneratedRegex(@"\bSystem\.[\w\.]+", RegexOptions.IgnoreCase, RegexMatchTimeoutMilliseconds)]
+    internal static partial Regex SystemTypeNameRegex();
+
+    [GeneratedRegex(@"\s+", RegexOptions.None, RegexMatchTimeoutMilliseconds)]
+    internal static partial Regex WhitespaceRunRegex();
 
     public static ExceptionMappingResult Map(Exception exception, bool includeDebugDetails = false)
     {
@@ -358,10 +365,17 @@ internal static class ExceptionMapper
             return "Syntax error in filter expression.";
         }
 
-        var sanitized = Regex.Replace(errorPart, @"\bSystem\.[\w\.]+", string.Empty, RegexOptions.IgnoreCase);
-        sanitized = sanitized.Replace("Exception", string.Empty, StringComparison.OrdinalIgnoreCase);
-        sanitized = Regex.Replace(sanitized, @"\s+", " ").Trim();
-        return string.IsNullOrWhiteSpace(sanitized) ? "Syntax error in filter expression." : sanitized;
+        try
+        {
+            var sanitized = SystemTypeNameRegex().Replace(errorPart, string.Empty);
+            sanitized = sanitized.Replace("Exception", string.Empty, StringComparison.OrdinalIgnoreCase);
+            sanitized = WhitespaceRunRegex().Replace(sanitized, " ").Trim();
+            return string.IsNullOrWhiteSpace(sanitized) ? "Syntax error in filter expression." : sanitized;
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return "Syntax error in filter expression.";
+        }
     }
 }
 
