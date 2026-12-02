@@ -2285,6 +2285,28 @@ steps. Combined-job runner-minute savings remain unmeasured until a live run;
 these figures do not claim a PR critical-path improvement. The old 132-to-123
 proposal requires fresh qualification for its other groups.
 
+### Measured same-project shard packing (remaining 8 pairs)
+
+Eight additional measured same-project sibling pairs now share runners across four
+exact partitions: `WFS 3`+`4` and `WFS 5`+`6` (`Honua.Protocols.OgcClassic.Tests`),
+`Server Features Spec Printing and Static Maps 1`+`2` and `3`+`4`,
+`Admin & Infrastructure 1`+`2` and `3`+`4`, and `Security and Authorization 3`+`4`
+and `5`+`6` (`Honua.Server.Tests`). Every packed pair preserves the exact filter
+union, identical affected-path list (zero path widening), project, tier selection,
+CPU setting, report flags and unchanged test/job budgets. A frozen packing contract
+(`scripts/ci/fixtures/same-project-packing-contract.json`) verifies all eight pairs.
+
+Ordinary full runs [46903337468](https://github.com/honua-io/honua-server/actions/runs/46903337468),
+[46855278128](https://github.com/honua-io/honua-server/actions/runs/46855278128)
+and [46840005713](https://github.com/honua-io/honua-server/actions/runs/46840005713)
+passed all 16 member shards 3/3. Across every pair, the sum of observed job-wall
+maxima is 240-302 seconds (6.0%-15.7% of each unchanged test timeout budget), and
+conservative combined dispatch ranks (3.4-4.1 minutes, sum of former ranks) stay
+well below the 10-minute per-shard PR budget pending combined-filter measurement.
+Together with the SOAP packing (#9489), this removes nine runner setups from the
+full matrix (203 to 195 jobs here). Combined-job runner-minute savings remain
+unmeasured until a live run; these figures do not claim a PR critical-path change.
+
 ### OData client integration host lifetime
 
 `ODataClientIntegrationTests` initializes its Pro-licensed, `odata.yaml`-seeded
