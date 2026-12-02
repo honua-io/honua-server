@@ -29,7 +29,7 @@ namespace Honua.Server.Tests.Features.StudioAi;
 [Collection("Database")]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Configuration)]
-public sealed class StudioAiProxyEndpointsTests(
+public sealed partial class StudioAiProxyEndpointsTests(
     StudioAiProxyEndpointsTests.AdminProxyHost adminHost,
     StudioAiProxyEndpointsTests.EndUserProxyHost endUserHost)
     : IClassFixture<StudioAiProxyEndpointsTests.AdminProxyHost>,
@@ -451,6 +451,8 @@ public sealed class StudioAiProxyEndpointsTests(
         });
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        document.RootElement.GetProperty("code").GetString().Should().Be("studio_ai/provider_not_configured");
         _audit.Recorded.Should().NotContain(e => e.Action == "studio_ai.chat",
             because: "a request that never resolves to a configured provider has no action to attribute");
     }
@@ -473,6 +475,7 @@ public sealed class StudioAiProxyEndpointsTests(
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         document.RootElement.GetProperty("status").GetInt32().Should().Be(400);
+        document.RootElement.GetProperty("code").GetString().Should().Be("studio_ai/invalid_request");
         document.RootElement.GetProperty("detail").GetString().Should().Be(
             $"Request content exceeds the configured limit of {limit} characters.");
         _audit.Recorded.Should().NotContain(e => e.Action == "studio_ai.chat",
