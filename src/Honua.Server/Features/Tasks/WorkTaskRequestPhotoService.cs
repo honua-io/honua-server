@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Cryptography;
 using Honua.Core.Features.Assets;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
@@ -143,12 +144,33 @@ internal sealed class WorkTaskRequestPhotoService(
         };
     }
 
-    private async Task<IResult> UploadAndMarkReadyAsync(
+    internal async Task<IResult> UploadAndMarkReadyAsync(
         HttpContext context,
         (WorkTaskRequestPhoto Photo, ValidatedPhotoContent Content) upload,
         CancellationToken cancellationToken)
     {
         var (photo, content) = upload;
+        var uploaded = await EnsureBlobUploadedAsync(photo, content, cancellationToken).ConfigureAwait(false);
+        if (!uploaded)
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(
+                context, StatusCodes.Status503ServiceUnavailable, "Photo storage upload failed; retry the upload.");
+        }
+
+        if (await stores.Photos.MarkReadyAsync(photo.PhotoId, cancellationToken).ConfigureAwait(false) is { } ready)
+        {
+            context.Response.Headers[AssetCommandHttp.OutcomeHeader] = AssetCommandOutcome.Accepted;
+            return Results.Json(ready, AssetsJsonContext.Default.WorkTaskRequestPhoto, statusCode: StatusCodes.Status201Created);
+        }
+
+        return await HandleMissedReadyTransitionAsync(context, photo, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<bool> EnsureBlobUploadedAsync(
+        WorkTaskRequestPhoto photo,
+        ValidatedPhotoContent content,
+        CancellationToken cancellationToken)
+    {
         await using var stream = new MemoryStream(content.Bytes, writable: false);
         var stored = await stores.Storage.UploadIfMatchAsync(new FileUploadRequest
         {
@@ -159,21 +181,61 @@ internal sealed class WorkTaskRequestPhotoService(
             ObjectKeyOverride = photo.BlobKey,
             EnableChunkedUpload = false,
         }, null, cancellationToken).ConfigureAwait(false);
-        if (!stored.Success)
+        return stored.Success || await ExistingBlobMatchesAsync(photo, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<bool> ExistingBlobMatchesAsync(WorkTaskRequestPhoto photo, CancellationToken cancellationToken)
+    {
+        await using var existing = await stores.Storage.DownloadAsync(photo.BlobKey, cancellationToken).ConfigureAwait(false);
+        if (existing is null)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                context, StatusCodes.Status503ServiceUnavailable, "Photo storage upload failed; retry the upload.");
+            return false;
         }
 
-        var ready = await stores.Photos.MarkReadyAsync(photo.PhotoId, cancellationToken).ConfigureAwait(false);
-        if (ready is null)
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = new byte[16384];
+        long total = 0;
+        while (true)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                context, StatusCodes.Status409Conflict, "The staged photo expired before upload completed; stage a new photo ID.");
+            var read = await existing.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            total += read;
+            if (total > photo.SizeBytes)
+            {
+                return false;
+            }
+
+            hasher.AppendData(buffer, 0, read);
         }
 
-        context.Response.Headers[AssetCommandHttp.OutcomeHeader] = AssetCommandOutcome.Accepted;
-        return Results.Json(ready, AssetsJsonContext.Default.WorkTaskRequestPhoto, statusCode: StatusCodes.Status201Created);
+        return total == photo.SizeBytes
+            && string.Equals(Convert.ToHexStringLower(hasher.GetHashAndReset()), photo.Sha256, StringComparison.Ordinal);
+    }
+
+    private async Task<IResult> HandleMissedReadyTransitionAsync(
+        HttpContext context,
+        WorkTaskRequestPhoto photo,
+        CancellationToken cancellationToken)
+    {
+        var current = await stores.Photos.GetAsync(photo.PhotoId, cancellationToken).ConfigureAwait(false);
+        if (current is not null
+            && (current.Status == WorkTaskRequestPhotoStatus.Claimed
+                || (current.Status == WorkTaskRequestPhotoStatus.Ready && current.ExpiresAt > auth.Clock.GetUtcNow())))
+        {
+            return DuplicateResult(context, current);
+        }
+
+        if (current?.Status != WorkTaskRequestPhotoStatus.Claimed)
+        {
+            await stores.Storage.DeleteAsync(photo.BlobKey, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        return ProblemDetailsHelpers.CreateAdminProblem(
+            context, StatusCodes.Status409Conflict, "The staged photo expired before upload completed; stage a new photo ID.");
     }
 
     private async Task<WorkTaskRequestPhoto?> AuthorizeReadableAsync(
@@ -213,22 +275,25 @@ internal sealed class WorkTaskRequestPhotoService(
     private WorkTaskRequestPhoto BuildCandidate(
         HttpContext context,
         (WorkTaskEndpoints.RequestPhotoRoute Route, string ServiceId, Guid ProfileId, string AssetId) target,
-        ValidatedPhotoContent content) => new()
+        ValidatedPhotoContent content)
     {
-        PhotoId = target.Route.PhotoId,
-        TaskId = target.Route.TaskId,
-        OwnerSubject = AssetCommandHttp.ResolveActor(context),
-        ServiceId = target.ServiceId,
-        ProfileId = target.ProfileId,
-        AssetId = target.AssetId,
-        Filename = content.Filename,
-        ContentType = content.ContentType,
-        SizeBytes = content.SizeBytes,
-        Sha256 = content.Sha256,
-        BlobKey = $"task-request-photos/{target.Route.TaskId:D}/{target.Route.PhotoId:D}",
-        Status = WorkTaskRequestPhotoStatus.Pending,
-        ExpiresAt = auth.Clock.GetUtcNow().Add(policy.StagingLifetime),
-    };
+        return new WorkTaskRequestPhoto
+        {
+            PhotoId = target.Route.PhotoId,
+            TaskId = target.Route.TaskId,
+            OwnerSubject = AssetCommandHttp.ResolveActor(context),
+            ServiceId = target.ServiceId,
+            ProfileId = target.ProfileId,
+            AssetId = target.AssetId,
+            Filename = content.Filename,
+            ContentType = content.ContentType,
+            SizeBytes = content.SizeBytes,
+            Sha256 = content.Sha256,
+            BlobKey = $"task-request-photos/{target.Route.TaskId:D}/{target.Route.PhotoId:D}",
+            Status = WorkTaskRequestPhotoStatus.Pending,
+            ExpiresAt = auth.Clock.GetUtcNow().Add(policy.StagingLifetime),
+        };
+    }
 
     private static IResult DuplicateResult(HttpContext context, WorkTaskRequestPhoto photo)
     {

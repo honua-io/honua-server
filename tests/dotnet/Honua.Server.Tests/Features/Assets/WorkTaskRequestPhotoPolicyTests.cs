@@ -6,12 +6,16 @@ using System.Security.Cryptography;
 using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Assets;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Server.Features.Assets;
 using Honua.Server.Features.Tasks;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Assets;
 
@@ -150,6 +154,74 @@ public sealed class WorkTaskRequestPhotoPolicyTests
         const string raw = "  0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef  ";
         WorkTaskRequestPhotoPolicy.NormalizeSha256(raw).Should().Be(raw.Trim().ToLowerInvariant());
     }
+
+    [UnitTest]
+    public async Task TaskEvidenceCleanup_DeletesExpiredBlobsAndMarksTombstones()
+    {
+        var storage = Substitute.For<ICloudFileStorage>();
+        var idA = Guid.NewGuid();
+        var idB = Guid.NewGuid();
+        var cleaned = new List<Guid>();
+        storage.DeleteAsync("key-a", Arg.Any<CancellationToken>()).Returns(true);
+        storage.DeleteAsync("key-b", Arg.Any<CancellationToken>()).Returns(false);
+        storage.ExistsAsync("key-b", Arg.Any<CancellationToken>()).Returns(false);
+
+        var removed = await TaskEvidenceCleanup.RunAsync(
+            storage,
+            (_ => Task.FromResult<ExpiredTaskBlob[]>([new(idA, "key-a"), new(idB, "key-b")]),
+             (id, _) => { cleaned.Add(id); return Task.CompletedTask; }),
+            CancellationToken.None);
+
+        removed.Should().Be(1);
+        cleaned.Should().Equal(idA, idB);
+    }
+
+    [UnitTest]
+    public async Task ReconcileMissedReadyTransition_ExpiredDuringUpload_DeletesOrphanBlob()
+    {
+        var storage = Substitute.For<ICloudFileStorage>();
+        var photos = Substitute.For<IWorkTaskRequestPhotoStore>();
+        var photo = CreateExpiredPhoto();
+        photos.GetAsync(photo.PhotoId, Arg.Any<CancellationToken>()).Returns(photo);
+        photos.MarkReadyAsync(photo.PhotoId, Arg.Any<CancellationToken>()).Returns((WorkTaskRequestPhoto?)null);
+        storage.UploadIfMatchAsync(Arg.Any<FileUploadRequest>(), null, Arg.Any<CancellationToken>())
+            .Returns(new UploadResult { Success = true });
+
+        var service = new WorkTaskRequestPhotoService(
+            new WorkTaskRequestPhotoStores(Substitute.For<IWorkTaskStore>(), photos, storage),
+            new WorkTaskRequestPhotoAuth(null!, Substitute.For<IConfigurationGenerationSource>(), TimeProvider.System),
+            CreatePolicy());
+        var result = await service.UploadAndMarkReadyAsync(Context(), (photo, ValidatedJpeg(photo)), CancellationToken.None);
+
+        result.Should().BeAssignableTo<IStatusCodeHttpResult>()
+            .Which.StatusCode.Should().Be(StatusCodes.Status409Conflict);
+        await storage.Received(1).DeleteAsync(photo.BlobKey, Arg.Any<CancellationToken>());
+    }
+
+    private static WorkTaskRequestPhoto CreateExpiredPhoto() => new()
+    {
+        PhotoId = Guid.NewGuid(),
+        TaskId = Guid.NewGuid(),
+        ServiceId = "svc",
+        ProfileId = Guid.NewGuid(),
+        AssetId = "1",
+        Filename = "sign.jpg",
+        ContentType = "image/jpeg",
+        SizeBytes = ValidJpeg.Length,
+        Sha256 = Sha256(ValidJpeg),
+        BlobKey = "task-request-photos/orphan",
+        Status = WorkTaskRequestPhotoStatus.Expired,
+        ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-5),
+    };
+
+    private static ValidatedPhotoContent ValidatedJpeg(WorkTaskRequestPhoto photo) => new()
+    {
+        Filename = photo.Filename,
+        ContentType = photo.ContentType,
+        SizeBytes = photo.SizeBytes,
+        Sha256 = photo.Sha256,
+        Bytes = ValidJpeg,
+    };
 
     private static WorkTaskRequestPhotoPolicy CreatePolicy(int? maxPhotosPerRequest = null)
         => new(

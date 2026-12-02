@@ -77,6 +77,7 @@ public sealed partial class WorkTaskRequestPhotosTests
         var recoveredId = Guid.NewGuid();
         await InsertPhotoRowAsync(taskId, (assetId, "pending", crewOwner, PhotoExpiry.Future),
             (recoveredId, "recover.jpg", "image/jpeg", SampleJpegA));
+        await PreloadBlobAsync((taskId, recoveredId), ("recover.jpg", "image/jpeg", SampleJpegA));
         var recovered = await StagePhotoAsync(crew, (taskId, recoveredId), (assetId, "recover.jpg", "image/jpeg", SampleJpegA));
         recovered.StatusCode.Should().Be(HttpStatusCode.Created, await recovered.Content.ReadAsStringAsync());
 
@@ -91,6 +92,23 @@ public sealed partial class WorkTaskRequestPhotosTests
 
         (await StagePhotoAsync(crew, (Guid.NewGuid(), Guid.NewGuid()), (assetId, "over.jpg", "image/jpeg", SampleJpegA)))
             .StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+    }
+
+    private async Task PreloadBlobAsync((Guid TaskId, Guid PhotoId) ids, (string Filename, string ContentType, byte[] Bytes) file)
+    {
+        using var scope = _fixture.Services.CreateScope();
+        var storage = scope.ServiceProvider.GetRequiredService<ICloudFileStorage>();
+        await using var stream = new MemoryStream(file.Bytes, writable: false);
+        var uploaded = await storage.UploadIfMatchAsync(new FileUploadRequest
+        {
+            Content = stream,
+            FileName = file.Filename,
+            ContentType = file.ContentType,
+            SizeBytes = file.Bytes.Length,
+            ObjectKeyOverride = $"task-request-photos/{ids.TaskId:D}/{ids.PhotoId:D}",
+            EnableChunkedUpload = false,
+        }, null);
+        uploaded.Success.Should().BeTrue();
     }
 
     private async Task StageBatchAsync(HttpClient crew, (Guid TaskId, string AssetId) target, int count)

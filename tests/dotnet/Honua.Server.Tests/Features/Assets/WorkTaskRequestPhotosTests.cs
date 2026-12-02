@@ -12,9 +12,6 @@ using Honua.Server.Features.Assets;
 using Honua.Server.Tests.Features.Admin;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
-using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Assets;
 
@@ -37,7 +34,7 @@ public sealed partial class WorkTaskRequestPhotosTests : IAsyncLifetime
         0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
     ];
 
-    private readonly WebAppFixture _fixture = CreateAuthenticatedFixture();
+    private readonly WebAppFixture _fixture = AssetTestData.CreateAuthenticatedFixture();
     private Guid _profileId;
     private string _serviceId = null!;
     private IReadOnlyList<(string AssetId, double X)> _assets = [];
@@ -87,24 +84,24 @@ public sealed partial class WorkTaskRequestPhotosTests : IAsyncLifetime
         createdOne.StatusCode.Should().Be(HttpStatusCode.Created, await createdOne.Content.ReadAsStringAsync());
         createdTwo.StatusCode.Should().Be(HttpStatusCode.Created, await createdTwo.Content.ReadAsStringAsync());
 
-        var listOne = await crew.GetFromJsonAsync($"{TasksPath}/{taskOne}/request-photos", AssetsJsonContext.Default.WorkTaskRequestPhotoListResult);
-        var listTwo = await crew.GetFromJsonAsync($"{TasksPath}/{taskTwo}/request-photos", AssetsJsonContext.Default.WorkTaskRequestPhotoListResult);
+        var listOne = await crew.GetFromJsonAsync($"/api/v1/tasks/{taskOne}/request-photos", AssetsJsonContext.Default.WorkTaskRequestPhotoListResult);
+        var listTwo = await crew.GetFromJsonAsync($"/api/v1/tasks/{taskTwo}/request-photos", AssetsJsonContext.Default.WorkTaskRequestPhotoListResult);
         listOne!.Items.Should().ContainSingle().Which.PhotoId.Should().Be(photoOne);
         listTwo!.Items.Should().ContainSingle().Which.PhotoId.Should().Be(photoTwo);
         await AssertPhotoDownloadAsync(crew, (taskOne, photoOne), (assetId, SampleJpegA));
         await AssertPhotoDownloadAsync(crew, (taskTwo, photoTwo), (assetId, SamplePng));
-        (await crew.GetAsync($"{TasksPath}/{taskOne}/request-photos/{photoTwo}/content")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await crew.GetAsync($"/api/v1/tasks/{taskOne}/request-photos/{photoTwo}/content")).StatusCode.Should().Be(HttpStatusCode.NotFound);
         await AssertFeatureAttachmentsEmptyAsync(assetId);
     }
 
     private async Task AssertPhotoDownloadAsync(HttpClient client, (Guid TaskId, Guid PhotoId) ids, (string AssetId, byte[] Bytes) expected)
     {
-        var meta = await client.GetFromJsonAsync($"{TasksPath}/{ids.TaskId}/request-photos/{ids.PhotoId}", AssetsJsonContext.Default.WorkTaskRequestPhoto);
+        var meta = await client.GetFromJsonAsync($"/api/v1/tasks/{ids.TaskId}/request-photos/{ids.PhotoId}", AssetsJsonContext.Default.WorkTaskRequestPhoto);
         meta!.Status.Should().Be(WorkTaskRequestPhotoStatus.Claimed);
         meta.AssetId.Should().Be(expected.AssetId);
         meta.Sha256.Should().Be(Sha256(expected.Bytes));
 
-        var bytes = await client.GetAsync($"{TasksPath}/{ids.TaskId}/request-photos/{ids.PhotoId}/content");
+        var bytes = await client.GetAsync($"/api/v1/tasks/{ids.TaskId}/request-photos/{ids.PhotoId}/content");
         bytes.StatusCode.Should().Be(HttpStatusCode.OK);
         (await bytes.Content.ReadAsByteArrayAsync()).Should().Equal(expected.Bytes);
         bytes.Headers.CacheControl!.NoStore.Should().BeTrue();
@@ -267,31 +264,6 @@ public sealed partial class WorkTaskRequestPhotosTests : IAsyncLifetime
         (await TaskReceiptCountAsync()).Should().Be(0);
     }
 
-    private static WebAppFixture CreateAuthenticatedFixture() => new WebAppFixture()
-        .ConfigureWebHost(builder =>
-        {
-            builder.UseEnvironment("Test");
-            builder.UseSetting("HONUA_DEV_AUTH", "false");
-            builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);
-        })
-        .ConfigureServices(services =>
-        {
-            services.AddAuthentication()
-                .AddScheme<AuthenticationSchemeOptions, RlsClaimsTestAuthHandler>(RlsClaimsTestAuthHandler.SchemeName, _ => { })
-                .AddPolicyScheme("TestOrApiKey", "Test or API key", options =>
-                {
-                    options.ForwardDefaultSelector = context => context.Request.Headers.ContainsKey("X-API-Key")
-                        ? "ApiKey"
-                        : RlsClaimsTestAuthHandler.SchemeName;
-                });
-            services.PostConfigureAll<AuthenticationOptions>(options =>
-            {
-                options.DefaultAuthenticateScheme = "TestOrApiKey";
-                options.DefaultChallengeScheme = "TestOrApiKey";
-                options.DefaultScheme = "TestOrApiKey";
-            });
-        });
-
     private WorkTaskCreateRequest AssetRequest(Guid taskId, string assetId, Guid[]? photoIds = null) => new()
     {
         CommandId = Guid.NewGuid(),
@@ -321,7 +293,7 @@ public sealed partial class WorkTaskRequestPhotosTests : IAsyncLifetime
         ((string AssetId, string Filename, string ContentType, byte[] Bytes) Photo, (long? ExpectedSize, string? ExpectedSha256)? Overrides) spec)
     {
         using var body = BuildPhotoForm(spec.Photo, spec.Overrides);
-        return await client.PutAsync($"{TasksPath}/{ids.TaskId}/request-photos/{ids.PhotoId}", body);
+        return await client.PutAsync($"/api/v1/tasks/{ids.TaskId}/request-photos/{ids.PhotoId}", body);
     }
 
     private MultipartFormDataContent BuildPhotoForm(

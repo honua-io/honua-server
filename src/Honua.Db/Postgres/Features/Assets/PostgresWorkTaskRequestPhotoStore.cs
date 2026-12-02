@@ -217,24 +217,55 @@ internal sealed class PostgresWorkTaskRequestPhotoStore(
             && existing.SizeBytes == candidate.SizeBytes
             && string.Equals(existing.Sha256, candidate.Sha256, StringComparison.Ordinal);
 
+    private const string RequestQuotaSql = """
+        SELECT count(*), coalesce(sum(size_bytes), 0)::bigint
+        FROM honua.work_task_request_photos
+        WHERE task_id = @key
+          AND (status = 'claimed' OR (status IN ('pending', 'ready') AND expires_at > clock_timestamp()))
+        """;
+
+    private const string PrincipalQuotaSql = """
+        SELECT count(*), coalesce(sum(size_bytes), 0)::bigint
+        FROM honua.work_task_request_photos
+        WHERE owner_subject = @key
+          AND status IN ('pending', 'ready')
+          AND expires_at > clock_timestamp()
+        """;
+
+    private readonly record struct ActiveQuotaQuery(string Sql, NpgsqlDbType KeyType, object KeyValue);
+
     private static async Task<WorkTaskRequestPhotoReservation?> CheckNewPhotoConflictsAsync(
         NpgsqlTransaction transaction,
         WorkTaskRequestPhoto photo,
         CancellationToken cancellationToken)
     {
-        await using (var taskCheck = new NpgsqlCommand(
-            "SELECT 1 FROM honua.work_tasks WHERE task_id = @task_id",
-            transaction.Connection,
-            transaction))
+        if (await TaskExistsAsync(transaction, photo.TaskId, cancellationToken).ConfigureAwait(false))
         {
-            taskCheck.Parameters.AddWithValue("task_id", NpgsqlDbType.Uuid, photo.TaskId);
-            if (await taskCheck.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not null)
-            {
-                return new(WorkTaskRequestPhotoReservationOutcome.Conflict,
-                    Reason: "Cannot stage new request photos for a task that already exists.");
-            }
+            return new(WorkTaskRequestPhotoReservationOutcome.Conflict,
+                Reason: "Cannot stage new request photos for a task that already exists.");
         }
 
+        return await HasConflictingTaskScopeAsync(transaction, photo, cancellationToken).ConfigureAwait(false)
+            ? new(WorkTaskRequestPhotoReservationOutcome.Conflict,
+                Reason: "The prospective task ID is already bound to another principal or asset scope.")
+            : null;
+    }
+
+    private static async Task<bool> TaskExistsAsync(NpgsqlTransaction transaction, Guid taskId, CancellationToken cancellationToken)
+    {
+        await using var taskCheck = new NpgsqlCommand(
+            "SELECT 1 FROM honua.work_tasks WHERE task_id = @task_id",
+            transaction.Connection,
+            transaction);
+        taskCheck.Parameters.AddWithValue("task_id", NpgsqlDbType.Uuid, taskId);
+        return await taskCheck.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not null;
+    }
+
+    private static async Task<bool> HasConflictingTaskScopeAsync(
+        NpgsqlTransaction transaction,
+        WorkTaskRequestPhoto photo,
+        CancellationToken cancellationToken)
+    {
         await using var scopeCheck = new NpgsqlCommand(
             """
             SELECT owner_subject, service_id, profile_id, asset_id
@@ -249,17 +280,13 @@ internal sealed class PostgresWorkTaskRequestPhotoStore(
         await using var reader = await scopeCheck.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            return null;
+            return false;
         }
 
-        var sameScope = string.Equals(reader.GetString(0), photo.OwnerSubject, StringComparison.Ordinal)
-            && string.Equals(reader.GetString(1), photo.ServiceId, StringComparison.Ordinal)
-            && reader.GetGuid(2) == photo.ProfileId
-            && string.Equals(reader.GetString(3), photo.AssetId, StringComparison.Ordinal);
-        return sameScope
-            ? null
-            : new(WorkTaskRequestPhotoReservationOutcome.Conflict,
-                Reason: "The prospective task ID is already bound to another principal or asset scope.");
+        return !string.Equals(reader.GetString(0), photo.OwnerSubject, StringComparison.Ordinal)
+            || !string.Equals(reader.GetString(1), photo.ServiceId, StringComparison.Ordinal)
+            || reader.GetGuid(2) != photo.ProfileId
+            || !string.Equals(reader.GetString(3), photo.AssetId, StringComparison.Ordinal);
     }
 
     private static async Task<WorkTaskRequestPhotoReservation?> CheckQuotasAsync(
@@ -269,15 +296,8 @@ internal sealed class PostgresWorkTaskRequestPhotoStore(
     {
         var (photo, limits) = request;
         var (requestCount, requestBytes) = await CountActiveAsync(
-            transaction,
-            """
-            SELECT count(*), coalesce(sum(size_bytes), 0)::bigint
-            FROM honua.work_task_request_photos
-            WHERE task_id = @key
-              AND (status = 'claimed' OR (status IN ('pending', 'ready') AND expires_at > clock_timestamp()))
-            """,
-            ("key", NpgsqlDbType.Uuid, photo.TaskId),
-            cancellationToken).ConfigureAwait(false);
+            transaction, new ActiveQuotaQuery(RequestQuotaSql, NpgsqlDbType.Uuid, photo.TaskId), cancellationToken)
+            .ConfigureAwait(false);
         if (requestCount >= limits.MaxPhotosPerRequest || requestBytes + photo.SizeBytes > limits.MaxBytesPerRequest)
         {
             return new(WorkTaskRequestPhotoReservationOutcome.RequestLimitExceeded,
@@ -285,16 +305,8 @@ internal sealed class PostgresWorkTaskRequestPhotoStore(
         }
 
         var (ownerCount, ownerBytes) = await CountActiveAsync(
-            transaction,
-            """
-            SELECT count(*), coalesce(sum(size_bytes), 0)::bigint
-            FROM honua.work_task_request_photos
-            WHERE owner_subject = @key
-              AND status IN ('pending', 'ready')
-              AND expires_at > clock_timestamp()
-            """,
-            ("key", NpgsqlDbType.Text, photo.OwnerSubject),
-            cancellationToken).ConfigureAwait(false);
+            transaction, new ActiveQuotaQuery(PrincipalQuotaSql, NpgsqlDbType.Text, photo.OwnerSubject), cancellationToken)
+            .ConfigureAwait(false);
         if (ownerCount >= limits.MaxStagedPhotosPerPrincipal || ownerBytes + photo.SizeBytes > limits.MaxStagedBytesPerPrincipal)
         {
             return new(WorkTaskRequestPhotoReservationOutcome.StagingQuotaExceeded,
@@ -306,12 +318,11 @@ internal sealed class PostgresWorkTaskRequestPhotoStore(
 
     private static async Task<(long Count, long TotalBytes)> CountActiveAsync(
         NpgsqlTransaction transaction,
-        string sql,
-        (string Name, NpgsqlDbType Type, object Value) parameter,
+        ActiveQuotaQuery query,
         CancellationToken cancellationToken)
     {
-        await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
-        command.Parameters.AddWithValue(parameter.Name, parameter.Type, parameter.Value);
+        await using var command = new NpgsqlCommand(query.Sql, transaction.Connection, transaction);
+        command.Parameters.AddWithValue("key", query.KeyType, query.KeyValue);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
             ? (reader.GetInt64(0), reader.GetInt64(1))

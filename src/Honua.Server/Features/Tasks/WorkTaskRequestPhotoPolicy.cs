@@ -161,28 +161,35 @@ internal sealed class WorkTaskRequestPhotoPolicy(
             return (null, readError);
         }
 
-        if (bytes!.Length != upload.ExpectedSizeBytes)
+        return VerifyPhotoIntegrity(upload, (filename, contentType, bytes!, sha256!));
+    }
+
+    private static (ValidatedPhotoContent? Content, AssetFieldError? Error) VerifyPhotoIntegrity(
+        StagedPhotoUpload upload,
+        (string Filename, string ContentType, byte[] Bytes, string Sha256) actual)
+    {
+        if (actual.Bytes.Length != upload.ExpectedSizeBytes)
         {
             return (null, new AssetFieldError("expectedSizeBytes", "The uploaded photo byte count does not match expectedSizeBytes."));
         }
 
-        if (!string.Equals(sha256, upload.ExpectedSha256, StringComparison.Ordinal))
+        if (!string.Equals(actual.Sha256, upload.ExpectedSha256, StringComparison.Ordinal))
         {
             return (null, new AssetFieldError("sha256", "The uploaded photo content does not match the declared SHA-256 digest."));
         }
 
-        if (!MatchesImageMagicBytes(bytes, contentType))
+        if (!MatchesImageMagicBytes(actual.Bytes, actual.ContentType))
         {
             return (null, new AssetFieldError("file", "The uploaded bytes are not a valid image matching the declared media type."));
         }
 
         return (new ValidatedPhotoContent
         {
-            Filename = filename,
-            ContentType = contentType,
-            SizeBytes = bytes.Length,
-            Sha256 = sha256!,
-            Bytes = bytes,
+            Filename = actual.Filename,
+            ContentType = actual.ContentType,
+            SizeBytes = actual.Bytes.Length,
+            Sha256 = actual.Sha256,
+            Bytes = actual.Bytes,
         }, null);
     }
 

@@ -8,23 +8,11 @@ namespace Honua.Server.Features.Tasks;
 
 internal sealed class WorkTaskRequestPhotoCleanup(IWorkTaskRequestPhotoStore photos, ICloudFileStorage storage)
 {
-    public async Task<int> RunAsync(CancellationToken cancellationToken)
-    {
-        var expired = await photos.ScheduleCleanupAsync(cancellationToken).ConfigureAwait(false);
-        var removed = 0;
-        foreach (var photo in expired)
-        {
-            if (await storage.DeleteAsync(photo.BlobKey, cancellationToken).ConfigureAwait(false))
-            {
-                await photos.MarkCleanedAsync(photo.PhotoId, cancellationToken).ConfigureAwait(false);
-                removed++;
-            }
-            else if (!await storage.ExistsAsync(photo.BlobKey, cancellationToken).ConfigureAwait(false))
-            {
-                await photos.MarkCleanedAsync(photo.PhotoId, cancellationToken).ConfigureAwait(false);
-            }
-        }
-
-        return removed;
-    }
+    public Task<int> RunAsync(CancellationToken cancellationToken)
+        => TaskEvidenceCleanup.RunAsync(
+            storage,
+            (async ct => [.. (await photos.ScheduleCleanupAsync(ct).ConfigureAwait(false))
+                .Select(static item => new ExpiredTaskBlob(item.PhotoId, item.BlobKey))],
+             photos.MarkCleanedAsync),
+            cancellationToken);
 }
