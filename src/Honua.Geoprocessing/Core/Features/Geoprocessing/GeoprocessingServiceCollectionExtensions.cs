@@ -2,10 +2,12 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics.CodeAnalysis;
+using System.Net;
 using Honua.ControlPlane;
 using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Geoprocessing.Abstractions;
+using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Orchestration.Abstractions;
 using Honua.FileStorage;
 using Honua.Geoprocessing.CustomCode;
@@ -23,6 +25,10 @@ namespace Honua.Geoprocessing;
 
 internal static class GeoprocessingServiceCollectionExtensions
 {
+    private static readonly PinnedDnsFailureMessages InferencePinnedFailures = new(
+        "Imagery inference host resolves to a private, loopback, or unresolvable network address, which is not allowed.",
+        "Unable to establish a connection to the imagery inference host.");
+
     private static readonly string[] RemoteSourceProcessIds =
     [
         "source.honua-layer",
@@ -199,9 +205,11 @@ internal static class GeoprocessingServiceCollectionExtensions
         // supported backend in this build.
         services.AddAiExecutionAdmission(configuration);
 
+        var inferenceSection = configuration.GetSection(Inference.ImageryInferenceOptions.SectionName);
         services
             .AddOptions<Inference.ImageryInferenceOptions>()
-            .Bind(configuration.GetSection(Inference.ImageryInferenceOptions.SectionName));
+            .Bind(inferenceSection);
+        var pinInferenceOutboundDns = inferenceSection.GetValue("PinOutboundDns", defaultValue: false);
         // Timeout.InfiniteTimeSpan is deliberate: HttpClient's 100s default would
         // cancel long-running inference well before the configured TimeoutSeconds
         // (default 300, up to 3600) and the adapter would then misreport that the
@@ -210,13 +218,16 @@ internal static class GeoprocessingServiceCollectionExtensions
         services
             .AddHttpClient(Inference.HttpImageryInferenceClient.HttpClientName)
             .ConfigureHttpClient(client => client.Timeout = Timeout.InfiniteTimeSpan)
-            // AllowAutoRedirect = false is a SECURITY control, not a preference: a
-            // 307/308 from an https endpoint preserves the POST body, so following
-            // it to an http destination would resend the API key and the entire
-            // source raster in plaintext, sailing straight past the one-time
-            // scheme check the adapter performs on the configured endpoint.
-            .ConfigurePrimaryHttpMessageHandler(
-                () => new HttpClientHandler { AllowAutoRedirect = false });
+            // AllowAutoRedirect = false and UseProxy = false are SECURITY controls: a
+            // 307/308 or inherited environment proxy could redirect the API key and source
+            // raster away from the configured endpoint. Optional PinOutboundDns adds
+            // connect-time public IP pinning via PinnedDnsConnector.
+            .ConfigurePrimaryHttpMessageHandler(() => pinInferenceOutboundDns
+                ? new PinnedDnsConnector(
+                        static (host, cancellationToken) => Dns.GetHostAddressesAsync(host, cancellationToken),
+                        InferencePinnedFailures)
+                    .CreateHandler(maxConnectionsPerServer: int.MaxValue)
+                : PinnedDnsConnector.CreateDirectHandler());
         services.TryAddSingleton<Inference.HttpImageryInferenceClient>();
         Register<ImageryInferenceJobExecutor>(services);
 

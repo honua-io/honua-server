@@ -54,6 +54,15 @@ public sealed class PinnedDnsConnector(
             ConnectCallback = ConnectAsync,
         };
 
+    // Disables redirects and proxy inheritance without pinning DNS, for operator-configured endpoints
+    // that may legitimately target local or private inference hosts.
+    public static SocketsHttpHandler CreateDirectHandler()
+        => new()
+        {
+            AllowAutoRedirect = false,
+            UseProxy = false,
+        };
+
     public async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);

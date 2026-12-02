@@ -22,6 +22,9 @@ public sealed class StudioAiProxyConfiguration
 
     public bool Enabled { get; set; }
 
+    // Opt-in connect-time public IP pinning via PinnedDnsConnector (blocks private/loopback hosts).
+    public bool PinOutboundDns { get; set; }
+
     public string DefaultProvider { get; set; } = string.Empty;
 
     // The default leaves headroom for about 17 KB of Studio tool definitions plus a growing transcript.

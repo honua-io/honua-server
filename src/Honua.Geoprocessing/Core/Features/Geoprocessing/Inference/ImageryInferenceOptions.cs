@@ -26,5 +26,8 @@ internal sealed class ImageryInferenceOptions
 
     public int TimeoutSeconds { get; set; } = 300;
 
+    // Opt-in connect-time public IP pinning via PinnedDnsConnector (blocks private/loopback hosts).
+    public bool PinOutboundDns { get; set; }
+
     public bool IsConfigured => !string.IsNullOrWhiteSpace(Provider);
 }
