@@ -172,7 +172,7 @@ public sealed class StudioAiProxyConfigurationTests
     }
 
     [UnitTest]
-    public void AddStudioAiProxy_ProviderHttpClient_DoesNotFollowRedirects()
+    public void AddStudioAiProxy_ProviderHttpClient_DoesNotFollowRedirectsOrInheritProxy()
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -185,8 +185,42 @@ public sealed class StudioAiProxyConfigurationTests
             handler = delegating.InnerHandler!;
         }
 
-        handler.Should().BeOfType<HttpClientHandler>()
-            .Which.AllowAutoRedirect.Should().BeFalse();
+        var sockets = handler.Should().BeOfType<SocketsHttpHandler>().Subject;
+        sockets.AllowAutoRedirect.Should().BeFalse();
+        sockets.UseProxy.Should().BeFalse();
+        sockets.ConnectCallback.Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task AddStudioAiProxy_WhenPinOutboundDnsEnabled_ConfiguresPinnedDnsConnectorAndRejectsLoopback()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["StudioAiProxy:PinOutboundDns"] = "true",
+            })
+            .Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddStudioAiProxy(configuration);
+        using var provider = services.BuildServiceProvider();
+        var handler = provider.GetRequiredService<IHttpMessageHandlerFactory>()
+            .CreateHandler("studio-ai-proxy");
+        while (handler is DelegatingHandler delegating)
+        {
+            handler = delegating.InnerHandler!;
+        }
+
+        var sockets = handler.Should().BeOfType<SocketsHttpHandler>().Subject;
+        sockets.AllowAutoRedirect.Should().BeFalse();
+        sockets.UseProxy.Should().BeFalse();
+        sockets.ConnectCallback.Should().NotBeNull();
+
+        using var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient("studio-ai-proxy");
+        var act = () => client.GetAsync(new Uri("http://127.0.0.1:1/"));
+
+        await act.Should().ThrowAsync<HttpRequestException>()
+            .WithMessage("*private, loopback, or unresolvable*");
     }
 
     [UnitTest]
@@ -341,6 +375,56 @@ public sealed class StudioAiProxyConfigurationTests
 
         result.Failed.Should().BeTrue();
         result.FailureMessage.Should().Contain("must be a secret reference, not inline key material");
+    }
+
+    [UnitTest]
+    public void Validate_AllowedModelsContainingDefaultModel_Succeeds()
+    {
+        var options = ConfigWith("claude", new StudioAiProxyProviderOptions
+        {
+            Kind = StudioAiProxyConfiguration.AnthropicKind,
+            Endpoint = "https://api.anthropic.com",
+            Model = "claude-sonnet-4-5",
+            AllowedModels = ["claude-sonnet-4-5", "claude-haiku-4-5"]
+        });
+
+        var result = new StudioAiProxyConfigurationValidator().Validate(name: null, options);
+
+        result.Succeeded.Should().BeTrue(result.FailureMessage);
+    }
+
+    [UnitTest]
+    public void Validate_AllowedModelsWithBlankEntry_Fails()
+    {
+        var options = ConfigWith("claude", new StudioAiProxyProviderOptions
+        {
+            Kind = StudioAiProxyConfiguration.AnthropicKind,
+            Endpoint = "https://api.anthropic.com",
+            Model = "claude-sonnet-4-5",
+            AllowedModels = ["claude-sonnet-4-5", " "]
+        });
+
+        var result = new StudioAiProxyConfigurationValidator().Validate(name: null, options);
+
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("AllowedModels");
+    }
+
+    [UnitTest]
+    public void Validate_AllowedModelsExcludingDefaultModel_Fails()
+    {
+        var options = ConfigWith("claude", new StudioAiProxyProviderOptions
+        {
+            Kind = StudioAiProxyConfiguration.AnthropicKind,
+            Endpoint = "https://api.anthropic.com",
+            Model = "claude-sonnet-4-5",
+            AllowedModels = ["claude-haiku-4-5"]
+        });
+
+        var result = new StudioAiProxyConfigurationValidator().Validate(name: null, options);
+
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("AllowedModels");
     }
 
     private static StudioAiProxyConfiguration ConfigWith(string name, StudioAiProxyProviderOptions provider) => new()

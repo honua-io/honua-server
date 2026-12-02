@@ -61,8 +61,7 @@ internal sealed partial class OperationHumanApprovalAuthority
             operation.Audit.TenantId, CoordinatedReleaseApprovalBinding.ComputePlanHash(operation, gate), null,
             principal => PlatformDeployAuthority.IsAuthorized(principal, tenantOptions)
                 && OperationApprovalAuthorization.PermitsOperationScope(principal, new OperationApprovalScopeRequest(kind)),
-            requestedBy,
-            IsAgentInitiatedWorkflow(operation, requestedBy));
+            requestedBy);
     }
 
     private static void ValidateGateTarget(WorkflowOperationRecord operation, CoordinatedReleaseStep gate)

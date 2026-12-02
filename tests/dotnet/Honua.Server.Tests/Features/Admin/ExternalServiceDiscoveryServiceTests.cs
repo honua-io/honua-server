@@ -148,6 +148,34 @@ public sealed class ExternalServiceDiscoveryServiceTests
         ], options => options.WithStrictOrdering());
     }
 
+    [UnitTest]
+    public async Task DiscoverAsync_WithDeeplyNestedWfsCapabilitiesXml_RejectsExcessiveDepth()
+    {
+        var depth = Honua.Core.Features.Infrastructure.Validation.RemoteXmlDocumentParser.DefaultMaxElementDepth + 10;
+        var nested = string.Concat(Enumerable.Repeat("<a>", depth))
+            + "leaf"
+            + string.Concat(Enumerable.Repeat("</a>", depth));
+        var responses = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["https://wfs.example.test/geoserver/wfs?service=WFS&request=GetCapabilities"] =
+                $"<?xml version=\"1.0\" encoding=\"UTF-8\"?><WFS_Capabilities>{nested}</WFS_Capabilities>"
+        };
+        using var factory = new StubHttpClientFactory(responses);
+        var service = new ExternalServiceDiscoveryService(
+            factory,
+            new AllowingNetworkGuard(),
+            NullLogger<ExternalServiceDiscoveryService>.Instance);
+
+        var act = () => service.DiscoverAsync(new ExternalServiceDiscoveryRequest
+        {
+            Url = "https://wfs.example.test/geoserver/wfs?SERVICE=WFS&REQUEST=GetCapabilities",
+            TimeoutSeconds = 5
+        });
+
+        await act.Should().ThrowAsync<ExternalServiceDiscoveryRemoteException>()
+            .WithMessage("*not valid XML*");
+    }
+
     internal static Dictionary<string, string> AllDiscoveryResponses()
     {
         var responses = GeoServicesFeatureServerResponses();

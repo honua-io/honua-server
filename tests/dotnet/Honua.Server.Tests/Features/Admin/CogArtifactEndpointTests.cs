@@ -310,6 +310,7 @@ public sealed class CogArtifactEndpointTests : IAsyncLifetime
     [Endpoint("GET /api/v1/rasters/cog/{*artifactId}")]
     [Endpoint("HEAD /api/v1/rasters/cog/{*artifactId}")]
     [Operation(Operations.Security)]
+    [SecurityTest]
     public async Task CogProxy_SourceBecomesRestricted_AnonymousReadIsUnauthorizedBeforeBytesOrHeaders(
         string method, bool range, bool restrictService)
     {

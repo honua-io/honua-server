@@ -530,7 +530,9 @@ internal sealed class InputValidationMiddleware
             return InputValidationResult.Invalid($"XSS attempt detected in {parameter.ParamType} parameter '{parameter.Name}'");
         }
 
-        if (_options.DetectCommandInjection && _commandInjectionPattern.IsMatch(value))
+        if (_options.DetectCommandInjection &&
+            !InputValidationRules.ShouldSkipCommandInspection(parameter) &&
+            _commandInjectionPattern.IsMatch(value))
         {
             return InputValidationResult.Invalid($"Command injection attempt detected in {parameter.ParamType} parameter '{parameter.Name}'");
         }

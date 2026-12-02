@@ -30,6 +30,7 @@ public sealed class SpatialAnalyticsAuthorizationTests : IAsyncLifetime
     [Operation(Operations.Security)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryBufferAggregate")]
     [Endpoint("POST /ogc/features/collections/{collectionId}/buffer-aggregate")]
+    [SecurityTest]
     public Task BufferAggregate_ProtectedLayer_AnonymousRequestIsUnauthorized(string path)
         => AssertProtectedLayerPostAsync(path);
 
@@ -39,6 +40,7 @@ public sealed class SpatialAnalyticsAuthorizationTests : IAsyncLifetime
     [Operation(Operations.Security)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryClusters")]
     [Endpoint("POST /ogc/features/collections/{collectionId}/clusters")]
+    [SecurityTest]
     public Task Clustering_ProtectedLayer_AnonymousRequestIsUnauthorized(string path)
         => AssertProtectedLayerPostAsync(path);
 
@@ -48,6 +50,7 @@ public sealed class SpatialAnalyticsAuthorizationTests : IAsyncLifetime
     [Operation(Operations.Security)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryDensity")]
     [Endpoint("POST /ogc/features/collections/{collectionId}/density")]
+    [SecurityTest]
     public Task Density_ProtectedLayer_AnonymousRequestIsUnauthorized(string path)
         => AssertProtectedLayerPostAsync(path);
 
@@ -57,6 +60,7 @@ public sealed class SpatialAnalyticsAuthorizationTests : IAsyncLifetime
     [Operation(Operations.Security)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/spatialJoin")]
     [Endpoint("POST /ogc/features/collections/{collectionId}/spatial-join")]
+    [SecurityTest]
     public Task SpatialJoin_ProtectedLayer_AnonymousRequestIsUnauthorized(string path)
         => AssertProtectedLayerPostAsync(path);
 
@@ -69,6 +73,7 @@ public sealed class SpatialAnalyticsAuthorizationTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Security)]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryH3")]
+    [SecurityTest]
     public async Task H3_ProtectedLayer_AnonymousRequestIsUnauthorized()
     {
         RestrictLayer();
@@ -82,6 +87,7 @@ public sealed class SpatialAnalyticsAuthorizationTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Security)]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryH3")]
+    [SecurityTest]
     public async Task H3_ReaderFromAnotherLayer_IsForbidden()
     {
         using var factory = ServiceRbacTestFixture.CreateFactory(() => new RbacTestLayerCatalog(

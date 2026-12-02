@@ -187,9 +187,12 @@ public sealed partial class FeatureStreamEndpointsTests
 
     // The cases on this variant never append to its store, so the fixed retention
     // window and the features:60 head stay the same for every case that shares it.
+    // Disable the Postgres realtime relay so writes from concurrent tests never
+    // broadcast unrelated feature-change frames onto this fake-store host.
     private static WebAppFixture CreateRetentionWindowFixture()
         => new WebAppFixture()
             .ReplaceService<ILicenseEntitlementService>(new TestLicenseEntitlementService(HonuaEdition.Pro))
             .ReplaceService<IFeatureChangeEventStore>(FakeFeatureChangeEventStore.WithRetentionWindow(
-                FeatureChangeRetentionWindow.Retained(currentCursor: 60, oldestRetainedCursor: 50)));
+                FeatureChangeRetentionWindow.Retained(currentCursor: 60, oldestRetainedCursor: 50)))
+            .WithoutRealtimeRelay();
 }

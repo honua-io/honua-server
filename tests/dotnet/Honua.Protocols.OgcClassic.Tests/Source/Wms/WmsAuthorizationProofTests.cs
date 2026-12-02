@@ -72,6 +72,7 @@ public sealed class WmsAuthorizationProofTests : OgcClassicAuthorizationProofTes
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
     [Endpoint("GET /ogc/services/{serviceId}/wms")]
     [InterfaceOperation(TestProtocols.Wms13, "GetCapabilities")]
+    [SecurityTest]
     public async Task Wms_GetCapabilities_EmptyService_RejectsAnonymousAndForbiddenCallers(string version, string route)
     {
         var snapshot = Fixture.GetCurrentV2GraphSnapshot();

@@ -35,6 +35,7 @@ public sealed class TerrainAuthorizationTests : IAsyncLifetime
     [Endpoint("GET /terrain/{datasetId}/{z}/{x}/{y}.png")]
     [Endpoint("GET /terrain/{datasetId}/layer.json")]
     [Endpoint("GET /terrain/{datasetId}/{z}/{x}/{y}.terrain")]
+    [SecurityTest]
     public async Task GetTerrain_ProtectedDataset_WithoutCredentials_IsDeniedWithoutTerrainData(string path)
     {
         await using var heldRasters = await TerrainTestRasters.HoldFullWorldAsync(_fixture, 321);

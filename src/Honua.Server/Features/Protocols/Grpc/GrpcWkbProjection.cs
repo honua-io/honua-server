@@ -17,9 +17,12 @@ internal static class GrpcWkbProjection
     private const uint EwkbSrid = 0x20000000;
 
     // A negative precision leaves coordinates unrounded, like the absent precision limit.
-    public static Proto.Geometry? Project(ReadOnlySpan<byte> wkb, int precision)
+    public static Proto.Geometry? Project(
+        ReadOnlySpan<byte> wkb,
+        int precision,
+        CoordinateEncoding encoding = CoordinateEncoding.PerVertex)
     {
-        var reader = new Reader(wkb, precision);
+        var reader = new Reader(wkb, precision, encoding);
         try
         {
             var geometry = reader.ReadGeometry();
@@ -36,7 +39,7 @@ internal static class GrpcWkbProjection
 
     private readonly record struct ReadSequence(Proto.CoordinateSequence Sequence, (double X, double Y) First, (double X, double Y) Last);
 
-    private ref struct Reader(ReadOnlySpan<byte> data, int precision)
+    private ref struct Reader(ReadOnlySpan<byte> data, int precision, CoordinateEncoding encoding)
     {
         private ReadOnlySpan<byte> _rest = data;
         private bool _little;
@@ -132,6 +135,13 @@ internal static class GrpcWkbProjection
                 return null;
             }
 
+            return encoding == CoordinateEncoding.PackedOrdinates
+                ? ReadPackedCoordinates(count)
+                : ReadPerVertexCoordinates(count);
+        }
+
+        private ReadSequence ReadPerVertexCoordinates(int count)
+        {
             var sequence = new Proto.CoordinateSequence { Coords = { Capacity = count } };
             (double X, double Y) first = default, last = default;
             for (var i = 0; i < count; i++)
@@ -142,6 +152,46 @@ internal static class GrpcWkbProjection
             }
 
             return new ReadSequence(sequence, first, last);
+        }
+
+        private ReadSequence ReadPackedCoordinates(int count)
+        {
+            var stride = 2 + (_hasZ ? 1 : 0) + (_hasM ? 1 : 0);
+            var sequence = new Proto.CoordinateSequence
+            {
+                Stride = (uint)stride,
+                HasZ = _hasZ,
+                HasM = _hasM,
+                Ordinates = { Capacity = count * stride },
+            };
+            (double X, double Y) first = default, last = default;
+            for (var i = 0; i < count; i++)
+            {
+                last = AppendPackedVertex(sequence);
+                first = i == 0 ? last : first;
+            }
+
+            return new ReadSequence(sequence, first, last);
+        }
+
+        private (double X, double Y) AppendPackedVertex(Proto.CoordinateSequence sequence)
+        {
+            var raw = (X: ReadDouble(), Y: ReadDouble());
+            sequence.Ordinates.Add(Round(raw.X));
+            sequence.Ordinates.Add(Round(raw.Y));
+            if (_hasZ)
+            {
+                var z = ReadDouble();
+                sequence.Ordinates.Add(double.IsNaN(z) ? z : Round(z));
+            }
+
+            if (_hasM)
+            {
+                var m = ReadDouble();
+                sequence.Ordinates.Add(double.IsNaN(m) ? m : Round(m));
+            }
+
+            return raw;
         }
 
         private (Proto.Coordinate Coordinate, (double X, double Y) Raw) ReadCoordinate()

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text;
+using System.Xml;
 using Honua.Core.Features.FileImport.Services;
 using NetTopologySuite.Geometries;
 
@@ -180,5 +181,68 @@ public sealed class GpxFormatReaderTests
         features.Should().ContainSingle();
         features[0].Attributes["name"].Should().Be("Summit");
         features[0].Attributes["ele"].Should().Be("1234");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_DeeplyNestedExtensions_ThrowsXmlException()
+    {
+        var depth = BoundedXmlCoordinateTextReader.MaxXmlDepth + 5;
+        var nested = string.Concat(Enumerable.Repeat("<n>", depth))
+            + "leaf"
+            + string.Concat(Enumerable.Repeat("</n>", depth));
+        var gpx = $"""
+            <?xml version="1.0"?>
+            <gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1">
+            <wpt lat="10.0" lon="20.0"><extensions>{nested}</extensions></wpt>
+            </gpx>
+            """;
+
+        var act = () => ReadAsync(gpx);
+
+        await act.Should().ThrowAsync<XmlException>().WithMessage("*nesting depth*");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_ExceedingMaxCharactersInDocument_ThrowsXmlException()
+    {
+        var payload = new string('a', 2_048);
+        var gpx = $"""
+            <?xml version="1.0"?>
+            <gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1">
+            <wpt lat="10.0" lon="20.0"><name>{payload}</name></wpt>
+            </gpx>
+            """;
+
+        var act = async () =>
+        {
+            await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(gpx));
+            var limits = new GpxFormatReader.GpxReaderLimits(MaxCharactersInDocument: 512, MaxXmlDepth: 64);
+            var collected = new List<NetTopologySuite.Features.IFeature>();
+            await foreach (var feature in GpxFormatReader.ReadStreamingAsync(stream, limits, CancellationToken.None))
+            {
+                collected.Add(feature);
+            }
+        };
+
+        await act.Should().ThrowAsync<XmlException>();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_DtdDeclaration_ThrowsXmlException()
+    {
+        const string gpx = """
+            <?xml version="1.0"?>
+            <!DOCTYPE gpx [<!ENTITY x "hello">]>
+            <gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1">
+            <wpt lat="10.0" lon="20.0"><name>Test</name></wpt>
+            </gpx>
+            """;
+
+        var act = () => ReadAsync(gpx);
+
+        await act.Should().ThrowAsync<XmlException>();
     }
 }

@@ -50,6 +50,7 @@ public sealed class ImageServerHttpAuthorizationTests
     [Endpoint("GET /rest/services/{id}/ImageServer/getSamples")]
     [Endpoint("GET /rest/services/{id}/ImageServer/tile/{level}/{row}/{col}")]
     [Endpoint("GET /rest/services/{id}/ImageServer/WMTS")]
+    [SecurityTest]
     public async Task RestrictedImagery_AnonymousAndUnentitledCallers_ReceiveNoPixels()
     {
         var fixture = new WebAppFixture()

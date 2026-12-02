@@ -75,7 +75,7 @@ public sealed class StudioAiHttpPreparationTests
         var messages = new List<StudioAiMessage> { new() { Role = StudioAiRole.User, Content = "original input" } };
         using var schema = JsonDocument.Parse("{\"type\":\"object\",\"description\":\"original schema\"}");
         var tools = new List<StudioAiToolDefinition> { new() { Name = "original_tool", InputSchema = schema.RootElement } };
-        var request = new StudioAiChatRequest { Messages = messages, Tools = tools, MaxTokens = 8192 };
+        var request = new StudioAiChatRequest { Messages = messages, Tools = tools, MaxTokens = 2048 };
         using var handler = new CapturingHandler(kind);
         using var client = new HttpClient(handler);
         var factory = Substitute.For<IHttpClientFactory>();
@@ -100,8 +100,38 @@ public sealed class StudioAiHttpPreparationTests
         handler.Destination.Should().Be("https://original.invalid" + (kind == "openai" ? "/chat/completions" : "/v1/messages"));
         using var body = JsonDocument.Parse(handler.Body!);
         body.RootElement.GetProperty("model").GetString().Should().Be("original-model");
-        body.RootElement.GetProperty("max_tokens").GetInt32().Should().Be(8192, "a permitted override is not clamped to the configured default");
+        body.RootElement.GetProperty("max_tokens").GetInt32().Should().Be(2048, "a permitted override within the provider ceiling is preserved without drifting to later options");
         handler.Body.Should().Contain("original input").And.Contain("original_tool").And.Contain("original schema").And.NotContain("later input");
+    }
+
+    [UnitTheory]
+    [InlineData("openai")]
+    [InlineData("anthropic")]
+    public async Task PrepareChatAsync_CallerMaxTokensExceedsProviderCeiling_ClampsSerializedPayload(string kind)
+    {
+        var config = HttpConfig(kind);
+        config.Providers["original"].ApiKey = "fixture-key";
+        config.Providers["original"].ApiKeyFromEnvironment = true;
+        config.Providers["original"].MaxTokens = 2048;
+        var request = new StudioAiChatRequest
+        {
+            Messages = [new() { Role = StudioAiRole.User, Content = "hello" }],
+            MaxTokens = 16384
+        };
+        using var handler = new CapturingHandler(kind);
+        using var client = new HttpClient(handler);
+        var factory = Substitute.For<IHttpClientFactory>();
+        factory.CreateClient(Arg.Any<string>()).Returns(client);
+        var service = Service(config, Adapter(kind, factory), new RecordingAiAdmission());
+
+        await using var prepared = await service.PrepareChatAsync(request, RecordingAiAdmission.Context(), default);
+        var events = new List<StudioAiChatEvent>();
+        await foreach (var evt in service.StreamPreparedChatAsync(prepared, new(), default)) events.Add(evt);
+
+        events.Should().Contain(evt => evt.Type == StudioAiChatEventType.MessageStop);
+        handler.Sends.Should().Be(1);
+        using var body = JsonDocument.Parse(handler.Body!);
+        body.RootElement.GetProperty("max_tokens").GetInt32().Should().Be(2048);
     }
 
     [UnitTest]

@@ -22,6 +22,9 @@ public sealed class StudioAiProxyConfiguration
 
     public bool Enabled { get; set; }
 
+    // Opt-in connect-time public IP pinning via PinnedDnsConnector (blocks private/loopback hosts).
+    public bool PinOutboundDns { get; set; }
+
     public string DefaultProvider { get; set; } = string.Empty;
 
     // The default leaves headroom for about 17 KB of Studio tool definitions plus a growing transcript.
@@ -73,6 +76,9 @@ public sealed class StudioAiProxyProviderOptions
     public string Endpoint { get; set; } = string.Empty;
 
     public string Model { get; set; } = string.Empty;
+
+    // Optional model allowlist; when non-empty, both default and caller-overridden models must match.
+    public List<string> AllowedModels { get; set; } = [];
 
     public string Region { get; set; } = string.Empty;
 
@@ -219,6 +225,7 @@ public sealed class StudioAiProxyConfigurationValidator : ConfigurationValidator
 
         ValidateRange(provider.TimeoutSeconds, 5, 600, $"{prefix}:TimeoutSeconds", errors);
         ValidateRange(provider.MaxTokens, 256, 65_536, $"{prefix}:MaxTokens", errors);
+        ValidateAllowedModels(provider, prefix, errors);
 
         // Bedrock targets the regional Bedrock runtime endpoint via the AWS credential chain (IAM),
         // so it requires no endpoint URL or API key — only a model id. Region is optional.
@@ -245,5 +252,28 @@ public sealed class StudioAiProxyConfigurationValidator : ConfigurationValidator
         }
 
         ValidateRequiredString(provider.Model, $"{prefix}:Model", errors);
+    }
+
+    private static void ValidateAllowedModels(
+        StudioAiProxyProviderOptions provider,
+        string prefix,
+        List<string> errors)
+    {
+        if (provider.AllowedModels is not { Count: > 0 } allowedModels)
+        {
+            return;
+        }
+
+        if (allowedModels.Any(string.IsNullOrWhiteSpace))
+        {
+            errors.Add($"{prefix}:AllowedModels cannot contain empty or whitespace entries.");
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(provider.Model)
+            && !allowedModels.Contains(provider.Model, StringComparer.Ordinal))
+        {
+            errors.Add($"{prefix}:Model '{provider.Model}' must be included in {prefix}:AllowedModels when an allowlist is configured.");
+        }
     }
 }

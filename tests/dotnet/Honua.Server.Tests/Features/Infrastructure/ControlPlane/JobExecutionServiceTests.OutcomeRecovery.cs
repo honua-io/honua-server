@@ -105,4 +105,22 @@ public sealed partial class JobExecutionServiceTests
             Arg.Any<IJobExecutionContext>(), Arg.Any<CancellationToken>());
     }
 
+    [UnitTest]
+    public async Task StopAsync_AfterDispose_DoesNotThrowObjectDisposedException()
+    {
+        var service = new JobExecutionService(
+            Substitute.For<IJobQueue>(),
+            Substitute.For<IExecutionJobStore>(),
+            [],
+            new ExecutionJobCancellationTokens(),
+            [],
+            null,
+            NullLogger<JobExecutionService>.Instance);
+
+        service.Dispose();
+        service.Dispose();
+
+        await service.StopAsync(CancellationToken.None);
+    }
+
 }

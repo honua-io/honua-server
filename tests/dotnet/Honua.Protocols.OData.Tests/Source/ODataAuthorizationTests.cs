@@ -43,6 +43,7 @@ public sealed class ODataAuthorizationTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Create)]
     [Endpoint("POST /odata/Layers({layerId})/Features")]
+    [SecurityTest]
     public async Task CreateFeature_WithoutApiKey_ReturnsUnauthorized()
     {
         var before = await ReadAuthorizedStateAsync();
@@ -65,6 +66,7 @@ public sealed class ODataAuthorizationTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Create)]
     [Endpoint("POST /odata/Layers({layerId})/Features")]
+    [SecurityTest]
     public async Task CreateFeature_WithMalformedJsonWithoutApiKey_ReturnsUnauthorizedBeforeBodyValidation()
     {
         var before = await ReadAuthorizedStateAsync();
@@ -78,6 +80,7 @@ public sealed class ODataAuthorizationTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Update)]
     [Endpoint("PATCH /odata/Features(LayerId={layerId},ObjectId={objectId})")]
+    [SecurityTest]
     public async Task UpdateFeature_WithoutApiKey_ReturnsUnauthorized()
     {
         var before = await ReadAuthorizedStateAsync();
@@ -104,6 +107,7 @@ public sealed class ODataAuthorizationTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Update)]
     [Endpoint("PATCH /odata/Features(LayerId={layerId},ObjectId={objectId})")]
+    [SecurityTest]
     public async Task UpdateFeature_WithMalformedJsonWithoutApiKey_ReturnsUnauthorizedBeforeBodyValidation()
     {
         var before = await ReadAuthorizedStateAsync();
@@ -121,6 +125,7 @@ public sealed class ODataAuthorizationTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Delete)]
     [Endpoint("DELETE /odata/Features(LayerId={layerId},ObjectId={objectId})")]
+    [SecurityTest]
     public async Task DeleteFeature_WithoutApiKey_ReturnsUnauthorized()
     {
         var before = await ReadAuthorizedStateAsync();
@@ -133,6 +138,7 @@ public sealed class ODataAuthorizationTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.SecurityTesting)]
     [Endpoint("GET /odata/Layers({layerId})/Features")]
+    [SecurityTest]
     public async Task GetFeatures_WithoutApiKey_RefusesAndDisclosesNoRecords()
     {
         var before = await ReadAuthorizedStateAsync();

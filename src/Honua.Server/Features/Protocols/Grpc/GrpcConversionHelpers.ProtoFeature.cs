@@ -9,6 +9,12 @@ using Proto = Geospatial.V1;
 
 namespace Honua.Server.Features.Protocols.Grpc;
 
+internal enum AttributeEncoding
+{
+    NamedMap,
+    Positional,
+}
+
 internal static partial class GrpcConversionHelpers
 {
     internal sealed class ProtoFeatureConversionOptions
@@ -18,6 +24,9 @@ internal static partial class GrpcConversionHelpers
         public string? ObjectIdFieldName { get; init; }
         public IReadOnlySet<string>? HiddenFields { get; init; }
         public IReadOnlyDictionary<string, MetadataV2FieldType>? ExactFieldTypes { get; init; }
+        public CoordinateEncoding CoordinateEncoding { get; init; } = CoordinateEncoding.PerVertex;
+        public AttributeEncoding AttributeEncoding { get; init; } = AttributeEncoding.NamedMap;
+        public IReadOnlyList<MetadataV2Field>? PositionalFields { get; init; }
     }
 
     internal static Proto.Feature ToProtoFeatureWithOptions(
@@ -26,6 +35,32 @@ internal static partial class GrpcConversionHelpers
     {
         var proto = new Proto.Feature { Id = feature.Id };
 
+        if (options.AttributeEncoding == AttributeEncoding.Positional)
+        {
+            PopulatePositionalAttributes(proto, feature, options);
+        }
+        else
+        {
+            PopulateNamedAttributes(proto, feature, options);
+        }
+
+        if (options.IncludeGeometry && feature.Geometry is { Length: > 0 })
+        {
+            var geometry = ToProtoGeometry(feature.Geometry, options.GeometryLimits, options.CoordinateEncoding);
+            if (geometry.ShapeCase != Proto.Geometry.ShapeOneofCase.None)
+            {
+                proto.Geometry = geometry;
+            }
+        }
+
+        return proto;
+    }
+
+    private static void PopulateNamedAttributes(
+        Proto.Feature proto,
+        Feature feature,
+        ProtoFeatureConversionOptions options)
+    {
         foreach (var (key, value) in feature.Attributes)
         {
             if (FeatureAttributeVisibility.IsInternalAttribute(key) || options.HiddenFields?.Contains(key) == true)
@@ -43,16 +78,57 @@ internal static partial class GrpcConversionHelpers
                 : null;
             proto.Attributes[key] = ToAttributeValue(value, fieldType);
         }
+    }
 
-        if (options.IncludeGeometry && feature.Geometry is { Length: > 0 })
+    private static void PopulatePositionalAttributes(
+        Proto.Feature proto,
+        Feature feature,
+        ProtoFeatureConversionOptions options)
+    {
+        var fields = options.PositionalFields;
+        if (fields is not { Count: > 0 })
         {
-            var geometry = ToProtoGeometry(feature.Geometry, options.GeometryLimits);
-            if (geometry.ShapeCase != Proto.Geometry.ShapeOneofCase.None)
-            {
-                proto.Geometry = geometry;
-            }
+            return;
         }
 
-        return proto;
+        proto.AttributeValues.Capacity = fields.Count;
+        foreach (var field in fields)
+        {
+            proto.AttributeValues.Add(ResolvePositionalAttribute(feature, field, options));
+        }
+    }
+
+    private static Proto.AttributeValue ResolvePositionalAttribute(
+        Feature feature,
+        MetadataV2Field field,
+        ProtoFeatureConversionOptions options)
+    {
+        if (FeatureAttributeVisibility.IsInternalAttribute(field.Name) || options.HiddenFields?.Contains(field.Name) == true)
+        {
+            return new Proto.AttributeValue { NullValue = Proto.NullValue.NullValue };
+        }
+
+        if (TryGetAttributeValue(feature.Attributes, field.Name, out var rawValue))
+        {
+            return ToAttributeValue(rawValue, field.Type);
+        }
+
+        if (options.ObjectIdFieldName is { Length: > 0 }
+            && string.Equals(field.Name, options.ObjectIdFieldName, StringComparison.OrdinalIgnoreCase))
+        {
+            return ToObjectIdAttributeValue(feature.Id, field.Type);
+        }
+
+        return new Proto.AttributeValue { NullValue = Proto.NullValue.NullValue };
+    }
+
+    private static Proto.AttributeValue ToObjectIdAttributeValue(long featureId, MetadataV2FieldType fieldType)
+    {
+        if (fieldType == MetadataV2FieldType.Integer && featureId is >= int.MinValue and <= int.MaxValue)
+        {
+            return new Proto.AttributeValue { Int32Value = (int)featureId };
+        }
+
+        return new Proto.AttributeValue { Int64Value = featureId };
     }
 }

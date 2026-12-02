@@ -104,6 +104,7 @@ public class OgcMapsBasicTests : IAsyncLifetime
     [IntegrationTest]
     [Endpoint("GET /ogc/maps/collections")]
     [Operation(Operations.Metadata)]
+    [SecurityTest]
     public async Task GetCollections_ProtectedResource_IsOmittedForAnonymousCaller()
     {
         await using var fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro).ConfigureWebHost(builder =>
@@ -477,6 +478,7 @@ public class OgcMapsBasicTests : IAsyncLifetime
     [IntegrationTest]
     [Endpoint("GET /ogc/maps/collections/{collectionId}")]
     [Operation(Operations.Metadata)]
+    [SecurityTest]
     public async Task GetCollection_ProtectedCollection_RefusesAnonymousWith401AndAdmitsEntitledCaller()
     {
         // A protected collection answers anonymous callers with 401, on the collection

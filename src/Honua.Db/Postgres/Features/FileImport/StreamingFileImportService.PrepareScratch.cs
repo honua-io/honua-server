@@ -339,18 +339,7 @@ internal sealed partial class StreamingFileImportService
                     throw new InvalidDataException("Archive contains invalid entry name.");
                 }
 
-                // The trailing separator ensures a sibling directory that shares a prefix cannot pass the check.
-                var normalizedRoot = scratchDir.EndsWith(Path.DirectorySeparatorChar)
-                    ? scratchDir
-                    : scratchDir + Path.DirectorySeparatorChar;
-                // entry.FullName is untrusted archive content; if it were ever rooted, Path.Combine
-                // would silently discard scratchDir. That case is still caught below: the resolved
-                // entryPath is checked against normalizedRoot before any write happens.
-                var entryPath = Path.GetFullPath(Path.Join(scratchDir, entry.FullName));
-                if (!entryPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new InvalidDataException("Archive contains path traversal.");
-                }
+                var entryPath = CombineScratchComponentPath(scratchDir, entry.FullName);
 
                 Directory.CreateDirectory(Path.GetDirectoryName(entryPath)!);
                 await ExtractEntryAsync(entry, entryPath, extractionBudget, cancellationToken);
@@ -524,14 +513,34 @@ internal sealed partial class StreamingFileImportService
         return new ArchiveExtractionBudget(maxTotalBytes, maxEntryBytes, maxCompressionRatio);
     }
 
-    private static string CombineScratchComponentPath(string scratchDir, string componentName)
+    internal static string CombineScratchComponentPath(string scratchDir, string componentName)
     {
+        if (string.IsNullOrWhiteSpace(componentName))
+        {
+            throw new InvalidDataException("Archive entry name cannot be empty.");
+        }
+
         if (Path.IsPathRooted(componentName))
         {
             throw new InvalidDataException($"Archive entry name '{componentName}' resolves to an absolute path, which is not permitted.");
         }
 
-        return Path.Join(scratchDir, componentName);
+        var fullScratchRoot = Path.GetFullPath(scratchDir);
+        if (!fullScratchRoot.EndsWith(Path.DirectorySeparatorChar))
+        {
+            fullScratchRoot += Path.DirectorySeparatorChar;
+        }
+
+        var comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        var fullPath = Path.GetFullPath(Path.Join(fullScratchRoot, componentName));
+        if (!fullPath.StartsWith(fullScratchRoot, comparison))
+        {
+            throw new InvalidDataException($"Archive entry name '{componentName}' escapes the scratch directory.");
+        }
+
+        return fullPath;
     }
 
     private static async Task ExtractEntryAsync(

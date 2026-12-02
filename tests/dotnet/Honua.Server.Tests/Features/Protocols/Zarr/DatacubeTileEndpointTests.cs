@@ -158,6 +158,7 @@ public sealed class DatacubeTileEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/datacubes/{layerId}/tiles/{tileMatrixSetId}/{z}/{x}/{y}")]
+    [SecurityTest]
     public async Task DatacubeTile_WithoutAuthentication_Returns401BeforeStoreLookup()
     {
         // Before the per-layer authorization guard, this request reached the Zarr

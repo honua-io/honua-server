@@ -31,6 +31,7 @@ public sealed class OperatorJourneyMcpIntegrationTests
     [IntegrationTest]
     [Operation(Operations.Import)]
     [Endpoint("POST /mcp")]
+    [SecurityTest]
     public async Task AdminKey_ConfiguresThroughMcp_AndNonAdminCreatesNoRow()
     {
         var fixture = PostgresJobHost.Create()

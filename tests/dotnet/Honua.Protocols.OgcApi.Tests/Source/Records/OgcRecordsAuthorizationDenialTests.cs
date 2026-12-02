@@ -31,6 +31,7 @@ public sealed class OgcRecordsAuthorizationDenialTests
     [Protocol(TestProtocols.OgcApiRecords)]
     [Operation(Operations.Query)]
     [Endpoint("GET /ogc/records/collections/{collectionId}/items")]
+    [SecurityTest]
     public async Task Records_Items_RestrictedResource_RequiresRoleForAnonymousAndAuthenticatedCallers()
     {
         await using var fixture = CreateFixture();

@@ -1124,11 +1124,11 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
         return [.. layers];
     }
 
-    private static string RewriteToSld11(string sldXml)
+    internal static string RewriteToSld11(string sldXml)
     {
         try
         {
-            var document = RemoteXmlDocumentParser.Parse(sldXml);
+            var document = RemoteXmlDocumentParser.ParseProhibitingDtd(sldXml);
             if (document.Root is { } root)
             {
                 root.SetAttributeValue("version", "1.1.0");
