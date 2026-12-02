@@ -230,6 +230,7 @@ public sealed class OidcJwtBearerValidationTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/oidc/providers")]
+    [SecurityTest]
     public async Task AdminEndpoint_TamperedSignature_IsRejected()
     {
         var token = CreateToken(tamperSignature: true);

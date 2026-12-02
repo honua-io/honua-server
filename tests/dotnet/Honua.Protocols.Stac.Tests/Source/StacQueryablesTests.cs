@@ -171,6 +171,7 @@ public sealed class StacQueryablesAuthorizationTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Metadata)]
     [Endpoint("GET /stac/collections/{collectionId}/queryables")]
+    [SecurityTest]
     public async Task GetCollectionQueryables_Unauthenticated_PrivateCollection_ReturnsUnauthorized()
     {
         var collectionId = WebAppFixture.TestLayerId.ToString(CultureInfo.InvariantCulture);

@@ -70,11 +70,28 @@ internal sealed partial class StudioAiProxyService
         };
     }
 
+    internal const string DisclosureDeniedCode = "studio_ai/disclosure_denied";
+    internal const string ProviderNotConfiguredCode = "studio_ai/provider_not_configured";
+    internal const string ToolsUnsupportedCode = "studio_ai/tools_unsupported";
+    internal const string InvalidRequestCode = "studio_ai/invalid_request";
+
+    internal readonly record struct ValidationFailure(string Code, string Message);
+
     public string? ValidateRequest(StudioAiChatRequest request)
+        => ValidateChatRequest(request)?.Message;
+
+    internal ValidationFailure? ValidateChatRequest(StudioAiChatRequest request)
     {
-        if (ValidateRequestContent(request) is { } failure) return failure;
+        if (ValidateRequestContent(request) is { } failure)
+        {
+            var code = !_configuration.Enabled ? ProviderNotConfiguredCode : InvalidRequestCode;
+            return new ValidationFailure(code, failure);
+        }
+
         var providerName = ResolveProviderName(request);
-        return ValidateProviderRequest(request, providerName,
+        return ValidateProviderRequestDetailed(
+            request,
+            providerName,
             providerName is null ? null : _configuration.GetProvider(providerName));
     }
 
@@ -219,53 +236,52 @@ internal sealed partial class StudioAiProxyService
 
     private string? ValidateProviderRequest(StudioAiChatRequest request, string? providerName,
         StudioAiProxyProviderOptions? providerOptions)
+        => ValidateProviderRequestDetailed(request, providerName, providerOptions)?.Message;
+
+    private ValidationFailure? ValidateProviderRequestDetailed(StudioAiChatRequest request, string? providerName,
+        StudioAiProxyProviderOptions? providerOptions)
     {
         if (string.IsNullOrWhiteSpace(providerName))
-        {
-            return "No provider was named and no default provider is configured.";
-        }
+            return new(ProviderNotConfiguredCode, "No provider was named and no default provider is configured.");
 
         if (providerOptions is null)
-        {
-            return $"Provider '{providerName}' is not configured.";
-        }
+            return new(ProviderNotConfiguredCode, $"Provider '{providerName}' is not configured.");
 
         if (!_adaptersByKind.TryGetValue(providerOptions.Kind, out var adapter))
-        {
-            return $"Provider '{providerName}' declares unsupported kind '{providerOptions.Kind}'.";
-        }
+            return new(ProviderNotConfiguredCode, $"Provider '{providerName}' declares unsupported kind '{providerOptions.Kind}'.");
 
         if (!adapter.IsConfigured(providerName, providerOptions))
-        {
-            return $"Provider '{providerName}' is missing required configuration (model or credentials).";
-        }
+            return new(ProviderNotConfiguredCode, $"Provider '{providerName}' is missing required configuration (model or credentials).");
 
         if (request.Tools is { Count: > 0 } && !providerOptions.SupportsTools)
-        {
-            return $"Provider '{providerName}' does not support tool calls.";
-        }
+            return new(ToolsUnsupportedCode, $"Provider '{providerName}' does not support tool calls.");
 
         if (!IsModelAllowed(request, providerOptions))
         {
-            return $"The requested model is not allowed for provider '{providerName}'.";
+            return new(InvalidRequestCode, $"The requested model is not allowed for provider '{providerName}'.");
         }
 
         if (!DisclosureAllowed(request, providerName, providerOptions))
-        {
-            return "AI disclosure is not approved for the selected provider, destination, model and workload.";
-        }
+            return new(DisclosureDeniedCode, "AI disclosure is not approved for the selected provider, destination, model and workload.");
 
         return null;
     }
 
     private bool DisclosureAllowed(StudioAiChatRequest request, string provider, StudioAiProxyProviderOptions options)
+        => DisclosureAllowed(provider, options, string.IsNullOrWhiteSpace(request.Model) ? options.Model : request.Model);
+
+    private bool DisclosureAllowed(string provider, StudioAiProxyProviderOptions options, string? model)
     {
+        if (string.IsNullOrWhiteSpace(model))
+        {
+            return false;
+        }
+
         var destination = string.Equals(options.Kind, StudioAiProxyConfiguration.BedrockKind, StringComparison.OrdinalIgnoreCase)
             ? "aws-bedrock:" + (string.IsNullOrWhiteSpace(options.Region) ? StudioAiProxyConfiguration.DefaultBedrockRegion : options.Region)
             : options.Endpoint;
-        var model = string.IsNullOrWhiteSpace(request.Model) ? options.Model : request.Model;
         return AiDisclosurePolicy.IsAllowed(_configuration.Disclosure,
-            new AiDisclosureRequest(provider, options.Kind, destination, model!, "studio-chat"));
+            new AiDisclosureRequest(provider, options.Kind, destination, model, "studio-chat"));
     }
 
     private static int JsonCharacterCount(JsonElement value)
@@ -750,7 +766,9 @@ internal sealed partial class StudioAiProxyService
 
     private StudioAiCapability BuildCapability(string name, StudioAiProxyProviderOptions options)
     {
-        var configured = _adaptersByKind.TryGetValue(options.Kind, out var adapter) && adapter.IsConfigured(name, options);
+        var configured = _adaptersByKind.TryGetValue(options.Kind, out var adapter)
+            && adapter.IsConfigured(name, options)
+            && DisclosureAllowed(name, options, options.Model);
         return new StudioAiCapability
         {
             Provider = name,

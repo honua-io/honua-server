@@ -31,6 +31,7 @@ public sealed class OgcFeaturesAuthorizationTests : IClassFixture<OgcFeaturesAut
     [IntegrationTest]
     [Operation(Operations.Create)]
     [Endpoint("POST /ogc/features/collections/{collectionId}/items")]
+    [SecurityTest]
     public async Task CreateFeature_WithoutApiKey_ReturnsUnauthorized()
     {
         var before = await ReadAuthorizedStateAsync();
@@ -59,6 +60,7 @@ public sealed class OgcFeaturesAuthorizationTests : IClassFixture<OgcFeaturesAut
     [IntegrationTest]
     [Operation(Operations.Delete)]
     [Endpoint("DELETE /ogc/features/collections/{collectionId}/items/{featureId}")]
+    [SecurityTest]
     public async Task DeleteFeature_WithoutApiKey_ReturnsUnauthorized()
     {
         var before = await ReadAuthorizedStateAsync();
@@ -72,6 +74,7 @@ public sealed class OgcFeaturesAuthorizationTests : IClassFixture<OgcFeaturesAut
     [IntegrationTest]
     [Operation(Operations.BulkCreate)]
     [Endpoint("POST /ogc/features/collections/{collectionId}/items/batch")]
+    [SecurityTest]
     public async Task Batch_WithoutApiKey_ReturnsUnauthorized()
     {
         var before = await ReadAuthorizedStateAsync();

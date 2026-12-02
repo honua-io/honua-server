@@ -44,4 +44,67 @@ public sealed class ReportingServiceCollectionExtensionsTests
         services.Should().NotContain(d => d.ServiceType == typeof(IAnalysisReportService));
         services.Should().NotContain(d => d.ServiceType == typeof(IAnalysisReportStore));
     }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public void AddAnalysisReporting_NarrativeHttpClient_DisablesRedirectsAndProxyInheritance()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Reporting:Narrative:Enabled"] = "true",
+            })
+            .Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddAnalysisReporting(configuration);
+        using var provider = services.BuildServiceProvider();
+        var handler = UnwrapPrimaryHandler(provider.GetRequiredService<IHttpMessageHandlerFactory>()
+            .CreateHandler("reporting-narrative"));
+
+        var sockets = handler.Should().BeOfType<SocketsHttpHandler>().Subject;
+        sockets.AllowAutoRedirect.Should().BeFalse();
+        sockets.UseProxy.Should().BeFalse();
+        sockets.ConnectCallback.Should().BeNull();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task AddAnalysisReporting_NarrativePinOutboundDnsEnabled_ConfiguresPinnedDnsConnectorAndRejectsLoopback()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Reporting:Narrative:Enabled"] = "true",
+                ["Reporting:Narrative:PinOutboundDns"] = "true",
+            })
+            .Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddAnalysisReporting(configuration);
+        using var provider = services.BuildServiceProvider();
+        var handler = UnwrapPrimaryHandler(provider.GetRequiredService<IHttpMessageHandlerFactory>()
+            .CreateHandler("reporting-narrative"));
+
+        var sockets = handler.Should().BeOfType<SocketsHttpHandler>().Subject;
+        sockets.AllowAutoRedirect.Should().BeFalse();
+        sockets.UseProxy.Should().BeFalse();
+        sockets.ConnectCallback.Should().NotBeNull();
+
+        using var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient("reporting-narrative");
+        var act = () => client.GetAsync(new Uri("http://127.0.0.1:1/"));
+
+        await act.Should().ThrowAsync<HttpRequestException>()
+            .WithMessage("*private, loopback, or unresolvable*");
+    }
+
+    private static HttpMessageHandler UnwrapPrimaryHandler(HttpMessageHandler handler)
+    {
+        while (handler is DelegatingHandler delegating)
+        {
+            handler = delegating.InnerHandler!;
+        }
+
+        return handler;
+    }
 }

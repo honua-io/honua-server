@@ -48,7 +48,7 @@ internal sealed partial class HonuaFeatureService
         var scope = EditScope(call, storedRows);
         var check = new FeatureEditCheck(call.Layer.Resource, scope, batch)
         {
-            EffectiveAttributes = row => EffectiveAttributes(row, storedRows),
+            EffectiveAttributes = row => FeatureEditGate.EffectiveAttributes(row, storedRows),
             Rejections = prepared.Rejections,
         };
         var rejections = await FeatureEditGate.CheckAsync(hooks, check, call.Context.CancellationToken)
@@ -88,7 +88,7 @@ internal sealed partial class HonuaFeatureService
         return FeatureEditGate.ApplyAttributeRules(new FeatureEditCheck(
             call.Layer.Resource, new FeatureEditHookScope(call.Request.ServiceId ?? "unknown", call.Request.LayerId), batch)
         {
-            EffectiveAttributes = row => EffectiveAttributes(row, snapshots),
+            EffectiveAttributes = row => FeatureEditGate.EffectiveAttributes(row, snapshots),
             UnsupportedExpressions = new AttributeRuleWarningSink(_logger),
         });
     }
@@ -102,10 +102,7 @@ internal sealed partial class HonuaFeatureService
         };
 
     private static Dictionary<long, Feature> ValidationSnapshots(IReadOnlyDictionary<long, Feature> storedRows)
-        => storedRows.ToDictionary(static pair => pair.Key, static pair => pair.Value with
-        {
-            Attributes = pair.Value.EditValidationAttributes ?? pair.Value.Attributes
-        });
+        => storedRows.ToDictionary(static pair => pair.Key, static pair => FeatureEditGate.ValidationSnapshot(pair.Value));
 
     private static void ValidateUniqueUpdateTargets(FeatureEditBatch batch)
     {
@@ -115,26 +112,5 @@ internal sealed partial class HonuaFeatureService
         {
             throw new RpcException(new Status(StatusCode.InvalidArgument, "An edit batch cannot update the same feature more than once."));
         }
-
-    }
-
-    // A partial update is checked as the stored row with the update's values applied.
-    private static IReadOnlyDictionary<string, object?> EffectiveAttributes(
-        FeatureEditRow row,
-        IReadOnlyDictionary<long, Feature> storedRows)
-    {
-        var attributes = row.Feature?.Attributes ?? ImmutableDictionary<string, object?>.Empty;
-        if (row.Kind == FeatureEditOperationKind.Create || !storedRows.TryGetValue(row.ObjectId ?? 0, out var stored))
-        {
-            return attributes;
-        }
-
-        var merged = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (name, value) in stored.Attributes.Concat(attributes))
-        {
-            merged[name] = value;
-        }
-
-        return merged;
     }
 }

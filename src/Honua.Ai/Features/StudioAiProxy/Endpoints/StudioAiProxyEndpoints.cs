@@ -110,7 +110,7 @@ internal static class StudioAiProxyEndpoints
 
         if (readError is not null || httpRequest is null)
         {
-            return BadRequest(context, readError ?? "Invalid request.");
+            return BadRequest(context, readError ?? "Invalid request.", StudioAiProxyService.InvalidRequestCode);
         }
 
         // Model and output-token limits are operator-controlled provider boundaries: provider
@@ -132,7 +132,10 @@ internal static class StudioAiProxyEndpoints
         {
             if (!tenantContext.RequireTenantId(out var tenantId, out _))
             {
-                return BadRequest(context, "A resolved tenant is required for a certification request.");
+                return BadRequest(
+                    context,
+                    "A resolved tenant is required for a certification request.",
+                    StudioAiProxyService.InvalidRequestCode);
             }
 
             // The signed transcript names its requester so only that actor can present it as proposal evidence.
@@ -153,13 +156,12 @@ internal static class StudioAiProxyEndpoints
             certificationActorId);
         if (mappingError is not null || domainRequest is null)
         {
-            return BadRequest(context, mappingError ?? "Invalid request.");
+            return BadRequest(context, mappingError ?? "Invalid request.", StudioAiProxyService.InvalidRequestCode);
         }
 
-        var validationError = service.ValidateRequest(domainRequest);
-        if (validationError is not null)
+        if (service.ValidateChatRequest(domainRequest) is { } validationFailure)
         {
-            return BadRequest(context, validationError);
+            return BadRequest(context, validationFailure.Message, validationFailure.Code);
         }
 
         var contextFactory = context.RequestServices.GetRequiredService<AiExecutionContextFactory>();
@@ -488,12 +490,14 @@ internal static class StudioAiProxyEndpoints
         return audit.AuditLog.RecordAsync(auditEvent, cancellationToken);
     }
 
-    private static IResult BadRequest(HttpContext context, string detail)
-        => ProblemDetailsHelpers.CreateAdminProblem(
+    private static IResult BadRequest(HttpContext context, string detail, string code)
+        => ProblemDetailsHelpers.CreateProblem(
             context,
+            "https://honua.io/problems/admin",
             StatusCodes.Status400BadRequest,
             ProblemDetailsHelpers.GetTitle(StatusCodes.Status400BadRequest),
-            detail);
+            detail,
+            code);
 
     private static void SetNoStore(HttpContext context)
         => context.Response.Headers.CacheControl = "no-store";

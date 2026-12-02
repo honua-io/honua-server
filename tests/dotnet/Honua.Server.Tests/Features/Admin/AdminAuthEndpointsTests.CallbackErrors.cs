@@ -59,6 +59,7 @@ public sealed partial class AdminAuthEndpointsTests
         [IntegrationTest]
         [Endpoint("GET /admin/auth/callback")]
         [Endpoint("POST /api/v1/admin/auth/providers/{providerKey}/authorize-url")]
+        [SecurityTest]
         public async Task BrowserCallback_ForgedProviderError_DoesNotCancelSignIn()
         {
             using var browser = CreateHttpsBrowser(oidcHost);

@@ -3,7 +3,6 @@
 
 using System.Reflection;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Honua.Core.Features.Capabilities;
 using Honua.Server;
 using Honua.TestKit.Attributes;
@@ -39,9 +38,15 @@ internal static class FeatureCatalogGenerator
             .Select(endpoint =>
             {
                 var key = EndpointKey.Format(endpoint.Method, endpoint.Path);
-                var provingTests = provingTestsByEndpoint.TryGetValue(key, out var tests)
-                    ? tests.OrderBy(value => value, StringComparer.Ordinal).ToArray()
-                    : [];
+                var evidence = provingTestsByEndpoint.TryGetValue(key, out var tests)
+                    ? tests
+                    : null;
+                var provingTests = evidence is null
+                    ? []
+                    : evidence.Proving.OrderBy(value => value, StringComparer.Ordinal).ToArray();
+                var securityTests = evidence is null
+                    ? []
+                    : evidence.Security.OrderBy(value => value, StringComparer.Ordinal).ToArray();
 
                 var surface = ledger.ResolveSurface(endpoint.Path);
                 var id = SlugFor(endpoint.Method, endpoint.Path);
@@ -59,6 +64,7 @@ internal static class FeatureCatalogGenerator
                     Protocol = surface?.SurfaceKind ?? "http-route",
                     CodeLocation = surface?.CodeLocation ?? "src/Honua.Server/EndpointRegistry.cs",
                     ProvingTests = provingTests,
+                    SecurityTests = securityTests,
                     ProofLedgerSurface = surface?.SurfaceId ?? string.Empty,
                     Maturity = maturityOverrides.ResolveEffective(
                         capability,
@@ -84,35 +90,92 @@ internal static class FeatureCatalogGenerator
         => JsonSerializer.Serialize(catalog, FeatureCatalogJsonContext.Default.FeatureCatalog)
             .ReplaceLineEndings("\n") + "\n";
 
-    private static Dictionary<string, HashSet<string>> CollectProvingTests()
+    private static Dictionary<string, EndpointTestEvidence> CollectProvingTests()
     {
-        var map = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        var map = new Dictionary<string, EndpointTestEvidence>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var method in ArchitectureTestHelpers.IntegrationTestMethods()
                      .Where(static method => !IsUnconditionallySkipped(method)))
         {
-            var testId = $"{method.DeclaringType?.FullName}.{method.Name}";
-            foreach (var key in method
-                         .GetCustomAttributes(typeof(EndpointAttribute), inherit: true)
-                         .Cast<EndpointAttribute>()
-                         .Select(endpointAttribute => EndpointKey.Normalize(endpointAttribute.Endpoint)))
-            {
-                if (key is null)
-                {
-                    continue;
-                }
-
-                if (!map.TryGetValue(key, out var ids))
-                {
-                    ids = new HashSet<string>(StringComparer.Ordinal);
-                    map[key] = ids;
-                }
-
-                ids.Add(testId);
-            }
+            RecordEndpointEvidence(map, method);
         }
 
         return map;
+    }
+
+    private static void RecordEndpointEvidence(Dictionary<string, EndpointTestEvidence> map, MethodInfo method)
+    {
+        var testId = $"{method.DeclaringType?.FullName}.{method.Name}";
+        var hasSecurityMarker = HasExplicitSecurityMarker(method);
+        foreach (var key in method
+                     .GetCustomAttributes(typeof(EndpointAttribute), inherit: true)
+                     .Cast<EndpointAttribute>()
+                     .Select(endpointAttribute => EndpointKey.Normalize(endpointAttribute.Endpoint)))
+        {
+            if (key is null)
+            {
+                continue;
+            }
+
+            if (!map.TryGetValue(key, out var evidence))
+            {
+                evidence = new EndpointTestEvidence();
+                map[key] = evidence;
+            }
+
+            evidence.Proving.Add(testId);
+            if (hasSecurityMarker)
+            {
+                evidence.Security.Add(testId);
+            }
+        }
+    }
+
+    internal static bool HasExplicitSecurityMarker(MethodInfo method)
+    {
+        if (HasSecurityAttribute(method.CustomAttributes))
+        {
+            return true;
+        }
+
+        for (var type = method.DeclaringType; type is not null; type = type.DeclaringType)
+        {
+            if (HasSecurityAttribute(type.CustomAttributes))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasSecurityAttribute(IEnumerable<CustomAttributeData> attributes)
+    {
+        foreach (var attribute in attributes)
+        {
+            if (attribute.AttributeType == typeof(SecurityTestAttribute)
+                || IsSecurityCategoryTrait(attribute))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsSecurityCategoryTrait(CustomAttributeData attribute)
+        => attribute.AttributeType == typeof(TraitAttribute)
+           && attribute.ConstructorArguments.Count == 2
+           && attribute.ConstructorArguments[0].Value is string name
+           && attribute.ConstructorArguments[1].Value is string value
+           && string.Equals(name, "Category", StringComparison.OrdinalIgnoreCase)
+           && string.Equals(value, "Security", StringComparison.OrdinalIgnoreCase);
+
+    private sealed class EndpointTestEvidence
+    {
+        public HashSet<string> Proving { get; } = new(StringComparer.Ordinal);
+
+        public HashSet<string> Security { get; } = new(StringComparer.Ordinal);
     }
 
     private static bool IsUnconditionallySkipped(MethodInfo method)
@@ -291,48 +354,4 @@ internal static class EndpointKey
         var parts = endpoint.Trim().Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
         return parts.Length != 2 ? null : Format(parts[0], parts[1]);
     }
-}
-
-internal sealed class FeatureCatalog
-{
-    public string SchemaVersion { get; init; } = string.Empty;
-
-    public string Generator { get; init; } = string.Empty;
-
-    public string TrackingIssue { get; init; } = string.Empty;
-
-    public string Slice { get; init; } = string.Empty;
-
-    public FeatureCatalogEntry[] Entries { get; init; } = [];
-}
-
-internal sealed class FeatureCatalogEntry
-{
-    public string Id { get; init; } = string.Empty;
-
-    public string Route { get; init; } = string.Empty;
-
-    public string Method { get; init; } = string.Empty;
-
-    public string Family { get; init; } = string.Empty;
-
-    public string Protocol { get; init; } = string.Empty;
-
-    public string CodeLocation { get; init; } = string.Empty;
-
-    public string[] ProvingTests { get; init; } = [];
-
-    public string ProofLedgerSurface { get; init; } = string.Empty;
-
-    public string Maturity { get; init; } = string.Empty;
-
-    public string Capability { get; init; } = string.Empty;
-}
-
-[JsonSourceGenerationOptions(
-    PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower,
-    WriteIndented = true)]
-[JsonSerializable(typeof(FeatureCatalog))]
-internal sealed partial class FeatureCatalogJsonContext : JsonSerializerContext
-{
 }

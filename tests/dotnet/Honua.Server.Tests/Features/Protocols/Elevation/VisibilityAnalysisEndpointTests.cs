@@ -35,6 +35,7 @@ public sealed class VisibilityAnalysisEndpointTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Security)]
     [Endpoint("POST /elevation/{datasetId}/line-of-sight")]
+    [SecurityTest]
     public async Task LineOfSight_ProtectedDataset_AnonymousRequestIsUnauthorized()
     {
         await using var heldRasters = await HoldFullWorldRasterAsync(50);
@@ -58,6 +59,7 @@ public sealed class VisibilityAnalysisEndpointTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Security)]
     [Endpoint("POST /elevation/{datasetId}/viewshed")]
+    [SecurityTest]
     public async Task Viewshed_ProtectedDataset_AnonymousRequestIsUnauthorized()
     {
         await using var heldRasters = await HoldFullWorldRasterAsync(50);

@@ -101,6 +101,7 @@ public class MultidimensionalCoverageEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/multidim-coverages")]
+    [SecurityTest]
     public async Task Register_WithPathTraversal_Returns400()
     {
         var request = new

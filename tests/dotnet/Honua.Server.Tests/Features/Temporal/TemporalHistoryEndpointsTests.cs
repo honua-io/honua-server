@@ -63,6 +63,18 @@ public sealed class TemporalHistoryEndpointsTests : IAsyncLifetime
     public Task DisposeAsync() => _fixture.DisposeAsync();
 
     [IntegrationTest]
+    [SecurityTest]
+    [Endpoint("GET /api/v1/temporal/services/{serviceId}/layers/{layerId}/as-of")]
+    public async Task AsOf_WithoutAuthentication_ReturnsUnauthorized()
+    {
+        using var anonymous = _fixture.CreateClient();
+        using var response = await anonymous.GetAsync(
+            $"/api/v1/temporal/services/{ServiceId}/layers/{TemporalLayerId}/as-of?generation=1");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [IntegrationTest]
     [Endpoint("GET /api/v1/temporal/services/{serviceId}/layers/{layerId}/capabilities")]
     public async Task Capability_ForTemporalLayer_ReportsHistorySupported()
     {

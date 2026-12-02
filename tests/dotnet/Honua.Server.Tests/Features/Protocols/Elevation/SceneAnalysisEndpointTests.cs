@@ -34,6 +34,7 @@ public sealed class SceneAnalysisEndpointTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Security)]
     [Endpoint("POST /elevation/{datasetId}/sun-shadow")]
+    [SecurityTest]
     public async Task SunShadow_ProtectedDataset_AnonymousRequestIsUnauthorized()
     {
         await using var heldRasters = await HoldFullWorldRasterAsync(50);
@@ -57,6 +58,7 @@ public sealed class SceneAnalysisEndpointTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Security)]
     [Endpoint("POST /elevation/{datasetId}/slice")]
+    [SecurityTest]
     public async Task Slice_ProtectedDataset_AnonymousRequestIsUnauthorized()
     {
         await using var heldRasters = await HoldFullWorldRasterAsync(50);

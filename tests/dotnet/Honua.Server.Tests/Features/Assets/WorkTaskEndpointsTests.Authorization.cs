@@ -49,6 +49,7 @@ public sealed partial class WorkTaskEndpointsTests
     [IntegrationTest]
     [Operation(Operations.Create)]
     [Endpoint("POST /api/v1/tasks")]
+    [SecurityTest]
     public async Task CreateTask_Anonymous_CannotWrite()
     {
         using var client = _fixture.CreateClient();
@@ -86,6 +87,7 @@ public sealed partial class WorkTaskEndpointsTests
     [IntegrationTest]
     [Operation(Operations.Update)]
     [Endpoint("POST /api/v1/tasks/{taskId}/transitions")]
+    [SecurityTest]
     public async Task StartTask_AssignedCrewByUserName_StartsAndOthersAreForbidden()
     {
         var taskId = await CreateRepairAsync();

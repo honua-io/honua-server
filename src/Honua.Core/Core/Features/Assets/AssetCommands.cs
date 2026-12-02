@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Honua.Core.Features.FeatureStore.Domain;
 
 namespace Honua.Core.Features.Assets;
 
@@ -46,6 +47,8 @@ public enum AssetCommandStatus
 public sealed record AssetCommandResult(AssetCommandStatus Status, string? ResponseJson, string? Reason = null)
 {
     public string Field { get; init; } = "action";
+
+    public FeatureEditResult? AssetWritebackResult { get; init; }
 
     public static AssetCommandResult NotFound { get; } = new(AssetCommandStatus.NotFound, null);
 

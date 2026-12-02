@@ -72,6 +72,41 @@ public sealed class GaSurfaceProvingTestFloorTests
             MinProvingTests);
     }
 
+    private static readonly HashSet<string> NonGaStatuses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "preview", "experimental", "internal", "deferred"
+    };
+
+    [ArchitectureTest]
+    public void EveryAdvertisedGaKey_HasAtLeastOneExplicitSecurityProvingTest()
+    {
+        var catalog = JsonSerializer.Deserialize(
+            File.ReadAllText(FeatureCatalogPaths.CommittedArtifactPath()),
+            FeatureCatalogJsonContext.Default.FeatureCatalog)!;
+        var securityByCapability = catalog.Entries
+            .GroupBy(static entry => entry.Capability, StringComparer.Ordinal)
+            .ToDictionary(
+                static group => group.Key,
+                static group => group.SelectMany(static entry => entry.SecurityTests).Distinct(StringComparer.Ordinal).Count(),
+                StringComparer.Ordinal);
+
+        var missing = LoadAdvertisedGaKeys()
+            .Where(static capability => !IsNonGaStatus(capability))
+            .Select(static capability => capability.GetProperty("key").GetString()!)
+            .Where(key => securityByCapability.GetValueOrDefault(key) == 0)
+            .OrderBy(static key => key, StringComparer.Ordinal)
+            .ToArray();
+
+        missing.Should().BeEmpty(
+            "every GA capability must have at least one proving test explicitly marked with [SecurityTest] or [Trait(\"Category\", \"Security\")]");
+    }
+
+    private static bool IsNonGaStatus(JsonElement capability)
+        => capability.TryGetProperty("status", out var status)
+           && status.ValueKind == JsonValueKind.String
+           && status.GetString() is { } value
+           && NonGaStatuses.Contains(value);
+
     private static List<JsonElement> LoadAdvertisedGaKeys()
     {
         var path = Path.Join(ArchitectureTestHelpers.ResolveRepositoryRoot(),

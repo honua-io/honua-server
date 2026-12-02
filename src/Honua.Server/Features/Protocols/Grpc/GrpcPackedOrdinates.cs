@@ -7,10 +7,53 @@ using Proto = Geospatial.V1;
 
 namespace Honua.Server.Features.Protocols.Grpc;
 
-// Decodes geospatial.v1 packed ordinates [x0, y0, (z0), (m0), x1, ...]. Stride 3 is XYZ unless
-// has_m alone is set; stride 0 is derived from has_z/has_m.
+internal enum CoordinateEncoding
+{
+    PerVertex,
+    PackedOrdinates,
+}
+
+// Encodes and decodes geospatial.v1 packed ordinates [x0, y0, (z0), (m0), x1, ...].
+// Stride 3 is XYZ unless has_m alone is set; stride 0 on decode is derived from has_z/has_m.
 internal static class GrpcPackedOrdinates
 {
+    public static Proto.CoordinateSequence Encode(NetTopologySuite.Geometries.CoordinateSequence coordinates)
+    {
+        ArgumentNullException.ThrowIfNull(coordinates);
+        if (coordinates.Count == 0)
+        {
+            return new Proto.CoordinateSequence();
+        }
+
+        var hasZ = coordinates.HasZ;
+        var hasM = coordinates.HasM;
+        var stride = 2 + (hasZ ? 1 : 0) + (hasM ? 1 : 0);
+        var sequence = new Proto.CoordinateSequence
+        {
+            Stride = (uint)stride,
+            HasZ = hasZ,
+            HasM = hasM,
+            Ordinates = { Capacity = coordinates.Count * stride },
+        };
+
+        for (var i = 0; i < coordinates.Count; i++)
+        {
+            sequence.Ordinates.Add(coordinates.GetX(i));
+            sequence.Ordinates.Add(coordinates.GetY(i));
+            if (hasZ)
+            {
+                sequence.Ordinates.Add(coordinates.GetZ(i));
+            }
+
+            if (hasM)
+            {
+                sequence.Ordinates.Add(coordinates.GetM(i));
+            }
+        }
+
+        return sequence;
+    }
+
     public static Coordinate[] Decode(Proto.CoordinateSequence sequence)
     {
         ArgumentNullException.ThrowIfNull(sequence);

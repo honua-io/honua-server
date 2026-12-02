@@ -174,14 +174,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         var result = await reader.QueryAsync(
             layer.StorageLayerId, query, context.CancellationToken).ConfigureAwait(false);
 
-        var conversionOptions = new GrpcConversionHelpers.ProtoFeatureConversionOptions
-        {
-            IncludeGeometry = queryContext.ReturnGeometry,
-            GeometryLimits = queryContext.GeometryLimits,
-            ObjectIdFieldName = query.Distinct ? null : pkField,
-            HiddenFields = queryContext.AttributeHiddenFields,
-            ExactFieldTypes = queryContext.ExactFieldTypes
-        };
+        var conversionOptions = BuildFeatureConversionOptions(request, queryContext, pkField);
 
         foreach (var feature in result.Items)
         {
@@ -227,14 +220,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
             .StreamFeaturesAsync(layer.StorageLayerId, query, context.CancellationToken)
             .GetAsyncEnumerator(context.CancellationToken);
 
-        var conversionOptions = new GrpcConversionHelpers.ProtoFeatureConversionOptions
-        {
-            IncludeGeometry = queryContext.ReturnGeometry,
-            GeometryLimits = queryContext.GeometryLimits,
-            ObjectIdFieldName = query.Distinct ? null : pkField,
-            HiddenFields = queryContext.AttributeHiddenFields,
-            ExactFieldTypes = queryContext.ExactFieldTypes
-        };
+        var conversionOptions = BuildFeatureConversionOptions(request, queryContext, pkField);
 
         var hasCurrent = await enumerator.MoveNextAsync().ConfigureAwait(false);
         while (hasCurrent)
@@ -818,6 +804,28 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
     {
         var srid = resource.ReadSrid();
         return srid.HasValue ? SpatialReference.Create(srid.Value) : SpatialReference.WGS84;
+    }
+
+    private static GrpcConversionHelpers.ProtoFeatureConversionOptions BuildFeatureConversionOptions(
+        Proto.QueryFeaturesRequest request,
+        QueryContext queryContext,
+        string pkField)
+    {
+        return new GrpcConversionHelpers.ProtoFeatureConversionOptions
+        {
+            IncludeGeometry = queryContext.ReturnGeometry,
+            GeometryLimits = queryContext.GeometryLimits,
+            ObjectIdFieldName = queryContext.Query.Distinct ? null : pkField,
+            HiddenFields = queryContext.AttributeHiddenFields,
+            ExactFieldTypes = queryContext.ExactFieldTypes,
+            CoordinateEncoding = request.UsePackedCoordinates
+                ? CoordinateEncoding.PackedOrdinates
+                : CoordinateEncoding.PerVertex,
+            AttributeEncoding = request.UsePositionalAttributes
+                ? AttributeEncoding.Positional
+                : AttributeEncoding.NamedMap,
+            PositionalFields = request.UsePositionalAttributes ? queryContext.ResponseFields : null,
+        };
     }
 
     private static Proto.FeaturePage CreatePage(

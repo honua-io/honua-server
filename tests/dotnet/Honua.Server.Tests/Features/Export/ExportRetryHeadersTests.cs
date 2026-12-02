@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Reflection;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -28,7 +29,12 @@ public sealed class ExportRetryHeadersTests
         var context = new DefaultHttpContext { RequestServices = services };
         context.Response.Body = new MemoryStream();
 
-        var result = await InvokeHandleExportAsync(context, CreateValidLayerValidator(), CreateLargeCountReader());
+        var result = await InvokeHandleExportAsync(new ExportInvocation
+        {
+            Context = context,
+            ResourceValidator = CreateValidLayerValidator(),
+            FeatureReader = CreateLargeCountReader()
+        });
         await result.ExecuteAsync(context);
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
@@ -78,10 +84,44 @@ public sealed class ExportRetryHeadersTests
         return reader;
     }
 
-    private static Task<IResult> InvokeHandleExportAsync(
-        HttpContext context,
-        IResourceValidator resourceValidator,
-        IFeatureReader featureReader)
+    [UnitTest]
+    public async Task HandleExport_WhenFormatIsMissing_Returns400WithValidFormats()
+    {
+        var method = typeof(ExportEndpoints).GetMethod(
+            "HandleExport",
+            BindingFlags.Static | BindingFlags.NonPublic)!;
+        var formatParameter = method.GetParameters().Single(parameter => parameter.Name == "format");
+        new NullabilityInfoContext().Create(formatParameter).ReadState.Should().Be(NullabilityState.Nullable);
+
+        await using var services = CreateQueueFullServices();
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Response.Body = new MemoryStream();
+
+        var result = await InvokeHandleExportAsync(new ExportInvocation
+        {
+            Context = context,
+            ResourceValidator = CreateValidLayerValidator(),
+            FeatureReader = CreateLargeCountReader(),
+            Format = null
+        });
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        context.Response.Body.Position = 0;
+        using var document = await JsonDocument.ParseAsync(context.Response.Body);
+        document.RootElement.GetProperty("detail").GetString().Should()
+            .Be("Invalid export format ''. Valid formats: csv, shapefile, gpkg, geoparquet");
+    }
+
+    private sealed class ExportInvocation
+    {
+        public required HttpContext Context { get; init; }
+        public required IResourceValidator ResourceValidator { get; init; }
+        public required IFeatureReader FeatureReader { get; init; }
+        public string? Format { get; init; } = "csv";
+    }
+
+    private static Task<IResult> InvokeHandleExportAsync(ExportInvocation invocation)
     {
         var method = typeof(ExportEndpoints).GetMethod(
             "HandleExport",
@@ -90,13 +130,13 @@ public sealed class ExportRetryHeadersTests
         return (Task<IResult>)method.Invoke(
             null,
             [
-                "test", 0, "csv", null, null, null, null,
-                resourceValidator,
-                featureReader,
+                "test", 0, invocation.Format, null, null, null, null,
+                invocation.ResourceValidator,
+                invocation.FeatureReader,
                 Substitute.For<IStreamingFeatureStore>(),
                 Substitute.For<ICrsRegistry>(),
                 Substitute.For<IFeatureOutputFormatRegistry>(),
-                context,
+                invocation.Context,
                 CancellationToken.None,
             ])!;
     }

@@ -189,7 +189,7 @@ public sealed partial class TemporalHistoryService
         var resolved = await ResolveHistoryLayerAsync(serviceId, layerId, cancellationToken).ConfigureAwait(false);
         var storageLayerId = resolved.StorageLayerId!.Value;
 
-        var currentGeneration = await _changeTracker.GetCurrentGenerationAsync(cancellationToken).ConfigureAwait(false);
+        var currentGeneration = await _changeTracker.GetCommittedGenerationAsync(cancellationToken).ConfigureAwait(false);
         var target = await _checkpointResolver
             .ResolveAsync(storageLayerId, request.TargetCheckpoint, currentGeneration, cancellationToken)
             .ConfigureAwait(false);
@@ -209,7 +209,7 @@ public sealed partial class TemporalHistoryService
         var resolved = await ResolveHistoryLayerAsync(serviceId, layerId, cancellationToken).ConfigureAwait(false);
         var storageLayerId = resolved.StorageLayerId!.Value;
 
-        var currentGeneration = await _changeTracker.GetCurrentGenerationAsync(cancellationToken).ConfigureAwait(false);
+        var currentGeneration = await _changeTracker.GetCommittedGenerationAsync(cancellationToken).ConfigureAwait(false);
         var target = await _checkpointResolver
             .ResolveAsync(storageLayerId, request.TargetCheckpoint, currentGeneration, cancellationToken)
             .ConfigureAwait(false);
