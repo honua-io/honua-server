@@ -107,4 +107,28 @@ internal static partial class OidcAuthenticationLog
         Message = "OIDC callback for scheme {Scheme} refused: {ErrorMessage}")]
     public static partial void OidcRemoteCallbackRefused(ILogger logger, string scheme, string errorMessage);
 
+    [LoggerMessage(
+        EventId = 4223,
+        Level = LogLevel.Information,
+        Message = "Triggering on-demand JWKS refresh for OIDC issuer {Issuer} after encountering unknown signing key id {KeyId}")]
+    public static partial void JwksRefreshTriggeredForUnknownKid(ILogger logger, string issuer, string keyId);
+
+    [LoggerMessage(
+        EventId = 4224,
+        Level = LogLevel.Information,
+        Message = "Completed on-demand JWKS refresh for OIDC issuer {Issuer}: {KeyCount} signing key(s) loaded")]
+    public static partial void JwksRefreshSucceededForUnknownKid(ILogger logger, string issuer, int keyCount);
+
+    [LoggerMessage(
+        EventId = 4225,
+        Level = LogLevel.Warning,
+        Message = "Throttled on-demand JWKS refresh for OIDC issuer {Issuer}: cooldown active ({RetryAfterSeconds:F1}s remaining)")]
+    public static partial void JwksRefreshThrottledForUnknownKid(ILogger logger, string issuer, double retryAfterSeconds);
+
+    [LoggerMessage(
+        EventId = 4226,
+        Level = LogLevel.Warning,
+        Message = "On-demand JWKS refresh failed for OIDC issuer {Issuer}")]
+    public static partial void JwksRefreshFailedForUnknownKid(ILogger logger, string issuer, Exception exception);
+
 }

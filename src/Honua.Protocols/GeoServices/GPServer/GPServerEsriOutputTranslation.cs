@@ -176,7 +176,8 @@ internal static class GPServerEsriOutputTranslation
             GeoServicesGeometry? esri = null;
             if (feature.TryGetProperty("geometry", out var geometry) && geometry.ValueKind == JsonValueKind.Object)
             {
-                var nts = GeoJsonArtifactCodec.CreateReader().Read<Geometry>(geometry.GetRawText());
+                var nts = GeoJsonArtifactCodec.CreateReader().Read<Geometry>(geometry.GetRawText())
+                    ?? throw new GeoprocessingValidationException("GP output contains an invalid geometry.");
                 var type = nts.OgcGeometryType switch
                 {
                     OgcGeometryType.Point => "esriGeometryPoint",

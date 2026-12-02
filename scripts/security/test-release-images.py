@@ -121,6 +121,12 @@ class Vex(unittest.TestCase):
             with self.assertRaises(ValueError, msg=case):
                 ri.validate_vex_source(dict(SOURCE, statements=[case]))
 
+    def test_rejects_not_affected_for_retained_ai_and_geoprocessing_modules(self):
+        for purl in ("pkg:nuget/Honua.Ai@1.0.0", "pkg:nuget/Honua.Geoprocessing@1.0.0",
+                     "pkg:nuget/Honua.Geoprocessing.Core@1.0.0"):
+            with self.subTest(purl=purl), self.assertRaisesRegex(ValueError, "retained module"):
+                ri.validate_vex_source(dict(SOURCE, statements=[dict(STATEMENT, packages=[purl])]))
+
     def test_release_document_scopes_decisions_to_the_release_digests(self):
         doc = ri.generate_openvex(SOURCE, [IMAGE, OTHER], "2026-11-30T00:00:00Z", "2026.1-rc.2")
         self.assertEqual("https://openvex.dev/ns/v0.2.0", doc["@context"])

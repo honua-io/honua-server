@@ -257,7 +257,7 @@ internal static class FeatureStreamArtifact
         }
     }
 
-    public static string SerializeLine(GeoJsonWriter writer, IFeature feature)
+    public static string SerializeLine(GeoJsonArtifactWriter writer, IFeature feature)
     {
         ArgumentNullException.ThrowIfNull(writer);
         ArgumentNullException.ThrowIfNull(feature);
@@ -283,10 +283,10 @@ internal static class FeatureStreamArtifact
     }
 
     // The reserved SRID member is stripped after the geometry is restored so it does not leak downstream.
-    public static IFeature? DeserializeLine(GeoJsonReader reader, string line)
+    public static IFeature? DeserializeLine(GeoJsonArtifactReader reader, string line)
         => DeserializeLine(reader, line, out _);
 
-    internal static IFeature? DeserializeLine(GeoJsonReader reader, string line, out bool hasProducerSpatialReference)
+    internal static IFeature? DeserializeLine(GeoJsonArtifactReader reader, string line, out bool hasProducerSpatialReference)
     {
         hasProducerSpatialReference = false;
         ArgumentNullException.ThrowIfNull(reader);

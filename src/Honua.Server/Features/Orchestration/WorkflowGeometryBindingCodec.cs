@@ -78,16 +78,30 @@ internal static class WorkflowGeometryBindingCodec
             return (null, decodeError);
         }
 
+        JsonDocument document;
         try
         {
-            using var document = JsonDocument.Parse(payloadBytes!);
-            return ExtractGeometries(document.RootElement);
+            document = JsonDocument.Parse(payloadBytes!);
         }
         catch (System.Text.Json.JsonException ex)
         {
             return (null, $"GeoJSON artifact could not be parsed as JSON: {ex.Message}");
         }
-        catch (Exception ex) when (ex is Newtonsoft.Json.JsonException
+
+        using (document)
+        {
+            return DecodeGeometries(document.RootElement);
+        }
+    }
+
+    private static (List<Geometry>? Geometries, string? Error) DecodeGeometries(JsonElement root)
+    {
+        try
+        {
+            return ExtractGeometries(root);
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException
+            or Newtonsoft.Json.JsonException
             or ParseException
             or ArgumentException
             or FormatException
@@ -208,7 +222,7 @@ internal static class WorkflowGeometryBindingCodec
 
     private static (List<Geometry>? Geometries, string? Error) ExtractFeatureCollection(
         JsonElement root,
-        GeoJsonReader reader)
+        GeoJsonArtifactReader reader)
     {
         if (!root.TryGetProperty("features", out var featuresElement)
             || featuresElement.ValueKind != JsonValueKind.Array)
@@ -238,7 +252,7 @@ internal static class WorkflowGeometryBindingCodec
 
     private static (Geometry? Geometry, string? Error) ReadFeatureGeometry(
         JsonElement feature,
-        GeoJsonReader reader)
+        GeoJsonArtifactReader reader)
     {
         if (feature.ValueKind != JsonValueKind.Object
             || !feature.TryGetProperty("geometry", out var geometryElement)
@@ -252,7 +266,7 @@ internal static class WorkflowGeometryBindingCodec
 
     private static (Geometry? Geometry, string? Error) ReadGeometryElement(
         JsonElement geometryElement,
-        GeoJsonReader reader)
+        GeoJsonArtifactReader reader)
     {
         var geometry = reader.Read<Geometry>(geometryElement.GetRawText());
         return geometry is null || geometry.IsEmpty

@@ -1,0 +1,162 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Security.Claims;
+using FluentAssertions;
+using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Geoprocessing.CustomCode;
+using Honua.Infrastructure.Authentication;
+using Honua.Server.Features.Admin.Jobs;
+using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+
+namespace Honua.Server.Tests.Features.Admin;
+
+[global::Xunit.Trait("Tier", "Fast")]
+public sealed class ConsoleJobRetryGuardTests
+{
+    [UnitTest]
+    public async Task RetryAsync_CustomCodeGuardAllows_PreservesRetainedArtifactReferences()
+    {
+        var receipt = Receipt(0, 1024);
+        var job = CustomCodeJob([receipt, "data:text/plain;base64,aGk="]);
+        ExecutionJobRecord? saved = null;
+        var store = CreateJobStore(job, updated => saved = updated);
+        var queue = Substitute.For<IJobQueue>();
+        using var services = BuildServices(store, queue, [new CustomCodeArtifactRetryGuard()]);
+        var console = CreateConsole(services);
+
+        var response = await console.RetryAsync(new DefaultHttpContext(), job.OperationId, CancellationToken.None);
+
+        response.Should().NotBeNull();
+        saved.Should().NotBeNull();
+        saved!.Status.Should().Be(ExecutionJobStatus.Queued);
+        saved.ArtifactReferences.Should().Equal([receipt]);
+    }
+
+    [UnitTest]
+    public async Task RetryAsync_CustomCodeGuardRefuses_ThrowsConflictAndDoesNotRequeue()
+    {
+        var exhaustedReceipts = new[]
+        {
+            Receipt(0, 64L << 20),
+            Receipt(1, 64L << 20),
+            Receipt(2, 64L << 20),
+            Receipt(3, (63L << 20) + 1),
+        };
+        var job = CustomCodeJob(exhaustedReceipts);
+        var store = CreateJobStore(job, _ => { });
+        var queue = Substitute.For<IJobQueue>();
+        using var services = BuildServices(store, queue, [new CustomCodeArtifactRetryGuard()]);
+        var console = CreateConsole(services);
+
+        var act = async () => await console.RetryAsync(new DefaultHttpContext(), job.OperationId, CancellationToken.None);
+
+        await act.Should().ThrowAsync<ConsoleJobConflictException>()
+            .WithMessage("*cumulative artifact capacity*");
+        await store.DidNotReceiveWithAnyArgs().TrySetAsync(default!, default, default);
+        await queue.DidNotReceiveWithAnyArgs().RequeueAsync(default!, default, default, default);
+    }
+
+    [UnitTest]
+    public async Task GetActionsAsync_CustomCodeGuardRefuses_DisablesRetryActionWithRefusalReason()
+    {
+        var invalidReceipt = Receipt(0, 1).Replace("custom-job-1", "other-job", StringComparison.Ordinal);
+        var job = CustomCodeJob([invalidReceipt]);
+        var store = CreateJobStore(job, _ => { });
+        var queue = Substitute.For<IJobQueue>();
+        using var services = BuildServices(store, queue, [new CustomCodeArtifactRetryGuard()]);
+        var console = CreateConsole(services);
+
+        var actions = await console.GetActionsAsync(new DefaultHttpContext(), job.OperationId, CancellationToken.None);
+
+        actions.Should().NotBeNull();
+        var retry = actions!.Actions.Single(action => action.Name == "retry");
+        retry.Allowed.Should().BeFalse();
+        retry.DisabledReason.Should().Contain("artifact reservation is invalid");
+    }
+
+    private static IExecutionJobStore CreateJobStore(ExecutionJobRecord job, Action<ExecutionJobRecord> onSaved)
+    {
+        var store = Substitute.For<IExecutionJobStore>();
+        store.GetAsync(job.OperationId, Arg.Any<CancellationToken>()).Returns(job);
+        store.TrySetAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                onSaved(call.Arg<ExecutionJobRecord>());
+                return true;
+            });
+        return store;
+    }
+
+    private static ServiceProvider BuildServices(
+        IExecutionJobStore store,
+        IJobQueue queue,
+        IEnumerable<IExecutionJobRetryGuard> guards)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(store);
+        services.AddSingleton(queue);
+        foreach (var guard in guards)
+        {
+            services.AddSingleton(guard);
+        }
+
+        return services.BuildServiceProvider();
+    }
+
+    private static ConsoleJobService CreateConsole(IServiceProvider services)
+    {
+        var authorization = Substitute.For<IOperatorAuthorizationEvaluator>();
+        authorization.EvaluateAsync(
+                Arg.Any<ClaimsPrincipal>(),
+                Arg.Any<OperatorAuthorizationRequest>(),
+                Arg.Any<CancellationToken>())
+            .Returns(AccessDecision.Allowed());
+        var approval = Substitute.For<IOperatorApprovalEvaluator>();
+        approval.Evaluate(Arg.Any<ClaimsPrincipal>(), Arg.Any<OperatorAuthorizationRequest>())
+            .Returns(ApprovalRequirement.NotRequired());
+        return new ConsoleJobService(
+            services,
+            new OperatorApprovalGate(authorization, approval, NullLogger<OperatorApprovalGate>.Instance),
+            NullLogger<ConsoleJobService>.Instance,
+            TimeProvider.System);
+    }
+
+    private static string Receipt(int index, long bytes) => new CustomCodeArtifactDescriptor
+    {
+        JobId = "custom-job-1",
+        Attempt = 1,
+        Name = $"output{index}.bin",
+        ObjectKey = $"gp/custom-artifacts/custom-job-1/a1/output{index}.bin",
+        ContentType = "application/octet-stream",
+        SizeBytes = bytes,
+        State = "available",
+    }.Serialize();
+
+    private static ExecutionJobRecord CustomCodeJob(IReadOnlyList<string> references) => new()
+    {
+        OperationId = "custom-job-1",
+        Status = ExecutionJobStatus.Failed,
+        AttemptCount = 1,
+        CreatedAt = DateTimeOffset.UtcNow,
+        UpdatedAt = DateTimeOffset.UtcNow,
+        RetryPolicy = new JobRetryPolicy { MaxAttempts = 3 },
+        ArtifactReferences = references,
+        Spec = new ExecutionJobSpec
+        {
+            Kind = ExecutionJobKind.Geoprocessing,
+            TargetKind = BatchComputeTargetKind.LocalProcess,
+            Backend = "local",
+            WorkloadName = "custom-code",
+            RuntimeProfile = CustomCodeJobContract.RuntimeProfile,
+        },
+    };
+}
