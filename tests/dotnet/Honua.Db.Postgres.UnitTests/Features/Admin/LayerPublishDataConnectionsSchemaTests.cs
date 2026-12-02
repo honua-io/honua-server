@@ -11,7 +11,7 @@ using Moq;
 namespace Honua.Db.Postgres.Tests.Features.Admin;
 
 // data_connections is always resident in honua (migration 006), even when Database:Schema
-// relocates layers and services into a custom metadata schema (#9571).
+// relocates layers and services into a custom metadata schema.
 [global::Xunit.Trait("Tier", "Fast")]
 public sealed class LayerPublishDataConnectionsSchemaTests
 {

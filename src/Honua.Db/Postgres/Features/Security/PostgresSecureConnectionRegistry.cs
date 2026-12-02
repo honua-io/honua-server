@@ -19,8 +19,12 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
     private readonly IPrimaryDatabaseConnectionProvider _connectionProvider;
     private readonly ILogger<PostgresSecureConnectionRegistry> _logger;
     private readonly SecureConnectionDataSourceCache _dataSources;
-    private readonly string _metadataCurrentTable;
-    private readonly string _storageBindingsIdxTable;
+
+    internal string MetadataSchema { get; init; } = PostgresSchemaConfiguration.DefaultMetadataSchema;
+
+    private string MetadataCurrentTable => SchemaSearchPath.QualifyTable("metadata_v2_current", MetadataSchema);
+
+    private string StorageBindingsIdxTable => SchemaSearchPath.QualifyTable("metadata_v2_storage_bindings_idx", MetadataSchema);
 
     private static string ToLowerString(ConnectionHealthStatus status) => status switch
     {
@@ -105,15 +109,11 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
     public PostgresSecureConnectionRegistry(
         IPrimaryDatabaseConnectionProvider connectionProvider,
         ILogger<PostgresSecureConnectionRegistry> logger,
-        SecureConnectionDataSourceCache dataSources,
-        PostgresSchemaConfiguration? schemaConfiguration = null)
+        SecureConnectionDataSourceCache dataSources)
     {
         _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _dataSources = dataSources ?? throw new ArgumentNullException(nameof(dataSources));
-        var metadataSchema = schemaConfiguration?.MetadataSchema ?? PostgresSchemaConfiguration.DefaultMetadataSchema;
-        _metadataCurrentTable = SchemaSearchPath.QualifyTable("metadata_v2_current", metadataSchema);
-        _storageBindingsIdxTable = SchemaSearchPath.QualifyTable("metadata_v2_storage_bindings_idx", metadataSchema);
     }
 
     public async Task<DataConnection> CreateConnectionAsync(DataConnection connection, CancellationToken cancellationToken = default)
@@ -369,36 +369,44 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
             await using var ownedConnection = connection;
             await using var ownedTransaction = transaction;
 
-            var connectionName = await LockConnectionForDeleteAsync(
-                ownedTransaction, connectionId, cancellationToken).ConfigureAwait(false);
-            if (connectionName is null)
-            {
-                await ownedTransaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
-                _logConnectionNotFoundForDeletion(_logger, connectionId, null);
-                return new SecureConnectionDeleteResult(Deleted: false, BoundLayerCount: 0);
-            }
-
-            var boundLayers = await CountPersistedBoundLayersAsync(
-                ownedTransaction, connectionId, cancellationToken).ConfigureAwait(false);
-            if (boundLayers > 0)
-            {
-                await ownedTransaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
-                return new SecureConnectionDeleteResult(Deleted: false, BoundLayerCount: boundLayers);
-            }
-
-            await DeleteLockedConnectionAsync(
-                ownedTransaction, connectionId, cancellationToken).ConfigureAwait(false);
-            await ownedTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-
-            _dataSources.RetireConnection(connectionId, connectionName);
-            _logConnectionDeleted(_logger, connectionId, null);
-            return new SecureConnectionDeleteResult(Deleted: true, BoundLayerCount: 0);
+            return await TryDeleteUnderLockAsync(ownedTransaction, connectionId, cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             _logConnectionDeletionFailure(_logger, connectionId, ex);
             throw;
         }
+    }
+
+    private async Task<SecureConnectionDeleteResult> TryDeleteUnderLockAsync(
+        DbTransaction transaction,
+        Guid connectionId,
+        CancellationToken cancellationToken)
+    {
+        var connectionName = await LockConnectionForDeleteAsync(
+            transaction, connectionId, cancellationToken).ConfigureAwait(false);
+        if (connectionName is null)
+        {
+            await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            _logConnectionNotFoundForDeletion(_logger, connectionId, null);
+            return new SecureConnectionDeleteResult(SecureConnectionDeleteStatus.NotFound);
+        }
+
+        var boundLayers = await CountPersistedBoundLayersAsync(
+            transaction, connectionId, cancellationToken).ConfigureAwait(false);
+        if (boundLayers > 0)
+        {
+            await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            return new SecureConnectionDeleteResult(SecureConnectionDeleteStatus.InUse, boundLayers);
+        }
+
+        await DeleteLockedConnectionAsync(transaction, connectionId, cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+
+        _dataSources.RetireConnection(connectionId, connectionName);
+        _logConnectionDeleted(_logger, connectionId, null);
+        return new SecureConnectionDeleteResult(SecureConnectionDeleteStatus.Deleted);
     }
 
     private static async Task<string?> LockConnectionForDeleteAsync(
@@ -430,8 +438,8 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
         {
             existsCommand.Transaction = transaction;
             existsCommand.CommandText = existsSql;
-            existsCommand.Parameters.Add(new NpgsqlParameter("@current_table", _metadataCurrentTable));
-            existsCommand.Parameters.Add(new NpgsqlParameter("@bindings_table", _storageBindingsIdxTable));
+            existsCommand.Parameters.Add(new NpgsqlParameter("@current_table", MetadataCurrentTable));
+            existsCommand.Parameters.Add(new NpgsqlParameter("@bindings_table", StorageBindingsIdxTable));
             if (await existsCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not true)
             {
                 return 0;
@@ -440,8 +448,8 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
 
         var countSql = $"""
             SELECT COUNT(*)
-            FROM {_metadataCurrentTable} c
-            JOIN {_storageBindingsIdxTable} b
+            FROM {MetadataCurrentTable} c
+            JOIN {StorageBindingsIdxTable} b
               ON b.environment = c.environment
              AND b.revision = c.revision
             WHERE lower(b.connection_id) = lower(@connection_key)

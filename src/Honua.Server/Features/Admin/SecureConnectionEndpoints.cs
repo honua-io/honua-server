@@ -967,6 +967,26 @@ internal static partial class SecureConnectionEndpoints
             string.Equals(binding.ConnectionId, connectionKey, StringComparison.OrdinalIgnoreCase));
     }
 
+    private static async Task<SecureConnectionDeleteResult> DeleteConnectionWithGuardAsync(
+        ISecureConnectionRegistry registry,
+        HttpContext context,
+        Guid id)
+    {
+        if (await CountBoundLayersAsync(context, id) is > 0 and var boundLayers)
+        {
+            return new SecureConnectionDeleteResult(SecureConnectionDeleteStatus.InUse, boundLayers);
+        }
+
+        if (registry is IGuardedSecureConnectionRegistry guardedRegistry)
+        {
+            return await guardedRegistry.DeleteConnectionIfUnusedAsync(id, context.RequestAborted);
+        }
+
+        var deleted = await registry.DeleteConnectionAsync(id, context.RequestAborted);
+        return new SecureConnectionDeleteResult(
+            deleted ? SecureConnectionDeleteStatus.Deleted : SecureConnectionDeleteStatus.NotFound);
+    }
+
     private static async Task<Results<Ok<ApiResponse<object>>, NotFound<ApiResponse<object>>, Conflict<ApiResponse<object>>, ProblemHttpResult>>
         HandleDeleteConnection(
             Guid id,
@@ -980,30 +1000,14 @@ internal static partial class SecureConnectionEndpoints
             // Capture metadata before deletion so the audit record carries the target.
             var existing = await registry.GetConnectionAsync(id, context.RequestAborted);
 
-            if (await CountBoundLayersAsync(context, id) is > 0 and var boundLayers)
+            var deleteResult = await DeleteConnectionWithGuardAsync(registry, context, id);
+            if (deleteResult.Status == SecureConnectionDeleteStatus.InUse)
             {
                 return TypedResults.Conflict(ApiResponse<object>.Failure(
-                    $"Connection is in use by {boundLayers} published layer(s)."));
+                    $"Connection is in use by {deleteResult.BoundLayerCount} published layer(s)."));
             }
 
-            bool deleted;
-            if (registry is IGuardedSecureConnectionRegistry guardedRegistry)
-            {
-                var deleteResult = await guardedRegistry.DeleteConnectionIfUnusedAsync(id, context.RequestAborted);
-                if (deleteResult.BoundLayerCount > 0)
-                {
-                    return TypedResults.Conflict(ApiResponse<object>.Failure(
-                        $"Connection is in use by {deleteResult.BoundLayerCount} published layer(s)."));
-                }
-
-                deleted = deleteResult.Deleted;
-            }
-            else
-            {
-                deleted = await registry.DeleteConnectionAsync(id, context.RequestAborted);
-            }
-
-            if (!deleted)
+            if (deleteResult.Status == SecureConnectionDeleteStatus.NotFound)
             {
                 return TypedResults.NotFound(ApiResponse<object>.Failure("Connection not found"));
             }

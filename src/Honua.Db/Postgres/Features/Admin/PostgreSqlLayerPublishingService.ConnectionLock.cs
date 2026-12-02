@@ -21,20 +21,22 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return null;
         }
 
+        // Always lock the primary registry database when available: a registered external
+        // database may contain an empty migrated honua.data_connections table without the
+        // primary registry row.
+        if (_managedConnectionProvider is not null)
+        {
+            return await LockRegistryConnectionAsync(connectionId.Value, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         if (await HasDataConnectionsTableAsync(transaction, cancellationToken).ConfigureAwait(false))
         {
             await LockConnectionRowForKeyShareAsync(
                 transaction, connectionId.Value, cancellationToken).ConfigureAwait(false);
-            return null;
         }
 
-        if (_managedConnectionProvider is null)
-        {
-            return null;
-        }
-
-        return await LockExternalConnectionForPublishAsync(connectionId.Value, cancellationToken)
-            .ConfigureAwait(false);
+        return null;
     }
 
     private static async Task<bool> HasDataConnectionsTableAsync(
@@ -94,7 +96,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
     }
 
-    private async Task<IAsyncDisposable?> LockExternalConnectionForPublishAsync(
+    private async Task<IAsyncDisposable?> LockRegistryConnectionAsync(
         Guid connectionId,
         CancellationToken cancellationToken)
     {

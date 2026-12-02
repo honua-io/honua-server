@@ -60,8 +60,11 @@ internal static class SecurityServiceCollectionExtensions
             new PostgresSecureConnectionRegistry(
                 serviceProvider.GetRequiredService<IPrimaryDatabaseConnectionProvider>(),
                 serviceProvider.GetRequiredService<ILogger<PostgresSecureConnectionRegistry>>(),
-                serviceProvider.GetRequiredService<SecureConnectionDataSourceCache>(),
-                serviceProvider.GetService<PostgresSchemaConfiguration>()));
+                serviceProvider.GetRequiredService<SecureConnectionDataSourceCache>())
+            {
+                MetadataSchema = serviceProvider.GetService<PostgresSchemaConfiguration>()?.MetadataSchema
+                    ?? PostgresSchemaConfiguration.DefaultMetadataSchema
+            });
 
         RegisterSecureConnectionResolver(services, configuration);
 
