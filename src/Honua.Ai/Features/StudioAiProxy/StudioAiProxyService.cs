@@ -258,7 +258,7 @@ internal sealed partial class StudioAiProxyService
 
         if (!IsModelAllowed(request, providerOptions))
         {
-            return $"The requested model is not allowed for provider '{providerName}'.";
+            return new(InvalidRequestCode, $"The requested model is not allowed for provider '{providerName}'.");
         }
 
         if (!DisclosureAllowed(request, providerName, providerOptions))
