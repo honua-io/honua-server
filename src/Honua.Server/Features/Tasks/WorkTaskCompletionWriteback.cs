@@ -55,6 +55,7 @@ internal sealed class WorkTaskCompletionWriteback(
         return await edits.PrepareAsync(context, new CompletionMappedEdit(target, plan, edit)
         {
             Mapped = mapped,
+            StoredFeature = asset.Feature!.Value,
             ServiceId = task.ServiceId,
             CommandId = request.CommandId!.Value,
         }, cancellationToken).ConfigureAwait(false);

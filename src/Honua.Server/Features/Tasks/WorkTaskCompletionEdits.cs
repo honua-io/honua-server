@@ -69,11 +69,12 @@ internal sealed class WorkTaskCompletionEdits(
         var target = completion.Target;
         var resource = target.Resource!;
         var principal = ServiceDataEditorAuthorization.ResolveEditPrincipal(context);
-        var hookScope = Scope(context, completion);
+        var snapshot = FeatureEditGate.ValidationSnapshot(completion.StoredFeature);
+        var storedRows = new Dictionary<long, Feature> { [snapshot.Id] = snapshot };
+        var hookScope = Scope(context, completion, storedRows);
         var check = new FeatureEditCheck(resource, hookScope, batch)
         {
-            // The write-back row already carries the stored attributes it updates.
-            EffectiveAttributes = static row => row.Feature?.Attributes ?? ImmutableDictionary<string, object?>.Empty,
+            EffectiveAttributes = row => FeatureEditGate.EffectiveAttributes(row, storedRows),
         };
         var rules = FeatureEditGate.ApplyAttributeRules(check);
         var prepared = await OwnerEditPolicyFieldAccess.PrepareBatchAsync(features,
@@ -98,12 +99,14 @@ internal sealed class WorkTaskCompletionEdits(
     private static CompletionWritebackPreparation Refused(CompletionMappedEdit completion, string message)
         => new() { Plan = completion.Plan with { Batch = null, Refusal = message }, Target = completion.Target };
 
-    private static FeatureEditHookScope Scope(HttpContext context, CompletionMappedEdit completion)
+    private static FeatureEditHookScope Scope(
+        HttpContext context, CompletionMappedEdit completion, IReadOnlyDictionary<long, Feature> storedRows)
         => new(completion.ServiceId, completion.Target.StorageLayerId!.Value)
         {
             LayerName = completion.Target.Resource!.Metadata.Name,
             UserName = context.User?.Identity?.Name,
             TraceId = context.TraceIdentifier,
+            StoredRows = storedRows,
         };
 
     public Task InvalidateAsync(CompletionWritebackPreparation preparation)
@@ -119,4 +122,6 @@ internal sealed record CompletionMappedEdit(
     public required Guid CommandId { get; init; }
 
     public required ImmutableDictionary<string, object?> Mapped { get; init; }
+
+    public required Feature StoredFeature { get; init; }
 }

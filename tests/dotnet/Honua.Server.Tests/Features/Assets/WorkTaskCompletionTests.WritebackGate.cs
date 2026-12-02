@@ -149,6 +149,47 @@ public sealed partial class WorkTaskCompletionTests
         _editHooks.AfterCalls.Should().ContainSingle();
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Endpoint("POST /api/v1/tasks/{taskId}/completion")]
+    public async Task Complete_ConstraintReadsPreservedCreatorField_PassesWhenStoredCreatorMatches()
+    {
+        await MapInspectionFieldsAsync();
+        await _fixture.UpdateV2ResourceAsync(WebAppFixture.TestLayerId, resource => resource with
+        {
+            Editing = (resource.Editing ?? new MetadataV2ObjectEditing()) with
+            {
+                CreatorField = "created_user",
+                EditorField = "last_edited_user",
+            },
+            AttributeRules = [new MetadataV2AttributeRule
+            {
+                Name = "creator check", Type = MetadataV2AttributeRuleType.Constraint,
+                ScriptExpression = "$feature.created_user == 'original-inspector'", TriggeringEvents = ["update"], IsEnabled = true,
+            }],
+            SchemaFields =
+            [
+                .. resource.SchemaFields,
+                .. new[]
+                {
+                    new MetadataV2Field { Name = "created_user", Type = MetadataV2FieldType.String, Nullable = true },
+                    new MetadataV2Field { Name = "last_edited_user", Type = MetadataV2FieldType.String, Nullable = true },
+                }.Where(field => resource.SchemaFields.All(existing => existing.Name != field.Name)),
+            ],
+        });
+        var assetId = _assets[0].AssetId;
+        await AssetTestData.ExecuteAsync(_fixture,
+            $"UPDATE \"{_fixture.CurrentSchema}\".features SET attributes = attributes || '{{\"created_user\":\"original-inspector\"}}'::jsonb WHERE layer_id = {WebAppFixture.TestLayerId} AND objectid = {long.Parse(assetId, System.Globalization.CultureInfo.InvariantCulture)}");
+        var taskId = await StartedInspectionAsync(assetId);
+
+        var accepted = await CompleteAsync(taskId, Completion(3, Later, 4));
+
+        accepted.StatusCode.Should().Be(HttpStatusCode.OK, await accepted.Content.ReadAsStringAsync());
+        using var stored = JsonDocument.Parse((string)(await ReadStoredMappedFeatureAsync(assetId))!);
+        stored.RootElement.GetProperty("created_user").GetString().Should().Be("original-inspector");
+        stored.RootElement.GetProperty("population").GetInt32().Should().Be(4);
+    }
+
     private sealed class RecordingWritebackHooks : IFeatureEditHooks
     {
         public List<(FeatureEditHookScope Scope, FeatureEditOutcome Outcome)> AfterCalls { get; } = [];
