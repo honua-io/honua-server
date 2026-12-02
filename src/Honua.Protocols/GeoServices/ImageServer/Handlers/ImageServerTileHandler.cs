@@ -187,6 +187,15 @@ internal sealed class ImageServerTileHandler
                 }
 
                 using var tileAdmissionScope = tileAdmissionLease;
+                var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
+                    .TryAcquireAsync(context, "imageserver.tile", cancellationToken)
+                    .ConfigureAwait(false);
+                if (heavyError is not null)
+                {
+                    return heavyError;
+                }
+
+                using var heavyScope = heavyLease;
 
                 // Get the image tile from PostGIS
                 var tileResult = selectedRasters.Length == 1

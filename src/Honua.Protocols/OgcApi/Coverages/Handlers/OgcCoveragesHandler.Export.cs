@@ -79,7 +79,10 @@ internal sealed partial class OgcCoveragesHandler
             Height = Math.Max(1, renderSize.Height),
             IncludesDatabaseRead = true
         });
-        return TryAcquireCoverageLeaseWithEstimateAsync(context, (estimate, renderSize), cancellationToken);
+        return TryAcquireCoverageLeaseWithEstimateAsync(
+            context,
+            (estimate, renderSize, "ogc-coverages.export"),
+            cancellationToken);
     }
 
     internal static Task<(RasterAdmissionLeaseScope? Lease, IResult? Error)> TryAcquireZarrCoverageLeaseAsync(
@@ -88,12 +91,15 @@ internal sealed partial class OgcCoveragesHandler
         CancellationToken cancellationToken)
     {
         var estimate = RasterWorkEstimators.ForZarrSubset(target.Plan, RasterSurface.OgcCoverages, "get-coverage");
-        return TryAcquireCoverageLeaseWithEstimateAsync(context, (estimate, target.RenderSize), cancellationToken);
+        return TryAcquireCoverageLeaseWithEstimateAsync(
+            context,
+            (estimate, target.RenderSize, "ogc-coverages.zarr-export"),
+            cancellationToken);
     }
 
     private static async Task<(RasterAdmissionLeaseScope? Lease, IResult? Error)> TryAcquireCoverageLeaseWithEstimateAsync(
         HttpContext context,
-        (RasterWorkEstimate Estimate, (int Width, int Height) RenderSize) work,
+        (RasterWorkEstimate Estimate, (int Width, int Height) RenderSize, string HeavyOperation) work,
         CancellationToken cancellationToken)
     {
         var (admissionLease, admissionError) = RasterAdmissionHttpResults.TryAdmit(context, work.Estimate);
@@ -102,18 +108,12 @@ internal sealed partial class OgcCoveragesHandler
             return (null, admissionError);
         }
 
-        var limiter = context.RequestServices.GetService<RasterRenderCapacityLimiter>();
-        var scope = await RasterAdmissionLeaseScope.TryCombineWithRenderLimiterAsync(
-                (limiter, admissionLease),
-                work.RenderSize,
-                cancellationToken)
-            .ConfigureAwait(false);
-        return scope is not null
-            ? (scope, null)
-            : (null, StandardErrorHelpers.CreateServiceUnavailable(
+        return await HeavyWorkAdmissionHttpResults
+            .TryAcquireCombinedRenderLeaseAsync(
                 context,
-                RasterRenderCapacityLimiter.CapacityExceededMessage,
-                RasterRenderCapacityLimiter.RetryAfterSeconds));
+                (work.HeavyOperation, work.RenderSize.Width, work.RenderSize.Height),
+                (admissionLease, cancellationToken))
+            .ConfigureAwait(false);
     }
 
     private async ValueTask<((int Width, int Height) RenderSize, string? Error)> ValidateUnscaledCoverageSizeAsync(
