@@ -76,14 +76,19 @@ public static partial class GeoParquetFeatureWriter
                 run.Add(new SortEntry(HilbertKey(EnvelopeFor(feature), _extent), sequence, offset));
                 if (run.Count == RunLength || sequence == _count - 1)
                 {
-                    run.Sort(CompareEntries);
-                    foreach (var entry in run)
-                    {
-                        WriteEntry(writer, entry);
-                    }
-                    run.Clear();
+                    FlushSortedRun(writer, run);
                 }
             }
+        }
+
+        private static void FlushSortedRun(BinaryWriter writer, List<SortEntry> run)
+        {
+            run.Sort(CompareEntries);
+            foreach (var entry in run)
+            {
+                WriteEntry(writer, entry);
+            }
+            run.Clear();
         }
 
         private void MergeRuns(CancellationToken cancellationToken)
