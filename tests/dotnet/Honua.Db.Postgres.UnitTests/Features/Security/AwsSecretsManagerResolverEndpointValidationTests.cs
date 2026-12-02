@@ -29,6 +29,18 @@ public class AwsSecretsManagerResolverEndpointValidationTests
         Assert.Throws<InvalidOperationException>(() => AwsSecretsManagerResolver.GetSecretsEndpoint("us-east-1", host));
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void GetSecretsEndpoint_NullOrWhitespacePrivateDns_UsesRegionalPublicEndpoint(string? host)
+    {
+        Assert.Equal(
+            new Uri("https://secretsmanager.us-east-1.amazonaws.com/"),
+            AwsSecretsManagerResolver.GetSecretsEndpoint("us-east-1", host));
+        Assert.Null(AwsSecretsManagerResolver.NormalizePrivateEndpointHost(host));
+    }
+
     // Bootstrap (HttpClient-based) constructor: Program.cs's pre-build connection wiring
     // must resolve aws:secretsmanager: connection-string references before
     // WebApplicationBuilder.Build() runs, so it cannot pull the named resilient clients from an

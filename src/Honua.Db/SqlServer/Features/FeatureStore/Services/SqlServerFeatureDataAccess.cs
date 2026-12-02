@@ -32,8 +32,12 @@ internal sealed class SqlServerFeatureDataAccess
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    internal bool EditingEnabled => _options.Value.EnableTransactionalEditing;
+    internal Func<bool> HasPrivateSecretsEndpoint { get; init; } = DefaultHasPrivateSecretsEndpoint;
+    internal bool EditingEnabled => _options.Value.EnableTransactionalEditing && HasPrivateSecretsEndpoint();
     internal int CommandTimeout => _options.Value.CommandTimeoutSeconds;
+
+    private static bool DefaultHasPrivateSecretsEndpoint()
+        => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HONUA_AWS_SECRETS_VPCE_DNS"));
 
     internal Task<SqlConnection> OpenConnectionAsync(DataConnection connection, CancellationToken cancellationToken)
         => _connectionFactory.OpenForEditingAsync(connection, cancellationToken);

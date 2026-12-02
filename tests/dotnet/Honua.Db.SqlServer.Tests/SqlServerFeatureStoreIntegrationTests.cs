@@ -312,7 +312,10 @@ public sealed class SqlServerFeatureStoreIntegrationTests : IAsyncLifetime
         var resolver = Substitute.For<ISecureConnectionResolver>();
         resolver.ResolvePrivateSqlServerSecretAsync(connection, Arg.Any<CancellationToken>()).Returns(_connectionString!);
         var access = new SqlServerFeatureDataAccess(new SqlServerConnectionFactory(options, resolver), options,
-            NullLogger<SqlServerFeatureDataAccess>.Instance);
+            NullLogger<SqlServerFeatureDataAccess>.Instance)
+        {
+            HasPrivateSecretsEndpoint = () => true
+        };
         var provider = new SqlServerFeatureStore(access, null, new LayerReadSecurityResolver(null, null, null, null),
             new FilterExpressionService(new FilterExpressionTranslator(new SqlServerFilterTranslator())));
         var binding = CreateBinding(provider, _tableName);

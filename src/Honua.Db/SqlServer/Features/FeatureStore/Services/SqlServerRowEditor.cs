@@ -149,19 +149,29 @@ internal sealed class SqlServerRowEditor(SqlTransaction transaction, SqlServerEd
         {
             return null;
         }
+        var values = ReadFeatureRow(id, reader);
+        return values;
+    }
+
+    internal static Feature ReadFeatureRow(long id, IDataRecord reader)
+    {
         var values = ImmutableDictionary.CreateBuilder<string, object?>();
-        for (var index = 0; index < layer.Attributes.Count; ++index)
+        for (var index = 1; index < reader.FieldCount; ++index)
         {
-            values[layer.Attributes[index]] = reader.IsDBNull(index + 1) ? null : reader.GetValue(index + 1);
+            values[reader.GetName(index)] = reader.IsDBNull(index) ? null : reader.GetValue(index);
         }
         return Feature.Create(id, reader.IsDBNull(0) ? null : (byte[])reader.GetValue(0), values.ToImmutable());
     }
 
     private Dictionary<string, string>? BuildValues(SqlCommand command, FeatureEditOperation operation)
+        => BuildValues(command, layer, operation);
+
+    internal static Dictionary<string, string>? BuildValues(
+        SqlCommand command, SqlServerEditLayer layer, FeatureEditOperation operation)
     {
         var feature = operation.Feature ?? throw new ArgumentException("The edit has no feature.");
         var create = operation.Kind == FeatureEditOperationKind.Create;
-        var values = GetAttributeValues(feature);
+        var values = GetAttributeValues(layer, feature);
         if (values == null)
         {
             return null;
@@ -169,16 +179,23 @@ internal sealed class SqlServerRowEditor(SqlTransaction transaction, SqlServerEd
         var columns = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var name in layer.Attributes)
         {
-            if (!values.TryGetValue(name, out var raw) &&
-                (create || ((feature.PreserveOmittedMaskedAttributes ||
-                    (!feature.PreservedAttributeNames.IsDefaultOrEmpty && feature.PreservedAttributeNames.Contains(name, StringComparer.OrdinalIgnoreCase))) &&
-                    (feature.ExplicitAttributeRemovals.IsDefaultOrEmpty || !feature.ExplicitAttributeRemovals.Contains(name, StringComparer.OrdinalIgnoreCase)))))
+            if (!values.TryGetValue(name, out var raw) && ShouldSkipOmittedAttribute(feature, name, operation.Kind))
             {
+                continue;
+            }
+            var dbValue = TryToDbValue(raw);
+            if (dbValue is null)
+            {
+                return null;
+            }
+            if (dbValue == DBNull.Value)
+            {
+                columns.Add(SqlServerIdentifier.QuoteAttribute(name), "NULL");
                 continue;
             }
             var parameter = "@v" + columns.Count.ToString(CultureInfo.InvariantCulture);
             columns.Add(SqlServerIdentifier.QuoteAttribute(name), parameter);
-            command.Parameters.AddWithValue(parameter, ToDbValue(raw));
+            command.Parameters.AddWithValue(parameter, dbValue);
         }
         if (create && feature.Id > 0)
         {
@@ -186,7 +203,7 @@ internal sealed class SqlServerRowEditor(SqlTransaction transaction, SqlServerEd
         }
         if (layer.Mapping.QuotedGeometryColumn is { } geo && (feature.Geometry != null || (!create && !feature.PreserveOmittedGeometry)))
         {
-            columns.Add(geo, BindGeometry(command, feature.Geometry));
+            columns.Add(geo, BindGeometry(command, layer.Mapping, feature.Geometry));
         }
         else if (feature.Geometry != null)
         {
@@ -195,7 +212,23 @@ internal sealed class SqlServerRowEditor(SqlTransaction transaction, SqlServerEd
         return columns;
     }
 
-    private Dictionary<string, object?>? GetAttributeValues(Feature feature)
+    internal static bool ShouldSkipOmittedAttribute(Feature feature, string name, FeatureEditOperationKind kind)
+    {
+        if (kind == FeatureEditOperationKind.Create)
+        {
+            return true;
+        }
+        if (!feature.PreservedAttributeNames.IsDefaultOrEmpty &&
+            feature.PreservedAttributeNames.Contains(name, StringComparer.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        return feature.PreserveOmittedMaskedAttributes &&
+            (feature.ExplicitAttributeRemovals.IsDefaultOrEmpty ||
+                !feature.ExplicitAttributeRemovals.Contains(name, StringComparer.OrdinalIgnoreCase));
+    }
+
+    private static Dictionary<string, object?>? GetAttributeValues(SqlServerEditLayer layer, Feature feature)
     {
         var values = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
         foreach (var pair in feature.Attributes)
@@ -212,29 +245,28 @@ internal sealed class SqlServerRowEditor(SqlTransaction transaction, SqlServerEd
         return values;
     }
 
-    private string BindGeometry(SqlCommand command, byte[]? geometry)
+    internal static string BindGeometry(SqlCommand command, SqlServerLayerMapping mapping, byte[]? geometry)
     {
         if (geometry == null)
         {
             return "NULL";
         }
-        var wkb = layer.Mapping.GeometryColumnType == SqlServerGeometryColumnType.Geography
-            ? SqlServerGeographyWinding.NormalizeToCcwExterior(geometry)
-            : SqlServerGeographyWinding.NormalizeToPlainWkb(geometry);
+        var wkb = SqlServerGeographyWinding.NormalizeTo2dWkb(geometry, mapping.GeometryColumnType);
         command.Parameters.Add("@shape", SqlDbType.VarBinary, -1).Value = WkbSridNormalizer.RemoveEmbeddedSrid(wkb);
-        command.Parameters.Add("@srid", SqlDbType.Int).Value = layer.Mapping.Srid ?? 0;
-        return $"{layer.Mapping.GeometryTypeToken}::STGeomFromWKB(@shape,@srid)";
+        command.Parameters.Add("@srid", SqlDbType.Int).Value = mapping.Srid ?? 0;
+        return $"{mapping.GeometryTypeToken}::STGeomFromWKB(@shape,@srid)";
     }
 
-    private static object ToDbValue(object? value) => value switch
+    internal static object? TryToDbValue(object? value) => value switch
     {
         null => DBNull.Value,
         JsonElement { ValueKind: JsonValueKind.Null } => DBNull.Value,
         JsonElement { ValueKind: JsonValueKind.String } json => json.GetString()!,
         JsonElement { ValueKind: JsonValueKind.Number } json when json.TryGetInt64(out var integer) => integer,
-        JsonElement { ValueKind: JsonValueKind.Number } json => json.GetDecimal(),
+        JsonElement { ValueKind: JsonValueKind.Number } json when json.TryGetDecimal(out var dec) && (dec != 0m || json.GetDouble() == 0d) => dec,
+        JsonElement { ValueKind: JsonValueKind.Number } json => json.GetDouble(),
         JsonElement { ValueKind: JsonValueKind.True or JsonValueKind.False } json => json.GetBoolean(),
-        JsonElement => throw new NotSupportedException("A SQL Server field requires a scalar value."),
+        JsonElement => null,
         _ => value
     };
 }

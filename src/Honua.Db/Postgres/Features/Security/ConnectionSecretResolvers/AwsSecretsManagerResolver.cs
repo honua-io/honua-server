@@ -554,7 +554,11 @@ internal sealed class AwsSecretsManagerResolver : IConnectionSecretResolver, IDi
         }
     }
 
-    internal static string? PrivateEndpointHost => Environment.GetEnvironmentVariable("HONUA_AWS_SECRETS_VPCE_DNS");
+    internal static string? PrivateEndpointHost
+        => NormalizePrivateEndpointHost(Environment.GetEnvironmentVariable("HONUA_AWS_SECRETS_VPCE_DNS"));
+
+    internal static string? NormalizePrivateEndpointHost(string? value)
+        => string.IsNullOrWhiteSpace(value) ? null : value;
 
     internal static Uri GetSecretsEndpoint(string region, string? privateHost)
     {
@@ -562,6 +566,7 @@ internal sealed class AwsSecretsManagerResolver : IConnectionSecretResolver, IDi
         {
             throw new InvalidOperationException("Invalid Secrets Manager region.");
         }
+        privateHost = NormalizePrivateEndpointHost(privateHost);
         if (privateHost == null)
         {
             return new Uri($"https://secretsmanager.{region}.amazonaws.com/");

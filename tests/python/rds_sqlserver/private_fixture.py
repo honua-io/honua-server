@@ -43,6 +43,12 @@ def instance():
     return db
 
 
+def select_regional_endpoint_dns(dns_entries, endpoint_id, region):
+    suffix = f".secretsmanager.{region}.vpce.amazonaws.com"
+    return next((e["DnsName"] for e in dns_entries if e["DnsName"].startswith(endpoint_id + "-")
+                 and e["DnsName"].endswith(suffix) and e["DnsName"].count(".") == 5), None)
+
+
 def private_endpoint():
     db = instance()
     region = os.environ["AWS_REGION"]
@@ -51,8 +57,7 @@ def private_endpoint():
     check(ep["State"] == "available" and ep["VpcEndpointType"] == "Interface"
           and ep["ServiceName"] == f"com.amazonaws.{region}.secretsmanager"
           and ep["VpcId"] == db["DBSubnetGroup"]["VpcId"], "Expected Secrets Manager endpoint in the RDS VPC")
-    host = next((e["DnsName"] for e in ep["DnsEntries"] if e["DnsName"].startswith(endpoint_id + "-")
-                 and e["DnsName"].endswith(f".secretsmanager.{region}.vpce.amazonaws.com")), None)
+    host = select_regional_endpoint_dns(ep["DnsEntries"], endpoint_id, region)
     check(host, "Private endpoint DNS entry missing")
     interfaces = aws("ec2", "describe-network-interfaces", "--network-interface-ids",
                      *ep["NetworkInterfaceIds"])["NetworkInterfaces"]

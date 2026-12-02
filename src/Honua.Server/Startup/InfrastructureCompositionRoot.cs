@@ -93,7 +93,7 @@ internal static class InfrastructureCompositionRoot
             Honua.Core.Features.Shared.Services.RegistryGeographicSridClassifier>();
 
 #if HONUA_INCLUDE_SQLSERVER
-        // Register the SQL Server spatial provider as an additional read-only feature backend.
+        // Register the SQL Server spatial provider as an additional feature backend.
         // Metadata v2 publications whose connection resolves to provider 'sqlserver'/'mssql' are routed here
         // through the shared FeatureProviderQueryRouter. Disabled when SqlServer:Enabled is explicitly false.
         if (configuration.GetValue("SqlServer:Enabled", true))

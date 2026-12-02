@@ -38,7 +38,7 @@ COPY docker/runtime/cut-rootfs*.sh docker/runtime/
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates file && \
     if [ "${HONUA_STORE_PROFILE:-postgis}" = postgis ] && [ "${HONUA_INCLUDE_SQLSERVER:-false}" = false ]; then slices=runtime-deps; else slices=runtime-deps-extra; fi && \
     sh docker/runtime/cut-rootfs.sh /rootfs "$slices" && \
-    if [ "${HONUA_INCLUDE_SQLSERVER:-false}" = true ]; then \
+    if [ "${HONUA_INCLUDE_SQLSERVER:-false}" = true ] || { [ "${HONUA_STORE_PROFILE:-postgis}" = full ] && [ "${HONUA_INCLUDE_SQLSERVER:-true}" != false ]; }; then \
       curl -fsSL https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem -o /tmp/rds-ca.pem && \
       echo '90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b  /tmp/rds-ca.pem' | sha256sum -c - && \
       cat /tmp/rds-ca.pem >> /rootfs/etc/ssl/certs/ca-certificates.crt; \

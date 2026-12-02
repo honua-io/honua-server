@@ -64,4 +64,30 @@ internal static class SqlServerGeographyWinding
         var writer = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: hasZ, emitM: hasM);
         return writer.Write(geometry);
     }
+
+    public static byte[] NormalizeTo2dWkb(byte[] wkb, SqlServerGeometryColumnType columnType)
+    {
+        ArgumentNullException.ThrowIfNull(wkb);
+
+        Geometry geometry;
+        try
+        {
+            _reader ??= new WKBReader();
+            geometry = _reader.Read(wkb);
+        }
+        catch (Exception ex) when (ex is ParseException or EndOfStreamException or ArgumentException or IndexOutOfRangeException)
+        {
+            // Leave malformed/short WKB alone; SQL Server will report a precise error.
+            return wkb;
+        }
+
+        if (columnType == SqlServerGeometryColumnType.Geography)
+        {
+            geometry = RingOrientationNormalizer.Reorient(geometry, wantExteriorCcw: true) ?? geometry;
+        }
+
+        // SQL Server STGeomFromWKB only accepts 2D OGC WKB (type codes 1-7), matching STAsBinary().
+        var writer = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: false, emitM: false);
+        return writer.Write(geometry);
+    }
 }

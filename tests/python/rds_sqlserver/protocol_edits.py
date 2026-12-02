@@ -18,7 +18,10 @@ def require(condition, message):
 
 def assert_redacted(data):
     require(os.environ["HONUA_RDS_EDIT_CANARY"].encode() not in data, "SQL parameter value present in diagnostics")
-    require(not re.search(rb"(?:password|pwd|user id|data source)\s*=|@v\d+\b", data, re.I),
+    for key in ("HONUA_RDS_APP_SECRET_ARN", "HONUA_RDS_API_TOKEN"):
+        if secret := os.environ.get(key):
+            require(secret.encode() not in data, f"Sensitive {key} value present in diagnostics")
+    require(not re.search(rb"(?:password|pwd|user id|data source)\s*=|@[vp]\d+\b", data, re.I),
             "Connection string or SQL parameter present in diagnostics")
 
 

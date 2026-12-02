@@ -184,6 +184,58 @@ public sealed class SqlServerProviderResolutionTests
     }
 
     [Fact]
+    public void CreateWriterForBinding_WithoutPrivateSecretsEndpoint_ReturnsNull()
+    {
+        var dataAccess = new SqlServerFeatureDataAccess(
+            new ThrowingConnectionFactory(),
+            Options.Create(new SqlServerOptions { EnableTransactionalEditing = true }),
+            NullLogger<SqlServerFeatureDataAccess>.Instance)
+        {
+            HasPrivateSecretsEndpoint = () => false
+        };
+        var provider = new SqlServerFeatureStore(dataAccess, null, new LayerReadSecurityResolver(null, null, null, null));
+        var connection = new DataConnection
+        {
+            ConnectionId = Guid.NewGuid(),
+            Provider = DataProviderNames.SqlServer,
+            IsActive = true,
+            SecretType = "aws",
+            SecretRef = "aws:secretsmanager:test"
+        };
+
+        var writer = provider.CreateWriterForBinding(CreateBinding(provider, connection));
+
+        Assert.Null(writer);
+    }
+
+    [Fact]
+    public void CreateWriterForBinding_WithPrivateSecretsEndpoint_ReturnsNonOutboxWriter()
+    {
+        var dataAccess = new SqlServerFeatureDataAccess(
+            new ThrowingConnectionFactory(),
+            Options.Create(new SqlServerOptions { EnableTransactionalEditing = true }),
+            NullLogger<SqlServerFeatureDataAccess>.Instance)
+        {
+            HasPrivateSecretsEndpoint = () => true
+        };
+        var provider = new SqlServerFeatureStore(dataAccess, null, new LayerReadSecurityResolver(null, null, null, null));
+        var connection = new DataConnection
+        {
+            ConnectionId = Guid.NewGuid(),
+            Provider = DataProviderNames.SqlServer,
+            IsActive = true,
+            SecretType = "aws",
+            SecretRef = "aws:secretsmanager:test"
+        };
+
+        var writer = provider.CreateWriterForBinding(CreateBinding(provider, connection));
+
+        Assert.NotNull(writer);
+        var outbox = Assert.IsAssignableFrom<Honua.Core.Features.Infrastructure.Events.Outbox.IOutboxCapabilityProvider>(writer);
+        Assert.False(outbox.SupportsTransactionalOutbox);
+    }
+
+    [Fact]
     public async Task QueryRouter_RoutesSqlServerConnection_ThroughBindableSeam()
     {
         var connectionId = Guid.NewGuid();
