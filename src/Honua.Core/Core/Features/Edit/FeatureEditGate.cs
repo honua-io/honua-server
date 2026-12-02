@@ -24,6 +24,29 @@ public static partial class FeatureEditGate
     // A client error: the row was refused by a contingent-value rule or a plugin, not by a server fault.
     public const int RejectedErrorCode = 400;
 
+    public static Feature ValidationSnapshot(Feature feature)
+        => feature with { Attributes = feature.EditValidationAttributes ?? feature.Attributes };
+
+    // A partial update is checked as the stored row with the update's values applied.
+    public static IReadOnlyDictionary<string, object?> EffectiveAttributes(
+        FeatureEditRow row,
+        IReadOnlyDictionary<long, Feature> storedRows)
+    {
+        var attributes = row.Feature?.Attributes ?? ImmutableDictionary<string, object?>.Empty;
+        if (row.Kind == FeatureEditOperationKind.Create || !storedRows.TryGetValue(row.ObjectId ?? 0, out var stored))
+        {
+            return attributes;
+        }
+
+        var merged = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, value) in stored.Attributes.Concat(attributes))
+        {
+            merged[name] = value;
+        }
+
+        return merged;
+    }
+
     public static async Task<IReadOnlyList<FeatureEditHookRejection>> CheckAsync(
         IFeatureEditHooks hooks,
         FeatureEditCheck check,
