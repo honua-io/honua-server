@@ -404,7 +404,7 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
         }
 
         await DeleteLockedConnectionAsync(transaction, connectionId, cancellationToken).ConfigureAwait(false);
-        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
 
         _dataSources.RetireConnection(connectionId, connectionName);
         _logConnectionDeleted(_logger, connectionId, null);
