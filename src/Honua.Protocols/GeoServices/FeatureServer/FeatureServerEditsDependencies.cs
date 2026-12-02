@@ -56,7 +56,7 @@ internal sealed record FeatureServerEditsDependencies
     public FeatureMutationValidator MutationValidator { get; }
     public IFilterExpressionService FilterExpressionService { get; }
     public IHttpContextAccessor HttpContextAccessor { get; }
-    public FeatureMutationEventService MutationEventService { get; }
+    public FeatureMutationEventService MutationEventService { get; init; }
     public IPluginEditPipeline PluginPipeline { get; }
     public IApplyEditsIdempotencyStore IdempotencyStore { get; }
 

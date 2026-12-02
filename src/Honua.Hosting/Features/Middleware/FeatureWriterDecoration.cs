@@ -7,6 +7,8 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Infrastructure.Middleware;
 
+internal sealed record ExternalFeatureWriterDecorator(Func<IServiceProvider, IFeatureWriter, IFeatureWriter> Decorate);
+
 public static class FeatureWriterDecoration
 {
     // Wraps the last registered IFeatureWriter, keeping its lifetime. With no writer registered yet there is
@@ -30,6 +32,31 @@ public static class FeatureWriterDecoration
             sp => decorate(sp, (IFeatureWriter)CreateInner(sp, innerDescriptor)),
             innerDescriptor.Lifetime));
         return services;
+    }
+
+    internal static IServiceCollection AddExternalFeatureWriterDecorator(
+        this IServiceCollection services,
+        Func<IServiceProvider, IFeatureWriter, IFeatureWriter> decorate)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(decorate);
+
+        services.AddSingleton(new ExternalFeatureWriterDecorator(decorate));
+        return services;
+    }
+
+    internal static IFeatureWriter WrapExternalWriter(IServiceProvider services, IFeatureWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        var current = writer;
+        foreach (var decorator in services.GetServices<ExternalFeatureWriterDecorator>())
+        {
+            current = decorator.Decorate(services, current);
+        }
+
+        return current;
     }
 
     // Writes to a layer published over a source table are refused at the shared edit boundary.

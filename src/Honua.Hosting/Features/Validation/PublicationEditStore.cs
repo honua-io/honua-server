@@ -6,6 +6,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.ReadOnlyProviders;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
 
 namespace Honua.Infrastructure.Validation;
@@ -49,7 +50,9 @@ internal sealed record PublicationEditTarget(MetadataV2GraphSnapshot Snapshot, M
             FeatureProviderReadOperation.Query, cancellationToken).ConfigureAwait(false);
         return binding.Provider is IBindableFeatureDataProvider provider &&
                provider.CreateWriterForBinding(binding) is { } writer
-            ? new PublicationEditStore(provider.CreateReaderForBinding(binding), writer)
+            ? new PublicationEditStore(
+                provider.CreateReaderForBinding(binding),
+                FeatureWriterDecoration.WrapExternalWriter(context.RequestServices, writer))
             : null;
     }
 }

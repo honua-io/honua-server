@@ -44,7 +44,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
     private readonly IQueryProcessor _queryProcessor = dependencies.QueryProcessor;
     private readonly IETagService _etagService = dependencies.ETagService;
     private readonly FeatureMutationValidator _mutationValidator = dependencies.MutationValidator;
-    private readonly FeatureMutationEventService _mutationEventService = dependencies.MutationEventService.ForWriter(dependencies.FeatureWriter);
+    private readonly FeatureMutationEventService _mutationEventService = dependencies.MutationEventService;
     private readonly ILogger<OgcFeaturesTransactionHandler> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     private const string OgcFeaturesProtocolName = "OgcFeatures";
 
@@ -301,6 +301,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (NotSupportedException ex)
+        {
+            HonuaTelemetry.RecordException(Activity.Current, ex);
+            return StandardErrorHelpers.CreateFromException(context, ex);
         }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure must map to a generic 500 rather than crash the request.
@@ -653,6 +658,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         {
             throw;
         }
+        catch (NotSupportedException ex)
+        {
+            HonuaTelemetry.RecordException(Activity.Current, ex);
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure not already handled by the specific catches above must map
         // to a generic 500 rather than crash the request.
@@ -960,6 +970,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (NotSupportedException ex)
+        {
+            HonuaTelemetry.RecordException(Activity.Current, ex);
+            return StandardErrorHelpers.CreateFromException(context, ex);
         }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure not already handled by the specific catches above must map

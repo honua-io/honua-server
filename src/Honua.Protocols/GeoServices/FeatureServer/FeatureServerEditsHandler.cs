@@ -51,7 +51,7 @@ internal sealed partial class FeatureServerEditsHandler(
     private readonly FeatureMutationValidator _mutationValidator = dependencies.MutationValidator;
     private readonly IFilterExpressionService _filterExpressionService = dependencies.FilterExpressionService;
     private readonly IHttpContextAccessor _httpContextAccessor = dependencies.HttpContextAccessor;
-    private readonly FeatureMutationEventService _mutationEventService = dependencies.MutationEventService.ForWriter(dependencies.FeatureWriter);
+    private readonly FeatureMutationEventService _mutationEventService = dependencies.MutationEventService;
     private readonly IPluginEditPipeline _pluginPipeline = dependencies.PluginPipeline;
     private readonly IApplyEditsIdempotencyStore _idempotencyStore = dependencies.IdempotencyStore;
     private readonly IFeatureEditGuard _editGuard = dependencies.EditGuard;
@@ -399,7 +399,7 @@ internal sealed partial class FeatureServerEditsHandler(
 
             if (editCommittedRows && ambientTransaction is null)
             {
-                await RunPostCommitSideEffectsAsync(
+                await handler.RunPostCommitSideEffectsAsync(
                     serviceId, layerId, resource, editContext, cancellationToken).ConfigureAwait(false);
             }
             else if (editCommittedRows)
@@ -407,7 +407,7 @@ internal sealed partial class FeatureServerEditsHandler(
                 var committedContext = editContext;
                 var committedResource = resource;
                 ambientTransaction!.AfterCommit.Add(ct =>
-                    RunPostCommitSideEffectsAsync(serviceId, layerId, committedResource, committedContext, ct));
+                    handler.RunPostCommitSideEffectsAsync(serviceId, layerId, committedResource, committedContext, ct));
             }
 
             // Build and return final response
@@ -527,7 +527,12 @@ internal sealed partial class FeatureServerEditsHandler(
         }
         var store = await target.ResolveSourceAsync(_httpContextAccessor.HttpContext!, cancellationToken).ConfigureAwait(false);
         return store is null ? null : new FeatureServerEditsHandler(
-            dependencies with { FeatureReader = store.Reader, FeatureWriter = store.Writer }, _logger);
+            dependencies with
+            {
+                FeatureReader = store.Reader,
+                FeatureWriter = store.Writer,
+                MutationEventService = dependencies.MutationEventService.ForWriter(store.Writer)
+            }, _logger);
     }
 
     private static IResult? ValidateEditLimits(ApplyEditsRequest request, Honua.Core.Configuration.EditLimits editLimits, HttpContext context)

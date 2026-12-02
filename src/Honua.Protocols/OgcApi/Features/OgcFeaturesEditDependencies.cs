@@ -61,7 +61,12 @@ internal sealed record OgcFeaturesEditDependencies
         var store = await new PublicationEditTarget(snapshot, validation.Service, publication)
             .ResolveSourceAsync(context, cancellationToken).ConfigureAwait(false);
         return store is null ? (layerId, snapshot, this, PublicationEditStore.Refusal(context))
-            : (layerId, snapshot, this with { FeatureReader = store.Reader, FeatureWriter = store.Writer }, null);
+            : (layerId, snapshot, this with
+            {
+                FeatureReader = store.Reader,
+                FeatureWriter = store.Writer,
+                MutationEventService = MutationEventService.ForWriter(store.Writer)
+            }, null);
     }
 
     public IFeatureReader FeatureReader { get; init; }
@@ -73,5 +78,5 @@ internal sealed record OgcFeaturesEditDependencies
     public IQueryProcessor QueryProcessor { get; }
     public IETagService ETagService { get; }
     public FeatureMutationValidator MutationValidator { get; }
-    public FeatureMutationEventService MutationEventService { get; }
+    public FeatureMutationEventService MutationEventService { get; init; }
 }

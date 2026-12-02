@@ -211,7 +211,9 @@ internal static partial class FeatureServerEndpoints
             SupportsTrueCurve = false,
             SupportsReturningQueryExtent = supportsAdvancedQueries && resource.Type != MetadataV2ObjectType.Table,
             SupportsRollbackOnFailureParameter = supportsEditing,
-            SupportsApplyEditsWithGlobalIds = supportsEditing && !string.IsNullOrWhiteSpace(globalIdField),
+            SupportsApplyEditsWithGlobalIds = supportsEditing
+                && ManagedWriteStorage.SourceTableOf(snapshot, publication) is null
+                && !string.IsNullOrWhiteSpace(globalIdField),
             IsDataVersioned = branchVersioningEnabled,
             IsDataBranchVersioned = branchVersioningEnabled,
             HasAttachments = supportsQueryAttachments,

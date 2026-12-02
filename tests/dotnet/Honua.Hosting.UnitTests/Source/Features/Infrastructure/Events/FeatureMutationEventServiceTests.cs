@@ -41,6 +41,23 @@ public sealed class FeatureMutationEventServiceTests
     }
 
     [UnitTest]
+    public async Task ForWriter_ExternalWriterWithoutOutboxInterface_DisablesOutboxOnPostgresHost()
+    {
+        var publisher = Substitute.For<IFeatureChangeEventPublisher>();
+        var host = Substitute.For<IOutboxCapabilityProvider>();
+        host.SupportsTransactionalOutbox.Returns(true);
+        var service = new FeatureMutationEventService(publisher, outboxCapabilityProvider: host);
+        var wrappedExternalWriter = Substitute.For<IFeatureWriter>();
+        var events = service.ForWriter(wrappedExternalWriter);
+        var context = new DefaultHttpContext();
+        Assert.True(service.OutboxEnabled);
+        Assert.False(events.OutboxEnabled);
+        Assert.Null(await events.ResolveOutboxScopeAsync(context, 1, "wfs"));
+        await events.PublishAsync(context, 1, 5, "delete", "wfs", CancellationToken.None, serviceId: "svc");
+        await publisher.Received(1).PublishAsync(Arg.Any<FeatureChangeEventRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
     public async Task PublishAsync_WhenWkbHasNoSridButLayerSridProvided_PublishesGeometryAndCrs()
     {
         var publisher = Substitute.For<IFeatureChangeEventPublisher>();

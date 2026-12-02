@@ -77,6 +77,21 @@ public sealed class SourceBackedWriteGuardFeatureWriterTests
 
     [UnitTest]
     [Operation(Operations.Create)]
+    public async Task WriteToExternalConnectionLayerWithoutSourceBackedOption_IsRefusedBeforeTheProvider()
+    {
+        var node = JsonNode.Parse(Graph)!;
+        node["storageBindings"]![0]!["options"] = new JsonObject();
+        var inner = new CountingWriter();
+        var writer = new SourceBackedWriteGuardFeatureWriter(inner, new GraphProvider(Snapshot(node)));
+
+        var write = () => writer.CreateAsync(SourceLayer, NewFeature(0));
+
+        await write.Should().ThrowAsync<ReadOnlyFeatureWriteException>();
+        inner.Calls.Should().Be(0);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Create)]
     public async Task DisposedGraphProvider_FailsClosed()
     {
         var inner = new CountingWriter();

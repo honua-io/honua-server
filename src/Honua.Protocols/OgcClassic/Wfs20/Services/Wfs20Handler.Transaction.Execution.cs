@@ -121,7 +121,10 @@ internal sealed partial class Wfs20Handler
         var perOperationGeometryChanged = BuildPerOperationGeometryChanged(
             batchToWrite.Operations,
             effectiveGeometryChangedFlags);
-        var outboxScopeData = await _mutationEventService.ForWriter(request.EditStore?.Writer ?? _featureWriter).ResolveOutboxScopeAsync(
+        var mutationEvents = request.EditStore is not null
+            ? _mutationEventService.ForWriter(request.EditStore.Writer)
+            : _mutationEventService;
+        var outboxScopeData = await mutationEvents.ResolveOutboxScopeAsync(
             context,
             request.LayerId,
             HonuaTelemetry.Protocols.Wfs20,

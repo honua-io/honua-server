@@ -26,9 +26,7 @@ internal sealed class FeatureMutationEventService(
     private readonly IOutboxCapabilityProvider? _outboxCapabilityProvider = outboxCapabilityProvider;
 
     public FeatureMutationEventService ForWriter(IFeatureWriter writer) =>
-        writer is IOutboxCapabilityProvider capability
-            ? new(_featureChangeEventPublisher, _outputCacheInvalidationService, _logger, capability)
-            : this;
+        new(_featureChangeEventPublisher, _outputCacheInvalidationService, _logger, writer as IOutboxCapabilityProvider);
 
     public bool OutboxEnabled => _outboxCapabilityProvider?.SupportsTransactionalOutbox == true;
 
