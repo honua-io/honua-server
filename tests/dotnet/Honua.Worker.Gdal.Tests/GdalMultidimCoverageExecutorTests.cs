@@ -554,4 +554,59 @@ public sealed class GdalMultidimCoverageExecutorTests
         var act = () => GdalVsiPath.Build(CloudStorageProvider.Local, "gp-inputs", "dem.tif");
         act.Should().Throw<InvalidOperationException>().WithMessage("*configured local storage root*");
     }
+
+    [UnitTest]
+    public async Task Execute_LocalCoverageOutsideConfiguredRoot_ReturnsNonRetryableSanitizedInvalidInput()
+    {
+        var runner = new FakeGdalCommandRunner((_, _, _) =>
+            throw new InvalidOperationException("GDAL must not run for an invalid coverage path"));
+        var executor = NewExecutor(runner, out _);
+        var outsideBucket = Path.Join(Path.GetTempPath(), "honua-outside-root-secret-dir");
+
+        var job = GdalJobFactory.Job(
+            GdalMultidimCoverageMetadataJobExecutor.HandledProcessId,
+            ("provider", "Local"),
+            ("bucket", outsideBucket),
+            ("objectKey", "sst.nc"));
+
+        var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+        result.Status.Should().Be(ExecutionJobStatus.Failed);
+        result.IsRetryable.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("invalid or unsupported");
+        result.ErrorMessage.Should().NotContain(outsideBucket);
+        runner.Invocations.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public void TryGetRasterInput_LocalCogWithoutConfiguredRoot_ReturnsSanitizedErrorWithoutRawException()
+    {
+        var descriptorJson = Honua.Core.Features.Geoprocessing.Raster.RasterSourceJson.Serialize(
+            new Honua.Core.Features.Geoprocessing.Raster.ObjectStoreCogRasterSourceDescriptor
+            {
+                Version = "v1",
+                Provider = CloudStorageProvider.Local,
+                StoreReference = "secret-local-bucket",
+                ObjectKey = "dem.tif",
+                Content = new Honua.Core.Features.Geoprocessing.Raster.RasterContentIdentity
+                {
+                    SizeBytes = 1024,
+                    MediaType = "image/tiff",
+                    ETag = "\"etag-1\"",
+                },
+                DeclaredDimensions = new Honua.Core.Features.Geoprocessing.Raster.RasterSourceDimensions(16, 16, 1, 32),
+            });
+
+        var parameters = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [GdalWorkerParameterKeys.StepRasterSourcePrefix + "source"] = descriptorJson,
+        };
+        var options = new GdalWorkerOptions { LocalCoverageRoot = null };
+
+        var ok = GdalJobInputReader.TryGetRasterInput(parameters, "source", options, out _, out var error);
+
+        ok.Should().BeFalse();
+        error.Should().Contain("invalid or unsupported storage location");
+        error.Should().NotContain("secret-local-bucket");
+    }
 }

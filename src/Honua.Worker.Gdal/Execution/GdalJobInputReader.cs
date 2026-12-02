@@ -95,7 +95,7 @@ internal static class GdalJobInputReader
                 }
                 catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or NotSupportedException)
                 {
-                    error = $"typed raster input '{name}' cannot be opened: {ex.Message}";
+                    error = $"typed raster input '{name}' specifies an invalid or unsupported storage location";
                     return false;
                 }
 

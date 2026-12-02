@@ -53,12 +53,20 @@ internal static class KrigingGridInputs
 
         var hasZField = !string.IsNullOrWhiteSpace(zField);
         var field = zField?.Trim() ?? "";
+        double minX = double.MaxValue, maxX = double.MinValue;
+        double minY = double.MaxValue, maxY = double.MinValue;
 
         foreach (var feature in features)
         {
             if (feature.Geometry is not Point point || point.IsEmpty)
             {
                 failure = "every 'points' feature must carry a non-empty Point geometry";
+                return false;
+            }
+
+            if (!double.IsFinite(point.X) || !double.IsFinite(point.Y))
+            {
+                failure = "every 'points' feature must carry finite X and Y coordinates";
                 return false;
             }
 
@@ -89,7 +97,18 @@ internal static class KrigingGridInputs
                 return false;
             }
 
+            minX = Math.Min(minX, point.X);
+            maxX = Math.Max(maxX, point.X);
+            minY = Math.Min(minY, point.Y);
+            maxY = Math.Max(maxY, point.Y);
             samples.Add(new KrigingSample(point.X, point.Y, value));
+        }
+
+        if (!double.IsFinite(maxX - minX) || !double.IsFinite(maxY - minY))
+        {
+            failure = "'points' coordinate extent exceeds finite bounds";
+            samples.Clear();
+            return false;
         }
 
         return true;
@@ -98,11 +117,20 @@ internal static class KrigingGridInputs
     public static KrigingGrid BuildGrid(IReadOnlyList<KrigingSample> samples, int width, int height)
     {
         ArgumentNullException.ThrowIfNull(samples);
+        if (samples.Count == 0)
+        {
+            throw new ArgumentException("At least one sample is required to build a kriging grid.", nameof(samples));
+        }
 
         double minX = double.MaxValue, maxX = double.MinValue;
         double minY = double.MaxValue, maxY = double.MinValue;
         foreach (var sample in samples)
         {
+            if (!double.IsFinite(sample.X) || !double.IsFinite(sample.Y))
+            {
+                throw new ArgumentException("Kriging sample coordinates must be finite.", nameof(samples));
+            }
+
             minX = Math.Min(minX, sample.X);
             maxX = Math.Max(maxX, sample.X);
             minY = Math.Min(minY, sample.Y);
@@ -121,7 +149,14 @@ internal static class KrigingGridInputs
             maxY += 0.5d;
         }
 
-        return new KrigingGrid(minX, minY, (maxX - minX) / width, (maxY - minY) / height, width, height);
+        var spanX = maxX - minX;
+        var spanY = maxY - minY;
+        if (!double.IsFinite(spanX) || !double.IsFinite(spanY))
+        {
+            throw new ArgumentException("Kriging sample coordinate extent exceeds finite bounds.", nameof(samples));
+        }
+
+        return new KrigingGrid(minX, minY, spanX / width, spanY / height, width, height);
     }
 
     public static async Task WriteGridAsync(

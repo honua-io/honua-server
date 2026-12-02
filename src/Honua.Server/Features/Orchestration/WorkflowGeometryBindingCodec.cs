@@ -208,7 +208,7 @@ internal static class WorkflowGeometryBindingCodec
 
     private static (List<Geometry>? Geometries, string? Error) ExtractFeatureCollection(
         JsonElement root,
-        GeoJsonReader reader)
+        GeoJsonArtifactReader reader)
     {
         if (!root.TryGetProperty("features", out var featuresElement)
             || featuresElement.ValueKind != JsonValueKind.Array)
@@ -238,7 +238,7 @@ internal static class WorkflowGeometryBindingCodec
 
     private static (Geometry? Geometry, string? Error) ReadFeatureGeometry(
         JsonElement feature,
-        GeoJsonReader reader)
+        GeoJsonArtifactReader reader)
     {
         if (feature.ValueKind != JsonValueKind.Object
             || !feature.TryGetProperty("geometry", out var geometryElement)
@@ -252,7 +252,7 @@ internal static class WorkflowGeometryBindingCodec
 
     private static (Geometry? Geometry, string? Error) ReadGeometryElement(
         JsonElement geometryElement,
-        GeoJsonReader reader)
+        GeoJsonArtifactReader reader)
     {
         var geometry = reader.Read<Geometry>(geometryElement.GetRawText());
         return geometry is null || geometry.IsEmpty

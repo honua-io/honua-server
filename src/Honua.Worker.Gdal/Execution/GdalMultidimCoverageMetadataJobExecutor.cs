@@ -104,7 +104,9 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or NotSupportedException)
         {
-            return JobExecutionResult.Failed($"Invalid coverage inputs: {ex.Message}");
+            Log.InvalidCoveragePath(logger, job.OperationId, ex.GetType().Name);
+            return JobExecutionResult.InvalidInput(
+                "Invalid coverage inputs: the requested coverage location is invalid or unsupported.");
         }
 
         var workspace = GdalScratch.CreateWorkspace(opts.ScratchRoot, job.OperationId);
@@ -880,5 +882,9 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
         [LoggerMessage(9305, LogLevel.Warning,
             "GDAL multidim coverage executor job {OperationId} completed without coordinate enrichment: {Warning}")]
         public static partial void EnrichmentFailed(ILogger logger, string operationId, string warning);
+
+        [LoggerMessage(9306, LogLevel.Warning,
+            "GDAL multidim coverage executor rejected job {OperationId}: invalid coverage path ({ExceptionType})")]
+        public static partial void InvalidCoveragePath(ILogger logger, string operationId, string exceptionType);
     }
 }

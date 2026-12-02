@@ -72,7 +72,7 @@ internal sealed partial class GeometryBufferJobExecutor : IProcessExecutor
             var reader = new WKBReader { HandleSRID = true };
             geometry = reader.Read(inputs.WkbBytes);
         }
-        catch (Exception ex) when (ex is ParseException or ArgumentException or IndexOutOfRangeException)
+        catch (Exception ex) when (ex is ParseException or ArgumentException or IndexOutOfRangeException or EndOfStreamException)
         {
             Log.InvalidWkb(_logger, job.OperationId, ex.Message);
             return JobExecutionResult.InvalidInput("Invalid buffer inputs: WKB payload could not be decoded.");
@@ -282,6 +282,19 @@ internal sealed partial class GeometryBufferJobExecutor : IProcessExecutor
         if (!GeodesicGeometryOperations.TryNormalizeLinearUnit(unitRaw, out _, out var metersPerUnit))
         {
             error = $"invalid input 'unit' '{unitRaw}'; expected meters, kilometers, feet, yards, miles, or nautical-miles";
+            return false;
+        }
+
+        var scaledDistance = distance * metersPerUnit;
+        if (!double.IsFinite(scaledDistance))
+        {
+            error = "invalid input 'distance'; scaled distance overflows finite numeric range";
+            return false;
+        }
+
+        if (geodesic && scaledDistance > GeodesicGeometryOperations.MaxGeodesicBufferMeters)
+        {
+            error = $"invalid input 'distance'; geodesic buffer distance exceeds maximum supported physical limit ({GeodesicGeometryOperations.MaxGeodesicBufferMeters.ToString("0", CultureInfo.InvariantCulture)} meters)";
             return false;
         }
 

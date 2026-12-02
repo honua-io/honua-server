@@ -727,7 +727,7 @@ public sealed class ExecutionAdmissionMultiNodeTests
                 ProcessId = "geometry.buffer",
                 Inputs = new Dictionary<string, string>
                 {
-                    ["wkb"] = "AAAA",
+                    ["wkb"] = "AQEAAAAAAAAAAAAAAAAAAAAAAAAA",
                     ["srid"] = "4326",
                     ["distance"] = "100"
                 }

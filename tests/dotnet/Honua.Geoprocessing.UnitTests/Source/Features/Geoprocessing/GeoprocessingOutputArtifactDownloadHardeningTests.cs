@@ -1,0 +1,217 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using FluentAssertions;
+using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Geoprocessing.Abstractions;
+using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Core.Features.Geoprocessing.Raster;
+using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Geoprocessing;
+using Honua.Infrastructure.Authentication;
+using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+using Xunit;
+
+namespace Honua.Server.Tests.Features.Geoprocessing;
+
+[Trait("Tier", "Fast")]
+public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
+{
+    [Theory]
+    [InlineData("image/tiff", "image/tiff")]
+    [InlineData("image/png", "image/png")]
+    [InlineData("application/geo+json", "application/geo+json")]
+    [InlineData("application/x-netcdf", "application/x-netcdf")]
+    [InlineData("application/octet-stream", "application/octet-stream")]
+    [InlineData("text/html", "application/octet-stream")]
+    [InlineData("image/svg+xml", "application/octet-stream")]
+    [InlineData("application/xhtml+xml", "application/octet-stream")]
+    [InlineData("application/javascript", "application/octet-stream")]
+    [InlineData("text/javascript", "application/octet-stream")]
+    [InlineData("application/xml", "application/octet-stream")]
+    [InlineData("text/html; charset=utf-8", "application/octet-stream")]
+    [InlineData(null, "application/octet-stream")]
+    public void ResolveSafeDownloadMediaType_EnforcesAllowlist(string? declared, string expected)
+        => RasterDescriptorChecks.ResolveSafeDownloadMediaType(declared).Should().Be(expected);
+
+    [UnitTest]
+    public async Task DownloadEndpoint_ActiveMediaType_SetsHardenedHeadersAndFallsBackToOctetStream()
+    {
+        var payload = Encoding.UTF8.GetBytes("<script>alert(1)</script>");
+        var descriptor = BuildDescriptor("job-1", "text/html", payload);
+        using var context = await ExecuteDownloadAsync(descriptor, new MemoryStream(payload));
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        context.Response.ContentType.Should().Be("application/octet-stream");
+        context.Response.Headers.CacheControl.ToString().Should().Be("no-store");
+        context.Response.Headers.XContentTypeOptions.ToString().Should().Be("nosniff");
+        context.Response.Headers.ContentDisposition.ToString().Should().Be("attachment");
+        ((MemoryStream)context.Response.Body).ToArray().Should().Equal(payload);
+    }
+
+    [UnitTest]
+    public async Task DownloadEndpoint_TamperedStagedContent_FailsChecksumAndDoesNotStreamCorruptedBytes()
+    {
+        var original = Encoding.UTF8.GetBytes("valid-raster-bytes");
+        var tampered = Encoding.UTF8.GetBytes("corrupted-payload!");
+        var descriptor = BuildDescriptor("job-2", "image/tiff", original);
+        using var context = await ExecuteDownloadAsync(descriptor, new MemoryStream(tampered));
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status500InternalServerError);
+        var body = Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray());
+        body.Should().NotContain("corrupted-payload!");
+        body.Should().Contain("checksum");
+    }
+
+    [UnitTest]
+    public async Task DownloadEndpoint_NonSeekableStreamWithValidChecksum_VerifiesAndStreamsPayload()
+    {
+        var payload = Encoding.UTF8.GetBytes("non-seekable-geotiff-bytes");
+        var descriptor = BuildDescriptor("job-3", "image/tiff", payload);
+        using var context = await ExecuteDownloadAsync(descriptor, new NonSeekableReadStream(payload));
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        context.Response.ContentType.Should().Be("image/tiff");
+        context.Response.Headers.CacheControl.ToString().Should().Be("no-store");
+        context.Response.Headers.XContentTypeOptions.ToString().Should().Be("nosniff");
+        context.Response.Headers.ContentDisposition.ToString().Should().Be("attachment");
+        ((MemoryStream)context.Response.Body).ToArray().Should().Equal(payload);
+    }
+
+    private static async Task<DefaultHttpContext> ExecuteDownloadAsync(
+        StagedObjectRasterOutputDescriptor descriptor,
+        Stream storedStream)
+    {
+        var job = new ExecutionJobRecord
+        {
+            OperationId = descriptor.JobId,
+            Status = ExecutionJobStatus.Succeeded,
+            AttemptCount = 1,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            ArtifactReferences = [RasterOutputJson.Serialize(descriptor)],
+            Spec = new ExecutionJobSpec
+            {
+                Kind = ExecutionJobKind.Geoprocessing,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
+                Backend = "local",
+                WorkloadName = "raster.clip",
+            },
+        };
+
+        var jobService = Substitute.For<IGeoprocessingJobService>();
+        jobService.GetJobAsync(job.OperationId, Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+            .Returns(job);
+        jobService.GetJobResultsAsync(job.OperationId, Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+            .Returns(AnalysisResultPackage.CreateCompleted(
+                "pkg-1",
+                new ResultSummary { Title = "Completed" },
+                [],
+                [],
+                new ProvenanceRecord { Sources = [], ProcessDefinitions = [] }));
+
+        var outputStore = Substitute.For<IGeoprocessingOutputObjectStore>();
+        outputStore.Provider.Returns(CloudStorageProvider.Local);
+        outputStore.StoreReference.Returns("gp-outputs");
+        outputStore.TryAcquireReadLeaseAsync(descriptor.ObjectKey, Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
+            .Returns(true);
+        outputStore.OpenReadAsync(descriptor.ObjectKey, Arg.Any<CancellationToken>())
+            .Returns(storedStream);
+
+        var auth = Substitute.For<IOperatorAuthorizationEvaluator>();
+        auth.EvaluateAsync(
+                Arg.Any<ClaimsPrincipal>(),
+                Arg.Any<OperatorAuthorizationRequest>(),
+                Arg.Any<CancellationToken>())
+            .Returns(AccessDecision.Allowed());
+        var approval = Substitute.For<IOperatorApprovalEvaluator>();
+        approval.Evaluate(Arg.Any<ClaimsPrincipal>(), Arg.Any<OperatorAuthorizationRequest>())
+            .Returns(ApprovalRequirement.NotRequired());
+
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddLogging();
+        builder.Services.AddSingleton(jobService);
+        builder.Services.AddSingleton(outputStore);
+        builder.Services.AddSingleton(new OperatorApprovalGate(auth, approval, NullLogger<OperatorApprovalGate>.Instance));
+        var app = builder.Build();
+        app.MapGeoprocessingOutputArtifactEndpoints();
+
+        var endpoint = ((IEndpointRouteBuilder)app).DataSources
+            .SelectMany(ds => ds.Endpoints)
+            .OfType<RouteEndpoint>()
+            .Single();
+
+        var context = new DefaultHttpContext
+        {
+            RequestServices = app.Services,
+            Response = { Body = new MemoryStream() },
+        };
+        context.Request.Method = HttpMethods.Get;
+        context.Request.Path = $"/api/geoprocessing/jobs/{job.OperationId}/artifacts/0/content";
+        context.Request.RouteValues["jobId"] = job.OperationId;
+        context.Request.RouteValues["artifactIndex"] = "0";
+
+        await endpoint.RequestDelegate!(context);
+        return context;
+    }
+
+    private static StagedObjectRasterOutputDescriptor BuildDescriptor(
+        string jobId,
+        string mediaType,
+        byte[] payload) => new()
+        {
+            JobId = jobId,
+            AttemptNumber = 1,
+            OutputName = "outputRaster",
+            ProducingEngine = "gdal",
+            Provider = CloudStorageProvider.Local,
+            StoreReference = "gp-outputs",
+            ObjectKey = $"gp/{jobId}/output.tif",
+            Content = new RasterContentIdentity
+            {
+                MediaType = mediaType,
+                SizeBytes = payload.Length,
+                Checksum = new RasterChecksum(
+                    "sha256",
+                    Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant()),
+            },
+        };
+
+    private sealed class NonSeekableReadStream(byte[] data) : Stream
+    {
+        private readonly MemoryStream _inner = new(data, writable: false);
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            => _inner.ReadAsync(buffer, cancellationToken);
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _inner.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
+    }
+}

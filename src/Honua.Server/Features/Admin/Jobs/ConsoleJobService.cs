@@ -28,10 +28,14 @@ internal sealed partial class ConsoleJobService(
     IServiceProvider serviceProvider,
     OperatorApprovalGate approvalGate,
     ILogger<ConsoleJobService> logger,
-    TimeProvider timeProvider) : IConsoleJobService
+    TimeProvider timeProvider,
+    IEnumerable<IExecutionJobRetryGuard>? retryGuards = null) : IConsoleJobService
 {
     private const int MaxMetadataValueLength = 512;
     private const int MaxArtifactPageSize = 200;
+
+    private readonly IReadOnlyList<IExecutionJobRetryGuard> _retryGuards =
+        (retryGuards ?? serviceProvider.GetServices<IExecutionJobRetryGuard>()).ToArray();
 
     private static readonly string[] SafeMetadataKeys =
     [
@@ -418,6 +422,12 @@ internal sealed partial class ConsoleJobService(
             ThrowForRetryDisabledReason(policyDisabledReason);
         }
 
+        var retryGuard = EvaluateRetryGuards(job);
+        if (!retryGuard.Allowed)
+        {
+            throw new ConsoleJobConflictException(retryGuard.RefusalReason!);
+        }
+
         var approval = approvalGate.EvaluateApproval(
             context,
             OperatorResourceType.Job,
@@ -453,7 +463,7 @@ internal sealed partial class ConsoleJobService(
             PercentComplete = null,
             NextRetryAt = retryDispatch.IsRemote ? now : null,
             Warnings = Array.Empty<string>(),
-            ArtifactReferences = Array.Empty<string>(),
+            ArtifactReferences = retryGuard.RetainedArtifacts,
             CurrentPhase = "Queued for manual retry",
             ManualRetryGeneration = checked(job.ManualRetryGeneration + 1)
         };
@@ -842,7 +852,10 @@ internal sealed partial class ConsoleJobService(
                     throwOnCapabilityFailure: false,
                     cancellationToken)
                 .ConfigureAwait(false);
-            var allowed = canExecute && retryDispatch.IsAllowed;
+            var retryGuard = retryDispatch.IsAllowed
+                ? EvaluateRetryGuards(job)
+                : new RetryGuardEvaluation(true, null, Array.Empty<string>());
+            var allowed = canExecute && retryDispatch.IsAllowed && retryGuard.Allowed;
             actions.Add(new ConsoleJobActionDescriptor
             {
                 Name = "retry",
@@ -851,7 +864,11 @@ internal sealed partial class ConsoleJobService(
                 Allowed = allowed,
                 DisabledReason = allowed
                     ? null
-                    : ResolveRetryDisabledReason(canExecute, retryDispatch.DisabledReason),
+                    : !canExecute
+                        ? "execute permission required"
+                        : !retryDispatch.IsAllowed
+                            ? ResolveRetryDisabledReason(canExecute, retryDispatch.DisabledReason)
+                            : retryGuard.RefusalReason ?? "not retryable",
                 RequiresApproval = retryApproval.IsRequired
             });
         }
@@ -964,6 +981,42 @@ internal sealed partial class ConsoleJobService(
             _ => new ConsoleJobConflictException("Job is not retryable.")
         };
     }
+
+    private RetryGuardEvaluation EvaluateRetryGuards(ExecutionJobRecord job)
+    {
+        IReadOnlyList<string> retainedArtifacts = Array.Empty<string>();
+        foreach (var guard in _retryGuards)
+        {
+            var decision = guard.EvaluateRetry(job);
+            if (decision is null)
+            {
+                continue;
+            }
+
+            if (!decision.Allowed)
+            {
+                return new RetryGuardEvaluation(
+                    false,
+                    decision.RefusalReason ?? "The durable resource budget does not permit another attempt.",
+                    Array.Empty<string>());
+            }
+
+            if (decision.ArtifactReferences.Count > 0)
+            {
+                retainedArtifacts = retainedArtifacts
+                    .Concat(decision.ArtifactReferences)
+                    .Distinct(StringComparer.Ordinal)
+                    .ToArray();
+            }
+        }
+
+        return new RetryGuardEvaluation(true, null, retainedArtifacts);
+    }
+
+    private readonly record struct RetryGuardEvaluation(
+        bool Allowed,
+        string? RefusalReason,
+        IReadOnlyList<string> RetainedArtifacts);
 
     private static bool IsLocalBackend(ExecutionJobRecord job)
         => string.Equals(job.Spec.Backend, LocalBatchComputeBackend.BackendId, StringComparison.Ordinal);

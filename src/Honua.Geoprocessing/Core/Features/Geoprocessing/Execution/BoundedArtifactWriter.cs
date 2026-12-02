@@ -1,9 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Text;
+using System.Text.Json;
 using NetTopologySuite.Features;
-using Newtonsoft.Json;
 
 namespace Honua.Geoprocessing.Execution;
 
@@ -21,28 +20,24 @@ internal static class BoundedArtifactWriter
         var explicitResolvedSrid = ResolveExplicitSrid(srid, extraList);
 
         using var buffer = new LimitedStream(maxBytes, cancellationToken);
-        using (var text = new StreamWriter(buffer, new UTF8Encoding(false), 1024, leaveOpen: true))
-        using (var json = new JsonTextWriter(text) { AutoCompleteOnClose = false })
+        using (var json = new Utf8JsonWriter(buffer))
         {
             cancellationToken.ThrowIfCancellationRequested();
             json.WriteStartObject();
-            json.WritePropertyName("type");
-            json.WriteValue("FeatureCollection");
+            json.WriteString("type", "FeatureCollection");
             if (explicitResolvedSrid > 0)
             {
                 WriteSpatialReferenceMember(json, explicitResolvedSrid);
             }
 
-            json.WritePropertyName("processId");
-            json.WriteValue(processId);
-            json.WritePropertyName("featureCount");
-            json.WriteValue(features.Count);
+            json.WriteString("processId", processId);
+            json.WriteNumber("featureCount", features.Count);
             if (extraList is not null)
             {
                 foreach (var (name, value) in extraList)
                 {
                     json.WritePropertyName(name);
-                    json.WriteValue(value);
+                    GeoJsonArtifactWriter.WriteAttributeValue(json, value);
                 }
             }
 
@@ -53,8 +48,8 @@ internal static class BoundedArtifactWriter
             foreach (var feature in features)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                encoder.Write(feature, json);
-                // Flush at feature boundaries as well as the fixed-size text buffer's
+                encoder.Write(json, feature);
+                // Flush at feature boundaries as well as the fixed-size buffer's
                 // boundaries, so an oversized feature stops before touching the next row.
                 json.Flush();
                 inferredCrs?.Add(feature.Geometry);
@@ -67,21 +62,19 @@ internal static class BoundedArtifactWriter
             }
 
             json.WriteEndObject();
+            json.Flush();
         }
 
         return buffer.ToArray();
     }
 
-    private static void WriteSpatialReferenceMember(JsonTextWriter json, int srid)
+    private static void WriteSpatialReferenceMember(Utf8JsonWriter json, int srid)
     {
         json.WritePropertyName(FeatureArtifactSpatialReference.MemberName);
         json.WriteStartObject();
-        json.WritePropertyName("schemaVersion");
-        json.WriteValue(FeatureArtifactSpatialReference.SchemaVersion);
-        json.WritePropertyName("state");
-        json.WriteValue("known");
-        json.WritePropertyName("srid");
-        json.WriteValue(srid);
+        json.WriteNumber("schemaVersion", FeatureArtifactSpatialReference.SchemaVersion);
+        json.WriteString("state", "known");
+        json.WriteNumber("srid", srid);
         json.WriteEndObject();
     }
 

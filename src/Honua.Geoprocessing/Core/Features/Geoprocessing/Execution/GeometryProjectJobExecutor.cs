@@ -62,7 +62,7 @@ internal sealed partial class GeometryProjectJobExecutor : IProcessExecutor
 
         if (!IsTransformSupported(inputs.FromSrid, inputs.ToSrid))
         {
-            return JobExecutionResult.Failed(
+            return JobExecutionResult.InvalidInput(
                 $"Project transform from SRID {inputs.FromSrid} to {inputs.ToSrid} is not supported by " +
                 "the first-slice in-memory transform path. Supported pairs: identity, Web Mercator aliases " +
                 "(3857/900913/102100/102113/3785), and WGS 84 (4326) ↔ Web Mercator. Datum-shift pairs that " +
@@ -105,11 +105,10 @@ internal sealed partial class GeometryProjectJobExecutor : IProcessExecutor
                     ? source.Copy()
                     : ReprojectInMemory(source, inputs.FromSrid, inputs.ToSrid);
         }
-        catch (NotSupportedException nse)
+        catch (NotSupportedException)
         {
-            // CoordinateTransformer.TransformPoint throws NotSupportedException for
-            // unhandled SRID pairs; surface that as a clean classified failure.
-            return JobExecutionResult.Failed($"Project transform unavailable: {nse.Message}");
+            return JobExecutionResult.InvalidInput(
+                $"Project transform from SRID {inputs.FromSrid} to {inputs.ToSrid} is not supported.");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
