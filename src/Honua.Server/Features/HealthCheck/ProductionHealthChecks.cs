@@ -24,6 +24,7 @@ internal static class ProductionHealthChecks
     private static readonly string[] StreamingTags = ["streaming", "realtime"];
     private static readonly string[] PluginTags = ["plugins", "extensibility"];
     private static readonly string[] AuditTags = ["audit", "security"];
+    private static readonly string[] ProxyTags = ["proxy", "networking", "diagnostics"];
 
     public static IServiceCollection AddProductionHealthChecks(
         this IServiceCollection services,
@@ -104,6 +105,13 @@ internal static class ProductionHealthChecks
             "audit-chain-integrity",
             HealthStatus.Unhealthy,
             AuditTags);
+
+        // Reverse-proxy / external-URL self-check: surfaces forwarded-header trust mismatches
+        // and internal-host BaseUrlResolver drift with explicit operator remediation hints.
+        healthChecksBuilder.AddCheck<ReverseProxyUrlHealthCheck>(
+            ReverseProxyUrlHealthCheck.CheckName,
+            HealthStatus.Degraded,
+            ProxyTags);
 
         return services;
     }

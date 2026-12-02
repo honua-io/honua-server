@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json;
 using Honua.Core.Features.Infrastructure.Monitoring;
 using Honua.Infrastructure.Licensing;
 
@@ -68,4 +69,24 @@ internal sealed class HealthPerformanceErrorResponse
     public required string Message { get; init; }
 
     public string? Details { get; init; }
+}
+
+internal sealed class DeepHealthDiagnosticsResponse
+{
+    public required DateTimeOffset Timestamp { get; init; }
+
+    public required string Status { get; init; }
+
+    public required string ChecksStatus { get; init; }
+
+    public required Dictionary<string, DeepHealthCheckEntryResponse> Checks { get; init; }
+}
+
+internal sealed class DeepHealthCheckEntryResponse
+{
+    public required string Status { get; init; }
+
+    public string? Description { get; init; }
+
+    public Dictionary<string, JsonElement>? Data { get; init; }
 }

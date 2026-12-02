@@ -8,171 +8,347 @@ using Microsoft.IdentityModel.Tokens;
 namespace Honua.Infrastructure.Authentication;
 
 // Signature validation uses only the keys for the token issuer; a merged key union would let one provider sign a token that names another issuer.
-internal sealed class MultiAuthorityConfigurationManager : IConfigurationManager<OpenIdConnectConfiguration>
+internal sealed partial class MultiAuthorityConfigurationManager : IConfigurationManager<OpenIdConnectConfiguration>
 {
-    private readonly (string Authority, ConfigurationManager<OpenIdConnectConfiguration> Manager)[] _inner;
-    private readonly (string Authority, OpenIdConnectConfiguration Configuration)[]? _seeded;
+    internal static readonly TimeSpan DefaultUnknownKidRefreshCooldown = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan DefaultAutomaticRefreshInterval = TimeSpan.FromHours(24);
+    private static readonly TimeSpan DefaultRefreshTimeout = TimeSpan.FromSeconds(10);
+    private const int MaxLoggedKeyIdLength = 64;
+
+    private readonly AuthorityState[] _authorities;
+    private readonly TimeSpan _unknownKidRefreshCooldown;
+    private readonly TimeSpan _automaticRefreshInterval;
+    private readonly TimeSpan _refreshTimeout;
+    private readonly TimeProvider _timeProvider;
+    private readonly ILogger? _logger;
+    private volatile OpenIdConnectConfiguration? _mergedConfiguration;
     private volatile IReadOnlyDictionary<string, IReadOnlyList<SecurityKey>> _keysByIssuer =
         new Dictionary<string, IReadOnlyList<SecurityKey>>(StringComparer.OrdinalIgnoreCase);
+    private volatile IReadOnlyDictionary<string, AuthorityState> _authorityByIssuer;
 
     internal MultiAuthorityConfigurationManager(
         IReadOnlyCollection<string> authorities,
-        DiscoveryEndpointPolicy policy)
+        DiscoveryEndpointPolicy policy,
+        JwksRefreshOptions? refreshOptions = null)
+        : this(CreateHttpSources(ToDefinitions(authorities), policy), refreshOptions)
     {
-        ArgumentNullException.ThrowIfNull(authorities);
-
-        var requireHttps = (policy & DiscoveryEndpointPolicy.AllowHttp) == 0;
-        var httpClient = (policy & DiscoveryEndpointPolicy.AllowPrivateNetworks) != 0
-            ? OidcBackchannelHttpHandler.GetSharedClientAllowingPrivateNetworks()
-            : OidcBackchannelHttpHandler.GetSharedPublicOnlyClient();
-        _inner = authorities
-            .Where(static authority => !string.IsNullOrWhiteSpace(authority))
-            .Select(authority => (
-                Authority: authority.Trim().TrimEnd('/'),
-                Manager: new ConfigurationManager<OpenIdConnectConfiguration>(
-                    authority.Trim().TrimEnd('/') + "/.well-known/openid-configuration",
-                    new OpenIdConnectConfigurationRetriever(),
-                    new HttpDocumentRetriever(httpClient) { RequireHttps = requireHttps })))
-            .ToArray();
     }
 
     internal MultiAuthorityConfigurationManager(
-        IReadOnlyList<(string Authority, OpenIdConnectConfiguration Configuration)> seeded)
+        IReadOnlyCollection<AuthorityDefinition> authorities,
+        DiscoveryEndpointPolicy policy,
+        JwksRefreshOptions? refreshOptions = null)
+        : this(CreateHttpSources(authorities, policy), refreshOptions)
     {
-        ArgumentNullException.ThrowIfNull(seeded);
-        _seeded = seeded.ToArray();
-        _inner = [];
+    }
+
+    internal MultiAuthorityConfigurationManager(
+        IReadOnlyList<(string Authority, OpenIdConnectConfiguration Configuration)> seeded,
+        JwksRefreshOptions? refreshOptions = null)
+        : this(CreateSeededSources(seeded), refreshOptions)
+    {
+    }
+
+    internal MultiAuthorityConfigurationManager(
+        IReadOnlyList<(string Authority, Func<CancellationToken, Task<OpenIdConnectConfiguration>> FetchAsync)> sources,
+        JwksRefreshOptions? refreshOptions = null)
+        : this(WrapSources(sources), refreshOptions)
+    {
+    }
+
+    internal MultiAuthorityConfigurationManager(
+        IReadOnlyList<AuthoritySource> sources,
+        JwksRefreshOptions? refreshOptions = null)
+    {
+        ArgumentNullException.ThrowIfNull(sources);
+        var options = refreshOptions ?? new JwksRefreshOptions
+        {
+            UnknownKidRefreshCooldown = DefaultUnknownKidRefreshCooldown,
+        };
+        _unknownKidRefreshCooldown = options.UnknownKidRefreshCooldown < TimeSpan.Zero
+            ? DefaultUnknownKidRefreshCooldown
+            : options.UnknownKidRefreshCooldown;
+        _automaticRefreshInterval = options.AutomaticRefreshInterval is { Ticks: > 0 } interval
+            ? interval
+            : DefaultAutomaticRefreshInterval;
+        _refreshTimeout = options.RefreshTimeout is { Ticks: > 0 } timeout
+            ? timeout
+            : DefaultRefreshTimeout;
+        _timeProvider = options.TimeProvider ?? TimeProvider.System;
+        _logger = options.Logger;
+        _authorities = sources
+            .Where(static source => !string.IsNullOrWhiteSpace(source.Authority))
+            .Select(static source => new AuthorityState(
+                source.Authority.Trim().TrimEnd('/'),
+                source.IssuerAliases ?? [],
+                source.FetchAsync))
+            .ToArray();
+        _authorityByIssuer = BuildInitialAuthorityIndex(_authorities);
     }
 
     public async Task<OpenIdConnectConfiguration> GetConfigurationAsync(CancellationToken cancel)
     {
-        if (_seeded is not null)
-        {
-            return Merge(_seeded);
-        }
-
-        var sources = new List<(string Authority, OpenIdConnectConfiguration Configuration)>(_inner.Length);
+        var collected = new List<(AuthorityState State, OpenIdConnectConfiguration Configuration)>(_authorities.Length);
         Exception? firstFailure = null;
 
-        foreach (var (authority, manager) in _inner)
+        foreach (var state in _authorities)
         {
-            OpenIdConnectConfiguration configuration;
-            try
+            var (configuration, failure) = await GetOrFetchAuthorityAsync(state, cancel).ConfigureAwait(false);
+            if (configuration is not null)
             {
-                configuration = await manager.GetConfigurationAsync(cancel).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                // Tolerate a single unreachable IdP so the remaining providers keep
-                // validating; surface the failure only when every authority fails.
-                firstFailure ??= ex;
+                collected.Add((state, configuration));
                 continue;
             }
 
-            sources.Add((authority, configuration));
+            firstFailure ??= failure;
         }
 
-        if (sources.Count == 0)
+        if (collected.Count == 0)
         {
             throw firstFailure
                 ?? new InvalidOperationException("No OIDC authorities are configured for metadata discovery.");
         }
 
-        return Merge(sources);
+        return PublishMerged(collected);
     }
 
     internal void BindIssuerSigningKeys(TokenValidationParameters parameters)
     {
         ArgumentNullException.ThrowIfNull(parameters);
         parameters.TryAllIssuerSigningKeys = false;
-        parameters.IssuerSigningKeyResolver = (_, securityToken, _, _) =>
-            ResolveSigningKeys(securityToken?.Issuer);
+        parameters.IssuerSigningKeyResolver = (_, securityToken, kid, _) =>
+            ResolveSigningKeys(securityToken?.Issuer, kid);
     }
 
     // An unknown issuer returns an empty key set, never null, because a null resolver result would fall back to the merged key union.
-    internal IEnumerable<SecurityKey> ResolveSigningKeys(string? issuer)
+    internal IEnumerable<SecurityKey> ResolveSigningKeys(string? issuer, string? kid = null)
     {
-        if (string.IsNullOrWhiteSpace(issuer))
+        var keys = LookupIssuerKeys(issuer);
+        if (keys.Count == 0 || string.IsNullOrWhiteSpace(kid))
         {
-            return [];
+            return keys;
         }
 
-        var map = _keysByIssuer;
-        var trimmed = issuer.Trim();
-        if (map.TryGetValue(trimmed, out var matched))
+        var matched = keys.Where(key => string.Equals(key.KeyId, kid, StringComparison.Ordinal)).ToArray();
+        if (matched.Length > 0)
         {
             return matched;
         }
 
-        var withoutSlash = trimmed.TrimEnd('/');
-        return map.TryGetValue(withoutSlash, out matched) ? matched : [];
+        return keys.Where(static key => string.IsNullOrEmpty(key.KeyId)).ToArray();
+    }
+
+    internal bool HasUnknownKid(string? issuer, string? kid)
+    {
+        if (string.IsNullOrWhiteSpace(issuer) || string.IsNullOrWhiteSpace(kid))
+        {
+            return false;
+        }
+
+        if (LookupAuthority(issuer) is null)
+        {
+            return false;
+        }
+
+        var keys = LookupIssuerKeys(issuer);
+        return !keys.Any(key => string.Equals(key.KeyId, kid, StringComparison.Ordinal));
+    }
+
+    internal async Task<JwksRefreshResult> TryRefreshForUnknownKidAsync(
+        string issuer,
+        string kid,
+        CancellationToken cancel)
+    {
+        var state = LookupAuthority(issuer);
+        if (state is null)
+        {
+            return new JwksRefreshResult(JwksRefreshOutcome.UnknownIssuer);
+        }
+
+        if (!HasUnknownKid(issuer, kid))
+        {
+            return new JwksRefreshResult(JwksRefreshOutcome.AlreadyKnown, _mergedConfiguration);
+        }
+
+        var safeKid = SanitizeLogValue(kid);
+        var (refreshTask, retryAfter) = BeginOrJoinOnDemandRefresh(state, safeKid);
+        if (refreshTask is null)
+        {
+            LogRefreshThrottled(state.Authority, retryAfter);
+            return new JwksRefreshResult(JwksRefreshOutcome.Throttled, RetryAfter: retryAfter);
+        }
+
+        var refreshed = await refreshTask.WaitAsync(cancel).ConfigureAwait(false);
+        return refreshed is not null
+            ? new JwksRefreshResult(JwksRefreshOutcome.Refreshed, RebuildMergedFromCache())
+            : new JwksRefreshResult(JwksRefreshOutcome.Failed);
     }
 
     public void RequestRefresh()
     {
-        foreach (var (_, manager) in _inner)
+        var now = _timeProvider.GetUtcNow();
+        foreach (var state in _authorities)
         {
-            manager.RequestRefresh();
-        }
-    }
-
-    private OpenIdConnectConfiguration Merge(
-        IReadOnlyList<(string Authority, OpenIdConnectConfiguration Configuration)> sources)
-    {
-        var merged = new OpenIdConnectConfiguration();
-        var keysByIssuer = new Dictionary<string, List<SecurityKey>>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var (authority, configuration) in sources)
-        {
-            merged.Issuer ??= configuration.Issuer;
-            var signingKeys = configuration.SigningKeys?.ToList() ?? [];
-            foreach (var key in signingKeys)
+            lock (state.Gate)
             {
-                merged.SigningKeys.Add(key);
-            }
-
-            // Bind to the discovery issuer and to the configured authority URL. A token's
-            // iss usually matches discovery, but some providers emit the authority form.
-            AddIssuerKeys(keysByIssuer, configuration.Issuer, signingKeys);
-            AddIssuerKeys(keysByIssuer, authority, signingKeys);
-        }
-
-        _keysByIssuer = keysByIssuer.ToDictionary(
-            static pair => pair.Key,
-            static pair => (IReadOnlyList<SecurityKey>)pair.Value.ToArray(),
-            StringComparer.OrdinalIgnoreCase);
-        return merged;
-    }
-
-    internal static void AddIssuerKeys(
-        Dictionary<string, List<SecurityKey>> keysByIssuer,
-        string? issuer,
-        List<SecurityKey> signingKeys)
-    {
-        if (string.IsNullOrWhiteSpace(issuer))
-        {
-            return;
-        }
-
-        foreach (var candidate in new[] { issuer.Trim(), issuer.Trim().TrimEnd('/') })
-        {
-            if (candidate.Length == 0)
-            {
-                continue;
-            }
-
-            if (!keysByIssuer.TryGetValue(candidate, out var list))
-            {
-                list = [];
-                keysByIssuer[candidate] = list;
-            }
-
-            foreach (var key in signingKeys)
-            {
-                if (!list.Contains(key))
+                if (GetRemainingCooldown(state.LastOnDemandRefreshUtc, now) is not null)
                 {
-                    list.Add(key);
+                    continue;
                 }
+
+                state.RefreshRequested = true;
+            }
+        }
+    }
+
+    private (Task<OpenIdConnectConfiguration?>? Task, TimeSpan RetryAfter) BeginOrJoinOnDemandRefresh(
+        AuthorityState state,
+        string safeKid)
+    {
+        var now = _timeProvider.GetUtcNow();
+        lock (state.Gate)
+        {
+            if (state.InFlightRefresh is { IsCompleted: false } existing)
+            {
+                return (existing, TimeSpan.Zero);
+            }
+
+            if (GetRemainingCooldown(state.LastOnDemandRefreshUtc, now) is { } retryAfter)
+            {
+                return (null, retryAfter);
+            }
+
+            state.LastOnDemandRefreshUtc = now;
+            state.InFlightRefresh = RefreshAuthorityCoreAsync(state, safeKid);
+            return (state.InFlightRefresh, TimeSpan.Zero);
+        }
+    }
+
+    private async Task<OpenIdConnectConfiguration?> RefreshAuthorityCoreAsync(
+        AuthorityState state,
+        string safeKid)
+    {
+        if (_logger is not null)
+        {
+            OidcAuthenticationLog.JwksRefreshTriggeredForUnknownKid(_logger, state.Authority, safeKid);
+        }
+
+        using var timeoutCts = new CancellationTokenSource(_refreshTimeout);
+        try
+        {
+            var configuration = await state.FetchAsync(timeoutCts.Token).ConfigureAwait(false);
+            StoreRefreshedConfiguration(state, configuration);
+            return configuration;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            RecordRefreshFailure(state, ex);
+            return null;
+        }
+        finally
+        {
+            ClearInFlightRefresh(state);
+        }
+    }
+
+    // Serves stale cached metadata immediately while coalescing scheduled background refreshes
+    // with failure backoff so an unreachable IdP never stalls the authentication hot path.
+    private async Task<(OpenIdConnectConfiguration? Configuration, Exception? Failure)> GetOrFetchAuthorityAsync(
+        AuthorityState state,
+        CancellationToken cancel)
+    {
+        var cached = TryServeCachedAndScheduleRefresh(state);
+        if (cached is not null)
+        {
+            return (cached, null);
+        }
+
+        return await FetchInitialColdAsync(state, cancel).ConfigureAwait(false);
+    }
+
+    private OpenIdConnectConfiguration? TryServeCachedAndScheduleRefresh(AuthorityState state)
+    {
+        var now = _timeProvider.GetUtcNow();
+        lock (state.Gate)
+        {
+            if (state.CachedConfiguration is null)
+            {
+                return null;
+            }
+
+            var age = state.CachedAtUtc is { } cachedAt ? now - cachedAt : TimeSpan.MaxValue;
+            var needsRefresh = state.RefreshRequested || age >= _automaticRefreshInterval;
+            var backoffElapsed = state.NextScheduledRefreshAttemptUtc is null
+                || now >= state.NextScheduledRefreshAttemptUtc.Value;
+
+            if (needsRefresh && backoffElapsed && state.InFlightRefresh is not { IsCompleted: false })
+            {
+                state.InFlightRefresh = RunBackgroundRefreshAsync(state);
+            }
+
+            return state.CachedConfiguration;
+        }
+    }
+
+    private async Task<OpenIdConnectConfiguration?> RunBackgroundRefreshAsync(AuthorityState state)
+    {
+        using var timeoutCts = new CancellationTokenSource(_refreshTimeout);
+        try
+        {
+            var configuration = await state.FetchAsync(timeoutCts.Token).ConfigureAwait(false);
+            StoreRefreshedConfiguration(state, configuration);
+            RebuildMergedFromCache();
+            return configuration;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            RecordRefreshFailure(state, ex);
+            return null;
+        }
+        finally
+        {
+            ClearInFlightRefresh(state);
+        }
+    }
+
+    private async Task<(OpenIdConnectConfiguration? Configuration, Exception? Failure)> FetchInitialColdAsync(
+        AuthorityState state,
+        CancellationToken cancel)
+    {
+        Task<(OpenIdConnectConfiguration? Configuration, Exception? Failure)> fetchTask;
+        lock (state.Gate)
+        {
+            if (state.CachedConfiguration is not null)
+            {
+                return (state.CachedConfiguration, null);
+            }
+
+            state.InFlightColdLoad ??= ExecuteInitialColdFetchAsync(state);
+            fetchTask = state.InFlightColdLoad;
+        }
+
+        return await fetchTask.WaitAsync(cancel).ConfigureAwait(false);
+    }
+
+    private async Task<(OpenIdConnectConfiguration? Configuration, Exception? Failure)> ExecuteInitialColdFetchAsync(
+        AuthorityState state)
+    {
+        using var timeoutCts = new CancellationTokenSource(_refreshTimeout);
+        try
+        {
+            var fetched = await state.FetchAsync(timeoutCts.Token).ConfigureAwait(false);
+            StoreRefreshedConfiguration(state, fetched);
+            return (fetched, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return (null, ex);
+        }
+        finally
+        {
+            lock (state.Gate)
+            {
+                state.InFlightColdLoad = null;
             }
         }
     }
