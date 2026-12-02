@@ -85,35 +85,15 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             collectionId = collectionValidation.Value!;
 
-            var layerValidation = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
-                context,
-                collectionId,
-                requiredProtocol: OgcFeaturesProtocolName,
-                preferExactPublicationId: true,
-                preferAdvertisedCollectionId: true,
-                cancellationToken: cancellationToken);
-            if (!layerValidation.IsValid)
+            var (validated, collectionError) = await ResolveValidatedCollectionAsync(
+                context, collectionId, cancellationToken).ConfigureAwait(false);
+            if (collectionError is not null)
             {
-                return layerValidation.ErrorResult!;
+                return collectionError;
             }
 
-            var resource = layerValidation.Resource!;
-            var publication = layerValidation.Publication!;
-            var snapshot = layerValidation.Snapshot!;
-            var ogcCacheCollectionId = ResponseCacheUtilities.CanonicalOgcCollectionId(
-                publication.Metadata.Id,
-                LayerValidationHelpers.AdvertisedCollectionId(snapshot, publication, resource));
-            var service = layerValidation.Service;
-
-            // Storage handle resolution mirrors the FeatureServer V2 ports: when the V2
-            // graph carries no explicit storage binding for the publication, fall back to
-            // the service-local layer index. This is what test fixtures and the Postgres
-            // seed currently produce.
-            var storageLayerId = snapshot.ResolveStorageLayerId(publication, resource);
-            if (storageLayerId is not { } layerId)
-            {
-                return StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' has no storage binding.");
-            }
+            var (resource, publication, service, snapshot, ogcCacheCollectionId, layerId) = validated;
+            int? storageLayerId = layerId;
 
             var activity = Activity.Current;
             activity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.OgcFeatures);
@@ -600,35 +580,15 @@ internal sealed partial class OgcFeaturesQueryHandler(
             collectionId = collectionValidation.Value!;
             featureId = featureValidation.Value!;
 
-            var layerValidation = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
-                context,
-                collectionId,
-                requiredProtocol: OgcFeaturesProtocolName,
-                preferExactPublicationId: true,
-                preferAdvertisedCollectionId: true,
-                cancellationToken: cancellationToken);
-            if (!layerValidation.IsValid)
+            var (validated, collectionError) = await ResolveValidatedCollectionAsync(
+                context, collectionId, cancellationToken).ConfigureAwait(false);
+            if (collectionError is not null)
             {
-                return layerValidation.ErrorResult!;
+                return collectionError;
             }
 
-            var resource = layerValidation.Resource!;
-            var publication = layerValidation.Publication!;
-            var snapshot = layerValidation.Snapshot!;
-            var ogcCacheCollectionId = ResponseCacheUtilities.CanonicalOgcCollectionId(
-                publication.Metadata.Id,
-                LayerValidationHelpers.AdvertisedCollectionId(snapshot, publication, resource));
-            var service = layerValidation.Service;
-
-            // Storage handle resolution mirrors the FeatureServer V2 ports: when the V2
-            // graph carries no explicit storage binding for the publication, fall back to
-            // the service-local layer index. This is what test fixtures and the Postgres
-            // seed currently produce.
-            var storageLayerId = snapshot.ResolveStorageLayerId(publication, resource);
-            if (storageLayerId is not { } layerId)
-            {
-                return StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' has no storage binding.");
-            }
+            var (resource, publication, service, snapshot, ogcCacheCollectionId, layerId) = validated;
+            int? storageLayerId = layerId;
 
             var activity = Activity.Current;
             activity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.OgcFeatures);
@@ -1697,4 +1657,44 @@ internal sealed partial class OgcFeaturesQueryHandler(
         }
     }
 
+    private readonly record struct ValidatedCollectionTarget(
+        MetadataV2Object Resource,
+        MetadataV2Layer Publication,
+        MetadataV2Service? Service,
+        MetadataV2GraphSnapshot Snapshot,
+        string OgcCacheCollectionId,
+        int StorageLayerId);
+
+    private static async Task<(ValidatedCollectionTarget Target, IResult? Error)> ResolveValidatedCollectionAsync(
+        HttpContext context,
+        string collectionId,
+        CancellationToken cancellationToken)
+    {
+        var layerValidation = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
+            context,
+            collectionId,
+            requiredProtocol: OgcFeaturesProtocolName,
+            preferExactPublicationId: true,
+            preferAdvertisedCollectionId: true,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (!layerValidation.IsValid)
+        {
+            return (default, layerValidation.ErrorResult!);
+        }
+
+        var resource = layerValidation.Resource!;
+        var publication = layerValidation.Publication!;
+        var snapshot = layerValidation.Snapshot!;
+        var ogcCacheCollectionId = ResponseCacheUtilities.CanonicalOgcCollectionId(
+            publication.Metadata.Id,
+            LayerValidationHelpers.AdvertisedCollectionId(snapshot, publication, resource));
+        var storageLayerId = snapshot.ResolveStorageLayerId(publication, resource);
+        if (storageLayerId is not { } layerId)
+        {
+            return (default, StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' has no storage binding."));
+        }
+
+        return (new ValidatedCollectionTarget(
+            resource, publication, layerValidation.Service, snapshot, ogcCacheCollectionId, layerId), null);
+    }
 }

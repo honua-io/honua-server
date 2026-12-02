@@ -162,11 +162,30 @@ public sealed partial class OutputCacheInvalidationServiceTests
         await outputCache.DidNotReceive().EvictByTagAsync("collection:pub-beta-9", Arg.Any<CancellationToken>());
     }
 
-    [UnitTheory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [UnitTest]
     [Operation(Operations.Cache)]
-    public async Task InvalidateEditedLayerAsync_DivergentStorageId_InvalidatesStorageKeyedCdnTiles(bool tagsEnabled)
+    public async Task InvalidateEditedLayerAsync_DivergentStorageId_InvalidatesStorageKeyedCdnTileTags()
+    {
+        var (outputCache, captured) = await RunDivergentStorageEditAsync(cacheTagHeader: "Cache-Tag");
+
+        await outputCache.Received().EvictByTagAsync("layer:741", Arg.Any<CancellationToken>());
+        captured.Should().Contain("#honua-scope:tiles/0").And.Contain("#honua-scope:tiles/741");
+        captured.Should().NotContain("#honua-scope:tiles/742");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Cache)]
+    public async Task InvalidateEditedLayerAsync_DivergentStorageId_InvalidatesStorageKeyedCdnTilePaths()
+    {
+        var (outputCache, captured) = await RunDivergentStorageEditAsync(cacheTagHeader: null);
+
+        await outputCache.Received().EvictByTagAsync("layer:741", Arg.Any<CancellationToken>());
+        captured.Should().Contain("/tiles/0/*").And.Contain("/tiles/741/*");
+        captured.Should().NotContain("/tiles/742/*");
+    }
+
+    private static async Task<(IOutputCacheStore OutputCache, List<string> Captured)> RunDivergentStorageEditAsync(
+        string? cacheTagHeader)
     {
         var graph = CreateFeatureServerGraph(("alpha", [7]), ("beta", [41]));
         graph = graph with
@@ -181,7 +200,7 @@ public sealed partial class OutputCacheInvalidationServiceTests
         cdnClient.InvalidateAsync(Arg.Do<IReadOnlyCollection<string>>(items => captured.AddRange(items)), Arg.Any<CancellationToken>())
             .Returns(new CdnInvalidationResult(CdnInvalidationOutcome.Submitted));
         var options = Substitute.For<IOptionsMonitor<SharedCacheOptions>>();
-        options.CurrentValue.Returns(new SharedCacheOptions { CacheTagHeader = tagsEnabled ? "Cache-Tag" : null });
+        options.CurrentValue.Returns(new SharedCacheOptions { CacheTagHeader = cacheTagHeader });
         var cdnService = new CdnInvalidationService(
             cdnClient, NullLogger<CdnInvalidationService>.Instance, new CdnPurgeCoordination { Options = options });
         var outputCache = Substitute.For<IOutputCacheStore>();
@@ -189,17 +208,6 @@ public sealed partial class OutputCacheInvalidationServiceTests
             CreateScopeFactory(graph), null, NullLogger<OutputCacheInvalidationService>.Instance, cdnService);
 
         await invalidator.InvalidateEditedLayerAsync("alpha", 0, CancellationToken.None);
-
-        await outputCache.Received().EvictByTagAsync("layer:741", Arg.Any<CancellationToken>());
-        if (tagsEnabled)
-        {
-            captured.Should().Contain("#honua-scope:tiles/0").And.Contain("#honua-scope:tiles/741");
-            captured.Should().NotContain("#honua-scope:tiles/742");
-        }
-        else
-        {
-            captured.Should().Contain("/tiles/0/*").And.Contain("/tiles/741/*");
-            captured.Should().NotContain("/tiles/742/*");
-        }
+        return (outputCache, captured);
     }
 }
