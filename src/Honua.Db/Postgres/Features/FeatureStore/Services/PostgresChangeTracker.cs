@@ -28,6 +28,17 @@ internal sealed class PostgresChangeTracker : IChangeTracker
         return await FeatureChangePrefix.SettleAndReadHorizonAsync(connection, cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<long> GetCommittedGenerationAsync(CancellationToken cancellationToken = default)
+    {
+        // Covers committed writes visible to this snapshot even while an unrelated writer holds the
+        // download prefix back; never use this value as a resumable download cursor.
+        const string sql = "SELECT COALESCE(MAX(generation), 0)::BIGINT FROM honua.feature_changes";
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(sql, connection);
+        var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        return result is long generation ? generation : 0L;
+    }
+
     public async Task<bool> HasLayerChangedSinceAsync(long sinceGeneration, int layerId, CancellationToken cancellationToken = default)
     {
         const string sql = """

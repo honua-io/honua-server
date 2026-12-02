@@ -737,9 +737,9 @@ internal sealed partial class ReplicaConflictResolutionService
         long? resolvedGeneration = claimed.ResolvedServerGeneration;
         if (plan.CommittedNewServerState && resolvedGeneration is null)
         {
-            // The cursor is read AFTER the write so it names the generation the resolution actually
-            // produced, not the one that happened to be current when the request arrived.
-            resolvedGeneration = await _changeTracker.GetCurrentGenerationAsync(cancellationToken)
+            // The generation is read AFTER the write so it covers the committed change even while
+            // an unrelated writer holds the download prefix back.
+            resolvedGeneration = await _changeTracker.GetCommittedGenerationAsync(cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -834,7 +834,7 @@ internal sealed partial class ReplicaConflictResolutionService
                     conflict.ObjectId,
                     cancellationToken)
                 .ConfigureAwait(false);
-            var generation = await _changeTracker.GetCurrentGenerationAsync(cancellationToken)
+            var generation = await _changeTracker.GetCommittedGenerationAsync(cancellationToken)
                 .ConfigureAwait(false);
             var confirmation = await _applier
                 .CaptureStateTokenAsync(
