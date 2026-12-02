@@ -422,12 +422,8 @@ internal sealed partial class Wcs20Handler
             .WithTag("honua.coverage.id", coverageId.Raw)
             .WithTag("honua.output.format", formatContentType);
 
-        var renderWidth = sliceSelections.Count > 0
-            ? Math.Max(1, sliceWidth)
-            : Math.Max(1, query.OutputWidth ?? coverage.Coverage.Value.Raster.Width);
-        var renderHeight = sliceSelections.Count > 0
-            ? Math.Max(1, sliceHeight)
-            : Math.Max(1, query.OutputHeight ?? coverage.Coverage.Value.Raster.Height);
+        var renderWidth = Math.Max(1, sliceWidth);
+        var renderHeight = Math.Max(1, sliceHeight);
         var renderBands = Math.Max(1, query.Bands?.Length ?? coverage.Coverage.Value.Raster.BandCount);
         var (renderLease, capacityRefusal) = await TryAcquireCoverageRenderLeaseAsync(
             context, (renderWidth, renderHeight, renderBands), cancellationToken).ConfigureAwait(false);
