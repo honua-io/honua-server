@@ -84,18 +84,35 @@ internal sealed class ReverseProxyDiagnosticsTracker
         var warnings = new List<string>();
         var hints = new List<string>();
 
-        if (_forwardedHeadersEnabled && !_hasTrustedProxies)
+        EvaluateForwardedHeadersStartup(warnings, hints);
+        EvaluatePublicBaseUrlStartup(warnings, hints);
+
+        lock (_gate)
         {
-            RecordStartupAdvisory(
-                warnings,
-                hints,
-                ("forwarded_headers_without_trusted_proxies",
-                 "ForwardedHeaders:Enabled is true, but neither ForwardedHeaders:KnownProxies nor " +
-                 "ForwardedHeaders:KnownNetworks is configured (only loopback proxies are trusted by default). " +
-                 "Add your reverse proxy IP or CIDR via ForwardedHeaders__KnownProxies or " +
-                 "ForwardedHeaders__KnownNetworks rather than trusting all proxies."));
+            _startupWarnings = warnings.ToArray();
+            _startupRemediationHint = hints.Count > 0 ? string.Join(" ", hints) : null;
+        }
+    }
+
+    private void EvaluateForwardedHeadersStartup(List<string> warnings, List<string> hints)
+    {
+        if (!_forwardedHeadersEnabled || _hasTrustedProxies)
+        {
+            return;
         }
 
+        RecordStartupAdvisory(
+            warnings,
+            hints,
+            ("forwarded_headers_without_trusted_proxies",
+             "ForwardedHeaders:Enabled is true, but neither ForwardedHeaders:KnownProxies nor " +
+             "ForwardedHeaders:KnownNetworks is configured (only loopback proxies are trusted by default). " +
+             "Add your reverse proxy IP or CIDR via ForwardedHeaders__KnownProxies or " +
+             "ForwardedHeaders__KnownNetworks rather than trusting all proxies."));
+    }
+
+    private void EvaluatePublicBaseUrlStartup(List<string> warnings, List<string> hints)
+    {
         if (_oidcSignInEnabled && !_hasConfiguredPublicBaseUrl && !_hasAdminAuthCallbackUri)
         {
             RecordStartupAdvisory(
@@ -116,12 +133,6 @@ internal sealed class ReverseProxyDiagnosticsTracker
                  "Public:BaseUrl (PUBLIC_BASE_URL) uses an http:// scheme on a non-loopback host. " +
                  "Behind a TLS-terminating reverse proxy, update PUBLIC_BASE_URL (Public__BaseUrl) to https://."));
         }
-
-        lock (_gate)
-        {
-            _startupWarnings = warnings.ToArray();
-            _startupRemediationHint = hints.Count > 0 ? string.Join(" ", hints) : null;
-        }
     }
 
     private void RecordStartupAdvisory(
@@ -138,9 +149,11 @@ internal sealed class ReverseProxyDiagnosticsTracker
     {
         ArgumentNullException.ThrowIfNull(context);
         var request = context.Request;
-        var observed = new ForwardedHeaderObservation(
-            HasForwardedProtoHttps(request),
-            HasExternalForwardedHost(request));
+        var observed = new ForwardedHeaderObservation
+        {
+            ForwardedProtoHttps = HasForwardedProtoHttps(request),
+            ForwardedExternalHost = HasExternalForwardedHost(request),
+        };
         if (!observed.HasAny)
         {
             return;
@@ -333,10 +346,10 @@ internal sealed class ReverseProxyDiagnosticsTracker
         return entries is not null && entries.Any(static entry => !string.IsNullOrWhiteSpace(entry));
     }
 
-    private readonly record struct ForwardedHeaderObservation(
-        bool ForwardedProtoHttps,
-        bool ForwardedExternalHost)
+    private readonly record struct ForwardedHeaderObservation
     {
+        public bool ForwardedProtoHttps { get; init; }
+        public bool ForwardedExternalHost { get; init; }
         public bool HasAny => ForwardedProtoHttps || ForwardedExternalHost;
     }
 

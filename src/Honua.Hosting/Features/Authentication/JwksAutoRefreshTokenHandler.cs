@@ -48,7 +48,7 @@ internal sealed class JwksAutoRefreshTokenHandler : JsonWebTokenHandler
         TokenValidationParameters validationParameters)
     {
         var initial = await base.ValidateTokenAsync(token, validationParameters).ConfigureAwait(false);
-        if (initial.IsValid || !TryGetUnknownKidTarget(token, initial.Exception, out var target))
+        if (initial.IsValid || ResolveUnknownKidTarget(token, initial.Exception) is not { } target)
         {
             return initial;
         }
@@ -67,35 +67,26 @@ internal sealed class JwksAutoRefreshTokenHandler : JsonWebTokenHandler
         return await base.ValidateTokenAsync(token, refreshedParameters).ConfigureAwait(false);
     }
 
-    private bool TryGetUnknownKidTarget(
-        string token,
-        Exception? exception,
-        out (string Issuer, string Kid) target)
+    private (string Issuer, string Kid)? ResolveUnknownKidTarget(string token, Exception? exception)
     {
-        target = default;
-
         if (exception is not (SecurityTokenSignatureKeyNotFoundException or SecurityTokenInvalidSignatureException))
         {
-            return false;
+            return null;
         }
 
         if (string.IsNullOrWhiteSpace(token) || !CanReadToken(token))
         {
-            return false;
+            return null;
         }
 
         var jwt = ReadJsonWebToken(token);
         if (string.IsNullOrWhiteSpace(jwt.Issuer) || string.IsNullOrWhiteSpace(jwt.Kid))
         {
-            return false;
+            return null;
         }
 
-        if (!_configurationManager.HasUnknownKid(jwt.Issuer, jwt.Kid))
-        {
-            return false;
-        }
-
-        target = (jwt.Issuer, jwt.Kid);
-        return true;
+        return _configurationManager.HasUnknownKid(jwt.Issuer, jwt.Kid)
+            ? (jwt.Issuer, jwt.Kid)
+            : null;
     }
 }

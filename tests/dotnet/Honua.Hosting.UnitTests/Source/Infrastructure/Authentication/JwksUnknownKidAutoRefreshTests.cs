@@ -26,7 +26,7 @@ public sealed class JwksUnknownKidAutoRefreshTests
     public async Task ValidateTokenAsync_KeyRotatesMidSession_RefreshesJwksAndValidatesWithoutFailure()
     {
         using var server = new LocalRotatingOidcServer();
-        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
+        var clock = CreateClock();
         var manager = new MultiAuthorityConfigurationManager(
             [server.BaseUrl],
             DiscoveryEndpointPolicy.AllowHttp | DiscoveryEndpointPolicy.AllowPrivateNetworks,
@@ -39,11 +39,9 @@ public sealed class JwksUnknownKidAutoRefreshTests
         var handler = new JwksAutoRefreshTokenHandler(manager);
 
         var tokenV1 = CreateSignedToken(server.BaseUrl, AudienceA, server.CurrentKey);
-        var validV1 = await handler.ValidateTokenAsync(tokenV1, parameters);
-        validV1.IsValid.Should().BeTrue();
+        (await handler.ValidateTokenAsync(tokenV1, parameters)).IsValid.Should().BeTrue();
         server.JwksRequestCount.Should().Be(1);
 
-        // Rotate signing key on the mock IdP mid-session without waiting for scheduled refresh.
         var rotatedKey = server.RotateKey("key-2");
         var tokenV2 = CreateSignedToken(server.BaseUrl, AudienceA, rotatedKey);
 
@@ -59,48 +57,32 @@ public sealed class JwksUnknownKidAutoRefreshTests
         using var rsa1 = RSA.Create(2048);
         using var rsa2 = RSA.Create(2048);
         using var rsaBogus = RSA.Create(2048);
-        var key1 = new RsaSecurityKey(rsa1) { KeyId = "key-1" };
+        var activeKeys = new List<SecurityKey> { new RsaSecurityKey(rsa1) { KeyId = "key-1" } };
         var key2 = new RsaSecurityKey(rsa2) { KeyId = "key-2" };
         var bogusKey = new RsaSecurityKey(rsaBogus) { KeyId = "unknown-kid" };
 
-        var activeKeys = new List<SecurityKey> { key1 };
         var fetchCount = 0;
-        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
-        var manager = new MultiAuthorityConfigurationManager(
-            [(IssuerA, _ =>
-            {
-                Interlocked.Increment(ref fetchCount);
-                return Task.FromResult(CreateDiscovery(IssuerA, activeKeys.ToArray()));
-            })],
-            RefreshOptions(clock));
+        var clock = CreateClock();
+        var manager = CreateSingleIssuerManager(clock, () =>
+        {
+            Interlocked.Increment(ref fetchCount);
+            return Task.FromResult(CreateDiscovery(IssuerA, activeKeys.ToArray()));
+        });
 
-        var initialConfig = await manager.GetConfigurationAsync(CancellationToken.None);
-        fetchCount.Should().Be(1);
-
-        var parameters = CreateParameters(IssuerA, manager, initialConfig);
+        var parameters = CreateParameters(IssuerA, manager, await manager.GetConfigurationAsync(CancellationToken.None));
         var handler = new JwksAutoRefreshTokenHandler(manager);
 
-        // Burst of 10 unknown-kid tokens within cooldown triggers at most one on-demand refresh.
-        for (var i = 0; i < 10; i++)
-        {
-            var bogusToken = CreateSignedToken(IssuerA, AudienceA, WithKid(bogusKey, $"bogus-kid-{i}"));
-            var result = await handler.ValidateTokenAsync(bogusToken, parameters);
-            result.IsValid.Should().BeFalse();
-        }
-
+        await SendUnknownKidBurstAsync(handler, parameters, bogusKey);
         fetchCount.Should().Be(2, "only the first unknown kid in the 30s window may refresh JWKS");
 
-        // Still inside the 30s cooldown: legitimate rotation is throttled until cooldown expires.
         clock.Advance(TimeSpan.FromSeconds(29));
         activeKeys.Add(key2);
         var rotatedToken = CreateSignedToken(IssuerA, AudienceA, key2);
         (await handler.ValidateTokenAsync(rotatedToken, parameters)).IsValid.Should().BeFalse();
         fetchCount.Should().Be(2);
 
-        // Once the 30s cooldown elapses, the next request refreshes and validates cleanly.
         clock.Advance(TimeSpan.FromSeconds(2));
-        var recovered = await handler.ValidateTokenAsync(rotatedToken, parameters);
-        recovered.IsValid.Should().BeTrue();
+        (await handler.ValidateTokenAsync(rotatedToken, parameters)).IsValid.Should().BeTrue();
         fetchCount.Should().Be(3);
     }
 
@@ -112,57 +94,31 @@ public sealed class JwksUnknownKidAutoRefreshTests
         using var rsaB2 = RSA.Create(2048);
         using var rsaBogus = RSA.Create(2048);
         var keyA = new RsaSecurityKey(rsaA) { KeyId = "a-1" };
-        var keyB1 = new RsaSecurityKey(rsaB1) { KeyId = "b-1" };
+        var keysB = new List<SecurityKey> { new RsaSecurityKey(rsaB1) { KeyId = "b-1" } };
         var keyB2 = new RsaSecurityKey(rsaB2) { KeyId = "b-2" };
         var bogusKey = new RsaSecurityKey(rsaBogus) { KeyId = "bogus" };
 
-        var keysB = new List<SecurityKey> { keyB1 };
-        var fetchA = 0;
-        var fetchB = 0;
-        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
+        var fetchA = new int[1];
+        var fetchB = new int[1];
         var manager = new MultiAuthorityConfigurationManager(
             [
-                (IssuerA, _ =>
-                {
-                    Interlocked.Increment(ref fetchA);
-                    return Task.FromResult(CreateDiscovery(IssuerA, keyA));
-                }),
-                (IssuerB, _ =>
-                {
-                    Interlocked.Increment(ref fetchB);
-                    return Task.FromResult(CreateDiscovery(IssuerB, keysB.ToArray()));
-                }),
+                (IssuerA, _ => CountAndReturn(fetchA, CreateDiscovery(IssuerA, keyA))),
+                (IssuerB, _ => CountAndReturn(fetchB, CreateDiscovery(IssuerB, keysB.ToArray()))),
             ],
-            RefreshOptions(clock));
+            RefreshOptions(CreateClock()));
 
-        var initialConfig = await manager.GetConfigurationAsync(CancellationToken.None);
-        var parameters = new TokenValidationParameters
-        {
-            ValidateIssuer = true,
-            ValidIssuers = [IssuerA, IssuerB],
-            ValidateAudience = true,
-            ValidAudiences = [AudienceA, AudienceB],
-            ValidateLifetime = true,
-            ClockSkew = TimeSpan.FromMinutes(2),
-            IssuerSigningKeys = initialConfig.SigningKeys,
-        };
-        manager.BindIssuerSigningKeys(parameters);
+        var parameters = CreateMultiIssuerParameters(manager, await manager.GetConfigurationAsync(CancellationToken.None));
         var handler = new JwksAutoRefreshTokenHandler(manager);
 
-        // Exhaust IssuerA's cooldown with an unknown kid.
         var bogusA = CreateSignedToken(IssuerA, AudienceA, WithKid(bogusKey, "a-bogus"));
         (await handler.ValidateTokenAsync(bogusA, parameters)).IsValid.Should().BeFalse();
-        fetchA.Should().Be(2);
-        fetchB.Should().Be(1);
+        fetchA[0].Should().Be(2);
 
-        // Rotate IssuerB immediately while IssuerA is still in cooldown.
         keysB.Add(keyB2);
         var rotatedB = CreateSignedToken(IssuerB, AudienceB, keyB2);
-        var resultB = await handler.ValidateTokenAsync(rotatedB, parameters);
-
-        resultB.IsValid.Should().BeTrue("IssuerA cooldown must not throttle IssuerB key rotation");
-        fetchA.Should().Be(2);
-        fetchB.Should().Be(2);
+        (await handler.ValidateTokenAsync(rotatedB, parameters)).IsValid.Should().BeTrue();
+        fetchA[0].Should().Be(2);
+        fetchB[0].Should().Be(2);
     }
 
     [UnitTest]
@@ -176,13 +132,10 @@ public sealed class JwksUnknownKidAutoRefreshTests
         var fetchCount = 0;
         var refreshStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseRefresh = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
-
         var manager = new MultiAuthorityConfigurationManager(
             [(IssuerA, async ct =>
             {
-                var call = Interlocked.Increment(ref fetchCount);
-                if (call == 1)
+                if (Interlocked.Increment(ref fetchCount) == 1)
                 {
                     return CreateDiscovery(IssuerA, key1);
                 }
@@ -191,10 +144,9 @@ public sealed class JwksUnknownKidAutoRefreshTests
                 await releaseRefresh.Task.WaitAsync(ct).ConfigureAwait(false);
                 return CreateDiscovery(IssuerA, key1, key2);
             })],
-            RefreshOptions(clock));
+            RefreshOptions(CreateClock()));
 
-        var initialConfig = await manager.GetConfigurationAsync(CancellationToken.None);
-        var parameters = CreateParameters(IssuerA, manager, initialConfig);
+        var parameters = CreateParameters(IssuerA, manager, await manager.GetConfigurationAsync(CancellationToken.None));
         var handler = new JwksAutoRefreshTokenHandler(manager);
         var rotatedToken = CreateSignedToken(IssuerA, AudienceA, key2);
 
@@ -206,7 +158,6 @@ public sealed class JwksUnknownKidAutoRefreshTests
         releaseRefresh.SetResult();
 
         var results = await Task.WhenAll(tasks);
-
         results.Should().AllSatisfy(result => result.IsValid.Should().BeTrue());
         fetchCount.Should().Be(2, "concurrent callers must coalesce onto one in-flight JWKS refresh");
     }
@@ -220,18 +171,12 @@ public sealed class JwksUnknownKidAutoRefreshTests
         var forgedSameKid = new RsaSecurityKey(rsaForged) { KeyId = "key-1" };
         var unknownIssuerKey = new RsaSecurityKey(rsaForged) { KeyId = "evil-kid" };
 
-        var fetchCount = 0;
-        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
-        var manager = new MultiAuthorityConfigurationManager(
-            [(IssuerA, _ =>
-            {
-                Interlocked.Increment(ref fetchCount);
-                return Task.FromResult(CreateDiscovery(IssuerA, realKey));
-            })],
-            RefreshOptions(clock));
+        var fetchCount = new int[1];
+        var manager = CreateSingleIssuerManager(
+            CreateClock(),
+            () => CountAndReturn(fetchCount, CreateDiscovery(IssuerA, realKey)));
 
-        var initialConfig = await manager.GetConfigurationAsync(CancellationToken.None);
-        var parameters = CreateParameters(IssuerA, manager, initialConfig);
+        var parameters = CreateParameters(IssuerA, manager, await manager.GetConfigurationAsync(CancellationToken.None));
         var handler = new JwksAutoRefreshTokenHandler(manager);
 
         var forgedToken = CreateSignedToken(IssuerA, AudienceA, forgedSameKid);
@@ -239,17 +184,28 @@ public sealed class JwksUnknownKidAutoRefreshTests
 
         (await handler.ValidateTokenAsync(forgedToken, parameters)).IsValid.Should().BeFalse();
         (await handler.ValidateTokenAsync(unknownIssuerToken, parameters)).IsValid.Should().BeFalse();
-        fetchCount.Should().Be(1, "neither forged known-kid tokens nor unknown issuers should trigger JWKS refresh");
+        fetchCount[0].Should().Be(1, "neither forged known-kid tokens nor unknown issuers should trigger JWKS refresh");
     }
 
     [UnitTheory]
-    [InlineData(0, false)]
-    [InlineData(-5, false)]
-    [InlineData(3601, false)]
-    [InlineData(1, true)]
-    [InlineData(30, true)]
-    [InlineData(300, true)]
-    public void OptionsValidator_ValidatesUnknownKidRefreshCooldownBounds(int seconds, bool expectedValid)
+    [InlineData(1)]
+    [InlineData(30)]
+    [InlineData(300)]
+    public void OptionsValidator_AcceptsValidUnknownKidRefreshCooldowns(int seconds)
+    {
+        ValidateCooldown(seconds).Succeeded.Should().BeTrue();
+    }
+
+    [UnitTheory]
+    [InlineData(0)]
+    [InlineData(-5)]
+    [InlineData(3601)]
+    public void OptionsValidator_RejectsInvalidUnknownKidRefreshCooldowns(int seconds)
+    {
+        ValidateCooldown(seconds).Succeeded.Should().BeFalse();
+    }
+
+    private static Microsoft.Extensions.Options.ValidateOptionsResult ValidateCooldown(int seconds)
     {
         var validator = new OidcAuthenticationOptionsValidator(new StubHostEnvironment("Production"));
         var options = new OidcAuthenticationOptions
@@ -260,11 +216,37 @@ public sealed class JwksUnknownKidAutoRefreshTests
                 UnknownKidRefreshCooldown = TimeSpan.FromSeconds(seconds),
             },
         };
-
-        var result = validator.Validate(null, options);
-
-        result.Succeeded.Should().Be(expectedValid);
+        return validator.Validate(null, options);
     }
+
+    private static async Task SendUnknownKidBurstAsync(
+        JwksAutoRefreshTokenHandler handler,
+        TokenValidationParameters parameters,
+        RsaSecurityKey bogusKey)
+    {
+        for (var i = 0; i < 10; i++)
+        {
+            var bogusToken = CreateSignedToken(IssuerA, AudienceA, WithKid(bogusKey, $"bogus-kid-{i}"));
+            var result = await handler.ValidateTokenAsync(bogusToken, parameters);
+            result.IsValid.Should().BeFalse();
+        }
+    }
+
+    private static MultiAuthorityConfigurationManager CreateSingleIssuerManager(
+        TimeProvider clock,
+        Func<Task<OpenIdConnectConfiguration>> fetch)
+        => new([(IssuerA, _ => fetch())], RefreshOptions(clock));
+
+    private static Task<OpenIdConnectConfiguration> CountAndReturn(
+        int[] counter,
+        OpenIdConnectConfiguration config)
+    {
+        Interlocked.Increment(ref counter[0]);
+        return Task.FromResult(config);
+    }
+
+    private static MutableTimeProvider CreateClock()
+        => new(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
 
     private static JwksRefreshOptions RefreshOptions(TimeProvider clock) => new()
     {
@@ -287,6 +269,24 @@ public sealed class JwksUnknownKidAutoRefreshTests
             ValidIssuers = [issuer],
             ValidateAudience = true,
             ValidAudience = AudienceA,
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.FromMinutes(2),
+            IssuerSigningKeys = initialConfig.SigningKeys,
+        };
+        manager.BindIssuerSigningKeys(parameters);
+        return parameters;
+    }
+
+    private static TokenValidationParameters CreateMultiIssuerParameters(
+        MultiAuthorityConfigurationManager manager,
+        OpenIdConnectConfiguration initialConfig)
+    {
+        var parameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuers = [IssuerA, IssuerB],
+            ValidateAudience = true,
+            ValidAudiences = [AudienceA, AudienceB],
             ValidateLifetime = true,
             ClockSkew = TimeSpan.FromMinutes(2),
             IssuerSigningKeys = initialConfig.SigningKeys,

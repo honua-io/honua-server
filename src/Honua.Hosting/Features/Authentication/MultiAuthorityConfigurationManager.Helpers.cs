@@ -39,22 +39,17 @@ internal sealed partial class MultiAuthorityConfigurationManager
         return map.TryGetValue(trimmed.TrimEnd('/'), out matched) ? matched : null;
     }
 
-    private bool IsWithinCooldown(DateTimeOffset? lastRefreshUtc, DateTimeOffset now, out TimeSpan retryAfter)
+    private TimeSpan? GetRemainingCooldown(DateTimeOffset? lastRefreshUtc, DateTimeOffset now)
     {
-        retryAfter = TimeSpan.Zero;
         if (lastRefreshUtc is not { } previous || _unknownKidRefreshCooldown <= TimeSpan.Zero)
         {
-            return false;
+            return null;
         }
 
         var elapsed = now - previous;
-        if (elapsed >= _unknownKidRefreshCooldown)
-        {
-            return false;
-        }
-
-        retryAfter = _unknownKidRefreshCooldown - elapsed;
-        return true;
+        return elapsed < _unknownKidRefreshCooldown
+            ? _unknownKidRefreshCooldown - elapsed
+            : null;
     }
 
     private void LogRefreshThrottled(string issuer, TimeSpan retryAfter)

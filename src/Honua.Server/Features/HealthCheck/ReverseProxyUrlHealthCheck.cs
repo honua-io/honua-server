@@ -57,6 +57,14 @@ internal sealed class ReverseProxyUrlHealthCheck(
             ["observed_forwarded_host"] = snapshot.ObservedForwardedHost,
         };
 
+        AddOptionalFields(data, snapshot);
+        return data;
+    }
+
+    private static void AddOptionalFields(
+        Dictionary<string, object> data,
+        ReverseProxyDiagnosticsSnapshot snapshot)
+    {
         if (snapshot.MismatchReasons.Count > 0)
         {
             data["mismatch_reasons"] = string.Join(", ", snapshot.MismatchReasons);
@@ -86,7 +94,5 @@ internal sealed class ReverseProxyUrlHealthCheck(
         {
             data["remediation_hint"] = snapshot.RemediationHint;
         }
-
-        return data;
     }
 }

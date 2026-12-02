@@ -173,7 +173,7 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
         {
             lock (state.Gate)
             {
-                if (IsWithinCooldown(state.LastOnDemandRefreshUtc, now, out _))
+                if (GetRemainingCooldown(state.LastOnDemandRefreshUtc, now) is not null)
                 {
                     continue;
                 }
@@ -195,7 +195,7 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
                 return (existing, TimeSpan.Zero);
             }
 
-            if (IsWithinCooldown(state.LastOnDemandRefreshUtc, now, out var retryAfter))
+            if (GetRemainingCooldown(state.LastOnDemandRefreshUtc, now) is { } retryAfter)
             {
                 return (null, retryAfter);
             }
@@ -219,19 +219,7 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
         try
         {
             var configuration = await state.FetchAsync(timeoutCts.Token).ConfigureAwait(false);
-            lock (state.Gate)
-            {
-                state.CachedConfiguration = configuration;
-                state.CachedAtUtc = _timeProvider.GetUtcNow();
-                state.RefreshRequested = false;
-            }
-
-            if (_logger is not null)
-            {
-                var keyCount = configuration.SigningKeys?.Count ?? 0;
-                OidcAuthenticationLog.JwksRefreshSucceededForUnknownKid(_logger, state.Authority, keyCount);
-            }
-
+            StoreRefreshedConfiguration(state, configuration);
             return configuration;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -245,10 +233,31 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
         }
         finally
         {
-            lock (state.Gate)
-            {
-                state.InFlightRefresh = null;
-            }
+            ClearInFlightRefresh(state);
+        }
+    }
+
+    private void StoreRefreshedConfiguration(AuthorityState state, OpenIdConnectConfiguration configuration)
+    {
+        lock (state.Gate)
+        {
+            state.CachedConfiguration = configuration;
+            state.CachedAtUtc = _timeProvider.GetUtcNow();
+            state.RefreshRequested = false;
+        }
+
+        if (_logger is not null)
+        {
+            var keyCount = configuration.SigningKeys?.Count ?? 0;
+            OidcAuthenticationLog.JwksRefreshSucceededForUnknownKid(_logger, state.Authority, keyCount);
+        }
+    }
+
+    private static void ClearInFlightRefresh(AuthorityState state)
+    {
+        lock (state.Gate)
+        {
+            state.InFlightRefresh = null;
         }
     }
 

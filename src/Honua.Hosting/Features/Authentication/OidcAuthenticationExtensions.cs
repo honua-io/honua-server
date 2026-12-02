@@ -827,27 +827,43 @@ public static partial class OidcAuthenticationExtensions
                     return;
                 }
 
-                var policy = oidcOptions.RequireHttps
-                    ? DiscoveryEndpointPolicy.Strict
-                    : DiscoveryEndpointPolicy.AllowHttp;
-                if (OidcBackchannelHttpHandler.AllowsPrivateNetworks(environment))
-                {
-                    policy |= DiscoveryEndpointPolicy.AllowPrivateNetworks;
-                }
-
-                var refreshOptions = new JwksRefreshOptions
-                {
-                    UnknownKidRefreshCooldown = oidcOptions.TokenValidation.UnknownKidRefreshCooldown,
-                    TimeProvider = serviceProvider.GetService<TimeProvider>(),
-                    Logger = serviceProvider.GetService<ILogger<MultiAuthorityConfigurationManager>>(),
-                };
-                var manager = new MultiAuthorityConfigurationManager(discoveryAuthorities, policy, refreshOptions);
-                options.ConfigurationManager = manager;
-                options.RefreshOnIssuerKeyNotFound = false;
-                manager.BindIssuerSigningKeys(options.TokenValidationParameters);
-                options.TokenHandlers.Clear();
-                options.TokenHandlers.Add(new JwksAutoRefreshTokenHandler(manager));
+                var manager = CreateDiscoveryConfigurationManager(discoveryAuthorities, oidcOptions, serviceProvider);
+                AttachJwksAutoRefresh(options, manager);
             });
+    }
+
+    private static MultiAuthorityConfigurationManager CreateDiscoveryConfigurationManager(
+        IReadOnlyCollection<string> discoveryAuthorities,
+        OidcAuthenticationOptions oidcOptions,
+        IServiceProvider serviceProvider)
+    {
+        var environment = serviceProvider.GetService<IHostEnvironment>();
+        var policy = oidcOptions.RequireHttps
+            ? DiscoveryEndpointPolicy.Strict
+            : DiscoveryEndpointPolicy.AllowHttp;
+        if (OidcBackchannelHttpHandler.AllowsPrivateNetworks(environment))
+        {
+            policy |= DiscoveryEndpointPolicy.AllowPrivateNetworks;
+        }
+
+        var refreshOptions = new JwksRefreshOptions
+        {
+            UnknownKidRefreshCooldown = oidcOptions.TokenValidation.UnknownKidRefreshCooldown,
+            TimeProvider = serviceProvider.GetService<TimeProvider>(),
+            Logger = serviceProvider.GetService<ILogger<MultiAuthorityConfigurationManager>>(),
+        };
+        return new MultiAuthorityConfigurationManager(discoveryAuthorities, policy, refreshOptions);
+    }
+
+    private static void AttachJwksAutoRefresh(
+        JwtBearerOptions options,
+        MultiAuthorityConfigurationManager manager)
+    {
+        options.ConfigurationManager = manager;
+        options.RefreshOnIssuerKeyNotFound = false;
+        manager.BindIssuerSigningKeys(options.TokenValidationParameters);
+        options.TokenHandlers.Clear();
+        options.TokenHandlers.Add(new JwksAutoRefreshTokenHandler(manager));
     }
 
     private static void ConfigureOpenIdConnectBackchannel(AuthenticationBuilder builder, string scheme)

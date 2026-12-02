@@ -27,9 +27,7 @@ public sealed class ReverseProxyDeepHealthTests
     [UnitTest]
     public async Task ReverseProxyUrlHealthCheck_HealthyWhenNoMismatchAndDegradedWithHintWhenDetected()
     {
-        var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["ForwardedHeaders:Enabled"] = "false" })
-            .Build();
+        var config = CreateDisabledForwardedHeadersConfig();
         var tracker = new ReverseProxyDiagnosticsTracker(config, NullLogger<ReverseProxyDiagnosticsTracker>.Instance);
         var check = new ReverseProxyUrlHealthCheck(tracker);
 
@@ -37,15 +35,7 @@ public sealed class ReverseProxyDeepHealthTests
         initial.Status.Should().Be(HealthStatus.Healthy);
         initial.Data["mismatch_detected"].Should().Be(false);
 
-        await using var services = new ServiceCollection().AddSingleton<IConfiguration>(config).BuildServiceProvider();
-        var httpContext = new DefaultHttpContext { RequestServices = services };
-        httpContext.Request.Scheme = "http";
-        httpContext.Connection.LocalIpAddress = IPAddress.Parse("172.17.0.4");
-        httpContext.Connection.LocalPort = 8080;
-        httpContext.Request.Headers["X-Forwarded-Proto"] = "https";
-        httpContext.Request.Headers["X-Forwarded-Host"] = "gis.customer.example";
-
-        tracker.ObserveRequest(httpContext);
+        await ObserveMismatchedHttpsRequestAsync(tracker, config);
 
         var degraded = await check.CheckHealthAsync(new HealthCheckContext());
         degraded.Status.Should().Be(HealthStatus.Degraded);
@@ -59,35 +49,11 @@ public sealed class ReverseProxyDeepHealthTests
     [UnitTest]
     public async Task DeepHealthDiagnosticsWriter_AdminAcceptJson_ReturnsSanitizedReverseProxyDiagnostics()
     {
-        var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["ForwardedHeaders:Enabled"] = "false" })
-            .Build();
+        var config = CreateDisabledForwardedHeadersConfig();
         var tracker = new ReverseProxyDiagnosticsTracker(config, NullLogger<ReverseProxyDiagnosticsTracker>.Instance);
+        await ObserveMismatchedHttpsRequestAsync(tracker, config);
 
-        await using var probeServices = new ServiceCollection().AddSingleton<IConfiguration>(config).BuildServiceProvider();
-        var observedContext = new DefaultHttpContext { RequestServices = probeServices };
-        observedContext.Request.Scheme = "http";
-        observedContext.Connection.LocalIpAddress = IPAddress.Loopback;
-        observedContext.Connection.LocalPort = 8080;
-        observedContext.Request.Headers["X-Forwarded-Proto"] = "https";
-        tracker.ObserveRequest(observedContext);
-
-        var authz = Substitute.For<IAuthorizationService>();
-        authz.AuthorizeAsync(
-                Arg.Any<ClaimsPrincipal>(),
-                Arg.Any<object?>(),
-                AuthenticationExtensions.AdminPolicy)
-            .Returns(AuthorizationResult.Success());
-
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddSingleton(tracker);
-        services.AddSingleton(authz);
-        services.AddHealthChecks().AddCheck<ReverseProxyUrlHealthCheck>(
-            ReverseProxyUrlHealthCheck.CheckName,
-            HealthStatus.Degraded);
-        await using var provider = services.BuildServiceProvider();
-
+        await using var provider = BuildAdminDiagnosticsProvider(tracker);
         using var responseBody = new MemoryStream();
         var context = new DefaultHttpContext { RequestServices = provider };
         context.Request.Headers.Accept = "application/json";
@@ -100,8 +66,8 @@ public sealed class ReverseProxyDeepHealthTests
         context.Response.ContentType.Should().StartWith("application/json");
         context.Response.Headers.CacheControl.ToString().Should().Be("no-store");
 
-        context.Response.Body.Position = 0;
-        using var document = await JsonDocument.ParseAsync(context.Response.Body);
+        responseBody.Position = 0;
+        using var document = await JsonDocument.ParseAsync(responseBody);
         var root = document.RootElement;
         root.GetProperty("status").GetString().Should().Be("ready");
         root.GetProperty("checks_status").GetString().Should().Be("Degraded");
@@ -124,7 +90,6 @@ public sealed class ReverseProxyDeepHealthTests
 
         await using var services = new ServiceCollection().AddSingleton(authz).BuildServiceProvider();
 
-        // Accept: application/json from an anonymous probe falls back to plain-text Ready/Not Ready.
         var acceptContext = new DefaultHttpContext { RequestServices = services };
         acceptContext.Request.Headers.Accept = "application/json";
         var handledAccept = await DeepHealthDiagnosticsWriter.TryWriteAdminDiagnosticsAsync(
@@ -132,7 +97,6 @@ public sealed class ReverseProxyDeepHealthTests
             ReadinessResult.Ready());
         handledAccept.Should().BeFalse();
 
-        // Explicit ?format=json from an unauthenticated caller is refused with 401.
         var queryContext = new DefaultHttpContext { RequestServices = services };
         queryContext.Request.QueryString = new QueryString("?format=json");
         var handledQuery = await DeepHealthDiagnosticsWriter.TryWriteAdminDiagnosticsAsync(
@@ -156,5 +120,43 @@ public sealed class ReverseProxyDeepHealthTests
             .ToArray();
 
         names.Should().Contain(ReverseProxyUrlHealthCheck.CheckName);
+    }
+
+    private static IConfiguration CreateDisabledForwardedHeadersConfig()
+        => new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["ForwardedHeaders:Enabled"] = "false" })
+            .Build();
+
+    private static async Task ObserveMismatchedHttpsRequestAsync(
+        ReverseProxyDiagnosticsTracker tracker,
+        IConfiguration config)
+    {
+        await using var probeServices = new ServiceCollection().AddSingleton(config).BuildServiceProvider();
+        var observedContext = new DefaultHttpContext { RequestServices = probeServices };
+        observedContext.Request.Scheme = "http";
+        observedContext.Connection.LocalIpAddress = IPAddress.Parse("172.17.0.4");
+        observedContext.Connection.LocalPort = 8080;
+        observedContext.Request.Headers["X-Forwarded-Proto"] = "https";
+        observedContext.Request.Headers["X-Forwarded-Host"] = "gis.customer.example";
+        tracker.ObserveRequest(observedContext);
+    }
+
+    private static ServiceProvider BuildAdminDiagnosticsProvider(ReverseProxyDiagnosticsTracker tracker)
+    {
+        var authz = Substitute.For<IAuthorizationService>();
+        authz.AuthorizeAsync(
+                Arg.Any<ClaimsPrincipal>(),
+                Arg.Any<object?>(),
+                AuthenticationExtensions.AdminPolicy)
+            .Returns(AuthorizationResult.Success());
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(tracker);
+        services.AddSingleton(authz);
+        services.AddHealthChecks().AddCheck<ReverseProxyUrlHealthCheck>(
+            ReverseProxyUrlHealthCheck.CheckName,
+            HealthStatus.Degraded);
+        return services.BuildServiceProvider();
     }
 }
