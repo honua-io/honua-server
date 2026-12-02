@@ -144,4 +144,18 @@ public sealed class WorkspacePathSanitizerTests
         Assert.Contains("[REDACTED]", sanitized);
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void SanitizeForClient_LongNonCredentialToken_DoesNotTimeOutOrRedact()
+    {
+        var message = "ToolError: " + new string('x', 10_000);
+
+        var sanitized = WorkspacePathSanitizer.SanitizeForClient(message, workspace: null);
+
+        Assert.NotEqual("[REDACTED]", sanitized);
+        Assert.StartsWith("ToolError: xxxx", sanitized, StringComparison.Ordinal);
+        Assert.Equal(WorkspacePathSanitizer.DefaultMaxLength + 1, sanitized.Length);
+        Assert.EndsWith("…", sanitized, StringComparison.Ordinal);
+    }
+
 }

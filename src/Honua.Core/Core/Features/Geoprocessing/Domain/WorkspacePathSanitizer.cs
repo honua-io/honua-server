@@ -25,15 +25,15 @@ public static partial class WorkspacePathSanitizer
         RegexOptions.CultureInvariant)]
     private static partial Regex AbsolutePathRegex();
 
-    [GeneratedRegex(
+    // Linear-time (NonBacktracking) patterns so long non-matching tokens (e.g. 10 KiB log lines)
+    // never trigger quadratic backtracking and trip the regex timeout into a false full redaction.
+    private static readonly Regex _authorizationRegex = new(
         @"\b(?:Bearer|Basic)\s+[^\s""'<>]+",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
-    private static partial Regex AuthorizationRegex();
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
-    [GeneratedRegex(
+    private static readonly Regex _credentialValueRegex = new(
         @"\b((?:[\w-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key)[\w-]*|pwd)[""']?\s*(?:=|:|\s)\s*)(?:""(?:\\.|[^""\\])*(?:""|\\?$)|'(?:\\.|[^'\\])*(?:'|\\?$)|[^\s,;""'<>]+)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
-    private static partial Regex CredentialValueRegex();
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     public static string Sanitize(string? text, string? workspace, int maxLength = DefaultMaxLength)
     {
@@ -76,8 +76,8 @@ public static partial class WorkspacePathSanitizer
         // This covers recognizable credentials, not arbitrary sensitive user data.
         try
         {
-            redacted = AuthorizationRegex().Replace(redacted, "[REDACTED]");
-            redacted = CredentialValueRegex().Replace(redacted, "$1[REDACTED]");
+            redacted = _authorizationRegex.Replace(redacted, "[REDACTED]");
+            redacted = _credentialValueRegex.Replace(redacted, "$1[REDACTED]");
             redacted = AbsolutePathRegex().Replace(redacted, PathPlaceholder);
         }
         catch (RegexMatchTimeoutException)
