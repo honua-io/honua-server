@@ -11,7 +11,7 @@ using Xunit;
 
 namespace Honua.TestKit;
 
-public sealed class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFixture
+public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFixture
 {
     // Fixtures share process-wide state by default; _sharedLock serializes lifecycle mutations.
     // The process-wide state outlives its last reference for IdleReleaseDelay so sequential
@@ -664,52 +664,6 @@ public sealed class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFixture
                 return upgrader.PerformUpgrade();
             },
             cancellationToken).ConfigureAwait(false);
-    }
-
-    internal static async Task<DbUp.Engine.DatabaseUpgradeResult> ExecuteUpgradeWithDeadlockRetryAsync(
-        Func<Func<Task>, CancellationToken, Task> runUnderLock,
-        Func<DbUp.Engine.DatabaseUpgradeResult> performUpgrade,
-        CancellationToken cancellationToken)
-    {
-        DbUp.Engine.DatabaseUpgradeResult? result = null;
-        try
-        {
-            await runUnderLock(
-                () =>
-                {
-                    // DbUp catches PostgresException inside PerformUpgrade() and returns it in
-                    // DatabaseUpgradeResult.Error instead of throwing, so rethrow transient lock
-                    // failures (40P01/40001) to engage RunUnderSchemaMutationLockAsync's retry loop.
-                    result = performUpgrade();
-                    if (!result.Successful && FindTransientLockFailure(result.Error) is { } lockFailure)
-                    {
-                        throw lockFailure;
-                    }
-
-                    return Task.CompletedTask;
-                },
-                cancellationToken).ConfigureAwait(false);
-        }
-        catch (PostgresException ex) when (result is { Successful: false } && IsTransientLockFailure(ex))
-        {
-            // All retry attempts were exhausted; return the final failed DbUp result rather
-            // than changing the method's non-throwing contract.
-        }
-
-        return result!;
-    }
-
-    internal static PostgresException? FindTransientLockFailure(Exception? error)
-    {
-        for (var current = error; current is not null; current = current.InnerException)
-        {
-            if (current is PostgresException postgres && IsTransientLockFailure(postgres))
-            {
-                return postgres;
-            }
-        }
-
-        return null;
     }
 
     public Task<string> ProvisionODataDatabaseAsync(string seedPath)

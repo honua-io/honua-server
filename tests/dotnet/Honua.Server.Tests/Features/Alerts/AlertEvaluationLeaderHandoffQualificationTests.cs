@@ -35,11 +35,10 @@ namespace Honua.Server.Tests.Features.Alerts;
 // checkpoint and one event per generation.
 [Protocol(ProtocolNames.Infrastructure)]
 [Operation(Operations.ContractTesting)]
-public sealed class AlertEvaluationLeaderHandoffQualificationTests
+public sealed partial class AlertEvaluationLeaderHandoffQualificationTests
 {
     private static readonly TimeSpan IdleDelay = TimeSpan.FromMilliseconds(50);
     private static readonly TimeSpan LeaderLease = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan PostExpiryHandoffBudget = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan NoLeaderThreshold = TimeSpan.FromMilliseconds(400);
     private const string WorkerName = "evaluator";
     private const string SystemSchema = "honua";
@@ -128,9 +127,6 @@ public sealed class AlertEvaluationLeaderHandoffQualificationTests
             DateTimeOffset publishedAt;
             try
             {
-                // Inspect the lease row and compare PostgreSQL timestamps on the database clock so
-                // handoff bounds verify lease safety and liveness without host/container clock skew
-                // or sub-100ms CI scheduling jitter.
                 leaseSnapshot = await ReadLeaseSnapshotAsync(dataSource, LeaseLeaderElectionStrategy.LeadershipKey);
                 Note(timeline, $"{firstLeader.Name} stopped renewing its leader lease");
                 publishedAt = await PublishAsync(dataSource, 2);
@@ -141,29 +137,16 @@ public sealed class AlertEvaluationLeaderHandoffQualificationTests
             {
                 firstLeader.Gate.Resume();
             }
-            leaseSnapshot.Should().NotBeNull("a leader lease must exist while handoff is tested");
-            var handoffEvaluatedAt = await ReadEventEvaluatedAtAsync(dataSource, generation: 2);
-            if (string.Equals(leaseSnapshot!.OwnerId, firstLeader.Gate.InstanceId, StringComparison.Ordinal))
-            {
-                handoffEvaluatedAt.Should().BeOnOrAfter(
-                    leaseSnapshot.ExpiresAt,
-                    "the successor must not take over before the paused leader's lease expires");
-                var handoffWindowStart = publishedAt > leaseSnapshot.ExpiresAt
-                    ? publishedAt
-                    : leaseSnapshot.ExpiresAt;
-                handoffEvaluatedAt.Should().BeOnOrBefore(
-                    handoffWindowStart + PostExpiryHandoffBudget,
-                    "the successor must take over promptly after the paused leader's lease expires");
-            }
-            else
-            {
-                leaseSnapshot.OwnerId.Should().Be(
-                    firstFollower.Gate.InstanceId,
-                    "only the follower may hold leadership if the paused leader's lease already expired before inspection");
-                handoffEvaluatedAt.Should().BeOnOrBefore(
-                    publishedAt + PostExpiryHandoffBudget,
-                    "the already-promoted successor must evaluate generation 2 promptly after publish");
-            }
+            await AssertHandoffTimingOnDatabaseClockAsync(
+                dataSource,
+                new HandoffTimingExpectation
+                {
+                    LeaseBeforePublish = leaseSnapshot,
+                    PublishedAt = publishedAt,
+                    PreviousLeaderId = firstLeader.Gate.InstanceId,
+                    SuccessorId = firstFollower.Gate.InstanceId,
+                },
+                generation: 2);
             attempts.Where(static attempt => attempt.Generation == 2).Select(static attempt => attempt.Replica)
                 .Distinct()
                 .Should()
@@ -466,46 +449,6 @@ public sealed class AlertEvaluationLeaderHandoffQualificationTests
         };
     }
 
-    private static async Task<LeaseSnapshot?> ReadLeaseSnapshotAsync(NpgsqlDataSource dataSource, string leaseKey)
-    {
-        await using var connection = await dataSource.OpenConnectionAsync();
-        await using var command = new NpgsqlCommand(
-            """
-            SELECT owner_id, expires_at
-            FROM honua.leases
-            WHERE lease_key = @lease_key;
-            """,
-            connection);
-        command.Parameters.AddWithValue("lease_key", leaseKey);
-        await using var reader = await command.ExecuteReaderAsync();
-        if (!await reader.ReadAsync())
-        {
-            return null;
-        }
-
-        return new LeaseSnapshot(reader.GetString(0), reader.GetFieldValue<DateTimeOffset>(1));
-    }
-
-    private static async Task<DateTimeOffset> ReadEventEvaluatedAtAsync(NpgsqlDataSource dataSource, long generation)
-    {
-        await using var connection = await dataSource.OpenConnectionAsync();
-        await using var command = new NpgsqlCommand(
-            """
-            SELECT evaluated_at
-            FROM honua.alert_eval_qualification_event
-            WHERE generation = @generation;
-            """,
-            connection);
-        command.Parameters.AddWithValue("generation", generation);
-        var evaluatedAt = await command.ExecuteScalarAsync();
-        return evaluatedAt switch
-        {
-            DateTimeOffset dto => dto,
-            DateTime dt => new DateTimeOffset(DateTime.SpecifyKind(dt, DateTimeKind.Utc)),
-            _ => throw new InvalidOperationException($"Generation {generation} event was not recorded."),
-        };
-    }
-
     private static async Task<long> CountEventsAsync(NpgsqlDataSource dataSource)
     {
         await using var connection = await dataSource.OpenConnectionAsync();
@@ -701,8 +644,6 @@ public sealed class AlertEvaluationLeaderHandoffQualificationTests
     }
 
     private sealed record EvaluationAttempt(long Generation, string Replica, DateTimeOffset At, bool Wrote);
-
-    private sealed record LeaseSnapshot(string OwnerId, DateTimeOffset ExpiresAt);
 
     private sealed record QualificationEvent(long Generation, string Replica);
 
