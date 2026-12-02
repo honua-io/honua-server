@@ -34321,7 +34321,8 @@
               "UnknownKey",
               "InvalidSignature",
               "Expired",
-              "Disabled"
+              "Disabled",
+              "Revoked"
             ],
             "description": "Runtime validation state for the active license snapshot."
           },
@@ -34337,6 +34338,27 @@
             "type": "string",
             "format": "date-time",
             "nullable": true
+          },
+          "lastVerifiedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Timestamp when the active signed license was last cryptographically verified."
+          },
+          "inGracePeriod": {
+            "type": "boolean",
+            "description": "True when operating under a bounded fail-soft grace window backed by the last verified signed license."
+          },
+          "graceDeadline": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "UTC deadline when the active fail-soft grace window expires, or null when not in grace."
+          },
+          "graceReason": {
+            "type": "string",
+            "nullable": true,
+            "description": "Sanitized diagnostic reason that triggered fail-soft grace mode."
           },
           "entitlements": {
             "type": "array",

@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 using System.Net;
 using System.Text;
 using Honua.Core.Features.Licensing.Abstractions;
@@ -13,6 +15,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -122,5 +125,131 @@ public sealed class LicenseOperationMiddlewareTests
         Assert.Equal(edition == HonuaEdition.Community ? 4 : 2, reads);
         Assert.Equal("license-recovery", await client.GetStringAsync("/api/v1/admin/license/status"));
         await policy.StopAsync(CancellationToken.None);
+    }
+
+    [UnitTest]
+    public async Task ActiveGracePeriod_AdmitsRequestsWithWarningTelemetryAndDeniesAfterExpiry()
+    {
+        var clock = new TransitionClock();
+        var directory = Directory.CreateTempSubdirectory();
+        var path = Path.Join(directory.FullName, "license.honua-license.json");
+        try
+        {
+            using var policy = await StartFilePolicyInGraceAsync(path, clock);
+            using var metrics = new LicenseMiddlewareMetricsProbe();
+            var warningEvents = new ConcurrentQueue<int>();
+            var executed = 0;
+            var middleware = new LicenseOperationMiddleware(
+                _ => { executed++; return Task.CompletedTask; },
+                CreateRecordingMiddlewareLogger(warningEvents),
+                clock);
+
+            var httpGrace = CreateHttpContext("/ogc/features/collections");
+            await middleware.InvokeAsync(httpGrace, policy);
+            Assert.Equal(1, executed);
+            Assert.Equal(StatusCodes.Status200OK, httpGrace.Response.StatusCode);
+            Assert.Contains(10023, warningEvents);
+            Assert.True(metrics.Admitted >= 1);
+
+            clock.Advance(TimeSpan.FromHours(24));
+            Assert.True(policy.IsBlocked);
+
+            var httpDenied = CreateHttpContext("/ogc/features/collections");
+            await middleware.InvokeAsync(httpDenied, policy);
+            Assert.Equal(1, executed);
+            Assert.Equal(StatusCodes.Status402PaymentRequired, httpDenied.Response.StatusCode);
+
+            var grpcDenied = CreateHttpContext("/honua.FeatureService/Query", "application/grpc");
+            await middleware.InvokeAsync(grpcDenied, policy);
+            Assert.Equal(1, executed);
+            Assert.Equal("9", grpcDenied.Response.Headers["grpc-status"]);
+            Assert.True(metrics.Denied >= 2);
+            await policy.StopAsync(CancellationToken.None);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static async Task<FileBackedLicenseService> StartFilePolicyInGraceAsync(string path, TransitionClock clock)
+    {
+        var license = LicenseTestSupport.CreateSignedLicense(HonuaEdition.Pro, clock.GetUtcNow().AddDays(10));
+        await File.WriteAllBytesAsync(path, license.LicenseData);
+        var policy = new FileBackedLicenseService(
+            Options.Create(new LicenseOptions
+            {
+                Edition = HonuaEdition.Pro,
+                LicensePath = path,
+                GracePeriodHours = 24,
+                EnableHotReloadWatcher = false,
+                TrustedKeys = new() { [LicenseTestSupport.KeyId] = license.PublicKeySetting },
+            }),
+            new BouncyCastleEd25519Verifier(),
+            NullLogger<FileBackedLicenseService>.Instance,
+            timeProvider: clock);
+        await policy.StartAsync(CancellationToken.None);
+        File.Delete(path);
+        await policy.RevalidateAsync(CancellationToken.None);
+        Assert.True(policy.InGracePeriod);
+        return policy;
+    }
+
+    private static DefaultHttpContext CreateHttpContext(string path, string? contentType = null)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Path = path;
+        context.Request.ContentType = contentType;
+        return context;
+    }
+
+    private static ILogger<LicenseOperationMiddleware> CreateRecordingMiddlewareLogger(ConcurrentQueue<int> warningEvents)
+    {
+        var logger = Substitute.For<ILogger<LicenseOperationMiddleware>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        logger.When(l => l.Log(
+                Arg.Any<LogLevel>(),
+                Arg.Any<EventId>(),
+                Arg.Any<object>(),
+                Arg.Any<Exception?>(),
+                Arg.Any<Func<object, Exception?, string>>()))
+            .Do(call => warningEvents.Enqueue(call.ArgAt<EventId>(1).Id));
+        return logger;
+    }
+
+    private sealed class LicenseMiddlewareMetricsProbe : IDisposable
+    {
+        private readonly MeterListener _listener = new();
+        private long _admitted;
+        private long _denied;
+
+        public LicenseMiddlewareMetricsProbe()
+        {
+            _listener.InstrumentPublished = (instrument, listener) =>
+            {
+                if (instrument.Name is LicenseTelemetry.Metrics.GraceRequestsAdmitted or LicenseTelemetry.Metrics.RequestsDenied)
+                {
+                    listener.EnableMeasurementEvents(instrument);
+                }
+            };
+            _listener.SetMeasurementEventCallback<long>((instrument, measurement, _, _) =>
+            {
+                if (instrument.Name == LicenseTelemetry.Metrics.GraceRequestsAdmitted)
+                {
+                    Interlocked.Add(ref _admitted, measurement);
+                }
+                else if (instrument.Name == LicenseTelemetry.Metrics.RequestsDenied)
+                {
+                    Interlocked.Add(ref _denied, measurement);
+                }
+            });
+            _listener.Start();
+        }
+
+        public long Admitted => Interlocked.Read(ref _admitted);
+
+        public long Denied => Interlocked.Read(ref _denied);
+
+        public void Dispose() => _listener.Dispose();
     }
 }

@@ -24,6 +24,7 @@ internal static class ProductionHealthChecks
     private static readonly string[] StreamingTags = ["streaming", "realtime"];
     private static readonly string[] PluginTags = ["plugins", "extensibility"];
     private static readonly string[] AuditTags = ["audit", "security"];
+    private static readonly string[] LicensingTags = ["licensing", "resilience"];
 
     public static IServiceCollection AddProductionHealthChecks(
         this IServiceCollection services,
@@ -104,6 +105,11 @@ internal static class ProductionHealthChecks
             "audit-chain-integrity",
             HealthStatus.Unhealthy,
             AuditTags);
+
+        healthChecksBuilder.AddCheck<LicenseHealthCheck>(
+            "licensing",
+            HealthStatus.Degraded,
+            LicensingTags);
 
         return services;
     }

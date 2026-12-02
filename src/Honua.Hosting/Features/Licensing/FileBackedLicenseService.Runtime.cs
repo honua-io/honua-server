@@ -17,7 +17,6 @@ internal sealed partial class FileBackedLicenseService
     private Task? _revalidationTask;
     private bool _suppressExpiryWarnings;
     private bool _disposed;
-    private readonly HashSet<(string? LicenseId, DateTimeOffset? Expiry, int Days)> _warnings = [];
 
     public bool IsBlocked => GetSnapshot() is { Edition: > HonuaEdition.Community, IsValid: false };
 
@@ -38,7 +37,7 @@ internal sealed partial class FileBackedLicenseService
 
     private void EnsureStartupLicense()
     {
-        var options = _options.Value;
+        var options = CurrentOptions;
         if (options.Edition is { } declared && !Enum.IsDefined(declared))
         {
             throw new InvalidOperationException("Licensing:Edition must be Community, Pro or Enterprise.");
@@ -61,6 +60,7 @@ internal sealed partial class FileBackedLicenseService
         {
             LicenseValidationState.NoLicenseConfigured or LicenseValidationState.MissingFile => "missing",
             LicenseValidationState.Expired => "expired",
+            LicenseValidationState.Revoked => "revoked",
             _ => "invalid"
         };
         throw new InvalidOperationException(
@@ -75,7 +75,7 @@ internal sealed partial class FileBackedLicenseService
         try
         {
             GetSnapshot();
-            await LoadConfiguredLicenseAsync(cancellationToken).ConfigureAwait(false);
+            await LoadConfiguredLicenseAsync(LicenseLoadTrigger.Revalidation, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -100,9 +100,11 @@ internal sealed partial class FileBackedLicenseService
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    // A source timeout must not permanently stop renewal polling. The independent
-                    // expiry timer still revokes the last verified license at its signed deadline.
+                    // A source timeout must not permanently stop renewal polling. Enter or maintain the
+                    // bounded fail-soft grace window while the independent expiry timer enforces both
+                    // the grace deadline and the signed license deadline.
                     LicenseRuntimeLog.RevalidationFailed(_logger, ex.GetType().Name);
+                    HandleTransientRevalidationFault($"revalidation-{ex.GetType().Name}");
                 }
             }
         }
@@ -123,23 +125,6 @@ internal sealed partial class FileBackedLicenseService
             // Cancellation invokes every callback before throwing. Keep the timer/host alive
             // so workers can persist their failures even if a plugin callback misbehaves.
             LicenseRuntimeLog.CancellationCallbackFailed(_logger);
-        }
-    }
-
-    private void LogExpiryWarning(LicenseSnapshot snapshot)
-    {
-        if (_suppressExpiryWarnings || snapshot.Edition == HonuaEdition.Community || !snapshot.IsValid || snapshot.ExpiresAt is null)
-        {
-            return;
-        }
-        var remaining = (snapshot.ExpiresAt.Value - _timeProvider.GetUtcNow()).TotalDays;
-        // codeql[cs/linq/missed-where]: logs each newly crossed expiry threshold and remembers which warnings already fired
-        foreach (var days in new[] { 30, 14, 7, 1 })
-        {
-            if (remaining > 0 && remaining <= days && _warnings.Add((snapshot.LicenseId, snapshot.ExpiresAt, days)))
-            {
-                LicenseRuntimeLog.ExpiryWarning(_logger, days, snapshot.ExpiresAt.Value);
-            }
         }
     }
 }

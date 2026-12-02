@@ -15,6 +15,8 @@ public sealed record ReadinessResult
 
     public string? ReasonCode { get; init; }
 
+    public IReadOnlyDictionary<string, string>? Headers { get; init; }
+
     public static ReadinessResult Ready() => new()
     {
         IsReady = true,

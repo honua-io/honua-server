@@ -7,7 +7,9 @@ using Honua.Core.Features.Licensing.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Extensions;
 using Honua.Infrastructure.Licensing;
+using Honua.Server.Features.HealthCheck;
 using Honua.Server.Features.Infrastructure.Configuration;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -49,6 +51,8 @@ internal static class LicensingRegistration
             }
         }
 
+        services.TryAddSingleton<LicenseDeepProbeCheck>();
+
         // Named HTTP clients for identity provider connectivity tests with resilience.
         services.AddResilientHttpClient(
             "IdentityProviderTest",
@@ -84,6 +88,7 @@ internal static class LicensingRegistration
             .AddAzureLicenseSecretResolver(services, configuration);
 #endif
 
+        services.TryAddSingleton<ILicenseAlertNotifier, Honua.Alerts.Ops.OpsLicenseAlertNotifier>();
         services.AddSingleton<FileBackedLicenseService>();
         services.AddSingleton<ILicenseOperationPolicy>(sp =>
             sp.GetRequiredService<FileBackedLicenseService>());

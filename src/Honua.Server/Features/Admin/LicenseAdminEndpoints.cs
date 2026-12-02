@@ -65,7 +65,11 @@ internal static class LicenseAdminEndpoints
             snapshot.IssuedAt,
             snapshot.Entitlements)
         {
-            Mode = snapshot.Mode
+            Mode = snapshot.Mode,
+            LastVerifiedAt = snapshot.LastVerifiedAt,
+            InGracePeriod = snapshot.InGracePeriod,
+            GraceDeadline = snapshot.GraceDeadline,
+            GraceReason = snapshot.GraceReason,
         };
 
         var response = LicenseStatusResponseMapper.FromStatus(
