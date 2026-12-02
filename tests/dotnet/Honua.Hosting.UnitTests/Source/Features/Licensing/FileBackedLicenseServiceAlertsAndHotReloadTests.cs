@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
 using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.Licensing.Domain;
@@ -27,13 +26,13 @@ public sealed class FileBackedLicenseServiceAlertsAndHotReloadTests
         var renewedExpiry = start.AddDays(90);
         var renewed = LicenseTestSupport.CreateSignedLicense(HonuaEdition.Pro, renewedExpiry);
         var alerts = new RecordingLicenseAlertNotifier();
-        var logs = new ConcurrentQueue<LogEntry>();
+        var logger = CreateMockLogger();
         using var dir = new TempLicenseFileFixture(initial.LicenseData);
         using var service = CreateService(new LicenseTestServiceSpec
         {
             Options = CreateProFileOptions(dir.Path, initial.PublicKeySetting, graceHours: 24),
             Clock = clock,
-            Logger = CreateRecordingLogger(logs),
+            Logger = logger,
             AlertNotifier = alerts,
         });
 
@@ -42,7 +41,7 @@ public sealed class FileBackedLicenseServiceAlertsAndHotReloadTests
         {
             await VerifyMissingFileGraceAndRecoveryAsync(service, new MissingFileRenewalContext(dir.Path, renewed.LicenseData, clock));
             service.GetSnapshot().ExpiresAt.Should().Be(renewedExpiry);
-            logs.Should().Contain(entry => entry.EventId == 10021 && entry.Level == LogLevel.Information);
+            GetLoggedEntries(logger).Should().Contain(entry => entry.EventId == 10021 && entry.Level == LogLevel.Information);
             await WaitUntilAsync(() => alerts.Events.Any(e => e.Kind == LicenseAlertKind.GraceRecovered));
         }
         finally
@@ -57,13 +56,13 @@ public sealed class FileBackedLicenseServiceAlertsAndHotReloadTests
         var clock = new TransitionClock();
         var valid = LicenseTestSupport.CreateSignedLicense(HonuaEdition.Pro, clock.GetUtcNow().AddDays(31));
         var alerts = new RecordingLicenseAlertNotifier();
-        var logs = new ConcurrentQueue<LogEntry>();
+        var logger = CreateMockLogger();
         using var metrics = new MetricCounterRecorder(LicenseTelemetry.Metrics.ExpiryWarnings);
         using var service = CreateService(new LicenseTestServiceSpec
         {
             Options = CreateWarningOptions(valid),
             Clock = clock,
-            Logger = CreateRecordingLogger(logs),
+            Logger = logger,
             AlertNotifier = alerts,
         });
 
@@ -75,8 +74,9 @@ public sealed class FileBackedLicenseServiceAlertsAndHotReloadTests
 
             await WaitUntilAsync(() => alerts.Events.Count(e => e.Kind == LicenseAlertKind.ExpiryWarning) == 4);
             alerts.Events.Select(e => e.ThresholdHours).Should().BeEquivalentTo([720, 168, 24, 6]);
-            logs.Count(entry => entry.EventId == 10015).Should().Be(3);
-            logs.Count(entry => entry.EventId == 10018).Should().Be(1);
+            var entries = GetLoggedEntries(logger);
+            entries.Count(entry => entry.EventId == 10015).Should().Be(3);
+            entries.Count(entry => entry.EventId == 10018).Should().Be(1);
             metrics.Total.Should().BeGreaterThanOrEqualTo(4);
         }
         finally

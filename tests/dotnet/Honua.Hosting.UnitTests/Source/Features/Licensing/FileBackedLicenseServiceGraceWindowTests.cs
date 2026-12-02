@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
 using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.Licensing.Domain;
@@ -26,14 +25,14 @@ public sealed class FileBackedLicenseServiceGraceWindowTests
         var license = LicenseTestSupport.CreateSignedLicense(HonuaEdition.Pro, start.AddDays(10));
         var resolver = new MutableSecretResolver(Encoding.UTF8.GetString(license.LicenseData));
         var alerts = new RecordingLicenseAlertNotifier();
-        var logs = new ConcurrentQueue<LogEntry>();
+        var logger = CreateMockLogger();
 
         using var metrics = new MetricCounterRecorder(LicenseTelemetry.Metrics.GraceEntries);
         using var service = CreateService(new LicenseTestServiceSpec
         {
             Options = CreateProSecretOptions(license.PublicKeySetting, graceHours: 48),
             Clock = clock,
-            Logger = CreateRecordingLogger(logs),
+            Logger = logger,
             Resolver = resolver,
             AlertNotifier = alerts,
         });
@@ -47,7 +46,7 @@ public sealed class FileBackedLicenseServiceGraceWindowTests
             await service.RevalidateAsync(CancellationToken.None);
 
             AssertActiveGraceStatus(service, clock, start);
-            logs.Should().Contain(entry => entry.EventId == 10019 && entry.Level == LogLevel.Warning);
+            GetLoggedEntries(logger).Should().Contain(entry => entry.EventId == 10019 && entry.Level == LogLevel.Warning);
             metrics.Total.Should().BeGreaterThanOrEqualTo(1);
             await WaitUntilAsync(() => alerts.Events.Any(e => e.Kind == LicenseAlertKind.GraceEntered));
         }
@@ -118,12 +117,13 @@ public sealed class FileBackedLicenseServiceGraceWindowTests
 
             resolver.SetContent(Encoding.UTF8.GetString(tampered.LicenseData));
             await service.RevalidateAsync(CancellationToken.None);
-            AssertHardFailedState(service, token, LicenseValidationState.InvalidSignature);
+            AssertHardFailedState(service, LicenseValidationState.InvalidSignature, token);
 
             resolver.SetFailure(new HttpRequestException("subsequent transient outage"));
             await service.RevalidateAsync(CancellationToken.None);
             service.IsBlocked.Should().BeTrue();
             service.InGracePeriod.Should().BeFalse();
+            service.GetSnapshot().ValidationState.Should().Be(LicenseValidationState.InvalidSignature);
         }
         finally
         {
@@ -136,7 +136,7 @@ public sealed class FileBackedLicenseServiceGraceWindowTests
     {
         var clock = new TransitionClock();
         var valid = LicenseTestSupport.CreateSignedLicense(HonuaEdition.Pro, clock.GetUtcNow().AddDays(30));
-        var logs = new ConcurrentQueue<LogEntry>();
+        var logger = CreateMockLogger();
         var options = new LicenseOptions
         {
             Edition = HonuaEdition.Pro,
@@ -151,7 +151,7 @@ public sealed class FileBackedLicenseServiceGraceWindowTests
         {
             Options = options,
             Clock = clock,
-            Logger = CreateRecordingLogger(logs),
+            Logger = logger,
         });
 
         await service.StartAsync(CancellationToken.None);
@@ -161,8 +161,8 @@ public sealed class FileBackedLicenseServiceGraceWindowTests
             options.RevokedLicenseIds.Add("lic-test-338");
             await service.RevalidateAsync(CancellationToken.None);
 
-            AssertHardFailedState(service, token, LicenseValidationState.Revoked);
-            logs.Should().Contain(entry => entry.EventId == 10022 && entry.Level == LogLevel.Error);
+            AssertHardFailedState(service, LicenseValidationState.Revoked, token);
+            GetLoggedEntries(logger).Should().Contain(entry => entry.EventId == 10022 && entry.Level == LogLevel.Error);
         }
         finally
         {
@@ -178,13 +178,13 @@ public sealed class FileBackedLicenseServiceGraceWindowTests
         var valid = LicenseTestSupport.CreateSignedLicense(HonuaEdition.Pro, start.AddDays(15));
         var resolver = new MutableSecretResolver(Encoding.UTF8.GetString(valid.LicenseData));
         var alerts = new RecordingLicenseAlertNotifier();
-        var logs = new ConcurrentQueue<LogEntry>();
+        var logger = CreateMockLogger();
 
         using var service = CreateService(new LicenseTestServiceSpec
         {
             Options = CreateProSecretOptions(valid.PublicKeySetting, graceHours: 24),
             Clock = clock,
-            Logger = CreateRecordingLogger(logs),
+            Logger = logger,
             Resolver = resolver,
             AlertNotifier = alerts,
         });
@@ -202,8 +202,8 @@ public sealed class FileBackedLicenseServiceGraceWindowTests
             service.IsBlocked.Should().BeFalse();
 
             clock.Advance(TimeSpan.FromMinutes(1));
-            AssertHardFailedState(service, token, LicenseValidationState.Expired);
-            logs.Should().Contain(entry => entry.EventId == 10020 && entry.Level == LogLevel.Error);
+            AssertHardFailedState(service, LicenseValidationState.Expired, token);
+            GetLoggedEntries(logger).Should().Contain(entry => entry.EventId == 10020 && entry.Level == LogLevel.Error);
             await WaitUntilAsync(() => alerts.Events.Any(e => e.Kind == LicenseAlertKind.GraceExpired));
         }
         finally
@@ -231,11 +231,11 @@ public sealed class FileBackedLicenseServiceGraceWindowTests
         try
         {
             var token = service.OperationCancellation;
-            clock.Advance(TimeSpan.FromHours(25));
             resolver.SetFailure(new HttpRequestException("secret outage after long pause"));
+            clock.Advance(TimeSpan.FromHours(25));
             await service.RevalidateAsync(CancellationToken.None);
 
-            AssertHardFailedState(service, token, LicenseValidationState.Expired);
+            AssertHardFailedState(service, LicenseValidationState.Expired, token);
         }
         finally
         {
@@ -303,8 +303,8 @@ public sealed class FileBackedLicenseServiceGraceWindowTests
 
     private static void AssertHardFailedState(
         FileBackedLicenseService service,
-        CancellationToken originalToken,
-        LicenseValidationState expectedState)
+        LicenseValidationState expectedState,
+        CancellationToken originalToken)
     {
         var snapshot = service.GetSnapshot();
         snapshot.IsValid.Should().BeFalse();

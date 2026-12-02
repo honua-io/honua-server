@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
 using System.Net;
 using System.Text;
@@ -137,15 +136,15 @@ public sealed class LicenseOperationMiddlewareTests
         {
             using var policy = await StartFilePolicyInGraceAsync(path, clock);
             using var metrics = new LicenseMiddlewareMetricsProbe();
-            var warningEvents = new ConcurrentQueue<int>();
+            var middlewareLogger = CreateMockMiddlewareLogger();
             var executed = 0;
             var middleware = new LicenseOperationMiddleware(
                 _ => { executed++; return Task.CompletedTask; },
-                CreateRecordingMiddlewareLogger(warningEvents),
+                middlewareLogger,
                 clock);
 
             await AssertGraceRequestAdmittedAsync(middleware, policy, () => executed);
-            Assert.Contains(10023, warningEvents);
+            Assert.Contains(10023, GetLoggedEventIds(middlewareLogger));
             Assert.True(metrics.Admitted >= 1);
 
             clock.Advance(TimeSpan.FromHours(24));
@@ -218,19 +217,20 @@ public sealed class LicenseOperationMiddlewareTests
         return context;
     }
 
-    private static ILogger<LicenseOperationMiddleware> CreateRecordingMiddlewareLogger(ConcurrentQueue<int> warningEvents)
+    private static ILogger<LicenseOperationMiddleware> CreateMockMiddlewareLogger()
     {
         var logger = Substitute.For<ILogger<LicenseOperationMiddleware>>();
         logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
-        logger.When(l => l.Log(
-                Arg.Any<LogLevel>(),
-                Arg.Any<EventId>(),
-                Arg.Any<object>(),
-                Arg.Any<Exception?>(),
-                Arg.Any<Func<object, Exception?, string>>()))
-            .Do(call => warningEvents.Enqueue(call.ArgAt<EventId>(1).Id));
         return logger;
     }
+
+    private static int[] GetLoggedEventIds(ILogger<LicenseOperationMiddleware> logger)
+        => logger.ReceivedCalls()
+            .Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
+            .Select(call => call.GetArguments()[1])
+            .OfType<EventId>()
+            .Select(id => id.Id)
+            .ToArray();
 
     private sealed class LicenseMiddlewareMetricsProbe : IDisposable
     {

@@ -34,7 +34,7 @@ internal static class LicenseGraceTestHelpers
             new BouncyCastleEd25519Verifier(),
             new LicenseServiceCollaborators
             {
-                Logger = spec.Logger ?? CreateRecordingLogger(new ConcurrentQueue<LogEntry>()),
+                Logger = spec.Logger ?? CreateMockLogger(),
                 SecretResolvers = spec.Resolver is null ? null : [spec.Resolver],
                 TimeProvider = spec.Clock,
                 AlertNotifier = spec.AlertNotifier,
@@ -65,22 +65,22 @@ internal static class LicenseGraceTestHelpers
             },
         };
 
-    public static ILogger<FileBackedLicenseService> CreateRecordingLogger(ConcurrentQueue<LogEntry> entries)
+    public static ILogger<FileBackedLicenseService> CreateMockLogger()
     {
         var logger = Substitute.For<ILogger<FileBackedLicenseService>>();
         logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
-        logger.When(l => l.Log(
-                Arg.Any<LogLevel>(),
-                Arg.Any<EventId>(),
-                Arg.Any<object>(),
-                Arg.Any<Exception?>(),
-                Arg.Any<Func<object, Exception?, string>>()))
-            .Do(call => entries.Enqueue(new LogEntry(
-                call.ArgAt<LogLevel>(0),
-                call.ArgAt<EventId>(1).Id,
-                call.ArgAt<object>(2)?.ToString() ?? string.Empty)));
         return logger;
     }
+
+    public static LogEntry[] GetLoggedEntries(ILogger<FileBackedLicenseService> logger)
+        => logger.ReceivedCalls()
+            .Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
+            .Select(call => call.GetArguments())
+            .Select(args => new LogEntry(
+                (LogLevel)args[0]!,
+                args[1] is EventId id ? id.Id : 0,
+                args[2]?.ToString() ?? string.Empty))
+            .ToArray();
 
     public static async Task WaitUntilAsync(Func<bool> condition)
     {

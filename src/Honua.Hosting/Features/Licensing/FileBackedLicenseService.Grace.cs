@@ -35,7 +35,17 @@ internal sealed partial class FileBackedLicenseService
 
     private GraceFaultOutcome EvaluateTransientFaultLocked(string reason)
     {
-        if (_disposed || _lastVerifiedSignedSnapshot is null || !_snapshot.IsValid)
+        if (_disposed)
+        {
+            return new GraceFaultOutcome(GraceFaultDisposition.NotEligible, null);
+        }
+
+        if (!_snapshot.IsValid)
+        {
+            return new GraceFaultOutcome(GraceFaultDisposition.GraceExhausted, null);
+        }
+
+        if (_lastVerifiedSignedSnapshot is null)
         {
             return new GraceFaultOutcome(GraceFaultDisposition.NotEligible, null);
         }
