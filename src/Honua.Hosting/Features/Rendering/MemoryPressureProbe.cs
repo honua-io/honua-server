@@ -166,9 +166,11 @@ internal sealed class GcMemoryPressureProbe : IMemoryPressureProbe
         }
         catch (IOException)
         {
+            return 0;
         }
         catch (UnauthorizedAccessException)
         {
+            return 0;
         }
 
         return 0;
