@@ -332,12 +332,7 @@ internal sealed class GeoJsonArtifactReader
     {
         if (element.ValueKind == JsonValueKind.Number)
         {
-            if (element.TryGetInt64(out var int64Value))
-            {
-                return int64Value;
-            }
-
-            return element.GetDouble();
+            return element.TryGetInt64(out var int64Value) ? (object)int64Value : element.GetDouble();
         }
 
         return element.ValueKind switch
@@ -346,8 +341,33 @@ internal sealed class GeoJsonArtifactReader
             JsonValueKind.String => element.GetString(),
             JsonValueKind.True => true,
             JsonValueKind.False => false,
+            JsonValueKind.Object => ReadObjectAttribute(element),
+            JsonValueKind.Array => ReadArrayAttribute(element),
             _ => element.Clone(),
         };
+    }
+
+    private static Dictionary<string, object?> ReadObjectAttribute(JsonElement element)
+    {
+        var nested = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var property in element.EnumerateObject())
+        {
+            nested[property.Name] = ReadAttributeValue(property.Value);
+        }
+
+        return nested;
+    }
+
+    private static object?[] ReadArrayAttribute(JsonElement element)
+    {
+        var items = new object?[element.GetArrayLength()];
+        var index = 0;
+        foreach (var item in element.EnumerateArray())
+        {
+            items[index++] = ReadAttributeValue(item);
+        }
+
+        return items;
     }
 
     private static string? ReadType(JsonElement element)

@@ -8,6 +8,7 @@ using Honua.TestKit.Attributes;
 using NetTopologySuite;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
+using NetTopologySuite.IO;
 
 namespace Honua.Server.Tests.Features.Geoprocessing.Execution;
 
@@ -113,6 +114,27 @@ public sealed class GeoJsonArtifactCodecTests
         FeatureCollectionArtifact.TryParseJson(badMultiPolygon, out _, out var mpolyError)
             .Should().BeFalse();
         mpolyError.Should().Contain("JsonException");
+    }
+
+    [UnitTest]
+    public void Reader_NestedObjectAndArrayAttributes_RoundTripThroughArtifactAndFileSinkWriters()
+    {
+        const string geoJson = """
+            {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"meta":{"owner":"ops","tags":["a",2,true]},"scores":[10,{"nested":"ok"}]}}
+            """;
+        var feature = GeoJsonArtifactCodec.CreateReader().Read<Feature>(geoJson);
+        feature.Should().NotBeNull();
+
+        foreach (var serialized in new[] { GeoJsonArtifactCodec.CreateWriter().Write(feature!), new GeoJsonWriter().Write(feature!) })
+        {
+            using var doc = JsonDocument.Parse(serialized);
+            var props = doc.RootElement.GetProperty("properties");
+            props.GetProperty("meta").GetProperty("owner").GetString().Should().Be("ops");
+            props.GetProperty("meta").GetProperty("tags")[0].GetString().Should().Be("a");
+            props.GetProperty("meta").GetProperty("tags")[1].GetInt64().Should().Be(2L);
+            props.GetProperty("scores")[1].GetProperty("nested").GetString().Should().Be("ok");
+            serialized.Should().NotContain("ValueKind");
+        }
     }
 
     private static IFeature[] BuildSampleFeatures(GeometryFactory factory)
