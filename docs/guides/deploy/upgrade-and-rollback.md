@@ -112,9 +112,13 @@ elsewhere, or when no shared table is found. The migration and readiness both
 require the managed table's columns and generated primary key. The default
 `honua` schema skips migration 231. With a custom schema, readiness requires it,
 as it does 227, even when startup migrations are disabled.
-Switching an existing install from the default schema to a custom one is not
-covered: metadata snapshots taken before the switch can still name
-`public.features`.
+Switching an existing install from the default schema to a custom one also runs
+migration `242_AdoptConfiguredFeatureStoreMetadataSnapshots.sql`, which rewrites
+persisted Metadata v2 snapshot JSON and `metadata_v2_storage_bindings_idx` rows
+for managed feature layers that explicitly named `public.features` (or
+`honua.features`) to `<schema>.features` while leaving source-backed bindings
+unchanged. The default `honua` schema skips migration 242, and custom-schema
+readiness requires it alongside migrations 227 and 231.
 
 For an existing database, back up the database and stop all older server and worker
 instances before running migrate-only. Review the migration plan and apply its

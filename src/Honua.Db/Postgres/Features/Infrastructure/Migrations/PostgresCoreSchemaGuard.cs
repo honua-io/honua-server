@@ -441,6 +441,17 @@ internal sealed class PostgresCoreSchemaGuard : IDatabaseSchemaGuard
                 .ConfigureAwait(false);
         }
 
+        if (_schemaName != PostgresSchemaConfiguration.DefaultMetadataSchema &&
+            _migrations.ConfiguredFeatureStoreMetadataAdoptionMigration is { } featureStoreMetadataAdoption)
+        {
+            VerifyRequiredMigration(
+                state,
+                featureStoreMetadataAdoption,
+                ["metadata_v2_snapshots", "metadata_v2_storage_bindings_idx"],
+                [],
+                []);
+        }
+
         if (state.RequiresRasterFloor)
         {
             VerifyRequiredRasterTablesMigration(state);

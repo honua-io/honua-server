@@ -69,6 +69,8 @@ internal sealed class PostgresCoreSchemaMigrationManifest
 
     public string? ConfiguredFeatureStoreAdoptionMigration { get; init; }
 
+    public string? ConfiguredFeatureStoreMetadataAdoptionMigration { get; init; }
+
     public string GovernedLineageMigration { get; }
 
     public string? InitialSchemaMigration { get; }

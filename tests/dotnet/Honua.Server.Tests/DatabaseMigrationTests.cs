@@ -875,6 +875,8 @@ public sealed partial class DatabaseMigrationTests : IAsyncLifetime
             "the registry move has no work in the default schema");
         result.AppliedScripts.Should().NotContain(ServerCoreSchemaMigrations.Manifest.ConfiguredFeatureStoreAdoptionMigration,
             "the feature store move has no work in the default schema");
+        result.AppliedScripts.Should().NotContain(ServerCoreSchemaMigrations.Manifest.ConfiguredFeatureStoreMetadataAdoptionMigration,
+            "the metadata snapshot rewrite has no work in the default schema");
 
         var existingDatabasePlan = await runner.PlanMigrationsAsync(
             _connectionString,
