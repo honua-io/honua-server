@@ -84,6 +84,56 @@ public sealed class MetadataV2GraphSnapshotCache : IMetadataV2GraphCacheInvalida
         return await snapshotTask.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    public MetadataV2GraphSnapshot? GetCachedSnapshot(string environment)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        var activeCache = ResolveActiveCache(environment);
+        if (!ReferenceEquals(activeCache, this))
+        {
+            return activeCache.GetCachedSnapshot(environment);
+        }
+
+        return _slots.TryGetValue(environment, out var slot)
+            && slot.State is { Snapshot: { IsCompletedSuccessfully: true } loaded }
+            ? loaded.Result
+            : null;
+    }
+
+    public async ValueTask<MetadataV2GraphSnapshot> RefreshAsync(
+        string environment,
+        Func<CancellationToken, ValueTask<MetadataV2GraphSnapshot>> load,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        ArgumentNullException.ThrowIfNull(load);
+
+        var options = _options.Value;
+        var ttl = options.MetadataGraphTtl;
+        if (!options.MetadataGraphCacheEnabled || ttl <= TimeSpan.Zero)
+        {
+            return await load(cancellationToken).ConfigureAwait(false);
+        }
+
+        var activeCache = ResolveActiveCache(environment);
+        if (!ReferenceEquals(activeCache, this))
+        {
+            _slots.TryRemove(environment, out _);
+            return await activeCache.RefreshAsync(environment, load, cancellationToken).ConfigureAwait(false);
+        }
+
+        Task<MetadataV2GraphSnapshot> snapshotTask;
+        var slot = _slots.GetOrAdd(environment, static _ => new CacheSlot());
+        lock (slot.Gate)
+        {
+            var now = _timeProvider.GetTimestamp();
+            var expiresAt = now + (long)(ttl.TotalSeconds * _timeProvider.TimestampFrequency);
+            snapshotTask = LoadAndCacheAsync(environment, slot, load);
+            slot.State = new SlotState(snapshotTask, expiresAt);
+        }
+
+        return await snapshotTask.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     public void Invalidate(string environment)
     {
         ArgumentNullException.ThrowIfNull(environment);
@@ -202,6 +252,16 @@ public sealed class MetadataV2GraphSnapshotCache : IMetadataV2GraphCacheInvalida
 
             _slots.TryRemove(new KeyValuePair<string, CacheSlot>(environment, slot));
             throw;
+        }
+    }
+
+    private MetadataV2GraphSnapshotCache ResolveActiveCache(string environment)
+    {
+        lock (_generationGate)
+        {
+            return _generations.TryGetValue(environment, out var partition)
+                ? partition.Cache
+                : this;
         }
     }
 

@@ -217,10 +217,10 @@ public sealed class PostgresMetadataV2GraphCacheTests(PostgresFixture fixture, I
         }
     }
 
-    private static MetadataV2Graph BuildGraph(long revision, int serviceCount)
+    internal static MetadataV2Graph BuildGraph(long revision, int serviceCount, string environment = Environment)
     {
         var builder = new TestMetadataV2GraphBuilder()
-            .WithEnvironment(Environment)
+            .WithEnvironment(environment)
             .WithRevision(revision)
             .AddConnection("conn-1", "Primary");
 
@@ -239,7 +239,7 @@ public sealed class PostgresMetadataV2GraphCacheTests(PostgresFixture fixture, I
         return builder.Build();
     }
 
-    private sealed class TestConnectionProvider(NpgsqlDataSource dataSource, string schemaName) : IAdoNetDatabaseConnectionProvider
+    internal sealed class TestConnectionProvider(NpgsqlDataSource dataSource, string schemaName) : IAdoNetDatabaseConnectionProvider
     {
         public string GetConnectionString() => dataSource.ConnectionString;
 

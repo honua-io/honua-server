@@ -375,6 +375,21 @@ internal static partial class ServiceCollectionExtensions
         // MCP tool call / REST/OGC metadata resolution. (mcp A2 hot-path caching.)
         services.AddMetadataV2GraphSnapshotCache();
 
+        if (!Honua.Core.Features.ControlPlane.Abstractions.ControlPlaneEventHandlerHost.IsEventHandler(configuration)
+            && !Honua.Core.Features.ControlPlane.Abstractions.ControlPlaneEventHandlerHost.IsLambda(configuration))
+        {
+            var listenerSchema = string.IsNullOrWhiteSpace(configuration["Database:Schema"])
+                ? PostgresSchemaConfiguration.DefaultMetadataSchema
+                : configuration["Database:Schema"]!.Trim();
+            services.AddHostedService(serviceProvider => new Features.Metadata.PostgresMetadataV2RevisionListenerService(
+                new Features.Metadata.PostgresMetadataV2RevisionListenerBinding(
+                    serviceProvider.GetRequiredService<MetadataV2GraphSnapshotCache>(),
+                    new Features.Metadata.MetadataV2RevisionScope(listenerSchema, metadataEnvironment),
+                    new Features.Metadata.PostgresMetadataV2RevisionListenerOptions()),
+                serviceProvider.GetRequiredService<IServiceScopeFactory>(),
+                serviceProvider.GetRequiredService<ILogger<Features.Metadata.PostgresMetadataV2RevisionListener>>()));
+        }
+
         services.AddScoped<IMetadataV2GraphStore>(serviceProvider =>
             new Features.Metadata.PostgresMetadataV2GraphStore(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
