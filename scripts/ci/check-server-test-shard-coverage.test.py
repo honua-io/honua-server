@@ -764,6 +764,31 @@ def test_soap_packing_preserves_filters_paths_and_execution_contract() -> None:
 test_soap_packing_preserves_filters_paths_and_execution_contract()
 
 
+def test_same_project_packing_preserves_filters_paths_and_execution_contract() -> None:
+    contract = json.loads((SCRIPT.parent / "fixtures/same-project-packing-contract.json").read_text())
+    config = json.loads((REPOSITORY_ROOT / ".github/ci-shards.json").read_text())
+    by_name = {s["name"]: s for s in config["shards"]}
+    estimates = contract["estimatedRanks"]["ranks"]
+    for group in contract["groups"]:
+        originals = group["originalShards"]
+        packed_name = group["packedName"]
+        assert packed_name == originals[0]["name"]
+        packed = by_name[packed_name]
+        for absorbed in originals[1:]:
+            assert absorbed["name"] not in by_name
+        assert packed["filter"] == "|".join(f"({s['filter']})" for s in originals)
+        assert set(packed["paths"]) == {path for s in originals for path in s["paths"]}
+        assert estimates[packed_name] == round(sum(s["dispatch_rank"] for s in originals), 1)
+        assert packed["dispatch_rank"] == expected_rank(packed_name, 0, estimates)
+        for original in originals:
+            for key in ("csproj", "timeout_minutes", "test_timeout_minutes", "max_cpu_count",
+                        "upload_operator_eval_report", "upload_odata_evidence"):
+                assert packed.get(key) == original.get(key), (packed_name, key)
+
+
+test_same_project_packing_preserves_filters_paths_and_execution_contract()
+
+
 
 def test_core_attachments_split_preserves_union_and_disjoint_substring_ownership() -> None:
     """All 64 combinations, including a name matching multiple former terms."""
