@@ -374,21 +374,7 @@ internal static partial class ServiceCollectionExtensions
         // reuse one materialized snapshot instead of re-reading the full catalog document on every
         // MCP tool call / REST/OGC metadata resolution. (mcp A2 hot-path caching.)
         services.AddMetadataV2GraphSnapshotCache();
-
-        if (!Honua.Core.Features.ControlPlane.Abstractions.ControlPlaneEventHandlerHost.IsEventHandler(configuration)
-            && !Honua.Core.Features.ControlPlane.Abstractions.ControlPlaneEventHandlerHost.IsLambda(configuration))
-        {
-            var listenerSchema = string.IsNullOrWhiteSpace(configuration["Database:Schema"])
-                ? PostgresSchemaConfiguration.DefaultMetadataSchema
-                : configuration["Database:Schema"]!.Trim();
-            services.AddHostedService(serviceProvider => new Features.Metadata.PostgresMetadataV2RevisionListenerService(
-                new Features.Metadata.PostgresMetadataV2RevisionListenerBinding(
-                    serviceProvider.GetRequiredService<MetadataV2GraphSnapshotCache>(),
-                    new Features.Metadata.MetadataV2RevisionScope(listenerSchema, metadataEnvironment),
-                    new Features.Metadata.PostgresMetadataV2RevisionListenerOptions()),
-                serviceProvider.GetRequiredService<IServiceScopeFactory>(),
-                serviceProvider.GetRequiredService<ILogger<Features.Metadata.PostgresMetadataV2RevisionListener>>()));
-        }
+        AddMetadataV2RevisionListener(services, configuration, metadataEnvironment);
 
         services.AddScoped<IMetadataV2GraphStore>(serviceProvider =>
             new Features.Metadata.PostgresMetadataV2GraphStore(
@@ -1159,6 +1145,29 @@ internal static partial class ServiceCollectionExtensions
         }
 
         return new NpgsqlConnection(connectionString);
+    }
+
+    private static void AddMetadataV2RevisionListener(
+        IServiceCollection services,
+        IConfiguration configuration,
+        string metadataEnvironment)
+    {
+        if (Honua.Core.Features.ControlPlane.Abstractions.ControlPlaneEventHandlerHost.IsEventHandler(configuration)
+            || Honua.Core.Features.ControlPlane.Abstractions.ControlPlaneEventHandlerHost.IsLambda(configuration))
+        {
+            return;
+        }
+
+        var listenerSchema = string.IsNullOrWhiteSpace(configuration["Database:Schema"])
+            ? PostgresSchemaConfiguration.DefaultMetadataSchema
+            : configuration["Database:Schema"]!.Trim();
+        services.AddHostedService(serviceProvider => new Features.Metadata.PostgresMetadataV2RevisionListenerService(
+            new Features.Metadata.PostgresMetadataV2RevisionListenerBinding(
+                serviceProvider.GetRequiredService<MetadataV2GraphSnapshotCache>(),
+                new Features.Metadata.MetadataV2RevisionScope(listenerSchema, metadataEnvironment),
+                new Features.Metadata.PostgresMetadataV2RevisionListenerOptions()),
+            serviceProvider.GetRequiredService<IServiceScopeFactory>(),
+            serviceProvider.GetRequiredService<ILogger<Features.Metadata.PostgresMetadataV2RevisionListener>>()));
     }
 
     private static void AddAttachmentUploadServices(

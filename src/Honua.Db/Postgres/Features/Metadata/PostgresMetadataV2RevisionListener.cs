@@ -163,8 +163,11 @@ internal sealed partial class PostgresMetadataV2RevisionListener : IAsyncDisposa
         {
             Interlocked.Increment(ref _reconnects);
             LogReconnected(_logger);
-            _coalescer.EnqueueReconnectRefresh();
         }
+
+        // Always schedule catch-up after establishing LISTEN so any publish committed
+        // while the cache was populated before LISTEN completed is converged immediately.
+        _coalescer.EnqueueReconnectRefresh();
     }
 
     private async Task<bool> HandleDisconnectAsync(

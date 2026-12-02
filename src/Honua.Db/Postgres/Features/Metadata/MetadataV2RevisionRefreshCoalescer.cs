@@ -186,18 +186,21 @@ internal sealed partial class MetadataV2RevisionRefreshCoalescer : IDisposable
 
     private bool ShouldRefresh(PendingRefresh pending)
     {
-        var current = _cache.GetCachedSnapshot(_scope.Environment);
-        if (current is null)
+        var inspection = _cache.InspectCachedSlot(_scope.Environment);
+        if (inspection.Status == MetadataV2CacheSlotStatus.Empty)
         {
             return false;
         }
 
-        if (pending.Trigger == RefreshTrigger.Reconnect)
+        // An in-flight on-demand or TTL load may have started before the committed NOTIFY;
+        // refresh the slot so the post-commit revision replaces it instead of dropping the event.
+        if (inspection.Status == MetadataV2CacheSlotStatus.Loading
+            || pending.Trigger == RefreshTrigger.Reconnect)
         {
             return true;
         }
 
-        return pending.Notification is not null && pending.Notification.RequiresRefresh(current);
+        return pending.Notification is not null && pending.Notification.RequiresRefresh(inspection.Snapshot);
     }
 
     private enum RefreshTrigger

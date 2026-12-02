@@ -90,12 +90,14 @@ public sealed class PostgresMetadataV2RevisionConvergenceTests(PostgresFixture f
         {
             var harness = await CreateReplicaPairAsync(schema);
             var latest = await harness.StoreA.SaveAsync(BuildGraph(1, 1), expectedEtag: null);
-            (await harness.ProviderB.GetCurrentAsync()).Graph.Revision.Should().Be(1);
-
             var tracker = new GatedReloadTracker(harness);
+
+            // Start LISTEN before warming cache B so the initial subscription catch-up observes an empty slot.
             await RunWithListenerAsync(harness, tracker.LoadAsync, async listener =>
             {
                 listener.IsConnected.Should().BeTrue();
+                (await harness.ProviderB.GetCurrentAsync()).Graph.Revision.Should().Be(1);
+
                 latest = await harness.StoreA.SaveAsync(BuildGraph(2, 2), expectedEtag: latest.Etag);
                 await tracker.FirstLoadStarted.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -108,6 +110,31 @@ public sealed class PostgresMetadataV2RevisionConvergenceTests(PostgresFixture f
                 await WaitForRevisionAsync(harness.ProviderB, 8, TimeSpan.FromSeconds(5));
                 tracker.MaxInFlight.Should().Be(1);
                 tracker.TotalLoads.Should().BeLessThanOrEqualTo(2);
+            });
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task InitialListenConnect_WhenPublishOccurredBeforeSubscription_CatchesUpImmediately()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresMetadataV2RevisionConvergenceTests));
+        try
+        {
+            var harness = await CreateReplicaPairAsync(schema);
+            var rev1 = await harness.StoreA.SaveAsync(BuildGraph(1, 1), expectedEtag: null);
+            (await harness.ProviderB.GetCurrentAsync()).Graph.Revision.Should().Be(1);
+
+            // Commit rev 2 BEFORE listener B subscribes; first LISTEN connect must catch up cache B.
+            _ = await harness.StoreA.SaveAsync(BuildGraph(2, 2), expectedEtag: rev1.Etag);
+
+            await RunWithListenerAsync(harness, null, async listener =>
+            {
+                listener.Reconnects.Should().Be(0);
+                await WaitForRevisionAsync(harness.ProviderB, 2, TimeSpan.FromSeconds(2));
             });
         }
         finally
@@ -270,8 +297,7 @@ public sealed class PostgresMetadataV2RevisionConvergenceTests(PostgresFixture f
 
         public async ValueTask<MetadataV2GraphSnapshot> LoadAsync(CancellationToken ct)
         {
-            var current = Interlocked.Increment(ref _inFlight);
-            RecordPeakConcurrency(ref _maxInFlight, current);
+            RecordPeakConcurrency(Interlocked.Increment(ref _inFlight));
             var loadIndex = Interlocked.Increment(ref _totalLoads);
             try
             {
@@ -289,12 +315,15 @@ public sealed class PostgresMetadataV2RevisionConvergenceTests(PostgresFixture f
             }
         }
 
-        private static void RecordPeakConcurrency(ref int peak, int active)
+        private void RecordPeakConcurrency(int active)
         {
-            int observed;
-            while (active > (observed = Volatile.Read(ref peak))
-                && Interlocked.CompareExchange(ref peak, active, observed) != observed)
+            while (true)
             {
+                var observed = Volatile.Read(ref _maxInFlight);
+                if (active <= observed || Interlocked.CompareExchange(ref _maxInFlight, active, observed) == observed)
+                {
+                    return;
+                }
             }
         }
     }

@@ -102,7 +102,7 @@ public sealed class PostgresMetadataV2RevisionListenerUnitTests
         }
 
         probe.ReleaseFirstLoad();
-        await WaitForAsync(() => cache.GetCachedSnapshot(Scope.Environment)?.Graph.Revision == 21);
+        await WaitForAsync(() => cache.InspectCachedSlot(Scope.Environment).Snapshot?.Graph.Revision == 21);
         await cts.CancelAsync();
         await runTask;
 
@@ -112,27 +112,57 @@ public sealed class PostgresMetadataV2RevisionListenerUnitTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
-    public async Task Coalescer_WhenReloadThrows_InvalidatesCacheAndContinuesProcessingLaterNotifications()
+    public async Task Coalescer_NotificationDuringInFlightOnDemandLoad_ReplacesStaleLoadWithCommittedRevision()
     {
         var cache = CreateCache();
-        _ = await cache.GetOrLoadAsync(Scope.Environment, _ => ValueTask.FromResult(BuildSnapshot(1, "etag-1")));
-        var attempts = 0;
-        var firstAttemptFailed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var initialLoadStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseInitialLoad = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var onDemandTask = cache.GetOrLoadAsync(
+            Scope.Environment,
+            async ct =>
+            {
+                initialLoadStarted.TrySetResult();
+                await releaseInitialLoad.Task.WaitAsync(ct);
+                return BuildSnapshot(1, "etag-1");
+            }).AsTask();
+        await initialLoadStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
         using var coalescer = new MetadataV2RevisionRefreshCoalescer(
             cache,
             Scope,
-            _ => FailOnceThenReturnRev3(ref attempts, firstAttemptFailed));
-
+            _ => ValueTask.FromResult(BuildSnapshot(2, "etag-2")));
         using var cts = new CancellationTokenSource();
         var runTask = coalescer.RunAsync(cts.Token);
 
         coalescer.EnqueueNotification(MetadataV2RevisionNotification.ForPublish(BuildSnapshot(2, "etag-2"), Scope));
-        await firstAttemptFailed.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        await WaitForAsync(() => cache.GetCachedSnapshot(Scope.Environment) is null);
+        await WaitForAsync(() => cache.InspectCachedSlot(Scope.Environment).Snapshot?.Graph.Revision == 2);
+
+        releaseInitialLoad.SetResult();
+        _ = await onDemandTask;
+        await cts.CancelAsync();
+        await runTask;
+
+        cache.InspectCachedSlot(Scope.Environment).Snapshot?.Graph.Revision.Should().Be(2);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Coalescer_WhenReloadThrows_InvalidatesCacheAndContinuesProcessingLaterNotifications()
+    {
+        var cache = CreateCache();
+        _ = await cache.GetOrLoadAsync(Scope.Environment, _ => ValueTask.FromResult(BuildSnapshot(1, "etag-1")));
+        var probe = new FailOnceReloadProbe();
+        using var coalescer = new MetadataV2RevisionRefreshCoalescer(cache, Scope, probe.LoadAsync);
+        using var cts = new CancellationTokenSource();
+        var runTask = coalescer.RunAsync(cts.Token);
+
+        coalescer.EnqueueNotification(MetadataV2RevisionNotification.ForPublish(BuildSnapshot(2, "etag-2"), Scope));
+        await probe.FirstAttemptFailed.WaitAsync(TimeSpan.FromSeconds(5));
+        await WaitForAsync(() => cache.InspectCachedSlot(Scope.Environment).Status == MetadataV2CacheSlotStatus.Empty);
 
         _ = await cache.GetOrLoadAsync(Scope.Environment, _ => ValueTask.FromResult(BuildSnapshot(2, "etag-2")));
         coalescer.EnqueueNotification(MetadataV2RevisionNotification.ForPublish(BuildSnapshot(3, "etag-3"), Scope));
-        await WaitForAsync(() => cache.GetCachedSnapshot(Scope.Environment)?.Graph.Revision == 3);
+        await WaitForAsync(() => cache.InspectCachedSlot(Scope.Environment).Snapshot?.Graph.Revision == 3);
 
         await cts.CancelAsync();
         await runTask;
@@ -159,17 +189,23 @@ public sealed class PostgresMetadataV2RevisionListenerUnitTests
         PostgresMetadataV2RevisionListener.TryBuildListenerConnectionString("   ", NullLogger.Instance).Should().BeNull();
     }
 
-    private static ValueTask<MetadataV2GraphSnapshot> FailOnceThenReturnRev3(
-        ref int attempts,
-        TaskCompletionSource failedSignal)
+    private sealed class FailOnceReloadProbe
     {
-        if (Interlocked.Increment(ref attempts) == 1)
-        {
-            failedSignal.TrySetResult();
-            throw new InvalidOperationException("transient load error");
-        }
+        private readonly TaskCompletionSource _firstAttemptFailed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _attempts;
 
-        return ValueTask.FromResult(BuildSnapshot(3, "etag-3"));
+        public Task FirstAttemptFailed => _firstAttemptFailed.Task;
+
+        public ValueTask<MetadataV2GraphSnapshot> LoadAsync(CancellationToken _)
+        {
+            if (Interlocked.Increment(ref _attempts) == 1)
+            {
+                _firstAttemptFailed.TrySetResult();
+                throw new InvalidOperationException("transient load error");
+            }
+
+            return ValueTask.FromResult(BuildSnapshot(3, "etag-3"));
+        }
     }
 
     private static MetadataV2GraphSnapshotCache CreateCache()
@@ -218,8 +254,7 @@ public sealed class PostgresMetadataV2RevisionListenerUnitTests
 
         public async ValueTask<MetadataV2GraphSnapshot> LoadAsync(CancellationToken ct)
         {
-            var current = Interlocked.Increment(ref _inFlight);
-            UpdateMax(ref _maxInFlight, current);
+            RecordPeakConcurrency(Interlocked.Increment(ref _inFlight));
             try
             {
                 if (Interlocked.Increment(ref _totalLoads) == 1)
@@ -237,12 +272,12 @@ public sealed class PostgresMetadataV2RevisionListenerUnitTests
             }
         }
 
-        private static void UpdateMax(ref int target, int value)
+        private void RecordPeakConcurrency(int active)
         {
             while (true)
             {
-                var current = Volatile.Read(ref target);
-                if (value <= current || Interlocked.CompareExchange(ref target, value, current) == current)
+                var current = Volatile.Read(ref _maxInFlight);
+                if (active <= current || Interlocked.CompareExchange(ref _maxInFlight, active, current) == current)
                 {
                     return;
                 }

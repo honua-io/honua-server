@@ -372,10 +372,10 @@ public sealed class MetadataV2GraphSnapshotCacheTests
     public async Task RefreshAsync_ReplacesCachedSnapshotAndCoalescesConcurrentReaders()
     {
         var cache = NewCache(ttlSeconds: 3600, out _);
-        cache.GetCachedSnapshot(Environment).Should().BeNull();
+        cache.InspectCachedSlot(Environment).Status.Should().Be(MetadataV2CacheSlotStatus.Empty);
 
         _ = await cache.GetOrLoadAsync(Environment, _ => ValueTask.FromResult(SnapshotWithRevision(1)));
-        cache.GetCachedSnapshot(Environment)?.Revision.Should().Be(1);
+        cache.InspectCachedSlot(Environment).Snapshot?.Revision.Should().Be(1);
 
         var loadStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseLoad = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -392,6 +392,7 @@ public sealed class MetadataV2GraphSnapshotCacheTests
             }).AsTask();
 
         await loadStarted.Task;
+        cache.InspectCachedSlot(Environment).Status.Should().Be(MetadataV2CacheSlotStatus.Loading);
         var readerTask = cache.GetOrLoadAsync(
             Environment,
             _ => throw new InvalidOperationException("concurrent reader must coalesce onto in-flight refresh")).AsTask();
@@ -403,7 +404,7 @@ public sealed class MetadataV2GraphSnapshotCacheTests
         refreshed.Revision.Should().Be(2);
         read.Should().BeSameAs(refreshed);
         refreshCalls.Should().Be(1);
-        cache.GetCachedSnapshot(Environment)?.Revision.Should().Be(2);
+        cache.InspectCachedSlot(Environment).Snapshot?.Revision.Should().Be(2);
     }
 
     [Trait("Tier", "Fast")]
@@ -414,11 +415,11 @@ public sealed class MetadataV2GraphSnapshotCacheTests
         var partition = cache.ForGeneration(Environment, generation: 2);
         _ = await partition.GetOrLoadAsync(Environment, _ => ValueTask.FromResult(SnapshotWithRevision(1)));
 
-        cache.GetCachedSnapshot(Environment)?.Revision.Should().Be(1);
+        cache.InspectCachedSlot(Environment).Snapshot?.Revision.Should().Be(1);
 
         _ = await cache.RefreshAsync(Environment, _ => ValueTask.FromResult(SnapshotWithRevision(3)));
 
-        cache.GetCachedSnapshot(Environment)?.Revision.Should().Be(3);
+        cache.InspectCachedSlot(Environment).Snapshot?.Revision.Should().Be(3);
         (await partition.GetOrLoadAsync(
             Environment,
             _ => throw new InvalidOperationException("partition must serve refreshed snapshot")))

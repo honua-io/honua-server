@@ -84,19 +84,29 @@ public sealed class MetadataV2GraphSnapshotCache : IMetadataV2GraphCacheInvalida
         return await snapshotTask.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public MetadataV2GraphSnapshot? GetCachedSnapshot(string environment)
+    public MetadataV2CacheSlotInspection InspectCachedSlot(string environment)
     {
         ArgumentNullException.ThrowIfNull(environment);
         var activeCache = ResolveActiveCache(environment);
         if (!ReferenceEquals(activeCache, this))
         {
-            return activeCache.GetCachedSnapshot(environment);
+            return activeCache.InspectCachedSlot(environment);
         }
 
-        return _slots.TryGetValue(environment, out var slot)
-            && slot.State is { Snapshot: { IsCompletedSuccessfully: true } loaded }
-            ? loaded.Result
-            : null;
+        if (!_slots.TryGetValue(environment, out var slot) || slot.State is not { } state)
+        {
+            return MetadataV2CacheSlotInspection.Empty;
+        }
+
+        var snapshot = state.Snapshot;
+        if (snapshot.IsCompletedSuccessfully)
+        {
+            return MetadataV2CacheSlotInspection.Loaded(snapshot.Result);
+        }
+
+        return snapshot.IsFaulted || snapshot.IsCanceled
+            ? MetadataV2CacheSlotInspection.Empty
+            : MetadataV2CacheSlotInspection.Loading;
     }
 
     public async ValueTask<MetadataV2GraphSnapshot> RefreshAsync(
@@ -277,4 +287,23 @@ public sealed class MetadataV2GraphSnapshotCache : IMetadataV2GraphCacheInvalida
     }
 
     private sealed record SlotState(Task<MetadataV2GraphSnapshot> Snapshot, long ExpiresAtTicks);
+}
+
+public enum MetadataV2CacheSlotStatus
+{
+    Empty,
+    Loading,
+    Loaded,
+}
+
+public readonly record struct MetadataV2CacheSlotInspection(
+    MetadataV2CacheSlotStatus Status,
+    MetadataV2GraphSnapshot? Snapshot)
+{
+    public static MetadataV2CacheSlotInspection Empty => new(MetadataV2CacheSlotStatus.Empty, null);
+
+    public static MetadataV2CacheSlotInspection Loading => new(MetadataV2CacheSlotStatus.Loading, null);
+
+    public static MetadataV2CacheSlotInspection Loaded(MetadataV2GraphSnapshot snapshot)
+        => new(MetadataV2CacheSlotStatus.Loaded, snapshot);
 }
