@@ -176,7 +176,7 @@ class WorkflowContractTests(unittest.TestCase):
         scan_job = wf["jobs"]["scan-shipped-sbom"]
         self.assertIn("needs.prepare-targets.outputs.matrix", scan_job["strategy"]["matrix"])
         sbom_step = next(s for s in scan_job["steps"] if "anchore/sbom-action" in s.get("uses", ""))
-        self.assertEqual("cyclonedx-json", sbom_step["with"]["format"])
+        self.assertEqual("cyclonedx-json@1.5", sbom_step["with"]["format"])
         raw = (ROOT / ".github/workflows/sbom-cve-monitor.yml").read_text(encoding="utf-8")
         self.assertNotIn("--platform linux/amd64", raw)
 
