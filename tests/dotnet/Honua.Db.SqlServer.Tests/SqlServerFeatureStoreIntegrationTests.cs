@@ -263,7 +263,7 @@ public sealed class SqlServerFeatureStoreIntegrationTests : IAsyncLifetime
         var options = Options.Create(new SqlServerOptions { EnableTransactionalEditing = true });
         var connection = new DataConnection { Provider = DataProviderNames.SqlServer, SecretType = "aws", SecretRef = "aws:secretsmanager:test" };
         var resolver = Substitute.For<ISecureConnectionResolver>();
-        resolver.ResolveConnectionStringAsync(connection.ConnectionId, Arg.Any<CancellationToken>()).Returns(_connectionString!);
+        resolver.ResolvePrivateSqlServerSecretAsync(connection, Arg.Any<CancellationToken>()).Returns(_connectionString!);
         var access = new SqlServerFeatureDataAccess(new SqlServerConnectionFactory(options, resolver), options,
             NullLogger<SqlServerFeatureDataAccess>.Instance);
         var provider = new SqlServerFeatureStore(access, null, new LayerReadSecurityResolver(null, null, null, null),

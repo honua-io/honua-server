@@ -294,6 +294,9 @@ public class SqlServerProviderResolutionTests
 
     private sealed class ThrowingConnectionFactory : ISqlServerConnectionFactory
     {
+        public Task<Microsoft.Data.SqlClient.SqlConnection> OpenForEditingAsync(DataConnection connection, CancellationToken cancellationToken)
+            => OpenAsync(connection, cancellationToken);
+
         public Task<Microsoft.Data.SqlClient.SqlConnection> OpenAsync(DataConnection? dataConnection, CancellationToken cancellationToken)
             => throw new InvalidOperationException("Connection access not expected in resolution tests.");
     }
@@ -303,6 +306,9 @@ public class SqlServerProviderResolutionTests
         public DataConnection? LastDataConnection { get; private set; }
 
         public bool WasCalled { get; private set; }
+
+        public Task<Microsoft.Data.SqlClient.SqlConnection> OpenForEditingAsync(DataConnection connection, CancellationToken cancellationToken)
+            => OpenAsync(connection, cancellationToken);
 
         public Task<Microsoft.Data.SqlClient.SqlConnection> OpenAsync(DataConnection? dataConnection, CancellationToken cancellationToken)
         {

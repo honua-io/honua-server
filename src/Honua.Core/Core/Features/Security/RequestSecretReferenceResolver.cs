@@ -67,25 +67,23 @@ public sealed partial class RequestSecretReferenceResolver : IRequestSecretRefer
         {
             value = await _inner.ResolveSecretAsync(parsed.Canonical, cancellationToken).ConfigureAwait(false);
         }
-        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             // Secret providers can use cancellation to report their own timeout even when the
             // caller's request is still active. Preserve the client-safe resolution contract for
             // those failures, while the filter below lets caller cancellation propagate.
-            LogResolutionFailed(_logger, parsed.Provider, ex);
+            LogResolutionFailed(_logger, parsed.Provider);
             throw new RequestSecretReferenceException();
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
-            // The provider failure stays in the operator log; the caller only sees the
-            // client-safe message so a response cannot describe the secret store.
-            LogResolutionFailed(_logger, parsed.Provider, ex);
+            LogResolutionFailed(_logger, parsed.Provider);
             throw new RequestSecretReferenceException();
         }
 
         if (string.IsNullOrWhiteSpace(value))
         {
-            LogResolutionFailed(_logger, parsed.Provider, null);
+            LogResolutionFailed(_logger, parsed.Provider);
             throw new RequestSecretReferenceException();
         }
 
@@ -134,7 +132,7 @@ public sealed partial class RequestSecretReferenceResolver : IRequestSecretRefer
 
     [LoggerMessage(EventId = 4451, Level = LogLevel.Warning,
         Message = "A permitted request-supplied secret reference could not be resolved (provider: {Provider}).")]
-    private static partial void LogResolutionFailed(ILogger logger, string provider, Exception? exception);
+    private static partial void LogResolutionFailed(ILogger logger, string provider);
 }
 
 public static class RequestSecretReferenceServiceCollectionExtensions

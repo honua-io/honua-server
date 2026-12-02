@@ -135,6 +135,21 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
         return await ResolveConnectionStringInternalAsync(connection, cancellationToken);
     }
 
+    public async Task<string> ResolvePrivateSqlServerSecretAsync(DataConnection binding, CancellationToken cancellationToken = default)
+    {
+        var current = await _registry.GetConnectionAsync(binding.ConnectionId.ToString(), cancellationToken);
+        if (current is not { IsActive: true, ConnectionStringEncrypted: null } || current.ConnectionId != binding.ConnectionId ||
+            current.NormalizedProvider != Honua.Core.Features.FeatureStore.Domain.DataProviderNames.SqlServer ||
+            !string.Equals(current.SecretType, "aws", StringComparison.OrdinalIgnoreCase) ||
+            current.SecretRef?.StartsWith("aws:secretsmanager:", StringComparison.OrdinalIgnoreCase) != true ||
+            !string.Equals(current.SecretRef, binding.SecretRef, StringComparison.Ordinal) ||
+            string.IsNullOrWhiteSpace(ConnectionSecretResolvers.AwsSecretsManagerResolver.PrivateEndpointHost))
+        {
+            throw new InvalidOperationException("A bound SQL Server secret and private Secrets Manager endpoint are required.");
+        }
+        return await ResolveConnectionStringInternalAsync(current, cancellationToken);
+    }
+
     public async Task<bool> TestConnectionHealthAsync(string connectionName, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(connectionName))
@@ -244,6 +259,12 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
         catch (UnauthorizedAccessException)
         {
             throw;
+        }
+        catch (Exception ex) when (connection.NormalizedProvider == Honua.Core.Features.FeatureStore.Domain.DataProviderNames.SqlServer &&
+            ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            _logConnectionStringResolveFailure(_logger, connection.Name, null);
+            throw new InvalidOperationException("The SQL Server connection settings could not be resolved.");
         }
         catch (InvalidOperationException ex)
         {

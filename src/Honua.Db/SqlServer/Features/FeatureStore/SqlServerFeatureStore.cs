@@ -76,7 +76,7 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
     {
         ArgumentNullException.ThrowIfNull(binding);
         var connection = binding.Connection;
-        if (!_dataAccess.EditingEnabled || connection is not { IsActive: true } ||
+        if (!_dataAccess.EditingEnabled || connection is not { IsActive: true, ConnectionStringEncrypted: null } ||
             connection.ConnectionId == Guid.Empty || connection.NormalizedProvider != DataProviderNames.SqlServer ||
             !string.Equals(connection.SecretType, "aws", StringComparison.OrdinalIgnoreCase) ||
             connection.SecretRef?.StartsWith("aws:secretsmanager:", StringComparison.OrdinalIgnoreCase) != true)

@@ -36,7 +36,7 @@ internal sealed class SqlServerFeatureDataAccess
     internal int CommandTimeout => _options.Value.CommandTimeoutSeconds;
 
     internal Task<SqlConnection> OpenConnectionAsync(DataConnection connection, CancellationToken cancellationToken)
-        => _connectionFactory.OpenAsync(connection, cancellationToken);
+        => _connectionFactory.OpenForEditingAsync(connection, cancellationToken);
 
     public async Task<ImmutableArray<Feature>> ExecuteSelectAsync(
         SqlServerLayerMapping mapping,

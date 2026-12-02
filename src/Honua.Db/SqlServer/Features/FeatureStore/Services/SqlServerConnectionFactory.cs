@@ -11,6 +11,7 @@ namespace Honua.Db.SqlServer.Features.FeatureStore.Services;
 
 internal interface ISqlServerConnectionFactory
 {
+    Task<SqlConnection> OpenForEditingAsync(DataConnection connection, CancellationToken cancellationToken);
     Task<SqlConnection> OpenAsync(DataConnection? dataConnection, CancellationToken cancellationToken);
 }
 
@@ -30,6 +31,18 @@ internal sealed class SqlServerConnectionFactory : ISqlServerConnectionFactory
     public async Task<SqlConnection> OpenAsync(DataConnection? dataConnection, CancellationToken cancellationToken)
     {
         var connectionString = await ResolveConnectionStringAsync(dataConnection, cancellationToken).ConfigureAwait(false);
+        return await OpenVerifiedAsync(connectionString, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<SqlConnection> OpenForEditingAsync(DataConnection connection, CancellationToken cancellationToken)
+    {
+        var resolver = _connectionResolver ?? throw new InvalidOperationException("A private SQL Server secret is required.");
+        var connectionString = await resolver.ResolvePrivateSqlServerSecretAsync(connection, cancellationToken).ConfigureAwait(false);
+        return await OpenVerifiedAsync(connectionString, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<SqlConnection> OpenVerifiedAsync(string? connectionString, CancellationToken cancellationToken)
+    {
         if (string.IsNullOrWhiteSpace(connectionString))
         {
             throw new InvalidOperationException(

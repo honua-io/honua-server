@@ -174,7 +174,7 @@ internal sealed partial class SqlServerFeatureStore
             _finished = true;
             try
             {
-                await transaction.CommitAsync(cancellationToken);
+                await transaction.CommitAsync(CancellationToken.None);
                 return FeatureWriterTransactionCommitOutcome.Committed;
             }
             catch (Exception ex) when (ex is DbException or InvalidOperationException or OperationCanceledException or TimeoutException)
