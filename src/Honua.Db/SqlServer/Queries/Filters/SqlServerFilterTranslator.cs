@@ -28,14 +28,59 @@ internal sealed class SqlServerFilterTranslator(SqlServerLayerMapping? mapping =
         }
 
         var left = TranslateExpression(binary.Left, context);
-        var right = TranslateExpression(binary.Right, context);
+        var op = OperatorToken(binary.Operator);
         if (binary.Operator is BinaryOperator.Like or BinaryOperator.NotLike)
         {
-            // Canonical LIKE treats brackets literally. SQL Server also recognizes bracket classes.
-            right = $"REPLACE({right}, N'[', N'[[]')";
-            left = $"{left} COLLATE Latin1_General_100_BIN2";
+            // Brackets are literal in canonical LIKE. A final non-space keeps trailing blanks significant.
+            var pattern = TranslateExpression(binary.Right, context);
+            return $"({TerminatedText(left)} {op} {TerminatedText($"REPLACE({pattern}, N'[', N'[[]')")})";
         }
-        return $"({left} {OperatorToken(binary.Operator)} {right})";
+        if (binary.Right is ValueList values && IsText(binary.Left, context))
+        {
+            var members = values.Values.Select(value => TerminatedText(TranslateExpression(value, context)));
+            return $"({TerminatedText(left)} {op} ({string.Join(", ", members)}))";
+        }
+
+        var right = TranslateExpression(binary.Right, context);
+        if (IsText(binary.Left, context) || IsText(binary.Right, context))
+        {
+            if (binary.Operator is BinaryOperator.Equal or BinaryOperator.NotEqual)
+            {
+                return $"({TerminatedText(left)} {op} {TerminatedText(right)})";
+            }
+            if (binary.Operator is BinaryOperator.LessThan or BinaryOperator.LessThanOrEqual
+                or BinaryOperator.GreaterThan or BinaryOperator.GreaterThanOrEqual)
+            {
+                return TranslateTextOrder(left, op, right);
+            }
+        }
+        return $"({left} {op} {right})";
+    }
+
+    private static bool IsText(FilterExpression expression, FilterTranslationContext context) => expression switch
+    {
+        PropertyReference property => context.TryGetField(property.PropertyName)?.Type == MetadataV2FieldType.String,
+        Literal { Value: string } => true,
+        FunctionCall => true, // The only supported scalar functions are LOWER and CASEI.
+        _ => false
+    };
+
+    private static string OrdinalText(string sql) => $"CONVERT(nvarchar(max), {sql}) COLLATE Latin1_General_100_BIN2";
+
+    private static string TerminatedText(string sql) => $"({OrdinalText(sql)} + NCHAR(1))";
+
+    private static string TranslateTextOrder(string left, string op, string right)
+    {
+        // SQL Server pads unequal-length strings before comparison. Compare equal-length UTF-16
+        // prefixes under BIN2, then use their original byte lengths to order a proper prefix first.
+        return $"""
+            ((SELECT CASE WHEN a < b THEN -1 WHEN a > b THEN 1
+                          WHEN a = b THEN SIGN(DATALENGTH(l) - DATALENGTH(r)) END
+              FROM (VALUES ({OrdinalText(left)}, {OrdinalText(right)})) AS operands(l, r)
+              CROSS APPLY (VALUES (CASE WHEN DATALENGTH(l) < DATALENGTH(r)
+                                        THEN DATALENGTH(l) ELSE DATALENGTH(r) END / 2)) AS common(units)
+              CROSS APPLY (VALUES (LEFT(l, units), LEFT(r, units))) AS prefixes(a, b)) {op} 0)
+            """;
     }
 
     private static string OperatorToken(BinaryOperator op) => op switch

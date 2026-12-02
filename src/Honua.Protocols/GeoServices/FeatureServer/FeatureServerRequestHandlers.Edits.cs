@@ -338,7 +338,6 @@ internal static partial class FeatureServerEndpoints
         var spatialRel = GetValueString(values, "spatialRel");
         var inSr = GetValueString(values, "inSR");
 
-        var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
         var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
         var validationResult = await FeatureServerResourceValidationHelpers.ValidateServiceLayerV2Async(
             resourceValidator,
@@ -383,9 +382,15 @@ internal static partial class FeatureServerEndpoints
                 $"Layer '{resource.Metadata.Name ?? layerId.ToString(CultureInfo.InvariantCulture)}' is not bound to a storage layer."));
         }
 
-        if (FeatureServerEditRefusals.ForSourceTable(context, snapshot, publication) is { } sourceTableRefusal)
+        PublicationEditStore? source = null;
+        if (ManagedWriteStorage.SourceTableOf(snapshot, publication) is not null)
         {
-            return (null, sourceTableRefusal);
+            source = await new PublicationEditTarget(snapshot, service, publication)
+                .ResolveSourceAsync(context, cancellationToken).ConfigureAwait(false);
+            if (source is null)
+            {
+                return (null, PublicationEditStore.Refusal(context));
+            }
         }
 
         var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
@@ -454,10 +459,13 @@ internal static partial class FeatureServerEndpoints
                         [translationResult.ErrorMessage ?? "Invalid filter syntax."]));
                 }
 
-                query = query with { SqlFilter = translationResult.SqlFilter };
+                query = source is null
+                    ? query with { SqlFilter = translationResult.SqlFilter }
+                    : query with { Where = null, EnforcedSqlFilter = translationResult.SqlFilter };
             }
         }
 
+        var featureReader = source?.Reader ?? context.RequestServices.GetRequiredService<IFeatureReader>();
         var queryResult = await featureReader.QueryAsync(storageLayerId.Value, query, cancellationToken);
         if (queryResult.HasMoreResults)
         {

@@ -262,17 +262,44 @@ public sealed class SqlServerFeatureStoreIntegrationTests : IAsyncLifetime
         await connection.OpenAsync();
         await Execute(connection, $"INSERT INTO [dbo].[{_tableName}] ([objectid], [name]) VALUES (4, '[A]lpha')");
         const string expression = "name LIKE '[A]lpha'";
-        var binding = CreateBinding(_provider, _tableName);
-        var reader = _provider.CreateReaderForBinding(binding with
-        {
-            Resource = binding.Resource with { PermanentFilter = new MetadataV2PermanentFilter { Expression = expression } }
-        });
+        var reader = FilteredReader(expression);
         Assert.Equal(4, Assert.Single(await reader.QueryObjectIdsAsync(LayerId, new FeatureQuery())));
         var result = await FilteredWriter(expression).ApplyEditsAsync(LayerId, FeatureEditBatch.Create(
             updates: [Row(1, "[A]lpha")], deletes: [1, 4]));
         Assert.False(Assert.Single(result.UpdateResults).IsSuccess);
         Assert.Equal([false, true], result.DeleteResults.Select(r => r.IsSuccess).ToArray());
         Assert.Equal("Alpha", (await _store.GetAsync(LayerId, 1))!.Value.Attributes["name"]);
+    }
+
+    [RequiredEnvironmentFact(ConnectionEnvVar, skipReason: "missing-credential:HONUA_SQLSERVER_TEST_CONNECTION")]
+    public async Task PermanentFilter_TextComparison_EnforcesOrdinalCaseAccentsAndTrailingSpaces()
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await Execute(connection, $"""
+            INSERT INTO [dbo].[{_tableName}] ([objectid], [name])
+            VALUES (4, N'alpha'), (5, N'Alpha '), (6, N'Álpha'), (7, N'Alpha' + NCHAR(9))
+            """);
+        foreach (var expression in new[] { "name = 'Alpha'", "name IN ('Alpha','absent')", "name LIKE 'Alpha'", "name <= 'Alpha'" })
+        {
+            var reader = FilteredReader(expression);
+            Assert.Equal(1, Assert.Single(await reader.QueryObjectIdsAsync(LayerId, new FeatureQuery())));
+            var result = await FilteredWriter(expression).ApplyEditsAsync(LayerId, FeatureEditBatch.Create(
+                updates: [Row(4, "Alpha"), Row(1, "Alpha ")], deletes: [5, 6, 7]));
+            Assert.All(result.UpdateResults, edit => Assert.False(edit.IsSuccess));
+            Assert.All(result.DeleteResults, edit => Assert.False(edit.IsSuccess));
+        }
+        Assert.Equal(7, await _store.CountAsync(LayerId, new FeatureQuery()));
+        Assert.Equal("Alpha", (await _store.GetAsync(LayerId, 1))!.Value.Attributes["name"]);
+    }
+
+    private IFeatureReader FilteredReader(string expression)
+    {
+        var binding = CreateBinding(_provider, _tableName);
+        return _provider.CreateReaderForBinding(binding with
+        {
+            Resource = binding.Resource with { PermanentFilter = new MetadataV2PermanentFilter { Expression = expression } }
+        });
     }
 
     private static Feature Row(long id, string name)

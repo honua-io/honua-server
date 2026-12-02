@@ -49,17 +49,22 @@ def geoservices(operations):
             row["objectid"] = oid
         items.setdefault(keys[kind], []).append(oid if kind == "delete" else {"attributes": row})
     form.update({key: json.dumps(value) for key, value in items.items()})
-    path = "/rest/services/" + quote(os.environ["HONUA_RDS_SERVICE"], safe="") + "/FeatureServer/"
-    status, body = request(path + str(int(os.environ["HONUA_RDS_LAYER"])) + "/applyEdits",
-                           urlencode(form).encode(), "application/x-www-form-urlencoded")
-    assert_redacted(body)
-    result = json.loads(body)
+    status, result = geo_request("applyEdits", form)
     if "error" in result:
         require(result["error"]["code"] in (400, 403, 404, 409, 422), "unexpected GeoServices error")
         return False
     keys = {"adds": "addResults", "updates": "updateResults", "deletes": "deleteResults"}
     return status == 200 and all(len(result[keys[k]]) == len(rows)
                                  and all(r["success"] for r in result[keys[k]]) for k, rows in items.items())
+
+
+def geo_request(operation, form):
+    service = quote(os.environ["HONUA_RDS_SERVICE"], safe="")
+    layer = int(os.environ["HONUA_RDS_LAYER"])
+    status, body = request(f"/rest/services/{service}/FeatureServer/{layer}/{operation}",
+                           urlencode(form).encode(), "application/x-www-form-urlencoded")
+    assert_redacted(body)
+    return status, json.loads(body)
 
 
 def ogc(operations):
@@ -135,12 +140,21 @@ def exercise(db, protocol):
             [("create", None, row("x" * 100))],
             [("delete", hidden, {})],
             [("update", oid, row("escape", "hidden"))],
+            [("create", None, row("uppercase", "VISIBLE"))],
+            [("update", oid, row("padded", "visible "))],
             [("create", None, row("rolledback")), ("create", None, row("denied", "hidden"))],
         ]:
             require(not protocol(ops), "protocol reported a denied edit as successful")
             require(stored() == baseline, "denied transaction changed RDS rows")
         require(protocol([("delete", oid, {})]), "visible delete failed")
         require(stored() == {tag + "hidden": (hidden, "hidden")}, "delete affected the wrong rows")
+        if protocol is geoservices:
+            require(protocol([("create", None, row("filtered"))]), "setup for filtered delete failed")
+            visible = stored()[tag + "filtered"][0]
+            status, result = geo_request("deleteFeatures", {"f": "json", "where": f"objectid IN ({visible},{hidden})"})
+            require(status == 200 and [(r["objectId"], r["success"]) for r in result["deleteResults"]] == [(visible, True)],
+                    "filtered delete returned unexpected rows")
+            require(stored() == {tag + "hidden": (hidden, "hidden")}, "filtered delete changed hidden rows")
         print(protocol.__name__ + " CRUD, visibility and rollback passed", flush=True)
     finally:
         db.execute(f"DELETE FROM {table} WHERE name LIKE ?", tag + "%")

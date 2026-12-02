@@ -380,10 +380,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
     private sealed record UpdateResponse(HttpContext Context, string CollectionId, CrsDefinition Crs)
     {
         internal bool GeometryChanged { get; init; }
+        internal Activity? Activity { get; init; }
     }
 
     private async Task<(UpdateTarget? Target, IResult? Error)> ResolveUpdateTargetAsync(
-        HttpContext context, (string Collection, string Feature) ids, CancellationToken cancellationToken)
+        HttpContext context, (string Collection, string Feature, string LeaseOperation) ids, CancellationToken cancellationToken)
     {
         var validation = await LayerValidationHelpers.ValidateCollectionWriteAccessV2Async(
             context, ids.Collection, operation: AuthorizationOperation.Update, cancellationToken: cancellationToken);
@@ -401,9 +402,14 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         var feature = await OgcFeatureIdentifierResolver.ResolveAsync(
             bound.FeatureReader, _queryProcessor, snapshot, validation.Publication!, validation.Resource!,
             ids.Feature, requireEditSnapshot: true, cancellationToken).ConfigureAwait(false);
-        return feature is { } row
-            ? (new UpdateTarget(validation, (layerId, row), handler), null)
-            : (null, StandardErrorHelpers.CreateNotFound(context, $"Feature '{ids.Feature}' not found."));
+        if (feature is not { } row)
+        {
+            return (null, StandardErrorHelpers.CreateNotFound(context, $"Feature '{ids.Feature}' not found."));
+        }
+        var locked = await OgcFeatureLockGuard.RejectIfLockedAsync(
+            context, validation.Service, validation.Publication!, layerId, row.ObjectId, ids.LeaseOperation, cancellationToken)
+            .ConfigureAwait(false);
+        return locked is null ? (new UpdateTarget(validation, (layerId, row), handler), null) : (null, locked);
     }
 
     private static Activity? StartUpdateActivity(string operation, int layerId)
@@ -448,7 +454,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             // The edit has already committed.
             Log.FeatureChangePublishFailed(_logger, layerId, row.ObjectId, publishEx);
         }
-        HonuaTelemetry.SetSuccess(Activity.Current);
+        HonuaTelemetry.SetSuccess(response.Activity);
         return Results.Json(feature, OgcJsonContext.Default.GeoJsonFeature, contentType: MediaTypes.GeoJson);
     }
 
@@ -462,7 +468,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
     {
         try
         {
-            var (target, targetError) = await ResolveUpdateTargetAsync(context, (collectionId, featureId), cancellationToken);
+            var (target, targetError) = await ResolveUpdateTargetAsync(context, (collectionId, featureId, "replace"), cancellationToken);
             if (targetError is not null)
             {
                 return targetError;
@@ -473,16 +479,6 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             var (objectId, existing) = row;
             using var activity = StartUpdateActivity("replace", layerId);
             var expectedFeatureId = OgcFeatureIdentifierResolver.FormatPublicId(existing, resource);
-
-            // Collaborative-editing lease enforcement: a feature another editor
-            // holds a lease on cannot be replaced or merged out from under them, on this
-            // surface as much as on GeoServices applyEdits.
-            if (await OgcFeatureLockGuard.RejectIfLockedAsync(
-                    context, layerValidation.Service, publication, layerId, objectId, "replace", cancellationToken)
-                    .ConfigureAwait(false) is { } lockedResult)
-            {
-                return lockedResult;
-            }
 
             // Check if feature exists and validate ETag preconditions if provided. The pre-check gives
             // a fast 412 without parsing/validating the payload; the canonical state token
@@ -619,6 +615,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
 
                 return await handler.CompleteUpdateAsync(target!, new UpdateResponse(context, collectionId, inputCrs)
                 {
+                    Activity = activity,
                     GeometryChanged = geometryChangedForReplace
                 }, cancellationToken);
             }
@@ -696,7 +693,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
     {
         try
         {
-            var (target, targetError) = await ResolveUpdateTargetAsync(context, (collectionId, featureId), cancellationToken);
+            var (target, targetError) = await ResolveUpdateTargetAsync(context, (collectionId, featureId, "update"), cancellationToken);
             if (targetError is not null)
             {
                 return targetError;
@@ -707,17 +704,6 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             var (objectId, existing) = row;
             using var activity = StartUpdateActivity("patch", layerId);
             var expectedFeatureId = OgcFeatureIdentifierResolver.FormatPublicId(existing, resource);
-
-            // Collaborative-editing lease enforcement: a feature another editor
-            // holds a lease on cannot be replaced or merged out from under them, on this
-            // surface as much as on GeoServices applyEdits.
-            if (await OgcFeatureLockGuard.RejectIfLockedAsync(
-                    context, layerValidation.Service, publication, layerId, objectId, "update", cancellationToken)
-                    .ConfigureAwait(false) is { } lockedResult)
-            {
-                return lockedResult;
-            }
-
 
             // PATCH merges a read snapshot. Always revalidate it inside the write
             // transaction so omitted properties and geometry cannot overwrite concurrent
@@ -937,6 +923,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
 
                 return await handler.CompleteUpdateAsync(target!, new UpdateResponse(context, collectionId, inputCrs)
                 {
+                    Activity = activity,
                     GeometryChanged = patchRequest.HasGeometry
                 }, cancellationToken);
             }
