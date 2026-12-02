@@ -75,6 +75,20 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 return StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' has no storage binding.");
             }
 
+            var handler = this;
+            if (ManagedWriteStorage.SourceTableOf(snapshot, publication) is not null)
+            {
+                var store = await PublicationEditStore.ResolveSourceAsync(context, snapshot, layerValidation.Service,
+                    resource, publication, layerId, cancellationToken).ConfigureAwait(false);
+                if (store is null)
+                {
+                    return PublicationEditStore.Refusal(context);
+                }
+
+                handler = new OgcFeaturesTransactionHandler(
+                    dependencies with { FeatureReader = store.Reader, FeatureWriter = store.Writer }, _logger);
+            }
+
             using var activity = HonuaTelemetry.ActivitySource.StartActivity(
                 HonuaTelemetry.Activities.FeatureEdit, ActivityKind.Internal);
             activity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.OgcFeatures);
@@ -129,7 +143,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 return batchOperationError;
             }
 
-            var preparedBatch = await PrepareBatchOperationsAsync(
+            var preparedBatch = await handler.PrepareBatchOperationsAsync(
                 context,
                 layerId,
                 snapshot,
@@ -168,11 +182,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 // Build per-row geometry-change flags from prepared operations so Replace-mode
                 // batch updates that clear an existing non-null geometry surface the change
                 // even when the request body omits Geometry. The fallback inference inside
-                // ExecuteEditAsync only sees the request feature's WKB and would under-report.
+                // handler.ExecuteEditAsync only sees the request feature's WKB and would under-report.
                 var batchPerOperationGeometryChanged = BuildBatchPerOperationGeometryChanged(
                     preparedBatch.PreparedOperations);
 
-                var editResult = await ExecuteEditAsync(
+                var editResult = await handler.ExecuteEditAsync(
                     context,
                     layerId,
                     resource,
@@ -206,7 +220,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                     batchRequest.Operations.Count,
                     preparedBatch.PreparedOperations,
                     editResult);
-                results = await MapBatchEditResultsAsync(
+                results = await handler.MapBatchEditResultsAsync(
                     batchRequest.Operations.Count,
                     layerId,
                     resource,
@@ -401,6 +415,20 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 return StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' has no storage binding.");
             }
 
+            var handler = this;
+            if (ManagedWriteStorage.SourceTableOf(snapshot, publication) is not null)
+            {
+                var store = await PublicationEditStore.ResolveSourceAsync(context, snapshot, layerValidation.Service,
+                    resource, publication, layerId, cancellationToken).ConfigureAwait(false);
+                if (store is null)
+                {
+                    return PublicationEditStore.Refusal(context);
+                }
+
+                handler = new OgcFeaturesTransactionHandler(
+                    dependencies with { FeatureReader = store.Reader, FeatureWriter = store.Writer }, _logger);
+            }
+
             using var activity = HonuaTelemetry.ActivitySource.StartActivity(
                 HonuaTelemetry.Activities.FeatureEdit, ActivityKind.Internal);
             activity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.OgcFeatures);
@@ -408,7 +436,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             activity?.SetTag(HonuaTelemetry.Tags.LayerId, layerId);
 
             var resolvedFeature = await OgcFeatureIdentifierResolver.ResolveAsync(
-                _featureReader,
+                handler._featureReader,
                 _queryProcessor,
                 snapshot,
                 publication,
@@ -534,7 +562,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 // state to consumers. Only null-to-null replace stays false.
                 var geometryChangedForReplace = existing.Geometry is { Length: > 0 }
                     || feature.Geometry is { Length: > 0 };
-                var editResult = await ExecuteEditAsync(
+                var editResult = await handler.ExecuteEditAsync(
                     context,
                     layerId,
                     resource,
@@ -568,14 +596,14 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                         context, updateResult, "An error occurred while replacing the feature.");
                 }
 
-                var updated = await _featureReader.GetAsync(layerId, objectId, cancellationToken);
+                var updated = await handler._featureReader.GetAsync(layerId, objectId, cancellationToken);
                 if (!updated.HasValue)
                 {
                     return StandardErrorHelpers.CreateInternalServerError(context, "Updated feature could not be reloaded.");
                 }
 
                 var responseFeature = await OgcFeaturesResponseHelpers.LoadFeatureForResponseAsync(
-                    _featureReader,
+                    handler._featureReader,
                     layerId,
                     resource,
                     objectId,
@@ -719,6 +747,20 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 return StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' has no storage binding.");
             }
 
+            var handler = this;
+            if (ManagedWriteStorage.SourceTableOf(snapshot, publication) is not null)
+            {
+                var store = await PublicationEditStore.ResolveSourceAsync(context, snapshot, layerValidation.Service,
+                    resource, publication, layerId, cancellationToken).ConfigureAwait(false);
+                if (store is null)
+                {
+                    return PublicationEditStore.Refusal(context);
+                }
+
+                handler = new OgcFeaturesTransactionHandler(
+                    dependencies with { FeatureReader = store.Reader, FeatureWriter = store.Writer }, _logger);
+            }
+
             using var activity = HonuaTelemetry.ActivitySource.StartActivity(
                 HonuaTelemetry.Activities.FeatureEdit, ActivityKind.Internal);
             activity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.OgcFeatures);
@@ -726,7 +768,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             activity?.SetTag(HonuaTelemetry.Tags.LayerId, layerId);
 
             var resolvedFeature = await OgcFeatureIdentifierResolver.ResolveAsync(
-                _featureReader,
+                handler._featureReader,
                 _queryProcessor,
                 snapshot,
                 publication,
@@ -936,7 +978,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 // the merged Feature's WKB cannot tell us whether geometry actually changed.
                 // Thread patchRequest.HasGeometry through as an explicit override so the
                 // outbox payload tracks the request's intent rather than the preserved WKB.
-                var editResult = await ExecuteEditAsync(
+                var editResult = await handler.ExecuteEditAsync(
                     context,
                     layerId,
                     resource,
@@ -971,14 +1013,14 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                         context, updateResult, "An error occurred while patching the feature.");
                 }
 
-                var updated = await _featureReader.GetAsync(layerId, objectId, cancellationToken);
+                var updated = await handler._featureReader.GetAsync(layerId, objectId, cancellationToken);
                 if (!updated.HasValue)
                 {
                     return StandardErrorHelpers.CreateInternalServerError(context, "Updated feature could not be reloaded.");
                 }
 
                 var responseFeature = await OgcFeaturesResponseHelpers.LoadFeatureForResponseAsync(
-                    _featureReader,
+                    handler._featureReader,
                     layerId,
                     resource,
                     objectId,

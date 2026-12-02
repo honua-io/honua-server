@@ -72,6 +72,20 @@ internal sealed partial class OgcFeaturesCrudHandler(
                 return StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' has no storage binding.");
             }
 
+            var handler = this;
+            if (ManagedWriteStorage.SourceTableOf(snapshot, publication) is not null)
+            {
+                var store = await PublicationEditStore.ResolveSourceAsync(context, snapshot, layerValidation.Service,
+                    resource, publication, layerId, cancellationToken).ConfigureAwait(false);
+                if (store is null)
+                {
+                    return PublicationEditStore.Refusal(context);
+                }
+
+                handler = new OgcFeaturesCrudHandler(
+                    dependencies with { FeatureReader = store.Reader, FeatureWriter = store.Writer }, _logger);
+            }
+
             using var activity = HonuaTelemetry.ActivitySource.StartActivity(
                 HonuaTelemetry.Activities.FeatureEdit, ActivityKind.Internal);
             activity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.OgcFeatures);
@@ -117,7 +131,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
             var feature = buildResult.Feature
                 ?? throw new InvalidOperationException("Feature build result was missing the feature payload.");
 
-            var editResult = await ExecuteEditAsync(
+            var editResult = await handler.ExecuteEditAsync(
                 context,
                 layerId,
                 resource,
@@ -141,14 +155,14 @@ internal sealed partial class OgcFeaturesCrudHandler(
                 return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while creating the feature.");
             }
 
-            var created = await _featureReader.GetAsync(layerId, createResult.ObjectId.Value, cancellationToken);
+            var created = await handler._featureReader.GetAsync(layerId, createResult.ObjectId.Value, cancellationToken);
             if (!created.HasValue)
             {
                 return StandardErrorHelpers.CreateInternalServerError(context, "Created feature could not be reloaded.");
             }
 
             var responseFeature = await OgcFeaturesResponseHelpers.LoadFeatureForResponseAsync(
-                _featureReader,
+                handler._featureReader,
                 layerId,
                 resource,
                 createResult.ObjectId.Value,
@@ -237,6 +251,20 @@ internal sealed partial class OgcFeaturesCrudHandler(
                 return StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' has no storage binding.");
             }
 
+            var handler = this;
+            if (ManagedWriteStorage.SourceTableOf(snapshot, publication) is not null)
+            {
+                var store = await PublicationEditStore.ResolveSourceAsync(context, snapshot, layerValidation.Service,
+                    resource, publication, layerId, cancellationToken).ConfigureAwait(false);
+                if (store is null)
+                {
+                    return PublicationEditStore.Refusal(context);
+                }
+
+                handler = new OgcFeaturesCrudHandler(
+                    dependencies with { FeatureReader = store.Reader, FeatureWriter = store.Writer }, _logger);
+            }
+
             using var activity = HonuaTelemetry.ActivitySource.StartActivity(
                 HonuaTelemetry.Activities.FeatureEdit, ActivityKind.Internal);
             activity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.OgcFeatures);
@@ -244,7 +272,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
             activity?.SetTag(HonuaTelemetry.Tags.LayerId, layerId);
 
             var resolvedFeature = await OgcFeatureIdentifierResolver.ResolveAsync(
-                _featureReader,
+                handler._featureReader,
                 _queryProcessor,
                 snapshot,
                 publication,
@@ -302,7 +330,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
                 expectedStateToken = FeatureStateToken.FromReadSnapshot(existing);
             }
 
-            var editResult = await ExecuteEditAsync(
+            var editResult = await handler.ExecuteEditAsync(
                 context,
                 layerId,
                 resource,

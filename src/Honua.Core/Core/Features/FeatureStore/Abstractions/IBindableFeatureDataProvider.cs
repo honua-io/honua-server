@@ -7,5 +7,7 @@ namespace Honua.Core.Features.FeatureStore.Abstractions;
 
 public interface IBindableFeatureDataProvider
 {
+    IFeatureWriter? CreateWriterForBinding(FeatureProviderBinding binding) => null;
+
     IFeatureReader CreateReaderForBinding(FeatureProviderBinding binding);
 }

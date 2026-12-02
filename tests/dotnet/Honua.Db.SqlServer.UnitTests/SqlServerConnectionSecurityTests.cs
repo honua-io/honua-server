@@ -20,6 +20,25 @@ public sealed class SqlServerConnectionSecurityTests
         Assert.Equal(SqlConnectionEncryptOption.Mandatory, builder.Encrypt);
     }
 
+    [Theory]
+    [InlineData("TrustServerCertificate=true")]
+    [InlineData("HostNameInCertificate=other.example")]
+    [InlineData("ServerCertificate=/tmp/untrusted.pem")]
+    public void RequireEncryption_RejectsCertificateOverrides(string option)
+    {
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            SqlServerConnectionSecurity.RequireEncryption($"Server=sql.example;Password=sensitive;{option}"));
+        Assert.DoesNotContain("sensitive", error.ToString());
+        Assert.DoesNotContain(option, error.ToString());
+    }
+
+    [Fact]
+    public void RequireEncryption_PreservesStrictMode()
+    {
+        var secured = SqlServerConnectionSecurity.RequireEncryption("Server=sql.example;Encrypt=Strict");
+        Assert.Equal(SqlConnectionEncryptOption.Strict, new SqlConnectionStringBuilder(secured).Encrypt);
+    }
+
     [Fact]
     public void RequireEncryption_PreservesExplicitCertificateValidationPolicy()
     {

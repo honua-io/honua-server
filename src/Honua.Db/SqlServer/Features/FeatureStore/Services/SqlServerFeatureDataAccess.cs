@@ -32,6 +32,12 @@ internal sealed class SqlServerFeatureDataAccess
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
+    internal bool EditingEnabled => _options.Value.EnableTransactionalEditing;
+    internal int CommandTimeout => _options.Value.CommandTimeoutSeconds;
+
+    internal Task<SqlConnection> OpenConnectionAsync(DataConnection connection, CancellationToken cancellationToken)
+        => _connectionFactory.OpenAsync(connection, cancellationToken);
+
     public async Task<ImmutableArray<Feature>> ExecuteSelectAsync(
         SqlServerLayerMapping mapping,
         ParameterizedQuery query,
@@ -84,8 +90,8 @@ internal sealed class SqlServerFeatureDataAccess
         }
         catch (Exception ex) when (ex is DbException or TimeoutException)
         {
-            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-            SqlServerFeatureLog.QueryFailed(_logger, "select", mapping.LayerId, ex);
+            activity?.SetStatus(ActivityStatusCode.Error);
+            SqlServerFeatureLog.QueryFailed(_logger, "select", mapping.LayerId);
             throw WrapException(mapping.LayerId, "select", ex);
         }
     }
@@ -141,7 +147,7 @@ internal sealed class SqlServerFeatureDataAccess
                 OpenConnection = ct => _connectionFactory.OpenAsync(context.DataConnection, ct),
                 CreateCommand = conn => CreateCommand(conn, context.Query),
                 Execute = execute,
-                LogFailure = ex => SqlServerFeatureLog.QueryFailed(_logger, context.Operation, context.Mapping.LayerId, ex),
+                LogFailure = _ => SqlServerFeatureLog.QueryFailed(_logger, context.Operation, context.Mapping.LayerId),
                 WrapException = ex => WrapException(context.Mapping.LayerId, context.Operation, ex),
             },
             cancellationToken);
@@ -150,9 +156,9 @@ internal sealed class SqlServerFeatureDataAccess
         => ex switch
         {
             TimeoutException => new TimeoutException(
-                $"SQL Server {operationType} query timed out for layer {layerId}.", ex),
+                $"SQL Server {operationType} query timed out for layer {layerId}."),
             _ => new InvalidOperationException(
-                $"SQL Server {operationType} query failed for layer {layerId}.", ex)
+                $"SQL Server {operationType} query failed for layer {layerId}.")
         };
 
     private SqlCommand CreateCommand(SqlConnection connection, ParameterizedQuery query)

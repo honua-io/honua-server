@@ -13,7 +13,7 @@ using Honua.Protocols.Ogc.Common;
 
 namespace Honua.Protocols.Ogc.Api.Features;
 
-internal sealed class OgcFeaturesCrudDependencies
+internal sealed record OgcFeaturesCrudDependencies
 {
     public OgcFeaturesCrudDependencies(
         IFeatureReader featureReader,
@@ -39,8 +39,8 @@ internal sealed class OgcFeaturesCrudDependencies
         MutationEventService = mutationEventService ?? throw new ArgumentNullException(nameof(mutationEventService));
     }
 
-    public IFeatureReader FeatureReader { get; }
-    public IFeatureWriter FeatureWriter { get; }
+    public IFeatureReader FeatureReader { get; init; }
+    public IFeatureWriter FeatureWriter { get; init; }
     public ICrsRegistry CrsRegistry { get; }
     public OgcFeaturesGeometryServices GeometryServices { get; }
     public IEditParameterAdapter<OgcFeaturesEditRequest> EditParameterAdapter { get; }

@@ -86,7 +86,7 @@
     <!-- Program registers Postgres services via AddPostgreSqlServices -->
     <ProjectReference Include="..\Honua.Db\Postgres\Honua.Postgres.csproj" />
     <ProjectReference Include="..\Honua.Db\DuckDB\Honua.DuckDB.csproj" Condition="'$(HonuaStoreProfile)' == 'full'" />
-    <ProjectReference Include="..\Honua.Db\SqlServer\Honua.SqlServer.csproj" Condition="'$(HonuaStoreProfile)' == 'full'" />
+    <ProjectReference Include="..\Honua.Db\SqlServer\Honua.SqlServer.csproj" Condition="'$(HonuaIncludeSqlServer)' == 'true'" />
     <ProjectReference Include="..\Honua.Db\MySql\Honua.MySql.csproj" Condition="'$(HonuaStoreProfile)' == 'full'" />
     <ProjectReference Include="..\Honua.Db\Redshift\Honua.Redshift.csproj" Condition="'$(HonuaStoreProfile)' == 'full'" />
     <ProjectReference Include="..\Honua.Db\GeoServicesRest\Honua.GeoServicesRest.csproj" Condition="'$(HonuaStoreProfile)' == 'full'" />

@@ -69,7 +69,7 @@ internal static partial class RelationalFeatureStoreHelpers
         }
         catch (Exception ex) when (ex is DbException or TimeoutException)
         {
-            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+            activity?.SetStatus(ActivityStatusCode.Error);
             request.LogFailure(ex);
             throw request.WrapException(ex);
         }

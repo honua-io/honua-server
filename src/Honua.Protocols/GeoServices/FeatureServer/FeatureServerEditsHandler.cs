@@ -268,9 +268,20 @@ internal sealed partial class FeatureServerEditsHandler(
                 }
             }
 
-            if (FeatureServerEditRefusals.ForSourceTable(httpContext, snapshot, publication) is { } sourceTableRefusal)
+            var handler = this;
+            if (ManagedWriteStorage.SourceTableOf(snapshot, publication) is not null)
             {
-                return sourceTableRefusal;
+                var store = ambientTransaction is null
+                    ? await PublicationEditStore.ResolveSourceAsync(httpContext, snapshot, service, resource,
+                        publication, storageLayerId.Value, cancellationToken).ConfigureAwait(false)
+                    : null;
+                if (store is null)
+                {
+                    return PublicationEditStore.Refusal(httpContext);
+                }
+
+                handler = new FeatureServerEditsHandler(
+                    dependencies with { FeatureReader = store.Reader, FeatureWriter = store.Writer }, _logger);
             }
 
             // Resolve the authenticated principal once so owner-based edit policies
@@ -347,7 +358,7 @@ internal sealed partial class FeatureServerEditsHandler(
             FeatureEditResult editResult;
             for (var attempt = 0; ; attempt++)
             {
-                editContext = await ProcessEditOperationsAsync(
+                editContext = await handler.ProcessEditOperationsAsync(
                     request,
                     new EditTarget
                     {
@@ -368,7 +379,7 @@ internal sealed partial class FeatureServerEditsHandler(
                     return CreateRollbackResponse(editContext, serviceId, layerId);
                 }
 
-                editResult = await ExecuteEdits(
+                editResult = await handler.ExecuteEdits(
                     storageLayerId.Value,
                     resource,
                     editContext,

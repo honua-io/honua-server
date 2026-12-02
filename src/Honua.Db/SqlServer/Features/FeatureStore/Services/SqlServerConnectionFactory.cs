@@ -61,6 +61,12 @@ internal sealed class SqlServerConnectionFactory : ISqlServerConnectionFactory
 
     private async Task<string?> ResolveConnectionStringAsync(DataConnection? dataConnection, CancellationToken cancellationToken)
     {
+        if (dataConnection is { IsActive: false } ||
+            (dataConnection?.SecretRef is not null && (_connectionResolver is null || dataConnection.ConnectionId == Guid.Empty)))
+        {
+            throw new InvalidOperationException("The bound SQL Server connection is unavailable.");
+        }
+
         if (dataConnection is { ConnectionId: var id } && id != Guid.Empty && _connectionResolver is not null)
         {
             return await _connectionResolver.ResolveConnectionStringAsync(id, cancellationToken).ConfigureAwait(false);
@@ -69,6 +75,11 @@ internal sealed class SqlServerConnectionFactory : ISqlServerConnectionFactory
         if (dataConnection is { ConnectionString.Length: > 0 } provided && !provided.IsEncrypted)
         {
             return provided.ConnectionString;
+        }
+
+        if (dataConnection is not null)
+        {
+            throw new InvalidOperationException("The bound SQL Server connection could not be resolved.");
         }
 
         return _options.Value.ConnectionString;
