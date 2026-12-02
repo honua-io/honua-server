@@ -303,12 +303,24 @@ public sealed partial class DatabaseMigrationTests
               }
             },
             {
+              "metadata": { "id": "storage-mixed", "name": "storage-mixed" },
+              "resourceId": "res-mixed",
+              "connectionId": null,
+              "storageType": "relational-table",
+              "locator": "features",
+              "storageLayerId": 5,
+              "options": {
+                "schemaName": "public",
+                "managedStore": "true"
+              }
+            },
+            {
               "metadata": { "id": "storage-source", "name": "storage-source", "title": "public.features" },
               "resourceId": "res-source",
               "connectionId": "conn-user",
               "storageType": "relational-table",
               "locator": "public.features",
-              "storageLayerId": 5,
+              "storageLayerId": 6,
               "options": {
                 "schemaName": "public",
                 "tableName": "features",
@@ -361,10 +373,13 @@ public sealed partial class DatabaseMigrationTests
             "SELECT document -> 'storageBindings' -> 3 ->> 'locator' FROM custom_registry.metadata_v2_snapshots WHERE environment = 'default' AND revision = 1;"))
             .Should().Be("custom_registry.features");
         (await ScalarAsync(connection,
-            "SELECT document -> 'storageBindings' -> 4 ->> 'locator' FROM custom_registry.metadata_v2_snapshots WHERE environment = 'default' AND revision = 1;"))
+            "SELECT document -> 'storageBindings' -> 4 -> 'options' ->> 'schemaName' FROM custom_registry.metadata_v2_snapshots WHERE environment = 'default' AND revision = 1;"))
+            .Should().Be("custom_registry");
+        (await ScalarAsync(connection,
+            "SELECT document -> 'storageBindings' -> 5 ->> 'locator' FROM custom_registry.metadata_v2_snapshots WHERE environment = 'default' AND revision = 1;"))
             .Should().Be("public.features", "source-backed bindings must not be rewritten");
         (await ScalarAsync(connection,
-            "SELECT document -> 'storageBindings' -> 4 -> 'options' ->> 'schemaName' FROM custom_registry.metadata_v2_snapshots WHERE environment = 'default' AND revision = 1;"))
+            "SELECT document -> 'storageBindings' -> 5 -> 'options' ->> 'schemaName' FROM custom_registry.metadata_v2_snapshots WHERE environment = 'default' AND revision = 1;"))
             .Should().Be("public");
         await AssertRewrittenMetadataSidecarAndEtagsAsync(connection);
     }

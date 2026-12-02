@@ -7,8 +7,8 @@
 -- storageBindings JSON and metadata_v2_storage_bindings_idx sidecar rows.
 -- Rewrite only managed-store feature bindings (connectionId absent, sourceBacked not true,
 -- carrying the shared features discriminator or managedStore marker) to the configured schema,
--- normalizing quoted/whitespace locators and both schemaName/tableName and schema/table option
--- aliases, and rotate snapshot and current ETags so pre-migration writes are rejected.
+-- resolving effective schema and table across options and locator (matching runtime precedence),
+-- and rotate snapshot and current ETags so pre-migration writes are rejected.
 -- honua:migration-phase contract
 -- honua:compatibility-review reason=nodes on a non-default schema already write $HonuaSchema$.features; old nodes must be drained before persisted snapshots are repointed
 
@@ -49,24 +49,32 @@ BEGIN
                                      AND lower(coalesce(b.elem -> 'options' ->> 'layerDiscriminatorColumn', '')) = 'layer_id'
                                  )
                              )
-                             AND (
-                                 (
-                                     btrim(coalesce(b.elem ->> 'locator', '')) !~ '[:/]'
-                                     AND btrim(coalesce(b.elem ->> 'locator', '')) ~* %4$L
-                                 )
-                                 OR (
-                                     btrim(coalesce(
-                                         nullif(b.elem -> 'options' ->> 'tableName', ''),
-                                         nullif(b.elem -> 'options' ->> 'table', ''),
+                             AND coalesce(
+                                 nullif(btrim(b.elem -> 'options' ->> 'tableName'), ''),
+                                 nullif(btrim(b.elem -> 'options' ->> 'table'), ''),
+                                 CASE
+                                     WHEN btrim(coalesce(b.elem ->> 'locator', '')) <> ''
+                                      AND btrim(coalesce(b.elem ->> 'locator', '')) !~ '[:/]'
+                                     THEN btrim(regexp_replace(btrim(b.elem ->> 'locator'), '^.*\.', ''))
+                                     ELSE NULL
+                                 END,
+                                 ''
+                             ) ~* %6$L
+                             AND coalesce(
+                                 nullif(btrim(b.elem -> 'options' ->> 'schemaName'), ''),
+                                 nullif(btrim(b.elem -> 'options' ->> 'schema'), ''),
+                                 CASE
+                                     WHEN btrim(coalesce(b.elem ->> 'locator', '')) !~ '[:/]'
+                                      AND position('.' in btrim(coalesce(b.elem ->> 'locator', ''))) > 0
+                                     THEN btrim(regexp_replace(
+                                         regexp_replace(btrim(b.elem ->> 'locator'), '\.[^.]+$', ''),
+                                         '^.*\.',
                                          ''
-                                     )) ~* %6$L
-                                     AND btrim(coalesce(
-                                         nullif(b.elem -> 'options' ->> 'schemaName', ''),
-                                         nullif(b.elem -> 'options' ->> 'schema', ''),
-                                         ''
-                                     )) ~* %5$L
-                                 )
-                             )
+                                     ))
+                                     ELSE NULL
+                                 END,
+                                 ''
+                             ) ~* %5$L
                             THEN
                                 (
                                     CASE
