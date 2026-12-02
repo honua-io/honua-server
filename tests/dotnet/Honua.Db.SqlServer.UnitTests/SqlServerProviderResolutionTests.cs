@@ -163,8 +163,14 @@ public class SqlServerProviderResolutionTests
     {
         var binding = new DataConnection
         {
-            ConnectionId = Guid.NewGuid(), Provider = DataProviderNames.SqlServer, SecretType = "aws",
-            Name = "rds", Host = "db.example", Port = 1433, DatabaseName = "spatial", Username = "reader"
+            ConnectionId = Guid.NewGuid(),
+            Provider = DataProviderNames.SqlServer,
+            SecretType = "aws",
+            Name = "rds",
+            Host = "db.example",
+            Port = 1433,
+            DatabaseName = "spatial",
+            Username = "reader"
         };
         var resolver = Substitute.For<ISecureConnectionResolver>();
         var failure = new InvalidOperationException("Private endpoint unavailable.");
