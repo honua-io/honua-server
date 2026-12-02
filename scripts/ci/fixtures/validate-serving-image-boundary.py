@@ -85,13 +85,31 @@ assert_rejected(
 assert_rejected(base | {"/usr/lib/libgeos_c.so.1": b"fixture"}, "native GDAL/PROJ/GEOS library")
 assert_rejected(base | {"/app/Honua.Server.dll": b"fixture"}, "managed server entrypoint")
 assert_rejected(base | {"/opt/Honua.Server.dll": b"fixture"}, "managed server entrypoint")
+assert_rejected(base | {"/app/Oracle.ManagedDataAccess.dll": b"fixture"}, "proprietary Oracle assembly")
+assert_rejected(base | {"/app/Oracle.ManagedDataAccess.Core.dll": b"fixture"}, "proprietary Oracle assembly")
+assert_rejected(base | {"/app/Honua.Oracle.dll": b"fixture"}, "proprietary Oracle assembly")
+assert_rejected(
+    base | {"/app/Honua.Server.deps.json": b'{"libraries":{"Oracle.ManagedDataAccess.Core/23.9.1":{}}}'},
+    "forbidden proprietary Oracle package 'Oracle.ManagedDataAccess.Core'",
+)
+assert_rejected(
+    base | {"/app/Honua.Server.deps.json": b'{"libraries":{"Honua.Oracle/1.0.0":{}}}'},
+    "forbidden proprietary Oracle package 'Honua.Oracle'",
+)
 
-# JIT must carry the managed server while retaining the same native-library ban.
+# JIT must carry the managed server while retaining the same native-library and Oracle bans.
 jit_base = base | {"/app/Honua.Server.dll": b"managed server"}
 assert not MODULE.scan_rootfs(rootfs(jit_base), "/app/Honua.Server", "jit")
 assert "JIT managed server assembly is missing" in MODULE.scan_rootfs(rootfs(base), "/app/Honua.Server", "jit")
 assert any("native GDAL/PROJ/GEOS library" in violation for violation in MODULE.scan_rootfs(
     rootfs(jit_base | {"/usr/lib/libgdal.so.36": b"fixture"}), "/app/Honua.Server", "jit"))
+assert any("proprietary Oracle assembly" in violation for violation in MODULE.scan_rootfs(
+    rootfs(jit_base | {"/app/Oracle.ManagedDataAccess.dll": b"fixture"}), "/app/Honua.Server", "jit"))
+assert any("forbidden proprietary Oracle package 'Oracle.ManagedDataAccess.Core'" in violation for violation in MODULE.scan_rootfs(
+    rootfs(jit_base | {"/app/Honua.Server.deps.json": b'{"libraries":{"Oracle.ManagedDataAccess.Core/23.9.1":{}}}'}),
+    "/app/Honua.Server",
+    "jit",
+))
 
 # Verify actual Docker metadata as well as rootfs contents. JIT launches the
 # managed assembly; NativeAOT must continue to reject that launch command.

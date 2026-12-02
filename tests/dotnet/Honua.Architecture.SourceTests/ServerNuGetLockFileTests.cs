@@ -38,6 +38,22 @@ public sealed class ServerNuGetLockFileTests
     }
 
     [ArchitectureTest]
+    public void ShippedServerLocks_ExcludeProprietaryOraclePackages()
+    {
+        foreach (var (variant, runtime) in Locks())
+        {
+            var packageNames = LockTargets(variant, runtime)
+                .SelectMany(target => target.Value.EnumerateObject().Select(package => package.Name))
+                .ToList();
+
+            packageNames.Should().NotContain(
+                name => name.StartsWith("Oracle.ManagedDataAccess", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("Honua.Oracle", StringComparison.OrdinalIgnoreCase),
+                $"{variant} {runtime} must remain free of proprietary Oracle packages by default");
+        }
+    }
+
+    [ArchitectureTest]
     public void LockedVersions_MatchDirectoryPackagesProps()
     {
         var central = CentralVersions();
