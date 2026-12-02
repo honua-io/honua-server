@@ -26,39 +26,28 @@ public sealed class FileBackedLicenseServiceAlertsAndHotReloadTests
         var initial = LicenseTestSupport.CreateSignedLicense(HonuaEdition.Pro, start.AddDays(20));
         var renewedExpiry = start.AddDays(90);
         var renewed = LicenseTestSupport.CreateSignedLicense(HonuaEdition.Pro, renewedExpiry);
-        var directory = Directory.CreateTempSubdirectory();
-        var path = Path.Join(directory.FullName, "license.honua-license.json");
+        var alerts = new RecordingLicenseAlertNotifier();
+        var logs = new ConcurrentQueue<LogEntry>();
+        using var dir = new TempLicenseFileFixture(initial.LicenseData);
+        using var service = CreateService(new LicenseTestServiceSpec
+        {
+            Options = CreateProFileOptions(dir.Path, initial.PublicKeySetting, graceHours: 24),
+            Clock = clock,
+            Logger = CreateRecordingLogger(logs),
+            AlertNotifier = alerts,
+        });
+
+        await service.StartAsync(CancellationToken.None);
         try
         {
-            await File.WriteAllBytesAsync(path, initial.LicenseData);
-            var alerts = new RecordingLicenseAlertNotifier();
-            var logs = new ConcurrentQueue<LogEntry>();
-            using var service = CreateService(new LicenseTestServiceSpec
-            {
-                Options = CreateProFileOptions(path, initial.PublicKeySetting, graceHours: 24),
-                Clock = clock,
-                Logger = CreateRecordingLogger(logs),
-                AlertNotifier = alerts,
-            });
-
-            await service.StartAsync(CancellationToken.None);
-            try
-            {
-                await VerifyMissingFileGraceAndRecoveryAsync(
-                    service,
-                    new MissingFileRenewalContext(path, renewed.LicenseData, clock));
-                service.GetSnapshot().ExpiresAt.Should().Be(renewedExpiry);
-                logs.Should().Contain(entry => entry.EventId == 10021 && entry.Level == LogLevel.Information);
-                await WaitUntilAsync(() => alerts.Events.Any(e => e.Kind == LicenseAlertKind.GraceRecovered));
-            }
-            finally
-            {
-                await service.StopAsync(CancellationToken.None);
-            }
+            await VerifyMissingFileGraceAndRecoveryAsync(service, new MissingFileRenewalContext(dir.Path, renewed.LicenseData, clock));
+            service.GetSnapshot().ExpiresAt.Should().Be(renewedExpiry);
+            logs.Should().Contain(entry => entry.EventId == 10021 && entry.Level == LogLevel.Information);
+            await WaitUntilAsync(() => alerts.Events.Any(e => e.Kind == LicenseAlertKind.GraceRecovered));
         }
         finally
         {
-            directory.Delete(recursive: true);
+            await service.StopAsync(CancellationToken.None);
         }
     }
 
@@ -190,5 +179,20 @@ public sealed class FileBackedLicenseServiceAlertsAndHotReloadTests
         var tempPath = Path.Join(directory, "license.renewed.tmp");
         await File.WriteAllBytesAsync(tempPath, data);
         File.Move(tempPath, path, overwrite: true);
+    }
+
+    private sealed class TempLicenseFileFixture : IDisposable
+    {
+        private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory();
+
+        public TempLicenseFileFixture(byte[] initialData)
+        {
+            Path = System.IO.Path.Join(_directory.FullName, "license.honua-license.json");
+            File.WriteAllBytes(Path, initialData);
+        }
+
+        public string Path { get; }
+
+        public void Dispose() => _directory.Delete(recursive: true);
     }
 }

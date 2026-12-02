@@ -41,30 +41,15 @@ internal sealed partial class FileBackedLicenseService :
         ILogger<FileBackedLicenseService> logger,
         IEnumerable<ILicenseContentSecretResolver>? secretResolvers = null,
         TimeProvider? timeProvider = null)
-        : this(options, verifier, new LicenseServiceCollaborators
-        {
-            Logger = logger,
-            SecretResolvers = secretResolvers,
-            TimeProvider = timeProvider,
-        })
-    {
-    }
-
-    internal FileBackedLicenseService(
-        IOptions<LicenseOptions> options,
-        IEd25519Verifier verifier,
-        LicenseServiceCollaborators collaborators)
     {
         _options = options;
         _verifier = verifier;
-        _logger = collaborators.Logger;
-        _timeProvider = collaborators.TimeProvider ?? TimeProvider.System;
-        _alertNotifier = collaborators.AlertNotifier;
-        _optionsMonitor = collaborators.OptionsMonitor;
+        _logger = logger;
+        _timeProvider = timeProvider ?? TimeProvider.System;
         _expiryTimer = _timeProvider.CreateTimer(_ => GetSnapshot(), null,
             Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-        _secretResolvers = collaborators.SecretResolvers as IReadOnlyList<ILicenseContentSecretResolver>
-            ?? collaborators.SecretResolvers?.ToArray()
+        _secretResolvers = secretResolvers as IReadOnlyList<ILicenseContentSecretResolver>
+            ?? secretResolvers?.ToArray()
             ?? [];
         _snapshot = CreateCommunitySnapshot(
             LicenseValidationState.NoLicenseConfigured,
@@ -143,7 +128,7 @@ internal sealed partial class FileBackedLicenseService :
     public LicenseSnapshot GetSnapshot()
     {
         LicenseAlertEvent? transitionAlert = null;
-        IReadOnlyList<LicenseAlertEvent> warningAlerts = [];
+        List<LicenseAlertEvent>? warningAlerts = null;
         LicenseSnapshot snapshot;
         lock (_runtimeLock)
         {
@@ -557,28 +542,31 @@ internal sealed partial class FileBackedLicenseService :
         // The issue time is the license's not-before: one dated beyond clock skew was not issued yet.
         if (payload.IssuedAt!.Value > now + IssuedAtClockSkew)
         {
-            var minorSkewTolerance = context.Options.GetMinorClockSkewGraceTolerance();
-            var failureKind = minorSkewTolerance > IssuedAtClockSkew && payload.IssuedAt.Value <= now + minorSkewTolerance
-                ? LicenseValidationFailureKind.MinorClockSkew
-                : LicenseValidationFailureKind.HardFailure;
-            return CreateInvalidResult(LicenseValidationState.Malformed, "issued-in-future", payload, context.KeyId, context.Edition) with
-            {
-                FailureKind = failureKind,
-            };
+            return CreateIssuedInFutureResult(payload, context, now);
         }
 
         var snapshot = CreateSnapshot(
-            context.Edition,
-            isValid: true,
-            LicenseValidationState.Valid,
-            NextSnapshotVersion(),
-            payload,
-            context.KeyId) with
+            context.Edition, isValid: true, LicenseValidationState.Valid,
+            NextSnapshotVersion(), payload, context.KeyId) with
         {
             LastVerifiedAt = now,
         };
-
         return new LicenseValidationResult(snapshot, "valid", LicenseValidationFailureKind.None);
+    }
+
+    private LicenseValidationResult CreateIssuedInFutureResult(
+        SignedLicensePayload payload,
+        VerifiedPayloadContext context,
+        DateTimeOffset now)
+    {
+        var minorSkewTolerance = context.Options.GetMinorClockSkewGraceTolerance();
+        var failureKind = minorSkewTolerance > IssuedAtClockSkew && payload.IssuedAt!.Value <= now + minorSkewTolerance
+            ? LicenseValidationFailureKind.MinorClockSkew
+            : LicenseValidationFailureKind.HardFailure;
+        return CreateInvalidResult(LicenseValidationState.Malformed, "issued-in-future", payload, context.KeyId, context.Edition) with
+        {
+            FailureKind = failureKind,
+        };
     }
 
     private static bool TryValidatePayload(
@@ -749,7 +737,7 @@ internal sealed partial class FileBackedLicenseService :
     private void PublishSnapshot(LicenseSnapshot snapshot)
     {
         LicenseAlertEvent? recoveryAlert = null;
-        IReadOnlyList<LicenseAlertEvent> warningAlerts = [];
+        List<LicenseAlertEvent>? warningAlerts = null;
         lock (_runtimeLock)
         {
             if (_disposed)

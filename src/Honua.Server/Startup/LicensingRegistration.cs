@@ -89,17 +89,7 @@ internal static class LicensingRegistration
 #endif
 
         services.TryAddSingleton<ILicenseAlertNotifier, Honua.Alerts.Ops.OpsLicenseAlertNotifier>();
-        services.AddSingleton(sp => new FileBackedLicenseService(
-            sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<LicenseOptions>>(),
-            sp.GetRequiredService<IEd25519Verifier>(),
-            new LicenseServiceCollaborators
-            {
-                Logger = sp.GetRequiredService<ILogger<FileBackedLicenseService>>(),
-                SecretResolvers = sp.GetServices<ILicenseContentSecretResolver>(),
-                TimeProvider = sp.GetService<TimeProvider>(),
-                AlertNotifier = sp.GetService<ILicenseAlertNotifier>(),
-                OptionsMonitor = sp.GetService<Microsoft.Extensions.Options.IOptionsMonitor<LicenseOptions>>(),
-            }));
+        services.AddSingleton(CreateFileBackedLicenseService);
         services.AddSingleton<ILicenseOperationPolicy>(sp =>
             sp.GetRequiredService<FileBackedLicenseService>());
         services.AddSingleton<ILicenseEntitlementService>(sp =>
@@ -111,6 +101,19 @@ internal static class LicensingRegistration
         services.AddHostedService(sp =>
             sp.GetRequiredService<FileBackedLicenseService>());
     }
+
+    private static FileBackedLicenseService CreateFileBackedLicenseService(IServiceProvider sp)
+        => new(
+            sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<LicenseOptions>>(),
+            sp.GetRequiredService<IEd25519Verifier>(),
+            new LicenseServiceCollaborators
+            {
+                Logger = sp.GetRequiredService<ILogger<FileBackedLicenseService>>(),
+                SecretResolvers = sp.GetServices<ILicenseContentSecretResolver>(),
+                TimeProvider = sp.GetService<TimeProvider>(),
+                AlertNotifier = sp.GetService<ILicenseAlertNotifier>(),
+                OptionsMonitor = sp.GetService<Microsoft.Extensions.Options.IOptionsMonitor<LicenseOptions>>(),
+            });
 
     // The dev-grant guard applies in every mode, including Disabled, and allows only the
     // Development and Test environments so a renamed production environment cannot use it.
