@@ -80,7 +80,7 @@ public sealed partial class StudioAiProxyServiceTests
                 new StudioAiToolDefinition
                 {
                     Name = "add_layer",
-                    InputSchema = JsonDocument.Parse("{}").RootElement.Clone(),
+                    InputSchema = JsonElement.Parse("{}"),
                 },
             ],
         });
