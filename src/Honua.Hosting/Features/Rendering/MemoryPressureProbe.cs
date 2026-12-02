@@ -71,19 +71,9 @@ internal sealed class GcMemoryPressureProbe : IMemoryPressureProbe
     }
 
     private MemoryPressureSnapshot SampleLive()
-    {
-        if (TryReadCgroupV2(_cgroupRoot, out var cgroupV2))
-        {
-            return cgroupV2;
-        }
-
-        if (TryReadCgroupV1(_cgroupRoot, out var cgroupV1))
-        {
-            return cgroupV1;
-        }
-
-        return SampleProcessFallback();
-    }
+        => ReadCgroupV2(_cgroupRoot)
+            ?? ReadCgroupV1(_cgroupRoot)
+            ?? SampleProcessFallback();
 
     private static MemoryPressureSnapshot SampleProcessFallback()
     {
@@ -93,75 +83,67 @@ internal sealed class GcMemoryPressureProbe : IMemoryPressureProbe
         return new MemoryPressureSnapshot(currentLoad, gcInfo.TotalAvailableMemoryBytes);
     }
 
-    private static bool TryReadCgroupV2(string root, out MemoryPressureSnapshot snapshot)
+    private static MemoryPressureSnapshot? ReadCgroupV2(string root)
     {
-        snapshot = default;
-        if (!TryReadLimitFile(Path.Combine(root, "memory.max"), out var limitBytes)
-            || !TryReadBytesFile(Path.Combine(root, "memory.current"), out var currentBytes))
+        var limitBytes = ReadLimitFile(Path.Join(root, "memory.max"));
+        var currentBytes = ReadBytesFile(Path.Join(root, "memory.current"));
+        if (limitBytes is null || currentBytes is null)
         {
-            return false;
+            return null;
         }
 
-        var inactiveFile = ReadStatValue(Path.Combine(root, "memory.stat"), "inactive_file");
-        var workingSet = Math.Max(0L, currentBytes - inactiveFile);
-        snapshot = new MemoryPressureSnapshot(workingSet, limitBytes);
-        return true;
+        var inactiveFile = ReadStatValue(Path.Join(root, "memory.stat"), "inactive_file");
+        var workingSet = Math.Max(0L, currentBytes.Value - inactiveFile);
+        return new MemoryPressureSnapshot(workingSet, limitBytes.Value);
     }
 
-    private static bool TryReadCgroupV1(string root, out MemoryPressureSnapshot snapshot)
+    private static MemoryPressureSnapshot? ReadCgroupV1(string root)
     {
-        snapshot = default;
-        var memoryRoot = Path.Combine(root, "memory");
-        if (!TryReadLimitFile(Path.Combine(memoryRoot, "memory.limit_in_bytes"), out var limitBytes)
-            || !TryReadBytesFile(Path.Combine(memoryRoot, "memory.usage_in_bytes"), out var usageBytes))
+        var memoryRoot = Path.Join(root, "memory");
+        var limitBytes = ReadLimitFile(Path.Join(memoryRoot, "memory.limit_in_bytes"));
+        var usageBytes = ReadBytesFile(Path.Join(memoryRoot, "memory.usage_in_bytes"));
+        if (limitBytes is null || usageBytes is null)
         {
-            return false;
+            return null;
         }
 
-        var statPath = Path.Combine(memoryRoot, "memory.stat");
+        var statPath = Path.Join(memoryRoot, "memory.stat");
         var inactiveFile = ReadStatValue(statPath, "total_inactive_file");
         if (inactiveFile <= 0)
         {
             inactiveFile = ReadStatValue(statPath, "inactive_file");
         }
 
-        var workingSet = Math.Max(0L, usageBytes - inactiveFile);
-        snapshot = new MemoryPressureSnapshot(workingSet, limitBytes);
-        return true;
+        var workingSet = Math.Max(0L, usageBytes.Value - inactiveFile);
+        return new MemoryPressureSnapshot(workingSet, limitBytes.Value);
     }
 
-    private static bool TryReadLimitFile(string path, out long limitBytes)
-    {
-        limitBytes = 0;
-        if (!TryReadBytesFile(path, out var parsed) || parsed <= 0 || parsed >= UnlimitedCgroupThresholdBytes)
-        {
-            return false;
-        }
+    private static long? ReadLimitFile(string path)
+        => ReadBytesFile(path) is { } parsed && parsed > 0 && parsed < UnlimitedCgroupThresholdBytes
+            ? parsed
+            : null;
 
-        limitBytes = parsed;
-        return true;
-    }
-
-    private static bool TryReadBytesFile(string path, out long value)
+    private static long? ReadBytesFile(string path)
     {
-        value = 0;
         if (!File.Exists(path))
         {
-            return false;
+            return null;
         }
 
         try
         {
             var raw = File.ReadAllText(path).Trim();
-            return long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out value) && value >= 0;
+            return long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) && value >= 0
+                ? value
+                : null;
         }
         catch (IOException)
         {
-            return false;
+            return null;
         }
         catch (UnauthorizedAccessException)
         {
-            return false;
+            return null;
         }
     }
 
@@ -176,7 +158,7 @@ internal sealed class GcMemoryPressureProbe : IMemoryPressureProbe
         {
             foreach (var line in File.ReadLines(path))
             {
-                if (TryParseStatLine(line, key, out var value))
+                if (ParseStatLine(line, key) is { } value)
                 {
                     return value;
                 }
@@ -192,16 +174,17 @@ internal sealed class GcMemoryPressureProbe : IMemoryPressureProbe
         return 0;
     }
 
-    private static bool TryParseStatLine(string line, string key, out long value)
+    private static long? ParseStatLine(string line, string key)
     {
-        value = 0;
         var span = line.AsSpan().Trim();
         if (!span.StartsWith(key, StringComparison.Ordinal) || span.Length <= key.Length || span[key.Length] != ' ')
         {
-            return false;
+            return null;
         }
 
         var numberSpan = span[(key.Length + 1)..].Trim();
-        return long.TryParse(numberSpan, NumberStyles.Integer, CultureInfo.InvariantCulture, out value) && value >= 0;
+        return long.TryParse(numberSpan, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) && value >= 0
+            ? value
+            : null;
     }
 }
