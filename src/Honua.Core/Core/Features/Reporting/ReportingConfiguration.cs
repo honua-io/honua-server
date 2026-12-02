@@ -34,11 +34,7 @@ public sealed class ReportingNarrativeConfiguration
 
     public bool Enabled { get; set; }
 
-    /// <summary>
-    /// When true, outbound narrative HTTP requests resolve and pin public IP addresses at connect
-    /// time via <see cref="Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector"/>,
-    /// blocking private and loopback destinations.
-    /// </summary>
+    // Opt-in connect-time public IP pinning via PinnedDnsConnector (blocks private/loopback hosts).
     public bool PinOutboundDns { get; set; }
 
     public string Provider { get; set; } = ProviderOpenAi;

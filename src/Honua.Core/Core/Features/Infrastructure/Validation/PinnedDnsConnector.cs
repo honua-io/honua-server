@@ -54,11 +54,8 @@ public sealed class PinnedDnsConnector(
             ConnectCallback = ConnectAsync,
         };
 
-    /// <summary>
-    /// Creates a <see cref="SocketsHttpHandler"/> that disables automatic redirects and proxy
-    /// inheritance without enforcing connect-time DNS pinning (for operator-configured endpoints
-    /// that may target local/private inference hosts).
-    /// </summary>
+    // Disables redirects and proxy inheritance without pinning DNS, for operator-configured endpoints
+    // that may legitimately target local or private inference hosts.
     public static SocketsHttpHandler CreateDirectHandler()
         => new()
         {

@@ -26,11 +26,7 @@ internal sealed class ImageryInferenceOptions
 
     public int TimeoutSeconds { get; set; } = 300;
 
-    /// <summary>
-    /// When true, outbound inference HTTP requests resolve and pin public IP addresses at connect
-    /// time via <see cref="Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector"/>,
-    /// blocking private and loopback destinations.
-    /// </summary>
+    // Opt-in connect-time public IP pinning via PinnedDnsConnector (blocks private/loopback hosts).
     public bool PinOutboundDns { get; set; }
 
     public bool IsConfigured => !string.IsNullOrWhiteSpace(Provider);
