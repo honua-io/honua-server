@@ -15,6 +15,8 @@ public sealed class PostgresMigrationDeadlockRetryTests(PostgresFixture fixture)
 {
     [IntegrationTheory]
     [InlineData(2, PostgresErrorCodes.DeadlockDetected, 3)]
+    [InlineData(2, PostgresErrorCodes.LockNotAvailable, 3)]
+    [InlineData(2, PostgresErrorCodes.SerializationFailure, 3)]
     [InlineData(5, PostgresErrorCodes.DeadlockDetected, 3)]
     [InlineData(5, PostgresErrorCodes.CheckViolation, 1)]
     public async Task RunAsync_DatabaseFailure_RetriesOnlyDeadlocksAndRollsBackFailedAttempts(
@@ -97,6 +99,10 @@ public sealed class PostgresMigrationDeadlockRetryTests(PostgresFixture fixture)
                 IF nextval('"{schema}".attempts') <= limit_value THEN
                     IF sql_state = '40P01' THEN
                         RAISE EXCEPTION 'Controlled database failure' USING ERRCODE = '40P01';
+                    ELSIF sql_state = '55P03' THEN
+                        RAISE EXCEPTION 'Controlled database failure' USING ERRCODE = '55P03';
+                    ELSIF sql_state = '40001' THEN
+                        RAISE EXCEPTION 'Controlled database failure' USING ERRCODE = '40001';
                     ELSE
                         RAISE EXCEPTION 'Controlled database failure' USING ERRCODE = '23514';
                     END IF;

@@ -2300,7 +2300,10 @@ async Task RunDatabaseMigrationsAsync()
 // so the background recovery loop retries connectivity and flips readiness once recovered.
 bool TryEnterDegradedStart(string phase, Exception error, bool migrationsPending, bool schemaGuardPending = false)
 {
-    if (!Honua.Core.Features.Infrastructure.Resilience.StartupDatabaseResilience.IsTransientConnectivityError(error))
+    var isTransient = migrationsPending
+        ? Honua.Core.Features.Infrastructure.Resilience.StartupDatabaseResilience.IsTransientMigrationError(error)
+        : Honua.Core.Features.Infrastructure.Resilience.StartupDatabaseResilience.IsTransientConnectivityError(error);
+    if (!isTransient)
     {
         // Real misconfiguration (bad migration SQL, incompatible PostGIS): never mask it.
         return false;
