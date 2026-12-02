@@ -5,6 +5,7 @@ using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Geoprocessing;
@@ -117,9 +118,9 @@ public sealed class GPServerSecurityHardeningTests
         var ex = new GeoprocessingAdmissionException(
             ExecutionAdmissionOutcome.Throttled,
             ExecutionAdmissionDimension.Rate,
-            retryAfterSeconds: 17,
             policyRef: "rate-limit",
-            message: "Rate limit exceeded.");
+            reason: "Rate limit exceeded.",
+            retryAfterSeconds: 17);
 
         var result = GPServerEndpoints.MapExceptionToResult(context, NullLogger.Instance, "SubmitJob", ex);
         await result.ExecuteAsync(context);
@@ -136,9 +137,9 @@ public sealed class GPServerSecurityHardeningTests
         var ex = new GeoprocessingAdmissionException(
             ExecutionAdmissionOutcome.Denied,
             ExecutionAdmissionDimension.Concurrency,
-            retryAfterSeconds: 30,
             policyRef: "concurrency",
-            message: "Concurrency limit reached.");
+            reason: "Concurrency limit reached.",
+            retryAfterSeconds: 30);
 
         var result = GPServerEndpoints.MapExceptionToResult(context, NullLogger.Instance, "SubmitJob", ex);
         await result.ExecuteAsync(context);
@@ -199,6 +200,7 @@ public sealed class GPServerSecurityHardeningTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
         services.AddSingleton(deps.Validator);
         services.AddSingleton(deps.Routing);
 

@@ -61,7 +61,7 @@ public sealed class GeoJsonArtifactCodecTests
 
         FeatureCollectionArtifact.TryParseJson("{not json", out _, out var err2)
             .Should().BeFalse();
-        err2.Should().Contain("JsonException");
+        err2.Should().Contain("JsonReaderException");
     }
 
     [UnitTest]

@@ -595,6 +595,11 @@ public sealed class GdalMultidimCoverageExecutorTests
                     ETag = "\"etag-1\"",
                 },
                 DeclaredDimensions = new Honua.Core.Features.Geoprocessing.Raster.RasterSourceDimensions(16, 16, 1, 32),
+                SecurityContext = new Honua.Core.Features.Geoprocessing.Raster.RasterSecurityContextReference
+                {
+                    TenantId = "tenant-a",
+                    AuthorizationSnapshotReference = "catalog-registration:1",
+                },
             });
 
         var parameters = new Dictionary<string, string>(StringComparer.Ordinal)

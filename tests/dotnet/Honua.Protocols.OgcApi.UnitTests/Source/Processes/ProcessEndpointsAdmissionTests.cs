@@ -6,6 +6,7 @@ using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Geoprocessing;
@@ -69,9 +70,9 @@ public sealed class ProcessEndpointsAdmissionTests
             .Returns<Task<ExecutionJobRecord>>(_ => throw new GeoprocessingAdmissionException(
                 outcome,
                 ExecutionAdmissionDimension.Rate,
-                retryAfterSeconds: 23,
                 policyRef: "test-policy",
-                message: "Admission rejected."));
+                reason: "Admission rejected.",
+                retryAfterSeconds: 23));
         return jobService;
     }
 
@@ -88,6 +89,7 @@ public sealed class ProcessEndpointsAdmissionTests
         builder.Services.AddHttpClient();
         builder.Services.AddSingleton(catalog);
         builder.Services.AddSingleton(jobService);
+        builder.Services.AddSingleton(Substitute.For<IGeometryService>());
         builder.Services.AddSingleton(Substitute.For<IGeoprocessingJobTerminalService>());
         var app = builder.Build();
         app.MapOgcProcessesProcessEndpoints();

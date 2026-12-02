@@ -50,7 +50,8 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
     {
         var payload = Encoding.UTF8.GetBytes("<script>alert(1)</script>");
         var descriptor = BuildDescriptor("job-1", "text/html", payload);
-        using var context = await ExecuteDownloadAsync(descriptor, new MemoryStream(payload));
+        using var storedStream = new MemoryStream(payload);
+        var context = await ExecuteDownloadAsync(descriptor, storedStream);
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
         context.Response.ContentType.Should().Be("application/octet-stream");
@@ -66,7 +67,8 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
         var original = Encoding.UTF8.GetBytes("valid-raster-bytes");
         var tampered = Encoding.UTF8.GetBytes("corrupted-payload!");
         var descriptor = BuildDescriptor("job-2", "image/tiff", original);
-        using var context = await ExecuteDownloadAsync(descriptor, new MemoryStream(tampered));
+        using var storedStream = new MemoryStream(tampered);
+        var context = await ExecuteDownloadAsync(descriptor, storedStream);
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status500InternalServerError);
         var body = Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray());
@@ -79,7 +81,8 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
     {
         var payload = Encoding.UTF8.GetBytes("non-seekable-geotiff-bytes");
         var descriptor = BuildDescriptor("job-3", "image/tiff", payload);
-        using var context = await ExecuteDownloadAsync(descriptor, new NonSeekableReadStream(payload));
+        using var storedStream = new NonSeekableReadStream(payload);
+        var context = await ExecuteDownloadAsync(descriptor, storedStream);
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
         context.Response.ContentType.Should().Be("image/tiff");
@@ -94,7 +97,7 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
     {
         var payload = Encoding.UTF8.GetBytes("seekable-payload");
         var descriptor = BuildDescriptor("job-4", "image/tiff", payload);
-        var failingStream = new FailingSeekableMemoryStream(payload);
+        await using var failingStream = new FailingSeekableMemoryStream(payload);
 
         var act = async () => await ExecuteDownloadAsync(descriptor, failingStream);
 
@@ -106,7 +109,7 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
         StagedObjectRasterOutputDescriptor descriptor,
         Stream storedStream)
     {
-        var app = BuildDownloadApp(CreateJobService(descriptor), CreateOutputStore(descriptor, storedStream));
+        await using var app = BuildDownloadApp(CreateJobService(descriptor), CreateOutputStore(descriptor, storedStream));
         var endpoint = ((IEndpointRouteBuilder)app).DataSources
             .SelectMany(ds => ds.Endpoints)
             .OfType<RouteEndpoint>()
