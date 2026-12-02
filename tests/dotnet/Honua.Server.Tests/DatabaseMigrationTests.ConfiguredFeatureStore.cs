@@ -291,12 +291,24 @@ public sealed partial class DatabaseMigrationTests
               }
             },
             {
+              "metadata": { "id": "storage-quoted", "name": "storage-quoted" },
+              "resourceId": "res-quoted",
+              "connectionId": null,
+              "storageType": "relational-table",
+              "locator": " \"public\".\"features\" ",
+              "storageLayerId": 4,
+              "options": {
+                "attributesColumn": "attributes",
+                "layerDiscriminatorColumn": "layer_id"
+              }
+            },
+            {
               "metadata": { "id": "storage-source", "name": "storage-source", "title": "public.features" },
               "resourceId": "res-source",
               "connectionId": "conn-user",
               "storageType": "relational-table",
               "locator": "public.features",
-              "storageLayerId": 4,
+              "storageLayerId": 5,
               "options": {
                 "schemaName": "public",
                 "tableName": "features",
@@ -321,6 +333,7 @@ public sealed partial class DatabaseMigrationTests
                 ('default', 1, 'storage-compat', 'res-compat', NULL, 'relational-table', 'public.features'),
                 ('default', 1, 'storage-managed', 'res-managed', NULL, 'relational-table', 'public.features'),
                 ('default', 1, 'storage-alias', 'res-alias', NULL, 'relational-table', 'public.features'),
+                ('default', 1, 'storage-quoted', 'res-quoted', NULL, 'relational-table', ' "public"."features" '),
                 ('default', 1, 'storage-source', 'res-source', 'conn-user', 'relational-table', 'public.features');
             """);
 
@@ -346,9 +359,12 @@ public sealed partial class DatabaseMigrationTests
             .Should().Be("custom_registry");
         (await ScalarAsync(connection,
             "SELECT document -> 'storageBindings' -> 3 ->> 'locator' FROM custom_registry.metadata_v2_snapshots WHERE environment = 'default' AND revision = 1;"))
+            .Should().Be("custom_registry.features");
+        (await ScalarAsync(connection,
+            "SELECT document -> 'storageBindings' -> 4 ->> 'locator' FROM custom_registry.metadata_v2_snapshots WHERE environment = 'default' AND revision = 1;"))
             .Should().Be("public.features", "source-backed bindings must not be rewritten");
         (await ScalarAsync(connection,
-            "SELECT document -> 'storageBindings' -> 3 -> 'options' ->> 'schemaName' FROM custom_registry.metadata_v2_snapshots WHERE environment = 'default' AND revision = 1;"))
+            "SELECT document -> 'storageBindings' -> 4 -> 'options' ->> 'schemaName' FROM custom_registry.metadata_v2_snapshots WHERE environment = 'default' AND revision = 1;"))
             .Should().Be("public");
         await AssertRewrittenMetadataSidecarAndEtagsAsync(connection);
     }
@@ -363,6 +379,9 @@ public sealed partial class DatabaseMigrationTests
             .Should().Be("custom_registry.features");
         (await ScalarAsync(connection,
             "SELECT locator FROM custom_registry.metadata_v2_storage_bindings_idx WHERE storage_binding_id = 'storage-alias';"))
+            .Should().Be("custom_registry.features");
+        (await ScalarAsync(connection,
+            "SELECT locator FROM custom_registry.metadata_v2_storage_bindings_idx WHERE storage_binding_id = 'storage-quoted';"))
             .Should().Be("custom_registry.features");
         (await ScalarAsync(connection,
             "SELECT locator FROM custom_registry.metadata_v2_storage_bindings_idx WHERE storage_binding_id = 'storage-source';"))

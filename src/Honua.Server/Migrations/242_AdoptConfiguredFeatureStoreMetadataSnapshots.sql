@@ -7,8 +7,8 @@
 -- storageBindings JSON and metadata_v2_storage_bindings_idx sidecar rows.
 -- Rewrite only managed-store feature bindings (connectionId absent, sourceBacked not true,
 -- carrying the shared features discriminator or managedStore marker) to the configured schema,
--- covering both schemaName/tableName and schema/table option aliases, and rotate snapshot
--- and current ETags so pre-migration optimistic-concurrency writes are rejected.
+-- normalizing quoted/whitespace locators and both schemaName/tableName and schema/table option
+-- aliases, and rotate snapshot and current ETags so pre-migration writes are rejected.
 -- honua:migration-phase contract
 -- honua:compatibility-review reason=nodes on a non-default schema already write $HonuaSchema$.features; old nodes must be drained before persisted snapshots are repointed
 
@@ -17,6 +17,9 @@ DECLARE
     target_schema text := (SELECT nspname FROM pg_catalog.pg_namespace
         WHERE oid = to_regnamespace('$HonuaSchema$'));
     target_locator text;
+    legacy_locator_pattern constant text := '^([^.:/]+\s*\.\s*)?"?\s*(public|honua)\s*"?\s*\.\s*"?\s*features\s*"?$';
+    legacy_schema_pattern constant text := '^"?\s*(public|honua)\s*"?$';
+    legacy_table_pattern constant text := '^"?\s*features\s*"?$';
 BEGIN
     IF target_schema IS NULL OR target_schema = 'honua' THEN
         RETURN;
@@ -47,44 +50,58 @@ BEGIN
                                  )
                              )
                              AND (
-                                 lower(coalesce(b.elem ->> 'locator', '')) IN ('public.features', 'honua.features')
+                                 (
+                                     btrim(coalesce(b.elem ->> 'locator', '')) !~ '[:/]'
+                                     AND btrim(coalesce(b.elem ->> 'locator', '')) ~* %4$L
+                                 )
                                  OR (
-                                     lower(coalesce(
+                                     btrim(coalesce(
                                          nullif(b.elem -> 'options' ->> 'tableName', ''),
                                          nullif(b.elem -> 'options' ->> 'table', ''),
                                          ''
-                                     )) = 'features'
-                                     AND lower(coalesce(
+                                     )) ~* %6$L
+                                     AND btrim(coalesce(
                                          nullif(b.elem -> 'options' ->> 'schemaName', ''),
                                          nullif(b.elem -> 'options' ->> 'schema', ''),
                                          ''
-                                     )) IN ('public', 'honua')
+                                     )) ~* %5$L
                                  )
                              )
                             THEN
                                 (
                                     CASE
-                                        WHEN lower(coalesce(b.elem ->> 'locator', '')) IN ('public.features', 'honua.features')
-                                        THEN jsonb_set(b.elem, '{locator}', to_jsonb(%1$L::text), false)
+                                        WHEN btrim(coalesce(b.elem ->> 'locator', '')) !~ '[:/]'
+                                         AND btrim(coalesce(b.elem ->> 'locator', '')) ~* %4$L
+                                        THEN jsonb_set(
+                                            b.elem,
+                                            '{locator}',
+                                            to_jsonb(regexp_replace(
+                                                btrim(b.elem ->> 'locator'),
+                                                '"?\s*(public|honua)\s*"?\s*\.\s*"?\s*features\s*"?$',
+                                                %1$L,
+                                                'i'
+                                            )),
+                                            false
+                                        )
                                         ELSE b.elem
                                     END
                                 )
                                 || CASE
                                     WHEN jsonb_typeof(b.elem -> 'options') = 'object'
                                      AND (
-                                         lower(coalesce(b.elem -> 'options' ->> 'schemaName', '')) IN ('public', 'honua')
-                                         OR lower(coalesce(b.elem -> 'options' ->> 'schema', '')) IN ('public', 'honua')
+                                         btrim(coalesce(b.elem -> 'options' ->> 'schemaName', '')) ~* %5$L
+                                         OR btrim(coalesce(b.elem -> 'options' ->> 'schema', '')) ~* %5$L
                                      )
                                     THEN jsonb_build_object(
                                         'options',
                                         (b.elem -> 'options')
                                         || CASE
-                                            WHEN lower(coalesce(b.elem -> 'options' ->> 'schemaName', '')) IN ('public', 'honua')
+                                            WHEN btrim(coalesce(b.elem -> 'options' ->> 'schemaName', '')) ~* %5$L
                                             THEN jsonb_build_object('schemaName', to_jsonb(%2$L::text))
                                             ELSE '{}'::jsonb
                                         END
                                         || CASE
-                                            WHEN lower(coalesce(b.elem -> 'options' ->> 'schema', '')) IN ('public', 'honua')
+                                            WHEN btrim(coalesce(b.elem -> 'options' ->> 'schema', '')) ~* %5$L
                                             THEN jsonb_build_object('schema', to_jsonb(%2$L::text))
                                             ELSE '{}'::jsonb
                                         END
@@ -93,10 +110,21 @@ BEGIN
                                 END
                                 || CASE
                                     WHEN jsonb_typeof(b.elem -> 'metadata') = 'object'
-                                     AND lower(coalesce(b.elem -> 'metadata' ->> 'title', '')) IN ('public.features', 'honua.features')
+                                     AND btrim(coalesce(b.elem -> 'metadata' ->> 'title', '')) !~ '[:/]'
+                                     AND btrim(coalesce(b.elem -> 'metadata' ->> 'title', '')) ~* %4$L
                                     THEN jsonb_build_object(
                                         'metadata',
-                                        jsonb_set(b.elem -> 'metadata', '{title}', to_jsonb(%1$L::text), false)
+                                        jsonb_set(
+                                            b.elem -> 'metadata',
+                                            '{title}',
+                                            to_jsonb(regexp_replace(
+                                                btrim(b.elem -> 'metadata' ->> 'title'),
+                                                '"?\s*(public|honua)\s*"?\s*\.\s*"?\s*features\s*"?$',
+                                                %1$L,
+                                                'i'
+                                            )),
+                                            false
+                                        )
                                     )
                                     ELSE '{}'::jsonb
                                 END
@@ -135,22 +163,23 @@ BEGIN
         FROM updated_snapshots u
         WHERE cur.environment = u.environment
           AND cur.revision = u.revision;
-    $sql$, target_locator, target_schema, target_schema);
+    $sql$, target_locator, target_schema, target_schema, legacy_locator_pattern, legacy_schema_pattern, legacy_table_pattern);
 
     IF to_regclass(format('%I.%I', target_schema, 'metadata_v2_storage_bindings_idx')) IS NOT NULL THEN
         EXECUTE format($sql$
             UPDATE %2$I.metadata_v2_storage_bindings_idx idx
-            SET locator = %1$L
+            SET locator = b.elem ->> 'locator'
             FROM %2$I.metadata_v2_snapshots s
             CROSS JOIN LATERAL jsonb_array_elements(s.document -> 'storageBindings') AS b(elem)
             WHERE idx.environment = s.environment
               AND idx.revision = s.revision
               AND jsonb_typeof(s.document -> 'storageBindings') = 'array'
               AND b.elem -> 'metadata' ->> 'id' = idx.storage_binding_id
-              AND lower(coalesce(idx.locator, '')) IN ('public.features', 'honua.features')
-              AND coalesce(b.elem ->> 'locator', '') = %1$L
-              AND idx.locator IS DISTINCT FROM %1$L;
-        $sql$, target_locator, target_schema);
+              AND btrim(coalesce(idx.locator, '')) !~ '[:/]'
+              AND btrim(coalesce(idx.locator, '')) ~* %3$L
+              AND b.elem ->> 'locator' IS NOT NULL
+              AND idx.locator IS DISTINCT FROM (b.elem ->> 'locator');
+        $sql$, target_locator, target_schema, legacy_locator_pattern);
     END IF;
 END
 $$;
