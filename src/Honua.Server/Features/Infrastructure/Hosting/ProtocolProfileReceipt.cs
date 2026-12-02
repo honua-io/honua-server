@@ -25,34 +25,43 @@ internal static class ProtocolProfileReceipt
         using (document)
         {
             var root = document.RootElement;
-            if (!root.TryGetProperty("format", out var formatNode)
-                || formatNode.GetString() != ProtocolProfile.Format)
-            {
-                throw new InvalidOperationException(
-                    $"honua-protocol-profile.json format is not {ProtocolProfile.Format}.");
-            }
+            ValidateEnvelope(root, expectedProfile);
+            ValidateModules(root, expectedProfile);
+        }
+    }
 
-            var profile = root.TryGetProperty("profile", out var profileNode) ? profileNode.GetString() : null;
-            if (!string.Equals(profile, expectedProfile, StringComparison.Ordinal))
-            {
-                throw new InvalidOperationException(
-                    $"honua-protocol-profile.json profile is '{profile}' but '{expectedProfile}' was required. " +
-                    "Do not reuse a publish output or intermediate cache from a different protocol profile.");
-            }
+    private static void ValidateEnvelope(JsonElement root, string expectedProfile)
+    {
+        if (!root.TryGetProperty("format", out var formatNode)
+            || formatNode.GetString() != ProtocolProfile.Format)
+        {
+            throw new InvalidOperationException(
+                $"honua-protocol-profile.json format is not {ProtocolProfile.Format}.");
+        }
 
-            if (!root.TryGetProperty("modules", out var modulesNode) || modulesNode.ValueKind != JsonValueKind.Array)
-            {
-                throw new InvalidOperationException("honua-protocol-profile.json is missing modules.");
-            }
+        var profile = root.TryGetProperty("profile", out var profileNode) ? profileNode.GetString() : null;
+        if (!string.Equals(profile, expectedProfile, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"honua-protocol-profile.json profile is '{profile}' but '{expectedProfile}' was required. " +
+                "Do not reuse a publish output or intermediate cache from a different protocol profile.");
+        }
+    }
 
-            var modules = modulesNode.EnumerateArray().Select(static item => item.GetString() ?? string.Empty).ToArray();
-            var expected = ExpectedModules(expectedProfile);
-            if (!modules.SequenceEqual(expected, StringComparer.Ordinal))
-            {
-                throw new InvalidOperationException(
-                    $"honua-protocol-profile.json modules [{string.Join(",", modules)}] do not match profile '{expectedProfile}' " +
-                    $"[{string.Join(",", expected)}].");
-            }
+    private static void ValidateModules(JsonElement root, string expectedProfile)
+    {
+        if (!root.TryGetProperty("modules", out var modulesNode) || modulesNode.ValueKind != JsonValueKind.Array)
+        {
+            throw new InvalidOperationException("honua-protocol-profile.json is missing modules.");
+        }
+
+        var modules = modulesNode.EnumerateArray().Select(static item => item.GetString() ?? string.Empty).ToArray();
+        var expected = ExpectedModules(expectedProfile);
+        if (!modules.SequenceEqual(expected, StringComparer.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"honua-protocol-profile.json modules [{string.Join(",", modules)}] do not match profile '{expectedProfile}' " +
+                $"[{string.Join(",", expected)}].");
         }
     }
 

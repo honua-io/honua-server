@@ -18,7 +18,6 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Features.Protocols.Mcp;
 
-/// <summary>Unit tests for Mcp:Enabled, Mcp:RequireAuthForDiscovery, and hardened Production defaults.</summary>
 [Protocol(TestProtocols.Mcp)]
 [Operation(Operations.GetMetadata)]
 public sealed class McpSurfaceSwitchesUnitTests

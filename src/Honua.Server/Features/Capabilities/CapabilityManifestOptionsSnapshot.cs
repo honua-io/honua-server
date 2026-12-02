@@ -46,9 +46,7 @@ internal sealed class CapabilityManifestOptionsSnapshot
         IJobQueue? jobQueue = null,
         Honua.Core.Features.FileImport.Abstractions.IBackgroundImportRunnerInfo? backgroundImportRunner = null,
         ObjectStoreImportAvailability? objectStoreImport = null,
-        IOperationProposalStore? proposalStore = null,
-        IConfiguration? configuration = null,
-        IOptions<McpOptions>? mcpOptions = null)
+        IOperationProposalStore? proposalStore = null)
     {
         BackgroundImportRunner = backgroundImportRunner;
         ObjectStoreImport = objectStoreImport;
@@ -92,15 +90,19 @@ internal sealed class CapabilityManifestOptionsSnapshot
             SchemaVersion = deploymentProfile.SchemaVersion,
             EnabledCapabilities = deploymentProfile.EnabledCapabilities.ToArray()
         };
-        EnabledProtocolModules = configuration is null
-            ? Honua.Infrastructure.Hosting.ProtocolProfile.CompiledModules
-            : Honua.Infrastructure.Hosting.ProtocolProfile.ResolveEnabledModules(configuration);
-        McpEnabled = mcpOptions?.Value.Enabled ?? (configuration is null || McpOptions.IsEnabled(configuration));
     }
 
-    public IReadOnlySet<string> EnabledProtocolModules { get; }
+    public IReadOnlySet<string> EnabledProtocolModules { get; private set; } =
+        Honua.Infrastructure.Hosting.ProtocolProfile.CompiledModules;
 
-    public bool McpEnabled { get; }
+    public bool McpEnabled { get; private set; } = true;
+
+    internal void ApplyRuntimeProtocols(IConfiguration configuration, McpOptions? mcpOptions)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        EnabledProtocolModules = Honua.Infrastructure.Hosting.ProtocolProfile.ResolveEnabledModules(configuration);
+        McpEnabled = mcpOptions?.Enabled ?? McpOptions.IsEnabled(configuration);
+    }
 
     public bool IsProtocolModuleEnabled(string module) => EnabledProtocolModules.Contains(module);
 

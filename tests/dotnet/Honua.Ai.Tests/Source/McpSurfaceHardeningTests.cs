@@ -16,7 +16,6 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace Honua.Server.Tests.Features.Protocols.Mcp;
 
-/// <summary>Integration tests for narrowed Protocols:Enabled allowlists, Mcp:Enabled, Mcp:RequireAuthForDiscovery, and RFC 8707 aud binding.</summary>
 [Collection("Database")]
 [Protocol(TestProtocols.Mcp)]
 [Operation(Operations.GetMetadata)]
@@ -148,6 +147,9 @@ public sealed class McpSurfaceHardeningTests
     private static async Task AssertStrictRfc8707AudienceBindingAsync(HttpClient client)
     {
         var validToken = CreateToken("operator-1", Rfc8707ResourceAudience);
+        using var preInitMetadataReq = BuildMetadataRequest(validToken);
+        (await client.SendAsync(preInitMetadataReq)).StatusCode.Should().Be(HttpStatusCode.OK);
+
         using var initReq = BuildInitializeRequest(validToken);
         var initResp = await client.SendAsync(initReq);
         initResp.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -157,9 +159,8 @@ public sealed class McpSurfaceHardeningTests
         var toolsResp = await client.SendAsync(toolsReq);
         toolsResp.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        using var metadataReq = new HttpRequestMessage(HttpMethod.Get, "/.well-known/oauth-protected-resource/mcp");
-        metadataReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", validToken);
-        (await client.SendAsync(metadataReq)).StatusCode.Should().Be(HttpStatusCode.OK);
+        using var postInitMetadataReq = BuildMetadataRequest(validToken);
+        (await client.SendAsync(postInitMetadataReq)).StatusCode.Should().Be(HttpStatusCode.OK);
 
         foreach (var badAudience in new[] { "https://other.example.com/mcp", PublicBaseUrl + "/api/v1/admin", string.Empty })
         {
@@ -167,6 +168,13 @@ public sealed class McpSurfaceHardeningTests
             using var badReq = BuildInitializeRequest(badToken);
             (await client.SendAsync(badReq)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         }
+    }
+
+    private static HttpRequestMessage BuildMetadataRequest(string bearer)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, "/.well-known/oauth-protected-resource/mcp");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        return request;
     }
 
     private static bool FindTransportAvailable(JsonElement root, string transportId) =>
