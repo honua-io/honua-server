@@ -7498,6 +7498,7 @@
         "Honua.Server.Tests.Features.Admin.CogArtifactEndpointTests.CogProxy_SourceBecomesRestricted_AnonymousReadIsUnauthorizedBeforeBytesOrHeaders",
         "Honua.Server.Tests.Features.Admin.CogArtifactEndpointTests.CogProxy_StorageBindingReboundUnderSameId_DoesNotServePreviousBytes",
         "Honua.Server.Tests.Features.Admin.CogArtifactEndpointTests.CogProxy_UnknownArtifact_Returns404",
+        "Honua.Server.Tests.Features.Admin.CogArtifactEndpointTests.PublishCog_TwoServicesAtLayerIndexZero_ResolvesBothByStorageLayerIdAndFailsClosedOnZero",
         "Honua.Server.Tests.Features.Admin.CogArtifactProducerEndpointTests.PublishCog_RealProducer_StoresAndServesOptimizedBytes"
       ],
       "security_tests": [
@@ -10655,7 +10656,8 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.OgcTilesCrsTests.GetCollectionTilesets_IncludesBothTileMatrixSets",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.OgcTilesCrsTests.GetCollectionTilesets_WithStringCollectionId_IncludesBothTileMatrixSets",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.OgcTilesCustomGridsetTilesetMetadataTests.GetCollectionTilesets_IncludesCustomGridsetAsVector",
-        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.OgcTilesEndpointTests.GetCollectionTilesets_ReturnsTilesetsList"
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.OgcTilesEndpointTests.GetCollectionTilesets_ReturnsTilesetsList",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.OgcTilesEndpointTests.GetCollectionTilesets_WithSharedServiceIndex_UsesStorageIdOrReportsAmbiguity"
       ],
       "security_tests": [],
       "proof_ledger_surface": "ogc-api-tiles",
@@ -22493,6 +22495,7 @@
         "Honua.Server.Tests.Features.Admin.CogArtifactEndpointTests.PublishCog_ExportsThePrimaryRasterUnderADeterministicKey",
         "Honua.Server.Tests.Features.Admin.CogArtifactEndpointTests.PublishCog_Republish_PreservesLogicalArtifactIdAndUrl",
         "Honua.Server.Tests.Features.Admin.CogArtifactEndpointTests.PublishCog_ServiceIndexDiffersFromStorageLayer_ExportsOnlyBoundRaster",
+        "Honua.Server.Tests.Features.Admin.CogArtifactEndpointTests.PublishCog_TwoServicesAtLayerIndexZero_ResolvesBothByStorageLayerIdAndFailsClosedOnZero",
         "Honua.Server.Tests.Features.Admin.CogArtifactEndpointTests.PublishCog_UnknownLayer_Returns404",
         "Honua.Server.Tests.Features.Admin.CogArtifactProducerEndpointTests.PublishCog_RealProducer_StoresAndServesOptimizedBytes"
       ],

@@ -540,57 +540,90 @@ internal sealed partial class ODataSearchService
     {
         var (layerId, context, requireCount, requireTextSearch) = request;
         var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        var tenantId = context is null ? null : TenantScopeHelpers.ResolveRequestTenantId(context);
+        var (candidates, matchedByLayerIndex) = SelectODataLayerCandidates(snapshot, layerId, tenantId);
+        var accessible = await CollectAccessibleLayersAsync(new(snapshot, candidates, context), cancellationToken)
+            .ConfigureAwait(false);
 
-        foreach (var publication in TenantScopeHelpers.FilterVisiblePublications(
-                     snapshot, snapshot.Graph.Publications, context is null ? null : TenantScopeHelpers.ResolveRequestTenantId(context))
-                     .Where(p => p.LayerIndex == layerId)
-                     .OrderByDescending(p => p.IsPrimary)
-                     .ThenBy(p => ResolveServiceName(snapshot, p), StringComparer.OrdinalIgnoreCase))
+        // Only layers the caller may read count towards ambiguity, so a hidden layer is never disclosed.
+        if (matchedByLayerIndex && accessible.Select(static a => a.Resource.Metadata.Id).Distinct(StringComparer.Ordinal).Skip(1).Any())
         {
-            if (!snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service))
-            {
-                continue;
-            }
+            throw new Honua.Core.Exceptions.ResourceConflictException(
+                $"Layer index {layerId} is ambiguous across multiple OData services. Use the storage layer id.");
+        }
 
-            if (!IsODataProtocolEnabled(service))
-            {
-                continue;
-            }
+        if (accessible.Count == 0)
+        {
+            throw new ResourceNotFoundException($"Layer {layerId} not found");
+        }
 
+        var selected = accessible[0];
+        var reader = await _providerResolver.ResolveQueryReaderAsync(
+            snapshot, snapshot.Index.ServicesById[selected.Publication.ServiceId], selected.Resource, selected.Publication, selected.StorageLayerId,
+            requireCount, requireTextSearch, cancellationToken).ConfigureAwait(false);
+        return new ResolvedODataLayer(reader, selected.Publication, selected.Resource, selected.StorageLayerId, selected.StorageLayerId);
+    }
+
+    private static async Task<List<AccessibleODataLayer>> CollectAccessibleLayersAsync(
+        ODataLayerCandidates request,
+        CancellationToken cancellationToken)
+    {
+        var (snapshot, candidates, context) = request;
+        var accessible = new List<AccessibleODataLayer>();
+        foreach (var publication in candidates)
+        {
+            var service = snapshot.Index.ServicesById[publication.ServiceId];
             var resource = snapshot.ResolveResource(publication);
-            if (!snapshot.IsRoutable(publication))
+            if (resource is null)
             {
                 continue;
             }
 
-            // The endpoint authorized one publication for this index; never read another one
-            // the caller may not query.
             if (context is not null && !await AccessPolicyHelpers.IsResourceAccessibleAsync(
-                    context, resource!, service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false))
+                    context, resource, service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false))
             {
                 continue;
             }
 
             var storageLayerId = snapshot.ResolveStorageLayerId(publication)
-                ?? snapshot.ResolveStorageLayerId(resource!);
-            if (!storageLayerId.HasValue)
+                ?? snapshot.ResolveStorageLayerId(resource);
+            if (storageLayerId.HasValue)
             {
-                continue;
+                accessible.Add(new AccessibleODataLayer(publication, resource, storageLayerId.Value));
             }
-
-            var reader = await _providerResolver.ResolveQueryReaderAsync(
-                snapshot, service, resource!, publication, storageLayerId.Value,
-                requireCount, requireTextSearch, cancellationToken).ConfigureAwait(false);
-
-            return new ResolvedODataLayer(
-                reader,
-                publication,
-                resource!,
-                layerId,
-                storageLayerId.Value);
         }
 
-        throw new ResourceNotFoundException($"Layer {layerId} not found");
+        return accessible;
+    }
+
+    private static (MetadataV2Layer[] Candidates, bool MatchedByLayerIndex) SelectODataLayerCandidates(
+        MetadataV2GraphSnapshot snapshot,
+        int layerId,
+        string? tenantId)
+    {
+        var visiblePublications = TenantScopeHelpers.FilterVisiblePublications(
+                snapshot, snapshot.Graph.Publications, tenantId)
+            .Where(p => snapshot.IsRoutable(p) &&
+                        snapshot.Index.ServicesById.TryGetValue(p.ServiceId, out var svc) &&
+                        IsODataProtocolEnabled(svc))
+            .ToArray();
+
+        var candidates = visiblePublications
+            .Where(p => snapshot.ResolveStorageLayerId(p) == layerId)
+            .ToArray();
+        var matchedByLayerIndex = candidates.Length == 0;
+        if (matchedByLayerIndex)
+        {
+            candidates = visiblePublications
+                .Where(p => p.LayerIndex == layerId)
+                .ToArray();
+        }
+
+        var ordered = candidates
+            .OrderByDescending(p => p.IsPrimary)
+            .ThenBy(p => ResolveServiceName(snapshot, p), StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        return (ordered, matchedByLayerIndex);
     }
 
     private static string ResolveServiceName(
@@ -607,6 +640,16 @@ internal sealed partial class ODataSearchService
         return service.Protocols.Any(protocol =>
             string.Equals(protocol, ODataProtocol, StringComparison.OrdinalIgnoreCase));
     }
+
+    private sealed record AccessibleODataLayer(
+        MetadataV2Layer Publication,
+        MetadataV2Object Resource,
+        int StorageLayerId);
+
+    private readonly record struct ODataLayerCandidates(
+        MetadataV2GraphSnapshot Snapshot,
+        MetadataV2Layer[] Publications,
+        HttpContext? Context);
 
     private sealed record ResolvedODataLayer(
         IFeatureReader Reader,

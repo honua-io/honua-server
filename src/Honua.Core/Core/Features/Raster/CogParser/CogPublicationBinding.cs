@@ -8,21 +8,25 @@ namespace Honua.Core.Features.Raster.CogParser;
 
 public static class CogPublicationBinding
 {
-    // Prefer the single image publication; when none exists, keep the single publication of any type, and fail closed when that choice is ambiguous.
-    public static MetadataV2Layer? Resolve(MetadataV2GraphSnapshot snapshot, int layerIndex)
+    // Resolve by storage layer id first; fall back to layer index only when no storage binding matches.
+    // Within each pass prefer the single image publication, else the single publication of any type, failing closed on ambiguity.
+    public static MetadataV2Layer? Resolve(MetadataV2GraphSnapshot snapshot, int layerId)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        if (!snapshot.Index.RoutablePublicationsByLayerIndex.TryGetValue(layerIndex, out var publications))
+        if (snapshot.Index.RoutablePublicationsByStorageLayerId.TryGetValue(layerId, out var byStorage)
+            && !byStorage.IsEmpty)
         {
-            return null;
+            return SelectPublication(byStorage);
         }
 
-        return SelectPublication(publications);
+        return snapshot.Index.RoutablePublicationsByLayerIndex.TryGetValue(layerId, out var byIndex)
+            ? SelectPublication(byIndex)
+            : null;
     }
 
-    public static MetadataV2Layer? Resolve(MetadataV2GraphSnapshot snapshot, int layerIndex, string? tenantId)
+    public static MetadataV2Layer? Resolve(MetadataV2GraphSnapshot snapshot, int layerId, string? tenantId)
     {
-        var match = Resolve(snapshot, layerIndex);
+        var match = Resolve(snapshot, layerId);
         if (match is null)
         {
             return null;

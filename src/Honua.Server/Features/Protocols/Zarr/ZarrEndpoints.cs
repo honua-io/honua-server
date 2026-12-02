@@ -245,8 +245,8 @@ internal static class ZarrEndpoints
         CancellationToken cancellationToken)
     {
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        return snapshot.Graph.Publications.Any(publication =>
-            publication.LayerIndex == layerId && snapshot.IsRoutable(publication));
+        return (snapshot.Index.RoutablePublicationsByStorageLayerId.TryGetValue(layerId, out var byStorage) && !byStorage.IsEmpty)
+            || (snapshot.Index.RoutablePublicationsByLayerIndex.TryGetValue(layerId, out var byIndex) && !byIndex.IsEmpty);
     }
 
     private static ZarrRegistrationResponse ToResponse(ZarrRegistration registration)

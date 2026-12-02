@@ -97,13 +97,14 @@ public sealed class Issue5635CacheResilienceTests
     }
 
     [UnitTest]
-    public void Issue5635_TileJsonExtent_UsesStorageLayerIdAndKeepsPublicIndex()
+    public void Issue5635_TileJsonExtent_UsesStorageLayerIdForUnscopedTileUrls()
     {
         var (snapshot, publication, resource) = CreateDivergentLayer();
 
         TileJsonEndpoints.ResolveExtentStorageLayerId(snapshot, publication, resource, routeLayerId: 99)
             .Should().Be(41);
-        TileJsonEndpoints.ResolvePublicTileLayerId(publication, routeLayerId: 99).Should().Be(7);
+        TileJsonEndpoints.ResolvePublicTileLayerId(snapshot, publication, routeLayerId: 99).Should().Be(41);
+        TileJsonEndpoints.ResolvePublicTileLayerId(null, publication, routeLayerId: 99).Should().Be(7);
         TileJsonEndpoints.ResolveExtentStorageLayerId(null, publication, resource, routeLayerId: 99)
             .Should().Be(7);
     }

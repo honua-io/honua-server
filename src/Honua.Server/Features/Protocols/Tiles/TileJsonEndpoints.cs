@@ -66,8 +66,8 @@ internal static class TileJsonEndpoints
         }
         var resource = layerValidation.Resource!;
         var publication = layerValidation.Publication!;
-        var publicLayerId = ResolvePublicTileLayerId(publication, layerId);
         var extentLayerId = ResolveExtentStorageLayerId(layerValidation.Snapshot, publication, resource, layerId);
+        var publicLayerId = ResolvePublicTileLayerId(layerValidation.Snapshot, publication, layerId);
 
         var tileLimits = limitsOptions.Value.Tiles;
         var minZoom = Math.Max(0, tileLimits.MinTileZoom);
@@ -117,8 +117,11 @@ internal static class TileJsonEndpoints
         return storageLayerId ?? publication.LayerIndex ?? routeLayerId;
     }
 
-    internal static int ResolvePublicTileLayerId(MetadataV2Layer publication, int routeLayerId)
-        => publication.LayerIndex ?? routeLayerId;
+    internal static int ResolvePublicTileLayerId(
+        MetadataV2GraphSnapshot? snapshot,
+        MetadataV2Layer publication,
+        int routeLayerId)
+        => snapshot?.ResolveStorageLayerId(publication, resource: null) ?? publication.LayerIndex ?? routeLayerId;
 
     // A single point (or a line along one axis) would advertise zero-width bounds; widen it to
     // one finest-zoom tile, as the OGC Tiles and WMTS discovery documents do. TileJSON clients

@@ -23,8 +23,8 @@ internal static class LayerIndexPublicationAuthorizer
         CancellationToken cancellationToken)
     {
         var snapshot = await target.GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        if (!snapshot.Index.RoutablePublicationsByLayerIndex.TryGetValue(target.LayerId, out var publications)
-            || publications.IsDefaultOrEmpty)
+        var publications = ResolveTargetPublications(snapshot, target.LayerId);
+        if (publications.IsDefaultOrEmpty)
         {
             return StandardErrorHelpers.CreateForbidden(context, "Access to this resource is forbidden.");
         }
@@ -51,6 +51,21 @@ internal static class LayerIndexPublicationAuthorizer
         }
 
         return denial is { } denied ? CreateDeniedResult(context, denied) : null;
+    }
+
+    private static System.Collections.Immutable.ImmutableArray<MetadataV2Layer> ResolveTargetPublications(
+        MetadataV2GraphSnapshot snapshot,
+        int layerId)
+    {
+        if (snapshot.Index.RoutablePublicationsByStorageLayerId.TryGetValue(layerId, out var byStorage)
+            && !byStorage.IsDefaultOrEmpty)
+        {
+            return byStorage;
+        }
+
+        return snapshot.Index.RoutablePublicationsByLayerIndex.TryGetValue(layerId, out var byIndex)
+            ? byIndex
+            : default;
     }
 
     private static IResult CreateDeniedResult(HttpContext context, AccessDecision access)

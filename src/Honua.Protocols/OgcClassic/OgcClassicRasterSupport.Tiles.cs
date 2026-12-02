@@ -228,16 +228,22 @@ internal static partial class OgcClassicRasterSupport
         CancellationToken cancellationToken)
     {
         var cogResolver = context.RequestServices.GetService<ICogTileResolver>();
-        if (cogResolver is null ||
-            request.Snapshot is null ||
-            request.PublicationLayerIndex is not { } publicationLayerIndex ||
-            CogPublicationBinding.Resolve(request.Snapshot, publicationLayerIndex)?.Metadata.Id != request.PublicationId)
+        if (cogResolver is null || request.Snapshot is null)
+        {
+            return null;
+        }
+
+        var cogLookupLayerId = (request.Snapshot.Index.PublicationsById.TryGetValue(request.PublicationId, out var publication)
+            ? request.Snapshot.ResolveStorageLayerId(publication)
+            : null) ?? request.PublicationLayerIndex;
+        if (cogLookupLayerId is not { } lookupLayerId ||
+            CogPublicationBinding.Resolve(request.Snapshot, lookupLayerId)?.Metadata.Id != request.PublicationId)
         {
             return null;
         }
 
         var lookup = await cogResolver.GetTileForLayerAsync(
-            publicationLayerIndex,
+            lookupLayerId,
             request.TileMatrix,
             request.TileRow,
             request.TileCol,
