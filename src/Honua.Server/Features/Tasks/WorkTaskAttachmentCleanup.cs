@@ -43,6 +43,10 @@ internal sealed partial class WorkTaskAttachmentCleanupWorker(IServiceScopeFacto
                     return;
                 }
                 await scope.ServiceProvider.GetRequiredService<WorkTaskAttachmentCleanup>().RunAsync(stoppingToken).ConfigureAwait(false);
+                if (scope.ServiceProvider.GetService<WorkTaskRequestPhotoCleanup>() is { } requestPhotos)
+                {
+                    await requestPhotos.RunAsync(stoppingToken).ConfigureAwait(false);
+                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
             catch (Exception exception) { CleanupFailed(logger, exception); }

@@ -92,6 +92,9 @@ public sealed record WorkTaskCreateRequest
 
     [JsonPropertyName("formId")]
     public string? FormId { get; init; }
+
+    [JsonPropertyName("requestPhotoIds")]
+    public Guid[]? RequestPhotoIds { get; init; }
 }
 
 public sealed record WorkTaskTransitionRequest
@@ -188,6 +191,9 @@ public sealed record WorkTask
 
     [JsonPropertyName("permittedActions")]
     public IReadOnlyList<string>? PermittedActions { get; init; }
+
+    [JsonPropertyName("requestPhotos")]
+    public IReadOnlyList<WorkTaskRequestPhoto>? RequestPhotos { get; init; }
 }
 
 public sealed record WorkTaskCommandResponse
@@ -287,7 +293,12 @@ public sealed record WorkTaskQuery
 public sealed record WorkTaskHistoryQuery(Guid TaskId, long AfterVersion, int Limit);
 
 // Geometry arrives as WKB in its source SRID: copied from the asset feature or parsed from the request location.
-public sealed record WorkTaskDraft(WorkTask Task, byte[] GeometryWkb, int GeometrySrid);
+public sealed record WorkTaskDraft(WorkTask Task, byte[] GeometryWkb, int GeometrySrid)
+{
+    public Guid[] RequestPhotoIds { get; init; } = [];
+
+    public long? ConfigurationGeneration { get; init; }
+}
 
 public sealed record WorkTaskActor(string Id)
 {

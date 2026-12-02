@@ -129,6 +129,13 @@ internal sealed class PostgresWorkTaskCompletionStore : IWorkTaskCompletionStore
             writebackResult = written;
         }
         var completed = await _records.CompleteTaskAsync(transaction, completionRecord, cancellationToken).ConfigureAwait(false);
+        var photos = await PostgresWorkTaskRequestPhotoClaims
+            .LoadClaimedAsync((transaction.Connection!, transaction), completed.TaskId, cancellationToken)
+            .ConfigureAwait(false);
+        if (photos.Length > 0)
+        {
+            completed = completed with { RequestPhotos = photos };
+        }
         return await AcceptCompletionAsync(transaction, (current, completed, completion, recordId, writebackResult), cancellationToken)
             .ConfigureAwait(false);
     }

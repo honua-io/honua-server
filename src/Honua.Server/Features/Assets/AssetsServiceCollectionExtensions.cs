@@ -24,7 +24,14 @@ internal static class AssetsServiceCollectionExtensions
         services.AddScoped<Tasks.WorkTaskCompletionEdits>();
         services.AddScoped<Tasks.WorkTaskLocator>();
         services.AddScoped<Tasks.WorkTaskAssetGeometry>();
+        services.AddOptions<Tasks.WorkTaskRequestPhotoOptions>();
         services.AddScoped<Tasks.WorkTaskFormBinding>();
+        services.AddScoped<Tasks.WorkTaskRequestPhotoPolicy>();
+        services.AddScoped<Tasks.WorkTaskRequestPhotoStores>();
+        services.AddScoped<Tasks.WorkTaskRequestPhotoAuth>();
+        services.AddScoped<Tasks.WorkTaskRequestPhotoService>();
+        services.AddScoped<Tasks.WorkTaskRequestPhotoCleanup>();
+        services.AddScoped<Tasks.WorkTaskCreateSupport>();
         services.AddScoped<Tasks.WorkTaskService>();
         services.AddScoped<Tasks.WorkTaskCompletionService>();
         services.AddScoped<Tasks.WorkTaskCompletionProcessor>();

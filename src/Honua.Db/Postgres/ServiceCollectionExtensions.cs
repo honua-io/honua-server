@@ -1227,7 +1227,9 @@ internal static partial class ServiceCollectionExtensions
     private static void RegisterAssetStores(IServiceCollection services, IConfiguration configuration)
     {
         services.AddScoped<Honua.Core.Features.Assets.IAssetProfileStore, Features.Assets.PostgresAssetProfileStore>();
-        services.AddScoped<Honua.Core.Features.Assets.IWorkTaskStore, Features.Assets.PostgresWorkTaskStore>();
+        services.AddScoped<Honua.Core.Features.Assets.IWorkTaskStore>(provider =>
+            new Features.Assets.PostgresWorkTaskStore(
+                provider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(), configuration["Database:Schema"]));
         services.AddScoped<Honua.Core.Features.Assets.IWorkTaskCompletionStore>(provider =>
             new Features.Assets.PostgresWorkTaskCompletionStore(
                 provider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
@@ -1236,6 +1238,9 @@ internal static partial class ServiceCollectionExtensions
 
         services.AddScoped<Honua.Core.Features.Assets.IWorkTaskAttachmentStore>(provider =>
             new Features.Assets.PostgresWorkTaskAttachmentStore(
+                provider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(), configuration["Database:Schema"]));
+        services.AddScoped<Honua.Core.Features.Assets.IWorkTaskRequestPhotoStore>(provider =>
+            new Features.Assets.PostgresWorkTaskRequestPhotoStore(
                 provider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(), configuration["Database:Schema"]));
     }
 }
