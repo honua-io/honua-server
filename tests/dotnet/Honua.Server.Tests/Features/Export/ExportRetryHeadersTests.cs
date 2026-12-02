@@ -28,8 +28,12 @@ public sealed class ExportRetryHeadersTests
         var context = new DefaultHttpContext { RequestServices = services };
         context.Response.Body = new MemoryStream();
 
-        var result = await InvokeHandleExportAsync(
-            new ExportInvocation(context, CreateValidLayerValidator(), CreateLargeCountReader()));
+        var result = await InvokeHandleExportAsync(new ExportInvocation
+        {
+            Context = context,
+            ResourceValidator = CreateValidLayerValidator(),
+            FeatureReader = CreateLargeCountReader()
+        });
         await result.ExecuteAsync(context);
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
@@ -92,8 +96,13 @@ public sealed class ExportRetryHeadersTests
         var context = new DefaultHttpContext { RequestServices = services };
         context.Response.Body = new MemoryStream();
 
-        var result = await InvokeHandleExportAsync(
-            new ExportInvocation(context, CreateValidLayerValidator(), CreateLargeCountReader(), Format: null));
+        var result = await InvokeHandleExportAsync(new ExportInvocation
+        {
+            Context = context,
+            ResourceValidator = CreateValidLayerValidator(),
+            FeatureReader = CreateLargeCountReader(),
+            Format = null
+        });
         await result.ExecuteAsync(context);
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
@@ -103,11 +112,13 @@ public sealed class ExportRetryHeadersTests
         body.Should().Contain("Invalid export format ''. Valid formats: csv, shapefile, gpkg, geoparquet");
     }
 
-    private sealed record ExportInvocation(
-        HttpContext Context,
-        IResourceValidator ResourceValidator,
-        IFeatureReader FeatureReader,
-        string? Format = "csv");
+    private sealed class ExportInvocation
+    {
+        public required HttpContext Context { get; init; }
+        public required IResourceValidator ResourceValidator { get; init; }
+        public required IFeatureReader FeatureReader { get; init; }
+        public string? Format { get; init; } = "csv";
+    }
 
     private static Task<IResult> InvokeHandleExportAsync(ExportInvocation invocation)
     {

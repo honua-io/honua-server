@@ -81,7 +81,14 @@ internal sealed class GlobalExceptionMiddleware(
         // a 5xx response is logged as an unhandled error regardless of the exception type name.
         var errorResponse = StandardErrorResponse.FromException(ex, _includeDebugDetails);
         LogMappedException(context, ex, errorResponse.StatusCode);
+        await WriteStandardErrorResponseAsync(context, ex, errorResponse);
+    }
 
+    private Task WriteStandardErrorResponseAsync(
+        HttpContext context,
+        Exception ex,
+        StandardErrorResponse errorResponse)
+    {
         var options = new ErrorResponseFormatterOptions
         {
             IncludeDebugInfo = _includeDebugDetails
@@ -94,8 +101,7 @@ internal sealed class GlobalExceptionMiddleware(
             options = CreateServiceUnavailableOptions(options, ExceptionMapper.GetRetryAfterSeconds(ex));
         }
 
-        // Use standardized error formatter for protocol-appropriate response
-        await StandardErrorResponseFormatter.WriteErrorAsync(context, errorResponse, options);
+        return StandardErrorResponseFormatter.WriteErrorAsync(context, errorResponse, options);
     }
 
     private void LogMappedException(HttpContext context, Exception ex, int statusCode)
