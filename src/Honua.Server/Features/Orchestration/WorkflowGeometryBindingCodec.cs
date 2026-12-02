@@ -94,7 +94,7 @@ internal static class WorkflowGeometryBindingCodec
         }
     }
 
-    private static (IReadOnlyList<Geometry>? Geometries, string? Error) DecodeGeometries(JsonElement root)
+    private static (List<Geometry>? Geometries, string? Error) DecodeGeometries(JsonElement root)
     {
         try
         {
