@@ -15,7 +15,7 @@ public static partial class GeoParquetFeatureWriter
     {
         Null, String, Boolean, Byte, SByte, Int16, UInt16, Int32, UInt32, Int64, UInt64,
         Single, Double, Decimal, DateTime, DateTimeOffset, DateOnly, TimeOnly, TimeSpan,
-        Guid, Binary, Json, Undefined, Char, DbNull, Opaque,
+        Guid, Binary, Json, Undefined, Char, DbNull, Opaque, EnumValue,
     }
 
     private static void WriteScratchFeature(BinaryWriter writer, Feature feature, StreamingEncoding encoding)
@@ -59,7 +59,11 @@ public static partial class GeoParquetFeatureWriter
         {
             if (value is Enum enumeration)
             {
-                return Convert.ChangeType(enumeration, Enum.GetUnderlyingType(enumeration.GetType()), CultureInfo.InvariantCulture);
+                var underlying = Convert.ChangeType(
+                    enumeration,
+                    Enum.GetUnderlyingType(enumeration.GetType()),
+                    CultureInfo.InvariantCulture);
+                return new ScratchEnum(enumeration.ToString(), underlying);
             }
             // Unknown runtime types do not participate in schema inference, but their
             // string representation can still fill a string column discovered elsewhere.
@@ -80,6 +84,32 @@ public static partial class GeoParquetFeatureWriter
     private sealed record ScratchOpaque(string Text)
     {
         public override string ToString() => Text;
+    }
+
+    // Preserves unschema'd enum semantics across spill: ignored by runtime type inference,
+    // formats as the enum name in string columns, and converts via the underlying value in numeric columns.
+    private sealed class ScratchEnum(string text, object underlying) : IConvertible
+    {
+        public string Text { get; } = text;
+        public object Underlying { get; } = underlying;
+        public override string ToString() => Text;
+        public TypeCode GetTypeCode() => Convert.GetTypeCode(Underlying);
+        public bool ToBoolean(IFormatProvider? provider) => Convert.ToBoolean(Underlying, provider);
+        public byte ToByte(IFormatProvider? provider) => Convert.ToByte(Underlying, provider);
+        public char ToChar(IFormatProvider? provider) => Convert.ToChar(Underlying, provider);
+        public DateTime ToDateTime(IFormatProvider? provider) => Convert.ToDateTime(Underlying, provider);
+        public decimal ToDecimal(IFormatProvider? provider) => Convert.ToDecimal(Underlying, provider);
+        public double ToDouble(IFormatProvider? provider) => Convert.ToDouble(Underlying, provider);
+        public short ToInt16(IFormatProvider? provider) => Convert.ToInt16(Underlying, provider);
+        public int ToInt32(IFormatProvider? provider) => Convert.ToInt32(Underlying, provider);
+        public long ToInt64(IFormatProvider? provider) => Convert.ToInt64(Underlying, provider);
+        public sbyte ToSByte(IFormatProvider? provider) => Convert.ToSByte(Underlying, provider);
+        public float ToSingle(IFormatProvider? provider) => Convert.ToSingle(Underlying, provider);
+        public string ToString(IFormatProvider? provider) => Text;
+        public object ToType(Type conversionType, IFormatProvider? provider) => Convert.ChangeType(Underlying, conversionType, provider);
+        public ushort ToUInt16(IFormatProvider? provider) => Convert.ToUInt16(Underlying, provider);
+        public uint ToUInt32(IFormatProvider? provider) => Convert.ToUInt32(Underlying, provider);
+        public ulong ToUInt64(IFormatProvider? provider) => Convert.ToUInt64(Underlying, provider);
     }
 
     private static Feature ReadScratchFeature(BinaryReader reader)
@@ -106,6 +136,7 @@ public static partial class GeoParquetFeatureWriter
             case char v: writer.Write((byte)ScratchValue.Char); writer.Write((ushort)v); break;
             case DBNull: writer.Write((byte)ScratchValue.DbNull); break;
             case ScratchOpaque v: writer.Write((byte)ScratchValue.Opaque); writer.Write(v.Text); break;
+            case ScratchEnum v: writer.Write((byte)ScratchValue.EnumValue); writer.Write(v.Text); WriteScratchValue(writer, v.Underlying); break;
             case bool v: writer.Write((byte)ScratchValue.Boolean); writer.Write(v); break;
             case byte v: writer.Write((byte)ScratchValue.Byte); writer.Write(v); break;
             case sbyte v: writer.Write((byte)ScratchValue.SByte); writer.Write(v); break;
@@ -139,6 +170,7 @@ public static partial class GeoParquetFeatureWriter
         ScratchValue.Char => (char)reader.ReadUInt16(),
         ScratchValue.DbNull => DBNull.Value,
         ScratchValue.Opaque => new ScratchOpaque(reader.ReadString()),
+        ScratchValue.EnumValue => new ScratchEnum(reader.ReadString(), ReadScratchValue(reader)!),
         ScratchValue.Boolean => reader.ReadBoolean(),
         ScratchValue.Byte => reader.ReadByte(),
         ScratchValue.SByte => reader.ReadSByte(),

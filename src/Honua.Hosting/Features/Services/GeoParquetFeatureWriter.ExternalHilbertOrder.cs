@@ -47,20 +47,9 @@ public static partial class GeoParquetFeatureWriter
             writer.Flush();
             BuildSortedRuns(cancellationToken);
             MergeRuns(cancellationToken);
-            InspectOrderedFeatures(inspect, cancellationToken);
-        }
-
-        private void InspectOrderedFeatures(Action<Feature> inspect, CancellationToken cancellationToken)
-        {
-            _index!.Position = 0;
-            using var indexReader = new BinaryReader(_index, Encoding.UTF8, leaveOpen: true);
-            using var featureReader = new BinaryReader(_features!, Encoding.UTF8, leaveOpen: true);
-            for (long row = 0; row < _count; row++)
+            foreach (var feature in EnumerateOrderedFeatures(cancellationToken))
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                var entry = ReadEntry(indexReader);
-                _features!.Position = entry.Offset;
-                inspect(ReadScratchFeature(featureReader));
+                inspect(feature);
             }
         }
 
@@ -164,6 +153,15 @@ public static partial class GeoParquetFeatureWriter
         public async IAsyncEnumerable<Feature> ReadOrderedAsync(
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
+            foreach (var feature in EnumerateOrderedFeatures(cancellationToken))
+            {
+                yield return feature;
+            }
+            await Task.CompletedTask.ConfigureAwait(false);
+        }
+
+        private IEnumerable<Feature> EnumerateOrderedFeatures(CancellationToken cancellationToken)
+        {
             _index!.Position = 0;
             using var indexReader = new BinaryReader(_index, Encoding.UTF8, leaveOpen: true);
             using var featureReader = new BinaryReader(_features!, Encoding.UTF8, leaveOpen: true);
@@ -174,7 +172,6 @@ public static partial class GeoParquetFeatureWriter
                 _features!.Position = entry.Offset;
                 yield return ReadScratchFeature(featureReader);
             }
-            await Task.CompletedTask.ConfigureAwait(false);
         }
 
         private readonly record struct SortEntry(ulong Key, long Sequence, long Offset);

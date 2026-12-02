@@ -192,6 +192,34 @@ public sealed partial class GeoParquetQueryFormatterTests
     }
 
     [UnitTest]
+    public async Task FormatAsGeoParquetStreamAsync_HilbertSpill_PreservesUnschemaEnumSemantics()
+    {
+        var features = ImmutableArray.Create(
+            Feature.Create(1, CreatePointWkb(0, 0), ImmutableDictionary<string, object?>.Empty.Add("status", SpillFailure.Source)),
+            Feature.Create(2, CreatePointWkb(1, 1), ImmutableDictionary<string, object?>.Empty.Add("status", "custom")));
+        var resource = CreateResource();
+        var options = new GeoParquetStreamEncodingOptions
+        {
+            ObjectIdFieldName = "objectid",
+            ReturnGeometry = true,
+            OutputSrid = 4326,
+            EncodingLimits = new GeoParquetLimits { OrderByBboxHilbert = true },
+        };
+
+        var (stream, _) = await GeoParquetFeatureWriter.FormatAsGeoParquetStreamAsync(
+            ToAsyncFeatures(features), resource, options);
+        await using (stream)
+        {
+            using var reader = ArrowParquetTestReader.OpenLeavingStreamOpen(stream);
+            using var batches = reader.GetRecordBatchReader();
+            using var batch = await batches.ReadNextRecordBatchAsync();
+            var values = (StringArray)batch!.Column("status");
+            values.GetString(0).Should().Be(nameof(SpillFailure.Source));
+            values.GetString(1).Should().Be("custom");
+        }
+    }
+
+    [UnitTest]
     public async Task FormatAsGeoParquetStreamAsync_HilbertSpill_AcceptsCharacterAndIgnoredOpaqueValues()
     {
         var attributes = ImmutableDictionary<string, object?>.Empty.Add("label", 'x')
