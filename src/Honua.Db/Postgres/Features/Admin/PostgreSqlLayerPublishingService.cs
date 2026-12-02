@@ -605,6 +605,11 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                     cancellationToken)
                 .ConfigureAwait(false);
 
+            if (connectionLease is not null)
+            {
+                await connectionLease.VerifyAliveAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             await FeatureDataAccess.CommitEditTransactionAsync(transaction, cancellationToken).ConfigureAwait(false);
         }
         catch (FeatureEditCommitOutcomeUnknownException commitException) when (metadataMutation is not null)

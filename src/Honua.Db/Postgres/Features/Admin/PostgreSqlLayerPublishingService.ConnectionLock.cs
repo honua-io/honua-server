@@ -11,7 +11,7 @@ namespace Honua.Db.Postgres.Features.Admin;
 
 internal sealed partial class PostgreSqlLayerPublishingService
 {
-    private async Task<IAsyncDisposable?> AcquireConnectionPublishLeaseAsync(
+    private async Task<ConnectionPublishLease?> AcquireConnectionPublishLeaseAsync(
         NpgsqlTransaction transaction,
         Guid? connectionId,
         CancellationToken cancellationToken)
@@ -98,7 +98,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
     }
 
-    private async Task<IAsyncDisposable?> LockRegistryConnectionAsync(
+    private async Task<ConnectionPublishLease?> LockRegistryConnectionAsync(
         string primaryConnectionString,
         Guid connectionId,
         CancellationToken cancellationToken)
@@ -113,6 +113,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
             primaryTransaction = await primaryConnection
                 .BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken)
                 .ConfigureAwait(false);
+            await DisableIdleTransactionTimeoutAsync(primaryTransaction, cancellationToken).ConfigureAwait(false);
+
             var lease = new ConnectionPublishLease(primaryConnection, primaryTransaction);
             if (!await HasDataConnectionsTableAsync(primaryTransaction, cancellationToken).ConfigureAwait(false))
             {
@@ -126,18 +128,49 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
         catch
         {
-            if (primaryTransaction is not null)
-            {
-                await primaryTransaction.DisposeAsync().ConfigureAwait(false);
-            }
-
-            await primaryConnection.DisposeAsync().ConfigureAwait(false);
+            await DisposeLockResourcesAsync(primaryConnection, primaryTransaction).ConfigureAwait(false);
             throw;
+        }
+    }
+
+    private static async Task DisableIdleTransactionTimeoutAsync(
+        NpgsqlTransaction transaction,
+        CancellationToken cancellationToken)
+    {
+        // Prevent role-default idle_in_transaction_session_timeout from terminating the
+        // lock-holding transaction during multi-minute source materialization.
+        await using var command = new NpgsqlCommand(
+            "SET LOCAL idle_in_transaction_session_timeout = 0", transaction.Connection!, transaction);
+        _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task DisposeLockResourcesAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction? transaction)
+    {
+        try
+        {
+            if (transaction is not null)
+            {
+                await transaction.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            await connection.DisposeAsync().ConfigureAwait(false);
         }
     }
 
     private sealed class ConnectionPublishLease(DbConnection connection, DbTransaction transaction) : IAsyncDisposable
     {
+        public async Task VerifyAliveAsync(CancellationToken cancellationToken)
+        {
+            await using var ping = connection.CreateCommand();
+            ping.Transaction = transaction;
+            ping.CommandText = "SELECT 1";
+            _ = await ping.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         public async ValueTask DisposeAsync()
         {
             try
