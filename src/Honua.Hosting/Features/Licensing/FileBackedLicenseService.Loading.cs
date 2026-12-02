@@ -48,7 +48,7 @@ internal sealed partial class FileBackedLicenseService
             return true;
         }
 
-        return secretOutcome.IsTransientFailure &&
+        return secretOutcome.Status == SecretResolutionStatus.TransientFailure &&
             string.IsNullOrWhiteSpace(context.Options.LicenseContent) &&
             string.IsNullOrWhiteSpace(context.Options.LicensePath) &&
             TryHandleRevalidationFault(context.Trigger, secretOutcome.FailureReason ?? "secret-resolution-failed");
@@ -259,17 +259,25 @@ internal sealed partial class FileBackedLicenseService
 
     private readonly record struct LicenseLoadContext(LicenseOptions Options, LicenseLoadTrigger Trigger);
 
+    private enum SecretResolutionStatus
+    {
+        NotConfigured = 0,
+        Unsupported = 1,
+        Resolved = 2,
+        TransientFailure = 3,
+    }
+
     private readonly record struct SecretResolutionOutcome(
+        SecretResolutionStatus Status,
         string? Content,
-        bool IsTransientFailure,
         string? FailureReason)
     {
-        public static SecretResolutionOutcome NotConfigured => new(null, false, null);
+        public static SecretResolutionOutcome NotConfigured => new(SecretResolutionStatus.NotConfigured, null, null);
 
-        public static SecretResolutionOutcome Unsupported => new(null, false, null);
+        public static SecretResolutionOutcome Unsupported => new(SecretResolutionStatus.Unsupported, null, null);
 
-        public static SecretResolutionOutcome Resolved(string content) => new(content, false, null);
+        public static SecretResolutionOutcome Resolved(string content) => new(SecretResolutionStatus.Resolved, content, null);
 
-        public static SecretResolutionOutcome TransientFailure(string reason) => new(null, true, reason);
+        public static SecretResolutionOutcome TransientFailure(string reason) => new(SecretResolutionStatus.TransientFailure, null, reason);
     }
 }

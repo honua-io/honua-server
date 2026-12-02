@@ -6,26 +6,81 @@ using System.Diagnostics.Metrics;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Infrastructure.Licensing;
+using Honua.TestKit.Helpers;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Licensing;
 
+internal sealed record LicenseTestServiceSpec
+{
+    public required LicenseOptions Options { get; init; }
+
+    public required TimeProvider Clock { get; init; }
+
+    public ILogger<FileBackedLicenseService>? Logger { get; init; }
+
+    public ILicenseContentSecretResolver? Resolver { get; init; }
+
+    public ILicenseAlertNotifier? AlertNotifier { get; init; }
+}
+
 internal static class LicenseGraceTestHelpers
 {
-    public static FileBackedLicenseService CreateService(
-        LicenseOptions options,
-        ILogger<FileBackedLicenseService> logger,
-        TimeProvider clock,
-        ILicenseContentSecretResolver? resolver = null,
-        ILicenseAlertNotifier? alertNotifier = null)
+    public static FileBackedLicenseService CreateService(LicenseTestServiceSpec spec)
         => new(
-            Options.Create(options),
+            Options.Create(spec.Options),
             new BouncyCastleEd25519Verifier(),
-            logger,
-            resolver is null ? null : [resolver],
-            clock,
-            alertNotifier);
+            new LicenseServiceCollaborators
+            {
+                Logger = spec.Logger ?? CreateRecordingLogger(new ConcurrentQueue<LogEntry>()),
+                SecretResolvers = spec.Resolver is null ? null : [spec.Resolver],
+                TimeProvider = spec.Clock,
+                AlertNotifier = spec.AlertNotifier,
+            });
+
+    public static LicenseOptions CreateProSecretOptions(string publicKeySetting, int graceHours = 48)
+        => new()
+        {
+            Edition = HonuaEdition.Pro,
+            LicenseContentSecretRef = "aws:secretsmanager:honua/license-pro",
+            GracePeriodHours = graceHours,
+            TrustedKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                [LicenseTestSupport.KeyId] = publicKeySetting,
+            },
+        };
+
+    public static LicenseOptions CreateProFileOptions(string path, string publicKeySetting, int graceHours = 24)
+        => new()
+        {
+            Edition = HonuaEdition.Pro,
+            LicensePath = path,
+            GracePeriodHours = graceHours,
+            EnableHotReloadWatcher = false,
+            TrustedKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                [LicenseTestSupport.KeyId] = publicKeySetting,
+            },
+        };
+
+    public static ILogger<FileBackedLicenseService> CreateRecordingLogger(ConcurrentQueue<LogEntry> entries)
+    {
+        var logger = Substitute.For<ILogger<FileBackedLicenseService>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        logger.When(l => l.Log(
+                Arg.Any<LogLevel>(),
+                Arg.Any<EventId>(),
+                Arg.Any<object>(),
+                Arg.Any<Exception?>(),
+                Arg.Any<Func<object, Exception?, string>>()))
+            .Do(call => entries.Enqueue(new LogEntry(
+                call.ArgAt<LogLevel>(0),
+                call.ArgAt<EventId>(1).Id,
+                call.ArgAt<object>(2)?.ToString() ?? string.Empty)));
+        return logger;
+    }
 
     public static async Task WaitUntilAsync(Func<bool> condition)
     {
@@ -74,23 +129,6 @@ internal static class LicenseGraceTestHelpers
         }
     }
 
-    internal sealed class RecordingLogger : ILogger<FileBackedLicenseService>
-    {
-        public ConcurrentQueue<LogEntry> Entries { get; } = new();
-
-        public IDisposable BeginScope<TState>(TState state) where TState : notnull => NullScope.Instance;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-            => Entries.Enqueue(new LogEntry(logLevel, eventId.Id, formatter(state, exception)));
-    }
-
     internal sealed record LogEntry(LogLevel Level, int EventId, string Message);
 
     internal sealed class MetricCounterRecorder : IDisposable
@@ -115,11 +153,5 @@ internal static class LicenseGraceTestHelpers
         public long Total => Interlocked.Read(ref _total);
 
         public void Dispose() => _listener.Dispose();
-    }
-
-    private sealed class NullScope : IDisposable
-    {
-        public static readonly NullScope Instance = new();
-        public void Dispose() { }
     }
 }

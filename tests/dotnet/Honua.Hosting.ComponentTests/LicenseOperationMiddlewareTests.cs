@@ -144,25 +144,13 @@ public sealed class LicenseOperationMiddlewareTests
                 CreateRecordingMiddlewareLogger(warningEvents),
                 clock);
 
-            var httpGrace = CreateHttpContext("/ogc/features/collections");
-            await middleware.InvokeAsync(httpGrace, policy);
-            Assert.Equal(1, executed);
-            Assert.Equal(StatusCodes.Status200OK, httpGrace.Response.StatusCode);
+            await AssertGraceRequestAdmittedAsync(middleware, policy, () => executed);
             Assert.Contains(10023, warningEvents);
             Assert.True(metrics.Admitted >= 1);
 
             clock.Advance(TimeSpan.FromHours(24));
             Assert.True(policy.IsBlocked);
-
-            var httpDenied = CreateHttpContext("/ogc/features/collections");
-            await middleware.InvokeAsync(httpDenied, policy);
-            Assert.Equal(1, executed);
-            Assert.Equal(StatusCodes.Status402PaymentRequired, httpDenied.Response.StatusCode);
-
-            var grpcDenied = CreateHttpContext("/honua.FeatureService/Query", "application/grpc");
-            await middleware.InvokeAsync(grpcDenied, policy);
-            Assert.Equal(1, executed);
-            Assert.Equal("9", grpcDenied.Response.Headers["grpc-status"]);
+            await AssertRequestsDeniedAsync(middleware, policy, () => executed);
             Assert.True(metrics.Denied >= 2);
             await policy.StopAsync(CancellationToken.None);
         }
@@ -170,6 +158,33 @@ public sealed class LicenseOperationMiddlewareTests
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    private static async Task AssertGraceRequestAdmittedAsync(
+        LicenseOperationMiddleware middleware,
+        ILicenseOperationPolicy policy,
+        Func<int> executedCount)
+    {
+        var httpGrace = CreateHttpContext("/ogc/features/collections");
+        await middleware.InvokeAsync(httpGrace, policy);
+        Assert.Equal(1, executedCount());
+        Assert.Equal(StatusCodes.Status200OK, httpGrace.Response.StatusCode);
+    }
+
+    private static async Task AssertRequestsDeniedAsync(
+        LicenseOperationMiddleware middleware,
+        ILicenseOperationPolicy policy,
+        Func<int> executedCount)
+    {
+        var httpDenied = CreateHttpContext("/ogc/features/collections");
+        await middleware.InvokeAsync(httpDenied, policy);
+        Assert.Equal(1, executedCount());
+        Assert.Equal(StatusCodes.Status402PaymentRequired, httpDenied.Response.StatusCode);
+
+        var grpcDenied = CreateHttpContext("/honua.FeatureService/Query", "application/grpc");
+        await middleware.InvokeAsync(grpcDenied, policy);
+        Assert.Equal(1, executedCount());
+        Assert.Equal("9", grpcDenied.Response.Headers["grpc-status"]);
     }
 
     private static async Task<FileBackedLicenseService> StartFilePolicyInGraceAsync(string path, TransitionClock clock)

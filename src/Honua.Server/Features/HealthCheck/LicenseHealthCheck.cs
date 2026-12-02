@@ -25,9 +25,11 @@ internal sealed class LicenseHealthCheck(
         var now = _timeProvider.GetUtcNow();
         var daysUntilExpiry = FileBackedLicenseService.ComputeDaysUntilExpiry(snapshot.ExpiresAt, now);
         var warningDays = Math.Max(30, options.Value.ExpiryWarningDays);
-        var expiryWarning = daysUntilExpiry.HasValue && daysUntilExpiry.Value <= warningDays;
+        var expiryState = daysUntilExpiry.HasValue && daysUntilExpiry.Value <= warningDays
+            ? LicenseExpiryState.WarningWindow
+            : LicenseExpiryState.Normal;
 
-        var evaluation = new LicenseHealthEvaluation(snapshot, daysUntilExpiry, expiryWarning);
+        var evaluation = new LicenseHealthEvaluation(snapshot, daysUntilExpiry, expiryState);
         var data = BuildData(evaluation);
         return Task.FromResult(EvaluateResult(evaluation, data));
     }
@@ -57,7 +59,7 @@ internal sealed class LicenseHealthCheck(
                 data: data);
         }
 
-        if (evaluation.ExpiryWarning && evaluation.DaysUntilExpiry.HasValue)
+        if (evaluation.ExpiryState == LicenseExpiryState.WarningWindow && evaluation.DaysUntilExpiry.HasValue)
         {
             return HealthCheckResult.Degraded(
                 $"License expires in {evaluation.DaysUntilExpiry.Value} day(s)",
@@ -77,7 +79,7 @@ internal sealed class LicenseHealthCheck(
             ["validationState"] = snapshot.ValidationState.ToString(),
             ["isValid"] = snapshot.IsValid,
             ["inGracePeriod"] = snapshot.InGracePeriod,
-            ["expiryWarning"] = evaluation.ExpiryWarning,
+            ["expiryWarning"] = evaluation.ExpiryState == LicenseExpiryState.WarningWindow,
         };
 
         if (snapshot.LastVerifiedAt.HasValue)
@@ -108,8 +110,14 @@ internal sealed class LicenseHealthCheck(
         return data;
     }
 
+    private enum LicenseExpiryState
+    {
+        Normal = 0,
+        WarningWindow = 1,
+    }
+
     private readonly record struct LicenseHealthEvaluation(
         LicenseSnapshot Snapshot,
         int? DaysUntilExpiry,
-        bool ExpiryWarning);
+        LicenseExpiryState ExpiryState);
 }

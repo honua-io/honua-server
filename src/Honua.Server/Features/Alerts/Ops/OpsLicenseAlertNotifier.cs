@@ -114,36 +114,20 @@ internal sealed class OpsLicenseAlertNotifier(IServiceScopeFactory scopeFactory)
             ["alertKind"] = alertEvent.Kind.ToString(),
         };
 
-        if (alertEvent.ExpiresAt.HasValue)
-        {
-            attributes["expiresAt"] = alertEvent.ExpiresAt.Value.ToString("O", CultureInfo.InvariantCulture);
-        }
-
-        if (alertEvent.DaysUntilExpiry.HasValue)
-        {
-            attributes["daysUntilExpiry"] = alertEvent.DaysUntilExpiry.Value.ToString(CultureInfo.InvariantCulture);
-        }
-
-        if (alertEvent.ThresholdHours.HasValue)
-        {
-            attributes["thresholdHours"] = alertEvent.ThresholdHours.Value.ToString(CultureInfo.InvariantCulture);
-        }
-
-        if (alertEvent.GraceDeadline.HasValue)
-        {
-            attributes["graceDeadline"] = alertEvent.GraceDeadline.Value.ToString("O", CultureInfo.InvariantCulture);
-        }
-
-        if (!string.IsNullOrWhiteSpace(alertEvent.GraceReason))
-        {
-            attributes["graceReason"] = alertEvent.GraceReason;
-        }
-
-        if (alertEvent.LastVerifiedAt.HasValue)
-        {
-            attributes["lastVerifiedAt"] = alertEvent.LastVerifiedAt.Value.ToString("O", CultureInfo.InvariantCulture);
-        }
-
+        AddOptionalAttribute(attributes, "expiresAt", alertEvent.ExpiresAt?.ToString("O", CultureInfo.InvariantCulture));
+        AddOptionalAttribute(attributes, "daysUntilExpiry", alertEvent.DaysUntilExpiry?.ToString(CultureInfo.InvariantCulture));
+        AddOptionalAttribute(attributes, "thresholdHours", alertEvent.ThresholdHours?.ToString(CultureInfo.InvariantCulture));
+        AddOptionalAttribute(attributes, "graceDeadline", alertEvent.GraceDeadline?.ToString("O", CultureInfo.InvariantCulture));
+        AddOptionalAttribute(attributes, "graceReason", alertEvent.GraceReason);
+        AddOptionalAttribute(attributes, "lastVerifiedAt", alertEvent.LastVerifiedAt?.ToString("O", CultureInfo.InvariantCulture));
         return attributes;
+    }
+
+    private static void AddOptionalAttribute(Dictionary<string, string> attributes, string key, string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            attributes[key] = value;
+        }
     }
 }

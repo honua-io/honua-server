@@ -89,7 +89,17 @@ internal static class LicensingRegistration
 #endif
 
         services.TryAddSingleton<ILicenseAlertNotifier, Honua.Alerts.Ops.OpsLicenseAlertNotifier>();
-        services.AddSingleton<FileBackedLicenseService>();
+        services.AddSingleton(sp => new FileBackedLicenseService(
+            sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<LicenseOptions>>(),
+            sp.GetRequiredService<IEd25519Verifier>(),
+            new LicenseServiceCollaborators
+            {
+                Logger = sp.GetRequiredService<ILogger<FileBackedLicenseService>>(),
+                SecretResolvers = sp.GetServices<ILicenseContentSecretResolver>(),
+                TimeProvider = sp.GetService<TimeProvider>(),
+                AlertNotifier = sp.GetService<ILicenseAlertNotifier>(),
+                OptionsMonitor = sp.GetService<Microsoft.Extensions.Options.IOptionsMonitor<LicenseOptions>>(),
+            }));
         services.AddSingleton<ILicenseOperationPolicy>(sp =>
             sp.GetRequiredService<FileBackedLicenseService>());
         services.AddSingleton<ILicenseEntitlementService>(sp =>

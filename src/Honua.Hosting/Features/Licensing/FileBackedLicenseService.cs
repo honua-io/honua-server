@@ -40,20 +40,31 @@ internal sealed partial class FileBackedLicenseService :
         IEd25519Verifier verifier,
         ILogger<FileBackedLicenseService> logger,
         IEnumerable<ILicenseContentSecretResolver>? secretResolvers = null,
-        TimeProvider? timeProvider = null,
-        ILicenseAlertNotifier? alertNotifier = null,
-        IOptionsMonitor<LicenseOptions>? optionsMonitor = null)
+        TimeProvider? timeProvider = null)
+        : this(options, verifier, new LicenseServiceCollaborators
+        {
+            Logger = logger,
+            SecretResolvers = secretResolvers,
+            TimeProvider = timeProvider,
+        })
+    {
+    }
+
+    internal FileBackedLicenseService(
+        IOptions<LicenseOptions> options,
+        IEd25519Verifier verifier,
+        LicenseServiceCollaborators collaborators)
     {
         _options = options;
         _verifier = verifier;
-        _logger = logger;
-        _timeProvider = timeProvider ?? TimeProvider.System;
-        _alertNotifier = alertNotifier;
-        _optionsMonitor = optionsMonitor;
+        _logger = collaborators.Logger;
+        _timeProvider = collaborators.TimeProvider ?? TimeProvider.System;
+        _alertNotifier = collaborators.AlertNotifier;
+        _optionsMonitor = collaborators.OptionsMonitor;
         _expiryTimer = _timeProvider.CreateTimer(_ => GetSnapshot(), null,
             Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-        _secretResolvers = secretResolvers as IReadOnlyList<ILicenseContentSecretResolver>
-            ?? secretResolvers?.ToArray()
+        _secretResolvers = collaborators.SecretResolvers as IReadOnlyList<ILicenseContentSecretResolver>
+            ?? collaborators.SecretResolvers?.ToArray()
             ?? [];
         _snapshot = CreateCommunitySnapshot(
             LicenseValidationState.NoLicenseConfigured,
@@ -131,7 +142,8 @@ internal sealed partial class FileBackedLicenseService :
 
     public LicenseSnapshot GetSnapshot()
     {
-        List<LicenseAlertEvent>? pendingAlerts = null;
+        LicenseAlertEvent? transitionAlert = null;
+        IReadOnlyList<LicenseAlertEvent> warningAlerts = [];
         LicenseSnapshot snapshot;
         lock (_runtimeLock)
         {
@@ -146,23 +158,23 @@ internal sealed partial class FileBackedLicenseService :
                 snapshot.ValidationState == LicenseValidationState.Valid &&
                 snapshot.ExpiresAt <= now)
             {
-                snapshot = ExpireSignedSnapshotLocked(snapshot, now, ref pendingAlerts);
+                (snapshot, transitionAlert) = ExpireSignedSnapshotLocked(snapshot, now);
             }
             else if (snapshot.InGracePeriod &&
                 snapshot.GraceDeadline is { } graceDeadline &&
                 graceDeadline <= now)
             {
                 var reason = snapshot.GraceReason ?? "transient-revalidation-fault";
-                TransitionToGraceExpiredLocked(new GraceTransition(reason, graceDeadline, now), ref pendingAlerts);
-                snapshot = _snapshot;
+                (snapshot, transitionAlert) = TransitionToGraceExpiredLocked(new GraceTransition(reason, graceDeadline, now));
             }
             else
             {
-                EvaluateExpiryWarningsLocked(snapshot, now, ref pendingAlerts);
+                warningAlerts = EvaluateExpiryWarningsLocked(snapshot, now);
             }
         }
 
-        DispatchPendingAlerts(pendingAlerts);
+        DispatchAlertIfPresent(transitionAlert);
+        DispatchAlerts(warningAlerts);
         return snapshot;
     }
 
@@ -247,9 +259,10 @@ internal sealed partial class FileBackedLicenseService :
     }
 
     public LicenseStatus GetCurrentStatus()
-    {
-        var snapshot = GetSnapshot();
-        return new LicenseStatus(
+        => BuildLicenseStatus(GetSnapshot(), _timeProvider.GetUtcNow());
+
+    private static LicenseStatus BuildLicenseStatus(LicenseSnapshot snapshot, DateTimeOffset evaluatedAt)
+        => new(
             snapshot.Edition,
             snapshot.IsValid,
             snapshot.ExpiresAt,
@@ -264,9 +277,8 @@ internal sealed partial class FileBackedLicenseService :
             InGracePeriod = snapshot.InGracePeriod,
             GraceDeadline = snapshot.GraceDeadline,
             GraceReason = snapshot.GraceReason,
-            EvaluatedAt = _timeProvider.GetUtcNow(),
+            EvaluatedAt = evaluatedAt,
         };
-    }
 
     public async Task<LicenseUploadResult> UploadLicenseAsync(
         Stream licenseStream,
@@ -302,24 +314,7 @@ internal sealed partial class FileBackedLicenseService :
     internal static LicenseHealthSummary ToHealthSummary(LicenseSnapshot snapshot, TimeProvider? timeProvider = null)
     {
         var evaluatedAt = (timeProvider ?? TimeProvider.System).GetUtcNow();
-        var status = new LicenseStatus(
-            snapshot.Edition,
-            snapshot.IsValid,
-            snapshot.ExpiresAt,
-            snapshot.LicensedTo,
-            snapshot.ValidationState,
-            snapshot.LicenseId,
-            snapshot.IssuedAt,
-            snapshot.Entitlements)
-        {
-            Mode = snapshot.Mode,
-            LastVerifiedAt = snapshot.LastVerifiedAt,
-            InGracePeriod = snapshot.InGracePeriod,
-            GraceDeadline = snapshot.GraceDeadline,
-            GraceReason = snapshot.GraceReason,
-            EvaluatedAt = evaluatedAt,
-        };
-
+        var status = BuildLicenseStatus(snapshot, evaluatedAt);
         var activeEntitlements = snapshot.Entitlements
             .Where(entitlement => entitlement.IsActive)
             .Select(entitlement => entitlement.Key)
@@ -541,40 +536,44 @@ internal sealed partial class FileBackedLicenseService :
             return CreateInvalidResult(LicenseValidationState.Malformed, payloadError, payload, envelope.KeyId);
         }
 
-        if (options.IsLicenseRevoked(payload.LicenseId))
+        return FinalizeVerifiedPayload(payload, new VerifiedPayloadContext(options, edition, envelope.KeyId));
+    }
+
+    private LicenseValidationResult FinalizeVerifiedPayload(
+        SignedLicensePayload payload,
+        VerifiedPayloadContext context)
+    {
+        if (context.Options.IsLicenseRevoked(payload.LicenseId))
         {
-            return CreateInvalidResult(LicenseValidationState.Revoked, "revoked", payload, envelope.KeyId, edition);
+            return CreateInvalidResult(LicenseValidationState.Revoked, "revoked", payload, context.KeyId, context.Edition);
         }
 
         var now = _timeProvider.GetUtcNow();
         if (payload.ExpiresAt.HasValue && payload.ExpiresAt.Value <= now)
         {
-            return CreateInvalidResult(LicenseValidationState.Expired, "expired", payload, envelope.KeyId, edition);
+            return CreateInvalidResult(LicenseValidationState.Expired, "expired", payload, context.KeyId, context.Edition);
         }
 
         // The issue time is the license's not-before: one dated beyond clock skew was not issued yet.
         if (payload.IssuedAt!.Value > now + IssuedAtClockSkew)
         {
-            var minorSkewTolerance = options.GetMinorClockSkewGraceTolerance();
+            var minorSkewTolerance = context.Options.GetMinorClockSkewGraceTolerance();
             var failureKind = minorSkewTolerance > IssuedAtClockSkew && payload.IssuedAt.Value <= now + minorSkewTolerance
                 ? LicenseValidationFailureKind.MinorClockSkew
                 : LicenseValidationFailureKind.HardFailure;
-            return CreateInvalidResult(
-                LicenseValidationState.Malformed,
-                "issued-in-future",
-                payload,
-                envelope.KeyId,
-                edition,
-                failureKind);
+            return CreateInvalidResult(LicenseValidationState.Malformed, "issued-in-future", payload, context.KeyId, context.Edition) with
+            {
+                FailureKind = failureKind,
+            };
         }
 
         var snapshot = CreateSnapshot(
-            edition,
+            context.Edition,
             isValid: true,
             LicenseValidationState.Valid,
             NextSnapshotVersion(),
             payload,
-            envelope.KeyId) with
+            context.KeyId) with
         {
             LastVerifiedAt = now,
         };
@@ -658,8 +657,7 @@ internal sealed partial class FileBackedLicenseService :
         string reason,
         SignedLicensePayload? payload,
         string? keyId,
-        HonuaEdition edition = HonuaEdition.Community,
-        LicenseValidationFailureKind failureKind = LicenseValidationFailureKind.HardFailure)
+        HonuaEdition edition = HonuaEdition.Community)
     {
         var snapshot = (state is LicenseValidationState.Expired or LicenseValidationState.Revoked) && payload is not null
             ? CreateSnapshot(
@@ -671,7 +669,7 @@ internal sealed partial class FileBackedLicenseService :
                 keyId)
             : CreateCommunitySnapshot(state, isValid: false, NextSnapshotVersion(), payload, keyId);
 
-        return new LicenseValidationResult(snapshot, reason, failureKind);
+        return new LicenseValidationResult(snapshot, reason, LicenseValidationFailureKind.HardFailure);
     }
 
     private static LicenseSnapshot CreateCommunitySnapshot(
@@ -750,7 +748,8 @@ internal sealed partial class FileBackedLicenseService :
 
     private void PublishSnapshot(LicenseSnapshot snapshot)
     {
-        List<LicenseAlertEvent>? pendingAlerts = null;
+        LicenseAlertEvent? recoveryAlert = null;
+        IReadOnlyList<LicenseAlertEvent> warningAlerts = [];
         lock (_runtimeLock)
         {
             if (_disposed)
@@ -760,42 +759,9 @@ internal sealed partial class FileBackedLicenseService :
 
             var previous = _snapshot;
             var now = _timeProvider.GetUtcNow();
-            var expected = CurrentOptions.Edition ?? (_snapshot.Edition > HonuaEdition.Community
-                ? _snapshot.Edition : snapshot.Edition);
-            if (expected > HonuaEdition.Community &&
-                (snapshot.ValidationState != LicenseValidationState.Valid || snapshot.Edition < expected))
-            {
-                snapshot = snapshot with
-                {
-                    Edition = expected,
-                    IsValid = false,
-                    InGracePeriod = false,
-                    GraceDeadline = null,
-                    GraceReason = null,
-                    ValidationState = snapshot.ValidationState == LicenseValidationState.Valid
-                        ? LicenseValidationState.Malformed : snapshot.ValidationState,
-                    ActiveEntitlementKeys = Array.Empty<string>().ToFrozenSet(StringComparer.OrdinalIgnoreCase),
-                    Entitlements = snapshot.Entitlements.Select(item => new Entitlement
-                    {
-                        Key = item.Key,
-                        Name = item.Name,
-                        IsActive = false
-                    }).ToArray()
-                };
-            }
-
-            if (snapshot.IsValid && !snapshot.InGracePeriod && snapshot.KeyId is not null)
-            {
-                _lastVerifiedSignedSnapshot = snapshot;
-            }
-
+            snapshot = EnforceConfiguredEditionLocked(snapshot);
             _snapshot = snapshot;
-            if (previous.InGracePeriod && snapshot.IsValid && !snapshot.InGracePeriod)
-            {
-                LicenseRuntimeLog.GracePeriodRecovered(_logger, snapshot.LicenseId, snapshot.ExpiresAt);
-                LicenseTelemetry.RecordGraceRecovered(snapshot.Edition);
-                QueueAlert(ref pendingAlerts, BuildAlertEvent(LicenseAlertKind.GraceRecovered, snapshot, now));
-            }
+            recoveryAlert = RecordVerifiedOrFailedStateLocked(previous, snapshot, now);
 
             var blocked = snapshot.Edition > HonuaEdition.Community && !snapshot.IsValid;
             if (blocked)
@@ -809,10 +775,11 @@ internal sealed partial class FileBackedLicenseService :
             }
 
             UpdateExpiryTimerLocked(snapshot, now);
-            EvaluateExpiryWarningsLocked(snapshot, now, ref pendingAlerts);
+            warningAlerts = EvaluateExpiryWarningsLocked(snapshot, now);
         }
 
-        DispatchPendingAlerts(pendingAlerts);
+        DispatchAlertIfPresent(recoveryAlert);
+        DispatchAlerts(warningAlerts);
     }
 
     private long NextSnapshotVersion() => Interlocked.Increment(ref _snapshotVersion);
@@ -973,6 +940,8 @@ internal sealed partial class FileBackedLicenseService :
             return false;
         }
     }
+
+    private readonly record struct VerifiedPayloadContext(LicenseOptions Options, HonuaEdition Edition, string KeyId);
 
     private readonly record struct LicenseValidationResult(
         LicenseSnapshot Snapshot,

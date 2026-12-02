@@ -29,12 +29,13 @@ public sealed class LicenseHealthChecksTests
         var clock = new TransitionClock();
         var now = clock.GetUtcNow();
         var graceDeadline = now.AddHours(48);
-        var snapshot = CreatePaidSnapshot(
-            now,
-            expiresAt: now.AddDays(10),
-            inGracePeriod: true,
-            graceDeadline: graceDeadline,
-            graceReason: "secret-resolution-failed");
+        var snapshot = CreateGraceSnapshot(new GraceSnapshotSpec
+        {
+            Now = now,
+            ExpiresAt = now.AddDays(10),
+            GraceDeadline = graceDeadline,
+            GraceReason = "secret-resolution-failed",
+        });
         var licensing = Substitute.For<ILicenseEntitlementService>();
         licensing.GetSnapshot().Returns(snapshot);
         var probe = new LicenseDeepProbeCheck(licensing, clock);
@@ -54,11 +55,7 @@ public sealed class LicenseHealthChecksTests
     {
         var clock = new TransitionClock();
         var now = clock.GetUtcNow();
-        var snapshot = CreatePaidSnapshot(
-            now,
-            expiresAt: now.AddDays(-1),
-            isValid: false,
-            state: LicenseValidationState.Expired);
+        var snapshot = CreateExpiredSnapshot(now);
         var licensing = Substitute.For<ILicenseEntitlementService>();
         licensing.GetSnapshot().Returns(snapshot);
         var probe = new LicenseDeepProbeCheck(licensing, clock);
@@ -77,12 +74,13 @@ public sealed class LicenseHealthChecksTests
         var clock = new TransitionClock();
         var now = clock.GetUtcNow();
         var graceDeadline = now.AddHours(36);
-        var snapshot = CreatePaidSnapshot(
-            now,
-            expiresAt: now.AddDays(12),
-            inGracePeriod: true,
-            graceDeadline: graceDeadline,
-            graceReason: "license-file-missing");
+        var snapshot = CreateGraceSnapshot(new GraceSnapshotSpec
+        {
+            Now = now,
+            ExpiresAt = now.AddDays(12),
+            GraceDeadline = graceDeadline,
+            GraceReason = "license-file-missing",
+        });
         var licensing = Substitute.For<ILicenseEntitlementService>();
         licensing.GetSnapshot().Returns(snapshot);
         var check = new LicenseHealthCheck(
@@ -104,12 +102,7 @@ public sealed class LicenseHealthChecksTests
     public async Task LicenseHealthCheck_ExpiredPaidLicense_ReportsUnhealthy()
     {
         var clock = new TransitionClock();
-        var now = clock.GetUtcNow();
-        var snapshot = CreatePaidSnapshot(
-            now,
-            expiresAt: now.AddDays(-1),
-            isValid: false,
-            state: LicenseValidationState.Expired);
+        var snapshot = CreateExpiredSnapshot(clock.GetUtcNow());
         var licensing = Substitute.For<ILicenseEntitlementService>();
         licensing.GetSnapshot().Returns(snapshot);
         var check = new LicenseHealthCheck(licensing, Options.Create(new LicenseOptions()), clock);
@@ -185,19 +178,32 @@ public sealed class LicenseHealthChecksTests
         graceAlert.Attributes!["graceReason"].Should().Be("secret-resolution-failed");
     }
 
-    private static LicenseSnapshot CreatePaidSnapshot(
-        DateTimeOffset now,
-        DateTimeOffset expiresAt,
-        bool isValid = true,
-        LicenseValidationState state = LicenseValidationState.Valid,
-        bool inGracePeriod = false,
-        DateTimeOffset? graceDeadline = null,
-        string? graceReason = null)
+    private static LicenseSnapshot CreateGraceSnapshot(GraceSnapshotSpec spec)
         => new(
             HonuaEdition.Pro,
-            isValid,
-            state,
-            expiresAt,
+            IsValid: true,
+            LicenseValidationState.Valid,
+            spec.ExpiresAt,
+            "Honua Operator",
+            "lic-test-338",
+            spec.Now.AddDays(-5),
+            [],
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            SnapshotVersion: 2,
+            KeyId: "test-key")
+        {
+            LastVerifiedAt = spec.Now.AddMinutes(-5),
+            InGracePeriod = true,
+            GraceDeadline = spec.GraceDeadline,
+            GraceReason = spec.GraceReason,
+        };
+
+    private static LicenseSnapshot CreateExpiredSnapshot(DateTimeOffset now)
+        => new(
+            HonuaEdition.Pro,
+            IsValid: false,
+            LicenseValidationState.Expired,
+            now.AddDays(-1),
             "Honua Operator",
             "lic-test-338",
             now.AddDays(-5),
@@ -207,8 +213,16 @@ public sealed class LicenseHealthChecksTests
             KeyId: "test-key")
         {
             LastVerifiedAt = now.AddMinutes(-5),
-            InGracePeriod = inGracePeriod,
-            GraceDeadline = graceDeadline,
-            GraceReason = graceReason,
         };
+
+    private sealed record GraceSnapshotSpec
+    {
+        public required DateTimeOffset Now { get; init; }
+
+        public required DateTimeOffset ExpiresAt { get; init; }
+
+        public required DateTimeOffset GraceDeadline { get; init; }
+
+        public required string GraceReason { get; init; }
+    }
 }

@@ -1,11 +1,25 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Frozen;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.Licensing;
+
+internal sealed record LicenseServiceCollaborators
+{
+    public required ILogger<FileBackedLicenseService> Logger { get; init; }
+
+    public IEnumerable<ILicenseContentSecretResolver>? SecretResolvers { get; init; }
+
+    public TimeProvider? TimeProvider { get; init; }
+
+    public ILicenseAlertNotifier? AlertNotifier { get; init; }
+
+    public IOptionsMonitor<LicenseOptions>? OptionsMonitor { get; init; }
+}
 
 internal sealed partial class FileBackedLicenseService
 {
@@ -27,42 +41,37 @@ internal sealed partial class FileBackedLicenseService
 
     private GraceFaultDisposition HandleTransientRevalidationFault(string reason)
     {
-        List<LicenseAlertEvent>? pendingAlerts = null;
-        GraceFaultDisposition disposition;
-
+        GraceFaultOutcome outcome;
         lock (_runtimeLock)
         {
-            disposition = EvaluateTransientFaultLocked(reason, ref pendingAlerts);
+            outcome = EvaluateTransientFaultLocked(reason);
         }
 
-        DispatchPendingAlerts(pendingAlerts);
-        return disposition;
+        DispatchAlertIfPresent(outcome.Alert);
+        return outcome.Disposition;
     }
 
-    private GraceFaultDisposition EvaluateTransientFaultLocked(
-        string reason,
-        ref List<LicenseAlertEvent>? pendingAlerts)
+    private GraceFaultOutcome EvaluateTransientFaultLocked(string reason)
     {
-        if (_disposed || _lastVerifiedSignedSnapshot is null)
+        if (_disposed || _lastVerifiedSignedSnapshot is null || !_snapshot.IsValid)
         {
-            return GraceFaultDisposition.NotEligible;
+            return new GraceFaultOutcome(GraceFaultDisposition.NotEligible, null);
         }
 
-        var graceWindow = CurrentOptions.GetEffectiveGraceWindow();
+        var options = CurrentOptions;
+        var graceWindow = options.GetEffectiveGraceWindow();
         var now = _timeProvider.GetUtcNow();
-        if (graceWindow <= TimeSpan.Zero || IsSignedLicenseExpired(_lastVerifiedSignedSnapshot, now))
+        if (graceWindow <= TimeSpan.Zero ||
+            options.IsLicenseRevoked(_lastVerifiedSignedSnapshot.LicenseId) ||
+            IsSignedLicenseExpired(_lastVerifiedSignedSnapshot, now))
         {
-            return GraceFaultDisposition.NotEligible;
+            return new GraceFaultOutcome(GraceFaultDisposition.NotEligible, null);
         }
 
         var transition = new GraceTransition(reason, ResolveGraceDeadlineLocked(graceWindow, now), now);
-        if (now >= transition.Deadline)
-        {
-            return ExpireGraceOnFaultLocked(transition, ref pendingAlerts);
-        }
-
-        EnterOrMaintainGraceLocked(transition, ref pendingAlerts);
-        return GraceFaultDisposition.EnteredOrMaintained;
+        return now >= transition.Deadline
+            ? ExpireGraceOnFaultLocked(transition)
+            : EnterOrMaintainGraceLocked(transition);
     }
 
     private static bool IsSignedLicenseExpired(LicenseSnapshot snapshot, DateTimeOffset now)
@@ -83,35 +92,23 @@ internal sealed partial class FileBackedLicenseService
             : candidate;
     }
 
-    private GraceFaultDisposition ExpireGraceOnFaultLocked(
-        GraceTransition transition,
-        ref List<LicenseAlertEvent>? pendingAlerts)
+    private GraceFaultOutcome ExpireGraceOnFaultLocked(GraceTransition transition)
     {
-        if (!_snapshot.InGracePeriod)
+        if (!_snapshot.IsValid && !_snapshot.InGracePeriod)
         {
-            return GraceFaultDisposition.GraceExhausted;
+            return new GraceFaultOutcome(GraceFaultDisposition.GraceExhausted, null);
         }
 
-        TransitionToGraceExpiredLocked(transition, ref pendingAlerts);
-        return GraceFaultDisposition.GraceExhausted;
+        var (_, alert) = TransitionToGraceExpiredLocked(transition);
+        return new GraceFaultOutcome(GraceFaultDisposition.GraceExhausted, alert);
     }
 
-    private void EnterOrMaintainGraceLocked(
-        GraceTransition transition,
-        ref List<LicenseAlertEvent>? pendingAlerts)
+    private GraceFaultOutcome EnterOrMaintainGraceLocked(GraceTransition transition)
     {
         if (_snapshot.InGracePeriod)
         {
-            if (!string.Equals(_snapshot.GraceReason, transition.Reason, StringComparison.Ordinal))
-            {
-                _snapshot = _snapshot with
-                {
-                    SnapshotVersion = NextSnapshotVersion(),
-                    GraceReason = transition.Reason,
-                };
-            }
-
-            return;
+            UpdateGraceReasonIfChangedLocked(transition.Reason);
+            return new GraceFaultOutcome(GraceFaultDisposition.EnteredOrMaintained, null);
         }
 
         var graceSnapshot = _lastVerifiedSignedSnapshot! with
@@ -127,42 +124,109 @@ internal sealed partial class FileBackedLicenseService
         LicenseRuntimeLog.EnteredGracePeriod(
             _logger, graceSnapshot.LicenseId, transition.Reason, transition.Deadline, graceSnapshot.LastVerifiedAt);
         LicenseTelemetry.RecordGraceEntered(graceSnapshot.Edition, transition.Reason);
-        QueueAlert(ref pendingAlerts, BuildAlertEvent(LicenseAlertKind.GraceEntered, graceSnapshot, transition.Now));
+        return new GraceFaultOutcome(
+            GraceFaultDisposition.EnteredOrMaintained,
+            BuildAlertEvent(LicenseAlertKind.GraceEntered, graceSnapshot, transition.Now));
     }
 
-    private LicenseSnapshot ExpireSignedSnapshotLocked(
-        LicenseSnapshot current,
-        DateTimeOffset now,
-        ref List<LicenseAlertEvent>? pendingAlerts)
+    private void UpdateGraceReasonIfChangedLocked(string reason)
+    {
+        if (!string.Equals(_snapshot.GraceReason, reason, StringComparison.Ordinal))
+        {
+            _snapshot = _snapshot with { SnapshotVersion = NextSnapshotVersion(), GraceReason = reason };
+        }
+    }
+
+    private SnapshotTransitionResult ExpireSignedSnapshotLocked(LicenseSnapshot current, DateTimeOffset now)
     {
         var expired = CreateExpiredSnapshot(current);
         _snapshot = expired;
+        _lastVerifiedSignedSnapshot = null;
         CancelOperations();
+
+        LicenseAlertEvent? alert = null;
         if (current.InGracePeriod)
         {
             var reason = current.GraceReason ?? "license-expired";
             var deadline = current.GraceDeadline ?? current.ExpiresAt ?? now;
             LicenseRuntimeLog.GracePeriodExpired(_logger, expired.LicenseId, reason, deadline);
             LicenseTelemetry.RecordGraceExpired(expired.Edition);
-            QueueAlert(ref pendingAlerts, BuildAlertEvent(LicenseAlertKind.GraceExpired, current, now));
+            alert = BuildAlertEvent(LicenseAlertKind.GraceExpired, current, now);
         }
 
         LicenseRuntimeLog.LicenseExpired(_logger, expired.LicenseId, expired.ExpiresAt);
-        return expired;
+        return new SnapshotTransitionResult(expired, alert);
     }
 
-    private void TransitionToGraceExpiredLocked(
-        GraceTransition transition,
-        ref List<LicenseAlertEvent>? pendingAlerts)
+    private SnapshotTransitionResult TransitionToGraceExpiredLocked(GraceTransition transition)
     {
         var previous = _snapshot;
         var expired = CreateExpiredSnapshot(previous);
         _snapshot = expired;
+        _lastVerifiedSignedSnapshot = null;
         CancelOperations();
         _expiryTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         LicenseRuntimeLog.GracePeriodExpired(_logger, expired.LicenseId, transition.Reason, transition.Deadline);
         LicenseTelemetry.RecordGraceExpired(expired.Edition);
-        QueueAlert(ref pendingAlerts, BuildAlertEvent(LicenseAlertKind.GraceExpired, previous, transition.Now));
+        var alert = BuildAlertEvent(LicenseAlertKind.GraceExpired, previous, transition.Now) with
+        {
+            GraceDeadline = transition.Deadline,
+            GraceReason = transition.Reason,
+        };
+        return new SnapshotTransitionResult(expired, alert);
+    }
+
+    private LicenseSnapshot EnforceConfiguredEditionLocked(LicenseSnapshot snapshot)
+    {
+        var expected = CurrentOptions.Edition ?? (_snapshot.Edition > HonuaEdition.Community
+            ? _snapshot.Edition : snapshot.Edition);
+        if (expected <= HonuaEdition.Community ||
+            (snapshot.ValidationState == LicenseValidationState.Valid && snapshot.Edition >= expected))
+        {
+            return snapshot;
+        }
+
+        return snapshot with
+        {
+            Edition = expected,
+            IsValid = false,
+            InGracePeriod = false,
+            GraceDeadline = null,
+            GraceReason = null,
+            ValidationState = snapshot.ValidationState == LicenseValidationState.Valid
+                ? LicenseValidationState.Malformed : snapshot.ValidationState,
+            ActiveEntitlementKeys = Array.Empty<string>().ToFrozenSet(StringComparer.OrdinalIgnoreCase),
+            Entitlements = snapshot.Entitlements.Select(item => new Entitlement
+            {
+                Key = item.Key,
+                Name = item.Name,
+                IsActive = false,
+            }).ToArray(),
+        };
+    }
+
+    private LicenseAlertEvent? RecordVerifiedOrFailedStateLocked(
+        LicenseSnapshot previous,
+        LicenseSnapshot current,
+        DateTimeOffset now)
+    {
+        if (current.IsValid && !current.InGracePeriod && current.KeyId is not null)
+        {
+            _lastVerifiedSignedSnapshot = current;
+        }
+        else if (!current.IsValid)
+        {
+            _lastVerifiedSignedSnapshot = null;
+        }
+
+        if (!previous.InGracePeriod || !current.IsValid || current.InGracePeriod)
+        {
+            return null;
+        }
+
+        LicenseRuntimeLog.GracePeriodRecovered(_logger, current.LicenseId, current.ExpiresAt);
+        LicenseTelemetry.RecordGraceRecovered(current.Edition);
+        return BuildAlertEvent(LicenseAlertKind.GraceRecovered, current, now);
     }
 
     private void UpdateExpiryTimerLocked(LicenseSnapshot snapshot, DateTimeOffset now)
@@ -201,42 +265,43 @@ internal sealed partial class FileBackedLicenseService
         return graceDeadline.Value < signedDeadline.Value ? graceDeadline : signedDeadline;
     }
 
-    private void EvaluateExpiryWarningsLocked(
-        LicenseSnapshot snapshot,
-        DateTimeOffset now,
-        ref List<LicenseAlertEvent>? pendingAlerts)
+    private IReadOnlyList<LicenseAlertEvent> EvaluateExpiryWarningsLocked(LicenseSnapshot snapshot, DateTimeOffset now)
     {
         if (_suppressExpiryWarnings ||
             snapshot.Edition == HonuaEdition.Community ||
             !snapshot.IsValid ||
             snapshot.ExpiresAt is null)
         {
-            return;
+            return [];
         }
 
         var remainingHours = (snapshot.ExpiresAt.Value - now).TotalHours;
         if (remainingHours <= 0)
         {
-            return;
+            return [];
         }
 
         var check = new ExpiryWarningCheck(snapshot, remainingHours, now);
+        List<LicenseAlertEvent>? alerts = null;
         foreach (var thresholdHours in CurrentOptions.GetOrderedExpiryWarningLeadHours())
         {
-            TryRecordExpiryWarningLocked(check, thresholdHours, ref pendingAlerts);
+            if (TryRecordExpiryWarningLocked(check, thresholdHours) is { } alert)
+            {
+                alerts ??= [];
+                alerts.Add(alert);
+            }
         }
+
+        return alerts is null ? [] : alerts;
     }
 
-    private void TryRecordExpiryWarningLocked(
-        ExpiryWarningCheck check,
-        int thresholdHours,
-        ref List<LicenseAlertEvent>? pendingAlerts)
+    private LicenseAlertEvent? TryRecordExpiryWarningLocked(ExpiryWarningCheck check, int thresholdHours)
     {
         var snapshot = check.Snapshot;
         if (check.RemainingHours > thresholdHours ||
             !_warningHours.Add((snapshot.LicenseId, snapshot.ExpiresAt, thresholdHours)))
         {
-            return;
+            return null;
         }
 
         if (thresholdHours % 24 == 0)
@@ -249,11 +314,10 @@ internal sealed partial class FileBackedLicenseService
         }
 
         LicenseTelemetry.RecordExpiryWarning(snapshot.Edition, thresholdHours);
-        var alert = BuildAlertEvent(LicenseAlertKind.ExpiryWarning, snapshot, check.Now) with
+        return BuildAlertEvent(LicenseAlertKind.ExpiryWarning, snapshot, check.Now) with
         {
             ThresholdHours = thresholdHours,
         };
-        QueueAlert(ref pendingAlerts, alert);
     }
 
     private static LicenseAlertEvent BuildAlertEvent(
@@ -273,20 +337,22 @@ internal sealed partial class FileBackedLicenseService
             OccurredAt = now,
         };
 
-    private static void QueueAlert(ref List<LicenseAlertEvent>? pendingAlerts, LicenseAlertEvent alert)
+    private void DispatchAlertIfPresent(LicenseAlertEvent? alert)
     {
-        pendingAlerts ??= [];
-        pendingAlerts.Add(alert);
+        if (_alertNotifier is not null && alert is not null)
+        {
+            _ = DispatchAlertSafeAsync(alert);
+        }
     }
 
-    private void DispatchPendingAlerts(List<LicenseAlertEvent>? pendingAlerts)
+    private void DispatchAlerts(IReadOnlyList<LicenseAlertEvent> alerts)
     {
-        if (_alertNotifier is null || pendingAlerts is not { Count: > 0 })
+        if (_alertNotifier is null || alerts.Count == 0)
         {
             return;
         }
 
-        foreach (var alert in pendingAlerts)
+        foreach (var alert in alerts)
         {
             _ = DispatchAlertSafeAsync(alert);
         }
@@ -309,6 +375,10 @@ internal sealed partial class FileBackedLicenseService
     }
 
     private readonly record struct GraceTransition(string Reason, DateTimeOffset Deadline, DateTimeOffset Now);
+
+    private readonly record struct GraceFaultOutcome(GraceFaultDisposition Disposition, LicenseAlertEvent? Alert);
+
+    private readonly record struct SnapshotTransitionResult(LicenseSnapshot Snapshot, LicenseAlertEvent? Alert);
 
     private readonly record struct ExpiryWarningCheck(LicenseSnapshot Snapshot, double RemainingHours, DateTimeOffset Now);
 

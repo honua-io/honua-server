@@ -57,22 +57,26 @@ internal sealed partial class FileBackedLicenseService
                 null,
                 Timeout.InfiniteTimeSpan,
                 Timeout.InfiniteTimeSpan);
-
-            var watcher = new FileSystemWatcher(directory)
-            {
-                IncludeSubdirectories = false,
-                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.CreationTime | NotifyFilters.Size,
-            };
-            watcher.Changed += OnLicenseFileEvent;
-            watcher.Created += OnLicenseFileEvent;
-            watcher.Renamed += OnLicenseFileRenamed;
-            watcher.EnableRaisingEvents = true;
-            _licenseWatcher = watcher;
+            _licenseWatcher = CreateFileWatcher(directory);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
         {
             LicenseRuntimeLog.LicenseHotReloadWatcherUnavailable(_logger, ex.GetType().Name);
         }
+    }
+
+    private FileSystemWatcher CreateFileWatcher(string directory)
+    {
+        var watcher = new FileSystemWatcher(directory)
+        {
+            IncludeSubdirectories = false,
+            NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.CreationTime | NotifyFilters.Size,
+        };
+        watcher.Changed += OnLicenseFileEvent;
+        watcher.Created += OnLicenseFileEvent;
+        watcher.Renamed += OnLicenseFileRenamed;
+        watcher.EnableRaisingEvents = true;
+        return watcher;
     }
 
     private void OnLicenseFileEvent(object sender, FileSystemEventArgs args)
