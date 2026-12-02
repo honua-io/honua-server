@@ -67,7 +67,6 @@ internal sealed partial class OperationHumanApprovalAuthority
             operation.Audit.TenantId, binding, null,
             principal => PlatformDeployAuthority.IsAuthorized(principal, tenantOptions)
                 && OperationApprovalAuthorization.PermitsOperationScope(principal, new OperationApprovalScopeRequest(OperationClass.Deploy)),
-            requestedBy,
-            IsAgentInitiatedWorkflow(operation, requestedBy));
+            requestedBy);
     }
 }

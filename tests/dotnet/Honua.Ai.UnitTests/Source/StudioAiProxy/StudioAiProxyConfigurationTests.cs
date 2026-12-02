@@ -343,6 +343,56 @@ public sealed class StudioAiProxyConfigurationTests
         result.FailureMessage.Should().Contain("must be a secret reference, not inline key material");
     }
 
+    [UnitTest]
+    public void Validate_AllowedModelsContainingDefaultModel_Succeeds()
+    {
+        var options = ConfigWith("claude", new StudioAiProxyProviderOptions
+        {
+            Kind = StudioAiProxyConfiguration.AnthropicKind,
+            Endpoint = "https://api.anthropic.com",
+            Model = "claude-sonnet-4-5",
+            AllowedModels = ["claude-sonnet-4-5", "claude-haiku-4-5"]
+        });
+
+        var result = new StudioAiProxyConfigurationValidator().Validate(name: null, options);
+
+        result.Succeeded.Should().BeTrue(result.FailureMessage);
+    }
+
+    [UnitTest]
+    public void Validate_AllowedModelsWithBlankEntry_Fails()
+    {
+        var options = ConfigWith("claude", new StudioAiProxyProviderOptions
+        {
+            Kind = StudioAiProxyConfiguration.AnthropicKind,
+            Endpoint = "https://api.anthropic.com",
+            Model = "claude-sonnet-4-5",
+            AllowedModels = ["claude-sonnet-4-5", " "]
+        });
+
+        var result = new StudioAiProxyConfigurationValidator().Validate(name: null, options);
+
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("AllowedModels");
+    }
+
+    [UnitTest]
+    public void Validate_AllowedModelsExcludingDefaultModel_Fails()
+    {
+        var options = ConfigWith("claude", new StudioAiProxyProviderOptions
+        {
+            Kind = StudioAiProxyConfiguration.AnthropicKind,
+            Endpoint = "https://api.anthropic.com",
+            Model = "claude-sonnet-4-5",
+            AllowedModels = ["claude-haiku-4-5"]
+        });
+
+        var result = new StudioAiProxyConfigurationValidator().Validate(name: null, options);
+
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("AllowedModels");
+    }
+
     private static StudioAiProxyConfiguration ConfigWith(string name, StudioAiProxyProviderOptions provider) => new()
     {
         Enabled = true,

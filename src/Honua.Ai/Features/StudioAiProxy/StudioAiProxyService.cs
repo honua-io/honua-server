@@ -245,12 +245,54 @@ internal sealed class StudioAiProxyService
             return $"Provider '{providerName}' does not support tool calls.";
         }
 
+        if (!IsModelAllowed(request, providerOptions))
+        {
+            return $"The requested model is not allowed for provider '{providerName}'.";
+        }
+
         if (!DisclosureAllowed(request, providerName, providerOptions))
         {
             return "AI disclosure is not approved for the selected provider, destination, model and workload.";
         }
 
         return null;
+    }
+
+    private static bool IsModelAllowed(StudioAiChatRequest request, StudioAiProxyProviderOptions providerOptions)
+    {
+        if (providerOptions.AllowedModels is not { Count: > 0 } allowedModels)
+        {
+            return true;
+        }
+
+        var effectiveModel = string.IsNullOrWhiteSpace(request.Model) ? providerOptions.Model : request.Model;
+        return !string.IsNullOrWhiteSpace(effectiveModel)
+            && allowedModels.Contains(effectiveModel, StringComparer.Ordinal);
+    }
+
+    private static StudioAiChatRequest ClampMaxTokens(StudioAiChatRequest request, StudioAiProxyProviderOptions providerOptions)
+    {
+        if (request.MaxTokens is not { } requested
+            || providerOptions.MaxTokens <= 0
+            || requested <= providerOptions.MaxTokens)
+        {
+            return request;
+        }
+
+        return new StudioAiChatRequest
+        {
+            ExecutionContext = request.ExecutionContext,
+            AcceptedRequestJson = request.AcceptedRequestJson,
+            Certification = request.Certification,
+            Provider = request.Provider,
+            Model = request.Model,
+            System = request.System,
+            Messages = request.Messages,
+            Tools = request.Tools,
+            ToolChoice = request.ToolChoice,
+            MaxTokens = providerOptions.MaxTokens,
+            Temperature = request.Temperature
+        };
     }
 
     private bool DisclosureAllowed(StudioAiChatRequest request, string provider, StudioAiProxyProviderOptions options)
@@ -282,6 +324,10 @@ internal sealed class StudioAiProxyService
         // Select the built-in serializer from the same owned tuple it will freeze.
         // Legacy custom/Bedrock adapters retain their existing request/options path.
         var ownedOptions = providerOptions is null ? null : StudioAiHttpInvocation.SnapshotOptions(providerOptions);
+        if (ownedOptions is not null)
+        {
+            request = ClampMaxTokens(request, ownedOptions);
+        }
         IStudioAiPreparedHttpAdapter? httpAdapter = null;
         StudioAiHttpInvocation? invocation = null;
         if (ownedOptions is not null && _adaptersByKind.TryGetValue(ownedOptions.Kind, out var selected)
@@ -414,6 +460,10 @@ internal sealed class StudioAiProxyService
         var invocation = prepared.HttpInvocation;
         var providerName = invocation is null ? ResolveProviderName(request)! : prepared.ProviderName!;
         var providerOptions = invocation is null ? _configuration.GetProvider(providerName)! : invocation.CopyOptions();
+        if (invocation is null)
+        {
+            request = ClampMaxTokens(request, providerOptions);
+        }
         var adapter = _adaptersByKind[providerOptions.Kind];
         var model = invocation?.Model ?? (string.IsNullOrWhiteSpace(request.Model) ? providerOptions.Model : request.Model!);
 
@@ -422,6 +472,21 @@ internal sealed class StudioAiProxyService
         summary.Model = model;
 
         // Enforce again for non-HTTP service callers before creating/enumerating an adapter.
+        if (!IsModelAllowed(request, providerOptions))
+        {
+            summary.Succeeded = false;
+            summary.StopReason = StudioAiStopReason.Error;
+            summary.ErrorMessage = $"The requested model is not allowed for provider '{providerName}'.";
+            yield return new StudioAiChatEvent
+            {
+                Type = StudioAiChatEventType.Error,
+                Model = model,
+                ErrorCode = "studio_ai/model_not_allowed",
+                ErrorMessage = summary.ErrorMessage
+            };
+            yield break;
+        }
+
         if (!DisclosureAllowed(request, providerName, providerOptions))
         {
             summary.Succeeded = false;
