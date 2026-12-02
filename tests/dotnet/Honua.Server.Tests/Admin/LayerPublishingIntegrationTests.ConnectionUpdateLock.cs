@@ -16,8 +16,8 @@ namespace Honua.Server.Tests.Admin;
 public sealed partial class LayerPublishingIntegrationTests
 {
     // Layer publish holds FOR KEY SHARE on honua.data_connections for the duration of the publish
-    // transaction (#9541). Editing non-key fields (such as description) takes FOR NO KEY UPDATE and
-    // must complete promptly without waiting behind an in-flight publish (#9576).
+    // transaction. Editing non-key fields (such as description) takes FOR NO KEY UPDATE and
+    // must complete promptly without waiting behind an in-flight publish.
     [IntegrationTest]
     [Operation(Operations.Update)]
     [Endpoint("PUT /api/v1/admin/connections/{id}")]
