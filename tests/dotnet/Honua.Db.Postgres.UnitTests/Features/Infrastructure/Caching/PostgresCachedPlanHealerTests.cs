@@ -13,14 +13,34 @@ namespace Honua.Db.Postgres.UnitTests.Features.Infrastructure.Caching;
 
 public sealed class PostgresCachedPlanHealerTests
 {
+    public static TheoryData<PostgresErrorSpec> NonPlanInvalidationCases =>
+    [
+        new() { SqlState = PostgresErrorCodes.UndefinedTable, MessageText = "relation does not exist" },
+        new() { SqlState = PostgresErrorCodes.DeadlockDetected, MessageText = "deadlock detected" },
+        new()
+        {
+            SqlState = PostgresErrorCodes.FeatureNotSupported,
+            MessageText = "RDS Proxy currently doesn't support command-line options"
+        },
+        new()
+        {
+            SqlState = PostgresErrorCodes.FeatureNotSupported,
+            MessageText = "cached plan must not change result type",
+            File = "tablecmds.c",
+            Routine = "ExecuteTruncate"
+        }
+    ];
+
     [Fact]
     public void IsCachedPlanInvalidation_RevalidateCachedQueryFromPlanCache_ReturnsTrue()
     {
-        var exception = CreatePostgresException(new PostgresErrorSpec(
-            PostgresErrorCodes.FeatureNotSupported,
-            "cached plan must not change result type",
-            File: "plancache.c",
-            Routine: "RevalidateCachedQuery"));
+        var exception = CreatePostgresException(new PostgresErrorSpec
+        {
+            SqlState = PostgresErrorCodes.FeatureNotSupported,
+            MessageText = "cached plan must not change result type",
+            File = "plancache.c",
+            Routine = "RevalidateCachedQuery"
+        });
 
         PostgresCachedPlanHealer.IsCachedPlanInvalidation(exception).Should().BeTrue();
     }
@@ -28,11 +48,13 @@ public sealed class PostgresCachedPlanHealerTests
     [Fact]
     public void IsCachedPlanInvalidation_RevalidateCachedPlanLocalizedMessage_ReturnsTrue()
     {
-        var exception = CreatePostgresException(new PostgresErrorSpec(
-            PostgresErrorCodes.FeatureNotSupported,
-            "le plan en cache ne doit pas changer le type de resultat",
-            File: "plancache.c",
-            Routine: "RevalidateCachedPlan"));
+        var exception = CreatePostgresException(new PostgresErrorSpec
+        {
+            SqlState = PostgresErrorCodes.FeatureNotSupported,
+            MessageText = "le plan en cache ne doit pas changer le type de resultat",
+            File = "plancache.c",
+            Routine = "RevalidateCachedPlan"
+        });
 
         PostgresCachedPlanHealer.IsCachedPlanInvalidation(exception).Should().BeTrue();
     }
@@ -40,29 +62,20 @@ public sealed class PostgresCachedPlanHealerTests
     [Fact]
     public void IsCachedPlanInvalidation_SyntheticCachedPlanErrorWithoutRoutine_ReturnsTrue()
     {
-        var exception = CreatePostgresException(new PostgresErrorSpec(
-            PostgresErrorCodes.FeatureNotSupported,
-            "cached plan must not change result type"));
+        var exception = CreatePostgresException(new PostgresErrorSpec
+        {
+            SqlState = PostgresErrorCodes.FeatureNotSupported,
+            MessageText = "cached plan must not change result type"
+        });
 
         PostgresCachedPlanHealer.IsCachedPlanInvalidation(exception).Should().BeTrue();
     }
 
     [Theory]
-    [InlineData(PostgresErrorCodes.UndefinedTable, "relation does not exist", null, null)]
-    [InlineData(PostgresErrorCodes.DeadlockDetected, "deadlock detected", null, null)]
-    [InlineData(PostgresErrorCodes.FeatureNotSupported, "RDS Proxy currently doesn't support command-line options", null, null)]
-    [InlineData(PostgresErrorCodes.FeatureNotSupported, "cached plan must not change result type", "tablecmds.c", "ExecuteTruncate")]
-    public void IsCachedPlanInvalidation_NonPlanInvalidationError_ReturnsFalse(
-        string sqlState,
-        string messageText,
-        string? file,
-        string? routine)
+    [MemberData(nameof(NonPlanInvalidationCases))]
+    public void IsCachedPlanInvalidation_NonPlanInvalidationError_ReturnsFalse(PostgresErrorSpec spec)
     {
-        var exception = CreatePostgresException(new PostgresErrorSpec(
-            sqlState,
-            messageText,
-            File: file,
-            Routine: routine));
+        var exception = CreatePostgresException(spec);
 
         PostgresCachedPlanHealer.IsCachedPlanInvalidation(exception).Should().BeFalse();
     }
@@ -70,12 +83,14 @@ public sealed class PostgresCachedPlanHealerTests
     [Fact]
     public void IsCachedPlanInvalidation_NestedFunctionErrorWithWhere_ReturnsFalse()
     {
-        var exception = CreatePostgresException(new PostgresErrorSpec(
-            PostgresErrorCodes.FeatureNotSupported,
-            "cached plan must not change result type",
-            File: "plancache.c",
-            Routine: "RevalidateCachedQuery",
-            Where: "PL/pgSQL function custom_fn() line 3 at SQL statement"));
+        var exception = CreatePostgresException(new PostgresErrorSpec
+        {
+            SqlState = PostgresErrorCodes.FeatureNotSupported,
+            MessageText = "cached plan must not change result type",
+            File = "plancache.c",
+            Routine = "RevalidateCachedQuery",
+            Where = "PL/pgSQL function custom_fn() line 3 at SQL statement"
+        });
 
         PostgresCachedPlanHealer.IsCachedPlanInvalidation(exception).Should().BeFalse();
     }
@@ -83,12 +98,14 @@ public sealed class PostgresCachedPlanHealerTests
     [Fact]
     public void IsCachedPlanInvalidation_InternalQueryPresent_ReturnsFalse()
     {
-        var exception = CreatePostgresException(new PostgresErrorSpec(
-            PostgresErrorCodes.FeatureNotSupported,
-            "cached plan must not change result type",
-            File: "plancache.c",
-            Routine: "RevalidateCachedQuery",
-            InternalQuery: "SELECT * FROM child_table"));
+        var exception = CreatePostgresException(new PostgresErrorSpec
+        {
+            SqlState = PostgresErrorCodes.FeatureNotSupported,
+            MessageText = "cached plan must not change result type",
+            File = "plancache.c",
+            Routine = "RevalidateCachedQuery",
+            InternalQuery = "SELECT * FROM child_table"
+        });
 
         PostgresCachedPlanHealer.IsCachedPlanInvalidation(exception).Should().BeFalse();
     }
@@ -112,7 +129,19 @@ public sealed class PostgresCachedPlanHealerTests
     public void RecordHealOutcome_EmitsOpenTelemetryCounterWithTags()
     {
         var measurements = new List<(long Value, string? Operation, string? Outcome)>();
-        using var listener = new MeterListener();
+        using var listener = StartHealListener(measurements);
+
+        PostgresCachedPlanHealer.RecordHealOutcome("unit_test_read", "healed");
+
+        measurements.Should().Contain(m =>
+            m.Value == 1 &&
+            m.Operation == "unit_test_read" &&
+            m.Outcome == "healed");
+    }
+
+    private static MeterListener StartHealListener(List<(long Value, string? Operation, string? Outcome)> measurements)
+    {
+        var listener = new MeterListener();
         listener.InstrumentPublished = (instrument, meterListener) =>
         {
             if (instrument.Meter.Name == PostgresCachedPlanHealer.MeterName &&
@@ -123,39 +152,34 @@ public sealed class PostgresCachedPlanHealerTests
         };
         listener.SetMeasurementEventCallback<long>((_, measurement, tags, _) =>
         {
-            string? operation = null;
-            string? outcome = null;
-            foreach (var tag in tags)
-            {
-                if (tag.Key == "operation")
-                {
-                    operation = tag.Value?.ToString();
-                }
-                else if (tag.Key == "outcome")
-                {
-                    outcome = tag.Value?.ToString();
-                }
-            }
-
-            measurements.Add((measurement, operation, outcome));
+            measurements.Add((measurement, FindTag(tags, "operation"), FindTag(tags, "outcome")));
         });
         listener.Start();
-
-        PostgresCachedPlanHealer.RecordHealOutcome("unit_test_read", "healed");
-
-        measurements.Should().Contain(m =>
-            m.Value == 1 &&
-            m.Operation == "unit_test_read" &&
-            m.Outcome == "healed");
+        return listener;
     }
 
-    private sealed record PostgresErrorSpec(
-        string SqlState,
-        string MessageText,
-        string? File = null,
-        string? Routine = null,
-        string? Where = null,
-        string? InternalQuery = null);
+    private static string? FindTag(ReadOnlySpan<KeyValuePair<string, object?>> tags, string key)
+    {
+        foreach (var tag in tags)
+        {
+            if (tag.Key == key)
+            {
+                return tag.Value?.ToString();
+            }
+        }
+
+        return null;
+    }
+
+    public sealed record PostgresErrorSpec
+    {
+        public required string SqlState { get; init; }
+        public required string MessageText { get; init; }
+        public string? File { get; init; }
+        public string? Routine { get; init; }
+        public string? Where { get; init; }
+        public string? InternalQuery { get; init; }
+    }
 
     private static PostgresException CreatePostgresException(PostgresErrorSpec spec)
         => new(

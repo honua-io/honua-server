@@ -18,9 +18,6 @@ public sealed record PreparedStatementCacheStatistics
 
     public int PreparedStatements { get; init; }
 
-    /// <summary>
-    /// Gets the total number of PostgreSQL 0A000 cached-plan invalidation auto-heal recoveries.
-    /// </summary>
     public long PlanInvalidationHeals { get; init; }
 
     public double HitRatio => CacheHits + CacheMisses > 0

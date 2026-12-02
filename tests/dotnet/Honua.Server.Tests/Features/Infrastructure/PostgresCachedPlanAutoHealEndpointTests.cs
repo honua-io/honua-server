@@ -25,6 +25,10 @@ public sealed class PostgresCachedPlanAutoHealEndpointTests : IAsyncLifetime
 {
     private const string ServiceName = "plan_heal_svc";
     private const string TableName = "plan_heal_parcels";
+    private const string ResourceId = "res-plan-heal";
+    private const string BindingId = "bind-plan-heal";
+    private const string ServiceId = "svc-plan-heal";
+    private const string PublicationId = "pub-plan-heal";
 
     private WebAppFixture _fixture = null!;
 
@@ -54,24 +58,13 @@ public sealed class PostgresCachedPlanAutoHealEndpointTests : IAsyncLifetime
         await RegisterSourceBackedLayerAsync(schema);
 
         var queryUri = $"/rest/services/{ServiceName}/FeatureServer/0/query?where=1%3D1&outFields=objectid,score,name&f=json";
-
-        // Execute repeatedly so the single pooled physical connection prepares and caches the query plan.
-        for (var i = 0; i < 4; i++)
-        {
-            using var warmupResponse = await _fixture.Client.GetAsync(queryUri);
-            warmupResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-            var warmupBody = await warmupResponse.Content.ReadAsStringAsync();
-            warmupBody.Should().NotContain("\"error\"");
-            warmupBody.Should().Contain("Parcel A");
-        }
+        await WarmupCachedQueryAsync(queryUri);
 
         var healedEvents = 0L;
         using var listener = StartHealCounterListener(() => Interlocked.Increment(ref healedEvents));
 
-        // Alter backing table column type while live prepared statements exist on the pooled connection.
         await AlterBackingTableColumnTypeAsync(schema);
 
-        // Next HTTP read hits PostgreSQL 0A000 cached-plan invalidation and must recover cleanly with HTTP 200.
         using var postAlterResponse = await _fixture.Client.GetAsync(queryUri);
         var postAlterBody = await postAlterResponse.Content.ReadAsStringAsync();
 
@@ -80,9 +73,20 @@ public sealed class PostgresCachedPlanAutoHealEndpointTests : IAsyncLifetime
         postAlterBody.Should().Contain("Parcel A");
         Volatile.Read(ref healedEvents).Should().BeGreaterThanOrEqualTo(1);
 
-        // Follow-up read continues succeeding cleanly with HTTP 200.
         using var followUpResponse = await _fixture.Client.GetAsync(queryUri);
         followUpResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    private async Task WarmupCachedQueryAsync(string queryUri)
+    {
+        for (var i = 0; i < 4; i++)
+        {
+            using var response = await _fixture.Client.GetAsync(queryUri);
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            var body = await response.Content.ReadAsStringAsync();
+            body.Should().NotContain("\"error\"");
+            body.Should().Contain("Parcel A");
+        }
     }
 
     private async Task CreateAndSeedBackingTableAsync(string schema)
@@ -116,76 +120,70 @@ public sealed class PostgresCachedPlanAutoHealEndpointTests : IAsyncLifetime
     {
         var provider = (TestMetadataV2GraphProvider)_fixture.GetService<IMetadataV2GraphProvider>();
         var current = (await provider.GetCurrentAsync()).Graph;
-
-        const string resourceId = "res-plan-heal";
-        const string bindingId = "bind-plan-heal";
-        const string serviceId = "svc-plan-heal";
-        const string publicationId = "pub-plan-heal";
-
-        var resource = new MetadataV2Object
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = resourceId, Name = TableName },
-            Type = MetadataV2ObjectType.FeatureDataset,
-            StorageBindingIds = [bindingId],
-            SchemaFields =
-            [
-                new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, Nullable = false },
-                new MetadataV2Field { Name = "score", Type = MetadataV2FieldType.Integer, Nullable = false },
-                new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Nullable = false, Length = 64 },
-                new MetadataV2Field { Name = "geom", Type = MetadataV2FieldType.Geometry, Nullable = false }
-            ],
-            Spatial = new MetadataV2ObjectSpatial
-            {
-                SpatialReference = MetadataV2SpatialReference.Wgs84,
-                GeometryType = MetadataV2GeometryType.Point,
-                PrimaryGeometryField = "geom"
-            }
-        };
-
-        var binding = new MetadataV2StorageBinding
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = bindingId, Name = bindingId },
-            ResourceId = resourceId,
-            StorageType = MetadataV2StorageType.RelationalTable,
-            Locator = $"{schema}.{TableName}",
-            StorageLayerId = 9001,
-            Options = new Dictionary<string, JsonElement>
-            {
-                [FeatureStorageMapping.SourceBackedOption] = JsonSerializer.SerializeToElement(true)
-            }
-        };
-
-        var service = new MetadataV2Service
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = serviceId, Name = ServiceName },
-            ServiceName = ServiceName,
-            Protocols = [ServiceProtocols.FeatureServer],
-            Enabled = true
-        };
-
-        var publication = new MetadataV2Publication
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = publicationId, Name = publicationId },
-            ServiceId = serviceId,
-            ResourceId = resourceId,
-            StorageBindingId = bindingId,
-            LayerIndex = 0,
-            LayerName = TableName,
-            Enabled = true
-        };
-
         var updatedGraph = current with
         {
             Revision = current.Revision + 1,
-            Resources = [.. current.Resources, resource],
-            StorageBindings = [.. current.StorageBindings, binding],
-            Services = [.. current.Services, service],
-            Publications = [.. current.Publications, publication]
+            Resources = [.. current.Resources, CreateResource()],
+            StorageBindings = [.. current.StorageBindings, CreateBinding(schema)],
+            Services = [.. current.Services, CreateService()],
+            Publications = [.. current.Publications, CreatePublication()]
         };
 
         provider.SetGraph(updatedGraph, etag: null, schema: null);
         provider.SetGraph(updatedGraph, etag: null, schema: schema);
     }
+
+    private static MetadataV2Object CreateResource() => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = ResourceId, Name = TableName },
+        Type = MetadataV2ObjectType.FeatureDataset,
+        StorageBindingIds = [BindingId],
+        SchemaFields =
+        [
+            new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, Nullable = false },
+            new MetadataV2Field { Name = "score", Type = MetadataV2FieldType.Integer, Nullable = false },
+            new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Nullable = false, Length = 64 },
+            new MetadataV2Field { Name = "geom", Type = MetadataV2FieldType.Geometry, Nullable = false }
+        ],
+        Spatial = new MetadataV2ObjectSpatial
+        {
+            SpatialReference = MetadataV2SpatialReference.Wgs84,
+            GeometryType = MetadataV2GeometryType.Point,
+            PrimaryGeometryField = "geom"
+        }
+    };
+
+    private static MetadataV2StorageBinding CreateBinding(string schema) => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = BindingId, Name = BindingId },
+        ResourceId = ResourceId,
+        StorageType = MetadataV2StorageType.RelationalTable,
+        Locator = $"{schema}.{TableName}",
+        StorageLayerId = 9001,
+        Options = new Dictionary<string, JsonElement>
+        {
+            [FeatureStorageMapping.SourceBackedOption] = JsonSerializer.SerializeToElement(true)
+        }
+    };
+
+    private static MetadataV2Service CreateService() => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = ServiceId, Name = ServiceName },
+        ServiceName = ServiceName,
+        Protocols = [ServiceProtocols.FeatureServer],
+        Enabled = true
+    };
+
+    private static MetadataV2Publication CreatePublication() => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = PublicationId, Name = PublicationId },
+        ServiceId = ServiceId,
+        ResourceId = ResourceId,
+        StorageBindingId = BindingId,
+        LayerIndex = 0,
+        LayerName = TableName,
+        Enabled = true
+    };
 
     private static MeterListener StartHealCounterListener(Action onHealed)
     {
@@ -200,20 +198,25 @@ public sealed class PostgresCachedPlanAutoHealEndpointTests : IAsyncLifetime
         };
         listener.SetMeasurementEventCallback<long>((_, measurement, tags, _) =>
         {
-            foreach (var tag in tags)
+            if (measurement > 0 && HasHealedOutcome(tags))
             {
-                if (tag.Key == "outcome" && string.Equals(tag.Value?.ToString(), "healed", StringComparison.Ordinal))
-                {
-                    if (measurement > 0)
-                    {
-                        onHealed();
-                    }
-
-                    break;
-                }
+                onHealed();
             }
         });
         listener.Start();
         return listener;
+    }
+
+    private static bool HasHealedOutcome(ReadOnlySpan<KeyValuePair<string, object?>> tags)
+    {
+        foreach (var tag in tags)
+        {
+            if (tag.Key == "outcome" && string.Equals(tag.Value?.ToString(), "healed", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

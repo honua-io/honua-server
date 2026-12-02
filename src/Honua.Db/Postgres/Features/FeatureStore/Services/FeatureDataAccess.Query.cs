@@ -75,15 +75,8 @@ internal sealed partial class FeatureDataAccess
         try
         {
             await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-            var readRequest = CreateReadRequest(
-                connection,
-                query.Sql,
-                cmd => AddQueryParameters(cmd, featureQuery, layerId, query.WhereParameters))
-                with
-                {
-                    Behavior = CommandBehavior.SequentialAccess | CommandBehavior.SingleResult,
-                    Operation = "select_points"
-                };
+            var readRequest = CreateSequentialReadRequest(connection, query.Sql, cmd => AddQueryParameters(cmd, featureQuery, layerId, query.WhereParameters))
+                with { Operation = "select_points" };
 
             var points = ImmutableArray.CreateBuilder<ProjectedPoint>(ResolveBuilderCapacity(featureQuery));
             await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
@@ -119,15 +112,8 @@ internal sealed partial class FeatureDataAccess
         try
         {
             await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-            var readRequest = CreateReadRequest(
-                connection,
-                query.Sql,
-                cmd => AddQueryParameters(cmd, featureQuery, layerId, query.WhereParameters))
-                with
-                {
-                    Behavior = CommandBehavior.SequentialAccess | CommandBehavior.SingleResult,
-                    Operation = "select_raw_geoservices"
-                };
+            var readRequest = CreateSequentialReadRequest(connection, query.Sql, cmd => AddQueryParameters(cmd, featureQuery, layerId, query.WhereParameters))
+                with { Operation = "select_raw_geoservices" };
 
             var features = ImmutableArray.CreateBuilder<RawGeoServicesFeature>(ResolveBuilderCapacity(featureQuery));
             await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
@@ -195,15 +181,8 @@ internal sealed partial class FeatureDataAccess
         try
         {
             await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-            var readRequest = CreateReadRequest(
-                connection,
-                query.Sql,
-                cmd => AddQueryParameters(cmd, featureQuery, layerId, query.WhereParameters))
-                with
-                {
-                    Behavior = CommandBehavior.SequentialAccess | CommandBehavior.SingleResult,
-                    Operation = "select_raw_geojson"
-                };
+            var readRequest = CreateSequentialReadRequest(connection, query.Sql, cmd => AddQueryParameters(cmd, featureQuery, layerId, query.WhereParameters))
+                with { Operation = "select_raw_geojson" };
 
             var features = ImmutableArray.CreateBuilder<RawGeoJsonFeature>(ResolveBuilderCapacity(featureQuery));
             await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
@@ -440,17 +419,8 @@ internal sealed partial class FeatureDataAccess
         }
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var readRequest = CreateReadRequest(
-            connection,
-            query.Sql,
-            cmd =>
-            {
-                cmd.Parameters.AddWithValue(layerId);
-                foreach (var param in query.WhereParameters)
-                {
-                    cmd.Parameters.AddWithValue(NormalizeParameterValue(param));
-                }
-            }) with { Operation = "get_temporal_extent" };
+        var readRequest = CreateReadRequest(connection, query.Sql, BindLayerWhereParameters(layerId, query.WhereParameters))
+            with { Operation = "get_temporal_extent" };
 
         await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
         var reader = ownedReader.Reader;

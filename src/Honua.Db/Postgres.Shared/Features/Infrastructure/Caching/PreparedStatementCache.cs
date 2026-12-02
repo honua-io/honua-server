@@ -276,7 +276,14 @@ internal sealed partial class PreparedStatementCache : IPreparedStatementCacheSt
             // Pass metrics so configureParameters is invoked exactly once and parameter
             // distributions are recorded from the same invocation that applies values.
             var cachedClone = await TryCreatePreparedExecutionCommandAsync(
-                new PreparedCommandCloneRequest(cached, connection, configureParameters, metrics, "prepare_cache_hit"),
+                new PreparedCommandCloneRequest
+                {
+                    CachedStatement = cached,
+                    Connection = connection,
+                    ConfigureParameters = configureParameters,
+                    Metrics = metrics,
+                    Operation = "prepare_cache_hit"
+                },
                 cancellationToken).ConfigureAwait(false);
 
             if (cachedClone != null)
@@ -386,7 +393,13 @@ internal sealed partial class PreparedStatementCache : IPreparedStatementCacheSt
             existing.LastUsed = DateTime.UtcNow;
             existing.IncrementHitCount();
             var cachedClone = await TryCreatePreparedExecutionCommandAsync(
-                new PreparedCommandCloneRequest(existing, connection, configureParameters, null, "prepare_priority_hit"),
+                new PreparedCommandCloneRequest
+                {
+                    CachedStatement = existing,
+                    Connection = connection,
+                    ConfigureParameters = configureParameters,
+                    Operation = "prepare_priority_hit"
+                },
                 cancellationToken).ConfigureAwait(false);
 
             if (cachedClone != null)
@@ -459,12 +472,14 @@ internal sealed partial class PreparedStatementCache : IPreparedStatementCacheSt
     internal void RecordPlanInvalidationHeal()
         => Interlocked.Increment(ref _planInvalidationHeals);
 
-    private sealed record PreparedCommandCloneRequest(
-        CachedStatement CachedStatement,
-        NpgsqlConnection Connection,
-        Action<NpgsqlCommand>? ConfigureParameters,
-        StatementMetrics? Metrics,
-        string Operation);
+    private sealed record PreparedCommandCloneRequest
+    {
+        public required CachedStatement CachedStatement { get; init; }
+        public required NpgsqlConnection Connection { get; init; }
+        public Action<NpgsqlCommand>? ConfigureParameters { get; init; }
+        public StatementMetrics? Metrics { get; init; }
+        public required string Operation { get; init; }
+    }
 
     private async Task<NpgsqlCommand?> TryCreatePreparedExecutionCommandAsync(
         PreparedCommandCloneRequest request,

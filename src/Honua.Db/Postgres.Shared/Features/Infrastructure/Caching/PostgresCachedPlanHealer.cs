@@ -11,14 +11,16 @@ using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Infrastructure.Caching;
 
-internal sealed record CachedPlanReadRequest(
-    NpgsqlConnection Connection,
-    string Sql,
-    Action<NpgsqlCommand>? ConfigureParameters = null,
-    int CommandTimeoutSeconds = 0,
-    CommandBehavior Behavior = CommandBehavior.Default,
-    NpgsqlTransaction? Transaction = null,
-    string Operation = "read");
+internal sealed record CachedPlanReadRequest
+{
+    public required NpgsqlConnection Connection { get; init; }
+    public required string Sql { get; init; }
+    public Action<NpgsqlCommand>? ConfigureParameters { get; init; }
+    public int CommandTimeoutSeconds { get; init; }
+    public CommandBehavior Behavior { get; init; } = CommandBehavior.Default;
+    public NpgsqlTransaction? Transaction { get; init; }
+    public string Operation { get; init; } = "read";
+}
 
 internal sealed record CachedPlanHealContext(
     PreparedStatementCache? StatementCache,

@@ -156,14 +156,34 @@ internal sealed partial class FeatureDataAccess : IFeatureDataAccess
         NpgsqlConnectionLease lease,
         string sql,
         Action<NpgsqlCommand>? configureParameters)
-        => new(
-            lease.Connection,
-            sql,
-            configureParameters,
-            _queryTimeoutSeconds,
-            CommandBehavior.Default,
-            lease.Transaction,
-            "feature_read");
+        => new()
+        {
+            Connection = lease.Connection,
+            Sql = sql,
+            ConfigureParameters = configureParameters,
+            CommandTimeoutSeconds = _queryTimeoutSeconds,
+            Transaction = lease.Transaction,
+            Operation = "feature_read"
+        };
+
+    private CachedPlanReadRequest CreateSequentialReadRequest(
+        NpgsqlConnectionLease lease,
+        string sql,
+        Action<NpgsqlCommand>? configureParameters)
+        => CreateReadRequest(lease, sql, configureParameters) with
+        {
+            Behavior = CommandBehavior.SequentialAccess | CommandBehavior.SingleResult
+        };
+
+    private static Action<NpgsqlCommand> BindLayerWhereParameters(int layerId, IEnumerable<object?> whereParameters)
+        => cmd =>
+        {
+            cmd.Parameters.AddWithValue(layerId);
+            foreach (var param in whereParameters)
+            {
+                cmd.Parameters.AddWithValue(NormalizeParameterValue(param));
+            }
+        };
 
     private Task<OwnedNpgsqlDataReader> ExecuteReaderWithPlanHealAsync(
         CachedPlanReadRequest request,

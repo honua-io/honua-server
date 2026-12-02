@@ -1923,20 +1923,20 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         }
 
         var parameters = sql.Parameters;
-        return new CachedPlanReadRequest(
-            lease.Connection,
-            sql.ToString(),
-            cmd =>
+        return new CachedPlanReadRequest
+        {
+            Connection = lease.Connection,
+            Sql = sql.ToString(),
+            ConfigureParameters = cmd =>
             {
                 foreach (var parameter in parameters)
                 {
                     cmd.Parameters.AddWithValue(FeatureDataAccess.NormalizeParameterValue(parameter));
                 }
             },
-            CommandTimeoutSeconds: 0,
-            Behavior: CommandBehavior.Default,
-            Transaction: lease.Transaction,
-            Operation: operation);
+            Transaction = lease.Transaction,
+            Operation = operation
+        };
     }
 
     private Task<OwnedNpgsqlDataReader> ExecuteReaderWithPlanHealAsync(
