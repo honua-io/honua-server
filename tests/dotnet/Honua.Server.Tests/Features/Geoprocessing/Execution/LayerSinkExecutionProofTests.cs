@@ -245,13 +245,18 @@ public sealed partial class LayerSinkExecutionProofTests : IAsyncLifetime
         => RunStep(
             new Dictionary<string, string>
             {
-                ["schema"] = _schema, ["layer"] = "sinkproof", ["targetSrid"] = "4326",
-                ["loadMode"] = mode, ["batchId"] = batch, ["keyFields"] = "key", ["input"] = inputUri,
+                ["schema"] = _schema,
+                ["layer"] = "sinkproof",
+                ["targetSrid"] = "4326",
+                ["loadMode"] = mode,
+                ["batchId"] = batch,
+                ["keyFields"] = "key",
+                ["input"] = inputUri,
             },
             executorOptions);
 
     private async Task<(JobExecutionResult Result, List<string> Artifacts)> RunStep(
-        IReadOnlyDictionary<string, string> stepInputs, GeoprocessingExecutorOptions? executorOptions = null)
+        Dictionary<string, string> stepInputs, GeoprocessingExecutorOptions? executorOptions = null)
     {
         // The sink now authorizes its destination against the job's submitter
         // security context before any DDL/DML runs. This layer was published as a real
@@ -266,6 +271,15 @@ public sealed partial class LayerSinkExecutionProofTests : IAsyncLifetime
         var executor = new HonuaLayerSinkExecutor(options, NullLogger<HonuaLayerSinkExecutor>.Instance,
             new PostgresHonuaLayerSink(_fixture.Postgres.DataSource),
             _fixture.GetService<IServiceScopeFactory>());
+        var artifacts = new List<string>();
+        var context = Substitute.For<IJobExecutionContext>();
+        context.When(c => c.PublishArtifactAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())).Do(c => artifacts.Add(c.ArgAt<string>(0)));
+        context.When(c => c.RecordCommittedEffectAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())).Do(c => artifacts.Add(c.ArgAt<string>(0)));
+        return (await executor.ExecuteAsync(SinkJob(stepInputs), context, CancellationToken.None), artifacts);
+    }
+
+    private static ExecutionJobRecord SinkJob(Dictionary<string, string> stepInputs)
+    {
         var parameters = new Dictionary<string, string>
         {
             ["protocolProcessId"] = "sink.honua-layer",
@@ -275,7 +289,8 @@ public sealed partial class LayerSinkExecutionProofTests : IAsyncLifetime
         {
             parameters[ExecutionJobParameterKeys.GeoprocessingStepInputPrefix + "0." + key] = value;
         }
-        var job = new ExecutionJobRecord
+
+        return new ExecutionJobRecord
         {
             OperationId = stepInputs.TryGetValue("batchId", out var batch) ? batch : "sink-proof-operation",
             Status = ExecutionJobStatus.Running,
@@ -290,11 +305,6 @@ public sealed partial class LayerSinkExecutionProofTests : IAsyncLifetime
                 Parameters = parameters
             }
         };
-        var artifacts = new List<string>();
-        var context = Substitute.For<IJobExecutionContext>();
-        context.When(c => c.PublishArtifactAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())).Do(c => artifacts.Add(c.ArgAt<string>(0)));
-        context.When(c => c.RecordCommittedEffectAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())).Do(c => artifacts.Add(c.ArgAt<string>(0)));
-        return (await executor.ExecuteAsync(job, context, CancellationToken.None), artifacts);
     }
 
     private async Task<Feature[]> Read()

@@ -78,11 +78,31 @@ public sealed partial class LayerSinkExecutionProofTests
     }
 
     [IntegrationTest]
+    public async Task HonuaLayerSink_UpsertOnTypedKey_MatchesTheKeyByValueInItsColumnType()
+    {
+        var (table, layerId) = await ImportAndPublishParcelsAsync();
+        var step = ParcelStep(table, "upsert-typed-key", """
+            {"type":"Feature","geometry":{"type":"Point","coordinates":[7,8]},"properties":{"name":"a2","pop":"05"}}
+            """);
+        step["loadMode"] = "upsert";
+        step["keyFields"] = "pop";
+
+        var result = await RunStep(step);
+
+        result.Result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.Result.ErrorMessage);
+        var parcels = await ReadLayer(layerId);
+        parcels.Should().ContainSingle().Which.Attributes["name"].Should().Be("a2");
+    }
+
+    [IntegrationTest]
     public async Task HonuaLayerSink_NewDestination_CreatesTypedColumnsFromFeatureFields()
     {
         var result = await RunStep(new Dictionary<string, string>
         {
-            ["schema"] = _schema, ["layer"] = "sink_created", ["targetSrid"] = "4326", ["batchId"] = "created",
+            ["schema"] = _schema,
+            ["layer"] = "sink_created",
+            ["targetSrid"] = "4326",
+            ["batchId"] = "created",
             ["input"] = InlineFeatures("""
                 {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"name":"x","pop":3,"area":1.5}}
                 """),
@@ -100,7 +120,10 @@ public sealed partial class LayerSinkExecutionProofTests
 
     private Dictionary<string, string> ParcelStep(string table, string batch, string feature) => new()
     {
-        ["schema"] = _schema, ["layer"] = table, ["loadMode"] = "append", ["batchId"] = batch,
+        ["schema"] = _schema,
+        ["layer"] = table,
+        ["loadMode"] = "append",
+        ["batchId"] = batch,
         ["input"] = InlineFeatures(feature),
     };
 

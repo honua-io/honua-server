@@ -2,10 +2,9 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
-using System.Text;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using Honua.Core.Features.Geoprocessing.Abstractions;
+using Honua.Core.Queries.Filters;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -14,7 +13,6 @@ namespace Honua.Db.Postgres.Features.Geoprocessing;
 
 internal sealed partial class PostgresHonuaLayerSink(NpgsqlDataSource dataSource) : IHonuaLayerSink
 {
-    private const char KeyFieldSeparator = '\u001F';
     private const int InsertChunkSize = 5000;
     private const string ReceiptsTableName = "__honua_layer_sink_receipts";
 
@@ -50,18 +48,25 @@ internal sealed partial class PostgresHonuaLayerSink(NpgsqlDataSource dataSource
         {
             return await LoadValidatedAsync(new LayerSinkLoad(request, rows), cancellationToken).ConfigureAwait(false);
         }
-        catch (PostgresException ex) when (IsDataRejection(ex))
+        catch (PostgresException ex) when (DescribeRejection(ex) is { } cause)
         {
-            throw new HonuaLayerSinkRejectedException(ex.MessageText, ex);
+            throw new HonuaLayerSinkRejectedException(cause, ex);
         }
     }
 
-    // Data exceptions (class 22), integrity violations (class 23) and an undefined column describe
-    // the rejected rows, not the server, so their message is safe to return to the submitter.
-    private static bool IsDataRejection(PostgresException exception)
-        => exception.SqlState.StartsWith("22", StringComparison.Ordinal)
-            || exception.SqlState.StartsWith("23", StringComparison.Ordinal)
-            || exception.SqlState == PostgresErrorCodes.UndefinedColumn;
+    // The cause is rebuilt from the error's code and object names: the server's message text can
+    // quote stored row values, which the submitter may not be allowed to read.
+    private static string? DescribeRejection(PostgresException exception) => exception.SqlState switch
+    {
+        PostgresErrorCodes.CheckViolation => $"a feature violates check constraint \"{exception.ConstraintName}\"",
+        PostgresErrorCodes.NotNullViolation => $"a feature has no value for required column \"{exception.ColumnName}\"",
+        PostgresErrorCodes.UniqueViolation => $"a feature repeats a value of unique constraint \"{exception.ConstraintName}\"",
+        PostgresErrorCodes.ForeignKeyViolation => $"a feature violates foreign key constraint \"{exception.ConstraintName}\"",
+        PostgresErrorCodes.UndefinedColumn => "the destination is missing a column the load writes",
+        _ when exception.SqlState.StartsWith("22", StringComparison.Ordinal) =>
+            "a feature value does not fit its destination column or geometry type",
+        _ => null,
+    };
 
     private async Task<HonuaLayerSinkOutcome> LoadValidatedAsync(LayerSinkLoad load, CancellationToken cancellationToken)
     {
@@ -69,7 +74,6 @@ internal sealed partial class PostgresHonuaLayerSink(NpgsqlDataSource dataSource
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
-        var table = await ResolveTableAsync(transaction, load, cancellationToken).ConfigureAwait(false);
         await EnsureReceiptsTableAsync(connection, transaction, request.Schema, cancellationToken).ConfigureAwait(false);
 
         // Resolve ambiguous commit outcomes using the durable receipt rather than blindly
@@ -83,6 +87,7 @@ internal sealed partial class PostgresHonuaLayerSink(NpgsqlDataSource dataSource
             return replay;
         }
 
+        var table = await ResolveTableAsync(transaction, load, cancellationToken).ConfigureAwait(false);
         var write = new LayerSinkWrite(transaction, table, load) { Payload = LayerSinkPayload.Build(table, load.Rows) };
         await ReconcileExistingRowsAsync(write, cancellationToken).ConfigureAwait(false);
         var written = await InsertAsync(write, cancellationToken).ConfigureAwait(false);
@@ -131,6 +136,7 @@ internal sealed partial class PostgresHonuaLayerSink(NpgsqlDataSource dataSource
         CancellationToken cancellationToken)
     {
         var sql = $"""
+            CREATE SCHEMA IF NOT EXISTS "{schema}";
             CREATE TABLE IF NOT EXISTS "{schema}"."{ReceiptsTableName}" (
                 table_name        text NOT NULL,
                 batch_id          text NOT NULL,
@@ -201,8 +207,7 @@ internal sealed partial class PostgresHonuaLayerSink(NpgsqlDataSource dataSource
         var sql = request.LoadMode switch
         {
             HonuaLayerLoadMode.Replace => $"DELETE FROM {write.Table.QualifiedName}",
-            HonuaLayerLoadMode.Upsert =>
-                $"DELETE FROM {write.Table.QualifiedName} WHERE {BuildKeyExpression(write.Table, request.KeyFields)} = ANY(@keys)",
+            HonuaLayerLoadMode.Upsert => BuildKeyedDeleteSql(write.Table, request.KeyFields),
             _ => null,
         };
         if (sql is null)
@@ -213,72 +218,38 @@ internal sealed partial class PostgresHonuaLayerSink(NpgsqlDataSource dataSource
         await using var command = new NpgsqlCommand(sql, write.Transaction.Connection, write.Transaction);
         if (request.LoadMode == HonuaLayerLoadMode.Upsert)
         {
-            // Compare a deterministic composite of the key fields' text values against the
-            // incoming set, so a composite key is matched with a single parameterized ANY(...).
-            command.Parameters.Add("keys", NpgsqlDbType.Array | NpgsqlDbType.Text).Value =
-                BuildIncomingKeys(request.KeyFields, write.Load.Rows).ToArray();
+            command.Parameters.Add("fieldValues", NpgsqlDbType.Array | NpgsqlDbType.Jsonb).Value = write.Payload.FieldValues;
+            command.Parameters.Add("attributes", NpgsqlDbType.Array | NpgsqlDbType.Jsonb).Value =
+                write.Load.Rows.Select(row => row.AttributesJson).ToArray();
         }
 
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static string BuildKeyExpression(LayerSinkTable table, IReadOnlyList<string> keyFields)
+    // Incoming key values are cast to the key columns' types the same way the insert casts them,
+    // so a key matches by value in its column type rather than by its text.
+    private static string BuildKeyedDeleteSql(LayerSinkTable table, IReadOnlyList<string> keyFields)
     {
-        var builder = new StringBuilder("concat_ws(chr(31)");
-        foreach (var field in keyFields)
-        {
-            builder.Append(", ").Append(KeyAccessor(table, field));
-        }
-
-        builder.Append(')');
-        return builder.ToString();
+        var matches = keyFields.Select(field => KeyMatch(table, field));
+        return $"""
+            DELETE FROM {table.QualifiedName} AS existing
+            USING unnest(@fieldValues, @attributes) AS incoming(field_values, attributes)
+            CROSS JOIN LATERAL jsonb_populate_record(NULL::{table.QualifiedName}, incoming.field_values) AS fields
+            WHERE {string.Join(" AND ", matches)}
+            """;
     }
 
-    private static string KeyAccessor(LayerSinkTable table, string field)
+    private static string KeyMatch(LayerSinkTable table, string field)
     {
+        var column = SqlIdentifier.QuoteIdentifier(field);
         if (table.FindField(field) is not null)
         {
-            return LayerSinkSql.Quote(field) + "::text";
+            return $"existing.{column} = fields.{column}";
         }
 
         return table.AttributesContainer is { } container
-            ? $"{LayerSinkSql.Quote(container.Name)}->>{LayerSinkSql.Literal(field)}"
+            ? $"existing.{SqlIdentifier.QuoteIdentifier(container.Name)}->>{LayerSinkSql.Literal(field)} = incoming.attributes->>{LayerSinkSql.Literal(field)}"
             : throw new HonuaLayerSinkRejectedException($"key field '{field}' has no matching column in the destination.");
-    }
-
-    private static HashSet<string> BuildIncomingKeys(
-        IReadOnlyList<string> keyFields,
-        IReadOnlyList<HonuaLayerSinkRow> rows)
-    {
-        var keys = new HashSet<string>(StringComparer.Ordinal);
-        // Keep each projected document scoped to one iteration while reusing the key builder.
-        var builder = new StringBuilder();
-        foreach (var document in rows.Select(row => JsonDocument.Parse(row.AttributesJson)))
-        {
-            using (document)
-            {
-                var root = document.RootElement;
-                builder.Clear();
-                for (var i = 0; i < keyFields.Count; i++)
-                {
-                    if (i > 0)
-                    {
-                        builder.Append(KeyFieldSeparator);
-                    }
-
-                    if (root.TryGetProperty(keyFields[i], out var value) && value.ValueKind != JsonValueKind.Null)
-                    {
-                        builder.Append(value.ValueKind == JsonValueKind.String
-                            ? value.GetString()
-                            : value.GetRawText());
-                    }
-                }
-
-                keys.Add(builder.ToString());
-            }
-        }
-
-        return keys;
     }
 
     private static async Task<long> InsertAsync(LayerSinkWrite write, CancellationToken cancellationToken)
@@ -310,26 +281,26 @@ internal sealed partial class PostgresHonuaLayerSink(NpgsqlDataSource dataSource
     private static string BuildInsertSql(LayerSinkWrite write)
     {
         var table = write.Table;
-        var targets = new List<string> { LayerSinkSql.Quote(table.GeometryColumn) };
+        var targets = new List<string> { SqlIdentifier.QuoteIdentifier(table.GeometryColumn) };
         var values = new List<string>
         {
             $"ST_Transform(ST_SetSRID(ST_GeomFromWKB(payload.wkb), payload.srid), {table.Srid.ToString(CultureInfo.InvariantCulture)})",
         };
         foreach (var column in write.Payload.MappedColumns)
         {
-            targets.Add(LayerSinkSql.Quote(column.Name));
-            values.Add("fields." + LayerSinkSql.Quote(column.Name));
+            targets.Add(SqlIdentifier.QuoteIdentifier(column.Name));
+            values.Add("fields." + SqlIdentifier.QuoteIdentifier(column.Name));
         }
 
         if (table.AttributesContainer is { } container)
         {
-            targets.Add(LayerSinkSql.Quote(container.Name));
+            targets.Add(SqlIdentifier.QuoteIdentifier(container.Name));
             values.Add("payload.attributes");
         }
 
         if (table.PropertiesMirror is { } mirror)
         {
-            targets.Add(LayerSinkSql.Quote(mirror.Name));
+            targets.Add(SqlIdentifier.QuoteIdentifier(mirror.Name));
             values.Add($"payload.attributes - {LayerSinkSql.Literal(LayerSinkSql.ReservedBatchField)}");
         }
 

@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.Geoprocessing.Abstractions;
+using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 
@@ -27,15 +28,15 @@ internal static class LayerSinkTableCreation
         var columns = new StringBuilder();
         foreach (var (name, type) in InferFieldTypes(rows, geometryColumn))
         {
-            columns.Append(CultureInfo.InvariantCulture, $",\n    {LayerSinkSql.Quote(name)} {type}");
+            columns.Append(CultureInfo.InvariantCulture, $",\n    {SqlIdentifier.QuoteIdentifier(name)} {type}");
         }
 
-        var schema = LayerSinkSql.Quote(request.Schema);
+        var schema = SqlIdentifier.QuoteIdentifier(request.Schema);
         var sql = $"""
             CREATE SCHEMA IF NOT EXISTS {schema};
-            CREATE TABLE {schema}.{LayerSinkSql.Quote(request.Table)} (
+            CREATE TABLE {schema}.{SqlIdentifier.QuoteIdentifier(request.Table)} (
                 id BIGSERIAL PRIMARY KEY,
-                {LayerSinkSql.Quote(geometryColumn)} geometry(Geometry, {srid.ToString(CultureInfo.InvariantCulture)}){columns}
+                {SqlIdentifier.QuoteIdentifier(geometryColumn)} geometry(Geometry, {srid.ToString(CultureInfo.InvariantCulture)}){columns}
             );
             """;
         await using var command = new NpgsqlCommand(
@@ -57,10 +58,13 @@ internal static class LayerSinkTableCreation
 
         kinds.Remove(LayerSinkSql.ReservedBatchField);
         kinds.Remove("id");
-        if (kinds.ContainsKey(geometryColumn) || kinds.Keys.Any(name => Encoding.UTF8.GetByteCount(name) > MaxIdentifierBytes))
+        if (kinds.ContainsKey(geometryColumn)
+            || kinds.GetValueOrDefault(LayerSinkTable.AttributesContainerName) == FieldKind.Document
+            || kinds.Keys.Any(name => Encoding.UTF8.GetByteCount(name) > MaxIdentifierBytes))
         {
             throw new HonuaLayerSinkRejectedException(
-                $"field names must be at most {MaxIdentifierBytes} bytes and must not repeat the geometry column '{geometryColumn}'.");
+                $"field names must be at most {MaxIdentifierBytes} bytes, must not repeat the geometry column '{geometryColumn}', " +
+                $"and an object-valued field must not be named '{LayerSinkTable.AttributesContainerName}'.");
         }
 
         return kinds.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => (pair.Key, ColumnType(pair.Value))).ToList();
@@ -71,6 +75,7 @@ internal static class LayerSinkTableCreation
         Unknown,
         WholeNumber,
         Number,
+        MixedNumber,
         Boolean,
         Text,
         Document,
@@ -89,7 +94,8 @@ internal static class LayerSinkTableCreation
     {
         _ when current == next || next == FieldKind.Unknown => current,
         (FieldKind.Unknown, _) => next,
-        (FieldKind.WholeNumber, FieldKind.Number) or (FieldKind.Number, FieldKind.WholeNumber) => FieldKind.Number,
+        (FieldKind.WholeNumber, FieldKind.Number) or (FieldKind.Number, FieldKind.WholeNumber) => FieldKind.MixedNumber,
+        (FieldKind.MixedNumber, FieldKind.WholeNumber or FieldKind.Number) => FieldKind.MixedNumber,
         _ => FieldKind.Document,
     };
 
@@ -97,6 +103,7 @@ internal static class LayerSinkTableCreation
     {
         FieldKind.WholeNumber => "bigint",
         FieldKind.Number => "double precision",
+        FieldKind.MixedNumber => "numeric",
         FieldKind.Boolean => "boolean",
         FieldKind.Document => "jsonb",
         _ => "text",

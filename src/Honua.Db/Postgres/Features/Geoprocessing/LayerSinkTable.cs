@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Geoprocessing.Abstractions;
+using Honua.Core.Queries.Filters;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Geoprocessing;
@@ -19,7 +20,7 @@ internal sealed record LayerSinkColumn(string Name, string TypeName)
 
 internal sealed class LayerSinkTable
 {
-    private const string AttributesContainerName = "attributes";
+    public const string AttributesContainerName = "attributes";
 
     public required string Schema { get; init; }
 
@@ -31,7 +32,7 @@ internal sealed class LayerSinkTable
 
     public required int Srid { get; init; }
 
-    public string QualifiedName => $"{LayerSinkSql.Quote(Schema)}.{LayerSinkSql.Quote(Table)}";
+    public string QualifiedName => $"{SqlIdentifier.QuoteIdentifier(Schema)}.{SqlIdentifier.QuoteIdentifier(Table)}";
 
     // The sink's own table shape keeps every field in one JSONB document.
     public LayerSinkColumn? AttributesContainer =>

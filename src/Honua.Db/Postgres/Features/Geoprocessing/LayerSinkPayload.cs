@@ -13,8 +13,6 @@ internal static class LayerSinkSql
 {
     public const string ReservedBatchField = "__pipeline_batch_id";
 
-    public static string Quote(string identifier) => "\"" + identifier.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
-
     public static string Literal(string value) => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";
 }
 
