@@ -378,7 +378,7 @@ internal static partial class MapServerEndpoints
 
             var transform = SkiaMapRenderer.BuildTransform(renderExtent, imageWidth, imageHeight);
 
-            foreach (var renderLayer in renderLayers)
+            foreach (var renderLayer in MapServerPaintOrder.BottomFirst(renderLayers))
             {
                 cancellationToken.ThrowIfCancellationRequested();
 

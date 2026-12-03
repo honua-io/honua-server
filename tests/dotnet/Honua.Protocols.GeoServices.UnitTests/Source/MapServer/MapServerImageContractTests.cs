@@ -41,6 +41,19 @@ public sealed class MapServerImageContractTests
 
     [UnitTest]
     [Operation(Operations.Tile)]
+    public void BuildMapServerTileCacheKey_PaintOrderChange_ChangesKey()
+    {
+        var road = RasterMapRenderingPipeline.CreateRenderLayerDescriptorFromV2(20, true, MetadataV2GeometryType.LineString);
+        var parcels = RasterMapRenderingPipeline.CreateRenderLayerDescriptorFromV2(10, true, MetadataV2GeometryType.Polygon);
+
+        var roadOnTop = BuildKey(generation: 0, [parcels, road]);
+        var parcelsOnTop = BuildKey(generation: 0, [road, parcels]);
+
+        roadOnTop.Should().NotBe(parcelsOnTop, "a tile painted in another layer order is a different image");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Tile)]
     public async Task ResolveTileCacheGeneration_DisabledCache_DoesNotQueryTheChangeLog()
     {
         MapServerEndpoints.ResetTileGenerationCacheForTests();
@@ -358,7 +371,9 @@ public sealed class MapServerImageContractTests
         return tracker;
     }
 
-    private static string BuildKey(long generation)
+    private static string BuildKey(
+        long generation,
+        IReadOnlyList<RasterMapRenderingPipeline.RenderLayerDescriptor>? renderLayers = null)
     {
         var snapshot = new MetadataV2GraphSnapshot(
             new MetadataV2Graph { Revision = 1, Environment = "test" },
@@ -369,14 +384,13 @@ public sealed class MapServerImageContractTests
             Metadata = new MetadataV2ObjectMetadata { Id = "parcels", Name = "Parcels" }
         };
 
-        IReadOnlyList<RasterMapRenderingPipeline.RenderLayerDescriptor> renderLayers = [];
         return MapServerEndpoints.BuildMapServerTileCacheKey(
             generation,
             storageOptions: null,
             snapshot,
             serviceId: "parcels",
             service,
-            renderLayers,
+            renderLayers ?? [],
             serviceSrid: 3857,
             maxFeatures: 1000,
             rlsFingerprint: "rls",
