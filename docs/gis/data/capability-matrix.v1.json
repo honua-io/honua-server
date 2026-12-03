@@ -30,7 +30,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 441,
-      "provingTestCount": 2127,
+      "provingTestCount": 2137,
       "maturity": {
         "implemented": 439,
         "experimental": 2
@@ -1483,7 +1483,7 @@
       "edition": "Pro",
       "status": null,
       "entryCount": 9,
-      "provingTestCount": 40,
+      "provingTestCount": 42,
       "maturity": {
         "implemented": 9
       },
@@ -2306,7 +2306,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 13,
-      "provingTestCount": 82,
+      "provingTestCount": 83,
       "maturity": {
         "implemented": 13
       },
@@ -2444,7 +2444,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 2,
-      "provingTestCount": 34,
+      "provingTestCount": 35,
       "maturity": {
         "implemented": 2
       },
@@ -2553,7 +2553,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 1,
-      "provingTestCount": 34,
+      "provingTestCount": 35,
       "maturity": {
         "implemented": 1
       },
