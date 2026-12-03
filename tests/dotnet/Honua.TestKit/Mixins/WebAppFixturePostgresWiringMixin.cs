@@ -31,6 +31,10 @@ internal static class WebAppFixturePostgresWiringMixin
     private static readonly Lazy<string> _temporaryFilesDirectory =
         new(() => Directory.CreateTempSubdirectory("honua-test-temp-files-").FullName);
 
+    // Stored files (attachments, Exports) start empty in every test process, so a run never lists
+    // what an earlier run on the same host left behind.
+    private static readonly Lazy<string> _fileStorageDirectory = new(CreateProcessFileStorageDirectory);
+
     // Keep material stable for this test process, including host restart proofs, but
     // do not feed shipped example credentials to fixtures running as Production.
     private static readonly string _testEncryptionMasterKey =
@@ -50,9 +54,6 @@ internal static class WebAppFixturePostgresWiringMixin
         string connectionString,
         IDictionary<string, string?>? extraSettings = null)
     {
-        // "tmp" and "attachments" are fixed literals, so this combine can't drop the
-        // current directory.
-        var attachmentsPath = Path.Join(Directory.GetCurrentDirectory(), "tmp", "attachments");
         var settings = new Dictionary<string, string?>
         {
             ["ConnectionStrings:honua"] = connectionString,
@@ -71,7 +72,7 @@ internal static class WebAppFixturePostgresWiringMixin
             // CI host can own; each test process keeps temporary downloads in its own directory.
             ["TemporaryFiles:StorageDirectory"] = _temporaryFilesDirectory.Value,
             ["FileStorage:Provider"] = "Local",
-            ["FileStorage:LocalStorage:BasePath"] = attachmentsPath,
+            ["FileStorage:LocalStorage:BasePath"] = _fileStorageDirectory.Value,
             ["Security:ConnectionEncryption:MasterKey"] = _testEncryptionMasterKey,
             ["Security:ConnectionEncryption:Salt"] = _testEncryptionSalt,
             // Request-supplied secret references are refused unless an operator permits them;
@@ -95,6 +96,25 @@ internal static class WebAppFixturePostgresWiringMixin
         }
 
         return settings;
+    }
+
+    private static string CreateProcessFileStorageDirectory()
+    {
+        var path = Directory.CreateTempSubdirectory("honua-test-file-storage-").FullName;
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => DeleteFileStorageDirectory(path);
+        return path;
+    }
+
+    private static void DeleteFileStorageDirectory(string path)
+    {
+        try
+        {
+            Directory.Delete(path, recursive: true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // A file still open at process exit leaves the directory for the host's temp cleanup.
+        }
     }
 
     internal static void RemovePostgresBackedServices(IServiceCollection services)
