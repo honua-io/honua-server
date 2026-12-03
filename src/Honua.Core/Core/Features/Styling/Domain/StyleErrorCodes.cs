@@ -12,5 +12,7 @@ public static class StyleErrorCodes
 
     public const string PictureMarkerPartial = "PICTURE_MARKER_PARTIAL";
 
+    public const string PictureMarkerServerFallback = "PICTURE_MARKER_SERVER_FALLBACK";
+
     public const string RendererPayloadIncomplete = "RENDERER_PAYLOAD_INCOMPLETE";
 }

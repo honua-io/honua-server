@@ -600,58 +600,13 @@ internal static partial class RasterMapRenderingPipeline
         MetadataV2GeometryType geometryType,
         RenderZoom zoom)
     {
-        if (styleLayers.Length > 0)
+        if (StyleTranslator.HasDrawableLayer(styleLayers))
         {
-            foreach (var styleLayer in styleLayers)
-            {
-                if (styleLayer.Type == null || !StyleTranslator.ShouldRenderLayer(styleLayer, zoom))
-                {
-                    continue;
-                }
-
-                if (SkiaFeatureDrawing.TryRenderBatchedStyleLayer(canvas, features, styleLayer, transform, zoom))
-                {
-                    continue;
-                }
-
-                foreach (var feature in features)
-                {
-                    if (feature.Geometry == null || feature.Geometry.Length < 5)
-                    {
-                        continue;
-                    }
-
-                    if (styleLayer.Filter is { } filter && !EvaluateFilter(filter, feature.Attributes, zoom))
-                    {
-                        continue;
-                    }
-
-                    SkiaFeatureDrawing.RenderStyledFeature(canvas, feature, styleLayer, transform, zoom);
-                }
-            }
+            SkiaMapRenderer.RenderWithStyles(canvas, features, styleLayers, transform, zoom);
         }
         else
         {
-            var (fill, stroke) = StyleTranslator.CreateDefaultPaints(geometryType);
-            using var fillDisposable = fill;
-            using var strokeDisposable = stroke;
-
-            if (geometryType == MetadataV2GeometryType.Point)
-            {
-                SkiaFeatureDrawing.RenderDefaultPoints(canvas, features, transform, fill);
-                return;
-            }
-
-            foreach (var feature in features)
-            {
-                if (feature.Geometry == null || feature.Geometry.Length < 5)
-                {
-                    continue;
-                }
-
-                var result = WkbToSkiaConverter.Convert(feature.Geometry, transform);
-                SkiaFeatureDrawing.RenderConversionResult(canvas, result, fill, stroke);
-            }
+            SkiaMapRenderer.RenderWithDefaults(canvas, features, transform, geometryType);
         }
     }
 
@@ -1212,11 +1167,5 @@ internal static partial class RasterMapRenderingPipeline
             (byte)((rgb >> 16) & 0xff),
             (byte)((rgb >> 8) & 0xff),
             (byte)(rgb & 0xff));
-    }
-
-    private static bool EvaluateFilter(MapLibreExpression filter, System.Collections.Immutable.ImmutableDictionary<string, object?> properties, RenderZoom zoom)
-    {
-        var result = ExpressionEvaluator.Evaluate(filter, properties, zoom);
-        return result is bool b && b;
     }
 }

@@ -57,7 +57,7 @@ internal sealed class SkiaMapRenderer : IDisposable
         var transform = BuildTransform(extent, imageWidth, imageHeight);
 
         // Render features with style
-        if (styleLayers.Length > 0)
+        if (StyleTranslator.HasDrawableLayer(styleLayers))
         {
             RenderWithStyles(canvas, features, styleLayers, transform, zoom);
         }
@@ -88,7 +88,7 @@ internal sealed class SkiaMapRenderer : IDisposable
 
         var transform = BuildTransform(extent, imageWidth, imageHeight);
 
-        if (styleLayers.Length > 0)
+        if (StyleTranslator.HasDrawableLayer(styleLayers))
         {
             RenderWithStyles(canvas, features, styleLayers, transform, zoom);
         }
@@ -319,7 +319,6 @@ internal sealed class SkiaMapRenderer : IDisposable
     {
         var result = ExpressionEvaluator.Evaluate(filter, properties, zoom);
         // MapLibre spec treats non-boolean filter results as falsy (exclude).
-        // Consistent with RasterMapRenderingPipeline.EvaluateFilter.
         return result is bool b && b;
     }
 

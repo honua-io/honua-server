@@ -203,6 +203,9 @@ internal static class SldToMapLibreConverter
         {
             ["icon-image"] = new MapLibreExpression(point.ExternalGraphic!.OnlineResourceHref ?? string.Empty)
         };
+        slot.Context.Warn(
+            "ExternalGraphic",
+            "Server-rendered maps draw a default marker in place of an external graphic; MapLibre clients need the graphic in their sprite.");
 
         if (point.Size != null)
         {
@@ -234,7 +237,7 @@ internal static class SldToMapLibreConverter
         var iconName = $"{SldSharedConstants.WellKnownMarkPrefix}{wellKnownName.ToLowerInvariant()}";
         slot.Context.Warn(
             "Mark.WellKnownName",
-            $"WellKnownName '{wellKnownName}' was mapped to symbol icon-image '{iconName}'; supply that sprite in the client style to render the mark.");
+            $"WellKnownName '{wellKnownName}' was mapped to symbol icon-image '{iconName}'. Server-rendered maps draw the mark; MapLibre clients need that sprite in their style.");
         var layout = new Dictionary<string, MapLibreExpression>
         {
             ["icon-image"] = new MapLibreExpression(iconName)
