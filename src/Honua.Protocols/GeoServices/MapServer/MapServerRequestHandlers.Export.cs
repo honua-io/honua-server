@@ -463,35 +463,22 @@ internal static partial class MapServerEndpoints
                     sqlFilter,
                     stableOrderField: stableOrderField?.Name ?? GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource),
                     stableOrderFieldType: stableOrderField?.Type);
-                var geometryType = resource.ReadGeometryType();
-
-                var renderedPointCount = await TryRenderAllRasterPointPagesAsync(
-                    canvas,
-                    featureReader,
-                    layer.StorageLayerId,
-                    geometryType,
-                    stylePlan,
-                    featureQuery,
-                    renderExtent,
-                    imageWidth,
-                    imageHeight,
-                    transform,
+                totalFeatureCount += await DrawAllLayerFeaturesAsync(
+                    new RasterLayerDraw
+                    {
+                        Canvas = canvas,
+                        Reader = featureReader,
+                        LayerId = layer.StorageLayerId,
+                        GeometryType = resource.ReadGeometryType(),
+                        StylePlan = stylePlan,
+                        Query = featureQuery,
+                        Extent = renderExtent,
+                        ImageWidth = imageWidth,
+                        ImageHeight = imageHeight,
+                        Transform = transform,
+                        Zoom = renderZoom
+                    },
                     cancellationToken).ConfigureAwait(false);
-                if (renderedPointCount >= 0)
-                {
-                    totalFeatureCount += renderedPointCount;
-                    continue;
-                }
-
-                await foreach (var features in QueryAllRasterFeaturePagesAsync(
-                                   featureReader,
-                                   layer.StorageLayerId,
-                                   featureQuery,
-                                   cancellationToken).ConfigureAwait(false))
-                {
-                    totalFeatureCount += features.Length;
-                    RenderLayerToCanvas(canvas, features, stylePlan.StyleLayers, transform, geometryType, renderZoom);
-                }
             }
 
             stopwatch.Stop();

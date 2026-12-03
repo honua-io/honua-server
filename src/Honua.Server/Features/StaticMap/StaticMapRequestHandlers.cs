@@ -364,19 +364,18 @@ internal static partial class StaticMapEndpoints
                     SqlFilter = sqlFilter
                 };
 
-                var queryResult = await featureReader.QueryAsync(layer.StorageLayerId, featureQuery, context.RequestAborted);
-
-                if (queryResult.Items.Length == 0)
-                {
-                    continue;
-                }
-
-                totalFeatureCount += queryResult.Items.Length;
-
                 var style = await styleCatalog.GetLayerStyleAsync(layer.StorageLayerId, context.RequestAborted);
                 var styleLayers = StyleTranslator.ParseStyleLayers(style?.MapLibreStyleJson);
 
-                RenderLayerToCanvas(canvas, queryResult.Items, styleLayers, transform, layer.GeometryType, renderZoom);
+                await foreach (var features in RasterMapRenderingPipeline.QueryAllRasterFeaturePagesAsync(
+                                   featureReader,
+                                   layer.StorageLayerId,
+                                   featureQuery,
+                                   context.RequestAborted))
+                {
+                    totalFeatureCount += features.Length;
+                    RasterMapRenderingPipeline.RenderLayerToCanvas(canvas, features, styleLayers, transform, layer.GeometryType, renderZoom);
+                }
             }
 
             // Render overlay markers
@@ -807,24 +806,6 @@ internal static partial class StaticMapEndpoints
         }
 
         return (result.SqlFilter, null);
-    }
-
-    private static void RenderLayerToCanvas(
-        SKCanvas canvas,
-        ImmutableArray<Feature> features,
-        MapLibreStyleLayer[] styleLayers,
-        Func<double, double, SKPoint> transform,
-        MetadataV2GeometryType geometryType,
-        RenderZoom zoom)
-    {
-        if (styleLayers.Length > 0)
-        {
-            SkiaMapRenderer.RenderWithStyles(canvas, features, styleLayers, transform, zoom);
-        }
-        else
-        {
-            SkiaMapRenderer.RenderWithDefaults(canvas, features, transform, geometryType);
-        }
     }
 
     private static int ResolveLayerSrid(MetadataV2Service service, MetadataV2Object resource)
