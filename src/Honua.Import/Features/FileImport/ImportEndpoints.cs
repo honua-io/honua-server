@@ -514,12 +514,9 @@ internal static partial class ImportEndpoints
             return;
         }
 
-        if (!ImportValidationHelpers.IsValidTableName(request.TableName))
+        if (ImportTableNameRule.FindViolation(request.TableName) is { } tableNameViolation)
         {
-            await AdminResponseWriter.WriteErrorAsync(
-                context,
-                "Invalid table name. Use only letters, numbers, and underscores.",
-                StatusCodes.Status400BadRequest);
+            await AdminResponseWriter.WriteErrorAsync(context, tableNameViolation, StatusCodes.Status400BadRequest);
             return;
         }
 
@@ -1101,12 +1098,10 @@ internal static partial class ImportEndpoints
                 return MultipartImportParseResult.Failure("Table name is required", StatusCodes.Status400BadRequest);
             }
 
-            if (!ImportValidationHelpers.IsValidTableName(tableName))
+            if (ImportTableNameRule.FindViolation(tableName) is { } tableNameViolation)
             {
                 MultipartParsingHelpers.TryDeleteFile(stagedFile.LocalFilePath);
-                return MultipartImportParseResult.Failure(
-                    "Invalid table name. Use only letters, numbers, and underscores.",
-                    StatusCodes.Status400BadRequest);
+                return MultipartImportParseResult.Failure(tableNameViolation, StatusCodes.Status400BadRequest);
             }
 
             var targetSchema = NormalizeOptionalField(fields, "TargetSchema");
