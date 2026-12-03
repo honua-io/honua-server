@@ -372,6 +372,10 @@ internal sealed partial class PostgresMetadataV2GraphStore : IMetadataV2GraphSto
             cancellationToken).ConfigureAwait(false);
         await UpsertCurrentAsync(connection, transaction, revision, target.Etag, cancellationToken).ConfigureAwait(false);
         await PruneSnapshotsAsync(connection, transaction, revision, cancellationToken).ConfigureAwait(false);
+        await NotifyRevisionAsync(
+            transaction,
+            MetadataV2RevisionNotification.ForActivation(target, new MetadataV2RevisionScope(_schemaName, _environment)),
+            cancellationToken).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
 
         _cachedCurrent = target;
@@ -630,6 +634,20 @@ internal sealed partial class PostgresMetadataV2GraphStore : IMetadataV2GraphSto
         command.Parameters.AddWithValue("@revision", revision);
         command.Parameters.AddWithValue("@etag", etag);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task NotifyRevisionAsync(
+        NpgsqlTransaction transaction,
+        MetadataV2RevisionNotification notification,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT pg_notify(@channel, @payload)",
+            transaction.Connection,
+            transaction);
+        _ = command.Parameters.AddWithValue("@channel", MetadataV2RevisionNotification.ChannelName);
+        _ = command.Parameters.AddWithValue("@payload", notification.FormatPayload());
+        _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task RefreshSidecarsAsync(

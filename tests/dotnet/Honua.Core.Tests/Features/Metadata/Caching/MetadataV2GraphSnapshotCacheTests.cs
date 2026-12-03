@@ -367,6 +367,65 @@ public sealed class MetadataV2GraphSnapshotCacheTests
         database.GetCurrentCalls.Should().Be(2);
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task RefreshAsync_ReplacesCachedSnapshotAndCoalescesConcurrentReaders()
+    {
+        var cache = NewCache(ttlSeconds: 3600, out _);
+        cache.InspectCachedSlot(Environment).Status.Should().Be(MetadataV2CacheSlotStatus.Empty);
+
+        _ = await cache.GetOrLoadAsync(Environment, _ => ValueTask.FromResult(SnapshotWithRevision(1)));
+        cache.InspectCachedSlot(Environment).Snapshot?.Revision.Should().Be(1);
+
+        var loadStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseLoad = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var refreshCalls = 0;
+
+        var refreshTask = cache.RefreshAsync(
+            Environment,
+            async ct =>
+            {
+                Interlocked.Increment(ref refreshCalls);
+                loadStarted.TrySetResult();
+                await releaseLoad.Task.WaitAsync(ct);
+                return SnapshotWithRevision(2);
+            }).AsTask();
+
+        await loadStarted.Task;
+        cache.InspectCachedSlot(Environment).Status.Should().Be(MetadataV2CacheSlotStatus.Loading);
+        var readerTask = cache.GetOrLoadAsync(
+            Environment,
+            _ => throw new InvalidOperationException("concurrent reader must coalesce onto in-flight refresh")).AsTask();
+
+        releaseLoad.SetResult();
+        var refreshed = await refreshTask;
+        var read = await readerTask;
+
+        refreshed.Revision.Should().Be(2);
+        read.Should().BeSameAs(refreshed);
+        refreshCalls.Should().Be(1);
+        cache.InspectCachedSlot(Environment).Snapshot?.Revision.Should().Be(2);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task RefreshAsync_WithActiveGenerationPartition_UpdatesPartitionSnapshot()
+    {
+        var cache = NewCache(ttlSeconds: 3600, out _);
+        var partition = cache.ForGeneration(Environment, generation: 2);
+        _ = await partition.GetOrLoadAsync(Environment, _ => ValueTask.FromResult(SnapshotWithRevision(1)));
+
+        cache.InspectCachedSlot(Environment).Snapshot?.Revision.Should().Be(1);
+
+        _ = await cache.RefreshAsync(Environment, _ => ValueTask.FromResult(SnapshotWithRevision(3)));
+
+        cache.InspectCachedSlot(Environment).Snapshot?.Revision.Should().Be(3);
+        (await partition.GetOrLoadAsync(
+            Environment,
+            _ => throw new InvalidOperationException("partition must serve refreshed snapshot")))
+            .Revision.Should().Be(3);
+    }
+
     private static MetadataV2GraphSnapshotCache NewCache(int ttlSeconds, out TestClock clock, bool enabled = true)
     {
         clock = new TestClock();
