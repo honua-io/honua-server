@@ -433,7 +433,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         {
             ProcessId = "overlay.intersect",
             Title = "Intersect (Layer-Aware)",
-            Description = "Emits the pairwise geometric intersection of every input feature with every overlapping overlay feature, carrying input attributes and merging overlay attributes (colliding overlay keys prefixed OVERLAY_). Layer-aware counterpart of geometry.intersect and the Esri Intersect_analysis parity op. Both layers are supplied inline as data:application/geo+json;base64 data URIs.",
+            Description = "Emits the pairwise geometric intersection of every input feature with every overlapping overlay feature, carrying input attributes and merging overlay attributes (colliding overlay keys prefixed OVERLAY_). Polygons that only share an edge or corner produce no feature. Layer-aware counterpart of geometry.intersect and the Esri Intersect_analysis parity op. Both layers are supplied inline as data:application/geo+json;base64 data URIs.",
             Category = "overlay",
             Parameters =
             [

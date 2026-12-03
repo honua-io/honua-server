@@ -50,10 +50,10 @@ internal sealed class ClipTransformExecutor(
             return null;
         }
 
-        NtsGeometry clipped;
+        NtsGeometry? clipped;
         try
         {
-            clipped = geometry.Intersection(region);
+            clipped = OverlayExecutorSupport.OverlayIntersection(geometry, region);
         }
         catch (TopologyException)
         {
@@ -61,7 +61,7 @@ internal sealed class ClipTransformExecutor(
             return null;
         }
 
-        if (clipped.IsEmpty)
+        if (clipped is null)
         {
             return null;
         }
