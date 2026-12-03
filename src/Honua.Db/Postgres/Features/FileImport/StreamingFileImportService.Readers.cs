@@ -34,7 +34,8 @@ internal sealed partial class StreamingFileImportService
     {
         var options = new ShapefileReaderOptions
         {
-            GeometryBuilderMode = GeometryBuilderMode.QuickFixInvalidShapes
+            GeometryBuilderMode = GeometryBuilderMode.QuickFixInvalidShapes,
+            Encoding = ShapefileTextEncoding.Resolve(shapefilePath)
         };
 
         using var reader = Shapefile.OpenRead(shapefilePath, options);
