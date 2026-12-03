@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
 using NetTopologySuite.Features;
@@ -19,7 +20,32 @@ internal sealed class UnreadableSourceFeatures(ImportLimits limits)
 
     public int Count { get; private set; }
 
-    public bool Skip(IFeature feature)
+    public async IAsyncEnumerable<IFeature> Readable(
+        IAsyncEnumerable<IFeature> features,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        await foreach (var feature in features.WithCancellation(cancellationToken))
+        {
+            if (!Skip(feature))
+            {
+                yield return feature;
+            }
+        }
+    }
+
+    // Adds the warning for unreadable features and returns the row issues with theirs appended.
+    public IReadOnlyList<ImportValidationIssue> Report(List<string> warnings, IReadOnlyList<ImportValidationIssue> rowIssues)
+    {
+        if (Warning() is not { } warning)
+        {
+            return rowIssues;
+        }
+
+        warnings.Add(warning);
+        return [.. rowIssues, .. Issues()];
+    }
+
+    private bool Skip(IFeature feature)
     {
         if (feature is not UnreadableSourceFeature unreadable)
         {
@@ -40,7 +66,7 @@ internal sealed class UnreadableSourceFeatures(ImportLimits limits)
         return true;
     }
 
-    public string? Warning()
+    private string? Warning()
     {
         if (Count == 0)
         {
@@ -54,7 +80,7 @@ internal sealed class UnreadableSourceFeatures(ImportLimits limits)
             $"{Count} feature(s) could not be read from the file and were not imported: {listed}{more}.");
     }
 
-    public IEnumerable<ImportValidationIssue> Issues()
+    private IEnumerable<ImportValidationIssue> Issues()
         => _reported.Select(feature => ImportValidationIssue.Create(
             ImportValidationErrorCodes.SourceFeatureUnreadable,
             feature.Reason,

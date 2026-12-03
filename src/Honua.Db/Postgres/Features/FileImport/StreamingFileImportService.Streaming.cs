@@ -138,13 +138,8 @@ internal sealed partial class StreamingFileImportService
                     Shapefile = shapefileScratch,
                     FileGdbPath = fileGdbScratch?.GdbPath,
                 }, cancellationToken);
-                await foreach (var feature in featureStream.WithCancellation(cancellationToken))
+                await foreach (var feature in unreadableFeatures.Readable(featureStream).WithCancellation(cancellationToken))
                 {
-                    if (unreadableFeatures.Skip(feature))
-                    {
-                        continue;
-                    }
-
                     // FileGDB included: the resolved/explicit source SRID must win over whatever the
                     // reader's geometry factory carried. CSV is the exception: an EWKT/EWKB
                     // value already carries its own SRID, and stamping the 4326 default here stored
@@ -380,12 +375,7 @@ internal sealed partial class StreamingFileImportService
                     featureIndex: failure.RowNumber - 1))];
                 }
 
-                if (unreadableFeatures.Warning() is { } unreadableWarning)
-                {
-                    completionWarningsBuilder.Add(unreadableWarning);
-                    rowIssues = [.. rowIssues, .. unreadableFeatures.Issues()];
-                }
-
+                rowIssues = unreadableFeatures.Report(completionWarningsBuilder, rowIssues);
                 if (_limits.ContinueOnError && totalFailed > 0)
                 {
                     completionWarningsBuilder.Add(string.Format(null, _partialImportWarningFormat, totalFailed));
