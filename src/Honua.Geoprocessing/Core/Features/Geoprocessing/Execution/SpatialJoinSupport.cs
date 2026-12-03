@@ -4,6 +4,7 @@
 using Honua.Core.Features.SpatialAnalytics.Domain;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
+using NetTopologySuite.Geometries.Utilities;
 using NetTopologySuite.Index.Strtree;
 using NetTopologySuite.Operation.Distance;
 using NtsEnvelope = NetTopologySuite.Geometries.Envelope;
@@ -16,6 +17,8 @@ internal static class SpatialJoinSupport
     internal const string JoinCountAttribute = "JOIN_COUNT";
 
     internal const long DefaultMaxCarriedMatchValues = 20_000_000L;
+
+    private const double MinimumLongitudeGroundScale = 1e-6;
 
     internal static STRtree<IFeature> BuildIndex(
         IReadOnlyList<IFeature> joinFeatures,
@@ -250,15 +253,26 @@ internal static class SpatialJoinSupport
             return 0;
         }
 
-        var nearest = DistanceOp.NearestPoints(first, second);
+        // A degree of longitude shrinks with latitude, so the nearest pair is chosen with longitude
+        // scaled to ground length; picking it in raw degrees can measure a farther member instead.
+        var longitudeScale = LongitudeGroundScale(first, second);
+        var toGround = AffineTransformation.ScaleInstance(longitudeScale, 1);
+        var nearest = DistanceOp.NearestPoints(toGround.Transform(first), toGround.Transform(second));
         if (nearest is null || nearest.Length < 2)
         {
             return double.PositiveInfinity;
         }
 
         var meters = GeodesicGeometryOperations.ComputeEllipsoidalDistanceMeters(
-            nearest[0].Y, nearest[0].X,
-            nearest[1].Y, nearest[1].X);
+            nearest[0].Y, nearest[0].X / longitudeScale,
+            nearest[1].Y, nearest[1].X / longitudeScale);
         return double.IsFinite(meters) ? meters : double.PositiveInfinity;
+    }
+
+    private static double LongitudeGroundScale(NtsGeometry first, NtsGeometry second)
+    {
+        var extent = first.EnvelopeInternal.Copy();
+        extent.ExpandToInclude(second.EnvelopeInternal);
+        return Math.Max(Math.Cos(extent.Centre.Y * Math.PI / 180.0), MinimumLongitudeGroundScale);
     }
 }

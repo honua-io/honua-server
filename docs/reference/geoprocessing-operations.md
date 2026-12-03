@@ -47,7 +47,7 @@ Single-geometry operations; inputs are base64-encoded WKB plus an SRID. Managed 
 
 | Process ID | Description | Key parameters | Entry points |
 | --- | --- | --- | --- |
-| `geometry.buffer` | Polygon at a distance around the input geometry (planar in the input CRS's coordinate units, or geodesic when `geodesic=true`). | `wkb`, `srid`, `distance` (> 0), `geodesic`, `unit` | job, workflow |
+| `geometry.buffer` | Polygon at a distance around the input geometry. `distance` is in `unit` (default meters): planar buffers convert it to the input CRS's linear unit (degrees on a geographic CRS); `geodesic=true` buffers on the WGS84 ellipsoid for any input CRS. | `wkb`, `srid`, `distance` (> 0), `geodesic`, `unit` | job, workflow |
 | `geometry.simplify` | Douglas-Peucker simplification, topology-preserving by default. | `wkb`, `srid`, `tolerance`, `preserveTopology` | job, workflow |
 | `geometry.project` | Reproject between spatial references. | `wkb`, `fromSrid`, `toSrid` | job, workflow |
 | `geometry.make-valid` | Repair self-intersections, duplicate vertices, ring orientation. | `wkb`, `srid` | job, workflow |
@@ -55,8 +55,8 @@ Single-geometry operations; inputs are base64-encoded WKB plus an SRID. Managed 
 | `geometry.intersect` | Intersection of two geometries. | `targetWkb`, `intersectorWkb`, `srid` | job, workflow |
 | `geometry.clip` | Clip to the bounding envelope of a clip geometry. | `targetWkb`, `clipEnvelopeWkb`, `srid` | job, workflow |
 | `geometry.difference` | Subtract an eraser geometry. | `targetWkb`, `eraserWkb`, `srid` | job, workflow |
-| `geometry.area` | Planar or geodesic (WGS84 ellipsoid) area of a polygon. | `wkb`, `srid`, `geodesic`, `unit` | job, workflow |
-| `geometry.length` | Planar or geodesic (WGS84 ellipsoid) length of a line (or polygon perimeter). | `wkb`, `srid`, `geodesic`, `unit` | job, workflow |
+| `geometry.area` | Planar or geodesic (WGS84 ellipsoid, any input CRS) area of a polygon, in `unit` (default square meters; planar area on a geographic CRS stays in square degrees). | `wkb`, `srid`, `geodesic`, `unit` | job, workflow |
+| `geometry.length` | Planar or geodesic (WGS84 ellipsoid, any input CRS) length of a line (or polygon perimeter), in `unit` (default meters; planar length on a geographic CRS stays in degrees). | `wkb`, `srid`, `geodesic`, `unit` | job, workflow |
 | `geometry.centroid` | Centroid point. | `wkb`, `srid` | job, workflow |
 | `geometry.convex-hull` | Convex hull (PostGIS `ST_ConvexHull` semantics). | `wkb`, `srid` | job, workflow |
 | `geometry.dissolve` | Union by optional group key, one feature per group. | `wkbs`, `srid`, `groupKeys` | job, workflow |

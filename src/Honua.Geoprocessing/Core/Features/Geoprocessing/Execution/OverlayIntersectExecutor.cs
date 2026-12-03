@@ -48,8 +48,8 @@ internal sealed class OverlayIntersectExecutor(
                     continue;
                 }
 
-                var piece = geometry.Intersection(other);
-                if (piece is null || piece.IsEmpty)
+                var piece = OverlayExecutorSupport.OverlayIntersection(geometry, other);
+                if (piece is null)
                 {
                     continue;
                 }

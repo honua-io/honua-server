@@ -97,8 +97,8 @@ internal sealed class OverlayUnionExecutor(
                 continue;
             }
 
-            var piece = geometry.Intersection(otherGeometry);
-            if (piece is null || piece.IsEmpty)
+            var piece = OverlayExecutorSupport.OverlayIntersection(geometry, otherGeometry);
+            if (piece is null)
             {
                 continue;
             }

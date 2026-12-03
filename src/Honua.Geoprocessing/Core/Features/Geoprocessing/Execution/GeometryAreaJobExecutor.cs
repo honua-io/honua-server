@@ -7,20 +7,16 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Geoprocessing.Execution;
 
-internal sealed partial class GeometryAreaJobExecutor : IProcessExecutor
+internal sealed partial class GeometryAreaJobExecutor(
+    IOptionsMonitor<GeoprocessingExecutorOptions> options,
+    ILogger<GeometryAreaJobExecutor> logger,
+    CrsMeasurementFrame? measurementFrame = null) : IProcessExecutor
 {
     internal const string HandledProcessId = "geometry.area";
 
-    private readonly IOptionsMonitor<GeoprocessingExecutorOptions> _options;
-    private readonly ILogger<GeometryAreaJobExecutor> _logger;
-
-    public GeometryAreaJobExecutor(
-        IOptionsMonitor<GeoprocessingExecutorOptions> options,
-        ILogger<GeometryAreaJobExecutor> logger)
-    {
-        _options = options;
-        _logger = logger;
-    }
+    private readonly IOptionsMonitor<GeoprocessingExecutorOptions> _options = options;
+    private readonly CrsMeasurementFrame _measurementFrame = measurementFrame ?? new CrsMeasurementFrame();
+    private readonly ILogger<GeometryAreaJobExecutor> _logger = logger;
 
     public IReadOnlySet<string> ProcessIds { get; } =
         new HashSet<string>(StringComparer.Ordinal) { HandledProcessId };
@@ -66,21 +62,13 @@ internal sealed partial class GeometryAreaJobExecutor : IProcessExecutor
         cancellationToken.ThrowIfCancellationRequested();
         await context.ReportProgressAsync(50, "Computing area", cancellationToken).ConfigureAwait(false);
 
-        double area;
+        MeasureOutcome measured;
         try
         {
-            if (inputs.IsGeodesic && GeodesicGeometryOperations.IsGeographicSrid(inputs.Srid))
-            {
-                area = GeodesicGeometryOperations.ComputeGeodesicAreaSquareMeters(geometry) / inputs.MetersPerUnit;
-            }
-            else if (inputs.IsGeodesic)
-            {
-                area = geometry.Area / inputs.MetersPerUnit;
-            }
-            else
-            {
-                area = geometry.Area;
-            }
+            measured = await _measurementFrame.MeasureAsync(
+                    new MeasureRequest { Geometry = geometry, Inputs = inputs, Measure = GeometryMeasure.Area },
+                    cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -88,6 +76,13 @@ internal sealed partial class GeometryAreaJobExecutor : IProcessExecutor
             return JobExecutionResult.Failed($"Area computation failed: {ex.GetType().Name}.");
         }
 
+        if (measured.Error is not null)
+        {
+            Log.InvalidInputs(_logger, job.OperationId, measured.Error);
+            return JobExecutionResult.InvalidInput($"Invalid area inputs: {measured.Error}.");
+        }
+
+        var area = measured.Value;
         if (double.IsNaN(area) || double.IsInfinity(area))
         {
             return JobExecutionResult.Failed(
@@ -102,7 +97,7 @@ internal sealed partial class GeometryAreaJobExecutor : IProcessExecutor
             ProcessId = HandledProcessId,
             Measure = "area",
             Value = area,
-            Unit = inputs.IsGeodesic ? inputs.Unit : "input-crs-units-squared",
+            Unit = measured.Unit,
             InputSrid = inputs.Srid,
             InputGeometryType = geometry.GeometryType,
         });

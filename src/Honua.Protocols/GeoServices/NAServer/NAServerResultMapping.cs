@@ -7,19 +7,27 @@ using Honua.Routing.Features.Routing.Domain;
 
 namespace Honua.Protocols.GeoServices.NAServer;
 
+internal sealed record NAServerRouteOutput
+{
+    public required int OutSrid { get; init; }
+
+    public bool IncludeRoutes { get; init; } = true;
+
+    public bool IncludeDirections { get; init; }
+
+    public NAServerLengthUnit DirectionsLengthUnit { get; init; } = NAServerLengthUnit.DefaultDirections;
+}
+
 internal static class NAServerResultMapping
 {
     internal const string SingleRouteName = "Route 1";
 
-    public static NAServerRouteSolveResponse MapRoute(
-        RouteSolveResult result,
-        int outSrid,
-        bool includeRoutes,
-        bool includeDirections)
+    public static NAServerRouteSolveResponse MapRoute(RouteSolveResult result, NAServerRouteOutput output)
     {
         ArgumentNullException.ThrowIfNull(result);
+        ArgumentNullException.ThrowIfNull(output);
 
-        var spatialReference = BuildSpatialReference(outSrid);
+        var spatialReference = BuildSpatialReference(output.OutSrid);
         var messages = new List<NAServerMessage>();
 
         NAServerRouteFeatureSet routes;
@@ -33,7 +41,7 @@ internal static class NAServerResultMapping
             });
             routes = new NAServerRouteFeatureSet { GeometryType = "esriGeometryPolyline", SpatialReference = spatialReference };
         }
-        else if (!includeRoutes)
+        else if (!output.IncludeRoutes)
         {
             routes = new NAServerRouteFeatureSet { GeometryType = "esriGeometryPolyline", SpatialReference = spatialReference };
         }
@@ -55,7 +63,7 @@ internal static class NAServerResultMapping
                         Attributes = new NAServerRouteAttributes
                         {
                             Name = SingleRouteName,
-                            TotalLength = result.TotalLengthMeters,
+                            TotalLength = NAServerLengthUnit.NetworkDistance.FromMeters(result.TotalLengthMeters),
                             TotalTravelTime = result.TotalTimeMinutes,
                         },
                     },
@@ -65,16 +73,19 @@ internal static class NAServerResultMapping
 
         // The directions name the route they describe even when returnRoutes=false, so a client
         // that later pairs them with the route feature resolves the same single route.
-        NAServerDirection[] directions = includeDirections
+        NAServerDirection[] directions = output.IncludeDirections
             && result.Solved
-            && MapDirections(
-                result.Directions,
-                routeId: 1,
-                SingleRouteName,
-                result.TotalLengthMeters,
-                result.TotalTimeMinutes,
-                paths,
-                spatialReference) is { } direction
+            && MapDirections(new DirectionsSource
+            {
+                Steps = result.Directions,
+                RouteId = 1,
+                RouteName = SingleRouteName,
+                TotalLengthMeters = result.TotalLengthMeters,
+                TotalTimeMinutes = result.TotalTimeMinutes,
+                Paths = paths,
+                SpatialReference = spatialReference,
+                LengthUnit = output.DirectionsLengthUnit,
+            }) is { } direction
             ? [direction]
             : [];
 
@@ -143,12 +154,12 @@ internal static class NAServerResultMapping
 
     public static NAServerClosestFacilityResponse MapClosestFacility(
         ClosestFacilitySolveResult result,
-        int outSrid,
-        bool includeDirections)
+        NAServerRouteOutput output)
     {
         ArgumentNullException.ThrowIfNull(result);
+        ArgumentNullException.ThrowIfNull(output);
 
-        var spatialReference = BuildSpatialReference(outSrid);
+        var spatialReference = BuildSpatialReference(output.OutSrid);
         var features = new List<NAServerCfRouteFeature>(result.Routes.Count);
         var directions = new List<NAServerDirection>();
 
@@ -168,22 +179,25 @@ internal static class NAServerResultMapping
                     IncidentId = route.IncidentId + 1,
                     FacilityId = route.FacilityId + 1,
                     FacilityRank = route.Rank,
-                    TotalLength = route.TotalLengthMeters,
+                    TotalLength = NAServerLengthUnit.NetworkDistance.FromMeters(route.TotalLengthMeters),
                     TotalTravelTime = route.TotalTimeMinutes,
                 },
             });
 
             // One direction set per route, named after the route it describes, rather than
             // every route's steps merged into a single unnamed set.
-            if (includeDirections
-                && MapDirections(
-                    route.Directions,
-                    routeId: features.Count,
-                    routeName,
-                    route.TotalLengthMeters,
-                    route.TotalTimeMinutes,
-                    paths,
-                    spatialReference) is { } direction)
+            if (output.IncludeDirections
+                && MapDirections(new DirectionsSource
+                {
+                    Steps = route.Directions,
+                    RouteId = features.Count,
+                    RouteName = routeName,
+                    TotalLengthMeters = route.TotalLengthMeters,
+                    TotalTimeMinutes = route.TotalTimeMinutes,
+                    Paths = paths,
+                    SpatialReference = spatialReference,
+                    LengthUnit = output.DirectionsLengthUnit,
+                }) is { } direction)
             {
                 directions.Add(direction);
             }
@@ -251,7 +265,7 @@ internal static class NAServerResultMapping
                     DestinationId = line.DestinationId + 1,
                     DestinationRank = line.DestinationRank,
                     TotalTime = line.TotalCostMinutes,
-                    TotalDistance = line.TotalLengthMeters,
+                    TotalDistance = NAServerLengthUnit.NetworkDistance.FromMeters(line.TotalLengthMeters),
                 },
             };
         }
@@ -380,15 +394,28 @@ internal static class NAServerResultMapping
         };
     }
 
-    private static NAServerDirection? MapDirections(
-        IReadOnlyList<RouteDirectionStep> steps,
-        int routeId,
-        string routeName,
-        double totalLengthMeters,
-        double totalTimeMinutes,
-        double[][][] paths,
-        NAServerSpatialReference spatialReference)
+    private sealed record DirectionsSource
     {
+        public required IReadOnlyList<RouteDirectionStep> Steps { get; init; }
+
+        public required int RouteId { get; init; }
+
+        public required string RouteName { get; init; }
+
+        public required double TotalLengthMeters { get; init; }
+
+        public required double TotalTimeMinutes { get; init; }
+
+        public required double[][][] Paths { get; init; }
+
+        public required NAServerSpatialReference SpatialReference { get; init; }
+
+        public required NAServerLengthUnit LengthUnit { get; init; }
+    }
+
+    private static NAServerDirection? MapDirections(DirectionsSource source)
+    {
+        var steps = source.Steps;
         if (steps.Count == 0)
         {
             return null;
@@ -403,7 +430,7 @@ internal static class NAServerResultMapping
                 Attributes = new NAServerDirectionAttributes
                 {
                     Text = step.Text,
-                    Length = step.Length,
+                    Length = source.LengthUnit.FromMeters(step.Length),
                     Time = step.Time,
                     ManeuverType = step.ManeuverType,
                 },
@@ -412,14 +439,14 @@ internal static class NAServerResultMapping
 
         return new NAServerDirection
         {
-            RouteId = routeId,
-            RouteName = routeName,
+            RouteId = source.RouteId,
+            RouteName = source.RouteName,
             Summary = new NAServerDirectionSummary
             {
-                TotalLength = totalLengthMeters,
-                TotalTime = totalTimeMinutes,
-                TotalDriveTime = totalTimeMinutes,
-                Envelope = BuildEnvelope(paths, spatialReference),
+                TotalLength = source.LengthUnit.FromMeters(source.TotalLengthMeters),
+                TotalTime = source.TotalTimeMinutes,
+                TotalDriveTime = source.TotalTimeMinutes,
+                Envelope = BuildEnvelope(source.Paths, source.SpatialReference),
             },
             Features = features,
         };
