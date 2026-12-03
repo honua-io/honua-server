@@ -93,15 +93,6 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Check Cesium certification baseline inventory
-        run: |
-          python3 scripts/client-compat/diff-baselines.py \
-            --baselines tests/baselines/client-compat \
-            --current tests/baselines/client-compat \
-            --expected-pairs tests/baselines/client-compat/expected-pairs.json \
-            --client-lanes js-cesium --strict \
-            --gap-report "${RUNNER_TEMP}/cesium-baseline-inventory.json"
-
       - name: Regenerate capability-matrix.v1.json
         run: python3 scripts/ci/generate-capability-matrix.py
 

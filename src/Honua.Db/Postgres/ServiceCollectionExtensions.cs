@@ -859,7 +859,8 @@ internal static partial class ServiceCollectionExtensions
                 client.DefaultRequestHeaders.Add("User-Agent", "HonuaServer/1.0");
                 client.Timeout = TimeSpan.FromMinutes(5);
             },
-            configureHandler: static () => GeoServicesRestClient.CreatePinnedDnsHttpMessageHandler())
+            configureHandler: static () => Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+                GeoServicesRestClient.PinnedDnsOptions))
             .AddHttpMessageHandler<MigrationRequestCountingHandler>();
 
         // Register the published-layer lifecycle service the importer delegates to (AutoPublish ->
@@ -909,7 +910,8 @@ internal static partial class ServiceCollectionExtensions
                 client.DefaultRequestHeaders.Add("User-Agent", "HonuaServer/1.0");
                 client.Timeout = TimeSpan.FromMinutes(5);
             },
-            configureHandler: static () => GeoServerRestClient.CreatePinnedDnsHttpMessageHandler())
+            configureHandler: static () => Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+                GeoServerRestClient.PinnedDnsOptions))
             .AddHttpMessageHandler<MigrationRequestCountingHandler>();
 
         // Register migration catalog writer used by apply-mode imports.
@@ -954,7 +956,8 @@ internal static partial class ServiceCollectionExtensions
                 client.DefaultRequestHeaders.Add("User-Agent", "HonuaServer/1.0");
                 client.Timeout = TimeSpan.FromMinutes(10);
             },
-            configureHandler: static () => OgcApiFeaturesImportService.CreatePinnedDnsHttpMessageHandler());
+            configureHandler: static () => Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+                OgcApiFeaturesImportService.PinnedDnsOptions));
         services.AddScoped<IOgcApiFeaturesImportService>(serviceProvider =>
             serviceProvider.GetRequiredService<OgcApiFeaturesImportService>());
 
@@ -967,7 +970,8 @@ internal static partial class ServiceCollectionExtensions
                 client.DefaultRequestHeaders.Add("User-Agent", "HonuaServer/1.0");
                 client.Timeout = TimeSpan.FromMinutes(2);
             },
-            configureHandler: static () => OgcServiceMigrationScanner.CreatePinnedDnsHttpMessageHandler())
+            configureHandler: static () => Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+                OgcServiceMigrationScanner.PinnedDnsOptions))
             .AddHttpMessageHandler<MigrationRequestCountingHandler>();
         services.AddScoped<IOgcServiceMigrationScanner>(serviceProvider =>
             serviceProvider.GetRequiredService<OgcServiceMigrationScanner>());
@@ -984,7 +988,8 @@ internal static partial class ServiceCollectionExtensions
                 client.DefaultRequestHeaders.Add("User-Agent", "HonuaServer/1.0");
                 client.Timeout = TimeSpan.FromMinutes(5);
             },
-            configureHandler: static () => OgcServiceMigrationScanner.CreatePinnedDnsHttpMessageHandler());
+            configureHandler: static () => Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+                OgcServiceMigrationScanner.PinnedDnsOptions));
         services.AddScoped<IOgcWfsImportService>(serviceProvider =>
         {
             var httpClientFactory = serviceProvider.GetRequiredService<IHttpClientFactory>();
@@ -1026,7 +1031,8 @@ internal static partial class ServiceCollectionExtensions
                 client.DefaultRequestHeaders.Add("User-Agent", "HonuaServer/1.0");
                 client.Timeout = TimeSpan.FromMinutes(10);
             },
-            configureHandler: static () => OgcApiFeaturesImportService.CreatePinnedDnsHttpMessageHandler());
+            configureHandler: static () => Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+                OgcApiFeaturesImportService.PinnedDnsOptions));
         services.AddScoped<IDagFeatureSource>(serviceProvider =>
             serviceProvider.GetRequiredService<OgcFeaturesDagSource>());
 
@@ -1038,7 +1044,8 @@ internal static partial class ServiceCollectionExtensions
                 client.DefaultRequestHeaders.Add("User-Agent", "HonuaServer/1.0");
                 client.Timeout = TimeSpan.FromMinutes(5);
             },
-            configureHandler: static () => OgcServiceMigrationScanner.CreatePinnedDnsHttpMessageHandler());
+            configureHandler: static () => Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+                OgcServiceMigrationScanner.PinnedDnsOptions));
         services.AddScoped<IDagFeatureSource>(serviceProvider =>
             serviceProvider.GetRequiredService<WfsDagSource>());
 
@@ -1054,7 +1061,8 @@ internal static partial class ServiceCollectionExtensions
                 client.DefaultRequestHeaders.Add("User-Agent", "HonuaServer/1.0");
                 client.Timeout = TimeSpan.FromMinutes(2);
             },
-            configureHandler: static () => OgcServiceMigrationScanner.CreatePinnedDnsHttpMessageHandler());
+            configureHandler: static () => Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+                OgcServiceMigrationScanner.PinnedDnsOptions));
         services.AddScoped<IOgcTileCacheSink, PostgresOgcTileCacheSink>();
 
         // Esri tile/vector-tile cache package importer + serving binding.

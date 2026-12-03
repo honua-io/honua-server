@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Text.Json;
+using Honua.Infrastructure.Authentication;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Primitives;
 
@@ -18,11 +19,17 @@ internal static class CloudDemoEndpoints
     {
         ArgumentNullException.ThrowIfNull(endpoints);
 
+        var configuration = endpoints.ServiceProvider.GetRequiredService<IConfiguration>();
+        if (!CloudDemoConfiguration.IsEnabled(configuration))
+        {
+            return;
+        }
+
         endpoints.MapPost("/api/v1/cloud-demo/reset", HandleResetAsync)
             .WithDisplayName("Reset Cloud Demo Writable Service")
             .WithTags("CloudDemo")
             .WithMetadata(new HttpMethodMetadata([HttpMethods.Post]))
-            .AllowAnonymous()
+            .RequireAuthorization(AuthenticationExtensions.AdminPolicy)
             .Produces<CloudDemoResetResponse>(StatusCodes.Status200OK, "application/json")
             .Produces<CloudDemoProblemResponse>(StatusCodes.Status401Unauthorized, "application/json")
             .Produces<CloudDemoProblemResponse>(StatusCodes.Status403Forbidden, "application/json")
