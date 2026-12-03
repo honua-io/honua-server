@@ -232,6 +232,12 @@ internal static class SkiaFeatureDrawing
 
                         break;
                     }
+                case "symbol" when result.Points != null && StyleTranslator.IsIconLayer(styleLayer):
+                    SymbolMarkerShapes.Draw(
+                        canvas,
+                        result.Points,
+                        StyleTranslator.ResolveIconMarker(styleLayer, feature.Attributes, zoom));
+                    break;
             }
         }
         finally

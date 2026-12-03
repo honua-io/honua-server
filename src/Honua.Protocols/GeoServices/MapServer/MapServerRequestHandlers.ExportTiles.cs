@@ -430,13 +430,13 @@ internal static partial class MapServerEndpoints
         var renderLayers = renderSelection.Layers
             .Where(static layer => HasMapServerGeometry(layer.Layer.Resource))
             .ToArray();
-        var descriptors = renderLayers
+        var descriptors = MapServerPaintOrder.BottomFirst(renderLayers
             .Select(static layer => CreateRenderLayerDescriptorFromV2(
                 layer.Layer.StorageLayerId,
                 HasMapServerGeometry(layer.Layer.Resource),
                 layer.Layer.Resource.ReadGeometryType()) with
             { Resource = layer.Layer.Resource })
-            .ToArray();
+            .ToArray());
 
         return (new ExportTilesPlan(
             serviceId,

@@ -321,14 +321,15 @@ internal static partial class ExpressionEvaluator
             return null;
         }
 
-        var input = ConvertToFloat(Evaluate(array[1], properties, zoom), 0f);
+        // Stops compare in double precision, as MapLibre does, so adjacent class boundaries stay distinct.
+        var input = ConvertToDouble(Evaluate(array[1], properties, zoom), 0d);
         var defaultOutput = Evaluate(array[2], properties, zoom);
 
         // step, input, default, stop1, output1, stop2, output2, ...
         object? result = defaultOutput;
         for (int i = 3; i < length - 1; i += 2)
         {
-            var stop = ConvertToFloat(Evaluate(array[i], properties, zoom), float.MaxValue);
+            var stop = ConvertToDouble(Evaluate(array[i], properties, zoom), double.MaxValue);
             if (input >= stop)
             {
                 result = Evaluate(array[i + 1], properties, zoom);
@@ -600,7 +601,7 @@ internal static partial class ExpressionEvaluator
         return Evaluate(array[1], properties, zoom)?.ToString() ?? "";
     }
 
-    private static object? EvaluateToNumber(MapLibreExpression[] array, ImmutableDictionary<string, object?> properties, RenderZoom zoom)
+    private static double EvaluateToNumber(MapLibreExpression[] array, ImmutableDictionary<string, object?> properties, RenderZoom zoom)
     {
         if (array.Length < 2)
         {
@@ -608,7 +609,7 @@ internal static partial class ExpressionEvaluator
         }
 
         var val = Evaluate(array[1], properties, zoom);
-        return (double)ConvertToFloat(val, 0f);
+        return ConvertToDouble(val, 0d);
     }
 
     private static string EvaluateTypeof(MapLibreExpression[] array, ImmutableDictionary<string, object?> properties, RenderZoom zoom)
@@ -958,6 +959,17 @@ internal static partial class ExpressionEvaluator
 
     internal static float ConvertToFloat(object? value, float defaultValue) =>
         TryConvertToFloat(value, out var result) ? result : defaultValue;
+
+    private static double ConvertToDouble(object? value, double defaultValue) => value switch
+    {
+        double d => d,
+        float f => f,
+        int i => i,
+        long lng => lng,
+        decimal dec => (double)dec,
+        string s when double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) => parsed,
+        _ => defaultValue
+    };
 
     private static bool TryConvertToFloat(object? value, out float result)
     {

@@ -314,33 +314,22 @@ internal static partial class RasterMapRenderingPipeline
             featureQuery = featureQuery with { EnforcedMaskedFields = layer.EnforcedMaskedFields };
             FeatureQuerySecurity.Validate(featureQuery);
 
-            var renderedPointCount = await TryRenderAllRasterPointPagesAsync(
-                canvas,
-                featureReader,
-                layer.LayerId,
-                layer.GeometryType,
-                stylePlan,
-                featureQuery,
-                renderExtent,
-                TileSize,
-                TileSize,
-                transform,
+            totalFeatureCount += await DrawAllLayerFeaturesAsync(
+                new RasterLayerDraw
+                {
+                    Canvas = canvas,
+                    Reader = featureReader,
+                    LayerId = layer.LayerId,
+                    GeometryType = layer.GeometryType,
+                    StylePlan = stylePlan,
+                    Query = featureQuery,
+                    Extent = renderExtent,
+                    ImageWidth = TileSize,
+                    ImageHeight = TileSize,
+                    Transform = transform,
+                    Zoom = renderZoom
+                },
                 cancellationToken).ConfigureAwait(false);
-            if (renderedPointCount >= 0)
-            {
-                totalFeatureCount += renderedPointCount;
-                continue;
-            }
-
-            await foreach (var features in QueryAllRasterFeaturePagesAsync(
-                               featureReader,
-                               layer.LayerId,
-                               featureQuery,
-                               cancellationToken).ConfigureAwait(false))
-            {
-                totalFeatureCount += features.Length;
-                RenderLayerToCanvas(canvas, features, stylePlan.StyleLayers, transform, layer.GeometryType, renderZoom);
-            }
         }
 
         var imageBytes = SkiaMapRenderer.EncodeSurface(surface, "png");
@@ -501,32 +490,22 @@ internal static partial class RasterMapRenderingPipeline
                 MaxFeaturesPerLayer,
                 temporalFilter: temporalFilter);
 
-            var renderedPointCount = await TryRenderRasterPointFastPathAsync(
-                canvas,
-                featureReader,
-                layerId,
-                geometryType,
-                stylePlan,
-                featureQuery,
-                requestExtent,
-                imageWidth,
-                imageHeight,
-                transform,
-                cancellationToken).ConfigureAwait(false);
-            if (renderedPointCount >= 0)
-            {
-                totalFeatureCount += renderedPointCount;
-            }
-            else
-            {
-                var features = await QueryRasterFeaturesAsync(featureReader, layerId, featureQuery, cancellationToken)
-                    .ConfigureAwait(false);
-                if (features.Length > 0)
+            totalFeatureCount += await DrawAllLayerFeaturesAsync(
+                new RasterLayerDraw
                 {
-                    totalFeatureCount += features.Length;
-                    RenderLayerToCanvas(canvas, features, stylePlan.StyleLayers, transform, geometryType, renderZoom);
-                }
-            }
+                    Canvas = canvas,
+                    Reader = featureReader,
+                    LayerId = layerId,
+                    GeometryType = geometryType,
+                    StylePlan = stylePlan,
+                    Query = featureQuery,
+                    Extent = requestExtent,
+                    ImageWidth = imageWidth,
+                    ImageHeight = imageHeight,
+                    Transform = transform,
+                    Zoom = renderZoom
+                },
+                cancellationToken).ConfigureAwait(false);
         }
 
         var imageBytes = SkiaMapRenderer.EncodeSurface(surface, format);
@@ -590,96 +569,45 @@ internal static partial class RasterMapRenderingPipeline
                 maxFeatures,
                 temporalFilter: layer.TemporalFilter);
 
-            var renderedPointCount = await TryRenderRasterPointFastPathAsync(
-                canvas,
-                featureReader,
-                layer.LayerId,
-                layer.GeometryType,
-                stylePlan,
-                featureQuery,
-                requestExtent,
-                imageWidth,
-                imageHeight,
-                transform,
+            await DrawAllLayerFeaturesAsync(
+                new RasterLayerDraw
+                {
+                    Canvas = canvas,
+                    Reader = featureReader,
+                    LayerId = layer.LayerId,
+                    GeometryType = layer.GeometryType,
+                    StylePlan = stylePlan,
+                    Query = featureQuery,
+                    Extent = requestExtent,
+                    ImageWidth = imageWidth,
+                    ImageHeight = imageHeight,
+                    Transform = transform,
+                    Zoom = renderZoom
+                },
                 cancellationToken).ConfigureAwait(false);
-            if (renderedPointCount >= 0)
-            {
-                continue;
-            }
-
-            var features = await QueryRasterFeaturesAsync(featureReader, layer.LayerId, featureQuery, cancellationToken)
-                .ConfigureAwait(false);
-            if (features.Length == 0)
-            {
-                continue;
-            }
-
-            RenderLayerToCanvas(canvas, features, stylePlan.StyleLayers, transform, layer.GeometryType, renderZoom);
         }
 
         return SkiaMapRenderer.EncodeSurface(surface, format);
     }
 
+    // A style with nothing the renderer can draw (labels only, say) falls back to the default
+    // symbology, so a layer never renders as an empty image.
     internal static void RenderLayerToCanvas(
         SKCanvas canvas,
-        ImmutableArray<Feature> features,
+        IReadOnlyList<Feature> features,
         MapLibreStyleLayer[] styleLayers,
         Func<double, double, SKPoint> transform,
         MetadataV2GeometryType geometryType,
         RenderZoom zoom)
     {
-        if (styleLayers.Length > 0)
+        if (StyleTranslator.HasDrawableLayer(styleLayers))
         {
-            foreach (var styleLayer in styleLayers)
-            {
-                if (styleLayer.Type == null || !StyleTranslator.ShouldRenderLayer(styleLayer, zoom))
-                {
-                    continue;
-                }
-
-                if (SkiaFeatureDrawing.TryRenderBatchedStyleLayer(canvas, features, styleLayer, transform, zoom))
-                {
-                    continue;
-                }
-
-                foreach (var feature in features)
-                {
-                    if (feature.Geometry == null || feature.Geometry.Length < 5)
-                    {
-                        continue;
-                    }
-
-                    if (styleLayer.Filter is { } filter && !EvaluateFilter(filter, feature.Attributes, zoom))
-                    {
-                        continue;
-                    }
-
-                    SkiaFeatureDrawing.RenderStyledFeature(canvas, feature, styleLayer, transform, zoom);
-                }
-            }
+            SkiaMapRenderer.RenderWithStyles(canvas, features, styleLayers, transform, zoom);
         }
         else
         {
-            var (fill, stroke) = StyleTranslator.CreateDefaultPaints(geometryType);
-            using var fillDisposable = fill;
-            using var strokeDisposable = stroke;
-
-            if (geometryType == MetadataV2GeometryType.Point)
-            {
-                SkiaFeatureDrawing.RenderDefaultPoints(canvas, features, transform, fill);
-                return;
-            }
-
-            foreach (var feature in features)
-            {
-                if (feature.Geometry == null || feature.Geometry.Length < 5)
-                {
-                    continue;
-                }
-
-                var result = WkbToSkiaConverter.Convert(feature.Geometry, transform);
-                SkiaFeatureDrawing.RenderConversionResult(canvas, result, fill, stroke);
-            }
+            var labelled = SkiaMapRenderer.SelectLabelledFeatures(styleLayers, features, zoom);
+            SkiaMapRenderer.RenderWithDefaults(canvas, labelled, transform, geometryType);
         }
     }
 
@@ -771,43 +699,6 @@ internal static partial class RasterMapRenderingPipeline
             OutFields = referencedFields.Length > 0 ? ImmutableArray.CreateRange(referencedFields) : null,
             ExcludeAttributes = referencedFields.Length == 0
         };
-    }
-
-    internal static async Task<int> TryRenderRasterPointFastPathAsync(
-        SKCanvas canvas,
-        IFeatureReader featureReader,
-        int layerId,
-        MetadataV2GeometryType geometryType,
-        RasterStylePlan stylePlan,
-        FeatureQuery featureQuery,
-        SkiaMapRenderer.RenderExtent renderExtent,
-        int imageWidth,
-        int imageHeight,
-        Func<double, double, SKPoint> transform,
-        CancellationToken cancellationToken)
-    {
-        if (featureReader is not IRasterPointReader rasterPointReader ||
-            !TryCreateRasterPointFastPathQuery(
-                geometryType,
-                stylePlan,
-                featureQuery,
-                renderExtent,
-                imageWidth,
-                imageHeight,
-                out var pointQuery,
-                out var circleStyle))
-        {
-            return -1;
-        }
-
-        var points = await rasterPointReader.QueryProjectedPointsAsync(layerId, pointQuery, cancellationToken).ConfigureAwait(false);
-        if (points.Length == 0)
-        {
-            return 0;
-        }
-
-        RenderProjectedCirclePoints(canvas, points, transform, circleStyle);
-        return points.Length;
     }
 
     internal static async Task<int> TryRenderAllRasterPointPagesAsync(
@@ -916,31 +807,13 @@ internal static partial class RasterMapRenderingPipeline
         return true;
     }
 
-    internal static async Task<ImmutableArray<Feature>> QueryRasterFeaturesAsync(
-        IFeatureReader featureReader,
-        int layerId,
-        FeatureQuery query,
-        CancellationToken cancellationToken)
-    {
-        if (featureReader is IPagedFeatureReader pagedFeatureReader &&
-            query.Limit.HasValue &&
-            query.Limit.Value != int.MaxValue)
-        {
-            var pagedResult = await pagedFeatureReader.QueryPageAsync(layerId, query, cancellationToken).ConfigureAwait(false);
-            return pagedResult.Items;
-        }
-
-        var result = await featureReader.QueryAsync(layerId, query, cancellationToken).ConfigureAwait(false);
-        return result.Items;
-    }
-
     internal static async IAsyncEnumerable<ImmutableArray<Feature>> QueryAllRasterFeaturePagesAsync(
         IFeatureReader featureReader,
         int layerId,
         FeatureQuery query,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        // ArcGIS raster operations do not define a feature-count truncation contract.
+        // No map protocol defines a feature-count truncation contract for an image.
         // Treat the configured limit as a bounded page size, not a total cap: every page is
         // rendered immediately, while the request timeout token bounds total database/render work.
         var pageSize = Math.Max(1, query.Limit ?? MaxFeaturesPerLayer);
@@ -1295,11 +1168,5 @@ internal static partial class RasterMapRenderingPipeline
             (byte)((rgb >> 16) & 0xff),
             (byte)((rgb >> 8) & 0xff),
             (byte)(rgb & 0xff));
-    }
-
-    private static bool EvaluateFilter(MapLibreExpression filter, System.Collections.Immutable.ImmutableDictionary<string, object?> properties, RenderZoom zoom)
-    {
-        var result = ExpressionEvaluator.Evaluate(filter, properties, zoom);
-        return result is bool b && b;
     }
 }
