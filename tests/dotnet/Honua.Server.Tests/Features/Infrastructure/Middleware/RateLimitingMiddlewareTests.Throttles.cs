@@ -170,20 +170,23 @@ public sealed partial class RateLimitingMiddlewareTests
         statuses.Should().AllBeEquivalentTo(StatusCodes.Status200OK);
     }
 
-    [UnitTheory]
-    [InlineData("RateLimiting:Enabled", "true")]
-    [InlineData("RateLimiting:QueryRequestsPerMinute", "1000")]
-    [InlineData("RateLimiting:StatusCode", "429")]
-    public void AddRateLimiting_RemovedSetting_FailsNamingTheSettingAndTheNewGroups(string key, string value)
+    [UnitTest]
+    public void AddRateLimiting_RemovedSettings_StartAndHaveNoEffect()
     {
         var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { [key] = value })
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["RateLimiting:Enabled"] = "true",
+                ["RateLimiting:QueryRequestsPerMinute"] = "5",
+                ["RateLimiting:StatusCode"] = "503",
+            })
             .Build();
+        using var provider = new ServiceCollection().AddRateLimiting(configuration).BuildServiceProvider();
 
-        var register = () => new ServiceCollection().AddRateLimiting(configuration);
-
-        register.Should().Throw<InvalidOperationException>()
-            .Which.Message.Should().Contain(key).And.Contain("RateLimiting:General").And.Contain("RateLimiting:Throttles");
+        provider.GetRequiredService<IOptions<RateLimitingOptions>>().Value
+            .Should().BeEquivalentTo(new RateLimitingOptions());
+        provider.GetRequiredService<IOptions<RateLimitThrottleOptions>>().Value
+            .Should().BeEquivalentTo(new RateLimitThrottleOptions());
     }
 
     [UnitTest]

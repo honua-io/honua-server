@@ -43,6 +43,36 @@ public sealed class ConfigurationValidationServiceTests
     }
 
     [Fact]
+    public void ValidateConfiguration_RemovedRateLimitSettings_WarnOncePerKeyNamingTheReplacement()
+    {
+        var logger = new Mock<ILogger>();
+        logger.Setup(instance => instance.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+
+        var errors = ConfigurationValidationService.ValidateConfiguration(
+            BuildConfiguration(new Dictionary<string, string?>
+            {
+                ["RateLimiting:Enabled"] = "true",
+                ["RateLimiting:StatusCode"] = "503",
+                ["RateLimiting:General:Enabled"] = "false",
+            }),
+            logger.Object,
+            isDevelopment: false);
+
+        errors.Should().BeEmpty();
+        var warnings = logger.Invocations
+            .Where(invocation => invocation.Method.Name == nameof(ILogger.Log)
+                && (LogLevel)invocation.Arguments[0] == LogLevel.Warning
+                && invocation.Arguments[2].ToString()!.Contains("no longer read"))
+            .Select(invocation => invocation.Arguments[2].ToString()!)
+            .ToList();
+        warnings.Should().HaveCount(2);
+        warnings.Should().ContainSingle(warning => warning.Contains("RateLimiting:Enabled ")
+            && warning.Contains("RateLimiting:General:Enabled instead"));
+        warnings.Should().ContainSingle(warning => warning.Contains("RateLimiting:StatusCode ")
+            && warning.Contains("RateLimiting:Throttles:*"));
+    }
+
+    [Fact]
     public void ValidateConfiguration_NonDevelopment_WithStrictHostValidationAndNoAllowlist_ReturnsError()
     {
         var configuration = BuildConfiguration(new Dictionary<string, string?>

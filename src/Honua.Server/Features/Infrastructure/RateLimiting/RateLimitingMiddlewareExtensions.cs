@@ -12,14 +12,10 @@ namespace Honua.Infrastructure.RateLimiting;
 
 public static class RateLimitingMiddlewareExtensions
 {
-    private static readonly string[] RateLimitingGroups = ["General", "Throttles"];
-
     public static IServiceCollection AddRateLimiting(
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        RejectRemovedSettings(configuration);
-
         services.Configure<RateLimitingOptions>(
             configuration.GetSection(RateLimitingOptions.SectionName));
         services.Configure<RateLimitThrottleOptions>(
@@ -41,21 +37,6 @@ public static class RateLimitingMiddlewareExtensions
     // Meters every request in the branch, typically one already known to carry an invalid credential.
     public static IApplicationBuilder UseInvalidCredentialThrottle(this IApplicationBuilder app)
         => app.UseRateLimitingMiddleware(EndpointThrottle.InvalidCredential);
-
-    internal static void RejectRemovedSettings(IConfiguration configuration)
-    {
-        var removed = configuration.GetSection(RateLimitingOptions.ParentSectionName).GetChildren()
-            .Where(setting => !RateLimitingGroups.Contains(setting.Key, StringComparer.OrdinalIgnoreCase))
-            .Select(setting => setting.Path)
-            .ToList();
-        if (removed.Count > 0)
-        {
-            throw new InvalidOperationException(
-                $"{string.Join(", ", removed)} is no longer read. General request limits are set under " +
-                $"{RateLimitingOptions.SectionName} (off by default) and sign-in, token, invalid-credential and AI proxy " +
-                $"throttles under {RateLimitThrottleOptions.SectionName} (on by default). Move or remove the setting.");
-        }
-    }
 
     private static IApplicationBuilder UseRateLimitingMiddleware(this IApplicationBuilder app, EndpointThrottle? requestThrottle)
     {
