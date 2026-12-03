@@ -6,17 +6,18 @@ using System.Net.Http.Headers;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
-using Honua.Server.Features.Protocols.Tiles.PMTilesProxy;
+using Honua.Server.Features.Infrastructure.FileStorage;
 
 namespace Honua.Server.Tests.Features.Admin;
 
 internal static class ArtifactHttpAssertions
 {
-    internal static async Task AssertIgnoredRangePreservesBudgetAsync(
+    internal static async Task AssertIgnoredRangeServesWholeLargeArtifactAsync(
         HttpClient client, string url, ICloudFileStorage storage, string artifactId)
     {
         var metadata = (await storage.GetMetadataAsync(artifactId))!;
-        var bytes = new byte[PMTilesProxyService.MaxDirectFullStreamBytes + 1];
+        var bytes = new byte[ArtifactByteReader.LambdaMaxDirectResponseBytes + 1];
+        bytes[^1] = 7;
         await using var content = new MemoryStream(bytes, writable: false);
         var upload = await storage.UploadAsync(new FileUploadRequest
         {
@@ -38,10 +39,11 @@ internal static class ArtifactHttpAssertions
         using var stale = new HttpRequestMessage(HttpMethod.Get, url);
         stale.Headers.Range = new RangeHeaderValue(0, 6);
         stale.Headers.TryAddWithoutValidation("If-Range", "\"stale\"");
-        using var refused = await client.SendAsync(stale);
-        refused.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge,
-            "ignoring Range must retain the full-transfer budget");
-        refused.Content.Headers.ContentRange.Should().BeNull();
+        using var whole = await client.SendAsync(stale);
+        whole.StatusCode.Should().Be(HttpStatusCode.OK,
+            "a container host streams the whole artifact when it ignores a stale Range");
+        whole.Content.Headers.ContentRange.Should().BeNull();
+        (await whole.Content.ReadAsByteArrayAsync()).Should().Equal(bytes);
 
         using var matching = new HttpRequestMessage(HttpMethod.Get, url);
         matching.Headers.Range = new RangeHeaderValue(0, 6);

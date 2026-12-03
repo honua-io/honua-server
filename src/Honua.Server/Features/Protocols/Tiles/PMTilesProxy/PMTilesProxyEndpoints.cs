@@ -129,17 +129,10 @@ internal static partial class PMTilesProxyEndpoints
                 return ArtifactHttpConditions.ReadFailure(context, rangeResult.Outcome);
 
             case ArtifactRangeOutcome.TooLarge:
-                // A no-Range GET against an artifact above the safe direct-stream
-                // budget: streaming it whole would silently fail once this response
-                // crosses the host's own payload ceiling instead of a clean,
-                // bounded error. Real PMTiles readers always fetch via byte ranges, so
-                // only a "give me the whole file" caller (health checks, curl) hits
-                // this path; point it at Range requests instead of attempting (and
-                // failing) the full transfer.
                 return StandardErrorHelpers.CreatePayloadTooLarge(
                     context,
                     $"Artifact '{artifactId}' is {rangeResult.TotalSize:N0} bytes, which exceeds the " +
-                    $"{PMTilesProxyService.MaxDirectFullStreamBytes:N0}-byte limit for one proxy response. " +
+                    $"{ArtifactByteReader.LambdaMaxDirectResponseBytes:N0}-byte limit for one serverless response. " +
                     "Request a smaller byte range (this endpoint advertises Accept-Ranges: bytes).");
 
             case ArtifactRangeOutcome.Partial:

@@ -87,7 +87,7 @@ public sealed class CogArtifactEndpointTests : IAsyncLifetime
         var descriptor = await PublishAsync();
         var url = descriptor.GetProperty("url").GetString()!;
         await ArtifactHttpAssertions.AssertConditionalReadsAsync(_client, url);
-        await ArtifactHttpAssertions.AssertIgnoredRangePreservesBudgetAsync(
+        await ArtifactHttpAssertions.AssertIgnoredRangeServesWholeLargeArtifactAsync(
             _client, url, _fixture.GetOptionalService<ICloudFileStorage>()!,
             descriptor.GetProperty("artifactId").GetString()!);
     }
