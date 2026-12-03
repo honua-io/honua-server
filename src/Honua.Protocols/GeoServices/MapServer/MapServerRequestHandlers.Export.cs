@@ -562,7 +562,7 @@ internal static partial class MapServerEndpoints
 
             var response = new ExportImageResponse
             {
-                Href = imageUrl,
+                Href = BaseUrlResolver.ToAbsoluteUrl(context, imageUrl),
                 Width = imageWidth,
                 Height = imageHeight,
                 Extent = new GeoServicesExtent

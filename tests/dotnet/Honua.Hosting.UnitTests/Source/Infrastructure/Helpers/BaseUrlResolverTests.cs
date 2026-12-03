@@ -2,34 +2,32 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
-using Honua.Protocols.GeoServices.ImageServer;
+using Honua.Infrastructure.Helpers;
 using Honua.TestKit.Attributes;
-using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using NSubstitute;
 
-namespace Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer;
+namespace Honua.Server.Tests.Infrastructure.Helpers;
 
-[Protocol(TestProtocols.ImageServer)]
-public sealed class ImageServerSoapEndpointsTests
+public sealed class BaseUrlResolverTests
 {
     [UnitTest]
-    public void ResolveImageUrl_RootedPath_ResolvesAgainstRequestBase()
+    public void ToAbsoluteUrl_RootedPath_ResolvesAgainstRequestBase()
     {
         var context = CreateHttpContext();
 
-        var result = ImageServerSoapEndpoints.ResolveImageUrl(context, "/temp/image.png");
+        var result = BaseUrlResolver.ToAbsoluteUrl(context, "/temp/image.png");
 
         result.Should().Be("http://localhost/temp/image.png");
     }
 
     [UnitTest]
-    public void ResolveImageUrl_AbsoluteHttpsUrl_PreservesUrl()
+    public void ToAbsoluteUrl_AbsoluteHttpsUrl_PreservesUrl()
     {
         var context = CreateHttpContext();
 
-        var result = ImageServerSoapEndpoints.ResolveImageUrl(context, "https://cdn.example.test/image.png");
+        var result = BaseUrlResolver.ToAbsoluteUrl(context, "https://cdn.example.test/image.png");
 
         result.Should().Be("https://cdn.example.test/image.png");
     }
