@@ -640,16 +640,10 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
         var geometry = target.Geometry;
         if (geometry is not null && !geometry.IsEmpty && nearestIndex.Count > 0)
         {
-            nearestFeature = nearestIndex.NearestNeighbour(
-                geometry.EnvelopeInternal, target, SpatialJoinSupport.FeatureDistance.Instance);
-            var nearestGeometry = nearestFeature?.Geometry;
-            if (nearestGeometry is null || nearestGeometry.IsEmpty)
+            nearestFeature = SpatialJoinSupport.NearestOnGround(nearestIndex, geometry);
+            if (nearestFeature is not null)
             {
-                nearestFeature = null;
-            }
-            else
-            {
-                bestDistance = SpatialJoinSupport.GeodesicDistanceMeters(geometry, nearestGeometry);
+                bestDistance = SpatialJoinSupport.GeodesicDistanceMeters(geometry, nearestFeature.Geometry);
             }
         }
 

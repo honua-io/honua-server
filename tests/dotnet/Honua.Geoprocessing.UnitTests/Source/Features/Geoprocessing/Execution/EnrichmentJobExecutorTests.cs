@@ -144,6 +144,32 @@ public sealed class EnrichmentJobExecutorTests
             .Should().Be(1);
     }
 
+    [UnitTest]
+    public async Task Enrich_NearestNeighborAtHighLatitude_PicksTheClosestFeatureOnTheGround()
+    {
+        var services = DefaultServices(
+            dataset: Dataset(),
+            datasetFeatures:
+            [
+                PointFeature(0, 80.5, ("name", "half a degree north")),
+                PointFeature(1, 80, ("name", "one degree east")),
+            ],
+            sourceFeatures: [PointFeature(0, 80, ("id", 1))]);
+
+        var (status, uri) = await RunAsync(
+            services,
+            ("datasetId", DatasetId),
+            ("layerId", SourceLayerId.ToString(CultureInfo.InvariantCulture)),
+            ("method", "nearest-neighbor"),
+            ("outputFields", "name"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var feature = ReadFeatures(uri!).Should().ContainSingle().Subject;
+        feature.Attributes.GetOptionalValue("name").Should().Be("one degree east", "a degree of longitude at 80°N is about 19 km and half a degree of latitude about 56 km");
+        Convert.ToDouble(feature.Attributes.GetOptionalValue(EnrichmentJobExecutor.NearDistanceAttribute), CultureInfo.InvariantCulture)
+            .Should().BeInRange(19_000, 20_000);
+    }
+
     [UnitTheory]
     [InlineData("600", 1L)]
     [InlineData("400", 0L)]

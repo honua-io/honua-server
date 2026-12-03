@@ -269,6 +269,27 @@ internal static class SpatialJoinSupport
         return double.IsFinite(meters) ? meters : double.PositiveInfinity;
     }
 
+    // The index ranks in degrees, and a degree of longitude shrinks toward the poles, so the planar
+    // nearest only bounds the search: every feature that could be closer on the ground lies within
+    // its distance in latitude and that distance over the poleward longitude scale in longitude.
+    internal static IFeature? NearestOnGround(STRtree<IFeature> index, NtsGeometry geometry)
+    {
+        var planar = index.NearestNeighbour(geometry.EnvelopeInternal, new Feature(geometry, null), FeatureDistance.Instance);
+        if (planar?.Geometry is not { IsEmpty: false } planarGeometry)
+        {
+            return null;
+        }
+
+        var reach = geometry.Distance(planarGeometry);
+        var search = geometry.EnvelopeInternal.Copy();
+        var polewardLatitude = Math.Min(Math.Max(Math.Abs(search.MinY - reach), Math.Abs(search.MaxY + reach)), 90.0);
+        var longitudeScale = Math.Max(Math.Cos(polewardLatitude * Math.PI / 180.0), MinimumLongitudeGroundScale);
+        search.ExpandBy(reach / longitudeScale, reach);
+        return index.Query(search)
+            .Where(candidate => candidate.Geometry is { IsEmpty: false })
+            .MinBy(candidate => GeodesicDistanceMeters(geometry, candidate.Geometry));
+    }
+
     private static double LongitudeGroundScale(NtsGeometry first, NtsGeometry second)
     {
         var extent = first.EnvelopeInternal.Copy();
