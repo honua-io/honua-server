@@ -13,6 +13,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Services;
+using Honua.Infrastructure.Validation;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 using DomainDistanceUnit = Honua.Core.Features.FeatureStore.Domain.DistanceUnit;
@@ -28,11 +29,8 @@ internal static partial class GrpcConversionHelpers
 
     [ThreadStatic]
     private static WKBReader? _wkbReader;
-    [ThreadStatic]
-    private static WKBWriter? _wkbWriter;
 
     private static WKBReader WkbReader => _wkbReader ??= new WKBReader();
-    private static WKBWriter WkbWriter => _wkbWriter ??= new WKBWriter();
 
     public static int NarrowPagination(long value, string fieldName)
     {
@@ -476,7 +474,7 @@ internal static partial class GrpcConversionHelpers
             Proto.AttributeValue.ValueOneofCase.DoubleValue => value.DoubleValue,
             Proto.AttributeValue.ValueOneofCase.FloatValue => value.FloatValue,
             Proto.AttributeValue.ValueOneofCase.BoolValue => value.BoolValue,
-            Proto.AttributeValue.ValueOneofCase.DatetimeValue => DateTimeOffset.FromUnixTimeMilliseconds(value.DatetimeValue).UtcDateTime,
+            Proto.AttributeValue.ValueOneofCase.DatetimeValue => GrpcTypedValues.FromEpochMilliseconds(value.DatetimeValue),
             Proto.AttributeValue.ValueOneofCase.BytesValue => value.BytesValue.ToByteArray(),
             // Validated, then stored as canonical text like every other edit protocol does: the
             // managed writer serializes attributes without DateOnly/TimeOnly converters.
@@ -772,7 +770,7 @@ internal static partial class GrpcConversionHelpers
         if (ntsGeometry == null)
             return null;
 
-        return WkbWriter.Write(ntsGeometry);
+        return GeometryTypeEnforcement.WriteWkb(ntsGeometry);
     }
 
     private static Polygon BuildPolygon(Proto.PolygonGeometry poly)
