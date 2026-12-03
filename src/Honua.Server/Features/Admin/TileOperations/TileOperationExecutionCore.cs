@@ -619,27 +619,19 @@ internal sealed partial class TileOperationExecutionCore
             publishSnapshot,
             request.ServiceId,
             layerId);
-        if (!PMTilesProxySourceResolver.SameSource(generationSource, publishSource))
+        var sourceRefusal = !PMTilesProxySourceResolver.SameSource(generationSource, publishSource)
+            ? "Publish could not bind the same routable source that generated the archive, so the object was not uploaded."
+            : publishOptions.UrlStrategy == PMTilesUrlStrategy.RangeProxy
+                ? null
+                : await ServerBypassRefusalAsync(publishSource, serviceProvider, cancellationToken).ConfigureAwait(false);
+        if (sourceRefusal is not null)
         {
             return current with
             {
                 ArchiveSizeBytes = build.ArchiveSize,
                 Status = OperationStatus.Failed,
                 CompletedAt = DateTimeOffset.UtcNow,
-                ErrorMessage = "Publish could not bind the same routable source that generated the archive, so the object was not uploaded.",
-                CurrentPhase = "Failed"
-            };
-        }
-
-        if (publishOptions.UrlStrategy != PMTilesUrlStrategy.RangeProxy &&
-            await ServerBypassRefusalAsync(publishSource, serviceProvider, cancellationToken).ConfigureAwait(false) is { } refusal)
-        {
-            return current with
-            {
-                ArchiveSizeBytes = build.ArchiveSize,
-                Status = OperationStatus.Failed,
-                CompletedAt = DateTimeOffset.UtcNow,
-                ErrorMessage = refusal,
+                ErrorMessage = sourceRefusal,
                 CurrentPhase = "Failed"
             };
         }
