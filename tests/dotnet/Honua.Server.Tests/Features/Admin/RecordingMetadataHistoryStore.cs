@@ -19,7 +19,13 @@ internal sealed class RecordingMetadataHistoryStore(
     TestMetadataV2GraphProvider inner,
     IMetadataActorProvider actorProvider) : IMetadataV2GraphStore, IMetadataFieldHistoryStore
 {
-    private readonly record struct HistoryDiffContext(string ItemKind, string ItemId, long Revision, string Actor);
+    private readonly record struct HistoryDiffContext
+    {
+        public required string ItemKind { get; init; }
+        public required string ItemId { get; init; }
+        public required long Revision { get; init; }
+        public required string Actor { get; init; }
+    }
 
     private readonly record struct FieldChange(string[] FieldPath, string? OldValue, string? NewValue);
 
@@ -60,13 +66,19 @@ internal sealed class RecordingMetadataHistoryStore(
         {
             var previous = before.Graph.Resources.FirstOrDefault(r => r.Metadata.Id == resource.Metadata.Id);
             if (previous is not null)
-                RecordDiffs(new("resources", resource.Metadata.Id, saved.Graph.Revision, actor), previous.Metadata, resource.Metadata);
+            {
+                var ctx = new HistoryDiffContext { ItemKind = "resources", ItemId = resource.Metadata.Id, Revision = saved.Graph.Revision, Actor = actor };
+                RecordDiffs(ctx, previous.Metadata, resource.Metadata);
+            }
         }
         foreach (var service in saved.Graph.Services)
         {
             var previous = before.Graph.Services.FirstOrDefault(s => s.Metadata.Id == service.Metadata.Id);
             if (previous is not null)
-                RecordDiffs(new("services", service.Metadata.Id, saved.Graph.Revision, actor), previous.Metadata, service.Metadata);
+            {
+                var ctx = new HistoryDiffContext { ItemKind = "services", ItemId = service.Metadata.Id, Revision = saved.Graph.Revision, Actor = actor };
+                RecordDiffs(ctx, previous.Metadata, service.Metadata);
+            }
         }
         return saved;
     }
