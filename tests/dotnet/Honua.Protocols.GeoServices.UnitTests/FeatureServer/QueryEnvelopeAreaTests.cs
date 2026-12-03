@@ -22,10 +22,10 @@ public sealed class QueryEnvelopeAreaTests
 
     private static readonly Dictionary<string, QueryEnvelope> _nationalExtents = new()
     {
-        ["Colorado"] = new QueryEnvelope(-109.06, 36.99, -102.04, 41.00),
-        ["Contiguous United States"] = new QueryEnvelope(-125.0, 24.0, -66.0, 50.0),
-        ["United States with Alaska and Hawaii"] = new QueryEnvelope(-180.0, 18.0, -66.0, 72.0),
-        ["Canada"] = new QueryEnvelope(-141.0, 41.7, -52.0, 83.0),
+        ["Colorado"] = new QueryEnvelope { MinX = -109.06, MinY = 36.99, MaxX = -102.04, MaxY = 41.00 },
+        ["Contiguous United States"] = new QueryEnvelope { MinX = -125.0, MinY = 24.0, MaxX = -66.0, MaxY = 50.0 },
+        ["United States with Alaska and Hawaii"] = new QueryEnvelope { MinX = -180.0, MinY = 18.0, MaxX = -66.0, MaxY = 72.0 },
+        ["Canada"] = new QueryEnvelope { MinX = -141.0, MinY = 41.7, MaxX = -52.0, MaxY = 83.0 },
     };
 
     public static TheoryData<string> NationalExtents
@@ -69,7 +69,7 @@ public sealed class QueryEnvelopeAreaTests
     [UnitTest]
     public void SuggestedOperatorLimit_WholeWorldEnvelope_IsRejected()
     {
-        var area = QueryEnvelopeArea.AreaSqKm(new QueryEnvelope(-180, -90, 180, 90), SpatialReference.WGS84);
+        var area = QueryEnvelopeArea.AreaSqKm(new QueryEnvelope { MinX = -180, MinY = -90, MaxX = 180, MaxY = 90 }, SpatialReference.WGS84);
 
         area.Should().BeGreaterThan(SuggestedOperatorLimitSqKm);
     }
@@ -77,8 +77,8 @@ public sealed class QueryEnvelopeAreaTests
     [UnitTest]
     public void AreaSqKm_WebMercatorEnvelope_MatchesGroundAreaOfTheSameGeographicEnvelope()
     {
-        var geographic = QueryEnvelopeArea.AreaSqKm(new QueryEnvelope(-109.06, 36.99, -102.04, 41.00), SpatialReference.WGS84);
-        var mercator = ToMercator(new QueryEnvelope(-109.06, 36.99, -102.04, 41.00));
+        var geographic = QueryEnvelopeArea.AreaSqKm(new QueryEnvelope { MinX = -109.06, MinY = 36.99, MaxX = -102.04, MaxY = 41.00 }, SpatialReference.WGS84);
+        var mercator = ToMercator(new QueryEnvelope { MinX = -109.06, MinY = 36.99, MaxX = -102.04, MaxY = 41.00 });
 
         var area = QueryEnvelopeArea.AreaSqKm(mercator, SpatialReference.WebMercator);
 
@@ -90,7 +90,7 @@ public sealed class QueryEnvelopeAreaTests
     {
         var statePlane = SpatialReference.Create(2230, latestWkid: null, vcsWkid: null, latestVcsWkid: null, StatePlaneCaliforniaZone6FeetWkt);
 
-        var area = QueryEnvelopeArea.AreaSqKm(new QueryEnvelope(6250000, 1850000, 6260000, 1860000), statePlane);
+        var area = QueryEnvelopeArea.AreaSqKm(new QueryEnvelope { MinX = 6250000, MinY = 1850000, MaxX = 6260000, MaxY = 1860000 }, statePlane);
 
         area.Should().BeApproximately(9.2903, 0.001);
     }
@@ -98,13 +98,19 @@ public sealed class QueryEnvelopeAreaTests
     [UnitTest]
     public void AreaSqKm_ProjectedCrsWithoutDefinition_IsUnknown()
     {
-        var area = QueryEnvelopeArea.AreaSqKm(new QueryEnvelope(0, 0, 1000, 1000), SpatialReference.Create(2230));
+        var area = QueryEnvelopeArea.AreaSqKm(new QueryEnvelope { MinX = 0, MinY = 0, MaxX = 1000, MaxY = 1000 }, SpatialReference.Create(2230));
 
         area.Should().BeNull();
     }
 
     private static QueryEnvelope ToMercator(QueryEnvelope geographic)
-        => new(ToMercatorX(geographic.MinX), ToMercatorY(geographic.MinY), ToMercatorX(geographic.MaxX), ToMercatorY(geographic.MaxY));
+        => new QueryEnvelope
+        {
+            MinX = ToMercatorX(geographic.MinX),
+            MinY = ToMercatorY(geographic.MinY),
+            MaxX = ToMercatorX(geographic.MaxX),
+            MaxY = ToMercatorY(geographic.MaxY),
+        };
 
     private static double ToMercatorX(double longitude) => longitude * Math.PI / 180.0 * WebMercatorRadiusMeters;
 

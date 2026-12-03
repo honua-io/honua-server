@@ -6,7 +6,16 @@ using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Protocols.GeoServices.FeatureServer;
 
-internal readonly record struct QueryEnvelope(double MinX, double MinY, double MaxX, double MaxY);
+internal readonly record struct QueryEnvelope
+{
+    public required double MinX { get; init; }
+
+    public required double MinY { get; init; }
+
+    public required double MaxX { get; init; }
+
+    public required double MaxY { get; init; }
+}
 
 internal static class QueryEnvelopeArea
 {
@@ -40,11 +49,13 @@ internal static class QueryEnvelopeArea
     // ground area (about 1.7 times at 40 degrees latitude). The envelope edges map exactly to a
     // longitude and latitude band on the sphere, whose area is the ground area.
     private static QueryEnvelope WebMercatorToGeographic(QueryEnvelope envelope)
-        => new(
-            RadiansToDegrees(envelope.MinX / WebMercatorRadiusMeters),
-            WebMercatorLatitude(envelope.MinY),
-            RadiansToDegrees(envelope.MaxX / WebMercatorRadiusMeters),
-            WebMercatorLatitude(envelope.MaxY));
+        => new QueryEnvelope
+        {
+            MinX = RadiansToDegrees(envelope.MinX / WebMercatorRadiusMeters),
+            MinY = WebMercatorLatitude(envelope.MinY),
+            MaxX = RadiansToDegrees(envelope.MaxX / WebMercatorRadiusMeters),
+            MaxY = WebMercatorLatitude(envelope.MaxY),
+        };
 
     private static double WebMercatorLatitude(double y)
         => RadiansToDegrees(Math.Atan(Math.Sinh(y / WebMercatorRadiusMeters)));

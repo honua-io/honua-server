@@ -2359,7 +2359,8 @@ internal sealed partial class FeatureServerQueryHandler(
             return ValidationResult.Success();
         }
 
-        if (QueryEnvelopeArea.AreaSqKm(new QueryEnvelope(minX, minY, maxX, maxY), spatialReference) is not { } bboxAreaSqKm)
+        var envelope = new QueryEnvelope { MinX = minX, MinY = minY, MaxX = maxX, MaxY = maxY };
+        if (QueryEnvelopeArea.AreaSqKm(envelope, spatialReference) is not { } bboxAreaSqKm)
         {
             return ValidationResult.Failure(
                 $"Geometry bounding box area limit cannot be evaluated for projected SRID {spatialReference.Wkid} because its linear units are unknown. Specify geometry in a geographic CRS or provide WKT for the projected CRS.");
