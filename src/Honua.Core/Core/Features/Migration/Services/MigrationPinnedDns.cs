@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
-using System.Net.Sockets;
 using Honua.Core.Features.Infrastructure.Validation;
 
 namespace Honua.Core.Features.Migration.Services;
@@ -24,6 +23,7 @@ internal static class MigrationPinnedDns
     internal static Func<string, CancellationToken, Task<IPAddress[]>> SystemHostAddressResolver
         => PinnedDnsConnector.SystemHostAddressResolver;
 
+    // The unsafe-local switch is read for each connection, not when the shared handler is built.
     internal static PinnedDnsHandlerOptions ToHandlerOptions(MigrationPinnedDnsClient client)
         => new()
         {
@@ -33,15 +33,6 @@ internal static class MigrationPinnedDns
             MaxConnectionsPerServer = client.MaxConnectionsPerServer,
             AllowUnsafeLocalUrls = () => client.UnsafeLocalUrlsAllowed.Value,
         };
-
-    // Redirects are never followed and every connection re-resolves and re-checks the host,
-    // so DNS cannot change between URL validation and the socket.
-    // The unsafe-local switch is read for each connection, not when the shared handler is built.
-    internal static SocketsHttpHandler CreateHandler(
-        MigrationPinnedDnsClient client,
-        Func<string, CancellationToken, Task<IPAddress[]>>? hostAddressResolver)
-        => PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
-            ToHandlerOptions(client) with { HostAddressResolver = hostAddressResolver });
 
     internal static Uri ValidateServiceUri(string serviceUrl, bool allowUnsafeLocalUrls, MigrationServiceUrlPolicy policy)
     {

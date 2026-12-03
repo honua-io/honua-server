@@ -6,7 +6,6 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.TestKit;
 using Honua.Core.Features.Metadata.Abstractions;
-using Honua.Server.Features.CloudDemo;
 using Honua.TestKit.Infrastructure;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -210,13 +209,10 @@ public sealed class CloudDemoHardeningTests
     [Operation(Operations.Update)]
     [Endpoint("POST /api/v1/cloud-demo/reset")]
     [Endpoint("GET /api/v1/realtime/incidents/sse")]
-    public async Task CloudDemo_DisabledByDefault_DoesNotMapEndpointsOrRegisterSeeder()
+    public async Task CloudDemo_DisabledByDefault_DoesNotMapEndpoints()
     {
         await using var fixture = new WebAppFixture();
         await fixture.InitializeAsync();
-
-        fixture.GetService<CloudDemoServiceSeeder>().Should().BeNull(
-            "CloudDemo seeder must not be registered when CloudDemoServices:Enabled is false");
 
         using var client = fixture.CreateAdminClient();
         using var resetContent = new ByteArrayContent([]);

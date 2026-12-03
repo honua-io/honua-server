@@ -66,7 +66,7 @@ public sealed class GeoServerRestClientSecurityTests
     [Fact]
     public void CreatePinnedDnsHttpMessageHandler_ConfiguresConnectCallback()
     {
-        var handler = Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+        using var handler = Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
             GeoServerRestClient.PinnedDnsOptions);
 
         var socketsHandler = handler.Should().BeOfType<SocketsHttpHandler>().Subject;
@@ -77,7 +77,7 @@ public sealed class GeoServerRestClientSecurityTests
     [LinuxProcFdFact]
     public async Task CreatePinnedDnsHttpMessageHandler_CanceledConnect_DoesNotLeakSockets()
     {
-        var handler = Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+        using var handler = Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
             GeoServerRestClient.PinnedDnsOptions with
             {
                 HostAddressResolver = (_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") })
