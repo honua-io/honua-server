@@ -105,15 +105,49 @@ public sealed class InputValidationOrdinaryTextTests
         (await ReadBodyAsync(context)).Should().Contain(attack.Reason);
     }
 
+    [UnitTest]
+    public async Task FormEncodedApplyEdits_WithValueJustUnderTheEditLimit_IsAllowed()
+    {
+        var limits = new LimitsOptions();
+        var adds = BuildAddsOfEncodedLength(limits.Edits.MaxPayloadSize - 4096);
+
+        var (context, called) = await InvokeAsync(CreateFormContext(ApplyEditsPath, ("f", "json"), ("adds", adds)), limits);
+
+        called().Should().BeTrue(await ReadBodyAsync(context));
+    }
+
+    [UnitTest]
+    public async Task FormEncodedApplyEdits_WithValueOverTheEditLimit_NamesTheLimit()
+    {
+        var limits = new LimitsOptions { Edits = new EditLimits { MaxPayloadSize = 1_000_000 } };
+        var adds = BuildAddsOfEncodedLength(1_200_000);
+
+        var (context, called) = await InvokeAsync(CreateFormContext(ApplyEditsPath, ("f", "json"), ("adds", adds)), limits);
+
+        called().Should().BeFalse();
+        var body = await ReadBodyAsync(context);
+        body.Should().Contain("1000000");
+        body.Should().Contain("Limits:Edits:MaxPayloadSize");
+    }
+
+    private static string BuildAddsOfEncodedLength(long encodedLength)
+    {
+        const string feature = "{\"geometry\":{\"x\":-122.4,\"y\":37.7},\"attributes\":{\"name\":\"Sewer System\"}}";
+        var encodedFeatureLength = Uri.EscapeDataString(feature + ",").Length;
+        var count = (int)(encodedLength / encodedFeatureLength);
+        return "[" + string.Join(",", Enumerable.Repeat(feature, count)) + "]";
+    }
+
     private static async Task<(DefaultHttpContext Context, Func<bool> Called)> InvokeAsync(
-        DefaultHttpContext context)
+        DefaultHttpContext context,
+        LimitsOptions? limits = null)
     {
         var called = false;
         var middleware = new InputValidationMiddleware(
             _ => { called = true; return Task.CompletedTask; },
             NullLogger<InputValidationMiddleware>.Instance,
             Options.Create(new InputValidationOptions()),
-            Options.Create(new LimitsOptions()));
+            Options.Create(limits ?? new LimitsOptions()));
         context.SetEndpoint(new Endpoint(_ => Task.CompletedTask, new EndpointMetadataCollection(new AllowAnonymousAttribute()), "test"));
 
         await middleware.InvokeAsync(context);
