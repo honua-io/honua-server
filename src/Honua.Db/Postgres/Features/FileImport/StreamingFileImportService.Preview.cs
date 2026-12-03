@@ -209,6 +209,11 @@ internal sealed partial class StreamingFileImportService
 
             await foreach (var feature in featureStream.WithCancellation(cancellationToken))
             {
+                if (feature is UnreadableSourceFeature)
+                {
+                    continue;
+                }
+
                 if (needsFullCount && totalStreamedCount >= _limits.MaxPreviewCountScan)
                 {
                     break;

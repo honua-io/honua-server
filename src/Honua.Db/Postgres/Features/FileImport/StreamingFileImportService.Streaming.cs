@@ -108,6 +108,7 @@ internal sealed partial class StreamingFileImportService
                 var totalFailed = 0;
                 var batchesCommitted = 0;
                 var repairTally = new GeometryRepairTally();
+                var unreadableFeatures = new UnreadableSourceFeatures(_limits);
                 var startTime = DateTimeOffset.UtcNow;
 
                 // Stream features based on format
@@ -139,6 +140,11 @@ internal sealed partial class StreamingFileImportService
                 }, cancellationToken);
                 await foreach (var feature in featureStream.WithCancellation(cancellationToken))
                 {
+                    if (unreadableFeatures.Skip(feature))
+                    {
+                        continue;
+                    }
+
                     // FileGDB included: the resolved/explicit source SRID must win over whatever the
                     // reader's geometry factory carried. CSV is the exception: an EWKT/EWKB
                     // value already carries its own SRID, and stamping the 4326 default here stored
@@ -250,6 +256,7 @@ internal sealed partial class StreamingFileImportService
                 // Parser skips never enter a batch, so count them before deciding whether
                 // the staging dataset is complete enough to replace an existing target.
                 totalFailed += wktGeometryDiagnostics?.UnparseableRecords ?? 0;
+                totalFailed += unreadableFeatures.Count;
 
                 if (loadMode == ImportLoadMode.CreateOnly && csvGeometryDiagnostics is not null)
                 {
@@ -366,6 +373,12 @@ internal sealed partial class StreamingFileImportService
                         ? "The address column was empty; the row was imported without geometry."
                         : $"Address '{failure.Address}' could not be geocoded; the row was imported without geometry.",
                     featureIndex: failure.RowNumber - 1))];
+                }
+
+                if (unreadableFeatures.Warning() is { } unreadableWarning)
+                {
+                    completionWarningsBuilder.Add(unreadableWarning);
+                    rowIssues = [.. rowIssues, .. unreadableFeatures.Issues()];
                 }
 
                 if (_limits.ContinueOnError && totalFailed > 0)
