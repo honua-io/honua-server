@@ -7,6 +7,7 @@ using System.Text;
 using System.Globalization;
 using System.Collections.Immutable;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Services;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Geometries.Utilities;
@@ -482,13 +483,7 @@ internal static class ShapefileExportWriter
         return value switch
         {
             DateTime dt => dt,
-            DateTimeOffset dto => dto.DateTime,
-            string s when DateTimeOffset.TryParse(
-                s,
-                CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal | DateTimeStyles.AllowWhiteSpaces,
-                out var dto) => dto.DateTime,
-            _ => null
+            _ => StoredTemporalValues.ToUtcInstant(value)?.UtcDateTime
         };
     }
 }

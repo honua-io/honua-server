@@ -1,0 +1,140 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Collections.Immutable;
+using System.IO.Compression;
+using System.Text;
+using FluentAssertions;
+using Honua.Io.Export;
+using Honua.Io.Export.Writers;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
+using Microsoft.Extensions.Logging.Abstractions;
+using NetTopologySuite.Geometries;
+using NetTopologySuite.IO;
+using NetTopologySuite.IO.Esri;
+using NetTopologySuite.IO.Esri.Shapefiles.Readers;
+using Feature = Honua.Core.Features.FeatureStore.Domain.Feature;
+
+namespace Honua.Server.Tests.Features.Export.Writers;
+
+[Protocol(TestProtocols.TestQuality)]
+public sealed class StoredTemporalExportTests
+{
+    private const long InspectedOnEpochMilliseconds = 1_733_097_600_000;
+    private static readonly DateTime InspectedOn = new(2024, 12, 2, 0, 0, 0, DateTimeKind.Utc);
+
+    public static TheoryData<object> StoredInspectionDates => new()
+    {
+        InspectedOnEpochMilliseconds,
+        (double)InspectedOnEpochMilliseconds,
+        "2024-12-02T00:00:00Z"
+    };
+
+    [UnitTheory]
+    [MemberData(nameof(StoredInspectionDates))]
+    [Operation(Operations.Export)]
+    public async Task ShapefileExport_StoredDateForms_WritesTheDate(object stored)
+    {
+        var fields = new[]
+        {
+            new ExportField("inspected", ExportFieldType.DateTime, true),
+            new ExportField("due", ExportFieldType.Date, true)
+        };
+
+        var archive = await ShapefileArchive.WriteAsync(fields, Row(1, ("inspected", stored), ("due", stored)));
+
+        var row = archive.Rows.Should().ContainSingle().Subject;
+        row["inspected"].Should().Be(InspectedOn);
+        row["due"].Should().Be(InspectedOn);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task CsvExport_StoredDateForms_WritesOneConsistentRepresentation()
+    {
+        var fields = new[]
+        {
+            new ExportField("inspected", ExportFieldType.DateTime, true),
+            new ExportField("due", ExportFieldType.Date, true)
+        };
+        object[] stored = [InspectedOnEpochMilliseconds, (double)InspectedOnEpochMilliseconds, "2024-12-02T00:00:00Z"];
+        var rows = stored.Select((value, index) => Row(index + 1, ("inspected", value), ("due", value))).ToArray();
+
+        await using var output = new MemoryStream();
+        await CsvExportWriter.WriteAsync(output, ToAsyncEnumerable(rows), fields, CancellationToken.None);
+
+        var lines = Encoding.UTF8.GetString(output.ToArray()).TrimStart('﻿')
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        lines.Skip(1).Select(line => string.Join(',', line.Split(',').Take(2)))
+            .Should().AllBe("2024-12-02T00:00:00.0000000Z,2024-12-02");
+    }
+
+    private static Feature Row(long id, params (string Name, object Value)[] attributes)
+    {
+        var geometry = new WKBWriter().Write(new GeometryFactory().CreatePoint(new Coordinate(-155.08, 19.72)));
+        return Feature.Create(id, geometry, attributes.ToImmutableDictionary(a => a.Name, a => (object?)a.Value));
+    }
+
+    private static async IAsyncEnumerable<Feature> ToAsyncEnumerable(params Feature[] features)
+    {
+        foreach (var feature in features)
+        {
+            yield return feature;
+        }
+
+        await Task.CompletedTask;
+    }
+
+    private sealed record ShapefileArchive(
+        IReadOnlyList<IReadOnlyDictionary<string, object?>> Rows,
+        IReadOnlyList<string> Warnings,
+        IReadOnlyList<string> ResultWarnings,
+        string? CodePage)
+    {
+        public static async Task<ShapefileArchive> WriteAsync(ExportField[] fields, params Feature[] features)
+        {
+            await using var output = new MemoryStream();
+            var result = await ShapefileExportWriter.WriteAsync(
+                output, ToAsyncEnumerable(features), fields, ExportGeometryType.Point, prjWkt: null,
+                NullLogger.Instance, CancellationToken.None);
+
+            var directory = Path.Join(Path.GetTempPath(), "honua-shp-test", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                output.Position = 0;
+                using (var zip = new ZipArchive(output, ZipArchiveMode.Read, leaveOpen: true))
+                {
+                    zip.ExtractToDirectory(directory);
+                }
+
+                return new ShapefileArchive(
+                    ReadRows(Directory.GetFiles(directory, "*.shp").Single()),
+                    ReadLinesIfPresent(Path.Join(directory, "export-warnings.txt")),
+                    result.Warnings,
+                    Directory.GetFiles(directory, "*.cpg").Select(File.ReadAllText).SingleOrDefault());
+            }
+            finally
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+
+        private static List<IReadOnlyDictionary<string, object?>> ReadRows(string shpPath)
+        {
+            using var reader = Shapefile.OpenRead(shpPath, new ShapefileReaderOptions { Encoding = Encoding.UTF8 });
+            var rows = new List<IReadOnlyDictionary<string, object?>>();
+            while (reader.Read(out _, out var feature))
+            {
+                rows.Add(feature!.Attributes.GetNames()
+                    .ToDictionary(name => name, name => (object?)feature.Attributes[name]));
+            }
+
+            return rows;
+        }
+
+        private static string[] ReadLinesIfPresent(string path)
+            => File.Exists(path) ? File.ReadAllLines(path) : [];
+    }
+}
