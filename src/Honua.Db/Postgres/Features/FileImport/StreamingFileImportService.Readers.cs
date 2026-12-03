@@ -32,29 +32,39 @@ internal sealed partial class StreamingFileImportService
         string shapefilePath,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        ShapefileStructure.Validate(shapefilePath);
         var options = new ShapefileReaderOptions
         {
             GeometryBuilderMode = GeometryBuilderMode.QuickFixInvalidShapes
         };
 
         using var reader = Shapefile.OpenRead(shapefilePath, options);
-        var recordIndex = 0;
-
-        while (reader.Read(out var deleted, out var feature))
+        for (var recordIndex = 0; ReadShapefileRecord(reader, recordIndex) is { } record; recordIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-
-            if (deleted || feature == null)
+            if (record.Deleted)
             {
                 continue;
             }
 
-            yield return feature;
-
-            if (++recordIndex % 256 == 0)
+            yield return record.Feature;
+            if (recordIndex % 256 == 255)
             {
                 await Task.Yield();
             }
+        }
+    }
+
+    private static (bool Deleted, IFeature Feature)? ReadShapefileRecord(ShapefileReader reader, int recordIndex)
+    {
+        try
+        {
+            return reader.Read(out var deleted, out var feature) ? (deleted || feature is null, feature!) : null;
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException or OverflowException or EndOfStreamException)
+        {
+            throw new InvalidDataException(
+                $"The shapefile record {recordIndex + 1:N0} could not be read; the .shp or .dbf file is damaged.", ex);
         }
     }
 
