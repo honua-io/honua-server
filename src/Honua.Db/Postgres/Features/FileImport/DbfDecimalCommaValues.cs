@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Text;
+using Honua.Core.Features.FileImport.Services;
 using NetTopologySuite.Features;
 
 namespace Honua.Db.Postgres.Features.FileImport;
@@ -12,6 +13,8 @@ namespace Honua.Db.Postgres.Features.FileImport;
 // comma; any other comma makes the value unreadable, reported as a row failure rather than guessed.
 internal sealed class DbfDecimalCommaValues : IDisposable
 {
+    private const int MaxQuotedValueLength = 40;
+
     private readonly FileStream? _dbf;
     private readonly DbfStructure _structure;
     private readonly IReadOnlyList<DbfStructure.DbfField> _fields;
@@ -37,7 +40,7 @@ internal sealed class DbfDecimalCommaValues : IDisposable
             var value = ParseDecimalComma(text, field);
             if (value is null)
             {
-                return $"field '{field.Name}' holds '{text}', which is not a number";
+                return $"field '{field.Name}' holds '{ImportMessageText.Excerpt(text, MaxQuotedValueLength)}', which is not a number";
             }
 
             if (attributes.Exists(field.Name))

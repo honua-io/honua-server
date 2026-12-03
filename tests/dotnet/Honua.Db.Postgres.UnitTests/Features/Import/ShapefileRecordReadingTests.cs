@@ -1,7 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Reflection;
+using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Db.Postgres.Features.FileImport;
@@ -83,9 +83,8 @@ public sealed class ShapefileRecordReadingTests
         var shpPath = ShapefileTestFiles.WriteToDirectory(shapefile.Build());
         try
         {
-            var read = typeof(StreamingFileImportService).GetMethod("ReadShapefileStreamingAsync", BindingFlags.Static | BindingFlags.NonPublic)!;
             var features = new List<IFeature>();
-            await foreach (var feature in (IAsyncEnumerable<IFeature>)read.Invoke(null, [shpPath, CancellationToken.None])!)
+            await foreach (var feature in ShapefileFeatureReader.ReadAsync(shpPath, Encoding.UTF8, CancellationToken.None))
             {
                 features.Add(feature);
             }

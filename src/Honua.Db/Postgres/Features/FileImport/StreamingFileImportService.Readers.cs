@@ -6,8 +6,6 @@ using System.Globalization;
 using Microsoft.Data.Sqlite;
 using NetTopologySuite.Features;
 using NetTopologySuite.IO;
-using NetTopologySuite.IO.Esri;
-using NetTopologySuite.IO.Esri.Shapefiles.Readers;
 using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
@@ -28,64 +26,10 @@ internal sealed partial class StreamingFileImportService
     private static readonly string[] GeoPackageTimestampFormats =
         ["yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", "yyyy-MM-dd'T'HH:mm:ssK"];
 
-    private static async IAsyncEnumerable<IFeature> ReadShapefileStreamingAsync(
-        string shapefilePath,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        var structure = ShapefileStructure.Validate(shapefilePath);
-        var options = new ShapefileReaderOptions
-        {
-            GeometryBuilderMode = GeometryBuilderMode.IgnoreInvalidShapes
-        };
-
-        using var reader = Shapefile.OpenRead(shapefilePath, options);
-        using var commaValues = new DbfDecimalCommaValues(Path.ChangeExtension(shapefilePath, ".dbf"), structure.Dbf);
-        for (var recordIndex = 0; ReadShapefileRecord(reader, recordIndex) is { } record; recordIndex++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (record.Deleted)
-            {
-                continue;
-            }
-
-            yield return ShapefileRecordFeature(record.Feature, recordIndex, (structure, commaValues));
-            if (recordIndex % 256 == 255)
-            {
-                await Task.Yield();
-            }
-        }
-    }
-
-    private static IFeature ShapefileRecordFeature(
-        IFeature feature,
-        int recordIndex,
-        (ShapefileStructure Structure, DbfDecimalCommaValues CommaValues) source)
-    {
-        if (source.CommaValues.Apply(recordIndex, feature.Attributes) is { } unreadableValue)
-        {
-            return new UnreadableSourceFeature(recordIndex, unreadableValue);
-        }
-
-        if (feature.Geometry is null or { IsEmpty: true } && source.Structure.RecordHasCoordinates(recordIndex))
-        {
-            return new UnreadableSourceFeature(recordIndex, "the shape's coordinates could not be read");
-        }
-
-        return ShapefilePolygons.Normalize(feature);
-    }
-
-    private static (bool Deleted, IFeature Feature)? ReadShapefileRecord(ShapefileReader reader, int recordIndex)
-    {
-        try
-        {
-            return reader.Read(out var deleted, out var feature) ? (deleted || feature is null, feature!) : null;
-        }
-        catch (Exception ex) when (ex is FormatException or ArgumentException or OverflowException or EndOfStreamException)
-        {
-            throw new InvalidDataException(
-                $"The shapefile record {recordIndex + 1:N0} could not be read; the .shp or .dbf file is damaged.", ex);
-        }
-    }
+    private static IAsyncEnumerable<IFeature> ReadShapefileStreamingAsync(
+        ShapefileScratch shapefile,
+        CancellationToken cancellationToken)
+        => ShapefileFeatureReader.ReadAsync(shapefile.ShpPath, shapefile.TextEncoding.Encoding, cancellationToken);
 
     private async IAsyncEnumerable<IFeature> ReadGeoPackageStreamingAsync(
         Stream stream,
