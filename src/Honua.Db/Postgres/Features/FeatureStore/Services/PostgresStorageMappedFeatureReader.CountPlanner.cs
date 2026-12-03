@@ -67,14 +67,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                 ? CreateSerialSourceSpatialCountBatch(connection, sql, disableJit)
                 : CreateScopedPlannerReadBatch(connection, sql,
                     "SELECT pg_catalog.set_config('jit', 'off', true)");
-            await using var reader = await ExecuteCountBatchAsync(batch, options.CancellationToken).ConfigureAwait(false);
-            if (!await reader.NextResultAsync(options.CancellationToken).ConfigureAwait(false) ||
-                !await reader.ReadAsync(options.CancellationToken).ConfigureAwait(false))
-            {
-                throw new InvalidOperationException("The scoped planner batch did not return a count.");
-            }
-
-            return reader.GetInt64(0);
+            return await ReadBatchCountAsync(batch, options.CancellationToken).ConfigureAwait(false);
         }
 
         var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_count");
@@ -82,11 +75,19 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         return Convert.ToInt64(result, CultureInfo.InvariantCulture);
     }
 
-    private async Task<NpgsqlDataReader> ExecuteCountBatchAsync(NpgsqlBatch batch, CancellationToken cancellationToken)
+    // The count is the batch's second statement, so its error can surface while advancing to its result.
+    private async Task<long> ReadBatchCountAsync(NpgsqlBatch batch, CancellationToken cancellationToken)
     {
         try
         {
-            return await batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            await using var reader = await batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (!await reader.NextResultAsync(cancellationToken).ConfigureAwait(false) ||
+                !await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                throw new InvalidOperationException("The scoped planner batch did not return a count.");
+            }
+
+            return reader.GetInt64(0);
         }
         catch (PostgresException exception) when (IsPossibleSchemaDrift(exception))
         {

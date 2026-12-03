@@ -5,7 +5,7 @@ namespace Honua.Core.Exceptions;
 
 // A layer served from a customer's table cannot be read because that table no longer matches what was
 // published: a column was dropped, renamed or retyped, or the table itself is gone. The message names the
-// layer and the columns and is safe to return to clients; only republishing or restoring the source fixes it.
+// layer and the columns the caller may see, so it is safe to return to clients; only republishing or restoring the source fixes it.
 public sealed class SourceSchemaDriftException : Exception
 {
     public SourceSchemaDriftException()
@@ -29,9 +29,15 @@ public sealed class SourceSchemaDriftException : Exception
     public static SourceSchemaDriftException ForColumns(SourceSchemaDrift drift, Exception innerException)
     {
         ArgumentNullException.ThrowIfNull(drift);
-        var message = drift.Columns.Count == 0
-            ? $"Layer '{drift.LayerName}' cannot be read: its source table no longer exists. An administrator must restore the table or republish the layer."
-            : $"Layer '{drift.LayerName}' cannot be read: its source table no longer has the published {Describe(drift.Columns)}, or its type changed. An administrator must restore the column or republish the layer.";
+        var message = drift switch
+        {
+            { SourceMissing: true } =>
+                $"Layer '{drift.LayerName}' cannot be read: its source table no longer exists. An administrator must restore the table or republish the layer.",
+            { Columns.Count: 0 } =>
+                $"Layer '{drift.LayerName}' cannot be read: its source table no longer matches the published columns. An administrator must restore the source or republish the layer.",
+            _ =>
+                $"Layer '{drift.LayerName}' cannot be read: its source table no longer has the published {Describe(drift.Columns)}, or its type changed. An administrator must restore the column or republish the layer.",
+        };
         return new SourceSchemaDriftException(message, innerException) { LayerName = drift.LayerName, Columns = drift.Columns };
     }
 
@@ -41,4 +47,8 @@ public sealed class SourceSchemaDriftException : Exception
             : $"columns {string.Join(", ", columns.Select(column => $"'{column}'"))}";
 }
 
-public sealed record SourceSchemaDrift(string LayerName, IReadOnlyList<string> Columns);
+// Columns lists only what the caller may see; SourceMissing means the table itself is gone.
+public sealed record SourceSchemaDrift(string LayerName, IReadOnlyList<string> Columns)
+{
+    public bool SourceMissing { get; init; }
+}

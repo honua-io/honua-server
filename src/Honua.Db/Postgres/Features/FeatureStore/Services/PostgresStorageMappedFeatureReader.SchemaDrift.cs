@@ -33,24 +33,31 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         }
     }
 
+    private const string SourceShapeSql = """
+        SELECT to_regclass(@relation) IS NOT NULL,
+               EXISTS (SELECT 1 FROM pg_catalog.pg_attribute
+                       WHERE attrelid = to_regclass(@relation) AND attname = @geometry
+                         AND attnum > 0 AND NOT attisdropped)
+        """;
+
     private async Task<SourceSchemaDriftException?> DescribeSchemaDriftAsync(PostgresException exception)
     {
         try
         {
             await using var lease = await OpenConnectionAsync(CancellationToken.None).ConfigureAwait(false);
-            await using var command = SourceRelationColumns.CreateCommand(
-                lease.Connection, new SourceRelationName(_mapping.SchemaName ?? "public", _mapping.TableName), transaction: null);
-            var current = (await SourceRelationColumns.ReadAsync(command, CancellationToken.None).ConfigureAwait(false))
-                .ToDictionary(column => column.Name, column => column.DataType, StringComparer.Ordinal);
-            string[] drifted = current.Count == 0 ? [] : DriftedColumns(current);
-            if (current.Count > 0 && drifted.Length == 0)
+            var (sourceExists, geometryExists) = await ReadSourceShapeAsync(lease.Connection).ConfigureAwait(false);
+            string[] drifted = sourceExists ? await DriftedColumnsAsync(lease.Connection, geometryExists).ConfigureAwait(false) : [];
+            if (sourceExists && drifted.Length == 0)
             {
                 return null;
             }
 
             var layerName = _resource.Metadata.Title ?? _resource.Metadata.Name;
-            LogSourceSchemaDrift(_logger, layerName, string.Join(", ", drifted));
-            return SourceSchemaDriftException.ForColumns(new SourceSchemaDrift(layerName, drifted), exception);
+            LogSourceSchemaDrift(_logger, layerName, sourceExists ? string.Join(", ", drifted) : "the whole table");
+            var hidden = await _readSecurity.ResolveMaskedFieldsAsync(_resource, CancellationToken.None).ConfigureAwait(false);
+            var visible = drifted.Except(hidden, StringComparer.OrdinalIgnoreCase).ToArray();
+            return SourceSchemaDriftException.ForColumns(
+                new SourceSchemaDrift(layerName, visible) { SourceMissing = !sourceExists }, exception);
         }
         catch (Exception check) when (check is NpgsqlException or InvalidOperationException or TimeoutException)
         {
@@ -58,19 +65,35 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         }
     }
 
-    private string[] DriftedColumns(Dictionary<string, string> current)
-        => _resource.SchemaFields
+    private async Task<(bool SourceExists, bool GeometryExists)> ReadSourceShapeAsync(NpgsqlConnection connection)
+    {
+        await using var command = new NpgsqlCommand(SourceShapeSql, connection);
+        command.Parameters.AddWithValue("relation", _qualifiedTableName);
+        command.Parameters.AddWithValue("geometry", _mapping.GeometryColumn ?? string.Empty);
+        await using var reader = await command.ExecuteReaderAsync(CancellationToken.None).ConfigureAwait(false);
+        await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false);
+        return (reader.GetBoolean(0), string.IsNullOrWhiteSpace(_mapping.GeometryColumn) || reader.GetBoolean(1));
+    }
+
+    private async Task<string[]> DriftedColumnsAsync(NpgsqlConnection connection, bool geometryExists)
+    {
+        await using var command = SourceRelationColumns.CreateCommand(
+            connection, new SourceRelationName(_mapping.SchemaName ?? "public", _mapping.TableName), transaction: null);
+        var current = (await SourceRelationColumns.ReadAsync(command, CancellationToken.None).ConfigureAwait(false))
+            .ToDictionary(column => column.Name, column => column.DataType, StringComparer.Ordinal);
+        var attributes = _resource.SchemaFields
             .Where(field => field.Type != MetadataV2FieldType.Geometry)
             .Where(field => !current.TryGetValue(field.Name, out var dataType)
                 || TypeFamily(PublishFieldTypePolicy.MapPostgresType(dataType)) != TypeFamily(field.Type))
-            .Select(field => field.Name)
-            .ToArray();
+            .Select(field => field.Name);
+        return geometryExists ? attributes.ToArray() : [.. attributes, _mapping.GeometryColumn!];
+    }
 
     [LoggerMessage(
         EventId = 7144,
         Level = LogLevel.Error,
         Message = "Layer '{LayerName}' cannot be read: its source table no longer matches the publication "
-            + "(changed or missing columns: '{Columns}'; none listed means the table is gone). Restore the source or republish the layer.")]
+            + "(changed or missing: {Columns}). Restore the source or republish the layer.")]
     private static partial void LogSourceSchemaDrift(ILogger logger, string layerName, string columns);
 
     private static MetadataV2FieldType TypeFamily(MetadataV2FieldType type) => type switch
