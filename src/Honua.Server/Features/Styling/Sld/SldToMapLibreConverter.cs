@@ -8,7 +8,6 @@ namespace Honua.Server.Features.Styling.Sld;
 
 internal static class SldToMapLibreConverter
 {
-    private const double WebMercatorScaleReference = 559_082_264.028d;
     private const int MaxZoom = 24;
     private const int MinZoom = 0;
     private const int MaxSanitizedIdentifierLength = 64;
@@ -152,7 +151,9 @@ internal static class SldToMapLibreConverter
             RuleId = sanitized != null ? $"{sanitized}-{ruleIndex}" : $"rule{ruleIndex}",
             RuleName = rule.Name,
             Filter = filter,
-            MinZoom = ScaleToZoom(rule.MaxScaleDenominator),
+            // A rule that already draws at the smallest zoom has no lower bound; a minzoom clamped to 0
+            // would hide it from world-scale maps whose zoom falls below 0.
+            MinZoom = ScaleToZoom(rule.MaxScaleDenominator) is double minZoom and > MinZoom ? minZoom : null,
             MaxZoom = ScaleToZoom(rule.MinScaleDenominator)
         };
     }
@@ -542,12 +543,12 @@ internal static class SldToMapLibreConverter
 
     private static double? ScaleToZoom(double? scaleDenominator)
     {
-        if (!scaleDenominator.HasValue || scaleDenominator.Value <= 0)
+        if (scaleDenominator is not { } denominator
+            || RenderZoom.FromScaleDenominator(denominator).Level is not { } zoom)
         {
             return null;
         }
 
-        var zoom = Math.Log2(WebMercatorScaleReference / scaleDenominator.Value);
         return Math.Round(Math.Clamp(zoom, MinZoom, MaxZoom), 2, MidpointRounding.AwayFromZero);
     }
 
