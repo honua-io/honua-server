@@ -13,15 +13,15 @@ using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Security;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Honua.Protocols.Ogc.Common;
+namespace Honua.Infrastructure.Validation;
 
-// Canonical pre-write and post-commit edit gate shared across OGC API Features and WFS-T:
+// Canonical pre-write and post-commit edit gate shared by OGC API Features, WFS-T and OData:
 // preserves active field-mask columns on updates/replaces, strips client editor-tracking
 // stamps, evaluates attribute rules and owner-edit policy, stamps server tracking fields,
 // checks contingent values, and runs plugin before/after hooks.
-internal static class OgcProtocolEditGate
+internal static class ProtocolEditGate
 {
-    internal readonly record struct Target(HttpContext Context, MetadataV2Object Resource)
+    internal readonly record struct Target(HttpContext? Context, MetadataV2Object Resource)
     {
         public required int LayerId { get; init; }
 
@@ -38,6 +38,10 @@ internal static class OgcProtocolEditGate
         public bool AlwaysLoadUpdateSnapshots { get; init; } = true;
 
         public bool FailWholeBatchOnRejection { get; init; } = true;
+
+        // Set when each later update of a row already carries the earlier updates' values, so every
+        // row is the cumulative state rather than an independent partial edit of the stored row.
+        public bool UpdatesAreCumulative { get; init; }
     }
 
     internal readonly record struct PreparedGate(
@@ -47,7 +51,7 @@ internal static class OgcProtocolEditGate
 
     private readonly record struct EffectiveEdits(
         FeatureEditBatch Batch,
-        Dictionary<(FeatureEditOperationKind Kind, long Id), IReadOnlyDictionary<string, object?>> Rows);
+        Dictionary<(FeatureEditOperationKind Kind, int Index), IReadOnlyDictionary<string, object?>> Rows);
 
     private readonly record struct EffectiveBatchCheck(
         EffectiveEdits Effective,
@@ -60,7 +64,7 @@ internal static class OgcProtocolEditGate
     {
         batch = await PreserveMaskedAttributesAsync(target, batch, cancellationToken).ConfigureAwait(false);
         batch = EditorTrackingBatch.OmitClientValues(target.Resource, batch);
-        var repeatedUpdates = RepeatedUpdateRejections(batch);
+        FeatureEditHookRejection[] repeatedUpdates = target.UpdatesAreCumulative ? [] : RepeatedUpdateRejections(batch);
         if (repeatedUpdates.Length > 0)
         {
             return new(batch, FeatureEditGate.RejectedResult(batch, repeatedUpdates), repeatedUpdates);
@@ -104,7 +108,7 @@ internal static class OgcProtocolEditGate
         FeatureEditBatch batch,
         CancellationToken cancellationToken)
     {
-        if (target.Context.RequestServices?.GetService<IFieldMaskSource>() is not { } maskSource)
+        if (target.Context?.RequestServices?.GetService<IFieldMaskSource>() is not { } maskSource)
         {
             return batch;
         }
@@ -171,7 +175,7 @@ internal static class OgcProtocolEditGate
             return new(rules.Batch, OwnerEditPolicyFieldAccess.DeniedEditResult(rules.Batch, prepared.DenialReason ?? "Edit not permitted."), []);
         }
 
-        var now = (target.Context.RequestServices?.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
+        var now = (target.Context?.RequestServices?.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
         var checkedBatch = EditorTrackingBatch.Stamp(
             target.Resource,
             prepared.Batch,
@@ -187,7 +191,7 @@ internal static class OgcProtocolEditGate
         => new(target.Resource, Scope(target), effective.Batch)
         {
             EffectiveAttributes = row => EffectiveAttributes(row, effective.Rows),
-            UnsupportedExpressions = target.Context.RequestServices?.GetService<ILoggerFactory>() is { } logging
+            UnsupportedExpressions = target.Context?.RequestServices?.GetService<ILoggerFactory>() is { } logging
                 ? new AttributeRuleWarningSink(logging.CreateLogger("Honua.Features.AttributeRules"))
                 : null,
         };
@@ -230,14 +234,12 @@ internal static class OgcProtocolEditGate
         var updates = rows
             .Where(static row => row.Kind == FeatureEditOperationKind.Update && row.Feature is { } feature &&
                 (feature.PreserveOmittedMaskedAttributes || !feature.PreservedAttributeNames.IsDefaultOrEmpty))
-            .Select(static row => row.Feature!.Value)
             .ToArray();
-        var effective = new Dictionary<(FeatureEditOperationKind Kind, long Id), IReadOnlyDictionary<string, object?>>();
+        var effective = new Dictionary<(FeatureEditOperationKind Kind, int Index), IReadOnlyDictionary<string, object?>>();
         var deletes = target.Resource.AttributeRules.Count == 0 ? [] : rows
             .Where(static row => row.Kind == FeatureEditOperationKind.Delete)
-            .Select(static row => row.ObjectId!.Value)
             .ToArray();
-        var ids = updates.Select(static row => row.Id).Concat(deletes).Distinct().ToImmutableArray();
+        var ids = updates.Concat(deletes).Select(static row => RowId(row)).Distinct().ToImmutableArray();
         if (ids.IsEmpty)
         {
             return new(batch, effective);
@@ -250,31 +252,33 @@ internal static class OgcProtocolEditGate
 
     private static EffectiveEdits? BindEffectiveSnapshots(
         FeatureEditBatch batch,
-        Feature[] updates,
-        (long[] Deletes, Dictionary<long, Feature> Stored) snapshots)
+        FeatureEditRow[] updates,
+        (FeatureEditRow[] Deletes, Dictionary<long, Feature> Stored) snapshots)
     {
-        var effective = new Dictionary<(FeatureEditOperationKind Kind, long Id), IReadOnlyDictionary<string, object?>>();
+        var effective = new Dictionary<(FeatureEditOperationKind Kind, int Index), IReadOnlyDictionary<string, object?>>();
         var preconditions = batch.Preconditions.IsDefault ? [] : batch.Preconditions.ToList();
-        foreach (var update in updates)
+        // Each operation is judged on its own state, so a replacement never inherits another update's values.
+        foreach (var row in updates)
         {
+            var update = row.Feature!.Value;
             if (!snapshots.Stored.TryGetValue(update.Id, out var snapshot))
             {
                 return null;
             }
 
-            effective[(FeatureEditOperationKind.Update, update.Id)] = MergeEffectiveAttributes(update, snapshot);
+            effective[(row.Kind, row.Index)] = MergeEffectiveAttributes(update, snapshot);
             BindSnapshot(preconditions, update, snapshot);
         }
 
-        foreach (var id in snapshots.Deletes)
+        foreach (var row in snapshots.Deletes)
         {
-            if (!snapshots.Stored.TryGetValue(id, out var snapshot))
+            if (!snapshots.Stored.TryGetValue(RowId(row), out var snapshot))
             {
                 return null;
             }
 
-            effective[(FeatureEditOperationKind.Delete, id)] = snapshot.Attributes;
-            BindSnapshot(preconditions, Feature.Create(id, null), snapshot);
+            effective[(row.Kind, row.Index)] = snapshot.Attributes;
+            BindSnapshot(preconditions, Feature.Create(RowId(row), null), snapshot);
         }
 
         return new(batch with { Preconditions = [.. preconditions] }, effective);
@@ -348,10 +352,10 @@ internal static class OgcProtocolEditGate
 
     private static IReadOnlyDictionary<string, object?> EffectiveAttributes(
         FeatureEditRow row,
-        Dictionary<(FeatureEditOperationKind Kind, long Id), IReadOnlyDictionary<string, object?>> stored)
+        Dictionary<(FeatureEditOperationKind Kind, int Index), IReadOnlyDictionary<string, object?>> stored)
     {
         var attributes = row.Feature?.Attributes ?? ImmutableDictionary<string, object?>.Empty;
-        if (row.Kind == FeatureEditOperationKind.Create || !stored.TryGetValue((row.Kind, row.ObjectId ?? 0), out var snapshot))
+        if (row.Kind == FeatureEditOperationKind.Create || !stored.TryGetValue((row.Kind, row.Index), out var snapshot))
         {
             return attributes;
         }
@@ -365,6 +369,8 @@ internal static class OgcProtocolEditGate
         return merged;
     }
 
+    private static long RowId(FeatureEditRow row) => row.ObjectId ?? row.Feature?.Id ?? 0;
+
     private static FeatureEditHookRejection[] RepeatedUpdateRejections(FeatureEditBatch batch)
         => [.. FeatureEditRows.Enumerate(batch)
             .Where(static row => row.Kind == FeatureEditOperationKind.Update)
@@ -373,15 +379,15 @@ internal static class OgcProtocolEditGate
             .SelectMany(static group => group.Select(static row => new FeatureEditHookRejection(
                 row.Kind, row.Index, "An edit batch cannot update the same feature more than once.")))];
 
-    private static IFeatureEditHooks ResolveHooks(HttpContext context)
-        => context.RequestServices?.GetService<IFeatureEditHooks>() ?? NoOpFeatureEditHooks.Instance;
+    private static IFeatureEditHooks ResolveHooks(HttpContext? context)
+        => context?.RequestServices?.GetService<IFeatureEditHooks>() ?? NoOpFeatureEditHooks.Instance;
 
     private static FeatureEditHookScope Scope(Target target)
         => new(target.ServiceName ?? target.Resource.Metadata.Id, target.PublicLayerId ?? target.LayerId)
         {
             LayerName = target.Resource.Metadata.Name,
-            UserName = target.Context.User?.Identity?.Name,
-            TraceId = target.Context.TraceIdentifier,
+            UserName = target.Context?.User?.Identity?.Name,
+            TraceId = target.Context?.TraceIdentifier,
             StoredRows = target.StoredRows,
         };
 

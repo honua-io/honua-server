@@ -118,7 +118,8 @@ internal static class ItemEndpoints
                 return StandardErrorHelpers.CreateBadRequest(context, "limit must be greater than or equal to 1.");
             }
 
-            var effectiveLimit = Math.Clamp(limit ?? StacConstants.DefaultSearchLimit, 1, StacConstants.MaxSearchLimit);
+            var maxSearchLimit = StacConstants.ResolveMaxSearchLimit(context);
+            var effectiveLimit = Math.Clamp(limit ?? StacConstants.DefaultSearchLimit, 1, maxSearchLimit);
             var effectiveOffset = Math.Max(offset ?? 0, 0);
             var maxOffset = context.RequestServices.GetService<IOptions<Honua.Core.Configuration.LimitsOptions>>()?.Value.Query.MaxOffset
                 ?? 1_000_000;

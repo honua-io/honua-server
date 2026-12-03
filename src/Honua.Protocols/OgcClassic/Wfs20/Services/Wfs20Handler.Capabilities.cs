@@ -111,7 +111,7 @@ internal sealed partial class Wfs20Handler
                 ? CreateCatalogServiceProvider(metadata)
                 : null,
             OperationsMetadata = ShouldIncludeCapabilitiesSection(input.RequestedSections, "OperationsMetadata")
-                ? BuildOperationsMetadata(wfsUrl)
+                ? BuildOperationsMetadata(wfsUrl, Wfs20Utilities.ResolveDefaultFeatures(Wfs20Utilities.ResolveLimits(context)))
                 : null,
             FeatureTypeList = builtTypes.Length > 0
                 ? new FeatureTypeList { FeatureTypes = builtTypes }
@@ -583,7 +583,7 @@ internal sealed partial class Wfs20Handler
             ? Crs84Urn
             : FormatCrs(srid);
 
-    private static OperationsMetadata BuildOperationsMetadata(string wfsUrl)
+    private static OperationsMetadata BuildOperationsMetadata(string wfsUrl, int defaultMaxFeatures)
     {
         return new OperationsMetadata
         {
@@ -671,8 +671,8 @@ internal sealed partial class Wfs20Handler
                 CreateBooleanConstraint("KVPEncoding", true),
                 CreateBooleanConstraint("XMLEncoding", true),
                 CreateBooleanConstraint("SOAPEncoding", false),
-                CreateOpenConstraint("DefaultMaxFeatures", Wfs20Utilities.DefaultMaxFeatures.ToString(CultureInfo.InvariantCulture)),
-                CreateOpenConstraint("CountDefault", Wfs20Utilities.DefaultMaxFeatures.ToString(CultureInfo.InvariantCulture))
+                CreateOpenConstraint("DefaultMaxFeatures", defaultMaxFeatures.ToString(CultureInfo.InvariantCulture)),
+                CreateOpenConstraint("CountDefault", defaultMaxFeatures.ToString(CultureInfo.InvariantCulture))
             ]
         };
     }
@@ -757,33 +757,16 @@ internal sealed partial class Wfs20Handler
                     // Spatial filter capabilities
                     CreateBooleanFesConstraint("ImplementsMinSpatialFilter", true),
                     CreateBooleanFesConstraint("ImplementsSpatialFilter", true),
-                    CreateBooleanFesConstraint("ImplementsBBOX", true),
-                    CreateBooleanFesConstraint("ImplementsDistanceBuffer", true),
 
+                    // Temporal filter capabilities
                     CreateBooleanFesConstraint("ImplementsMinTemporalFilter", true),
                     CreateBooleanFesConstraint("ImplementsTemporalFilter", false),
-                    CreateBooleanFesConstraint("ImplementsTemporalInstant", true),
-                    CreateBooleanFesConstraint("ImplementsTemporalPeriod", true),
 
-                    // Additional capabilities
+                    // Additional FES 2.0 conformance classes (OGC 09-026r2 Table 13)
                     CreateBooleanFesConstraint("ImplementsVersionNav", false),
                     CreateBooleanFesConstraint("ImplementsSorting", true),
-                    CreateBooleanFesConstraint("ImplementsExtendedOperators", true),
-                    CreateBooleanFesConstraint("ImplementsFunctions", false),
-                    CreateBooleanFesConstraint("ImplementsArithmeticOperators", false),
-                    CreateBooleanFesConstraint("ImplementsLogicalOperators", true),
-                    CreateBooleanFesConstraint("ImplementsComparisonOperators", true),
-
-                    // CQL2 support
-                    CreateBooleanFesConstraint("ImplementsCQL2Text", false),
-                    CreateBooleanFesConstraint("ImplementsCQL2JSON", false),
-                    CreateBooleanFesConstraint("ImplementsCQL2BasicCQL", false),
-                    CreateBooleanFesConstraint("ImplementsCQL2AdvancedComparison", false),
-                    CreateBooleanFesConstraint("ImplementsCQL2BasicSpatial", false),
-                    CreateBooleanFesConstraint("ImplementsCQL2SpatialOperators", false),
-                    CreateBooleanFesConstraint("ImplementsCQL2TemporalOperators", false),
-                    CreateBooleanFesConstraint("ImplementsCQL2ArrayOperators", false),
-                    CreateBooleanFesConstraint("ImplementsCQL2Functions", false)
+                    CreateBooleanFesConstraint("ImplementsExtendedOperators", false),
+                    CreateBooleanFesConstraint("ImplementsFunctions", false)
                 ]
             },
             IdCapabilities = new IdCapabilities

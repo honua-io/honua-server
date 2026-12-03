@@ -519,7 +519,9 @@ internal static class GeometryServiceRequestParser
 
     public static bool ParseBool(string? raw)
     {
-        return string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase);
+        var trimmed = raw?.Trim();
+        return string.Equals(trimmed, "true", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "1", StringComparison.Ordinal);
     }
 
     public static string? ValidateFormat(string? format)

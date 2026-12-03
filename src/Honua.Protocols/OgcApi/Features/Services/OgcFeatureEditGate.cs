@@ -4,12 +4,12 @@
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Protocols.Ogc.Common;
+using Honua.Infrastructure.Validation;
 
 namespace Honua.Protocols.Ogc.Api.Features.Services;
 
-// OGC API Features edits delegate to the canonical OGC edit gate, adapting the OGC Features
-// request metadata onto OgcProtocolEditGate.Target.
+// OGC API Features edits delegate to the canonical protocol edit gate, adapting the OGC Features
+// request metadata onto ProtocolEditGate.Target.
 internal static partial class OgcFeatureEditGate
 {
     // LayerId is the storage layer the write goes to; hooks are told the published layer in Request.
@@ -26,7 +26,7 @@ internal static partial class OgcFeatureEditGate
         FeatureEditBatch batch,
         CancellationToken cancellationToken)
     {
-        var prepared = await OgcProtocolEditGate.PrepareAsync(
+        var prepared = await ProtocolEditGate.PrepareAsync(
             ToSharedTarget(target),
             batch,
             cancellationToken).ConfigureAwait(false);
@@ -34,9 +34,9 @@ internal static partial class OgcFeatureEditGate
     }
 
     internal static Task RunAfterAsync(Target target, FeatureEditBatch batch, FeatureEditResult result)
-        => OgcProtocolEditGate.RunAfterAsync(ToSharedTarget(target), batch, result);
+        => ProtocolEditGate.RunAfterAsync(ToSharedTarget(target), batch, result);
 
-    private static OgcProtocolEditGate.Target ToSharedTarget(Target target) => new(target.Context, target.Resource)
+    private static ProtocolEditGate.Target ToSharedTarget(Target target) => new(target.Context, target.Resource)
     {
         LayerId = target.LayerId,
         Reader = target.Reader,

@@ -2390,7 +2390,7 @@ internal sealed partial class Wfs20Handler
                 IsolationLevel.Serializable,
                 cancellationToken).ConfigureAwait(false)
             : null;
-        var pendingAfterHooks = new List<(OgcProtocolEditGate.Target Target, FeatureEditBatch Batch, FeatureEditResult Result)>();
+        var pendingAfterHooks = new List<(ProtocolEditGate.Target Target, FeatureEditBatch Batch, FeatureEditResult Result)>();
 
         var createResultIndexes = new Dictionary<int, int>();
         var updateResultIndexes = new Dictionary<int, int>();
