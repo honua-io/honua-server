@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.ComponentModel.DataAnnotations;
+using System.Diagnostics.CodeAnalysis;
+using Honua.Server.Features.Infrastructure.Validation;
 using System.Security.Claims;
 using System.Text.Json;
 using Honua.Core.Exceptions;
@@ -2027,10 +2029,10 @@ internal static partial class StudioPackageEndpoints
             decision.Code ?? code);
     }
 
-    private static bool TryValidateRequest<TRequest>(TRequest request, out string error) where TRequest : notnull
+    private static bool TryValidateRequest<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TRequest>(TRequest request, out string error) where TRequest : notnull
     {
         var results = new List<ValidationResult>();
-        if (Validator.TryValidateObject(request, new ValidationContext(request), results, validateAllProperties: true))
+        if (TrimSafeDataAnnotationValidator.TryValidate(request, results))
         {
             error = string.Empty;
             return true;

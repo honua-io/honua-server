@@ -1,7 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.ComponentModel.DataAnnotations;
+using System.Globalization;
+using Microsoft.Extensions.Options;
 
 namespace Honua.ControlPlane;
 
@@ -10,18 +11,42 @@ internal sealed class ControlPlaneRetentionOptions
 {
     public const string SectionName = "ControlPlane:Retention";
 
-    private const string ShortestRetention = "00:01:00";
-    private const string LongestRetention = "3650.00:00:00";
+    internal static readonly TimeSpan ShortestRetention = TimeSpan.FromMinutes(1);
+    internal static readonly TimeSpan LongestRetention = TimeSpan.FromDays(3650);
 
-    [Range(typeof(TimeSpan), ShortestRetention, LongestRetention)]
     public TimeSpan Proposals { get; set; } = TimeSpan.FromDays(365);
 
-    [Range(typeof(TimeSpan), ShortestRetention, LongestRetention)]
     public TimeSpan OperationInstances { get; set; } = TimeSpan.FromDays(30);
 
-    [Range(typeof(TimeSpan), ShortestRetention, LongestRetention)]
     public TimeSpan WorkflowOperations { get; set; } = TimeSpan.FromDays(7);
 
-    [Range(typeof(TimeSpan), ShortestRetention, LongestRetention)]
     public TimeSpan WorkflowRuns { get; set; } = TimeSpan.FromDays(7);
+}
+
+internal sealed class ControlPlaneRetentionOptionsValidator : IValidateOptions<ControlPlaneRetentionOptions>
+{
+    public ValidateOptionsResult Validate(string? name, ControlPlaneRetentionOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        var failures = new List<string>();
+        ValidateDuration(nameof(options.Proposals), options.Proposals, failures);
+        ValidateDuration(nameof(options.OperationInstances), options.OperationInstances, failures);
+        ValidateDuration(nameof(options.WorkflowOperations), options.WorkflowOperations, failures);
+        ValidateDuration(nameof(options.WorkflowRuns), options.WorkflowRuns, failures);
+        return failures.Count == 0
+            ? ValidateOptionsResult.Success
+            : ValidateOptionsResult.Fail(failures);
+    }
+
+    private static void ValidateDuration(string propertyName, TimeSpan value, List<string> failures)
+    {
+        if (value < ControlPlaneRetentionOptions.ShortestRetention
+            || value > ControlPlaneRetentionOptions.LongestRetention)
+        {
+            failures.Add(string.Create(
+                CultureInfo.InvariantCulture,
+                $"{propertyName} must be between {ControlPlaneRetentionOptions.ShortestRetention} and {ControlPlaneRetentionOptions.LongestRetention}."));
+        }
+    }
 }

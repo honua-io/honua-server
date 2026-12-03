@@ -22,13 +22,13 @@
     <DefaultItemExcludes>$(DefaultItemExcludes);publish/**</DefaultItemExcludes>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <!-- Suppress trim warnings from Serilog and endpoint mapping for AOT compatibility -->
     <!-- Suppress analyzer warnings that are not critical for compilation -->
     <!-- CS1591 stays suppressed: the repository does not write XML doc comments (AGENTS.md). -->
     <!-- CA1305/CA1310 (locale-sensitive ToString/StartsWith/EndsWith) are NOT suppressed: every call site uses
          CultureInfo.InvariantCulture for numeric/format and StringComparison.Ordinal for comparisons so the build
          stays green with InvariantGlobalization=false. -->
-    <NoWarn>$(NoWarn);CS1591;IL2104;IL2026;IL3002;IL3050;CA1041;CA1000;CA1862;IDE0051;IDE0052;IDE0005;CA1844;IL2075</NoWarn>
+    <!-- IL2xxx/IL3xxx trim and AOT warnings are intentionally NOT suppressed in the publish root. -->
+    <NoWarn>$(NoWarn);CS1591;CA1041;CA1000;CA1862;IDE0051;IDE0052;IDE0005;CA1844</NoWarn>
   </PropertyGroup>
 
   <!-- Build-profile defaults and compile constants for custom Docker images. -->
