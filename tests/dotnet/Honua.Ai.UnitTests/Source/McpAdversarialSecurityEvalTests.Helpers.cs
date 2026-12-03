@@ -168,6 +168,7 @@ public sealed partial class McpAdversarialSecurityEvalTests
 
         public int Invocations { get; private set; }
         public string Name => "honua_eval_echo";
+        public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
         public string WorkflowFamily => McpTelemetry.WorkflowFamily.Execution;
 
         public McpToolDescriptor Describe() => new()
@@ -195,6 +196,7 @@ public sealed partial class McpAdversarialSecurityEvalTests
 
         public string Name => "honua_eval_throw";
         public string WorkflowFamily => McpTelemetry.WorkflowFamily.Execution;
+        public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
 
         public McpToolDescriptor Describe() => new()
         {

@@ -17,6 +17,13 @@ internal sealed class ExecutePlanTool : IMcpTool
 {
     public const string ToolName = "honua_execute_plan";
 
+    internal const string AgentApprovalPolicyRef = "operator.agent.plan-execute";
+
+    internal const string AgentApprovalGuidance =
+        "Agent plan execution requires one human approval in every edition. "
+        + "File a governed proposal for human approval in Console Approvals. "
+        + "Do not retry with another credential.";
+
     private const string ProtocolMetadataSource = "honua.mcp";
 
     private readonly IGeoprocessingJobService _jobService;
@@ -31,6 +38,18 @@ internal sealed class ExecutePlanTool : IMcpTool
     public string Name => ToolName;
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Execution;
+
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.MutatesState;
+
+    public McpToolApprovalPolicy? ApprovalPolicy => new(AgentApprovalPolicyRef, AgentApprovalGuidance);
+
+    public async Task AuthorizeAsync(HttpContext httpContext, CancellationToken cancellationToken)
+    {
+        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
+        await _jobService
+            .EnsureCallerAuthorizedAsync(principal, OperatorResourceType.Process, OperatorOperation.Execute, cancellationToken)
+            .ConfigureAwait(false);
+    }
 
     public McpToolDescriptor Describe() => new()
     {
@@ -55,10 +74,9 @@ internal sealed class ExecutePlanTool : IMcpTool
         McpTelemetry.EnrichActivity("ExecutePlan");
         McpLog.ToolInvoked(_logger, ToolName, WorkflowFamily);
 
-        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
-        await _jobService
-            .EnsureCallerAuthorizedAsync(principal, OperatorResourceType.Process, OperatorOperation.Execute, cancellationToken)
+        await McpCentralApprovalGate.EnsureToolAuthorizedAsync(httpContext, this, cancellationToken)
             .ConfigureAwait(false);
+        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
 
         // Pro spec-apply gate: MCP execute is an agentic execution tool
         // that submits server-side work, so it routes through the same

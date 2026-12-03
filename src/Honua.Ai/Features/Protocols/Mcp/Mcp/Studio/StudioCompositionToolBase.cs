@@ -3,6 +3,7 @@
 
 using System.Security.Claims;
 using Honua.Ai.Protocols.Mcp.Mrtr;
+using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Studio.Abstractions;
 using Honua.Core.Features.Studio.Domain;
@@ -19,6 +20,8 @@ internal abstract class StudioCompositionToolBase : StudioDraftToolBase, IMcpInp
     }
 
     public bool Resumes(McpRequestStateKind kind) => kind == McpRequestStateKind.Approval;
+
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ProposesChange;
 
     protected sealed record CompositionEdit(
         HttpContext HttpContext,

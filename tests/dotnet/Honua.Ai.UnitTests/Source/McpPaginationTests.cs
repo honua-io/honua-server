@@ -340,6 +340,8 @@ public sealed class McpPaginationTests
 
         public string Name => _name;
 
+        public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
         public string WorkflowFamily => McpTelemetry.WorkflowFamily.Unknown;
 
         public McpToolDescriptor Describe() => new()

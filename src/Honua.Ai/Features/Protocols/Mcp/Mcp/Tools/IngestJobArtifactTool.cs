@@ -18,9 +18,31 @@ internal sealed class IngestJobArtifactTool(ILogger<IngestJobArtifactTool> logge
 {
     public const string ToolName = "honua_ingest_job_artifact";
 
+    internal const string AgentApprovalPolicyRef = "operator.agent.job-artifact-ingest";
+
+    internal const string AgentApprovalGuidance =
+        "Agent job artifact ingestion requires one human approval: submit dataset.stage.import "
+        + "(or POST /api/v1/operations/dataset.stage.import/submit) to file a proposal for human approval in Console Approvals. "
+        + "Do not retry with another credential.";
+
     public string Name => ToolName;
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
+
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.MutatesState;
+
+    public McpToolApprovalPolicy? ApprovalPolicy => new(AgentApprovalPolicyRef, AgentApprovalGuidance);
+
+    public async Task AuthorizeAsync(HttpContext httpContext, CancellationToken cancellationToken)
+    {
+        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
+        if (!await ImportAdminAuthorization.IsAuthorizedAsync(httpContext, principal, cancellationToken).ConfigureAwait(false))
+        {
+            throw new GeoprocessingAuthorizationException(
+                requiresAuthentication: false,
+                message: "Caller requires admin write authority to import a dataset.");
+        }
+    }
 
     public McpToolDescriptor Describe() => new()
     {
@@ -30,7 +52,8 @@ internal sealed class IngestJobArtifactTool(ILogger<IngestJobArtifactTool> logge
             "Import a completed job artifact by reference (kind server-job-artifact, plus targetId, jobId, resultPackageId, artifactId, referenceSha256). "
             + "The server reads the stored artifact. Bytes, URLs, paths, browser-file, and local-process-artifact are refused. "
             + "honua_ingest_dataset is inline data; honua_publish_result still needs a materialized table. "
-            + "targetSrid is the stored CRS. Set sourceSrid only when the producer CRS is unknown. Reuse intentId to recover one import.",
+            + "targetSrid is the stored CRS. Set sourceSrid only when the producer CRS is unknown. Reuse intentId to recover one import. "
+            + "Direct agent ingestion requires one human approval: submit dataset.stage.import to file a proposal.",
         InputSchema = McpToolSchemas.IngestJobArtifactArgumentSchema,
         OutputSchema = McpToolOutputSchemas.IngestJobArtifactOutputSchema,
         Annotations = McpToolAnnotationSets.Write("Ingest job artifact", destructive: false, idempotent: true),
@@ -44,13 +67,9 @@ internal sealed class IngestJobArtifactTool(ILogger<IngestJobArtifactTool> logge
         McpTelemetry.EnrichActivity("IngestJobArtifact");
         McpLog.ToolInvoked(logger, ToolName, WorkflowFamily);
 
+        await McpCentralApprovalGate.EnsureToolAuthorizedAsync(httpContext, this, cancellationToken)
+            .ConfigureAwait(false);
         var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
-        if (!await ImportAdminAuthorization.IsAuthorizedAsync(httpContext, principal, cancellationToken).ConfigureAwait(false))
-        {
-            throw new GeoprocessingAuthorizationException(
-                requiresAuthentication: false,
-                message: "Caller requires admin write authority to import a dataset.");
-        }
 
         var argument = McpToolHelpers.ParseArguments(arguments, McpJsonContext.Default.McpIngestJobArtifactArgument);
         try

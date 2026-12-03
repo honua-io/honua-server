@@ -167,6 +167,8 @@ internal static class McpMrtrTestKit
 
         public string WorkflowFamily => McpTelemetry.WorkflowFamily.Planning;
 
+        public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
         public McpToolDescriptor Describe() => new() { Name = ToolName };
 
         public Task<McpToolsCallResult> InvokeAsync(HttpContext httpContext, JsonElement? arguments, CancellationToken cancellationToken) =>

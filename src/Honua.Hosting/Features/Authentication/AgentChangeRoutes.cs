@@ -79,7 +79,7 @@ internal static partial class AgentChangeRoutes
         => endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>()
             .Any(static data => data.Policy is { } policy && _administratorPolicies.Contains(policy));
 
-    [GeneratedRegex(@"^/?api/v[^/]+/(admin|console)(/|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^/?(?:api/v[^/]+/(?:admin|console)|mcp)(/|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex GovernedRoute();
 }
 

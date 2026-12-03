@@ -48,6 +48,8 @@ internal sealed class PublishResultTool : IMcpTool, IMcpInputRequiredTool
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
 
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ProposesChange;
+
     public bool Resumes(McpRequestStateKind kind) => kind == McpRequestStateKind.Approval;
 
     public McpToolDescriptor Describe() => new()

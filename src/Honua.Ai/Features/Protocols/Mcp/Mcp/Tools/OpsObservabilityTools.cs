@@ -15,6 +15,8 @@ internal sealed class OpsHealthTool(ILogger<OpsHealthTool> logger) : IMcpTool
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Results;
 
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
     public McpToolDescriptor Describe() => new()
     {
         Name = ToolName,
@@ -57,6 +59,8 @@ internal sealed class OpsFindingsTool(ILogger<OpsFindingsTool> logger) : IMcpToo
     public string Name => ToolName;
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Results;
+
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
 
     public McpToolDescriptor Describe() => new()
     {
@@ -104,6 +108,8 @@ internal sealed class AlertEventsTool(ILogger<AlertEventsTool> logger) : IMcpToo
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Results;
 
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
     public McpToolDescriptor Describe() => new()
     {
         Name = ToolName,
@@ -148,6 +154,8 @@ internal sealed class OperateEventsTool(ILogger<OperateEventsTool> logger) : IMc
     public string Name => ToolName;
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Results;
+
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
 
     public McpToolDescriptor Describe() => new()
     {
