@@ -189,30 +189,14 @@ public sealed class AdminUploadTenantScopeTests
         await File.WriteAllTextAsync(stagedPath, "{}");
         try
         {
-            var authorization = Substitute.For<IAuthorizationService>();
-            authorization.AuthorizeAsync(Arg.Any<System.Security.Claims.ClaimsPrincipal>(), Arg.Any<object>(), Arg.Any<string>())
-                .Returns(AuthorizationResult.Success());
-            var import = Substitute.For<IFileImportService>();
-            import.Limits.Returns(path == "inline" ? InlineAboveTenMebibytes : ImportLimits.Default);
-            import.ImportFileAsync(Arg.Any<ImportRequest>(), Arg.Any<CancellationToken>())
-                .Returns(new ImportResult { Success = true, TableName = "parcels", Format = SupportedFileFormat.GeoJson });
             var cloudStorage = CreateSyncCloudStorageSubstitute("cloud-sync-blob-1");
             var jobs = Substitute.For<IImportJobService>();
             jobs.QueueImportAsync(Arg.Any<ImportRequest>(), Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns("job-1");
 
-            var scope = new TenantScopeFixture("tenant-a")
-            {
-                Configure = services => services.AddSingleton(authorization).AddSingleton(import).AddSingleton(cloudStorage)
-                    .AddSingleton(jobs)
-            };
-            var context = scope.Context("admin");
-            context.Response.Body = new MemoryStream();
-
-            await InvokeAsync("ExecuteStagedImportAsync", context, new ImportExecutionRequest
-            {
-                TableName = "parcels",
-                File = new StagedImportFile { FileName = "parcels.geojson", LocalFilePath = stagedPath, SizeBytes = 12 * 1024 * 1024 }
-            }, CancellationToken.None);
+            await ImportLargeCloudStagedFileAsync(
+                path == "inline" ? InlineAboveTenMebibytes : ImportLimits.Default,
+                stagedPath,
+                services => services.AddSingleton(cloudStorage).AddSingleton(jobs));
 
             File.Exists(stagedPath).Should().BeFalse();
             await cloudStorage.Received(requestDeletes).DeleteAsync("cloud-sync-blob-1", Arg.Any<CancellationToken>());
@@ -228,6 +212,29 @@ public sealed class AdminUploadTenantScopeTests
                 File.Delete(stagedPath);
             }
         }
+    }
+
+    private static async Task ImportLargeCloudStagedFileAsync(ImportLimits limits, string stagedPath, Action<IServiceCollection> storage)
+    {
+        var authorization = Substitute.For<IAuthorizationService>();
+        authorization.AuthorizeAsync(Arg.Any<System.Security.Claims.ClaimsPrincipal>(), Arg.Any<object>(), Arg.Any<string>())
+            .Returns(AuthorizationResult.Success());
+        var import = Substitute.For<IFileImportService>();
+        import.Limits.Returns(limits);
+        import.ImportFileAsync(Arg.Any<ImportRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new ImportResult { Success = true, TableName = "parcels", Format = SupportedFileFormat.GeoJson });
+        var scope = new TenantScopeFixture("tenant-a")
+        {
+            Configure = services => storage(services.AddSingleton(authorization).AddSingleton(import))
+        };
+        var context = scope.Context("admin");
+        context.Response.Body = new MemoryStream();
+
+        await InvokeAsync("ExecuteStagedImportAsync", context, new ImportExecutionRequest
+        {
+            TableName = "parcels",
+            File = new StagedImportFile { FileName = "parcels.geojson", LocalFilePath = stagedPath, SizeBytes = 12 * 1024 * 1024 }
+        }, CancellationToken.None);
     }
 
     // The inline path for a large file is reachable only when an operator raises the background threshold.
