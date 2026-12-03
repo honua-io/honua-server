@@ -71,7 +71,7 @@ public sealed class GrpcEditAttributeRoundTripTests : IDisposable
             fields: TypedResource().SchemaFields);
         var update = new Proto.Feature { Id = StoredId, Attributes = { [field] = read.Attributes[field] } };
 
-        var response = await Harness().Service.ApplyEdits(Request(rollback: true, updates: [update]), Context());
+        var response = await Harness().Service.ApplyEdits(Atomic(updates: [update]), Context());
 
         response.UpdateResults.Should().ContainSingle().Which.Success.Should().BeTrue();
         _written.Should().ContainSingle().Which.Updates.Should().ContainSingle()
@@ -90,7 +90,7 @@ public sealed class GrpcEditAttributeRoundTripTests : IDisposable
         var asInt64 = Add(field, new Proto.AttributeValue { Int64Value = epoch });
         var asDatetime = Add(field, new Proto.AttributeValue { DatetimeValue = epoch });
 
-        var response = await Harness().Service.ApplyEdits(Request(rollback: true, adds: [asInt64, asDatetime]), Context());
+        var response = await Harness().Service.ApplyEdits(Atomic(adds: [asInt64, asDatetime]), Context());
 
         response.AddResults.Select(static result => result.Success).Should().Equal(true, true);
         _written.Should().ContainSingle().Which.Creates.Select(feature => feature.Attributes[field])
@@ -103,7 +103,7 @@ public sealed class GrpcEditAttributeRoundTripTests : IDisposable
     [Endpoint(Endpoint)]
     public async Task ApplyEdits_EpochMillisecondsOutsideTheDateRange_IsRejectedWithTheRange(long epoch)
     {
-        var exception = await CallAsync(Request(rollback: true, adds: [Add("at", new Proto.AttributeValue { Int64Value = epoch })]));
+        var exception = await CallAsync(Atomic(adds: [Add("at", new Proto.AttributeValue { Int64Value = epoch })]));
 
         exception!.StatusCode.Should().Be(StatusCode.InvalidArgument);
         exception.Status.Detail.Should().Contain("'at'").And.Contain("253402300799999");
@@ -114,7 +114,7 @@ public sealed class GrpcEditAttributeRoundTripTests : IDisposable
     [Endpoint(Endpoint)]
     public async Task ApplyEdits_InvalidRowWithoutRollback_FailsOnlyThatRowAndNamesTheField()
     {
-        var request = Request(rollback: false, adds: [Valid("first"), Invalid(), Valid("last")]);
+        var request = PerRow(Valid("first"), Invalid(), Valid("last"));
 
         var response = await Harness().Service.ApplyEdits(request, Context());
 
@@ -130,8 +130,8 @@ public sealed class GrpcEditAttributeRoundTripTests : IDisposable
     {
         var update = new Proto.Feature { Id = StoredId, Attributes = { ["i32"] = new Proto.AttributeValue { StringValue = "x" } } };
 
-        var add = await CallAsync(Request(rollback: true, adds: [Valid("first"), Invalid()]));
-        var updated = await CallAsync(Request(rollback: true, updates: [update]));
+        var add = await CallAsync(Atomic(adds: [Valid("first"), Invalid()]));
+        var updated = await CallAsync(Atomic(updates: [update]));
 
         add!.StatusCode.Should().Be(StatusCode.InvalidArgument);
         add.Status.Detail.Should().StartWith("adds[1]: ").And.Contain("'i32'");
@@ -148,11 +148,18 @@ public sealed class GrpcEditAttributeRoundTripTests : IDisposable
     private static Proto.Feature Add(string field, Proto.AttributeValue value)
         => new() { Attributes = { [field] = value } };
 
-    private static Proto.ApplyEditsRequest Request(bool rollback, Proto.Feature[]? adds = null, Proto.Feature[]? updates = null)
+    private static Proto.ApplyEditsRequest Atomic(Proto.Feature[]? adds = null, Proto.Feature[]? updates = null)
     {
-        var request = new Proto.ApplyEditsRequest { ServiceId = "test", LayerId = 0, RollbackOnFailure = rollback };
+        var request = new Proto.ApplyEditsRequest { ServiceId = "test", LayerId = 0, RollbackOnFailure = true };
         request.Adds.AddRange(adds ?? []);
         request.Updates.AddRange(updates ?? []);
+        return request;
+    }
+
+    private static Proto.ApplyEditsRequest PerRow(params Proto.Feature[] adds)
+    {
+        var request = Atomic(adds);
+        request.RollbackOnFailure = false;
         return request;
     }
 
