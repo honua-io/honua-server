@@ -14,9 +14,10 @@ public sealed class FileGdbReaderFidelityTests
     private const uint HasZFlag = 0x80000000;
     private const uint HasCurvesFlag = 0x20000000;
 
-    // Four vertices, one part, envelope, then zigzag delta XY: (1,1) (11,1) (11,11) (1,11).
-    private static readonly byte[] SquareBody = [4, 1, 10, 10, 10, 10, 2, 2, 20, 0, 0, 20, 19, 0];
-    private static readonly byte[] SquareZValues = [10, 0, 0, 0];
+    // Four vertices, one part, envelope, then sign-magnitude delta XY (0x40 marks a negative
+    // delta): (1,1) (11,1) (11,11) (1,11).
+    private static readonly byte[] SquareBody = [4, 1, 10, 10, 10, 10, 1, 1, 10, 0, 0, 10, 0x40 | 10, 0];
+    private static readonly byte[] SquareZValues = [5, 0, 0, 0];
 
     private static readonly GdbGeometryDef UnitScale = new() { XYScale = 1, ZScale = 1, MScale = 1 };
 
@@ -63,10 +64,28 @@ public sealed class FileGdbReaderFidelityTests
     {
         var reader = new GdbGeometryReader(new GeometryFactory(), UnitScale);
 
-        var geometry = reader.ReadGeometry(Blob(52u, [3, 4]));
+        var geometry = reader.ReadGeometry(Blob(52u, [4, 5]));
 
         var point = geometry.Should().BeOfType<Point>().Subject;
         (point.X, point.Y).Should().Be((3d, 4d));
+    }
+
+    [UnitTheory]
+    [InlineData("polygon", "MULTIPOLYGON (((0 0, 0 1, 1 1, 1 0, 0 0)))")]
+    [InlineData("point", "POINT (1 2)")]
+    [InlineData("linestring", "MULTILINESTRING ((1 2, 3 4))")]
+    public async Task ReadLayerStreamingAsync_FixtureFeatureClass_MatchesTheReferenceReaderOrdinates(string layerName, string expectedWkt)
+    {
+        using var gdb = ExtractedGdb.Open();
+        var layer = FileGdbReader.DiscoverLayers(gdb.Path).Single(candidate => candidate.Name == layerName);
+
+        var first = await FileGdbReader.ReadLayerStreamingAsync(gdb.Path, layer, CancellationToken.None).FirstAsync();
+
+        // One storage unit at this fixture's scale is 1e-9, so the tolerance catches an off-by-one ordinate.
+        var expected = new NetTopologySuite.IO.WKTReader().Read(expectedWkt).Coordinates;
+        var actual = first.Geometry!.Coordinates;
+        actual.Should().HaveSameCount(expected);
+        actual.Zip(expected, (read, reference) => read.Distance(reference)).Should().OnlyContain(gap => gap < 1e-11);
     }
 
     [UnitTest]

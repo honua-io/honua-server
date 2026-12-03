@@ -145,31 +145,29 @@ internal sealed class GdbGeometryReader
             return null;
         }
 
-        // Point coordinates are stored as unsigned varints (absolute values).
-        var xRaw = GdbVarInt.ReadVarUInt(blob, ref offset);
-        var yRaw = GdbVarInt.ReadVarUInt(blob, ref offset);
-
-        var x = (double)xRaw / _geomDef.XYScale + _geomDef.XOrigin;
-        var y = (double)yRaw / _geomDef.XYScale + _geomDef.YOrigin;
+        // Point ordinates are unsigned varints stored one above the scaled value.
+        var x = ReadPointOrdinate(blob, ref offset) / _geomDef.XYScale + _geomDef.XOrigin;
+        var y = ReadPointOrdinate(blob, ref offset) / _geomDef.XYScale + _geomDef.YOrigin;
 
         double? z = null;
         if (hasZ && offset < blob.Length)
         {
-            var zRaw = GdbVarInt.ReadVarUInt(blob, ref offset);
-            z = (double)zRaw / _geomDef.ZScale + _geomDef.ZOrigin;
+            z = ReadPointOrdinate(blob, ref offset) / _geomDef.ZScale + _geomDef.ZOrigin;
         }
 
         // Carry the M (measure) ordinate so XYM/XYZM points round-trip instead of
-        // being silently flattened. Point M values are unsigned varints.
+        // being silently flattened.
         double? m = null;
         if (hasM && offset < blob.Length)
         {
-            var mRaw = GdbVarInt.ReadVarUInt(blob, ref offset);
-            m = (double)mRaw / _geomDef.MScale + _geomDef.MOrigin;
+            m = ReadPointOrdinate(blob, ref offset) / _geomDef.MScale + _geomDef.MOrigin;
         }
 
         return _factory.CreatePoint(BuildCoordinate(x, y, z, m));
     }
+
+    private static double ReadPointOrdinate(ReadOnlySpan<byte> blob, ref int offset)
+        => (double)GdbVarInt.ReadVarUInt(blob, ref offset) - 1;
 
     private NtsGeometry? ReadMultiVertexGeometry(
         ReadOnlySpan<byte> blob,
