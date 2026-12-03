@@ -426,10 +426,11 @@ internal sealed partial class StreamingFileImportService : IFileImportService
 
                 fileStream = prep.Stream!;
             }
-            else if (format.Value is SupportedFileFormat.FlatGeobuf or SupportedFileFormat.GeoJson or SupportedFileFormat.GeoServicesJson && !fileStream.CanSeek)
+            else if (format.Value is SupportedFileFormat.FlatGeobuf or SupportedFileFormat.GeoJson or SupportedFileFormat.GeoServicesJson or SupportedFileFormat.Csv && !fileStream.CanSeek)
             {
                 // GeoJSON and GeoServices JSON need a complete CRS inspection before validation (a declaration
-                // can sit past the CRS-detection header); FlatGeobuf requires seeking to deserialize.
+                // can sit past the CRS-detection header); FlatGeobuf requires seeking to deserialize; CSV text
+                // is checked for UTF-8 before it is read.
                 fgbTempStream = await SpillToSeekableTempAsync(fileStream, cancellationToken);
                 if (shouldDisposeStream)
                 {
