@@ -97,8 +97,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return geometryColumn;
         }
 
-        checks.Add(Pass("geometry-column", $"Geometry column '{geometryColumn}' exists."));
-        return geometryColumn;
+        checks.Add(Pass("geometry-column", $"Geometry column '{discoveredGeometryColumn}' exists."));
+        return discoveredGeometryColumn;
     }
 
     private static string? ResolveGeometryTypeForValidation(
