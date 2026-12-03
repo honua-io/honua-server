@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Frozen;
 using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -59,15 +58,12 @@ internal sealed partial class StreamingFileImportService : IFileImportService
     private const long DefaultMaxArchiveExtractedBytes = 1024L * 1024 * 1024;
     private const double DefaultMaxArchiveCompressionRatio = 200d;
 
-    private static readonly FrozenSet<string> _shapefileComponentExtensions = new[]
-        {
-            ".shp", ".dbf", ".shx", ".prj", ".cpg"
-        }
-        .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
     private static readonly CompositeFormat _partialImportWarningFormat =
         CompositeFormat.Parse("{0} row(s) failed while continue-on-error was enabled; previously imported rows were retained.");
     private static readonly CompositeFormat _csvUnparseableGeometryWarningFormat =
         CompositeFormat.Parse("{0} row(s) had a geometry value that could not be read as longitude/latitude numbers or as WKT, EWKT, or WKB; each raw value was preserved as an attribute and the row was imported without geometry.");
+    private static readonly CompositeFormat _csvFallbackEncodingWarningFormat =
+        CompositeFormat.Parse("The CSV text was not valid UTF-8 and no encoding was given, so it was read as {0}. If characters look wrong, import it again with the encoding option set to the encoding the file was saved in.");
     private static readonly CompositeFormat _wktUnparseableGeometryWarningFormat =
         CompositeFormat.Parse("{0} record(s) could not be parsed as WKT, EWKT, or WKB and were skipped.");
     private static readonly CompositeFormat _csvGeocodeFailureWarningFormat =
@@ -355,7 +351,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                     return result;
                 }
 
-                shapefileScratch = await PrepareShapefileScratchAsync(fileStream, request.FileName, cancellationToken);
+                shapefileScratch = await PrepareShapefileScratchAsync(
+                    new ShapefileArchiveSource(fileStream, request.FileName) { SourceLayer = request.SourceLayer }, cancellationToken);
                 detectedSrid = await _crsDetectionService.DetectFromShapefilePrjAsync(shapefileScratch.ShpPath, cancellationToken);
             }
             else if (format.Value == SupportedFileFormat.Kml && IsKmzFileName(request.FileName))

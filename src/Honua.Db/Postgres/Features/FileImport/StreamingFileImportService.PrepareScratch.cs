@@ -29,11 +29,11 @@ internal sealed partial class StreamingFileImportService
         => string.Equals(Path.GetExtension(fileName), ".kmz", StringComparison.OrdinalIgnoreCase);
 
     private async Task<ShapefileScratch> PrepareShapefileScratchAsync(
-        Stream stream,
-        string fileName,
+        ShapefileArchiveSource source,
         CancellationToken cancellationToken)
     {
-        if (!IsZipFileName(fileName))
+        var stream = source.Stream;
+        if (!IsZipFileName(source.FileName))
         {
             throw new NotSupportedException("Shapefile imports require a .zip containing .shp and .dbf files.");
         }
@@ -70,8 +70,7 @@ internal sealed partial class StreamingFileImportService
 
             using var archive = new ZipArchive(zipStream, ZipArchiveMode.Read, leaveOpen);
             EnsureArchiveEntryCount(archive, _limits.MaxArchiveEntries);
-            var entries = SelectShapefileEntries(archive)
-                ?? throw new InvalidDataException("Zip does not contain required .shp and .dbf files.");
+            var entries = ShapefileArchiveDatasets.Select(archive, source.SourceLayer);
             var extractionBudget = CreateArchiveExtractionBudget();
 
             var shpPath = CombineScratchComponentPath(scratchDir, entries.BaseName + ".shp");
@@ -388,70 +387,6 @@ internal sealed partial class StreamingFileImportService
                 }
             }
         }
-    }
-
-    private static ShapefileEntries? SelectShapefileEntries(ZipArchive archive)
-    {
-        var groups = new Dictionary<string, ShapefileEntryGroup>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var entry in archive.Entries)
-        {
-            if (string.IsNullOrWhiteSpace(entry.Name))
-            {
-                continue;
-            }
-
-            var extension = Path.GetExtension(entry.Name);
-            if (string.IsNullOrWhiteSpace(extension) || !_shapefileComponentExtensions.Contains(extension))
-            {
-                continue;
-            }
-
-            var baseName = Path.GetFileNameWithoutExtension(entry.Name);
-            if (string.IsNullOrWhiteSpace(baseName))
-            {
-                continue;
-            }
-
-            var groupKey = GetShapefileComponentGroupKey(entry, baseName);
-            if (!groups.TryGetValue(groupKey, out var group))
-            {
-                group = new ShapefileEntryGroup(baseName);
-                groups.Add(groupKey, group);
-            }
-
-            switch (extension.ToLowerInvariant())
-            {
-                case ".shp":
-                    group.Shp = entry;
-                    break;
-                case ".dbf":
-                    group.Dbf = entry;
-                    break;
-                case ".shx":
-                    group.Shx = entry;
-                    break;
-                case ".prj":
-                    group.Prj = entry;
-                    break;
-                case ".cpg":
-                    group.Cpg = entry;
-                    break;
-            }
-        }
-
-        var match = groups.Values.FirstOrDefault(g => g.Shp != null && g.Dbf != null);
-        return match != null
-            ? new ShapefileEntries(match.BaseName, match.Shp!, match.Dbf!, match.Shx, match.Prj, match.Cpg)
-            : null;
-    }
-
-    private static string GetShapefileComponentGroupKey(ZipArchiveEntry entry, string baseName)
-    {
-        var normalizedName = entry.FullName.Replace('\\', '/');
-        var slashIndex = normalizedName.LastIndexOf('/');
-        var directory = slashIndex >= 0 ? normalizedName[..slashIndex] : string.Empty;
-        return string.Concat(directory, "/", baseName);
     }
 
     private static ZipArchiveEntry? SelectKmzKmlEntry(ZipArchive archive)

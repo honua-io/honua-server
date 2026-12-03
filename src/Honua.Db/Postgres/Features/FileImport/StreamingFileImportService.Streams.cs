@@ -21,6 +21,11 @@ internal sealed partial class StreamingFileImportService
 {
     private sealed record ShapefileScratch(string DirectoryPath, string ShpPath);
 
+    private sealed record ShapefileArchiveSource(Stream Stream, string FileName)
+    {
+        public string? SourceLayer { get; init; }
+    }
+
     private sealed record GeoPackageScratch(string DirectoryPath, string FilePath);
 
     private sealed record KmzScratch(string DirectoryPath, string KmlPath);
@@ -179,29 +184,6 @@ internal sealed partial class StreamingFileImportService
             await _inner.DisposeAsync();
             await base.DisposeAsync();
         }
-    }
-
-    private sealed record ShapefileEntries(
-        string BaseName,
-        ZipArchiveEntry ShpEntry,
-        ZipArchiveEntry DbfEntry,
-        ZipArchiveEntry? ShxEntry,
-        ZipArchiveEntry? PrjEntry,
-        ZipArchiveEntry? CpgEntry);
-
-    private sealed class ShapefileEntryGroup
-    {
-        public ShapefileEntryGroup(string baseName)
-        {
-            BaseName = baseName;
-        }
-
-        public string BaseName { get; }
-        public ZipArchiveEntry? Shp { get; set; }
-        public ZipArchiveEntry? Dbf { get; set; }
-        public ZipArchiveEntry? Shx { get; set; }
-        public ZipArchiveEntry? Prj { get; set; }
-        public ZipArchiveEntry? Cpg { get; set; }
     }
 
     internal sealed class ArchiveExtractionBudget
