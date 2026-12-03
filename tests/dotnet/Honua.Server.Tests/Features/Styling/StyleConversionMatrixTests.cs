@@ -1192,11 +1192,11 @@ public class StyleConversionMatrixTests
 
         // First class: classMinValue should be the data min (5.0), not double.MinValue
         Assert.Equal(5.0, GetNumber(items[0].GetProperty("classMinValue")), 3);
-        Assert.Equal(100.0, GetNumber(items[0].GetProperty("classMaxValue")), 3);
+        // A break starts the next class, so the class below closes just under it.
+        Assert.Equal(100.0, Math.BitIncrement(GetNumber(items[0].GetProperty("classMaxValue"))));
 
-        // Middle class: uses break values directly
         Assert.Equal(100.0, GetNumber(items[1].GetProperty("classMinValue")), 3);
-        Assert.Equal(200.0, GetNumber(items[1].GetProperty("classMaxValue")), 3);
+        Assert.Equal(200.0, Math.BitIncrement(GetNumber(items[1].GetProperty("classMaxValue"))));
 
         // Last class: classMaxValue should be the data max (500.0), not double.MaxValue
         Assert.Equal(400.0, GetNumber(items[4].GetProperty("classMinValue")), 3);

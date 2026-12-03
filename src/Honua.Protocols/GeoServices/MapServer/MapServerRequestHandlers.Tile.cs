@@ -109,11 +109,11 @@ internal static partial class MapServerEndpoints
             activity?.SetTag(HonuaTelemetry.Tags.TileY, y);
             activity?.SetTag(HonuaTelemetry.Tags.TileX, x);
 
-            var renderResources = publishedLayers
+            var renderResources = MapServerPaintOrder.BottomFirst(publishedLayers
                 .Where(layer => IsTileLayerVisibleByDefault(layer.Resource))
                 .Where(layer => IsTileLayerVisibleAtScale(layer.Resource, z))
                 .Where(layer => access.IsAccessible(layer.Resource))
-                .ToArray();
+                .ToArray());
             var maxFeatures = service.Settings?.MaxFeaturesPerLayer ?? MaxFeaturesPerLayer;
             var serviceSrid = ResolveTileServiceSrid(service, publishedLayers);
             var storage = context.RequestServices.GetService<ICloudFileStorage>();
@@ -446,6 +446,10 @@ internal static partial class MapServerEndpoints
         }
     }
 
+    // Part of every cached tile key: raise it when the way a tile is drawn changes, so tiles drawn
+    // the previous way are not served from the cache.
+    private const int MapServerTileDrawingRevision = 2;
+
     internal static string BuildMapServerTileCacheKey(
         long generation,
         CloudStorageOptions? storageOptions,
@@ -468,7 +472,6 @@ internal static partial class MapServerEndpoints
         var renderLayerKey = string.Join(
             ',',
             renderLayers
-                .OrderBy(static layer => layer.LayerId)
                 .Select(static layer => string.Join(
                     ':',
                     layer.LayerId.ToString(CultureInfo.InvariantCulture),
@@ -483,7 +486,8 @@ internal static partial class MapServerEndpoints
             renderLayerKey,
             rlsFingerprint,
             fieldMaskFingerprint,
-            generation.ToString(CultureInfo.InvariantCulture)));
+            generation.ToString(CultureInfo.InvariantCulture),
+            MapServerTileDrawingRevision.ToString(CultureInfo.InvariantCulture)));
 
         return GeoServicesCloudTileCache.BuildObjectKey(
             storageOptions,
