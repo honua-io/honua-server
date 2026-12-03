@@ -367,11 +367,8 @@ internal static partial class StaticMapEndpoints
                 var style = await styleCatalog.GetLayerStyleAsync(layer.StorageLayerId, context.RequestAborted);
                 var styleLayers = StyleTranslator.ParseStyleLayers(style?.MapLibreStyleJson);
 
-                await foreach (var features in RasterMapRenderingPipeline.QueryAllRasterFeaturePagesAsync(
-                                   featureReader,
-                                   layer.StorageLayerId,
-                                   featureQuery,
-                                   context.RequestAborted))
+                var source = new LayerFeatureSource { Reader = featureReader, LayerId = layer.StorageLayerId, Query = featureQuery };
+                await foreach (var features in RasterMapRenderingPipeline.ReadDrawBatchesAsync(source, styleLayers, context.RequestAborted))
                 {
                     totalFeatureCount += features.Length;
                     RasterMapRenderingPipeline.RenderLayerToCanvas(canvas, features, styleLayers, transform, layer.GeometryType, renderZoom);

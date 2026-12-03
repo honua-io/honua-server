@@ -243,11 +243,8 @@ internal static class PrintingToolsRequestHandlers
                 ? new SKPaint { Color = SKColors.White.WithAlpha((byte)(opacity * 255)) }
                 : null;
             var restoreCount = opacityPaint is null ? canvas.Save() : canvas.SaveLayer(opacityPaint);
-            await foreach (var features in RasterMapRenderingPipeline.QueryAllRasterFeaturePagesAsync(
-                               featureReader,
-                               resolved.StorageLayerId,
-                               featureQuery,
-                               cancellationToken))
+            var source = new LayerFeatureSource { Reader = featureReader, LayerId = resolved.StorageLayerId, Query = featureQuery };
+            await foreach (var features in RasterMapRenderingPipeline.ReadDrawBatchesAsync(source, styleLayers, cancellationToken))
             {
                 renderer.RenderFeaturesOnCanvas(canvas, features, styleLayers, renderExtent, imageWidth, imageHeight, renderGeometryType, renderZoom);
             }
