@@ -4,10 +4,10 @@
 // Partial: Source-table introspection.
 //
 // All read-side discovery of the source PostgreSQL table — existence checks, estimated
-// row count from pg_class, information_schema column enumeration, primary-key resolution,
+// row count from pg_class, catalog column enumeration, primary-key resolution,
 // PostgreSQL-to-MetadataV2 type mapping, and the field-list builder used when materializing
-// a published layer. Split out so the queries against information_schema / pg_class /
-// pg_index live in one place and don't intermix with the publish-state mutations.
+// a published layer. Split out so the catalog queries live in one place and don't intermix
+// with the publish-state mutations.
 
 using System.Globalization;
 using Honua.Core.Features.Admin.Domain;
@@ -171,67 +171,6 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return result == null || result == DBNull.Value
             ? null
             : Convert.ToInt64(result, CultureInfo.InvariantCulture);
-    }
-
-    private async Task<List<ColumnInfo>> GetTableColumnsAsync(
-        NpgsqlConnection connection,
-        string schema,
-        string table,
-        CancellationToken cancellationToken)
-    {
-        if (!CommittedSinkSchemaGate.Allows(_schemaConfiguration, _schemaContext?.CurrentSchema, schema))
-        {
-            return [];
-        }
-
-        const string sql = """
-            SELECT
-                c.column_name,
-                c.data_type,
-                c.is_nullable,
-                c.character_maximum_length,
-                CASE WHEN pk.column_name IS NOT NULL THEN true ELSE false END as is_primary_key,
-                (c.column_name IN ('properties', 'created_at') AND
-                 col_description(to_regclass(format('%I.%I', c.table_schema, c.table_name)), c.ordinal_position)
-                    = 'honua:import-bookkeeping:v1') IS TRUE AS is_internal_import_column
-            FROM information_schema.columns c
-            LEFT JOIN (
-                SELECT a.attname as column_name
-                FROM pg_index i
-                JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
-                JOIN pg_class cl ON cl.oid = i.indrelid
-                JOIN pg_namespace n ON n.oid = cl.relnamespace
-                WHERE i.indisprimary
-                  AND n.nspname = @schema
-                  AND cl.relname = @table
-            ) pk ON pk.column_name = c.column_name
-            WHERE c.table_schema = @schema
-              AND c.table_name = @table
-              AND c.data_type NOT IN ('geometry', 'geography')
-              AND c.udt_name NOT IN ('geometry', 'geography')
-            ORDER BY c.ordinal_position;
-            """;
-
-        var columns = new List<ColumnInfo>();
-        await using var command = new NpgsqlCommand(sql, connection);
-        command.Parameters.AddWithValue("@schema", schema);
-        command.Parameters.AddWithValue("@table", table);
-
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-        {
-            columns.Add(new ColumnInfo
-            {
-                Name = reader.GetString(0),
-                DataType = reader.GetString(1),
-                IsNullable = reader.GetString(2) == "YES",
-                MaxLength = reader.IsDBNull(3) ? null : reader.GetInt32(3),
-                IsPrimaryKey = reader.GetBoolean(4),
-                IsInternalImportColumn = reader.GetBoolean(5)
-            });
-        }
-
-        return columns;
     }
 
     private static List<ColumnInfo> ResolveSelectedColumns(
