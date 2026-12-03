@@ -11,6 +11,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.Server.Tests.Features.Alerts;
 using Npgsql;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
@@ -42,7 +43,7 @@ public sealed class OpsActionApplierTests : IAsyncLifetime
     public async Task ApplyAsync_RedriveDeadLetters_DrainsSeededBacklogAndAudits()
     {
         var eventId = await SeedDispatchAsync(AlertChannelType.Webhook);
-        await SetDispatchStateAsync(eventId, status: 4, attempts: 5);
+        await _fixture.GetService<NpgsqlDataSource>().DeadLetterAsync(eventId, attempts: 5);
 
         var changeId = await Applier.ApplyAsync(
             """{"action":"alerts.redrive_dead_letters","target":"alert-dispatch","params":{"maxCount":500}}""");
@@ -195,19 +196,6 @@ public sealed class OpsActionApplierTests : IAsyncLifetime
 
         await dispatchStore.EnqueueAsync(eventId.Value, ImmutableArray.Create(channel));
         return eventId.Value;
-    }
-
-    private async Task SetDispatchStateAsync(long eventId, short status, int attempts)
-    {
-        var dataSource = _fixture.GetService<NpgsqlDataSource>();
-        await using var connection = await dataSource.OpenConnectionAsync();
-        await using var command = new NpgsqlCommand(
-            "UPDATE honua.alert_dispatch SET status = @status, attempts = @attempts, last_error = 'seeded failure' WHERE event_id = @event_id",
-            connection);
-        command.Parameters.AddWithValue("status", status);
-        command.Parameters.AddWithValue("attempts", attempts);
-        command.Parameters.AddWithValue("event_id", eventId);
-        (await command.ExecuteNonQueryAsync()).Should().BeGreaterThan(0);
     }
 
     private async Task<(short Status, int Attempts)> ReadDispatchStateAsync(long eventId)
