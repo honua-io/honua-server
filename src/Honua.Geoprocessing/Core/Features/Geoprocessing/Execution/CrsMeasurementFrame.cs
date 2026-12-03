@@ -66,7 +66,7 @@ internal sealed class CrsMeasurementFrame(IServiceScopeFactory? scopes = null)
         return await ResolveUnitsAsync(scope.ServiceProvider, srid, cancellationToken).ConfigureAwait(false);
     }
 
-    public static async ValueTask<CrsUnits> ResolveUnitsAsync(
+    private static async ValueTask<CrsUnits> ResolveUnitsAsync(
         IServiceProvider services,
         int srid,
         CancellationToken cancellationToken)
