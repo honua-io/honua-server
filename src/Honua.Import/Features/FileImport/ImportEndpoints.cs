@@ -107,6 +107,7 @@ internal static partial class ImportEndpoints
         _ = AdminHttpOperationBinding.ApplyOperationMetadata(
             group.MapMethods(preview.RoutePattern, preview.Methods, HandlePreviewFile), preview.Definition)
             .WithSummary("Preview geospatial file contents")
+            .WithMetadata(StreamedUploadEndpointMetadata.Instance)
             .DisableAntiforgery();
         _ = group.MapMethods(preview.RoutePattern, NonPostMethods, HandlePostMethodNotAllowed)
             .WithName("PreviewFileV1MethodNotAllowed")

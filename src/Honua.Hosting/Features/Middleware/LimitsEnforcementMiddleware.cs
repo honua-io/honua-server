@@ -7,6 +7,7 @@ using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
 using InfrastructureLog = Honua.Infrastructure.Logging.ProtocolRequestLog;
 
 namespace Honua.Infrastructure.Middleware;
@@ -190,7 +191,8 @@ internal sealed class LimitsEnforcementMiddleware(
 
     private static bool IsUrlEncodedForm(string? contentType)
         => !string.IsNullOrEmpty(contentType)
-           && contentType.Contains("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase);
+           && MediaTypeHeaderValue.TryParse(contentType, out var mediaType)
+           && mediaType.MediaType.Equals("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase);
 
     private static void ApplyRequestBodyLimit(HttpContext context, long maxPayloadSize)
     {

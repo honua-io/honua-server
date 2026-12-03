@@ -57,8 +57,10 @@ public sealed class AnonymousComputeBodyLimitTests
         feature.MaxRequestBodySize.Should().Be(limits.Imports.MaxImportSize);
     }
 
-    [UnitTest]
-    public async Task Limits_MatchedUrlEncodedImport_UsesEditCeiling()
+    [UnitTheory]
+    [InlineData("application/x-www-form-urlencoded")]
+    [InlineData("Application/X-WWW-Form-UrlEncoded; charset=utf-8")]
+    public async Task Limits_MatchedUrlEncodedImport_UsesEditCeiling(string contentType)
     {
         var limits = new LimitsOptions();
         var called = false;
@@ -68,7 +70,7 @@ public sealed class AnonymousComputeBodyLimitTests
             Options.Create(limits));
         var context = Post(
             "/api/v1/admin/import/upload",
-            "application/x-www-form-urlencoded",
+            contentType,
             limits.Edits.MaxPayloadSize + 1);
         context.SetEndpoint(UploadEndpoint());
 
