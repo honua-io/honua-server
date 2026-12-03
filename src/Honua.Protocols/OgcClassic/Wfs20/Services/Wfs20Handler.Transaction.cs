@@ -21,6 +21,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Validation;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.Infrastructure.Authentication;
@@ -829,15 +830,11 @@ internal sealed partial class Wfs20Handler
             resource, featureElement, cancellationToken, actionSrsName).ConfigureAwait(false);
         var sanitizedAttributes = EditorTrackingBatch.OmitClientValues(resource, payload.Attributes);
 
-        var attributes = _mutationValidator.ValidateAttributes(
+        _ = RequireValidAttributes(_mutationValidator.ValidateAttributes(
             resource,
             sanitizedAttributes,
             ValidationExtensions.AttributeValidationMode.Strict,
-            isUpdate: true);
-        if (!attributes.IsValid)
-        {
-            throw new ArgumentException(attributes.ErrorMessage ?? "Invalid attributes.");
-        }
+            isUpdate: true));
 
         return await CreateTransactionFeatureAsync(
             resource,
@@ -861,32 +858,36 @@ internal sealed partial class Wfs20Handler
         // Only the submitted changes are checked against the update contract (read-only
         // fields); untouched stored values are carried through unchanged.
         var sanitizedChanges = UpdateEchoes.Omit(resource, changes.Attributes, existing.Attributes);
-        var changesResult = _mutationValidator.ValidateAttributes(
+        var validatedChanges = RequireValidAttributes(_mutationValidator.ValidateAttributes(
             resource,
             sanitizedChanges,
             ValidationExtensions.AttributeValidationMode.Strict,
-            isUpdate: true);
-        if (!changesResult.IsValid)
-        {
-            throw new ArgumentException(changesResult.ErrorMessage ?? "Invalid attributes.");
-        }
+            isUpdate: true));
 
-        var mergedAttributes = existing.Attributes.ToBuilder();
-        foreach (var (name, value) in sanitizedChanges)
-        {
-            mergedAttributes[name] = value;
-        }
-
-        var sanitizedMerged = EditorTrackingBatch.OmitClientValues(resource, mergedAttributes.ToImmutable());
-        var updated = await CreateTransactionFeatureAsync(
+        var changed = await CreateTransactionFeatureAsync(
             resource,
             existing.Id,
             changes.GeometrySpecified ? changes.Geometry : existing.Geometry,
-            sanitizedMerged,
+            validatedChanges,
             geometrySupplied: changes.GeometrySpecified,
             cancellationToken).ConfigureAwait(false);
-        return updated with { ReadStateToken = FeatureStateToken.FromReadSnapshot(existing) };
+        return changed with
+        {
+            Attributes = EditorTrackingBatch.OmitClientValues(resource, existing.Attributes.SetItems(changed.Attributes)),
+            ReadStateToken = FeatureStateToken.FromReadSnapshot(existing)
+        };
     }
+
+    // The shared validator authors messages that name the offending field, so the client
+    // sees which value to correct.
+    private static ImmutableDictionary<string, object?> RequireValidAttributes(
+        ValidationResult<ImmutableDictionary<string, object?>> result)
+        => result.IsValid
+            ? result.Value!
+            : throw new WfsTransactionException(
+                "InvalidParameterValue",
+                $"Attribute validation failed: {result.ErrorMessage}",
+                "property");
 
 
     private async Task<Feature> CreateTransactionFeatureAsync(
@@ -912,16 +913,12 @@ internal sealed partial class Wfs20Handler
                 "geometry");
         }
 
-        var attributesResult = _mutationValidator.ValidateAttributes(
+        var validatedAttributes = RequireValidAttributes(_mutationValidator.ValidateAttributes(
             resource,
             attributes,
-            ValidationExtensions.AttributeValidationMode.Strict);
-        if (!attributesResult.IsValid)
-        {
-            throw new ArgumentException(attributesResult.ErrorMessage ?? "Invalid attributes.");
-        }
+            ValidationExtensions.AttributeValidationMode.Strict));
 
-        return Feature.Create(objectId, geometryValidation.Geometry, attributesResult.Value!);
+        return Feature.Create(objectId, geometryValidation.Geometry, validatedAttributes);
     }
 
 
@@ -1560,23 +1557,7 @@ internal sealed partial class Wfs20Handler
             return null;
         }
 
-        var rawValue = valueElement.Value.Trim();
-        return field.Type switch
-        {
-            MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger
-                => long.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out var integerValue)
-                    ? integerValue
-                    : rawValue,
-            MetadataV2FieldType.Double or MetadataV2FieldType.Float
-                => double.TryParse(rawValue, NumberStyles.Float, CultureInfo.InvariantCulture, out var numericValue)
-                    ? numericValue
-                    : rawValue,
-            MetadataV2FieldType.Boolean
-                => bool.TryParse(rawValue, out var booleanValue)
-                    ? booleanValue
-                    : rawValue,
-            _ => rawValue
-        };
+        return WfsXsdLexicalValues.Parse(field, valueElement.Value.Trim());
     }
 
 

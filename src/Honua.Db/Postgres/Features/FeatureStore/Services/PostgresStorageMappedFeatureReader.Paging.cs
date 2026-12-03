@@ -36,7 +36,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             {
                 foreach (var field in fields)
                 {
-                    AddColumn(ValidateAndQuoteIdentifier(field.Name));
+                    AddColumn(QuoteSourceColumn(field));
                 }
             }
             else if (fields.Any(field => !field.Name.Equals(_primaryIdFieldName, StringComparison.OrdinalIgnoreCase)))

@@ -37,11 +37,13 @@ In the authorized [API explorer](../../reference/openapi-and-explorer.md), run `
   "host": "db.example.internal",
   "port": 5432,
   "databaseName": "citygis",
-  "username": "honua_reader",
+  "username": "honua_publisher",
   "password": "db-password",
   "sslMode": "Require"
 }
 ```
+
+The login needs `SELECT` on the tables you publish. Publishing also keeps Honua's layer catalog in this database (the `honua` schema, created on first publish), so the login needs `CREATE` on the database and write access to that schema. A read-only login can be registered, tested and browsed, but publishing from it is refused with a message that names the missing rights. To serve data from a database where Honua may not write, import the data instead.
 
 Credentials are encrypted at rest and never returned by the API. Use `secretReference` + `secretType` instead of `password` to pull credentials from a secret manager. The reference must be a whole `provider:identifier` value (for example `aws:secretsmanager:honua/connections/warehouse`) that the operator has permitted under `Security__RequestSecretReferences__*` ([References supplied in a request](../deploy/configuration.md#references-supplied-in-a-request)); a literal connection string is not accepted in `secretReference`.
 
