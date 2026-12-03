@@ -4,6 +4,7 @@
 using System.Net;
 using System.Net.Sockets;
 using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Migration.Services;
 using Honua.TestKit.Attributes;
 
@@ -23,7 +24,8 @@ public sealed class MigrationPinnedDnsHandlerTests
     {
         var client = new MigrationPinnedDnsClient(Policy, new AsyncLocal<bool>(), MaxConnectionsPerServer: 7);
 
-        using var handler = MigrationPinnedDns.CreateHandler(client, hostAddressResolver: null);
+        using var handler = PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+            MigrationPinnedDns.ToHandlerOptions(client));
 
         handler.AllowAutoRedirect.Should().BeFalse();
         handler.UseProxy.Should().BeFalse();
@@ -36,8 +38,11 @@ public sealed class MigrationPinnedDnsHandlerTests
     {
         var unsafeLocalUrlsAllowed = new AsyncLocal<bool>();
         var client = new MigrationPinnedDnsClient(Policy, unsafeLocalUrlsAllowed, MaxConnectionsPerServer: 1);
-        using var handler = MigrationPinnedDns.CreateHandler(
-            client, (_, _) => Task.FromResult(new[] { IPAddress.Loopback }));
+        using var handler = PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+            MigrationPinnedDns.ToHandlerOptions(client) with
+            {
+                HostAddressResolver = (_, _) => Task.FromResult(new[] { IPAddress.Loopback })
+            });
         using var httpClient = new HttpClient(handler);
         var closedLoopbackPort = ReserveClosedLoopbackPort();
         var request = $"http://migration-source.test:{closedLoopbackPort}/";

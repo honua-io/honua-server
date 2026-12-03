@@ -480,7 +480,8 @@ builder.Services.AddResilientHttpClient(
     "import-source",
     "import-source",
     HttpResiliencePolicies.SlowServiceDefaults,
-    configureHandler: static () => Honua.Import.FileImport.ImportHttpClientHelper.CreatePinnedDnsHttpMessageHandler());
+    configureHandler: static () => Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+        Honua.Import.FileImport.ImportHttpClientHelper.PinnedDnsOptions));
 builder.Services.AddControlPlaneHttpClients();
 builder.Services.AddResilientHttpClient(
     "control-plane-azure",
@@ -1696,8 +1697,11 @@ app.UseMiddleware<Honua.Server.Features.Operations.UrlImportOperationMiddleware>
 
 // Map public demo service/layer contract IDs to internal seeded layer IDs and guard demo writes.
 app.UseGeoServicesServicePaths();
-app.UseCloudDemoServiceLayerAliases();
-app.UseCloudDemoWritableFeatureGuard();
+if (CloudDemoConfiguration.IsEnabled(app.Configuration))
+{
+    app.UseCloudDemoServiceLayerAliases();
+    app.UseCloudDemoWritableFeatureGuard();
+}
 
 // The output-cache entitlement is rechecked per request, so a runtime license replacement
 // cannot keep output caching active after it is removed. Without the branch, endpoint
