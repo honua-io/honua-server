@@ -1080,9 +1080,11 @@ internal static partial class ImportEndpoints
                 if (MultipartParsingHelpers.HasFormDataContentDisposition(contentDisposition))
                 {
                     var fieldName = HeaderUtilities.RemoveQuotes(contentDisposition.Name).Value;
-                    if (!string.IsNullOrWhiteSpace(fieldName))
+                    if (!string.IsNullOrWhiteSpace(fieldName)
+                        && !fields.TryAdd(fieldName, await MultipartParsingHelpers.ReadFormFieldStringAsync(section, cancellationToken)))
                     {
-                        fields[fieldName] = await MultipartParsingHelpers.ReadFormFieldStringAsync(section, cancellationToken);
+                        MultipartParsingHelpers.TryDeleteFile(stagedFile?.LocalFilePath);
+                        return MultipartImportParseResult.Failure(ImportRequestFields.RepeatedFieldMessage(fieldName), StatusCodes.Status400BadRequest);
                     }
                 }
             }

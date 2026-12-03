@@ -58,17 +58,6 @@ internal static class UploadRequestTestHost
         return form;
     }
 
-    public static async Task<HttpResponseMessage> PostAsync(HttpClient client, string path, HttpContent content, string? idempotencyKey = null)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = content };
-        if (idempotencyKey is not null)
-        {
-            request.Headers.Add("Idempotency-Key", idempotencyKey);
-        }
-
-        return await client.SendAsync(request);
-    }
-
     public static string? ProblemDetail(string problemBody)
     {
         using var problem = JsonDocument.Parse(problemBody);
@@ -132,5 +121,19 @@ internal static class UploadRequestTestHost
 
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
             => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+    }
+}
+
+internal sealed record ImportClient(HttpClient Client, string? IdempotencyKey = null)
+{
+    public async Task<HttpResponseMessage> PostAsync(string path, HttpContent content)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = content };
+        if (IdempotencyKey is not null)
+        {
+            request.Headers.Add("Idempotency-Key", IdempotencyKey);
+        }
+
+        return await Client.SendAsync(request);
     }
 }

@@ -24,30 +24,38 @@ public sealed class UploadRequestHandlingTests : IAsyncLifetime
 
     public Task DisposeAsync() => _fixture.DisposeAsync();
 
+    private static readonly Dictionary<string, (HttpStatusCode Status, string Detail)> _transportFailures = new()
+    {
+        ["refused"] = (HttpStatusCode.BadGateway, "The source could not be reached."),
+        ["tls"] = (HttpStatusCode.BadGateway, "A secure connection to the source could not be established."),
+        ["midfail"] = (HttpStatusCode.BadGateway, "The source closed the connection before the file was complete."),
+        ["timeout"] = (HttpStatusCode.GatewayTimeout, "The source did not respond in time."),
+    };
+
     [IntegrationTheory]
-    [InlineData(UploadUrl, "refused", HttpStatusCode.BadGateway, "The source could not be reached.")]
-    [InlineData(PreviewUrl, "refused", HttpStatusCode.BadGateway, "The source could not be reached.")]
-    [InlineData(UploadUrl, "tls", HttpStatusCode.BadGateway, "A secure connection to the source could not be established.")]
-    [InlineData(PreviewUrl, "tls", HttpStatusCode.BadGateway, "A secure connection to the source could not be established.")]
-    [InlineData(UploadUrl, "midfail", HttpStatusCode.BadGateway, "The source closed the connection before the file was complete.")]
-    [InlineData(PreviewUrl, "midfail", HttpStatusCode.BadGateway, "The source closed the connection before the file was complete.")]
-    [InlineData(UploadUrl, "timeout", HttpStatusCode.GatewayTimeout, "The source did not respond in time.")]
-    [InlineData(PreviewUrl, "timeout", HttpStatusCode.GatewayTimeout, "The source did not respond in time.")]
+    [InlineData(UploadUrl, "refused")]
+    [InlineData(PreviewUrl, "refused")]
+    [InlineData(UploadUrl, "tls")]
+    [InlineData(PreviewUrl, "tls")]
+    [InlineData(UploadUrl, "midfail")]
+    [InlineData(PreviewUrl, "midfail")]
+    [InlineData(UploadUrl, "timeout")]
+    [InlineData(PreviewUrl, "timeout")]
     [Endpoint("POST /api/v1/admin/import/upload-url")]
     [Endpoint("POST /api/v1/admin/import/preview-url")]
-    public async Task RemoteImport_SourceFailsInTransport_ReturnsGatewayProblemNamingTheFailure(
-        string route, string failure, HttpStatusCode expectedStatus, string expectedDetail)
+    public async Task RemoteImport_SourceFailsInTransport_ReturnsGatewayProblemNamingTheFailure(string route, string failure)
     {
+        var expected = _transportFailures[failure];
         var sourceUrl = $"https://s3.amazonaws.com/sample-bucket/{failure}.geojson";
         var json = route == PreviewUrl
             ? $$"""{"sourceUrl":"{{sourceUrl}}"}"""
             : $$"""{"sourceUrl":"{{sourceUrl}}","tableName":"src_{{failure}}"}""";
 
-        using var response = await PostAsync(_fixture.Client, route, new StringContent(json, Encoding.UTF8, "application/json"));
+        using var response = await new ImportClient(_fixture.Client).PostAsync(route, new StringContent(json, Encoding.UTF8, "application/json"));
 
         var body = await response.Content.ReadAsStringAsync();
-        response.StatusCode.Should().Be(expectedStatus, body);
-        ProblemDetail(body).Should().Be(expectedDetail);
+        response.StatusCode.Should().Be(expected.Status, body);
+        ProblemDetail(body).Should().Be(expected.Detail);
         body.Should().NotContain("10.1.2.3").And.NotContain("prematurely");
     }
 
@@ -59,7 +67,7 @@ public sealed class UploadRequestHandlingTests : IAsyncLifetime
     {
         var table = $"sig_{Guid.NewGuid():N}"[..20];
 
-        using var response = await PostAsync(_fixture.Client, Upload, Form("data.csv", csv, ("TableName", table), ("SourceSrid", "4326")));
+        using var response = await new ImportClient(_fixture.Client).PostAsync(Upload, Form("data.csv", csv, ("TableName", table), ("SourceSrid", "4326"), ("Encoding", "utf-8")));
 
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
@@ -75,7 +83,7 @@ public sealed class UploadRequestHandlingTests : IAsyncLifetime
         using var content = new ByteArrayContent(new byte[26 * 1024 * 1024]);
         content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
 
-        using var response = await PostAsync(_fixture.Client, TilePackage + "?tilesetId=raw_ceiling&fileName=a.tpkx", content);
+        using var response = await new ImportClient(_fixture.Client).PostAsync(TilePackage + "?tilesetId=raw_ceiling&fileName=a.tpkx", content);
 
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
@@ -83,20 +91,21 @@ public sealed class UploadRequestHandlingTests : IAsyncLifetime
     }
 
     [IntegrationTheory]
-    [InlineData("OverwriteExisting", "1", "OverwriteExisting")]
-    [InlineData("OverwriteExisting", "yes", "OverwriteExisting")]
-    [InlineData("ForceBackground", "on", "ForceBackground")]
-    [InlineData("Overwrite", "true", "Overwrite")]
+    [InlineData("OverwriteExisting", "1")]
+    [InlineData("OverwriteExisting", "yes")]
+    [InlineData("ForceBackground", "on")]
+    [InlineData("Overwrite", "true")]
+    [InlineData("TableName", "second_table")]
     [Endpoint("POST /api/v1/admin/import/upload")]
-    public async Task Upload_OptionNotUnderstood_IsRefusedNamingTheField(string field, string value, string namedField)
+    public async Task Upload_OptionNotUnderstood_IsRefusedNamingTheField(string field, string value)
     {
         var table = $"opt_{Guid.NewGuid():N}"[..20];
 
-        using var response = await PostAsync(_fixture.Client, Upload, Form("data.geojson", GeoJson(1), ("TableName", table), (field, value)));
+        using var response = await new ImportClient(_fixture.Client).PostAsync(Upload, Form("data.geojson", GeoJson(1), ("TableName", table), (field, value)));
 
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
-        ProblemDetail(body).Should().Contain($"'{namedField}'");
+        ProblemDetail(body).Should().Contain($"'{field}'");
     }
 
     [IntegrationTheory]
@@ -110,7 +119,7 @@ public sealed class UploadRequestHandlingTests : IAsyncLifetime
     [Endpoint("POST /api/v1/admin/import/upload-object")]
     public async Task JsonImport_PropertyNotUnderstood_IsRefusedNamingTheField(string route, string json, string namedField)
     {
-        using var response = await PostAsync(_fixture.Client, route, new StringContent(json, Encoding.UTF8, "application/json"));
+        using var response = await new ImportClient(_fixture.Client).PostAsync(route, new StringContent(json, Encoding.UTF8, "application/json"));
 
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);

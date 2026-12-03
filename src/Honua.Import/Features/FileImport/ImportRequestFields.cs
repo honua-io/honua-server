@@ -17,7 +17,7 @@ internal static class ImportRequestFields
 
     private static readonly FrozenSet<string> _multipartFields = new[]
         {
-            "TableName", "TargetSchema", "UploadId", "SourceSrid", "SourceLayer", "TargetSrid",
+            "TableName", "TargetSchema", "UploadId", "SourceSrid", "SourceLayer", "TargetSrid", "Encoding",
             "DatumTransformationWkid", "DatumTransformationName", "CoordinateEpoch",
         }
         .Concat(_multipartBooleanFields)
@@ -35,6 +35,8 @@ internal static class ImportRequestFields
             .FirstOrDefault(name => fields.TryGetValue(name, out var value) && !bool.TryParse(value, out _));
         return invalidBoolean is null ? null : $"Field '{invalidBoolean}' must be true or false.";
     }
+
+    public static string RepeatedFieldMessage(string name) => $"Field '{Truncate(name)}' must be supplied once.";
 
     public static async Task<ImportJsonRequest<T>> ReadJsonAsync<T>(
         HttpContext context,
