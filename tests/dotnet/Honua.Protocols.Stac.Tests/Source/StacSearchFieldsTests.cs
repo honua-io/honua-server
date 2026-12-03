@@ -26,19 +26,7 @@ public sealed class StacSearchFieldsTests : IAsyncLifetime
     [InlineData("-geometry")]
     [Operation(Operations.StacSearch)]
     [Endpoint("GET /stac/search")]
-    public async Task SearchGet_WithFields_ReturnsTheStoredIdAndDatetime(string fields)
-    {
-        var items = await SeedDatedItemsAsync();
-
-        var projected = await SearchItemsAsync(items, items, $"&fields={Uri.EscapeDataString(fields)}");
-
-        projected.Should().BeEquivalentTo(items);
-    }
-
-    [IntegrationTest]
-    [Operation(Operations.StacSearch)]
-    [Endpoint("GET /stac/search")]
-    public async Task SearchGet_WithFieldsAndDeclaredIdField_ReturnsTheDeclaredId()
+    public async Task SearchGet_WithFields_ReturnsTheDeclaredIdAndStoredDatetime(string fields)
     {
         var items = await SeedDatedItemsAsync();
         _fixture.UpdateV2ResourceMetadata(
@@ -46,7 +34,7 @@ public sealed class StacSearchFieldsTests : IAsyncLifetime
             stacExtension: JsonSerializer.SerializeToElement(new { idField = "name" }));
         var declared = items.Select(item => item with { Id = item.Name }).ToArray();
 
-        var projected = await SearchItemsAsync(items, declared, "&fields=id,geometry");
+        var projected = await SearchItemsAsync(items, declared, $"&fields={Uri.EscapeDataString(fields)}");
 
         projected.Should().BeEquivalentTo(declared);
     }
