@@ -310,7 +310,7 @@ internal static class MapLibreToGeoServicesConverter
             var adjustedBase = opacity.HasValue ? baseColor.ApplyOpacity(opacity.Value) : baseColor;
             classBreakInfos.Add(BuildClassBreakInfo(
                 geometryType,
-                firstStop.Stop,
+                ClassBreakBoundary.ToClassMaxValue(firstStop.Stop),
                 adjustedBase,
                 outline,
                 lineWidth,
@@ -322,7 +322,7 @@ internal static class MapLibreToGeoServicesConverter
                 var color = opacity.HasValue ? stops[i].Color.ApplyOpacity(opacity.Value) : stops[i].Color;
                 classBreakInfos.Add(BuildClassBreakInfo(
                     geometryType,
-                    stops[i + 1].Stop,
+                    ClassBreakBoundary.ToClassMaxValue(stops[i + 1].Stop),
                     color,
                     outline,
                     lineWidth,
@@ -387,10 +387,14 @@ internal static class MapLibreToGeoServicesConverter
         return new Dictionary<string, object?>
         {
             ["classMaxValue"] = maxValue,
-            ["label"] = maxValue.ToString(CultureInfo.InvariantCulture),
+            ["label"] = FormatClassLabel(maxValue),
             ["symbol"] = symbol
         };
     }
+
+    // Labels show the class boundary as authored, not the adjacent double that encodes it.
+    private static string FormatClassLabel(double boundary)
+        => boundary.ToString("G15", CultureInfo.InvariantCulture);
 
     private static bool TrySelectLayers(
         JsonElement layersElement,
@@ -1038,8 +1042,8 @@ internal static class MapLibreToGeoServicesConverter
         var baseSymbol = BuildPictureMarkerSymbol(basePayload, layout);
         classBreakInfos.Add(new Dictionary<string, object?>
         {
-            ["classMaxValue"] = stops[0].Stop,
-            ["label"] = stops[0].Stop.ToString(CultureInfo.InvariantCulture),
+            ["classMaxValue"] = ClassBreakBoundary.ToClassMaxValue(stops[0].Stop),
+            ["label"] = FormatClassLabel(stops[0].Stop),
             ["symbol"] = baseSymbol
         });
 
@@ -1052,8 +1056,8 @@ internal static class MapLibreToGeoServicesConverter
 
             classBreakInfos.Add(new Dictionary<string, object?>
             {
-                ["classMaxValue"] = stops[i + 1].Stop,
-                ["label"] = stops[i + 1].Stop.ToString(CultureInfo.InvariantCulture),
+                ["classMaxValue"] = ClassBreakBoundary.ToClassMaxValue(stops[i + 1].Stop),
+                ["label"] = FormatClassLabel(stops[i + 1].Stop),
                 ["symbol"] = BuildPictureMarkerSymbol(payload, layout)
             });
         }
