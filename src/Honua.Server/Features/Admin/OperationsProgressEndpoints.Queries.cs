@@ -49,7 +49,9 @@ internal static partial class OperationsProgressEndpoints
                 "Operation ID is required");
         }
 
-        var progress = await new ExecutionJobProgressReader(progressStore, jobStore).ReadAsync(operationId, cancellationToken);
+        var progress = await new ExecutionJobProgressReader(
+                progressStore, jobStore, httpContext.RequestServices.GetService<ICloudFileStorage>())
+            .ReadAsync(operationId, cancellationToken);
 
         if (progress == null || !await OperationTenantAuthorization.CanAccessOperationAsync(httpContext, progress, cancellationToken).ConfigureAwait(false))
         {

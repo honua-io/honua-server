@@ -496,11 +496,6 @@ internal sealed partial class TileOperationExecutionCore
             };
         }
 
-        var downloadUrl = await cloudStorage.GetPresignedUrlAsync(
-            archiveFileId,
-            TimeSpan.FromHours(24),
-            cancellationToken).ConfigureAwait(false);
-
         TileOperationMetrics.ArchivesGenerated.Add(1);
         TileOperationMetrics.ArchiveSizeBytes.Record(build.ArchiveSize);
 
@@ -509,7 +504,6 @@ internal sealed partial class TileOperationExecutionCore
         {
             ArchiveSizeBytes = build.ArchiveSize,
             ArchiveFileId = archiveFileId,
-            DownloadUrl = downloadUrl,
             Status = completedStatus,
             CompletedAt = DateTimeOffset.UtcNow,
             ErrorMessage = build.Failed > 0 ? $"{build.Failed} tiles failed during generation." : null,

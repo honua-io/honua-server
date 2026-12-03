@@ -133,7 +133,7 @@ internal sealed class ExportJobExecutor(
         var request = run.Request;
         var output = await WriteToFileAsync(run, services, cancellationToken)
             .ConfigureAwait(false);
-        var downloadUrl = await UploadAsync(new ExportUpload(run, output), services.GetRequiredService<ICloudFileStorage>(), cancellationToken)
+        await UploadAsync(new ExportUpload(run, output), services.GetRequiredService<ICloudFileStorage>(), cancellationToken)
             .ConfigureAwait(false);
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -143,7 +143,7 @@ internal sealed class ExportJobExecutor(
             throw new OperationCanceledException("The export attempt can no longer publish its result.");
         }
 
-        var done = CompletedProgress(run, output, downloadUrl);
+        var done = CompletedProgress(run, output);
 
         // Cancellation and replacement attempts must both win over this attempt's completion.
         var completion = await progressStore.TryReplaceProgressAsync(
@@ -164,19 +164,19 @@ internal sealed class ExportJobExecutor(
         return JobExecutionResult.Succeeded(output.Warnings);
     }
 
-    private static ExportProgress CompletedProgress(ExportRun run, ExportFileResult output, string? downloadUrl)
+    private static ExportProgress CompletedProgress(ExportRun run, ExportFileResult output)
         => run.Processing with
         {
             Status = OperationStatus.Completed,
             ProcessedFeatures = output.WrittenCount,
             Warnings = output.Warnings,
             OutputSizeBytes = new FileInfo(output.Path).Length,
-            DownloadUrl = downloadUrl,
+            ArtifactFileId = run.UploadedFileId,
             CompletedAt = DateTimeOffset.UtcNow,
             CurrentPhase = "Export completed"
         };
 
-    private static async Task<string?> UploadAsync(
+    private static async Task UploadAsync(
         ExportUpload upload,
         ICloudFileStorage cloudStorage,
         CancellationToken cancellationToken)
@@ -194,11 +194,6 @@ internal sealed class ExportJobExecutor(
             }, cancellationToken).ConfigureAwait(false);
             run.UploadedFileId = uploadResult.File?.FileId;
         }
-
-        return run.UploadedFileId is null
-            ? null
-            : await cloudStorage.GetPresignedUrlAsync(run.UploadedFileId, ExportJobService.Retention, cancellationToken)
-                .ConfigureAwait(false);
     }
 
     private async Task CleanUpAsync(ExportRun run, ICloudFileStorage cloudStorage)

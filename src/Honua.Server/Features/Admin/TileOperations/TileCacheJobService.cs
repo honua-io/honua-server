@@ -88,8 +88,12 @@ internal sealed partial class TileCacheJobService : ITileCacheJobService
     }
 
     public async Task<TileOperationProgress?> GetAsync(string jobId, CancellationToken cancellationToken = default)
-        => await new ExecutionJobProgressReader(_progressStore, _jobStore).ReadAsync(jobId, cancellationToken)
-            .ConfigureAwait(false) as TileOperationProgress;
+    {
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var reader = new ExecutionJobProgressReader(
+            _progressStore, _jobStore, scope.ServiceProvider.GetService<ICloudFileStorage>());
+        return await reader.ReadAsync(jobId, cancellationToken).ConfigureAwait(false) as TileOperationProgress;
+    }
 
     public async Task<IReadOnlyList<TileOperationProgress>> ListAsync(TileOperationListScope scope, CancellationToken cancellationToken = default)
     {

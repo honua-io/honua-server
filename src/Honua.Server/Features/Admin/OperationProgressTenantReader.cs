@@ -20,7 +20,10 @@ internal static class OperationProgressTenantReader
         CancellationToken cancellationToken)
     {
         var progressStore = context.RequestServices.GetRequiredService<IUniversalProgressStore>();
-        var reader = new ExecutionJobProgressReader(progressStore, context.RequestServices.GetService<IExecutionJobStore>());
+        var reader = new ExecutionJobProgressReader(
+            progressStore,
+            context.RequestServices.GetService<IExecutionJobStore>(),
+            context.RequestServices.GetService<ICloudFileStorage>());
         var operationIds = await progressStore.GetActiveOperationIdsAsync(operationType, cancellationToken).ConfigureAwait(false);
         var visible = new List<IOperationProgress>(operationIds.Count);
         await foreach (var stored in ProgressStoreReader.ReadAvailableAsync(progressStore, operationIds, cancellationToken))

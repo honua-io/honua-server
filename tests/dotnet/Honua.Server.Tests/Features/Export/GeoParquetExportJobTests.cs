@@ -113,7 +113,7 @@ public sealed class GeoParquetExportJobTests
         var progress = await progressStore.GetProgressAsync<ExportProgress>(job.JobId);
         progress!.Status.Should().Be(OperationStatus.Completed);
         progress.ProcessedFeatures.Should().Be(32);
-        progress.DownloadUrl.Should().Be("https://example.test/export.parquet");
+        progress.ArtifactFileId.Should().Be("geoparquet-artifact");
 
         uploaded.Position = 0;
         using var reader = ArrowParquetTestReader.Open(uploaded);

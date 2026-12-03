@@ -235,7 +235,8 @@ public sealed class ExportJobServiceTests
         wire.TryGetProperty("storageLayerId", out _).Should().BeFalse();
         store.Received(1).StreamFeaturesAsync(job.StorageLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
         progress.ProcessedFeatures.Should().Be(2, "the receipt counts rows actually exported, not the estimated 99");
-        progress.DownloadUrl.Should().Be("https://example.test/proof.csv");
+        progress.ArtifactFileId.Should().Be("csv-proof");
+        progress.DownloadUrl.Should().BeNull("a presigned link is issued per status read, never stored");
         progress.Warnings.Should().BeEmpty();
         scratchDirectory.Should().NotBeNull();
         Directory.Exists(scratchDirectory).Should().BeFalse();
@@ -282,7 +283,7 @@ public sealed class ExportJobServiceTests
         result.Status.Should().Be(ExecutionJobStatus.Succeeded);
         var progress = await progressStore.GetProgressAsync<ExportProgress>(job.JobId);
         progress!.Status.Should().Be(OperationStatus.Completed);
-        progress.DownloadUrl.Should().Be("https://example.test/export.zip");
+        progress.ArtifactFileId.Should().Be("file-1");
         progress.ProcessedFeatures.Should().Be(1);
         progress.Warnings.Should().Contain(warning => warning.Contains("descriptive_name", StringComparison.Ordinal));
         uploaded.Position = 0;
@@ -417,8 +418,8 @@ public sealed class ExportJobServiceTests
 
         result.Status.Should().Be(ExecutionJobStatus.Succeeded);
         await storage.Received(1).UploadAsync(Arg.Any<FileUploadRequest>(), Arg.Any<CancellationToken>());
-        (await progressStore.GetProgressAsync<ExportProgress>(job.JobId))!.DownloadUrl
-            .Should().Be("https://example.test/rebuilt.csv");
+        (await progressStore.GetProgressAsync<ExportProgress>(job.JobId))!.ArtifactFileId
+            .Should().Be("rebuilt");
     }
 
     [UnitTheory]
@@ -454,7 +455,7 @@ public sealed class ExportJobServiceTests
         var progress = (await progressStore.GetProgressAsync<ExportProgress>(job.JobId))!;
         progress.Status.Should().Be(OperationStatus.Completed);
         progress.ErrorMessage.Should().BeNull();
-        progress.DownloadUrl.Should().Be("https://example.test/retried.csv");
+        progress.ArtifactFileId.Should().Be("retried");
     }
 
     [UnitTheory]
