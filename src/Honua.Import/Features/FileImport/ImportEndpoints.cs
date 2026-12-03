@@ -1034,9 +1034,9 @@ internal static partial class ImportEndpoints
         }
 
         var boundary = HeaderUtilities.RemoveQuotes(mediaType.Boundary).Value;
-        if (string.IsNullOrWhiteSpace(boundary))
+        if (!MultipartBodyFailure.IsUsableBoundary(boundary))
         {
-            return MultipartImportParseResult.Failure("Multipart request is missing a boundary.", StatusCodes.Status400BadRequest);
+            return MultipartImportParseResult.Failure(MultipartBodyFailure.InvalidBoundaryMessage, StatusCodes.Status400BadRequest);
         }
 
         var reader = new MultipartReader(boundary, context.Request.Body);
@@ -1143,7 +1143,7 @@ internal static partial class ImportEndpoints
 
             return MultipartImportParseResult.Success(request);
         }
-        catch (Exception ex) when (ex is ImportSourceRejectedException or IOException)
+        catch (Exception ex) when (ex is ImportSourceRejectedException || (ex is IOException && MultipartBodyFailure.IsMalformedBody(ex)))
         {
             MultipartParsingHelpers.TryDeleteFile(stagedFile?.LocalFilePath);
             return RejectedUpload(ex);

@@ -101,6 +101,19 @@ public sealed class ImportUploadRejectionTests
     }
 
     [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/upload")]
+    public async Task Upload_BoundaryLongerThanTheMultipartLimit_ReturnsBadRequestNotServerError()
+    {
+        using var body = new ByteArrayContent([]);
+        body.Headers.TryAddWithoutValidation("Content-Type", $"multipart/form-data; boundary={new string('b', 5000)}");
+
+        using var response = await SendAsync(new WebAppFixture(), UploadRoute, body);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("valid boundary");
+    }
+
+    [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/preview")]
     public async Task Preview_JsonContentType_ReturnsUnsupportedMediaType()
     {

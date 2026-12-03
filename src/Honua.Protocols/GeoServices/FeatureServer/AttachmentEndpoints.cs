@@ -847,7 +847,11 @@ internal static partial class AttachmentEndpoints
             }
             catch (Exception ex) when (MultipartBodyFailure.IsMalformedBody(ex))
             {
-                await StandardErrorHelpers.CreateBadRequest(context, MultipartBodyFailure.MessageFor(ex)).ExecuteAsync(context);
+                var message = MultipartBodyFailure.MessageFor(ex);
+                var error = MultipartBodyFailure.IsOversized(ex)
+                    ? StandardErrorHelpers.CreatePayloadTooLarge(context, message)
+                    : StandardErrorHelpers.CreateBadRequest(context, message);
+                await error.ExecuteAsync(context);
                 return null;
             }
         }
