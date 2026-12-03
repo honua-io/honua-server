@@ -9,6 +9,26 @@ namespace Honua.Ai.Protocols.Mcp;
 
 internal static class McpCentralApprovalGate
 {
+    internal const string AuthorizedToolItemKey = "honua.mcp.authorized-tool";
+
+    public static async Task EnsureToolAuthorizedAsync(
+        HttpContext httpContext,
+        IMcpTool tool,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(httpContext);
+        ArgumentNullException.ThrowIfNull(tool);
+
+        if (httpContext.Items.TryGetValue(AuthorizedToolItemKey, out var authorizedTool)
+            && string.Equals(authorizedTool as string, tool.Name, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        await tool.AuthorizeAsync(httpContext, cancellationToken).ConfigureAwait(false);
+        httpContext.Items[AuthorizedToolItemKey] = tool.Name;
+    }
+
     public static void EnsureApproved(HttpContext httpContext, IMcpTool tool)
     {
         ArgumentNullException.ThrowIfNull(httpContext);

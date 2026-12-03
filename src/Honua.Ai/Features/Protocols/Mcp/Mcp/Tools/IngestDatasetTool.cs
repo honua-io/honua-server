@@ -105,14 +105,8 @@ internal sealed partial class IngestDatasetTool : IMcpTool
         McpTelemetry.EnrichActivity("IngestDataset");
         McpLog.ToolInvoked(_logger, ToolName, WorkflowFamily);
 
-        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
-        if (!await ImportAdminAuthorization.IsAuthorizedAsync(
-                httpContext, principal, cancellationToken).ConfigureAwait(false))
-        {
-            throw new GeoprocessingAuthorizationException(
-                requiresAuthentication: false,
-                message: "Caller requires admin write authority to import a dataset.");
-        }
+        await McpCentralApprovalGate.EnsureToolAuthorizedAsync(httpContext, this, cancellationToken)
+            .ConfigureAwait(false);
 
         var argument = McpToolHelpers.ParseArguments(arguments, McpJsonContext.Default.McpIngestDatasetArgument);
         var validated = ValidateArguments(argument);

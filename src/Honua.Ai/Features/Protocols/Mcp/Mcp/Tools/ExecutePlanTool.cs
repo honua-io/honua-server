@@ -74,10 +74,9 @@ internal sealed class ExecutePlanTool : IMcpTool
         McpTelemetry.EnrichActivity("ExecutePlan");
         McpLog.ToolInvoked(_logger, ToolName, WorkflowFamily);
 
-        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
-        await _jobService
-            .EnsureCallerAuthorizedAsync(principal, OperatorResourceType.Process, OperatorOperation.Execute, cancellationToken)
+        await McpCentralApprovalGate.EnsureToolAuthorizedAsync(httpContext, this, cancellationToken)
             .ConfigureAwait(false);
+        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
 
         // Pro spec-apply gate: MCP execute is an agentic execution tool
         // that submits server-side work, so it routes through the same

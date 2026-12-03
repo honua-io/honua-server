@@ -67,13 +67,9 @@ internal sealed class IngestJobArtifactTool(ILogger<IngestJobArtifactTool> logge
         McpTelemetry.EnrichActivity("IngestJobArtifact");
         McpLog.ToolInvoked(logger, ToolName, WorkflowFamily);
 
+        await McpCentralApprovalGate.EnsureToolAuthorizedAsync(httpContext, this, cancellationToken)
+            .ConfigureAwait(false);
         var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
-        if (!await ImportAdminAuthorization.IsAuthorizedAsync(httpContext, principal, cancellationToken).ConfigureAwait(false))
-        {
-            throw new GeoprocessingAuthorizationException(
-                requiresAuthentication: false,
-                message: "Caller requires admin write authority to import a dataset.");
-        }
 
         var argument = McpToolHelpers.ParseArguments(arguments, McpJsonContext.Default.McpIngestJobArtifactArgument);
         try

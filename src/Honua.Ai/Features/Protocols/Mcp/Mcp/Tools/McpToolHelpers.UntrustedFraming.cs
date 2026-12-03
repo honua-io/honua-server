@@ -17,11 +17,10 @@ internal static partial class McpToolHelpers
         }
 
         var originalStructured = result.StructuredContent;
-        var originalRaw = originalStructured?.GetRawText();
         var framedStructured = originalStructured is { ValueKind: JsonValueKind.Object } structured
             ? AttachUntrustedDataTrust(structured)
             : originalStructured;
-        var payload = new FramedPayload(originalRaw, framedStructured?.GetRawText());
+        var payload = new FramedPayload(originalStructured?.GetRawText(), framedStructured?.GetRawText());
         var updatedContent = FrameUntrustedContentBlocks(result.Content, payload);
 
         if (!payload.Changed && ReferenceEquals(updatedContent, result.Content))
@@ -42,10 +41,22 @@ internal static partial class McpToolHelpers
         IReadOnlyList<McpContentBlock> content,
         FramedPayload payload)
     {
+        var (blocks, firstText) = RewriteMirroredJsonBlocks(content, payload);
+        if (firstText.AlreadyNoticed)
+        {
+            return payload.Changed ? blocks : content;
+        }
+
+        ApplyUntrustedNotice(blocks, firstText);
+        return blocks;
+    }
+
+    private static (List<McpContentBlock> Blocks, FirstTextScan FirstText) RewriteMirroredJsonBlocks(
+        IReadOnlyList<McpContentBlock> content,
+        FramedPayload payload)
+    {
         var blocks = new List<McpContentBlock>(content.Count + 1);
-        var firstTextIndex = -1;
-        var firstTextIsMirroredJson = false;
-        var alreadyNoticed = false;
+        var firstText = FirstTextScan.None;
 
         for (var i = 0; i < content.Count; i++)
         {
@@ -55,42 +66,40 @@ internal static partial class McpToolHelpers
                 && payload.OriginalRaw is not null
                 && string.Equals(block.Text, payload.OriginalRaw, StringComparison.Ordinal);
 
-            if (isText && firstTextIndex < 0)
+            if (isText && firstText.Index < 0)
             {
-                firstTextIndex = i;
-                firstTextIsMirroredJson = isMirroredJson;
-                alreadyNoticed = block.Text is not null
+                var noticed = block.Text is not null
                     && block.Text.StartsWith(UntrustedDataNotice, StringComparison.Ordinal);
+                firstText = new FirstTextScan(i, isMirroredJson, noticed);
             }
 
-            if (isMirroredJson && payload.Changed && payload.FramedRaw is not null)
-            {
-                blocks.Add(new McpContentBlock { Type = "text", Text = payload.FramedRaw });
-            }
-            else
-            {
-                blocks.Add(block);
-            }
+            blocks.Add(isMirroredJson && payload.Changed && payload.FramedRaw is not null
+                ? new McpContentBlock { Type = "text", Text = payload.FramedRaw }
+                : block);
         }
 
-        if (alreadyNoticed)
-        {
-            return payload.Changed ? blocks : content;
-        }
+        return (blocks, firstText);
+    }
 
-        if (firstTextIndex >= 0 && !firstTextIsMirroredJson)
+    private static void ApplyUntrustedNotice(List<McpContentBlock> blocks, FirstTextScan firstText)
+    {
+        if (firstText.Index >= 0 && !firstText.IsMirroredJson)
         {
-            var summaryBlock = blocks[firstTextIndex];
-            blocks[firstTextIndex] = new McpContentBlock
+            var summaryBlock = blocks[firstText.Index];
+            blocks[firstText.Index] = new McpContentBlock
             {
                 Type = "text",
                 Text = FrameUntrustedDataSummary(summaryBlock.Text ?? string.Empty),
             };
-            return blocks;
+            return;
         }
 
         blocks.Insert(0, new McpContentBlock { Type = "text", Text = UntrustedDataNotice });
-        return blocks;
+    }
+
+    private readonly record struct FirstTextScan(int Index, bool IsMirroredJson, bool AlreadyNoticed)
+    {
+        public static FirstTextScan None => new(-1, false, false);
     }
 
     private readonly record struct FramedPayload(string? OriginalRaw, string? FramedRaw)

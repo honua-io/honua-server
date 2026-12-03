@@ -7,10 +7,7 @@ using FluentAssertions;
 using Honua.Ai.Protocols.Mcp;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Tools;
-using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FileImport.Abstractions;
-using Honua.Core.Features.FileImport.Domain;
-using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
@@ -63,10 +60,8 @@ public sealed class McpCentralApprovalGateTests
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
     public async Task IngestJobArtifact_AgentCallerWithAdminAuthority_FailsClosedWithoutApproval()
     {
-        var importService = Substitute.For<IFileImportService>();
-        var jobService = Substitute.For<IGeoprocessingJobService>();
-        var ledger = Substitute.For<IServerJobArtifactImportLedger>();
-        var context = BuildAdminContext(importService, jobService, ledger, isAgentRoute: true, isApproved: false);
+        var harness = ImportArtifactHarness.Create();
+        var context = harness.CreateMcpAgentContext();
 
         var response = await DispatchToolAsync(
             new IngestJobArtifactTool(NullLogger<IngestJobArtifactTool>.Instance),
@@ -79,8 +74,8 @@ public sealed class McpCentralApprovalGateTests
         structured.GetProperty("policyRef").GetString().Should().Be(IngestJobArtifactTool.AgentApprovalPolicyRef);
         structured.GetProperty("message").GetString().Should().Contain("dataset.stage.import");
         structured.GetProperty("error").GetProperty("kind").GetString().Should().Be("ApprovalRequired");
-        await importService.DidNotReceiveWithAnyArgs().ImportFileAsync(default!, default);
-        await jobService.DidNotReceiveWithAnyArgs().GetJobAsync(default!, default!, default);
+        await harness.ImportService.DidNotReceiveWithAnyArgs().ImportFileAsync(default!, default);
+        await harness.JobService.DidNotReceiveWithAnyArgs().GetJobAsync(default!, default!, default);
     }
 
     [UnitTest]
@@ -89,11 +84,8 @@ public sealed class McpCentralApprovalGateTests
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
     public async Task IngestJobArtifact_AgentRoleOutsideMcpRoute_FailsClosedWithoutApproval()
     {
-        var importService = Substitute.For<IFileImportService>();
-        var jobService = Substitute.For<IGeoprocessingJobService>();
-        var ledger = Substitute.For<IServerJobArtifactImportLedger>();
-        var context = BuildAdminContext(importService, jobService, ledger, isAgentRoute: false, isApproved: false);
-        ((ClaimsIdentity)context.User.Identity!).AddClaim(new Claim(ClaimTypes.Role, AgentApprovalRule.AgentRole));
+        var harness = ImportArtifactHarness.Create();
+        var context = harness.CreateNonRouteAgentContext();
 
         var response = await DispatchToolAsync(
             new IngestJobArtifactTool(NullLogger<IngestJobArtifactTool>.Instance),
@@ -103,7 +95,7 @@ public sealed class McpCentralApprovalGateTests
         var structured = AssertToolError(response);
         structured.GetProperty("approvalRequired").GetBoolean().Should().BeTrue();
         structured.GetProperty("policyRef").GetString().Should().Be(IngestJobArtifactTool.AgentApprovalPolicyRef);
-        await importService.DidNotReceiveWithAnyArgs().ImportFileAsync(default!, default);
+        await harness.ImportService.DidNotReceiveWithAnyArgs().ImportFileAsync(default!, default);
     }
 
     [UnitTest]
@@ -112,10 +104,8 @@ public sealed class McpCentralApprovalGateTests
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
     public async Task IngestJobArtifact_UnauthorizedCaller_ReturnsPermissionDeniedBeforeApprovalGate()
     {
-        var importService = Substitute.For<IFileImportService>();
-        var jobService = Substitute.For<IGeoprocessingJobService>();
-        var ledger = Substitute.For<IServerJobArtifactImportLedger>();
-        var context = BuildAdminContext(importService, jobService, ledger, isAgentRoute: true, isApproved: false, authorized: false);
+        var harness = ImportArtifactHarness.CreateUnauthorized();
+        var context = harness.CreateMcpAgentContext();
 
         var response = await DispatchToolAsync(
             new IngestJobArtifactTool(NullLogger<IngestJobArtifactTool>.Instance),
@@ -124,7 +114,7 @@ public sealed class McpCentralApprovalGateTests
 
         var structured = AssertToolError(response);
         structured.GetProperty("code").GetString().Should().Be("permission_denied");
-        await importService.DidNotReceiveWithAnyArgs().ImportFileAsync(default!, default);
+        await harness.ImportService.DidNotReceiveWithAnyArgs().ImportFileAsync(default!, default);
     }
 
     [UnitTest]
@@ -133,10 +123,8 @@ public sealed class McpCentralApprovalGateTests
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
     public async Task IngestJobArtifact_WithServerMintedApprovalEvidence_PassesCentralGate()
     {
-        var importService = Substitute.For<IFileImportService>();
-        var jobService = Substitute.For<IGeoprocessingJobService>();
-        var ledger = Substitute.For<IServerJobArtifactImportLedger>();
-        var context = BuildAdminContext(importService, jobService, ledger, isAgentRoute: true, isApproved: true);
+        var harness = ImportArtifactHarness.Create();
+        var context = harness.CreateApprovedMcpAgentContext();
 
         var response = await DispatchToolAsync(
             new IngestJobArtifactTool(NullLogger<IngestJobArtifactTool>.Instance),
@@ -214,54 +202,6 @@ public sealed class McpCentralApprovalGateTests
         spyTool.InvocationCount.Should().Be(0, "central dispatch must block before InvokeAsync runs");
     }
 
-    private static DefaultHttpContext BuildAdminContext(
-        IFileImportService importService,
-        IGeoprocessingJobService jobService,
-        IServerJobArtifactImportLedger ledger,
-        bool isAgentRoute,
-        bool isApproved,
-        bool authorized = true)
-    {
-        var services = new ServiceCollection();
-        services.AddSingleton(importService);
-        services.AddSingleton(jobService);
-        services.AddSingleton(ledger);
-
-        var authorization = Substitute.For<IAuthorizationService>();
-        authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
-            .Returns(authorized ? AuthorizationResult.Success() : AuthorizationResult.Failed());
-        services.AddSingleton(authorization);
-
-        var tenant = Substitute.For<ITenantContext>();
-        tenant.TenantId.Returns("default");
-        tenant.RequireTenantId(out Arg.Any<string>(), out Arg.Any<string?>())
-            .Returns(call =>
-            {
-                call[0] = "default";
-                call[1] = null;
-                return true;
-            });
-        services.AddSingleton(tenant);
-
-        var context = McpTestFactory.AuthenticatedHttpContext();
-        if (isAgentRoute)
-        {
-            context.Request.Path = "/mcp";
-        }
-
-        if (isApproved)
-        {
-            var identity = (ClaimsIdentity)context.User.Identity!;
-            identity.AddClaim(new Claim(ClaimTypes.Role, AdminApiKeyPermission.ApprovedOperationRole));
-            identity.AddClaim(CanonicalSecurityActor.CreateStampedClaim(
-                AdminApiKeyPermission.PermissionClaimType,
-                AdminApiKeyPermission.CreateApprovedOperationGrant("POST", "/api/v1/admin/import/upload")));
-        }
-
-        context.RequestServices = services.BuildServiceProvider();
-        return context;
-    }
-
     private static async Task<McpJsonRpcResponse?> DispatchToolAsync(
         IMcpTool tool,
         HttpContext context,
@@ -291,6 +231,92 @@ public sealed class McpCentralApprovalGateTests
         var result = response.Result!.Value;
         result.GetProperty("isError").GetBoolean().Should().BeTrue();
         return result.GetProperty("structuredContent");
+    }
+
+    private sealed class ImportArtifactHarness
+    {
+        private readonly ServiceProvider _services;
+
+        private ImportArtifactHarness(
+            IFileImportService importService,
+            IGeoprocessingJobService jobService,
+            ServiceProvider services)
+        {
+            ImportService = importService;
+            JobService = jobService;
+            _services = services;
+        }
+
+        public IFileImportService ImportService { get; }
+
+        public IGeoprocessingJobService JobService { get; }
+
+        public static ImportArtifactHarness Create() => Build(AuthorizationResult.Success());
+
+        public static ImportArtifactHarness CreateUnauthorized() => Build(AuthorizationResult.Failed());
+
+        public DefaultHttpContext CreateMcpAgentContext()
+        {
+            var context = CreateBaseContext();
+            context.Request.Path = "/mcp";
+            return context;
+        }
+
+        public DefaultHttpContext CreateNonRouteAgentContext()
+        {
+            var context = CreateBaseContext();
+            ((ClaimsIdentity)context.User.Identity!).AddClaim(new Claim(ClaimTypes.Role, AgentApprovalRule.AgentRole));
+            return context;
+        }
+
+        public DefaultHttpContext CreateApprovedMcpAgentContext()
+        {
+            var context = CreateMcpAgentContext();
+            var identity = (ClaimsIdentity)context.User.Identity!;
+            identity.AddClaim(new Claim(ClaimTypes.Role, AdminApiKeyPermission.ApprovedOperationRole));
+            identity.AddClaim(CanonicalSecurityActor.CreateStampedClaim(
+                AdminApiKeyPermission.PermissionClaimType,
+                AdminApiKeyPermission.CreateApprovedOperationGrant("POST", "/api/v1/admin/import/upload")));
+            return context;
+        }
+
+        private DefaultHttpContext CreateBaseContext()
+        {
+            var context = McpTestFactory.AuthenticatedHttpContext();
+            context.RequestServices = _services;
+            return context;
+        }
+
+        private static ImportArtifactHarness Build(AuthorizationResult authorizationResult)
+        {
+            var importService = Substitute.For<IFileImportService>();
+            var jobService = Substitute.For<IGeoprocessingJobService>();
+            var services = new ServiceCollection();
+            services.AddSingleton(importService);
+            services.AddSingleton(jobService);
+            services.AddSingleton(Substitute.For<IServerJobArtifactImportLedger>());
+
+            var authorization = Substitute.For<IAuthorizationService>();
+            authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
+                .Returns(authorizationResult);
+            services.AddSingleton(authorization);
+            services.AddSingleton(CreateTenantContext());
+            return new ImportArtifactHarness(importService, jobService, services.BuildServiceProvider());
+        }
+
+        private static ITenantContext CreateTenantContext()
+        {
+            var tenant = Substitute.For<ITenantContext>();
+            tenant.TenantId.Returns("default");
+            tenant.RequireTenantId(out Arg.Any<string>(), out Arg.Any<string?>())
+                .Returns(call =>
+                {
+                    call[0] = "default";
+                    call[1] = null;
+                    return true;
+                });
+            return tenant;
+        }
     }
 
     private sealed class DirectMutatingSpyTool : IMcpTool
