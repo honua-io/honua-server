@@ -7,23 +7,16 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Geoprocessing.Execution;
 
-internal sealed partial class GeometryLengthJobExecutor : IProcessExecutor
+internal sealed partial class GeometryLengthJobExecutor(
+    IOptionsMonitor<GeoprocessingExecutorOptions> options,
+    ILogger<GeometryLengthJobExecutor> logger,
+    CrsMeasurementFrame? measurementFrame = null) : IProcessExecutor
 {
     internal const string HandledProcessId = "geometry.length";
 
-    private readonly IOptionsMonitor<GeoprocessingExecutorOptions> _options;
-    private readonly ILogger<GeometryLengthJobExecutor> _logger;
-    private readonly CrsMeasurementFrame _measurementFrame;
-
-    public GeometryLengthJobExecutor(
-        IOptionsMonitor<GeoprocessingExecutorOptions> options,
-        ILogger<GeometryLengthJobExecutor> logger,
-        CrsMeasurementFrame? measurementFrame = null)
-    {
-        _options = options;
-        _logger = logger;
-        _measurementFrame = measurementFrame ?? new CrsMeasurementFrame();
-    }
+    private readonly IOptionsMonitor<GeoprocessingExecutorOptions> _options = options;
+    private readonly CrsMeasurementFrame _measurementFrame = measurementFrame ?? new CrsMeasurementFrame();
+    private readonly ILogger<GeometryLengthJobExecutor> _logger = logger;
 
     public IReadOnlySet<string> ProcessIds { get; } =
         new HashSet<string>(StringComparer.Ordinal) { HandledProcessId };

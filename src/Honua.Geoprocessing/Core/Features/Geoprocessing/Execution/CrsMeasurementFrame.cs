@@ -8,7 +8,16 @@ using NetTopologySuite.Geometries;
 
 namespace Honua.Geoprocessing.Execution;
 
-internal readonly record struct CrsUnits(bool IsGeographic, double MetersPerUnit);
+internal readonly record struct CrsUnits
+{
+    public static CrsUnits Geographic { get; } = new() { MetersPerUnit = double.NaN };
+
+    public double MetersPerUnit { get; private init; }
+
+    public bool IsGeographic => double.IsNaN(MetersPerUnit);
+
+    public static CrsUnits Projected(double metersPerUnit) => new() { MetersPerUnit = metersPerUnit };
+}
 
 internal sealed class GeometryMeasure
 {
@@ -79,11 +88,11 @@ internal sealed class CrsMeasurementFrame(IServiceScopeFactory? scopes = null)
 
         if (await classifier.IsGeographicAsync(srid, cancellationToken).ConfigureAwait(false))
         {
-            return new CrsUnits(IsGeographic: true, MetersPerUnit: double.NaN);
+            return CrsUnits.Geographic;
         }
 
         var factor = await classifier.TryResolveLinearUnitFactorAsync(srid, cancellationToken).ConfigureAwait(false);
-        return new CrsUnits(IsGeographic: false, factor ?? CrsLinearUnitFactor.LinearUnitToMeters(srid));
+        return CrsUnits.Projected(factor ?? CrsLinearUnitFactor.LinearUnitToMeters(srid));
     }
 
     public async ValueTask<Geometry?> ReprojectAsync(Geometry geometry, int toSrid, CancellationToken cancellationToken)
@@ -125,6 +134,6 @@ internal sealed class CrsMeasurementFrame(IServiceScopeFactory? scopes = null)
 
     private static CrsUnits StaticUnits(int srid)
         => GeodesicGeometryOperations.IsGeographicSrid(srid)
-            ? new CrsUnits(IsGeographic: true, MetersPerUnit: double.NaN)
-            : new CrsUnits(IsGeographic: false, CrsLinearUnitFactor.LinearUnitToMeters(srid));
+            ? CrsUnits.Geographic
+            : CrsUnits.Projected(CrsLinearUnitFactor.LinearUnitToMeters(srid));
 }

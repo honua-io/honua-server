@@ -13,7 +13,10 @@ using NetTopologySuite.Operation.Union;
 
 namespace Honua.Geoprocessing.Execution;
 
-internal sealed partial class GeometryBufferJobExecutor : IProcessExecutor
+internal sealed partial class GeometryBufferJobExecutor(
+    IOptionsMonitor<GeoprocessingExecutorOptions> options,
+    ILogger<GeometryBufferJobExecutor> logger,
+    CrsMeasurementFrame? measurementFrame = null) : IProcessExecutor
 {
     internal const string HandledProcessId = "geometry.buffer";
 
@@ -23,19 +26,9 @@ internal sealed partial class GeometryBufferJobExecutor : IProcessExecutor
     // checked between pieces. One piece still runs to completion.
     internal const int CooperativeChunkSize = 1024;
 
-    private readonly IOptionsMonitor<GeoprocessingExecutorOptions> _options;
-    private readonly ILogger<GeometryBufferJobExecutor> _logger;
-    private readonly CrsMeasurementFrame _measurementFrame;
-
-    public GeometryBufferJobExecutor(
-        IOptionsMonitor<GeoprocessingExecutorOptions> options,
-        ILogger<GeometryBufferJobExecutor> logger,
-        CrsMeasurementFrame? measurementFrame = null)
-    {
-        _options = options;
-        _logger = logger;
-        _measurementFrame = measurementFrame ?? new CrsMeasurementFrame();
-    }
+    private readonly IOptionsMonitor<GeoprocessingExecutorOptions> _options = options;
+    private readonly CrsMeasurementFrame _measurementFrame = measurementFrame ?? new CrsMeasurementFrame();
+    private readonly ILogger<GeometryBufferJobExecutor> _logger = logger;
 
     public IReadOnlySet<string> ProcessIds { get; } =
         new HashSet<string>(StringComparer.Ordinal) { HandledProcessId };
