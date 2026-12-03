@@ -350,6 +350,11 @@ internal sealed class InputValidationMiddleware
         FormOptions formOptions,
         CancellationToken cancellationToken)
     {
+        if (context.Features.Get<IFormFeature>()?.Form is not null)
+        {
+            return;
+        }
+
         var formFeature = new FormFeature(context.Request, formOptions);
         await formFeature.ReadFormAsync(cancellationToken);
         context.Features.Set<IFormFeature>(formFeature);
