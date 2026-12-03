@@ -27,10 +27,15 @@ public static partial class GeoParquetFeatureWriter
     private static long OutputByteCap(GeoParquetLimits limits)
         => limits.MaxArtifactBytes ?? limits.MaxResponseBytes;
 
+    // A stored artifact with no MaxArtifactBytes is bounded by the scratch ceiling, so that is the
+    // setting to raise whenever the artifact cap does not sit below it.
     private static GeoParquetLimitBreach OutputLimitBreach(GeoParquetLimits limits)
-        => limits.MaxArtifactBytes is { } artifactBytes
-            ? new(nameof(GeoParquetLimits.MaxArtifactBytes), artifactBytes)
-            : new(nameof(GeoParquetLimits.MaxResponseBytes), limits.MaxResponseBytes);
+        => limits.MaxArtifactBytes switch
+        {
+            { } artifactBytes when artifactBytes >= limits.MaxScratchBytes => ScratchLimitBreach(limits),
+            { } artifactBytes => new(nameof(GeoParquetLimits.MaxArtifactBytes), artifactBytes),
+            null => new(nameof(GeoParquetLimits.MaxResponseBytes), limits.MaxResponseBytes)
+        };
 
     private static GeoParquetLimitBreach RowLimitBreach(GeoParquetLimits limits)
         => limits.MaxEstimatedBatchBytes <= limits.MaxEstimatedInputBytes
