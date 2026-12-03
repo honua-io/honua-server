@@ -17,7 +17,7 @@ namespace Honua.Db.Postgres.Tests.Features.Import;
 public sealed class GeoservicesLayerPublicationServiceTests
 {
     [Fact]
-    public async Task TryPublishImportedLayerAsync_PreservesSourceLayerIdAsServiceLayerIndex()
+    public async Task TryPublishImportedLayerAsync_PrefersSourceLayerIdAsServiceLayerIndex()
     {
         LayerPublishRequest? captured = null;
         var publishing = new Mock<ILayerPublishingService>(MockBehavior.Strict);
@@ -49,7 +49,9 @@ public sealed class GeoservicesLayerPublicationServiceTests
 
         result.Should().NotBeNull();
         captured.Should().NotBeNull();
-        captured!.ServiceLayerIndex.Should().Be(3);
+        captured!.PreferredServiceLayerIndex.Should().Be(3);
+        captured.ServiceLayerIndex.Should().BeNull("a taken source layer id must not fail the import");
+        warnings.Should().BeEmpty();
     }
 
     [Theory]
