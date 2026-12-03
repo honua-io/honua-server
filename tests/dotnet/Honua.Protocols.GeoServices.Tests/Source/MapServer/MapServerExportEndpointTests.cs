@@ -393,8 +393,11 @@ public sealed class MapServerExportEndpointTests : MapServerEndpointTestBase
         export!.Width.Should().Be(256);
         export.Height.Should().Be(256);
         export.Extent.Should().NotBeNull();
-        export.Href.Should().NotBeNullOrWhiteSpace();
         export.Scale.Should().NotBeNull();
+        Uri.TryCreate(export.Href, UriKind.Absolute, out var href).Should().BeTrue("Esri clients download href as given");
+        href!.Scheme.Should().BeOneOf(Uri.UriSchemeHttp, Uri.UriSchemeHttps);
+        using var image = await Fixture.Client.GetAsync(href);
+        image.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [IntegrationTest]

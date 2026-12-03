@@ -237,23 +237,19 @@ internal static class PrintingToolsRequestHandlers
                 OutputSrid = extentSrid,
                 Limit = MaxFeaturesPerLayer
             };
-            var queryResult = await featureReader.QueryAsync(resolved.StorageLayerId, featureQuery, cancellationToken);
-
-            if (queryResult.Items.Length == 0) continue;
-
             // Render this layer's features directly onto the composite canvas
             using var renderer = new SkiaMapRenderer();
-            if (resolved.OperationalLayer.Opacity.HasValue && resolved.OperationalLayer.Opacity.Value < 1.0)
+            using var opacityPaint = resolved.OperationalLayer.Opacity is double opacity and < 1.0
+                ? new SKPaint { Color = SKColors.White.WithAlpha((byte)(opacity * 255)) }
+                : null;
+            var restoreCount = opacityPaint is null ? canvas.Save() : canvas.SaveLayer(opacityPaint);
+            var source = new LayerFeatureSource { Reader = featureReader, LayerId = resolved.StorageLayerId, Query = featureQuery };
+            await foreach (var features in RasterMapRenderingPipeline.ReadDrawBatchesAsync(source, styleLayers, cancellationToken))
             {
-                using var opacityPaint = new SKPaint { Color = SKColors.White.WithAlpha((byte)(resolved.OperationalLayer.Opacity.Value * 255)) };
-                var count = canvas.SaveLayer(opacityPaint);
-                renderer.RenderFeaturesOnCanvas(canvas, queryResult.Items, styleLayers, renderExtent, imageWidth, imageHeight, renderGeometryType, renderZoom);
-                canvas.RestoreToCount(count);
+                renderer.RenderFeaturesOnCanvas(canvas, features, styleLayers, renderExtent, imageWidth, imageHeight, renderGeometryType, renderZoom);
             }
-            else
-            {
-                renderer.RenderFeaturesOnCanvas(canvas, queryResult.Items, styleLayers, renderExtent, imageWidth, imageHeight, renderGeometryType, renderZoom);
-            }
+
+            canvas.RestoreToCount(restoreCount);
         }
 
         // Encode the composite map frame as PNG
