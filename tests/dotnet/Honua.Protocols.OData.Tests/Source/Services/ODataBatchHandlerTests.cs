@@ -40,7 +40,7 @@ namespace Honua.Server.Tests.Features.Protocols.OData.Services;
 
 public sealed class ODataBatchHandlerTests
 {
-    [Fact]
+    [UnitTest]
     public async Task ProcessBatchAsync_WithAtomicCreate_ReadsPersistedFeatureForResponse()
     {
         var featureReader = Substitute.For<IFeatureReader>();
@@ -100,7 +100,7 @@ public sealed class ODataBatchHandlerTests
         await featureReader.Received(1).GetAsync(1, 101, Arg.Any<CancellationToken>());
     }
 
-    [Fact]
+    [UnitTest]
     public async Task ProcessBatchAsync_WithAtomicUpdate_ReadsPersistedFeatureForResponse()
     {
         var featureReader = Substitute.For<IFeatureReader>();

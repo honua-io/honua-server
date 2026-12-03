@@ -301,7 +301,7 @@ public sealed class GeoArrowQueryFormatterTests
         decoded.IsEmpty.Should().BeTrue();
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoArrowAsync_CalendarDates_UseDate32AndPreserveNulls()
     {
         var resource = CreateResource(
@@ -357,7 +357,7 @@ public sealed class GeoArrowQueryFormatterTests
             .Which.Unit.Should().Be(TimeUnit.Microsecond);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoArrowAsync_WithFeatures_WritesReadableArrowStreamWithGeoMetadata()
     {
         var layer = CreateLayer(
@@ -470,7 +470,7 @@ public sealed class GeoArrowQueryFormatterTests
         reader.Schema.Metadata.Should().ContainKey("geo");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoArrowAsync_WithUntypedGeometry_EmitsEmptyGeometryTypes()
     {
         var resource = CreateResourceWithGeometryType(
@@ -496,7 +496,7 @@ public sealed class GeoArrowQueryFormatterTests
             .GetProperty("geometry_types").EnumerateArray().Should().BeEmpty();
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoArrowAsync_WithMixed2DAnd3DPage_AdvertisesBothGeometryTypes()
     {
         var resource = CreateResource(
@@ -525,7 +525,7 @@ public sealed class GeoArrowQueryFormatterTests
             .Select(element => element.GetString()).Should().Equal("Point", "Point Z");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoArrowAsync_EmptyResult_PreservesRequestedSchema()
     {
         var layer = CreateLayer(
@@ -555,7 +555,7 @@ public sealed class GeoArrowQueryFormatterTests
         batch!.Length.Should().Be(0);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoArrowAsync_AppliesGeometryPrecisionAndDimensionFiltering()
     {
         var layer = CreateLayer(new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.BigInteger, Nullable = false });
@@ -588,7 +588,7 @@ public sealed class GeoArrowQueryFormatterTests
         double.IsNaN(point.Coordinate.M).Should().BeTrue();
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoArrowAsync_NullGeometry_WritesNullInGeometryColumn()
     {
         var layer = CreateLayer(new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.BigInteger, Nullable = false });
@@ -614,7 +614,7 @@ public sealed class GeoArrowQueryFormatterTests
         geometryArray!.IsNull(0).Should().BeTrue();
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoArrowAsync_FieldTypeMappings_CorrectArrowTypes()
     {
         var layer = CreateLayer(
@@ -668,7 +668,7 @@ public sealed class GeoArrowQueryFormatterTests
         ((StringArray)batch.Column("label")).GetString(0).Should().Be("test");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoArrowAsync_ExtensionMetadata_IsGeoArrow02Conformant()
     {
         var layer = CreateLayer(new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.BigInteger, Nullable = false });
@@ -718,7 +718,7 @@ public sealed class GeoArrowQueryFormatterTests
             "geometry_types is not a supported GeoArrow extension metadata key");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoArrowAsync_WithReturnZ_IncludesZSuffix()
     {
         var layer = CreateLayer(new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.BigInteger, Nullable = false });
@@ -753,7 +753,7 @@ public sealed class GeoArrowQueryFormatterTests
             .Select(e => e.GetString()).Should().Equal("Point Z");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoArrowAsync_WithoutGeometry_OmitsGeometryColumn()
     {
         var layer = CreateLayer(
@@ -790,7 +790,7 @@ public sealed class GeoArrowQueryFormatterTests
         }
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoArrowAsync_RuntimeFields_IncludedInSchema()
     {
         var layer = CreateLayer(new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.BigInteger, Nullable = false });
@@ -824,7 +824,7 @@ public sealed class GeoArrowQueryFormatterTests
         distanceArray.GetValue(0).Should().Be(42.5);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoArrowAsync_EmptyResult_PreservesKnownGeometryTypeAndCrsMetadata()
     {
         var layer = CreateLayer(
@@ -857,7 +857,7 @@ public sealed class GeoArrowQueryFormatterTests
             .Should().Be(extensionDoc.RootElement.GetProperty("crs").GetRawText());
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoArrowAsync_ContractFixture_IsDeterministicAndEmitsGovernedArtifact()
     {
         var layer = CreateLayer(
@@ -941,7 +941,7 @@ public sealed class GeoArrowQueryFormatterTests
             $"{receiptJson}{Environment.NewLine}");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoArrowAsync_WithNon4326GeometrySrid_ThrowsInvalidOperation()
     {
         var layer = CreateLayer(
@@ -960,7 +960,7 @@ public sealed class GeoArrowQueryFormatterTests
             .WithMessage("*GeoArrow*EPSG:4326*3857*");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoArrowAsync_WithReturnMTrue_ThrowsInvalidOperation()
     {
         var layer = CreateLayer(
@@ -996,7 +996,7 @@ public sealed class GeoArrowQueryFormatterTests
 
     // A resource may declare geometry only through its schema fields, with no Spatial slot;
     // the stream must still carry the geometry column rather than attribute-only Arrow.
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoArrowAsync_WhenSpatialSlotIsAbsentButSchemaDeclaresGeometry_StillWritesGeometryColumn()
     {
         // Independently chosen ordinates: written as WKB by NetTopologySuite, read back by a
@@ -1058,7 +1058,7 @@ public sealed class GeoArrowQueryFormatterTests
     private static MetadataV2Object CreateResourceWithoutSpatialSlot(params MetadataV2Field[] fields)
         => FormatterTestResources.WithoutSpatialSlot(HarborsMetadata(), fields);
 
-    [Fact]
+    [UnitTest]
     public async Task FormatAsGeoArrowAsync_WithReflectionDisabled_WritesConcreteGeometryTypesAndValues()
     {
         var run = await ReflectionDisabledCloudNativeProbe.RunAsync(ReflectionDisabledCloudNativeProbe.GeoArrowFormat);

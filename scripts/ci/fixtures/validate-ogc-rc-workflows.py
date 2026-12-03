@@ -32,7 +32,12 @@ class OgcReleaseCandidateTests(unittest.TestCase):
         self.assertEqual(names, targets)
         for name in names:
             with self.subTest(workflow=name):
-                self.assertEqual(set(workflow(name)["on"]), {"workflow_dispatch", "workflow_call"})
+                expected_triggers = (
+                    {"schedule", "push", "workflow_dispatch", "workflow_call"}
+                    if name == "cite-evidence-report.yml"
+                    else {"workflow_dispatch", "workflow_call"}
+                )
+                self.assertEqual(set(workflow(name)["on"]), expected_triggers)
 
     def test_every_release_candidate_waits_for_conformance(self):
         jobs = workflow("release-bundle.yml")["jobs"]
