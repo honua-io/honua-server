@@ -744,14 +744,20 @@ public static partial class MetadataV2GraphValidator
         string ItemKind,
         IReadOnlyList<MetadataV2CustomFieldSchema> Schemas);
 
+    public static MetadataV2GraphValidationResult ValidateDiscoveryGovernance(MetadataV2ObjectMetadata metadata)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        var errors = new List<string>();
+        ValidateGovernanceFields(errors, string.Empty, metadata);
+        MetadataV2DescriptiveValidation.RequireStatement(errors, "accessConstraints", metadata.AccessConstraints);
+        MetadataV2DescriptiveValidation.RequireStatement(errors, "fees", metadata.Fees);
+        return new MetadataV2GraphValidationResult(errors.Count == 0, errors);
+    }
+
     private static void ValidateOneMetadata(List<string> errors, MetadataOwner owner, MetadataV2ObjectMetadata metadata)
     {
         var ownerLabel = owner.Label;
-        if (!SpdxLicensePolicy.IsValidCanonicalValue(metadata.License))
-        {
-            errors.Add(
-                $"{ownerLabel} metadata.license must be a canonical SPDX expression or the literal 'proprietary' without padding or control characters and must not exceed {SpdxLicensePolicy.MaxExpressionLength} characters.");
-        }
+        ValidateGovernanceFields(errors, $"{ownerLabel} metadata.", metadata);
         MetadataV2DescriptiveValidation.Validate(errors, ownerLabel, metadata);
         if (owner.Schemas.Count > 0 || metadata.CustomFields is { Count: > 0 })
         {
@@ -760,27 +766,6 @@ public static partial class MetadataV2GraphValidator
                 new MetadataV2CustomFieldOwner(ownerLabel, owner.ItemKind, metadata.CustomFields),
                 owner.Schemas);
         }
-
-        if (!IsValidGovernanceText(metadata.Attribution, MetadataV2ObjectMetadata.MaxAttributionLength))
-        {
-            errors.Add(
-                $"{ownerLabel} metadata.attribution must not exceed {MetadataV2ObjectMetadata.MaxAttributionLength} characters or contain control characters.");
-        }
-        if (!IsValidGovernanceText(metadata.Publisher, MetadataV2ObjectMetadata.MaxPublisherLength))
-        {
-            errors.Add(
-                $"{ownerLabel} metadata.publisher must not exceed {MetadataV2ObjectMetadata.MaxPublisherLength} characters or contain control characters.");
-        }
-
-        if (metadata.ContactPoint is { Name: { } contactName } &&
-            !IsValidGovernanceText(contactName, MetadataV2ContactPoint.MaxNameLength))
-        {
-            errors.Add(
-                $"{ownerLabel} metadata.contactPoint.name must not exceed {MetadataV2ContactPoint.MaxNameLength} characters or contain control characters.");
-        }
-        ValidateContactEmail(errors, $"{ownerLabel} metadata.contactPoint.email", metadata.ContactPoint?.Email);
-        ValidateContactUrl(errors, $"{ownerLabel} metadata.contactPoint.url", metadata.ContactPoint?.Url);
-        ValidateContactPhone(errors, $"{ownerLabel} metadata.contactPoint.phone", metadata.ContactPoint?.Phone);
 
         for (var i = 0; i < metadata.Links.Count; i++)
         {
@@ -811,6 +796,36 @@ public static partial class MetadataV2GraphValidator
                     $"{ownerLabel} metadata.links[{i}].href must be an absolute HTTP(S) URL without credentials for relation '{link.Rel}'.");
             }
         }
+    }
+
+    private static void ValidateGovernanceFields(List<string> errors, string prefix, MetadataV2ObjectMetadata metadata)
+    {
+        if (!SpdxLicensePolicy.IsValidCanonicalValue(metadata.License))
+        {
+            errors.Add(
+                $"{prefix}license must be a canonical SPDX expression or the literal 'proprietary' without padding or control characters and must not exceed {SpdxLicensePolicy.MaxExpressionLength} characters.");
+        }
+
+        if (!IsValidGovernanceText(metadata.Attribution, MetadataV2ObjectMetadata.MaxAttributionLength))
+        {
+            errors.Add(
+                $"{prefix}attribution must not exceed {MetadataV2ObjectMetadata.MaxAttributionLength} characters or contain control characters.");
+        }
+        if (!IsValidGovernanceText(metadata.Publisher, MetadataV2ObjectMetadata.MaxPublisherLength))
+        {
+            errors.Add(
+                $"{prefix}publisher must not exceed {MetadataV2ObjectMetadata.MaxPublisherLength} characters or contain control characters.");
+        }
+
+        if (metadata.ContactPoint is { Name: { } contactName } &&
+            !IsValidGovernanceText(contactName, MetadataV2ContactPoint.MaxNameLength))
+        {
+            errors.Add(
+                $"{prefix}contactPoint.name must not exceed {MetadataV2ContactPoint.MaxNameLength} characters or contain control characters.");
+        }
+        ValidateContactEmail(errors, $"{prefix}contactPoint.email", metadata.ContactPoint?.Email);
+        ValidateContactUrl(errors, $"{prefix}contactPoint.url", metadata.ContactPoint?.Url);
+        ValidateContactPhone(errors, $"{prefix}contactPoint.phone", metadata.ContactPoint?.Phone);
     }
 
     internal static void ValidateContactEmail(List<string> errors, string field, string? email)

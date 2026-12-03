@@ -9,6 +9,14 @@ using Honua.Infrastructure.Models;
 
 namespace Honua.Server.Features.Admin.Models;
 
+public sealed record DiscoveryContactPoint
+{
+    public string? Name { get; init; }
+    public string? Email { get; init; }
+    public string? Url { get; init; }
+    public string? Phone { get; init; }
+}
+
 public sealed record DiscoveryMetadataUpdateRequest
 {
     public required string Etag { get; init; }
@@ -16,6 +24,24 @@ public sealed record DiscoveryMetadataUpdateRequest
     public string? Description { get; init; }
     public string[] Keywords { get; init; } = [];
     public IReadOnlyDictionary<string, JsonElement>? CustomFields { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? License { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Attribution { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Publisher { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DiscoveryContactPoint? ContactPoint { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Fees { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AccessConstraints { get; init; }
 }
 
 public sealed record DiscoveryMetadataResponse
@@ -25,6 +51,12 @@ public sealed record DiscoveryMetadataResponse
     public string? Title { get; init; }
     public string? Description { get; init; }
     public IReadOnlyList<string> Keywords { get; init; } = [];
+    public string? License { get; init; }
+    public string? Attribution { get; init; }
+    public string? Publisher { get; init; }
+    public DiscoveryContactPoint? ContactPoint { get; init; }
+    public string? Fees { get; init; }
+    public string? AccessConstraints { get; init; }
     public IReadOnlyList<DiscoveryPublicationImpact> AffectedPublications { get; init; } = [];
     public IReadOnlyDictionary<string, JsonElement> CustomFields { get; init; } = new Dictionary<string, JsonElement>();
     public IReadOnlyList<MetadataV2CustomFieldSchema> CustomFieldSchemas { get; init; } = [];
@@ -87,6 +119,7 @@ public sealed record MetadataCustomFieldSchemasUpdateRequest
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(DiscoveryContactPoint))]
 [JsonSerializable(typeof(DiscoveryMetadataUpdateRequest))]
 [JsonSerializable(typeof(ApiResponse<DiscoveryMetadataResponse>))]
 [JsonSerializable(typeof(ApiResponse<MetadataFieldHistoryResponse>))]
