@@ -49,9 +49,7 @@ internal static partial class OperationsProgressEndpoints
                 "Operation ID is required");
         }
 
-        var progress = await new ExecutionJobProgressReader(
-                progressStore, jobStore, httpContext.RequestServices.GetService<ICloudFileStorage>())
-            .ReadAsync(operationId, cancellationToken);
+        var progress = await new ExecutionJobProgressReader(progressStore, jobStore).ReadAsync(operationId, cancellationToken);
 
         if (progress == null || !await OperationTenantAuthorization.CanAccessOperationAsync(httpContext, progress, cancellationToken).ConfigureAwait(false))
         {
@@ -60,6 +58,9 @@ internal static partial class OperationsProgressEndpoints
                 ProblemDetailsHelpers.GetTitle(StatusCodes.Status404NotFound),
                 $"Operation '{operationId}' not found");
         }
+
+        progress = await ProgressDownloadLinks.SignAsync(
+            httpContext.RequestServices.GetService<ICloudFileStorage>(), progress, cancellationToken).ConfigureAwait(false);
 
         return CreateOperationStatusResult(progress);
     }

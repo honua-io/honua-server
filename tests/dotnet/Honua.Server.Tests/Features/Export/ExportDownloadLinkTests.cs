@@ -17,7 +17,7 @@ public sealed class ExportDownloadLinkTests
 {
     [UnitTest]
     [Operation(Operations.Export)]
-    public async Task ReadAsync_CompletedExport_SignsAFreshShortLivedLinkOnEveryRead()
+    public async Task SignAsync_CompletedExport_SignsAFreshShortLivedLinkOnEveryRead()
     {
         var progressStore = new ComparingInMemoryProgressStore();
         var completed = ExportProgress.CreateInitial("job-1", "csv", "parcels", 0, 2) with
@@ -30,13 +30,15 @@ public sealed class ExportDownloadLinkTests
         var storage = Substitute.For<ICloudFileStorage>();
         storage.GetPresignedUrlAsync("exports/parcels.csv", Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
             .Returns("https://signed.example/first", "https://signed.example/second");
-        var reader = new ExecutionJobProgressReader(progressStore, jobStore: null, storage);
+        var reader = new ExecutionJobProgressReader(progressStore, jobStore: null);
 
-        var first = (ExportProgress)(await reader.ReadAsync("job-1", CancellationToken.None))!;
-        var second = (ExportProgress)(await reader.ReadAsync("job-1", CancellationToken.None))!;
+        var first = await ProgressDownloadLinks.SignAsync(
+            storage, (await reader.ReadAsync("job-1", CancellationToken.None))!, CancellationToken.None);
+        var second = await ProgressDownloadLinks.SignAsync(
+            storage, (await reader.ReadAsync("job-1", CancellationToken.None))!, CancellationToken.None);
 
-        first.DownloadUrl.Should().Be("https://signed.example/first");
-        second.DownloadUrl.Should().Be("https://signed.example/second");
+        ((ExportProgress)first).DownloadUrl.Should().Be("https://signed.example/first");
+        ((ExportProgress)second).DownloadUrl.Should().Be("https://signed.example/second");
         await storage.Received(2).GetPresignedUrlAsync(
             "exports/parcels.csv",
             Arg.Is<TimeSpan?>(lifetime => lifetime <= TimeSpan.FromHours(1)),
@@ -47,18 +49,16 @@ public sealed class ExportDownloadLinkTests
 
     [UnitTest]
     [Operation(Operations.Export)]
-    public async Task ReadAsync_RunningExport_IssuesNoLink()
+    public async Task SignAsync_RunningExport_IssuesNoLink()
     {
-        var progressStore = new ComparingInMemoryProgressStore();
-        await progressStore.SetProgressAsync("job-2", ExportProgress.CreateInitial("job-2", "csv", "parcels", 0, 2) with
+        var running = ExportProgress.CreateInitial("job-2", "csv", "parcels", 0, 2) with
         {
             Status = OperationStatus.Processing,
             ArtifactFileId = "exports/parcels.csv"
-        });
+        };
         var storage = Substitute.For<ICloudFileStorage>();
-        var reader = new ExecutionJobProgressReader(progressStore, jobStore: null, storage);
 
-        var progress = (ExportProgress)(await reader.ReadAsync("job-2", CancellationToken.None))!;
+        var progress = await ProgressDownloadLinks.SignAsync(storage, running, CancellationToken.None);
 
         progress.DownloadUrl.Should().BeNull();
         await storage.DidNotReceiveWithAnyArgs().GetPresignedUrlAsync(default!, default, default);

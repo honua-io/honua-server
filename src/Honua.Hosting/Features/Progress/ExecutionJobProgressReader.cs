@@ -10,15 +10,9 @@ using Honua.Migration;
 
 namespace Honua.Infrastructure.Progress;
 
-// A presigned link dies with the credentials that signed it (task-role credentials rotate within
-// hours), so a completed job keeps only its artifact id and every status read signs a fresh link.
-internal sealed class ExecutionJobProgressReader(
-    IUniversalProgressStore progressStore,
-    IExecutionJobStore? jobStore,
-    ICloudFileStorage? downloadSigner = null)
+internal sealed class ExecutionJobProgressReader(IUniversalProgressStore progressStore, IExecutionJobStore? jobStore)
 {
     internal const string InitialProgressParameter = "honua.progress.initial";
-    internal static readonly TimeSpan DownloadLinkLifetime = TimeSpan.FromHours(1);
 
     public async Task<IOperationProgress?> ReadAsync(string operationId, CancellationToken cancellationToken)
     {
@@ -40,7 +34,7 @@ internal sealed class ExecutionJobProgressReader(
         return seed is not null && string.Equals(seed.OperationId, operationId, StringComparison.Ordinal)
             && (seed is ExportProgress && job.Spec.Kind == ExecutionJobKind.Export
                 || seed is TileOperationProgress && job.Spec.Kind == ExecutionJobKind.TileCache)
-            ? await WithDownloadLinkAsync(Project(seed, job), cancellationToken).ConfigureAwait(false)
+            ? Project(seed, job)
             : null;
     }
 
@@ -48,40 +42,15 @@ internal sealed class ExecutionJobProgressReader(
     {
         if (jobStore is null || !(progress is ExportProgress or TileOperationProgress || IsOpenImport(progress)))
         {
-            return await WithDownloadLinkAsync(progress, cancellationToken).ConfigureAwait(false);
+            return progress;
         }
 
         var job = await jobStore.GetAsync(progress.OperationId, cancellationToken).ConfigureAwait(false);
         // Derive the response without writing a stale terminal snapshot over an operator retry.
-        var repaired = job is null ? progress
+        return job is null ? progress
             : progress is ExportProgress or TileOperationProgress ? Project(progress, job)
             : ProjectCancelledImport((ICancellableOperationProgress)progress, job);
-        return await WithDownloadLinkAsync(repaired, cancellationToken).ConfigureAwait(false);
     }
-
-    private async Task<IOperationProgress> WithDownloadLinkAsync(IOperationProgress progress, CancellationToken cancellationToken)
-    {
-        if (downloadSigner is null || progress.Status != OperationStatus.Completed)
-        {
-            return progress;
-        }
-
-        return progress switch
-        {
-            ExportProgress { ArtifactFileId: { } fileId } export => export with
-            {
-                DownloadUrl = await SignAsync(fileId, cancellationToken).ConfigureAwait(false)
-            },
-            TileOperationProgress { ArchiveFileId: { } fileId } tiles => tiles with
-            {
-                DownloadUrl = await SignAsync(fileId, cancellationToken).ConfigureAwait(false)
-            },
-            _ => progress
-        };
-    }
-
-    private Task<string?> SignAsync(string fileId, CancellationToken cancellationToken)
-        => downloadSigner!.GetPresignedUrlAsync(fileId, DownloadLinkLifetime, cancellationToken);
 
     private static bool IsOpenImport(IOperationProgress progress)
         => progress is GeoServerImportProgress or GeoservicesImportProgress
