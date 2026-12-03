@@ -72,7 +72,7 @@ internal sealed class ShapefileDbfRowWriter(ExportField[] fields, Dictionary<str
         return text[..length];
     }
 
-    private object? ToDbfValue(ExportField field, object value) => field.Type switch
+    internal object? ToDbfValue(ExportField field, object value) => field.Type switch
     {
         ExportFieldType.Boolean when value is bool b => b,
         ExportFieldType.Boolean when value is string s && bool.TryParse(s, out var parsedBool) => parsedBool,

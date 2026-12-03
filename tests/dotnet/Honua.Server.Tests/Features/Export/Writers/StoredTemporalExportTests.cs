@@ -156,12 +156,13 @@ public sealed class StoredTemporalExportTests
         await Task.CompletedTask;
     }
 
-    private sealed record ShapefileArchive(
-        IReadOnlyList<IReadOnlyDictionary<string, object?>> Rows,
-        IReadOnlyList<string> Warnings,
-        IReadOnlyList<string> ResultWarnings,
-        string? CodePage)
+    private sealed record ShapefileArchive
     {
+        public required List<IReadOnlyDictionary<string, object?>> Rows { get; init; }
+        public required string[] Warnings { get; init; }
+        public required IReadOnlyList<string> ResultWarnings { get; init; }
+        public required string? CodePage { get; init; }
+
         public static async Task<ShapefileArchive> WriteAsync(ExportField[] fields, params Feature[] features)
         {
             await using var output = new MemoryStream();
@@ -179,11 +180,13 @@ public sealed class StoredTemporalExportTests
                     zip.ExtractToDirectory(directory);
                 }
 
-                return new ShapefileArchive(
-                    ReadRows(Directory.GetFiles(directory, "*.shp").Single()),
-                    ReadLinesIfPresent(Path.Join(directory, "export-warnings.txt")),
-                    result.Warnings,
-                    Directory.GetFiles(directory, "*.cpg").Select(File.ReadAllText).SingleOrDefault());
+                return new ShapefileArchive
+                {
+                    Rows = ReadRows(Directory.GetFiles(directory, "*.shp").Single()),
+                    Warnings = ReadLinesIfPresent(Path.Join(directory, "export-warnings.txt")),
+                    ResultWarnings = result.Warnings,
+                    CodePage = Directory.GetFiles(directory, "*.cpg").Select(File.ReadAllText).SingleOrDefault()
+                };
             }
             finally
             {
