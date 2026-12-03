@@ -683,10 +683,10 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public void BuildEncodedBinarySelect_WithPrefixedSchemaFieldAndNoJsonbColumn_OmitsTheField()
+    public void BuildEncodedBinarySelect_WithPrefixedSchemaFieldAndNoJsonbColumn_QuotesTheColumn()
     {
-        // Without an attributes column each field must be a real column, so a name that cannot
-        // be a column stays out of the projection rather than emitting unresolvable SQL.
+        // Without an attributes column each field is a real column; any name PostgreSQL stores
+        // is read through a quoted identifier.
         var resource = CreatePrefixedFieldResource();
         var reader = CreateReader(resource);
         var method = typeof(PostgresStorageMappedFeatureReader).GetMethod(
@@ -697,7 +697,7 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
 
         var sql = method!.Invoke(reader, ["ST_AsFlatGeobuf", true, new FeatureQuery()])!.ToString();
 
-        sql.Should().NotContain("eo:cloud_cover");
+        sql.Should().Contain("\"eo:cloud_cover\"");
         sql.Should().Contain("\"plain_field\"");
     }
 

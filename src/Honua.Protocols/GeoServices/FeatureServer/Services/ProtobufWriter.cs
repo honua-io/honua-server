@@ -224,13 +224,6 @@ internal ref struct ProtobufWriter
         WriteRawVarint(ZigZagEncode32(value));
     }
 
-    public void WriteBoolAlways(int fieldNumber, bool value)
-    {
-        WriteTag(fieldNumber, 0);
-        EnsureCapacity(1);
-        _buffer[_position++] = value ? (byte)1 : (byte)0;
-    }
-
     public void WriteDoubleAlways(int fieldNumber, double value)
     {
         WriteTag(fieldNumber, 1);

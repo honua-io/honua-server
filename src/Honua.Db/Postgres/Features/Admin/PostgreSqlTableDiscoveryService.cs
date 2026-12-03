@@ -269,7 +269,9 @@ internal sealed class PostgreSqlTableDiscoveryService(
 
             await SchemaSearchPath.ApplyAsync(connection, _schemaContext?.CurrentSchema, cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            return await DiscoverPostGisTableAsync(connection, schema, table, cancellationToken).ConfigureAwait(false);
+            return await DiscoverPostGisTableAsync(
+                    connection, new PostGisTableLookup { Schema = schema, Table = table }, cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -282,17 +284,10 @@ internal sealed class PostgreSqlTableDiscoveryService(
         }
     }
 
-    internal async Task<TableInfo?> DiscoverPostGisTableAsync(
-        NpgsqlConnection connection, string schema, string table,
-        CancellationToken cancellationToken, NpgsqlTransaction? transaction = null)
-    {
-        if (!CommittedSinkSchemaGate.Allows(_schemaConfiguration, _schemaContext?.CurrentSchema, schema))
-        {
-            return null;
-        }
-        var discoverySchemas = CommittedSinkSchemaGate.DiscoverySchemas(
-            _schemaConfiguration, _schemaContext?.CurrentSchema, schema);
-        const string sql = """
+    private const string PostGisTableLookupSql = """
+        SELECT candidate.schema, candidate.table_name, candidate.geometry_column,
+               candidate.geometry_type, candidate.srid
+        FROM (
             SELECT
                 f_table_schema as schema,
                 f_table_name as table_name,
@@ -320,9 +315,28 @@ internal sealed class PostgreSqlTableDiscoveryService(
               AND f_table_schema <> ALL(@metadataSchemas)
               AND f_table_name NOT LIKE '\_\_honua\_wfs\_stage\_%' ESCAPE '\'
               AND f_table_schema = ANY(@discoverySchemas)
+        ) candidate
+        LEFT JOIN pg_attribute attribute
+          ON attribute.attrelid = to_regclass(format('%I.%I', candidate.schema, candidate.table_name))
+         AND attribute.attname = candidate.geometry_column
+        WHERE @geometryColumn::text IS NULL
+           OR lower(candidate.geometry_column) = lower(@geometryColumn::text)
+        ORDER BY attribute.attnum NULLS LAST, candidate.geometry_column
+        LIMIT 1
+        """;
 
-            LIMIT 1
-            """;
+    internal async Task<TableInfo?> DiscoverPostGisTableAsync(
+        NpgsqlConnection connection, PostGisTableLookup lookup, CancellationToken cancellationToken)
+    {
+        var schema = lookup.Schema;
+        var table = lookup.Table;
+        var transaction = lookup.Transaction;
+        if (!CommittedSinkSchemaGate.Allows(_schemaConfiguration, _schemaContext?.CurrentSchema, schema))
+        {
+            return null;
+        }
+        var discoverySchemas = CommittedSinkSchemaGate.DiscoverySchemas(
+            _schemaConfiguration, _schemaContext?.CurrentSchema, schema);
 
         string resolvedSchema;
         string resolvedTable;
@@ -330,10 +344,12 @@ internal sealed class PostgreSqlTableDiscoveryService(
         string geometryType;
         int srid;
 
-        await using (var command = new NpgsqlCommand(sql, connection, transaction))
+        await using (var command = new NpgsqlCommand(PostGisTableLookupSql, connection, transaction))
         {
             _ = command.Parameters.AddWithValue("schema", schema);
             _ = command.Parameters.AddWithValue("table", table);
+            command.Parameters.Add("geometryColumn", NpgsqlDbType.Text).Value =
+                string.IsNullOrWhiteSpace(lookup.GeometryColumn) ? DBNull.Value : lookup.GeometryColumn.Trim();
             command.Parameters.Add("discoverySchemas", NpgsqlDbType.Array | NpgsqlDbType.Text).Value = discoverySchemas.ToArray();
             command.Parameters.Add("metadataSchemas", NpgsqlDbType.Array | NpgsqlDbType.Text).Value = _schemaConfiguration.MetadataSchemas.ToArray();
 

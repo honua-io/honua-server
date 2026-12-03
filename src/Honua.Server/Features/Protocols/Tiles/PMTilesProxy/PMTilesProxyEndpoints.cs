@@ -90,8 +90,9 @@ internal static partial class PMTilesProxyEndpoints
                 AuthorizationOperation.Export,
                 source.Service,
                 cancellationToken).ConfigureAwait(false);
-            var refusal = accessError ?? await ImmutableArchiveReadPolicy.RequireUnrestrictedReadAsync(
-                context, source.Resource, cancellationToken).ConfigureAwait(false);
+            var archive = new ImmutableArchive(source.Resource, ImmutableArchiveReadPolicy.ReadScope(metadata.Metadata));
+            var refusal = accessError ?? await ImmutableArchiveReadPolicy.RequireReadScopeAsync(
+                context, archive, cancellationToken).ConfigureAwait(false);
             if (refusal is not null)
             {
                 return refusal;
@@ -131,17 +132,10 @@ internal static partial class PMTilesProxyEndpoints
                 return ArtifactHttpConditions.ReadFailure(context, rangeResult.Outcome);
 
             case ArtifactRangeOutcome.TooLarge:
-                // A no-Range GET against an artifact above the safe direct-stream
-                // budget: streaming it whole would silently fail once this response
-                // crosses the host's own payload ceiling instead of a clean,
-                // bounded error. Real PMTiles readers always fetch via byte ranges, so
-                // only a "give me the whole file" caller (health checks, curl) hits
-                // this path; point it at Range requests instead of attempting (and
-                // failing) the full transfer.
                 return StandardErrorHelpers.CreatePayloadTooLarge(
                     context,
-                    $"Artifact '{artifactId}' is {rangeResult.TotalSize:N0} bytes, which exceeds the " +
-                    $"{PMTilesProxyService.MaxDirectFullStreamBytes:N0}-byte limit for one proxy response. " +
+                    $"The requested bytes of artifact '{artifactId}' ({rangeResult.TotalSize:N0} bytes) exceed what this server " +
+                    "returns in one response. " +
                     "Request a smaller byte range (this endpoint advertises Accept-Ranges: bytes).");
 
             case ArtifactRangeOutcome.Partial:
