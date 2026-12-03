@@ -5,9 +5,11 @@ using System.ComponentModel.DataAnnotations;
 
 namespace Honua.Infrastructure.RateLimiting;
 
+// General per-caller request limits, separate from the authentication and abuse throttles.
 internal sealed class RateLimitingOptions
 {
-    public const string SectionName = "RateLimiting";
+    public const string ParentSectionName = "RateLimiting";
+    public const string SectionName = "RateLimiting:General";
 
     // Application limiting is opt-in because the baseline posture enforces limits at the edge.
     public bool Enabled { get; set; }
@@ -23,7 +25,4 @@ internal sealed class RateLimitingOptions
 
     [Range(1, 10000, ErrorMessage = "MetadataRequestsPerMinute must be between 1 and 10000")]
     public int MetadataRequestsPerMinute { get; set; } = 200;
-
-    [Range(400, 599, ErrorMessage = "StatusCode must be a valid HTTP status code")]
-    public int StatusCode { get; set; } = 429;
 }

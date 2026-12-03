@@ -36,7 +36,7 @@ internal static class TwoHostFeatureHarness
             ["FileStorage:AwsS3:Region"] = "us-west-2",
             // One admin key writes every edit across the whole run, and limiter state can outlive
             // a host; keep the limiter on but sized above the offered rate.
-            ["RateLimiting:GlobalRequestsPerMinute"] = "100000"
+            ["RateLimiting:General:GlobalRequestsPerMinute"] = "100000"
         };
         foreach (var (key, value) in overrides ?? new Dictionary<string, string?>())
         {

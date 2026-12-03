@@ -1,0 +1,153 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using FluentAssertions;
+using Honua.Core.Features.RateLimiting.Abstractions;
+using Honua.Infrastructure.RateLimiting;
+using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using NSubstitute;
+
+namespace Honua.Server.Tests.Features.Infrastructure.Middleware;
+
+public sealed partial class RateLimitingMiddlewareTests
+{
+    [UnitTest]
+    public async Task InvokeAsync_GeneralLimitingOff_StillEnforcesSignInThrottle()
+    {
+        var middleware = CreateThrottlingMiddleware(new RateLimitThrottleOptions { PasswordSignInPerMinute = 2 });
+
+        var statuses = await InvokeRepeatedlyAsync(middleware, 3, () =>
+            WithEndpoint(CreateContext("198.51.100.170"), new RateLimitAttribute(EndpointThrottle.PasswordSignIn)));
+
+        statuses.Should().Equal(StatusCodes.Status200OK, StatusCodes.Status200OK, StatusCodes.Status429TooManyRequests);
+    }
+
+    [UnitTest]
+    public async Task InvokeAsync_GeneralLimitingOff_StillEnforcesFixedEndpointCeiling()
+    {
+        var middleware = CreateThrottlingMiddleware(new RateLimitThrottleOptions());
+
+        var statuses = await InvokeRepeatedlyAsync(middleware, 2, () =>
+            CreateContext("198.51.100.171", endpointName: "conformance-run", endpointLimit: 1));
+
+        statuses.Should().Equal(StatusCodes.Status200OK, StatusCodes.Status429TooManyRequests);
+    }
+
+    [UnitTest]
+    public async Task InvokeAsync_InvalidCredentialBranch_ThrottlesEveryRequestWithGeneralLimitingOff()
+    {
+        var middleware = CreateThrottlingMiddleware(
+            new RateLimitThrottleOptions { InvalidCredentialPerMinute = 1 }, EndpointThrottle.InvalidCredential);
+
+        var statuses = await InvokeRepeatedlyAsync(middleware, 2, () => CreateContext("198.51.100.172"));
+
+        statuses.Should().Equal(StatusCodes.Status200OK, StatusCodes.Status429TooManyRequests);
+    }
+
+    [UnitTest]
+    public async Task InvokeAsync_ThrottlesAndGeneralLimitingOff_PassesEveryRequest()
+    {
+        var middleware = CreateThrottlingMiddleware(new RateLimitThrottleOptions { Enabled = false, PasswordSignInPerMinute = 1 });
+
+        var statuses = await InvokeRepeatedlyAsync(middleware, 3, () =>
+            WithEndpoint(CreateContext("198.51.100.173"), new RateLimitAttribute(EndpointThrottle.PasswordSignIn)));
+
+        statuses.Should().AllBeEquivalentTo(StatusCodes.Status200OK);
+    }
+
+    [UnitTest]
+    public async Task InvokeAsync_GeneralLimitingOff_DoesNotMeterUnthrottledQueries()
+    {
+        var middleware = CreateThrottlingMiddleware(new RateLimitThrottleOptions());
+
+        var statuses = await InvokeRepeatedlyAsync(middleware, 5, () =>
+        {
+            var context = CreateContext("198.51.100.174");
+            context.Request.Path = "/ogc/collections/parcels/items";
+            return context;
+        });
+
+        statuses.Should().AllBeEquivalentTo(StatusCodes.Status200OK);
+    }
+
+    [UnitTheory]
+    [InlineData("RateLimiting:Enabled", "true")]
+    [InlineData("RateLimiting:QueryRequestsPerMinute", "1000")]
+    [InlineData("RateLimiting:StatusCode", "429")]
+    public void AddRateLimiting_RemovedSetting_FailsNamingTheSettingAndTheNewGroups(string key, string value)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { [key] = value })
+            .Build();
+
+        var register = () => new ServiceCollection().AddRateLimiting(configuration);
+
+        register.Should().Throw<InvalidOperationException>()
+            .Which.Message.Should().Contain(key).And.Contain("RateLimiting:General").And.Contain("RateLimiting:Throttles");
+    }
+
+    [UnitTest]
+    public void AddRateLimiting_GroupedSettings_BindBothGroupsIndependently()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["RateLimiting:General:Enabled"] = "false",
+                ["RateLimiting:Throttles:PasswordSignInPerMinute"] = "7",
+            })
+            .Build();
+        using var provider = new ServiceCollection().AddRateLimiting(configuration).BuildServiceProvider();
+
+        provider.GetRequiredService<IOptions<RateLimitingOptions>>().Value.Enabled.Should().BeFalse();
+        var throttles = provider.GetRequiredService<IOptions<RateLimitThrottleOptions>>().Value;
+        throttles.Enabled.Should().BeTrue();
+        throttles.PasswordSignInPerMinute.Should().Be(7);
+    }
+
+    private static RateLimitingMiddleware CreateThrottlingMiddleware(
+        RateLimitThrottleOptions throttles, EndpointThrottle? requestThrottle = null)
+        => CreateIsolatedLimiter(new RateLimitingOptions { Enabled = false }, throttles, requestThrottle);
+
+    private static RateLimitingMiddleware CreateIsolatedLimiter(
+        RateLimitingOptions general, RateLimitThrottleOptions throttles, EndpointThrottle? requestThrottle = null)
+        => new(
+            next: context =>
+            {
+                context.Response.StatusCode = StatusCodes.Status200OK;
+                return Task.CompletedTask;
+            },
+            new RateLimitingDependencies
+            {
+                PolicyStore = Substitute.For<IRateLimitPolicyStore>(),
+                Options = Options.Create(general),
+                Throttles = Options.Create(throttles),
+                RequestThrottle = requestThrottle,
+                Logger = NullLogger<RateLimitingMiddleware>.Instance,
+                CounterStore = new ShardedRateLimitCounterStore(1024),
+            });
+
+    private static DefaultHttpContext WithEndpoint(DefaultHttpContext context, RateLimitAttribute rateLimit)
+    {
+        context.SetEndpoint(new Endpoint(null, new EndpointMetadataCollection(rateLimit), "throttled-endpoint"));
+        return context;
+    }
+
+    private static async Task<List<int>> InvokeRepeatedlyAsync(
+        RateLimitingMiddleware middleware, int count, Func<DefaultHttpContext> createContext)
+    {
+        var statuses = new List<int>();
+        for (var i = 0; i < count; i++)
+        {
+            var context = createContext();
+            await middleware.InvokeAsync(context);
+            statuses.Add(context.Response.StatusCode);
+        }
+
+        return statuses;
+    }
+}
