@@ -178,8 +178,12 @@ public sealed class AdminUploadTenantScopeTests
         }
     }
 
-    [Fact]
-    public async Task ExecuteStagedImport_SyncImportWithCloudStaging_DeletesCloudFileOnCompletion()
+    // Above the background threshold the cloud-staged blob passes to the job, which deletes it; an
+    // operator who raises the threshold imports the same file inline and the request deletes it.
+    [Theory]
+    [InlineData("inline", 1)]
+    [InlineData("queued", 0)]
+    public async Task ExecuteStagedImport_CloudStagedFile_IsDeletedByWhicheverPathOwnsIt(string path, int requestDeletes)
     {
         var stagedPath = Path.Join(Path.GetTempPath(), $"honua-staged-sync-{Guid.NewGuid():N}.geojson");
         await File.WriteAllTextAsync(stagedPath, "{}");
@@ -189,14 +193,17 @@ public sealed class AdminUploadTenantScopeTests
             authorization.AuthorizeAsync(Arg.Any<System.Security.Claims.ClaimsPrincipal>(), Arg.Any<object>(), Arg.Any<string>())
                 .Returns(AuthorizationResult.Success());
             var import = Substitute.For<IFileImportService>();
-            import.Limits.Returns(ImportLimits.Default);
+            import.Limits.Returns(path == "inline" ? InlineAboveTenMebibytes : ImportLimits.Default);
             import.ImportFileAsync(Arg.Any<ImportRequest>(), Arg.Any<CancellationToken>())
                 .Returns(new ImportResult { Success = true, TableName = "parcels", Format = SupportedFileFormat.GeoJson });
             var cloudStorage = CreateSyncCloudStorageSubstitute("cloud-sync-blob-1");
+            var jobs = Substitute.For<IImportJobService>();
+            jobs.QueueImportAsync(Arg.Any<ImportRequest>(), Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns("job-1");
 
             var scope = new TenantScopeFixture("tenant-a")
             {
                 Configure = services => services.AddSingleton(authorization).AddSingleton(import).AddSingleton(cloudStorage)
+                    .AddSingleton(jobs)
             };
             var context = scope.Context("admin");
             context.Response.Body = new MemoryStream();
@@ -208,7 +215,11 @@ public sealed class AdminUploadTenantScopeTests
             }, CancellationToken.None);
 
             File.Exists(stagedPath).Should().BeFalse();
-            await cloudStorage.Received(1).DeleteAsync("cloud-sync-blob-1", Arg.Any<CancellationToken>());
+            await cloudStorage.Received(requestDeletes).DeleteAsync("cloud-sync-blob-1", Arg.Any<CancellationToken>());
+            await jobs.Received(1 - requestDeletes).QueueImportAsync(
+                Arg.Is<ImportRequest>(queued => queued.CloudFileId == "cloud-sync-blob-1" && queued.LocalFilePath == null),
+                Arg.Any<long>(),
+                Arg.Any<CancellationToken>());
         }
         finally
         {
@@ -218,6 +229,9 @@ public sealed class AdminUploadTenantScopeTests
             }
         }
     }
+
+    // The inline path for a large file is reachable only when an operator raises the background threshold.
+    private static readonly ImportLimits InlineAboveTenMebibytes = ImportLimits.Default with { BackgroundJobThresholdBytes = 100L * 1024 * 1024 };
 
     private static ICloudFileStorage CreateSyncCloudStorageSubstitute(string fileId)
     {
@@ -274,7 +288,7 @@ public sealed class AdminUploadTenantScopeTests
     private static IFileImportService ImportService(string outcome, CancellationTokenSource cancellation)
     {
         var import = Substitute.For<IFileImportService>();
-        import.Limits.Returns(ImportLimits.Default);
+        import.Limits.Returns(InlineAboveTenMebibytes);
         import.ImportFileAsync(Arg.Any<ImportRequest>(), Arg.Any<CancellationToken>())
             .Returns(_ =>
             {
