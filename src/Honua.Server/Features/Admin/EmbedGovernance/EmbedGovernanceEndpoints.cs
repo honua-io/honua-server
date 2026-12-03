@@ -404,7 +404,7 @@ internal static partial class EmbedGovernanceEndpoints
             return true;
         }
 
-        return Enum.TryParse(value, ignoreCase: true, out dimension);
+        return Enum.TryParse(value, ignoreCase: true, out dimension) && Enum.IsDefined(dimension);
     }
 
     private static bool TryParseEventType(string value, out EmbedAnalyticsEventType eventType) =>
