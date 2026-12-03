@@ -38,7 +38,7 @@ namespace Honua.Server.Tests.Features.Geoprocessing.Execution;
 // These contracts exercise shared executors and storage directly, without an HTTP adapter.
 [Protocol(TestProtocols.Infrastructure)]
 [Operation(Operations.ContractTesting)]
-public sealed class LayerSinkExecutionProofTests : IAsyncLifetime
+public sealed partial class LayerSinkExecutionProofTests : IAsyncLifetime
 {
     private readonly WebAppFixture _fixture = new WebAppFixture().ConfigureServices(_ => { });
     private int _layerId;
@@ -57,21 +57,26 @@ public sealed class LayerSinkExecutionProofTests : IAsyncLifetime
             VALUES (ST_SetSRID(ST_MakePoint(-5,6),4326), '{"key":"A","value":5}');
             """, connection);
         await command.ExecuteNonQueryAsync();
+        _layerId = await PublishAsync(new LayerPublishRequest
+        {
+            Schema = _schema,
+            Table = "sinkproof",
+            LayerName = "Sink proof",
+            GeometryColumn = "geom",
+            PrimaryKey = "id",
+            Srid = 4326,
+            Fields = ["id", "attributes"],
+            ServiceName = "sinkproof_" + Guid.NewGuid().ToString("N"),
+            Enabled = true
+        });
+    }
+
+    private async Task<int> PublishAsync(LayerPublishRequest request)
+    {
         var layer = await _fixture.GetService<ILayerPublishingService>().PublishLayerAsync(
             new NpgsqlConnectionStringBuilder(_fixture.Postgres.ConnectionString) { SearchPath = _schema + ",public" }.ConnectionString,
-            new LayerPublishRequest
-            {
-                Schema = _schema,
-                Table = "sinkproof",
-                LayerName = "Sink proof",
-                GeometryColumn = "geom",
-                PrimaryKey = "id",
-                Srid = 4326,
-                Fields = ["id", "attributes"],
-                ServiceName = "sinkproof_" + Guid.NewGuid().ToString("N"),
-                Enabled = true
-            });
-        _layerId = layer.StorageLayerId;
+            request);
+        return layer.StorageLayerId;
     }
 
     public Task DisposeAsync() => _fixture.DisposeAsync();
@@ -135,7 +140,8 @@ public sealed class LayerSinkExecutionProofTests : IAsyncLifetime
             {"type":"Feature","geometry":{"type":"Point","coordinates":[11,22]},"properties":{"key":"bad","value":-1}}]}
             """);
         failed.Result.Status.Should().Be(ExecutionJobStatus.Failed);
-        failed.Result.ErrorMessage.Should().Be("sink.honua-layer load failed: PostgresException.");
+        failed.Result.ErrorMessage.Should().StartWith("sink.honua-layer load failed: ")
+            .And.Contain("violates check constraint");
         failed.Artifacts.Should().BeEmpty();
         var rows = await Read();
         rows.Should().ContainSingle().Which.Id.Should().Be(original.Id);
@@ -234,8 +240,18 @@ public sealed class LayerSinkExecutionProofTests : IAsyncLifetime
         => RunWithInputUri(
             mode, batch, "data:application/geo+json;base64," + Convert.ToBase64String(Encoding.UTF8.GetBytes(input)));
 
-    private async Task<(JobExecutionResult Result, List<string> Artifacts)> RunWithInputUri(
+    private Task<(JobExecutionResult Result, List<string> Artifacts)> RunWithInputUri(
         string mode, string batch, string inputUri, GeoprocessingExecutorOptions? executorOptions = null)
+        => RunStep(
+            new Dictionary<string, string>
+            {
+                ["schema"] = _schema, ["layer"] = "sinkproof", ["targetSrid"] = "4326",
+                ["loadMode"] = mode, ["batchId"] = batch, ["keyFields"] = "key", ["input"] = inputUri,
+            },
+            executorOptions);
+
+    private async Task<(JobExecutionResult Result, List<string> Artifacts)> RunStep(
+        IReadOnlyDictionary<string, string> stepInputs, GeoprocessingExecutorOptions? executorOptions = null)
     {
         // The sink now authorizes its destination against the job's submitter
         // security context before any DDL/DML runs. This layer was published as a real
@@ -255,15 +271,13 @@ public sealed class LayerSinkExecutionProofTests : IAsyncLifetime
             ["protocolProcessId"] = "sink.honua-layer",
             [ExecutionJobParameterKeys.GeoprocessingProcessDefinitions] = "sink.honua-layer"
         };
-        foreach (var (key, value) in new[] { ("schema", _schema), ("layer", "sinkproof"), ("targetSrid", "4326"),
-            ("loadMode", mode), ("batchId", batch), ("keyFields", "key"),
-            ("input", inputUri) })
+        foreach (var (key, value) in stepInputs)
         {
             parameters[ExecutionJobParameterKeys.GeoprocessingStepInputPrefix + "0." + key] = value;
         }
         var job = new ExecutionJobRecord
         {
-            OperationId = batch,
+            OperationId = stepInputs.TryGetValue("batchId", out var batch) ? batch : "sink-proof-operation",
             Status = ExecutionJobStatus.Running,
             CreatedAt = DateTimeOffset.UtcNow,
             UpdatedAt = DateTimeOffset.UtcNow,
@@ -290,14 +304,19 @@ public sealed class LayerSinkExecutionProofTests : IAsyncLifetime
         await using var connection = await _fixture.Postgres.DataSource.OpenConnectionAsync();
         await using var command = new NpgsqlCommand($"SELECT count(*) FROM \"{_schema}\".sinkproof WHERE geom IS NULL OR ST_SRID(geom) <> 4326", connection);
         ((long)(await command.ExecuteScalarAsync())!).Should().Be(0);
+        return await ReadLayer(_layerId);
+    }
+
+    private async Task<Feature[]> ReadLayer(int layerId)
+    {
         var snapshot = await _fixture.GetService<IMetadataV2GraphProvider>().GetCurrentAsync();
-        var resource = snapshot.Index.ResourcesByStorageLayerId[_layerId];
+        var resource = snapshot.Index.ResourcesByStorageLayerId[layerId];
         var publication = snapshot.Graph.Publications.First(p => p.ResourceId == resource.Metadata.Id && snapshot.IsRoutable(p));
         var service = snapshot.Index.ServicesById[publication.ServiceId];
         var reader = await _fixture.GetService<FeatureProviderQueryRouter>().ResolveReaderAsync(
-            snapshot, service, resource, publication, _layerId, FeatureProviderReadOperation.Query);
+            snapshot, service, resource, publication, layerId, FeatureProviderReadOperation.Query);
         reader.GetType().Assembly.GetName().Name.Should().Be("Honua.Postgres");
-        return (await reader.QueryAsync(_layerId, new FeatureQuery())).Items.ToArray();
+        return (await reader.QueryAsync(layerId, new FeatureQuery())).Items.ToArray();
     }
 
     private static JsonElement Attributes(Feature feature)

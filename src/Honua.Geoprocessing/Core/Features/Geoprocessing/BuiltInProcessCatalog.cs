@@ -1705,19 +1705,19 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         {
             ProcessId = "sink.honua-layer",
             Title = "Honua Catalog Layer Sink",
-            Description = "Loads the input FeatureCollection into a named layer in the Honua catalog database via the catalog data source. Supports append/replace/upsert load modes; every row's attributes JSONB carries a reserved __pipeline_batch_id key for soft-delete rollback. Requires a configured catalog database — fails closed in lean, database-free deployments. Managed Npgsql + WKB — no GDAL.",
+            Description = "Loads the input FeatureCollection into a table in the Honua catalog database. Fields are written by name to the destination's typed columns; a field with no matching column, or a value that does not fit its column type, fails the load naming the field. A table with an attributes JSONB column keeps every field there instead. Geometry is transformed from the SRID the features carry into the destination's SRID. A missing table is created with one typed column per field and is not published: publish it as a layer to serve it. Supports append/replace/upsert load modes; a repeated batchId does not load twice. Requires a configured catalog database — fails closed in lean, database-free deployments. Managed Npgsql + WKB — no GDAL.",
             Category = "sink",
             ExecutionTier = ProcessExecutionTier.Mutating,
             Parameters =
             [
                 Param("input", "Input Features", "Input FeatureCollection as a data:application/geo+json;base64 data URI.", ProcessParameterValueType.Text, required: true, acceptsGeoJsonDataUri: true),
-                Param("layer", "Layer Name", "Destination layer/table name in the catalog (created if missing). Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text, required: true),
-                Param("targetSrid", "Target SRID", "Geometry SRID for the destination column.", ProcessParameterValueType.Srid, required: true),
+                Param("layer", "Layer Name", "Destination table name in the catalog database, usually the table behind an existing layer. Created if missing. Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text, required: true),
+                Param("targetSrid", "Target SRID", "SRID of the destination geometry; features are transformed into it. Defaults to the destination's SRID; required when the table is created.", ProcessParameterValueType.Srid),
                 Param("loadMode", "Load Mode", "How incoming rows reconcile with existing rows: append, replace, or upsert. Defaults to append.", ProcessParameterValueType.Text, defaultValue: "append"),
                 Param("keyFields", "Key Fields", "Comma-separated attribute names identifying a row for upsert. Required when loadMode is upsert.", ProcessParameterValueType.Text),
                 Param("schema", "Schema", "Destination schema. Defaults to public. Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text, defaultValue: "public"),
-                Param("geometryColumn", "Geometry Column", "Destination geometry column. Defaults to geom. Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text, defaultValue: "geom"),
-                Param("batchId", "Batch Id", "Run batch id tagged on every row. Defaults to the operation id.", ProcessParameterValueType.Text),
+                Param("geometryColumn", "Geometry Column", "Destination geometry column. Defaults to the destination's only geometry column, or geom for a new table. Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text),
+                Param("batchId", "Batch Id", "Identifies this load so a retried load is not applied twice. Defaults to the operation id.", ProcessParameterValueType.Text),
             ],
             OutputArtifactKinds = [ArtifactKind.FeatureLayer]
         },
