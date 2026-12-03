@@ -24,17 +24,22 @@ public sealed class SldScaleRangeTests
         """;
 
     [UnitTheory]
-    [InlineData(99_000d, true)]
-    [InlineData(75_000d, true)]
-    [InlineData(10_500d, true)]
-    [InlineData(110_000d, false)]
-    [InlineData(9_000d, false)]
-    public void Convert_RuleScaleRange_DrawsExactlyInsideTheSldScaleRange(double mapScaleDenominator, bool drawn)
+    [InlineData(99_000d)]
+    [InlineData(75_000d)]
+    [InlineData(10_500d)]
+    public void Convert_RuleScaleRange_DrawsInsideTheSldScaleRange(double mapScaleDenominator)
     {
-        var layer = SldToMapLibreConverter.Convert(SldParser.Parse(ScaledRuleSld)).Layers.First();
+        StyleTranslator.ShouldRenderLayer(ConvertScaledRule(), RenderZoom.FromScaleDenominator(mapScaleDenominator))
+            .Should().BeTrue();
+    }
 
-        StyleTranslator.ShouldRenderLayer(layer, RenderZoom.FromScaleDenominator(mapScaleDenominator))
-            .Should().Be(drawn);
+    [UnitTheory]
+    [InlineData(110_000d)]
+    [InlineData(9_000d)]
+    public void Convert_RuleScaleRange_HidesOutsideTheSldScaleRange(double mapScaleDenominator)
+    {
+        StyleTranslator.ShouldRenderLayer(ConvertScaledRule(), RenderZoom.FromScaleDenominator(mapScaleDenominator))
+            .Should().BeFalse();
     }
 
     [UnitTest]
@@ -51,13 +56,14 @@ public sealed class SldScaleRangeTests
     [UnitTest]
     public void Export_ConvertedRule_KeepsTheScaleRange()
     {
-        var layer = SldToMapLibreConverter.Convert(SldParser.Parse(ScaledRuleSld)).Layers.First();
-
-        var exported = XDocument.Parse(MapLibreToSldConverter.Export([layer], "parcels").SldXml);
+        var exported = XDocument.Parse(MapLibreToSldConverter.Export([ConvertScaledRule()], "parcels").SldXml);
 
         ReadScale(exported, "MaxScaleDenominator").Should().BeApproximately(100_000d, 500d);
         ReadScale(exported, "MinScaleDenominator").Should().BeApproximately(10_000d, 50d);
     }
+
+    private static MapLibreStyleLayer ConvertScaledRule()
+        => SldToMapLibreConverter.Convert(SldParser.Parse(ScaledRuleSld)).Layers.First();
 
     private static double ReadScale(XDocument document, string elementName)
         => double.Parse(
