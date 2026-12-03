@@ -60,6 +60,17 @@ public class SymbolLayerRenderingTests
         bitmap.GetPixel(Center, Center).Alpha.Should().Be(255);
     }
 
+    [UnitTheory]
+    [InlineData("""[{"id":"l","type":"symbol","layout":{"text-field":"x","visibility":"none"}}]""")]
+    [InlineData("""[{"id":"l","type":"symbol","minzoom":14,"layout":{"text-field":"x"}}]""")]
+    [InlineData("""[{"id":"l","type":"symbol","filter":["==",["get","kind"],"park"],"layout":{"text-field":"x"}}]""")]
+    public void RenderLayerToCanvas_LabelOnlyStyleThatLabelsNothing_DrawsNoDefaultMarker(string styleJson)
+    {
+        using var bitmap = RenderPoint(styleJson);
+
+        bitmap.GetPixel(Center, Center).Alpha.Should().Be(0, "the label layer is hidden, out of zoom or filters the feature out");
+    }
+
     [UnitTest]
     public void RenderLayerToCanvas_TransparentGraphic_DrawsNoDefaultMarker()
     {

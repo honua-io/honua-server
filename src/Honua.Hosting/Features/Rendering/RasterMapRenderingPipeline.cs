@@ -594,7 +594,7 @@ internal static partial class RasterMapRenderingPipeline
     // symbology, so a layer never renders as an empty image.
     internal static void RenderLayerToCanvas(
         SKCanvas canvas,
-        ImmutableArray<Feature> features,
+        IReadOnlyList<Feature> features,
         MapLibreStyleLayer[] styleLayers,
         Func<double, double, SKPoint> transform,
         MetadataV2GeometryType geometryType,
@@ -606,7 +606,8 @@ internal static partial class RasterMapRenderingPipeline
         }
         else
         {
-            SkiaMapRenderer.RenderWithDefaults(canvas, features, transform, geometryType);
+            var labelled = SkiaMapRenderer.SelectLabelledFeatures(styleLayers, features, zoom);
+            SkiaMapRenderer.RenderWithDefaults(canvas, labelled, transform, geometryType);
         }
     }
 

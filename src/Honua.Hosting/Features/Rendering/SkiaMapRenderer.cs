@@ -56,15 +56,7 @@ internal sealed class SkiaMapRenderer : IDisposable
         // Build coordinate transform
         var transform = BuildTransform(extent, imageWidth, imageHeight);
 
-        // Render features with style
-        if (StyleTranslator.HasDrawableLayer(styleLayers))
-        {
-            RenderWithStyles(canvas, features, styleLayers, transform, zoom);
-        }
-        else
-        {
-            RenderWithDefaults(canvas, features, transform, geometryType);
-        }
+        RasterMapRenderingPipeline.RenderLayerToCanvas(canvas, features, styleLayers, transform, geometryType, zoom);
 
         return EncodeSurface(surface);
     }
@@ -88,14 +80,7 @@ internal sealed class SkiaMapRenderer : IDisposable
 
         var transform = BuildTransform(extent, imageWidth, imageHeight);
 
-        if (StyleTranslator.HasDrawableLayer(styleLayers))
-        {
-            RenderWithStyles(canvas, features, styleLayers, transform, zoom);
-        }
-        else
-        {
-            RenderWithDefaults(canvas, features, transform, geometryType);
-        }
+        RasterMapRenderingPipeline.RenderLayerToCanvas(canvas, features, styleLayers, transform, geometryType, zoom);
     }
 
     internal static byte[] RenderLegendSwatch(
@@ -314,6 +299,20 @@ internal sealed class SkiaMapRenderer : IDisposable
         }
     }
 
+
+    // The server has no text engine, so a label-only style falls back to default symbology, but only
+    // for the features its label layers would label: their visibility, zoom range and filter still apply.
+    internal static IReadOnlyList<Feature> SelectLabelledFeatures(
+        MapLibreStyleLayer[] labelLayers,
+        IReadOnlyList<Feature> features,
+        RenderZoom zoom)
+        => labelLayers.Length == 0
+            ? features
+            : features.Where(feature => labelLayers.Any(layer => Labels(layer, feature, zoom))).ToArray();
+
+    private static bool Labels(MapLibreStyleLayer layer, Feature feature, RenderZoom zoom)
+        => StyleTranslator.ShouldRenderLayer(layer, zoom, feature.Attributes)
+            && (layer.Filter is not { } filter || EvaluateFilter(filter, feature.Attributes, zoom));
 
     private static bool EvaluateFilter(MapLibreExpression filter, ImmutableDictionary<string, object?> properties, RenderZoom zoom)
     {
