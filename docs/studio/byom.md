@@ -49,10 +49,11 @@ ID and optional region; credentials come from the AWS credential chain.
 Non-admin interactive users require
 `Studio:EndUserAuthorization:Enabled=true`. API keys, client certificates, and
 client-credentials tokens are not accepted as interactive Studio AI users.
-The chat endpoint's application-side limit is 30 requests per minute when the
-opt-in limiter is enabled with `RateLimiting__Enabled=true`; rate limiting is
-off by default. If you leave it disabled, enforce an equivalent limit at your
-WAF, API gateway, ingress, or load balancer.
+The chat endpoint is throttled to 30 requests per minute per user
+(`RateLimiting__Throttles__AiChatPerMinute`). The throttle stays on when general
+request limiting is off; turning off `RateLimiting__Throttles__Enabled` removes
+it, in which case enforce an equivalent limit at your WAF, API gateway,
+ingress, or load balancer.
 
 Each chat request is also capped at `StudioAiProxy:MaxPromptCharacters`
 (default `128000`). Tool definitions are counted again on every round. The

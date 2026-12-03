@@ -22089,7 +22089,7 @@
           "Rate Limits"
         ],
         "summary": "List Rate Limit Policies",
-        "description": "Lists every configured rate limit policy. The app-level rate limiter is opt-in (`RateLimiting:Enabled`, off by default); policies can be managed regardless of whether enforcement is currently active.",
+        "description": "Lists every configured rate limit policy. Policies apply when general request limiting is on (`RateLimiting:General:Enabled`, off by default); they can be managed regardless of whether enforcement is currently active.",
         "operationId": "listRateLimitPolicies",
         "responses": {
           "200": {

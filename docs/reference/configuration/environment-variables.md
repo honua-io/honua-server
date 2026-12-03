@@ -288,7 +288,27 @@ The effective import limits are also served at `GET /api/v1/admin/import/limits`
 
 Outbound clients using DNS-validated direct connections, including feature-change webhooks, URL imports, migration sources and external-service discovery, ignore system HTTP proxy settings. Permit direct egress to their configured destinations.
 
-Application-level rate limiting is opt-in (`RateLimiting__Enabled=true`, off by default) and supplements edge enforcement; enforce rate limits at your edge proxy, load balancer, or WAF. Its counters are per node: a limit of N admits up to N requests per window on each replica.
+### Rate limits and throttles
+
+Request-rate limiting belongs at your edge proxy, load balancer, or WAF. The server has two independently configured groups:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `RateLimiting__General__Enabled` | `false` | General per-caller request limits. Off by default so ordinary map, query, tile and upload traffic is never refused by the server; opt in only to supplement edge limits. |
+| `RateLimiting__General__GlobalRequestsPerMinute` | `6000` | All requests from one caller (authenticated user or API key, otherwise source address). |
+| `RateLimiting__General__QueryRequestsPerMinute` | `3000` | Feature queries (`/items`, `query`, `find`, `identify`, WFS, WMS, WCS, OData). |
+| `RateLimiting__General__MetadataRequestsPerMinute` | `1200` | Service, layer and capabilities documents. |
+| `RateLimiting__General__UploadRequestsPerMinute` | `60` | Uploads, imports and attachment adds. |
+| `RateLimiting__Throttles__Enabled` | `true` | Authentication and abuse throttles. They stay on when general limiting is off. |
+| `RateLimiting__Throttles__PasswordSignInPerMinute` | `5` | Built-in administrator password sign-in (session and bearer), per source address. Failed passwords are also limited by `Authentication__FailedAttempts__*`. |
+| `RateLimiting__Throttles__SingleSignOnPerMinute` | `5` | Single sign-on start (authorize URL) and code exchange, per source address. |
+| `RateLimiting__Throttles__BearerIssuancePerMinute` | `10` | Console operator bearer issuance, per signed-in user. |
+| `RateLimiting__Throttles__InvalidCredentialPerMinute` | `1000` | Requests carrying an invalid MCP bearer, portal token or job capability, per source address. |
+| `RateLimiting__Throttles__AiChatPerMinute` | `30` | Studio AI chat, per user. |
+
+Why the general defaults are this high: a desktop GIS paging through a layer asks for one page after another as fast as the server answers, and a web map with ten layers sends a query or tile request per layer on every pan and zoom. Several people behind one office address share an anonymous budget. Limits sized for an API (around 100 queries a minute) refuse that traffic; the defaults above leave room for it while still bounding a single runaway client.
+
+A refused request gets `429` with `Retry-After`. Counters are per node: a limit of N admits up to N requests per window on each replica. The removed keys `RateLimiting__Enabled`, `RateLimiting__GlobalRequestsPerMinute`, `RateLimiting__QueryRequestsPerMinute`, `RateLimiting__MetadataRequestsPerMinute`, `RateLimiting__UploadRequestsPerMinute` and `RateLimiting__StatusCode` stop startup with a message naming the new keys.
 
 ## Admission and pooling
 
