@@ -69,6 +69,15 @@ public sealed class TierTraitEnforcementTests
     }
 
     [ArchitectureTest]
+    public void TierTraitBaseline_MustNotExceedRatchetCeiling()
+    {
+        const int maxUntieredMethods = 1950;
+        TierTraitBaseline.ReadLines().Count.Should().BeLessThanOrEqualTo(
+            maxUntieredMethods,
+            "the untiered-test baseline is a shrink-only ratchet; lower maxUntieredMethods as batches are classified.");
+    }
+
+    [ArchitectureTest]
     public void TierTraitBaselineGrowth_RejectsNewFactEvenWhenItsNameIsAddedToTheBaseline()
     {
         var root = Path.Join(Path.GetTempPath(), $"honua-tier-baseline-{Guid.NewGuid():N}");
