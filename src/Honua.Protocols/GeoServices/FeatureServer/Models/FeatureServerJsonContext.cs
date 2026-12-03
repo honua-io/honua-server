@@ -124,7 +124,6 @@ namespace Honua.Protocols.GeoServices.FeatureServer.Models;
 [JsonSerializable(typeof(ReplicaScopeDefinition))]
 [JsonSerializable(typeof(long[]), TypeInfoPropertyName = "Int64Array")]
 [JsonSerializable(typeof(ReplicaState))]
-[JsonSerializable(typeof(DistributedReplicaStore.ReplicaStateEnvelope))]
 [JsonSerializable(typeof(SynchronizeReplicaRequest))]
 [JsonSerializable(typeof(SynchronizeReplicaResponse))]
 [JsonSerializable(typeof(SynchronizeReplicaConflict))]

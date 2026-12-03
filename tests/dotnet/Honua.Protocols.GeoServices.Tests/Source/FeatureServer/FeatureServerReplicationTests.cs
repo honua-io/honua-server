@@ -989,25 +989,24 @@ public sealed partial class FeatureServerReplicationTests : IAsyncLifetime
 
     private sealed class ThrowingReplicaStore : IReplicaStore
     {
-        public Task SetAsync(ReplicaState replica, TimeSpan? ttl = null, CancellationToken cancellationToken = default)
+        public Task SetAsync(ReplicaState replica, CancellationToken cancellationToken = default)
             => throw new ServiceUnavailableException(
-                "Distributed replica state is unavailable while attempting to persist replica state.");
+                "Replica state is unavailable while attempting to persist replica state.");
 
         public Task<bool> TrySetSyncStateAsync(
             ReplicaState replica,
             long expectedLastSyncGeneration,
             long expectedUploadBaseGeneration,
-            TimeSpan? ttl = null,
             CancellationToken cancellationToken = default)
             => throw new ServiceUnavailableException(
-                "Distributed replica state is unavailable while attempting to persist replica state.");
+                "Replica state is unavailable while attempting to persist replica state.");
 
         public Task<ReplicaState?> GetAsync(string replicaId, CancellationToken cancellationToken = default)
             => Task.FromResult<ReplicaState?>(null);
 
         public Task<IReadOnlyList<ReplicaState>> ListByServiceAsync(string serviceId, CancellationToken cancellationToken = default)
             => throw new ServiceUnavailableException(
-                "Distributed replica state is unavailable while attempting to list replica state.");
+                "Replica state is unavailable while attempting to list replica state.");
 
         public Task<bool> RemoveAsync(string replicaId, CancellationToken cancellationToken = default)
             => Task.FromResult(false);

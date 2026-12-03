@@ -368,7 +368,7 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
     {
         private readonly ConcurrentDictionary<string, ReplicaState> _replicas = new(StringComparer.OrdinalIgnoreCase);
 
-        public Task SetAsync(ReplicaState replica, TimeSpan? ttl = null, CancellationToken cancellationToken = default)
+        public Task SetAsync(ReplicaState replica, CancellationToken cancellationToken = default)
         {
             _replicas[replica.ReplicaId] = replica;
             return Task.CompletedTask;
@@ -378,7 +378,6 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
             ReplicaState replica,
             long expectedLastSyncGeneration,
             long expectedUploadBaseGeneration,
-            TimeSpan? ttl = null,
             CancellationToken cancellationToken = default)
         {
             while (true)

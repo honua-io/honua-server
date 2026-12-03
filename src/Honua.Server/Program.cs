@@ -88,7 +88,6 @@ using Honua.Server.Startup;
 using Honua.ServiceDefaults;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.FileProviders;
-using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration.Json;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -965,15 +964,6 @@ if (builder.Services.HasExecutionJobStore())
 }
 
 var offlineSyncEnabled = CapabilityFlagOptions.IsExperimentalEnabled(builder.Configuration, "sync.offline");
-#if !HONUA_EXCLUDE_GEOSERVICES
-if (offlineSyncEnabled)
-{
-    builder.Services.AddSingleton<Honua.Protocols.GeoServices.FeatureServer.DistributedReplicaStore>(sp =>
-        new Honua.Protocols.GeoServices.FeatureServer.DistributedReplicaStore(
-            sp.GetService<IDistributedCache>(),
-            sp.GetRequiredService<ILogger<Honua.Protocols.GeoServices.FeatureServer.DistributedReplicaStore>>()));
-}
-#endif
 // Replica/change-tracking services are provider-specific: Postgres registers concrete
 // implementations; DuckDB and MySQL (both read-only) register no-op stubs via their own
 // AddXxxServices extensions. Skip the Postgres registration for those providers so the
@@ -1034,8 +1024,7 @@ if (offlineSyncEnabled)
 {
 #if !HONUA_EXCLUDE_GEOSERVICES
     builder.Services.AddScoped<Honua.Protocols.GeoServices.FeatureServer.IReplicaStore>(sp =>
-        new Honua.Protocols.GeoServices.FeatureServer.Services.CachingReplicaStore(
-            sp.GetRequiredService<Honua.Protocols.GeoServices.FeatureServer.DistributedReplicaStore>(),
+        new Honua.Protocols.GeoServices.FeatureServer.Services.RepositoryReplicaStore(
             sp.GetRequiredService<Honua.Core.Features.FeatureStore.Abstractions.IReplicaRepository>()));
 #endif
     builder.Services.AddScoped<Honua.Core.Features.FeatureStore.Services.ReplicaSyncService>();
