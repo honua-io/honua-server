@@ -153,6 +153,28 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/exports")]
+    public async Task Export_ZoomsOmitted_BuildsAMultiLevelPyramidFromTheCapturedExtent()
+    {
+        var (status, json) = await RunAsync(new
+        {
+            source = new { kind = "layer", serviceId = WebAppFixture.TestServiceId, layerId = WebAppFixture.TestLayerId },
+            exportId = _exportId,
+            identityField = IdentityField
+        });
+        using var completed = json!;
+        status.Should().Be(OperationStatus.Completed, Property(completed.RootElement, "errorMessage").ToString());
+        var published = Property(completed.RootElement, "publishedExportVersion").Deserialize<PublishedExportVersion>(
+            new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+
+        var descriptor = await ReadCollectionAsync(published.CollectionKey);
+        var header = PMTilesHeader.ReadFrom(await ReadBytesAsync(ArtifactKey(published, descriptor.Artifacts.Pmtiles.Href)));
+
+        header.MaxZoom.Should().BeGreaterThan(header.MinZoom, "a single zoom level drops small features from the tiles");
+        header.MaxZoom.Should().BeLessThanOrEqualTo(ExportZoomDefaults.DetailCeiling);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/exports")]
     public async Task Export_Republish_SwitchesThePointerAndKeepsThePreviousVersion()
     {
         var first = await PublishAsync(IdentityField);
@@ -401,9 +423,12 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
         }
     }
 
-    private async Task<(OperationStatus? Status, JsonDocument? Json)> RunAsync(string identityField)
+    private Task<(OperationStatus? Status, JsonDocument? Json)> RunAsync(string identityField)
+        => RunAsync(PublishBody(identityField));
+
+    private async Task<(OperationStatus? Status, JsonDocument? Json)> RunAsync(object body)
     {
-        using var response = await _client.PostAsJsonAsync(ExportsRoute, PublishBody(identityField));
+        using var response = await _client.PostAsJsonAsync(ExportsRoute, body);
         response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
         using var started = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var jobId = Property(Property(started.RootElement, "data"), "jobId").GetString()!;

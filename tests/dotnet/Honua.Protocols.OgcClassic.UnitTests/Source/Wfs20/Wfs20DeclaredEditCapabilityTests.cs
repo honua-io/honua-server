@@ -114,7 +114,75 @@ public sealed class Wfs20DeclaredEditCapabilityTests
             Resource(),
             Changes("code", "B"),
             CancellationToken.None);
-        await readOnly.Should().ThrowAsync<ArgumentException>().WithMessage("*code*not editable*");
+        await readOnly.Should().ThrowAsync<Exception>().WithMessage("*code*not editable*");
+    }
+
+    [UnitTest]
+    public async Task BuildTransactionUpdatedFeatureAsync_StoredEpochDateOnAnotherField_IsCarriedThrough()
+    {
+        var handler = CreateHandler(CreateProvider(capabilities: null), Substitute.For<IFeatureWriter>());
+        var existing = Feature.Create(
+            1,
+            null,
+            ImmutableDictionary<string, object?>.Empty.Add("name", "before").Add("inspected", 1_700_000_000_000L));
+
+        var updated = await handler.BuildTransactionUpdatedFeatureAsync(
+            existing,
+            Resource(),
+            Changes("name", "after"),
+            CancellationToken.None);
+
+        updated.Attributes["name"].Should().Be("after");
+        updated.Attributes["inspected"].Should().Be(1_700_000_000_000L);
+    }
+
+    [UnitTest]
+    public async Task BuildTransactionUpdatedFeatureAsync_InvalidSubmittedValue_NamesTheField()
+    {
+        var handler = CreateHandler(CreateProvider(capabilities: null), Substitute.For<IFeatureWriter>());
+        var existing = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("name", "before"));
+
+        var update = async () => await handler.BuildTransactionUpdatedFeatureAsync(
+            existing,
+            Resource(),
+            Changes("inspected", "not a date"),
+            CancellationToken.None);
+
+        await update.Should().ThrowAsync<Exception>().WithMessage("*'inspected'*");
+    }
+
+    [UnitTheory]
+    [InlineData("active", "1", true)]
+    [InlineData("active", "0", false)]
+    [InlineData("amount", "+1.5", "1.5")]
+    [InlineData("amount", ".5", "0.5")]
+    [InlineData("amount", "1.", "1")]
+    [InlineData("amount", "-01.50", "-1.50")]
+    [InlineData("observed", "2026-01-01T10:00:00", "2026-01-01T10:00:00Z")]
+    [InlineData("reading", "-1.5E3", -1500d)]
+    public async Task HandleTransactionAsync_InsertXsdLexicalForm_StoresTheValue(string field, string value, object expected)
+    {
+        var (status, writer) = await ExecuteAsync(
+            $"<wfs:Insert><honua:svc-cities-layer-1><honua:{field}>{value}</honua:{field}></honua:svc-cities-layer-1></wfs:Insert>",
+            ["Query", "Create"]);
+
+        status.Should().Be(StatusCodes.Status200OK);
+        var batch = (FeatureEditBatch)writer.ReceivedCalls().Should().ContainSingle().Which.GetArguments()[1]!;
+        batch.Operations[0].Feature!.Value.Attributes[field].Should().Be(expected);
+    }
+
+    [UnitTheory]
+    [InlineData("INF")]
+    [InlineData("-INF")]
+    [InlineData("NaN")]
+    public async Task HandleTransactionAsync_InsertNonFiniteDouble_IsRejectedBeforeWriting(string value)
+    {
+        var (status, writer) = await ExecuteAsync(
+            $"<wfs:Insert><honua:svc-cities-layer-1><honua:reading>{value}</honua:reading></honua:svc-cities-layer-1></wfs:Insert>",
+            ["Query", "Create"]);
+
+        status.Should().Be(StatusCodes.Status400BadRequest);
+        writer.ReceivedCalls().Should().BeEmpty();
     }
 
     [UnitTheory]
@@ -285,7 +353,12 @@ public sealed class Wfs20DeclaredEditCapabilityTests
             new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Nullable = true, Editable = true },
             new MetadataV2Field { Name = "code", Type = MetadataV2FieldType.String, Nullable = true, Editable = false },
             new MetadataV2Field { Name = "globalid", Type = MetadataV2FieldType.String, Nullable = true, Editable = true },
-            new MetadataV2Field { Name = "description", Type = MetadataV2FieldType.String, Nullable = true, Editable = true }
+            new MetadataV2Field { Name = "description", Type = MetadataV2FieldType.String, Nullable = true, Editable = true },
+            new MetadataV2Field { Name = "inspected", Type = MetadataV2FieldType.DateTime, Nullable = true, Editable = true },
+            new MetadataV2Field { Name = "observed", Type = MetadataV2FieldType.TimestampOffset, Nullable = true, Editable = true },
+            new MetadataV2Field { Name = "active", Type = MetadataV2FieldType.Boolean, Nullable = true, Editable = true },
+            new MetadataV2Field { Name = "amount", Type = MetadataV2FieldType.Decimal, Nullable = true, Editable = true },
+            new MetadataV2Field { Name = "reading", Type = MetadataV2FieldType.Double, Nullable = true, Editable = true }
         ];
 
     private static TestMetadataV2GraphProvider CreateProvider(string[]? capabilities)

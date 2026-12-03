@@ -250,7 +250,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         string table,
         string? geometryColumn,
         int srid,
-        IReadOnlyList<ColumnInfo> attributeColumns,
+        IReadOnlyList<SnapshotAttribute> attributes,
         string? featuresSchema,
         CancellationToken cancellationToken)
     {
@@ -264,7 +264,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var canonicalGeometry = string.IsNullOrWhiteSpace(geometryColumn)
             ? "NULL::geometry"
             : BuildCanonicalGeometryExpression($"src.{SqlIdentifier.QuoteIdentifier(geometryColumn)}");
-        var attributesExpression = BuildAttributesExpression(attributeColumns);
+        var attributesExpression = BuildAttributesExpression(attributes);
 
         // A managed-store publish names the exact features table its binding reads; the
         // source snapshot resolves it as ResolveCanonicalFeaturesSchemaAsync describes.

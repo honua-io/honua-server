@@ -53,6 +53,7 @@ internal static class ShapefileExportWriter
             // Build DBF field name mappings (unique and <=10 chars)
             var dbfFieldMap = BuildDbfFieldMap(fields, warnings);
             var dbfFields = BuildDbfFields(fields, dbfFieldMap);
+            var rowWriter = new ShapefileDbfRowWriter(fields, dbfFieldMap);
 
             var writtenCount = 0;
             await using var enumerator = features.GetAsyncEnumerator(cancellationToken);
@@ -77,7 +78,7 @@ internal static class ShapefileExportWriter
                     var candidate = enumerator.Current;
                     if (candidate.Geometry is null || candidate.Geometry.Length == 0)
                     {
-                        SetDbfValues(prefixWriter.Fields, fields, dbfFieldMap, candidate.Attributes);
+                        rowWriter.SetValues(prefixWriter.Fields, candidate.Attributes);
                         prefixWriter.Write();
                         continue;
                     }
@@ -120,7 +121,7 @@ internal static class ShapefileExportWriter
                 {
                     shpWriter.Geometry = new GeometryEditor(firstGeometry.Factory).Edit(
                         NormalizeGeometry(firstGeometry, geometryType), ordinateLayout);
-                    SetDbfValues(shpWriter.Fields, fields, dbfFieldMap, firstFeature.Value.Attributes);
+                    rowWriter.SetValues(shpWriter.Fields, firstFeature.Value.Attributes);
                     shpWriter.Write();
                     writtenCount++;
                 }
@@ -133,7 +134,7 @@ internal static class ShapefileExportWriter
                         : null;
                     shpWriter.Geometry = geometry is null ? nullShape : new GeometryEditor(geometry.Factory).Edit(
                         NormalizeGeometry(geometry, geometryType), ordinateLayout);
-                    SetDbfValues(shpWriter.Fields, fields, dbfFieldMap, feature.Attributes);
+                    rowWriter.SetValues(shpWriter.Fields, feature.Attributes);
                     shpWriter.Write();
                     writtenCount++;
                 }
@@ -146,6 +147,7 @@ internal static class ShapefileExportWriter
             }
 
             Directory.Delete(prefixDirectory, recursive: true);
+            warnings.AddRange(rowWriter.LossWarnings());
             if (warnings.Count > 0)
             {
                 await File.WriteAllLinesAsync(Path.Join(scratchDir, "export-warnings.txt"),
@@ -258,36 +260,12 @@ internal static class ShapefileExportWriter
                     dbfFields.AddDateField(dbfName);
                     break;
                 default:
-                    dbfFields.AddCharacterField(dbfName, length: 254);
+                    dbfFields.AddCharacterField(dbfName, length: ShapefileDbfRowWriter.MaxDbfTextBytes);
                     break;
             }
         }
 
         return dbfFields.ToArray();
-    }
-
-    private static void SetDbfValues(
-        DbfFieldCollection writerFields,
-        ExportField[] fields,
-        Dictionary<string, string> dbfFieldMap,
-        ImmutableDictionary<string, object?> attributes)
-    {
-        foreach (var field in fields)
-        {
-            if (!dbfFieldMap.TryGetValue(field.Name, out var dbfName))
-            {
-                continue;
-            }
-
-            var dbfField = writerFields[dbfName];
-            if (dbfField is null)
-            {
-                continue;
-            }
-
-            attributes.TryGetValue(field.Name, out var value);
-            dbfField.Value = NormalizeDbfValue(value, field.Type);
-        }
     }
 
     private static string CreateUniqueDbfFieldName(string name, HashSet<string> usedNames)
@@ -452,44 +430,6 @@ internal static class ShapefileExportWriter
         }
 
         return baseType;
-    }
-
-    private static object? NormalizeDbfValue(object? value, ExportFieldType fieldType)
-    {
-        if (value is null or DBNull)
-            return null;
-
-        return fieldType switch
-        {
-            ExportFieldType.Boolean when value is bool b => b,
-            ExportFieldType.Boolean when value is string s &&
-                bool.TryParse(s, out var parsedBool) => parsedBool,
-            ExportFieldType.DateTime or ExportFieldType.Date => NormalizeDbfDateValue(value),
-            // An exact decimal arrives as canonical text; the DBF numeric column takes the double.
-            ExportFieldType.Double when value is string text && ExactAttributeValues.ToFiniteDouble(text) is { } number => number,
-            ExportFieldType.String
-                or ExportFieldType.Time
-                or ExportFieldType.Json
-                or ExportFieldType.Binary
-                or ExportFieldType.Uuid
-                or ExportFieldType.Unknown => Convert.ToString(value, CultureInfo.InvariantCulture),
-            _ => value
-        };
-    }
-
-    private static DateTime? NormalizeDbfDateValue(object value)
-    {
-        return value switch
-        {
-            DateTime dt => dt,
-            DateTimeOffset dto => dto.DateTime,
-            string s when DateTimeOffset.TryParse(
-                s,
-                CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal | DateTimeStyles.AllowWhiteSpaces,
-                out var dto) => dto.DateTime,
-            _ => null
-        };
     }
 }
 

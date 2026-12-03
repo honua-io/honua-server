@@ -15,6 +15,7 @@ internal sealed record ExportProgress : IOperationProgress, ICancellableOperatio
     public long TotalFeatures { get; init; }
     public long ProcessedFeatures { get; init; }
     public long OutputSizeBytes { get; init; }
+    public string? ArtifactFileId { get; init; }
     public string? DownloadUrl { get; init; }
     public DateTimeOffset StartedAt { get; init; }
     public DateTimeOffset? CompletedAt { get; init; }
