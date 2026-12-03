@@ -895,7 +895,7 @@ internal static class GeoservicesCatalogEndpoints
         try
         {
             var options = context.RequestServices.GetService<IOptions<GeocodingConfiguration>>()?.Value;
-            if (options is not { Enabled: true })
+            if (options is not { Enabled: true } || string.IsNullOrWhiteSpace(options.DefaultProvider))
             {
                 return;
             }

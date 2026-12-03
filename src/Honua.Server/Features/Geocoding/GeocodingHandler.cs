@@ -54,7 +54,7 @@ internal sealed class GeocodingHandler(
         {
             var requestedProviderName = context.Request.Query["provider"].ToString();
             var providerName = ResolveProviderName(requestedProviderName);
-            var provider = _providerRegistry.GetProvider(providerName);
+            var provider = TryGetProvider(providerName);
             if (provider == null)
             {
                 return Task.FromResult(StandardErrorHelpers.CreateBadRequest(context, "Geocoding provider not found or not configured."));
@@ -175,7 +175,7 @@ internal sealed class GeocodingHandler(
             var providerName = NormalizeProviderName(requestedProviderName);
             var resolvedProviderName = ResolveProviderName(requestedProviderName);
 
-            if (!string.IsNullOrWhiteSpace(requestedProviderName) && _providerRegistry.GetProvider(resolvedProviderName) == null)
+            if (!string.IsNullOrWhiteSpace(requestedProviderName) && TryGetProvider(resolvedProviderName) == null)
             {
                 return StandardErrorHelpers.CreateBadRequest(context, $"Geocoding provider '{requestedProviderName}' not found.");
             }
@@ -343,7 +343,7 @@ internal sealed class GeocodingHandler(
             var providerName = NormalizeProviderName(requestedProviderName);
             var resolvedProviderName = ResolveProviderName(requestedProviderName);
 
-            if (!string.IsNullOrWhiteSpace(requestedProviderName) && _providerRegistry.GetProvider(resolvedProviderName) == null)
+            if (!string.IsNullOrWhiteSpace(requestedProviderName) && TryGetProvider(resolvedProviderName) == null)
             {
                 return StandardErrorHelpers.CreateBadRequest(context, $"Geocoding provider '{requestedProviderName}' not found.");
             }
@@ -473,7 +473,7 @@ internal sealed class GeocodingHandler(
             var requestedProviderName = GetValue(values, "provider");
             var providerName = NormalizeProviderName(requestedProviderName);
             var resolvedProviderName = ResolveProviderName(requestedProviderName);
-            var provider = _providerRegistry.GetProvider(resolvedProviderName);
+            var provider = TryGetProvider(resolvedProviderName);
 
             // When the user explicitly requested a provider, validate it exists and supports the operation.
             // When using the default provider, let the coordinator handle failover to a capable provider.
@@ -592,7 +592,7 @@ internal sealed class GeocodingHandler(
         var requestedProviderName = GetValue(values, "provider");
         var providerName = ResolveProviderName(requestedProviderName);
         var resolvedProviderName = providerName;
-        var provider = _providerRegistry.GetProvider(providerName);
+        var provider = TryGetProvider(providerName);
 
         if (!string.IsNullOrWhiteSpace(requestedProviderName) && provider == null)
         {
@@ -631,7 +631,7 @@ internal sealed class GeocodingHandler(
         // provider that will actually serve the batch — the explicitly requested one, or the default
         // provider when none was named (rather than an unrelated hard-coded constant). The coordinator
         // re-checks this and the configured licensing cap as defense-in-depth before any provider work.
-        var effectiveBatchProvider = provider ?? _providerRegistry.GetProvider(resolvedProviderName);
+        var effectiveBatchProvider = provider ?? TryGetProvider(resolvedProviderName);
         var providerBatchCap = effectiveBatchProvider?.Capabilities.MaxBatchSize ?? 0;
         var maxBatchSize = providerBatchCap > 0 ? providerBatchCap : 100;
         if (queries.Count > maxBatchSize)
@@ -1067,6 +1067,9 @@ internal sealed class GeocodingHandler(
     {
         return NormalizeProviderName(providerName) ?? _options.DefaultProvider;
     }
+
+    private Honua.Geocoding.Features.Geocoding.Abstractions.IGeocodeProvider? TryGetProvider(string? providerName)
+        => string.IsNullOrWhiteSpace(providerName) ? null : _providerRegistry.GetProvider(providerName);
 
     private static bool IsFailoverEntitled(HttpContext context)
         => context.RequestServices

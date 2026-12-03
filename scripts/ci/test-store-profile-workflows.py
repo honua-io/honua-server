@@ -349,24 +349,25 @@ class StoreProfileWorkflowTests(unittest.TestCase):
         names = [step.get('name', '') for step in steps]
         rows = job['strategy']['matrix']['include']
         for row in rows:
-            self.assertEqual(row['tag_suffix'], {'jit': '', 'jit-full': '-full', 'aot': '-aot'}[row['image_key']])
+            self.assertEqual(row['tag_suffix'], {'aot': '', 'jit': '-jit', 'jit-full': '-full'}[row['image_key']])
+        build = steps[names.index('Build serving candidate by digest')]
+        self.assertIn('HONUA_INCLUDE_ORACLE=false', build['with']['build-args'])
         verify = steps[names.index('Verify serving candidate before registry publication')]
         self.assertIn('--published', verify['run'])
-        self.assertNotIn('--default-image', verify['run'], 'The old AOT size target must not gate the JIT fallback')
         self.assertLess(names.index(verify['name']), names.index('Publish verified serving architecture tags'))
         self.assertNotIn('if', verify)
         self.assertEqual(verify['env']['IMAGE_TAGS'], '${{ steps.arch_tags.outputs.tags }}')
         manifests = workflow('deploy.yml')['jobs']['publish-manifests']['strategy']['matrix']['include']
         self.assertEqual([(row['tag_suffix'], row['compatibility_alias']) for row in manifests],
-                         [('', '-jit'), ('-full', ''), ('-aot', '')])
+                         [('', '-aot'), ('-jit', ''), ('-full', '')])
         upload = steps[names.index('Upload exact published image sizes')]
         self.assertEqual(upload['if'], 'always()')
         self.assertEqual(upload['with']['if-no-files-found'], 'error')
 
-    def test_tag_release_aot_stays_optional(self):
+    def test_tag_release_aot_is_blocking_default(self):
         jobs = workflow('deploy.yml')['jobs']
-        self.assertEqual(jobs['build-and-push'].get('continue-on-error'), "${{ matrix.image_key == 'aot' }}")
-        self.assertEqual(jobs['publish-manifests'].get('continue-on-error'), "${{ matrix.tag_suffix == '-aot' }}")
+        self.assertNotIn('continue-on-error', jobs['build-and-push'])
+        self.assertNotIn('continue-on-error', jobs['publish-manifests'])
 
     def test_nightly_default_tags_and_customer_package_use_aot(self):
         nightly = workflow('nightly-container-build.yml')['jobs']
