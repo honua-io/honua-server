@@ -143,9 +143,13 @@ internal static class MapTileExportLayerResolver
             ?? resolved.Select(static layer => layer.Resource.ReadSrid()).FirstOrDefault(static srid => srid.HasValue)
             ?? Honua.Core.Features.Shared.Models.SpatialReference.WGS84.Wkid;
 
-        return [.. resolved.Select(static layer =>
-            CreateRenderLayerDescriptorFromV2(layer.StorageLayerId, true, layer.Resource.ReadGeometryType())
-                with { Resource = layer.Resource })];
+        return MapServerPaintOrder.BottomFirst(resolved
+            .Select(static layer => CreateRenderLayerDescriptorFromV2(
+                layer.StorageLayerId,
+                true,
+                layer.Resource.ReadGeometryType()) with
+            { Resource = layer.Resource })
+            .ToArray());
     }
 
     internal static bool AllPinnedLayersResolve(
