@@ -61,7 +61,7 @@ internal static class TileCachePackageEndpoints
         int? maxZoom = null,
         bool dryRun = false)
     {
-        var cancellationToken = context.RequestAborted;
+        var cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
         var maxPackageBytes = context.RequestServices.GetService<IOptions<LimitsOptions>>()?.Value.Imports.MaxTilePackageSize
             ?? DefaultMaxPackageBytes;
 
@@ -156,7 +156,7 @@ internal static class TileCachePackageEndpoints
     {
         try
         {
-            var result = await importService.ImportAsync(request, context.RequestAborted).ConfigureAwait(false);
+            var result = await importService.ImportAsync(request, TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context)).ConfigureAwait(false);
             return Results.Json(ToApiResult(result), TileCachePackageJsonContext.Default.TileCachePackageImportApiResult);
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or InvalidDataException or EndOfStreamException or IOException)

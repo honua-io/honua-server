@@ -31,20 +31,20 @@ public sealed class ImportUploadIdempotencyTests
         try
         {
             var key = Guid.NewGuid().ToString("N");
+            var client = new ImportClient(fixture.Client, key);
             var table = $"idem_up_{key[..12]}";
             var file = GeoJson(3);
 
-            using var first = await PostAsync(fixture.Client, Upload, Form("data.geojson", file, ("TableName", table)), key);
+            using var first = await client.PostAsync(Upload, Form("data.geojson", file, ("TableName", table)));
             var firstBody = await first.Content.ReadAsStringAsync();
             first.StatusCode.Should().Be(HttpStatusCode.OK, firstBody);
-            using var retry = await PostAsync(fixture.Client, Upload, Form("data.geojson", file, ("TableName", table)), key);
+            using var retry = await client.PostAsync(Upload, Form("data.geojson", file, ("TableName", table)));
 
             retry.StatusCode.Should().Be(HttpStatusCode.OK);
             (await retry.Content.ReadAsStringAsync()).Should().Be(firstBody);
             (await DurableImportTestData.CountImportedRowsAsync(fixture, table)).Should().Be(3);
 
-            using var changed = await PostAsync(
-                fixture.Client, Upload, Form("data.geojson", file, ("TableName", table), ("OverwriteExisting", "true")), key);
+            using var changed = await client.PostAsync(Upload, Form("data.geojson", file, ("TableName", table), ("OverwriteExisting", "true")));
             changed.StatusCode.Should().Be(HttpStatusCode.Conflict);
             (await DurableImportTestData.CountImportedRowsAsync(fixture, table)).Should().Be(3);
         }
@@ -62,12 +62,12 @@ public sealed class ImportUploadIdempotencyTests
         try
         {
             var key = Guid.NewGuid().ToString("N");
+            var client = new ImportClient(fixture.Client, key);
             var table = $"idem_fix_{key[..12]}";
 
-            using var refused = await PostAsync(
-                fixture.Client, Upload, Form("data.geojson", GeoJson(1), ("TableName", table), ("OverwriteExisting", "yes")), key);
+            using var refused = await client.PostAsync(Upload, Form("data.geojson", GeoJson(1), ("TableName", table), ("OverwriteExisting", "yes")));
             refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-            using var corrected = await PostAsync(fixture.Client, Upload, Form("data.geojson", GeoJson(1), ("TableName", table)), key);
+            using var corrected = await client.PostAsync(Upload, Form("data.geojson", GeoJson(1), ("TableName", table)));
 
             var body = await corrected.Content.ReadAsStringAsync();
             corrected.StatusCode.Should().Be(HttpStatusCode.OK, body);
@@ -96,12 +96,13 @@ public sealed class ImportUploadIdempotencyTests
         try
         {
             var key = Guid.NewGuid().ToString("N");
+            var client = new ImportClient(fixture.Client, key);
 
-            using var first = await PostAsync(fixture.Client, Raster, RasterForm("idem-raster"), key);
+            using var first = await client.PostAsync(Raster, RasterForm("idem-raster"));
             var firstBody = await first.Content.ReadAsStringAsync();
             first.StatusCode.Should().Be(HttpStatusCode.OK, firstBody);
-            using var retry = await PostAsync(fixture.Client, Raster, RasterForm("idem-raster"), key);
-            using var changed = await PostAsync(fixture.Client, Raster, RasterForm("other-raster"), key);
+            using var retry = await client.PostAsync(Raster, RasterForm("idem-raster"));
+            using var changed = await client.PostAsync(Raster, RasterForm("other-raster"));
 
             (await retry.Content.ReadAsStringAsync()).Should().Be(firstBody);
             changed.StatusCode.Should().Be(HttpStatusCode.Conflict);
@@ -122,13 +123,14 @@ public sealed class ImportUploadIdempotencyTests
         try
         {
             var key = Guid.NewGuid().ToString("N");
+            var client = new ImportClient(fixture.Client, key);
             var package = TileCachePackageEndpointTests.BuildCompactV2Package([(2, 5, Encoding.ASCII.GetBytes("PNGDATA"))], level: 3);
 
-            using var first = await PostAsync(fixture.Client, TilePackage + "?tilesetId=idem-demo&fileName=demo.tpkx&dryRun=true", Raw(package), key);
+            using var first = await client.PostAsync(TilePackage + "?tilesetId=idem-demo&fileName=demo.tpkx&dryRun=true", Raw(package));
             var firstBody = await first.Content.ReadAsStringAsync();
             first.StatusCode.Should().Be(HttpStatusCode.OK, firstBody);
-            using var retry = await PostAsync(fixture.Client, TilePackage + "?tilesetId=idem-demo&fileName=demo.tpkx&dryRun=true", Raw(package), key);
-            using var changed = await PostAsync(fixture.Client, TilePackage + "?tilesetId=idem-other&fileName=demo.tpkx&dryRun=true", Raw(package), key);
+            using var retry = await client.PostAsync(TilePackage + "?tilesetId=idem-demo&fileName=demo.tpkx&dryRun=true", Raw(package));
+            using var changed = await client.PostAsync(TilePackage + "?tilesetId=idem-other&fileName=demo.tpkx&dryRun=true", Raw(package));
 
             retry.StatusCode.Should().Be(HttpStatusCode.OK);
             (await retry.Content.ReadAsStringAsync()).Should().Be(firstBody);

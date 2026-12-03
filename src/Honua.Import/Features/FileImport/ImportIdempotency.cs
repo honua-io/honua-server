@@ -64,7 +64,7 @@ internal static partial class ImportIdempotency
             .ConfigureAwait(false);
         if (token is null)
         {
-            await AdminResponseWriter.WriteErrorAsync(context, InProgressMessage, StatusCodes.Status409Conflict).ConfigureAwait(false);
+            await AnswerLostReservationAsync(context, scope, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -82,6 +82,18 @@ internal static partial class ImportIdempotency
 
         await RecordOrReleaseAsync(context, scope, new CapturedImport(reservation, body)).ConfigureAwait(false);
         await context.Response.Body.WriteAsync(body, cancellationToken).ConfigureAwait(false);
+    }
+
+    // The first request may have finished between the lookup and the reservation attempt.
+    private static async Task AnswerLostReservationAsync(HttpContext context, ImportIdempotencyScope scope, CancellationToken cancellationToken)
+    {
+        if (await scope.Store.TryGetAsync(scope.Key, scope.LogUnavailable, cancellationToken).ConfigureAwait(false) is { } stored)
+        {
+            await ReplayAsync(context, scope, stored).ConfigureAwait(false);
+            return;
+        }
+
+        await AdminResponseWriter.WriteErrorAsync(context, InProgressMessage, StatusCodes.Status409Conflict).ConfigureAwait(false);
     }
 
     // Only a successful answer is kept; after a refusal or failure the key is free for a corrected retry.

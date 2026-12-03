@@ -7,26 +7,54 @@ namespace Honua.Import.FileImport;
 
 internal static partial class ImportEndpoints
 {
-    private static Task ExecuteIdempotentStagedImportAsync(
+    // The import owns the staged file once it runs; a replay or refusal never starts it, so the
+    // file is removed here instead.
+    private static async Task ExecuteIdempotentStagedImportAsync(
         HttpContext context,
         ImportExecutionRequest request,
         CancellationToken cancellationToken)
-        => ImportIdempotency.RunAsync(context, new ImportIdempotentCall
+    {
+        var importStarted = false;
+        try
         {
-            Operation = "upload",
-            ComputeFingerprint = () => ImportRequestFingerprint.ComputeAsync(
-                new ImportFingerprintSource { FilePath = request.File.LocalFilePath, Options = DescribeImportOptions(request) },
-                cancellationToken),
-            Execute = () => ExecuteStagedImportAsync(context, request, cancellationToken),
-        }, cancellationToken);
+            await ImportIdempotency.RunAsync(context, new ImportIdempotentCall
+            {
+                Operation = "upload",
+                ComputeFingerprint = () => ImportRequestFingerprint.ComputeAsync(
+                    new ImportFingerprintSource { FilePath = request.File.LocalFilePath, Options = DescribeImportOptions(request) },
+                    cancellationToken),
+                Execute = () =>
+                {
+                    importStarted = true;
+                    return ExecuteStagedImportAsync(context, request, cancellationToken);
+                },
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (!importStarted)
+            {
+                MultipartParsingHelpers.TryDeleteFile(request.File.LocalFilePath);
+            }
+        }
+    }
 
-    private static Task HandleIdempotentImportFileFromObjectStore(HttpContext context)
-        => ImportIdempotency.RunAsync(context, new ImportIdempotentCall
+    // A stored result is only replayed to a caller who may still create imports.
+    private static async Task HandleIdempotentImportFileFromObjectStore(HttpContext context)
+    {
+        if (HttpMethods.IsPost(context.Request.Method)
+            && !await AuthorizeImportMutationAsync(context, context.RequestAborted).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        await ImportIdempotency.RunAsync(context, new ImportIdempotentCall
         {
             Operation = "upload-object",
             ComputeFingerprint = () => ImportRequestFingerprint.OfJsonBodyAsync(context),
             Execute = () => HandleImportFileFromObjectStore(context),
-        }, context.RequestAborted);
+        }, context.RequestAborted).ConfigureAwait(false);
+    }
 
     private static (string Name, string? Value)[] DescribeImportOptions(ImportExecutionRequest request) =>
     [
@@ -38,6 +66,7 @@ internal static partial class ImportEndpoints
         ("targetSrid", request.TargetSrid?.ToString(CultureInfo.InvariantCulture)),
         ("datumTransformationWkid", request.DatumTransformationWkid?.ToString(CultureInfo.InvariantCulture)),
         ("datumTransformationName", request.DatumTransformationName),
+        ("csvEncoding", request.CsvEncoding),
         ("coordinateEpoch", request.CoordinateEpoch?.ToString("R", CultureInfo.InvariantCulture)),
         ("overwriteExisting", request.OverwriteExisting ? "true" : "false"),
         ("forceBackground", request.ForceBackground ? "true" : "false"),
