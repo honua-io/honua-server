@@ -18,7 +18,7 @@ public sealed class QueryEnvelopeAreaTests
         "SPHEROID[\"GRS 1980\",6378137,298.257222101]],PRIMEM[\"Greenwich\",0],UNIT[\"degree\",0.0174532925199433]]," +
         "PROJECTION[\"Lambert_Conformal_Conic_2SP\"],UNIT[\"US survey foot\",0.304800609601219]]";
 
-    private static readonly double DefaultLimitSqKm = new LimitsOptions().Query.MaxBboxAreaSqKm;
+    private const double SuggestedOperatorLimitSqKm = 100_000_000;
 
     private static readonly Dictionary<string, QueryEnvelope> _nationalExtents = new()
     {
@@ -44,28 +44,34 @@ public sealed class QueryEnvelopeAreaTests
 
     [UnitTheory]
     [MemberData(nameof(NationalExtents))]
-    public void DefaultLimit_GeographicStateAndNationalEnvelopes_AreAdmitted(string region)
+    public void SuggestedOperatorLimit_GeographicStateAndNationalEnvelopes_AreAdmitted(string region)
     {
         var area = QueryEnvelopeArea.AreaSqKm(_nationalExtents[region], SpatialReference.WGS84);
 
-        area.Should().BeLessThanOrEqualTo(DefaultLimitSqKm, region);
+        area.Should().BeLessThanOrEqualTo(SuggestedOperatorLimitSqKm, region);
     }
 
     [UnitTheory]
     [MemberData(nameof(NationalExtents))]
-    public void DefaultLimit_WebMercatorStateAndNationalEnvelopes_AreAdmitted(string region)
+    public void SuggestedOperatorLimit_WebMercatorStateAndNationalEnvelopes_AreAdmitted(string region)
     {
         var area = QueryEnvelopeArea.AreaSqKm(ToMercator(_nationalExtents[region]), SpatialReference.WebMercator);
 
-        area.Should().BeLessThanOrEqualTo(DefaultLimitSqKm, region);
+        area.Should().BeLessThanOrEqualTo(SuggestedOperatorLimitSqKm, region);
     }
 
     [UnitTest]
-    public void DefaultLimit_WholeWorldEnvelope_IsRejected()
+    public void DefaultLimit_IsOff()
+    {
+        new LimitsOptions().Query.MaxBboxAreaSqKm.Should().Be(0);
+    }
+
+    [UnitTest]
+    public void SuggestedOperatorLimit_WholeWorldEnvelope_IsRejected()
     {
         var area = QueryEnvelopeArea.AreaSqKm(new QueryEnvelope(-180, -90, 180, 90), SpatialReference.WGS84);
 
-        area.Should().BeGreaterThan(DefaultLimitSqKm);
+        area.Should().BeGreaterThan(SuggestedOperatorLimitSqKm);
     }
 
     [UnitTest]
