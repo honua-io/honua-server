@@ -47,13 +47,14 @@ internal static partial class LayerValidationHelpers
         public required MetadataV2GraphSnapshot Snapshot { get; init; }
         public required int LayerId { get; init; }
         public string? RequiredProtocol { get; init; }
+        public AuthorizationOperation Operation { get; init; }
         public required List<MetadataV2Layer> Candidates { get; init; }
     }
 
     internal static async Task<(MetadataV2Layer? Publication, MetadataV2Object? Resource, MetadataV2Service? Service, string? AmbiguityError)>
         ResolveV2TripleAsync(
             HttpContext context,
-            (MetadataV2GraphSnapshot Snapshot, int LayerId, string? RequiredProtocol) lookup,
+            (MetadataV2GraphSnapshot Snapshot, int LayerId, string? RequiredProtocol, AuthorizationOperation Operation) lookup,
             CancellationToken cancellationToken)
     {
         var tenantId = TenantScopeHelpers.ResolveRequestTenantId(context);
@@ -67,6 +68,7 @@ internal static partial class LayerValidationHelpers
                 Snapshot = lookup.Snapshot,
                 LayerId = lookup.LayerId,
                 RequiredProtocol = lookup.RequiredProtocol,
+                Operation = lookup.Operation,
                 Candidates = storageCandidates,
             };
             return await SelectStorageTripleAsync(context, storageLookup, cancellationToken).ConfigureAwait(false);
@@ -83,8 +85,8 @@ internal static partial class LayerValidationHelpers
             : await ResolveAmongReadableIndexCandidatesAsync(context, lookup, cancellationToken).ConfigureAwait(false);
     }
 
-    // When multiple distinct resources share a storage layer id, prefer one the caller may read so
-    // an admin-only resource never shadows an authorized one.
+    // When multiple distinct resources share a storage layer id, prefer one the caller can perform the requested
+    // operation on, keeping protocol preference ahead of exact layer-index preference.
     private static async Task<(MetadataV2Layer? Publication, MetadataV2Object? Resource, MetadataV2Service? Service, string? AmbiguityError)>
         SelectStorageTripleAsync(
             HttpContext context,
@@ -96,11 +98,32 @@ internal static partial class LayerValidationHelpers
             return SelectTripleFromCandidates(lookup.Snapshot, lookup.Candidates, lookup.RequiredProtocol);
         }
 
-        var readable = await FilterReadablePublicationsAsync(context, (lookup.Snapshot, lookup.Candidates), cancellationToken)
-            .ConfigureAwait(false);
-        var effective = readable.Count > 0 ? readable : lookup.Candidates;
-        var exactIndex = effective.Where(p => p.LayerIndex == lookup.LayerId).ToList();
-        return SelectTripleFromCandidates(lookup.Snapshot, exactIndex.Count > 0 ? exactIndex : effective, lookup.RequiredProtocol);
+        var accessible = await FilterAccessiblePublicationsAsync(
+            context, (lookup.Snapshot, lookup.Candidates, lookup.Operation), cancellationToken).ConfigureAwait(false);
+        var effective = accessible.Count > 0 ? accessible : lookup.Candidates;
+        var protocolMatched = FilterByRequiredProtocol(lookup.Snapshot, effective, lookup.RequiredProtocol);
+        var exactIndex = protocolMatched.Where(p => p.LayerIndex == lookup.LayerId).ToList();
+        return SelectTripleFromCandidates(
+            lookup.Snapshot,
+            exactIndex.Count > 0 ? exactIndex : protocolMatched,
+            lookup.RequiredProtocol);
+    }
+
+    private static List<MetadataV2Layer> FilterByRequiredProtocol(
+        MetadataV2GraphSnapshot snapshot,
+        List<MetadataV2Layer> candidates,
+        string? requiredProtocol)
+    {
+        if (string.IsNullOrWhiteSpace(requiredProtocol))
+        {
+            return candidates;
+        }
+
+        var matched = candidates
+            .Where(p => snapshot.Index.ServicesById.TryGetValue(p.ServiceId, out var service) &&
+                        MetadataV2ServiceProtocols.IsProtocolEnabled(service, requiredProtocol))
+            .ToList();
+        return matched.Count > 0 ? matched : candidates;
     }
 
     private static bool HasMultipleDistinctResources(List<MetadataV2Layer> candidates) =>
@@ -118,41 +141,41 @@ internal static partial class LayerValidationHelpers
         return MetadataV2TenantVisibility.IsVisibleToTenant(publication, resource, service, tenantId);
     }
 
-    // Only layers the caller may read decide whether a layer index is ambiguous, so a hidden layer is never disclosed.
+    // Only layers the caller may access decide whether a layer index is ambiguous, so a hidden layer is never disclosed.
     private static async Task<(MetadataV2Layer? Publication, MetadataV2Object? Resource, MetadataV2Service? Service, string? AmbiguityError)>
         ResolveAmongReadableIndexCandidatesAsync(
             HttpContext context,
-            (MetadataV2GraphSnapshot Snapshot, int LayerId, string? RequiredProtocol) lookup,
+            (MetadataV2GraphSnapshot Snapshot, int LayerId, string? RequiredProtocol, AuthorizationOperation Operation) lookup,
             CancellationToken cancellationToken)
     {
-        var readable = new List<MetadataV2Layer>();
+        var accessible = new List<MetadataV2Layer>();
         foreach (var candidate in lookup.Snapshot.Graph.Publications)
         {
             if (candidate.LayerIndex == lookup.LayerId
                 && lookup.Snapshot.IsRoutable(candidate)
-                && await IsReadablePublicationAsync(context, (lookup.Snapshot, candidate), cancellationToken).ConfigureAwait(false))
+                && await IsAccessiblePublicationAsync(context, (lookup.Snapshot, candidate, lookup.Operation), cancellationToken).ConfigureAwait(false))
             {
-                readable.Add(candidate);
+                accessible.Add(candidate);
             }
         }
 
-        if (readable.Count == 0)
+        if (accessible.Count == 0)
         {
             return (null, null, null, null);
         }
 
-        var ambiguity = CheckAmbiguousLayerCandidates(lookup.Snapshot, readable, (lookup.LayerId, lookup.RequiredProtocol));
+        var ambiguity = CheckAmbiguousLayerCandidates(lookup.Snapshot, accessible, (lookup.LayerId, lookup.RequiredProtocol));
         return ambiguity is not null
             ? (null, null, null, ambiguity)
-            : SelectTripleFromCandidates(lookup.Snapshot, readable, lookup.RequiredProtocol);
+            : SelectTripleFromCandidates(lookup.Snapshot, accessible, lookup.RequiredProtocol);
     }
 
-    private static async Task<bool> IsReadablePublicationAsync(
+    private static async Task<bool> IsAccessiblePublicationAsync(
         HttpContext context,
-        (MetadataV2GraphSnapshot Snapshot, MetadataV2Layer Publication) target,
+        (MetadataV2GraphSnapshot Snapshot, MetadataV2Layer Publication, AuthorizationOperation Operation) target,
         CancellationToken cancellationToken)
     {
-        var (snapshot, publication) = target;
+        var (snapshot, publication, operation) = target;
         var resource = snapshot.ResolveResource(publication);
         var service = snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var resolvedService)
             ? resolvedService
@@ -160,7 +183,7 @@ internal static partial class LayerValidationHelpers
         return resource is not null
             && TenantScopeHelpers.IsPublicationVisible(context, publication, resource, service)
             && await AccessPolicyHelpers.IsResourceAccessibleAsync(
-                context, resource, service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false);
+                context, resource, service, operation, cancellationToken).ConfigureAwait(false);
     }
 
     internal static (MetadataV2Layer? Publication, MetadataV2Object? Resource, MetadataV2Service? Service, string? AmbiguityError)
@@ -195,10 +218,10 @@ internal static partial class LayerValidationHelpers
 
     private static async Task<(MetadataV2Layer? Publication, string? AmbiguityError)> TryResolveNumericCollectionAsync(
         HttpContext context,
-        (MetadataV2GraphSnapshot Snapshot, string CollectionId, string? RequiredProtocol, Func<MetadataV2Layer, bool> IsVisible) lookup,
+        (MetadataV2GraphSnapshot Snapshot, string CollectionId, string? RequiredProtocol, Func<MetadataV2Layer, bool> IsVisible, AuthorizationOperation Operation) lookup,
         CancellationToken cancellationToken)
     {
-        var (snapshot, collectionId, requiredProtocol, isVisible) = lookup;
+        var (snapshot, collectionId, requiredProtocol, isVisible, operation) = lookup;
         if (!int.TryParse(collectionId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var numericId))
         {
             return (null, null);
@@ -212,6 +235,7 @@ internal static partial class LayerValidationHelpers
                 Snapshot = snapshot,
                 LayerId = numericId,
                 RequiredProtocol = requiredProtocol,
+                Operation = operation,
                 Candidates = storageCandidates,
             };
             var (pub, _, _, _) = await SelectStorageTripleAsync(context, storageLookup, cancellationToken).ConfigureAwait(false);
@@ -222,15 +246,15 @@ internal static partial class LayerValidationHelpers
             .Where(p => p.LayerIndex == numericId && isVisible(p))
             .ToList();
         return await ResolveNumericIndexCandidatesAsync(
-            context, (snapshot, numericId, requiredProtocol, indexCandidates), cancellationToken).ConfigureAwait(false);
+            context, (snapshot, numericId, requiredProtocol, indexCandidates, operation), cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<(MetadataV2Layer? Publication, string? AmbiguityError)> ResolveNumericIndexCandidatesAsync(
         HttpContext context,
-        (MetadataV2GraphSnapshot Snapshot, int NumericId, string? RequiredProtocol, List<MetadataV2Layer> Candidates) lookup,
+        (MetadataV2GraphSnapshot Snapshot, int NumericId, string? RequiredProtocol, List<MetadataV2Layer> Candidates, AuthorizationOperation Operation) lookup,
         CancellationToken cancellationToken)
     {
-        var (snapshot, numericId, requiredProtocol, candidates) = lookup;
+        var (snapshot, numericId, requiredProtocol, candidates, operation) = lookup;
         if (candidates.Count == 0)
         {
             return (null, null);
@@ -238,7 +262,8 @@ internal static partial class LayerValidationHelpers
 
         if (CheckAmbiguousLayerCandidates(snapshot, candidates, (numericId, requiredProtocol)) is not null)
         {
-            candidates = await FilterReadablePublicationsAsync(context, (snapshot, candidates), cancellationToken).ConfigureAwait(false);
+            candidates = await FilterAccessiblePublicationsAsync(
+                context, (snapshot, candidates, operation), cancellationToken).ConfigureAwait(false);
             if (candidates.Count == 0)
             {
                 return (null, null);
@@ -254,21 +279,21 @@ internal static partial class LayerValidationHelpers
         return (matched, null);
     }
 
-    private static async Task<List<MetadataV2Layer>> FilterReadablePublicationsAsync(
+    private static async Task<List<MetadataV2Layer>> FilterAccessiblePublicationsAsync(
         HttpContext context,
-        (MetadataV2GraphSnapshot Snapshot, List<MetadataV2Layer> Candidates) lookup,
+        (MetadataV2GraphSnapshot Snapshot, List<MetadataV2Layer> Candidates, AuthorizationOperation Operation) lookup,
         CancellationToken cancellationToken)
     {
-        var readable = new List<MetadataV2Layer>(lookup.Candidates.Count);
+        var accessible = new List<MetadataV2Layer>(lookup.Candidates.Count);
         foreach (var candidate in lookup.Candidates)
         {
-            if (await IsReadablePublicationAsync(context, (lookup.Snapshot, candidate), cancellationToken).ConfigureAwait(false))
+            if (await IsAccessiblePublicationAsync(context, (lookup.Snapshot, candidate, lookup.Operation), cancellationToken).ConfigureAwait(false))
             {
-                readable.Add(candidate);
+                accessible.Add(candidate);
             }
         }
 
-        return readable;
+        return accessible;
     }
 
     private static string? CheckAmbiguousLayerCandidates(
@@ -276,20 +301,8 @@ internal static partial class LayerValidationHelpers
         List<MetadataV2Layer> candidates,
         (int LayerId, string? RequiredProtocol) lookup)
     {
-        IReadOnlyList<MetadataV2Layer> effective = candidates;
-        if (!string.IsNullOrWhiteSpace(lookup.RequiredProtocol))
-        {
-            var protocolEnabled = candidates
-                .Where(p => snapshot.Index.ServicesById.TryGetValue(p.ServiceId, out var s) &&
-                            MetadataV2ServiceProtocols.IsProtocolEnabled(s, lookup.RequiredProtocol))
-                .ToArray();
-            if (protocolEnabled.Length > 0)
-            {
-                effective = protocolEnabled;
-            }
-        }
-
-        if (!effective.Select(static p => p.ObjectId).Distinct(StringComparer.Ordinal).Skip(1).Any())
+        var effective = FilterByRequiredProtocol(snapshot, candidates, lookup.RequiredProtocol);
+        if (!HasMultipleDistinctResources(effective))
         {
             return null;
         }
