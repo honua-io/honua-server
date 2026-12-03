@@ -77,19 +77,41 @@ public sealed class FeatureServerSpatialLimitsTests : IClassFixture<FeatureServe
         response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
+    // The limit is 10 sq km. Each geometry below covers under 10 sq km only when the CRS unit is read
+    // from the server's CRS definitions: 10,000 US survey feet squared is 9.29 sq km, 10,000 metres
+    // squared would be 100 sq km.
+    [IntegrationTheory]
+    [InlineData("geometry=6250000,1850000,6260000,1860000&geometryType=esriGeometryEnvelope&inSR=2230")]
+    [InlineData("geometry=%7B%22x%22%3A6255000%2C%22y%22%3A1855000%2C%22spatialReference%22%3A%7B%22wkid%22%3A2230%7D%7D&geometryType=esriGeometryPoint")]
+    [InlineData("geometry=500000,4000000,503000,4003000&geometryType=esriGeometryEnvelope&inSR=26915")]
+    [InlineData("geometry=500000,4000000&geometryType=esriGeometryPoint&inSR=26915")]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    public async Task Query_WithStatePlaneOrUtmGeometryWithinAreaLimit_ReturnsSuccess(string geometryParameters)
+    {
+        var content = await QueryAsync(geometryParameters);
+
+        content.Should().NotContain("\"error\"");
+    }
+
     [IntegrationTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
-    public async Task Query_WithProjectedFeetInputSridWithoutUnitMetadata_ReturnsExplicitBadRequest()
+    public async Task Query_WithStatePlaneEnvelopeOverAreaLimit_NamesTheLimitAndSetting()
+    {
+        var content = await QueryAsync("geometry=6250000,1850000,6270000,1870000&geometryType=esriGeometryEnvelope&inSR=2230");
+
+        content.Should().Contain("exceeds maximum allowed area (10.00 sq km)");
+    }
+
+    private async Task<string> QueryAsync(string geometryParameters)
     {
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query" +
-            "?geometry=0,0,10000,10000&geometryType=esriGeometryEnvelope&spatialRel=esriSpatialRelIntersects&inSR=2230&f=json");
+            $"?{geometryParameters}&spatialRel=esriSpatialRelIntersects&f=json");
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var content = await response.Content.ReadAsStringAsync();
-        content.Should().Contain("projected SRID 2230");
-        content.Should().Contain("linear units are unknown");
+        return await response.Content.ReadAsStringAsync();
     }
 }
