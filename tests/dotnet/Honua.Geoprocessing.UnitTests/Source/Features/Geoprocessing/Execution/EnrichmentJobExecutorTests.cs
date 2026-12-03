@@ -35,6 +35,9 @@ public sealed class EnrichmentJobExecutorTests
     private const int DatasetLayerId = 8;
     private const int SourceLayerId = 7;
 
+    // WGS 84 semi-major axis times pi/180: the geodesic length of one degree along the equator.
+    private const double MetersPerDegreeAtEquator = 6378137.0 * Math.PI / 180.0;
+
     [UnitTest]
     public async Task Enrich_LayerSource_CarriesFieldsAndAggregates_WithProvenanceMembers()
     {
@@ -136,9 +139,31 @@ public sealed class EnrichmentJobExecutorTests
         features.Should().ContainSingle();
         features[0].Attributes.GetOptionalValue("name").Should().Be("near");
         Convert.ToDouble(features[0].Attributes.GetOptionalValue(EnrichmentJobExecutor.NearDistanceAttribute), CultureInfo.InvariantCulture)
-            .Should().BeApproximately(3.0, 1e-9);
+            .Should().BeApproximately(3.0 * MetersPerDegreeAtEquator, 0.01, "NEAR_DIST is in metres on the ellipsoid");
         Convert.ToInt64(features[0].Attributes.GetOptionalValue(SpatialJoinSupport.JoinCountAttribute), CultureInfo.InvariantCulture)
             .Should().Be(1);
+    }
+
+    [UnitTheory]
+    [InlineData("600", 1L)]
+    [InlineData("400", 0L)]
+    public async Task Enrich_WithinDistance_ThresholdIsInMetres(string distanceMeters, long expectedJoinCount)
+    {
+        var services = DefaultServices(
+            dataset: Dataset(),
+            datasetFeatures: [PointFeature(500.0 / MetersPerDegreeAtEquator, 0, ("name", "500 m east"))],
+            sourceFeatures: [PointFeature(0, 0, ("id", 1))]);
+
+        var (status, uri) = await RunAsync(
+            services,
+            ("datasetId", DatasetId),
+            ("layerId", SourceLayerId.ToString(CultureInfo.InvariantCulture)),
+            ("method", "within-distance"),
+            ("distance", distanceMeters));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        Convert.ToInt64(ReadFeatures(uri!).Single().Attributes.GetOptionalValue(SpatialJoinSupport.JoinCountAttribute), CultureInfo.InvariantCulture)
+            .Should().Be(expectedJoinCount);
     }
 
     [UnitTest]

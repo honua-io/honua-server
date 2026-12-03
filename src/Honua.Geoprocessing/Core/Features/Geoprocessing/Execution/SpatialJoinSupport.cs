@@ -240,21 +240,25 @@ internal static class SpatialJoinSupport
     }
 
     private static bool IsWithinGeodesicMeters(NtsGeometry first, NtsGeometry second, double distanceMeters)
+        => GeodesicDistanceMeters(first, second) <= distanceMeters;
+
+    // Ellipsoidal distance between the closest points of two WGS 84 geometries; 0 when they touch.
+    internal static double GeodesicDistanceMeters(NtsGeometry first, NtsGeometry second)
     {
         if (first.Intersects(second))
         {
-            return true;
+            return 0;
         }
 
         var nearest = DistanceOp.NearestPoints(first, second);
         if (nearest is null || nearest.Length < 2)
         {
-            return false;
+            return double.PositiveInfinity;
         }
 
         var meters = GeodesicGeometryOperations.ComputeEllipsoidalDistanceMeters(
             nearest[0].Y, nearest[0].X,
             nearest[1].Y, nearest[1].X);
-        return double.IsFinite(meters) && meters <= distanceMeters;
+        return double.IsFinite(meters) ? meters : double.PositiveInfinity;
     }
 }
