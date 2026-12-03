@@ -11,9 +11,9 @@ namespace Honua.ControlPlane;
 internal enum OperationApprovalDenialReason
 {
     HumanSessionRequired,
-    SecondApproverRequired,
     EvidenceInvalid,
-    CurrentAuthority
+    CurrentAuthority,
+    SecondApproverRequired
 }
 
 internal enum OperationApprovalDecision
