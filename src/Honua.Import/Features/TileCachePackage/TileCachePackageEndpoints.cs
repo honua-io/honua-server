@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Text.Json.Serialization;
 using Honua.Core.Configuration;
 using Honua.Core.Features.TileCachePackage.Abstractions;
@@ -12,6 +13,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Honua.Core.Features.Security;
 using Honua.Core.Features.TileCachePackage.Services;
+using Honua.Import.FileImport;
 
 namespace Honua.Import.TileCachePackage;
 
@@ -109,7 +111,7 @@ internal static class TileCachePackageEndpoints
                 return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
             }
 
-            await using var package = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.None, 81920, FileOptions.SequentialScan);
+            await using var package = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, FileOptions.SequentialScan);
 
             var importRequest = new TileCachePackageImportRequest
             {
@@ -121,13 +123,31 @@ internal static class TileCachePackageEndpoints
                 DryRun = dryRun
             };
 
-            return await ExecuteImportAsync(context, importService, importRequest).ConfigureAwait(false);
+            await ImportIdempotency.RunAsync(context, new ImportIdempotentCall
+            {
+                Operation = "tile-package",
+                ComputeFingerprint = () => ImportRequestFingerprint.ComputeAsync(
+                    new ImportFingerprintSource { FilePath = tempPath, Options = DescribeOptions(importRequest) },
+                    cancellationToken),
+                Execute = async () => await (await ExecuteImportAsync(context, importService, importRequest).ConfigureAwait(false))
+                    .ExecuteAsync(context).ConfigureAwait(false),
+            }, cancellationToken).ConfigureAwait(false);
+            return Results.Empty;
         }
         finally
         {
             TryDelete(tempPath);
         }
     }
+
+    private static (string Name, string? Value)[] DescribeOptions(TileCachePackageImportRequest request) =>
+    [
+        ("fileName", request.FileName),
+        ("tilesetId", request.TilesetId),
+        ("minZoom", request.MinZoom?.ToString(CultureInfo.InvariantCulture)),
+        ("maxZoom", request.MaxZoom?.ToString(CultureInfo.InvariantCulture)),
+        ("dryRun", request.DryRun ? "true" : "false"),
+    ];
 
     private static async Task<IResult> ExecuteImportAsync(
         HttpContext context,

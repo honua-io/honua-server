@@ -146,7 +146,7 @@ internal static partial class ImportEndpoints
 
         var uploadObject = BindImportOperation(definitions, "admin.import.upload-object");
         _ = AdminHttpOperationBinding.ApplyOperationMetadata(
-            group.MapMethods(uploadObject.RoutePattern, uploadObject.Methods, HandleImportFileFromObjectStore), uploadObject.Definition)
+            group.MapMethods(uploadObject.RoutePattern, uploadObject.Methods, HandleIdempotentImportFileFromObjectStore), uploadObject.Definition)
             .WithSummary("Import geospatial data from an allow-listed s3 object using the host identity");
         _ = group.MapMethods(uploadObject.RoutePattern, NonPostMethods, HandlePostMethodNotAllowed)
             .WithName("ImportFileFromObjectStoreV1MethodNotAllowed")
@@ -354,7 +354,7 @@ internal static partial class ImportEndpoints
 
         try
         {
-            await ExecuteStagedImportAsync(context, parseResult.Request!, cancellationToken);
+            await ExecuteIdempotentStagedImportAsync(context, parseResult.Request!, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

@@ -167,7 +167,7 @@ public sealed class TileCachePackageEndpointTests : IAsyncLifetime
         return resourceId!;
     }
 
-    private static byte[] BuildCompactV2Package((int Row, int Col, byte[] Bytes)[] tiles, int level)
+    internal static byte[] BuildCompactV2Package((int Row, int Col, byte[] Bytes)[] tiles, int level)
     {
         using var buffer = new MemoryStream();
         using (var archive = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
