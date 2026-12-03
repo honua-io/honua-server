@@ -38,7 +38,7 @@ internal static partial class EmbedPolicyEndpoints
             // authoritative gate enforced inside the handlers. Without this dedicated policy
             // the global ProductionCors rejects the preflight before the handler runs.
             .RequireCors(CorsConfiguration.EmbedPolicy)
-            // NoCache is required (SEC-20): the policy response is a function of the
+            // NoCache is required: the policy response is a function of the
             // embed key in X-Honua-Embed-Key (or ?key=) and of the request Origin, not
             // of the request URL, and every request must re-run the origin check, the
             // rate accounting and the key revocation check inside the handler. The

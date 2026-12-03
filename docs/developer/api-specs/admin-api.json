@@ -55682,6 +55682,31 @@
           }
         }
       },
+      "DiscoveryContactPoint": {
+        "type": "object",
+        "nullable": true,
+        "properties": {
+          "name": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 256
+          },
+          "email": {
+            "type": "string",
+            "nullable": true
+          },
+          "url": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2048
+          },
+          "phone": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 64
+          }
+        }
+      },
       "DiscoveryMetadataUpdateRequest": {
         "type": "object",
         "required": [
@@ -55711,6 +55736,40 @@
               "minLength": 1,
               "maxLength": 256
             }
+          },
+          "license": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 256,
+            "description": "Canonical SPDX license expression or 'proprietary'. Omit to preserve the stored value; send an empty string to clear."
+          },
+          "attribution": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 512,
+            "description": "Attribution text. Omit to preserve the stored value; send an empty string to clear."
+          },
+          "publisher": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 256,
+            "description": "Publisher organization or steward name. Omit to preserve the stored value; send an empty string to clear."
+          },
+          "contactPoint": {
+            "$ref": "#/components/schemas/DiscoveryContactPoint",
+            "description": "Contact point published in capabilities documents. Omit to preserve the stored value; send an empty object {} to clear."
+          },
+          "fees": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 4096,
+            "description": "Fees statement published in OGC capabilities documents. Omit to preserve the stored value; send an empty string to clear."
+          },
+          "accessConstraints": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 4096,
+            "description": "Access constraints statement published in OGC capabilities documents. Omit to preserve the stored value; send an empty string to clear."
           }
         }
       },
@@ -55750,6 +55809,29 @@
             "items": {
               "type": "string"
             }
+          },
+          "license": {
+            "type": "string",
+            "nullable": true
+          },
+          "attribution": {
+            "type": "string",
+            "nullable": true
+          },
+          "publisher": {
+            "type": "string",
+            "nullable": true
+          },
+          "contactPoint": {
+            "$ref": "#/components/schemas/DiscoveryContactPoint"
+          },
+          "fees": {
+            "type": "string",
+            "nullable": true
+          },
+          "accessConstraints": {
+            "type": "string",
+            "nullable": true
           },
           "affectedPublications": {
             "type": "array",

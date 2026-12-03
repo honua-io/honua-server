@@ -135,7 +135,7 @@ internal static class MetadataV2DescriptiveValidation
         }
     }
 
-    private static void RequireStatement(List<string> errors, string field, string? value)
+    internal static void RequireStatement(List<string> errors, string field, string? value)
     {
         if (value is { Length: > MaxStatementLength } || (value is not null && value.Any(IsDisallowedControl)))
         {

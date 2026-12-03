@@ -112,7 +112,7 @@ internal static class McpEndpointExtensions
         var logger = context.RequestServices.GetRequiredService<ILogger<McpDataAccessSurface>>();
         var options = context.RequestServices.GetRequiredService<IOptions<McpOptions>>().Value;
 
-        // SEC-18: bound the body before parsing so an oversized request is refused
+        // Bound the body before parsing so an oversized request is refused
         // without buffering it whole.
         var maxBodyBytes = ResolveMaxRequestBodyBytes(options);
         var body = await ReadBoundedBodyAsync(context.Request, maxBodyBytes, cancellationToken).ConfigureAwait(false);
@@ -589,7 +589,7 @@ internal static class McpEndpointExtensions
             return;
         }
 
-        // SEC-18: bound the batch before dispatching any element, so one request
+        // Bound the batch before dispatching any element, so one request
         // cannot fan out into an unbounded run of serial dispatches. The batch as a
         // whole is refused, so no element's id is echoed.
         var maxBatchSize = Math.Max(1, options.MaxBatchSize);

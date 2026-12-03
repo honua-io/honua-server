@@ -27,7 +27,7 @@ internal static class SharingOAuth2Endpoints
 
         var oauthGroup = endpoints.MapGroup(string.Empty)
             .WithMetadata(TenantIndependentControlPlaneMetadata.Instance, CredentialResponseCacheMetadata.Instance)
-            // NoCache is required (SEC-20): every route in this group either issues or
+            // NoCache is required: every route in this group either issues or
             // consumes a caller-bound credential, so none of the responses is a pure
             // function of the request URL the shared output cache keys on.
             .CacheOutput(static policy => policy.NoCache());

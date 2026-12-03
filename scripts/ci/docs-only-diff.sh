@@ -286,11 +286,9 @@ REFERENCE_ONLY = {
         ("existence", "asserts File.Exists(AGENTS.md)"),
     ("docs", "tests/dotnet/Honua.Ai.Tests/Source/McpToolRosterDriftTests.cs"):
         ("existence", "GitHead uses docs as WorkingDirectory; roster reads retain their docs/gis/data references"),
-    ("docs/internal", "tests/dotnet/Honua.Architecture.SourceTests/AuditCoverageMatrixDriftTests.cs"):
-        ("mention", "assertion-message text; the document it reads keeps its own literal"),
     ("README.md", "scripts/ci/fixtures/validate-affected-shards.py"):
         ("mention", "a synthetic changed path handed to the shard selector, never opened"),
-    ("docs/internal/ci/gate-model.md", "scripts/ci/fixtures/validate-affected-shards.py"):
+    ("docs/index.md", "scripts/ci/fixtures/validate-affected-shards.py"):
         ("mention", "a synthetic changed path handed to the shard selector, never opened"),
 }
 
