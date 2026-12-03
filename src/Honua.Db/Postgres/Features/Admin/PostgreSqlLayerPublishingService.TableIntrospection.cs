@@ -392,7 +392,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 break;
             }
 
-            builder.Append(rune.ToString());
+            builder.Append(rune);
         }
 
         return builder.Append(suffix).ToString();

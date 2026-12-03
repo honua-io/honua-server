@@ -46,7 +46,7 @@ public static class SqlIdentifier
 
             if (IsIdentifierPart(rune))
             {
-                builder.Append(rune.ToString());
+                builder.Append(rune);
             }
             else
             {

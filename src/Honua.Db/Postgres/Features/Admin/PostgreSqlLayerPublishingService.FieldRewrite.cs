@@ -157,7 +157,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 field.Length,
                 field.Nullable,
                 field.Description,
-                Domain: field.Domain) { SourceColumn = field.SourceColumn })
+                Domain: field.Domain)
+            { SourceColumn = field.SourceColumn })
             .ToList();
 
         var display = resource.Display;
