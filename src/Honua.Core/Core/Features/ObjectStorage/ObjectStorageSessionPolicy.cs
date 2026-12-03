@@ -8,18 +8,21 @@ namespace Honua.Core.Features.ObjectStorage;
 
 // The inline policy passed with every AssumeRole. The effective session is the intersection of the
 // customer role and this document, so a role broader than one bucket prefix is still read-only on it.
+// kms:Decrypt lets the session read objects encrypted with a customer managed key (SSE-KMS): only through
+// S3 in the bucket's region and only for this bucket's objects; the role must still be allowed the key.
 public static class ObjectStorageSessionPolicy
 {
     public const int DurationSeconds = 900;
 
-    public static string Build(string bucket, string prefix)
+    public static string Build(ObjectStorageConnection connection)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(bucket);
-        ArgumentNullException.ThrowIfNull(prefix);
+        ArgumentNullException.ThrowIfNull(connection);
+        var (bucket, prefix, region) = (connection.Bucket, connection.Prefix, connection.Region);
         if (!ObjectStoragePolicy.IsValidBucketName(bucket)
-            || !string.Equals(ObjectStoragePolicy.NormalizePrefix(prefix), prefix, StringComparison.Ordinal))
+            || !string.Equals(ObjectStoragePolicy.NormalizePrefix(prefix), prefix, StringComparison.Ordinal)
+            || !ObjectStoragePolicy.IsKnownRegion(region))
         {
-            throw new ArgumentException("The bucket or prefix is not a validated connection value.", nameof(bucket));
+            throw new ArgumentException("The bucket, prefix or region is not a validated connection value.", nameof(connection));
         }
 
         using var buffer = new MemoryStream();
@@ -32,6 +35,7 @@ public static class ObjectStorageSessionPolicy
             WriteListStatement(writer, bucket, prefix);
             WriteStatement(writer, new Statement("BucketLocation", "s3:GetBucketLocation", $"arn:aws:s3:::{bucket}"));
             WriteStatement(writer, new Statement("BucketRequestPayment", "s3:GetBucketRequestPayment", $"arn:aws:s3:::{bucket}"));
+            WriteDecryptStatement(writer, connection);
             writer.WriteEndArray();
             writer.WriteEndObject();
         }
@@ -62,6 +66,28 @@ public static class ObjectStorageSessionPolicy
         writer.WriteStartObject("StringLike");
         writer.WriteStartArray("s3:prefix");
         writer.WriteStringValue(prefix + "*");
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+        writer.WriteEndObject();
+        writer.WriteEndObject();
+    }
+
+    // S3 binds the object ARN as the encryption context, or the bucket ARN when the bucket uses an S3 Bucket Key.
+    private static void WriteDecryptStatement(Utf8JsonWriter writer, ObjectStorageConnection connection)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("Sid", "DecryptObjectsThroughS3");
+        writer.WriteString("Effect", "Allow");
+        writer.WriteString("Action", "kms:Decrypt");
+        writer.WriteString("Resource", $"arn:aws:kms:{connection.Region}:*:key/*");
+        writer.WriteStartObject("Condition");
+        writer.WriteStartObject("StringEquals");
+        writer.WriteString("kms:ViaService", $"s3.{connection.Region}.amazonaws.com");
+        writer.WriteEndObject();
+        writer.WriteStartObject("StringLike");
+        writer.WriteStartArray("kms:EncryptionContext:aws:s3:arn");
+        writer.WriteStringValue($"arn:aws:s3:::{connection.Bucket}");
+        writer.WriteStringValue($"arn:aws:s3:::{connection.Bucket}/{connection.Prefix}*");
         writer.WriteEndArray();
         writer.WriteEndObject();
         writer.WriteEndObject();

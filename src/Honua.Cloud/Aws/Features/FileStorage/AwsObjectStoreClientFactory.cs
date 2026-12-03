@@ -82,7 +82,7 @@ internal sealed partial class AwsObjectStoreClientFactory : IDisposable
             RoleSessionName = RoleSessionName,
             ExternalId = connection.ExternalId,
             DurationSeconds = ObjectStorageSessionPolicy.DurationSeconds,
-            Policy = ObjectStorageSessionPolicy.Build(connection.Bucket, connection.Prefix),
+            Policy = ObjectStorageSessionPolicy.Build(connection),
         };
     }
 
@@ -278,4 +278,14 @@ internal static class AwsObjectStoreErrors
     public static bool IsRequesterPaysSignal(AmazonS3Exception exception)
         => exception.Message.Contains("RequestPayer", StringComparison.OrdinalIgnoreCase)
            || exception.Message.Contains("requester pays", StringComparison.OrdinalIgnoreCase);
+
+    // S3 reports a KMS refusal on an SSE-KMS object as AccessDenied naming the KMS action, or as a KMS error code.
+    public static bool IsKmsDenial(AmazonS3Exception exception)
+        => exception.Message.Contains("kms", StringComparison.OrdinalIgnoreCase)
+           || exception.ErrorCode?.StartsWith("KMS", StringComparison.OrdinalIgnoreCase) == true;
+
+    public static string ReadDenialCause(AmazonS3Exception exception)
+        => IsKmsDenial(exception)
+            ? "The objects are encrypted with a KMS key the connection role cannot use: allow kms:Decrypt on that key in the role and the key policy."
+            : "S3 refused the read: allow s3:GetObject on the connection prefix in the role and the bucket policy.";
 }

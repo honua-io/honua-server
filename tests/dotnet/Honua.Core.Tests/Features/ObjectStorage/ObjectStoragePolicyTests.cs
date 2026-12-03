@@ -150,7 +150,7 @@ public sealed class ObjectStoragePolicyTests
     [Fact]
     public void SessionPolicy_IsReadOnlyOnTheBucketPrefix()
     {
-        using var policy = JsonDocument.Parse(ObjectStorageSessionPolicy.Build("customer-imports", "parcels/"));
+        using var policy = JsonDocument.Parse(ObjectStorageSessionPolicy.Build(ImportsConnection("parcels/")));
 
         var statements = policy.RootElement.GetProperty("Statement").EnumerateArray().ToArray();
         statements.Select(statement => statement.GetProperty("Effect").GetString()).Should().AllBe("Allow");
@@ -160,7 +160,8 @@ public sealed class ObjectStoragePolicyTests
         list.GetProperty("Resource").GetString().Should().Be("arn:aws:s3:::customer-imports");
         list.GetProperty("Condition").GetProperty("StringLike").GetProperty("s3:prefix")[0].GetString().Should().Be("parcels/*");
         statements.Select(statement => statement.GetProperty("Action").GetString())
-            .Should().NotContain(action => action!.Contains("Put", StringComparison.Ordinal) || action.Contains("Delete", StringComparison.Ordinal));
+            .Should().NotContain(action => action!.Contains("Put", StringComparison.Ordinal) || action.Contains("Delete", StringComparison.Ordinal)
+                || action.Contains("GenerateDataKey", StringComparison.Ordinal) || action.Contains("Encrypt", StringComparison.Ordinal));
         ObjectStorageSessionPolicy.DurationSeconds.Should().Be(900);
     }
 
@@ -168,8 +169,19 @@ public sealed class ObjectStoragePolicyTests
     [Fact]
     public void SessionPolicy_RefusesUnvalidatedValues()
     {
-        var act = () => ObjectStorageSessionPolicy.Build("customer-imports", "parcels/*");
+        var badPrefix = () => ObjectStorageSessionPolicy.Build(ImportsConnection("parcels/*"));
+        var badRegion = () => ObjectStorageSessionPolicy.Build(ImportsConnection("parcels/") with { Region = "mars-1" });
 
-        act.Should().Throw<ArgumentException>();
+        badPrefix.Should().Throw<ArgumentException>();
+        badRegion.Should().Throw<ArgumentException>();
     }
+
+    private static ObjectStorageConnection ImportsConnection(string prefix) => new()
+    {
+        Id = Guid.Empty,
+        Name = "imports",
+        Bucket = "customer-imports",
+        Prefix = prefix,
+        Region = "us-east-1",
+    };
 }
