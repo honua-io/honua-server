@@ -423,7 +423,7 @@ public static class SharingRestEndpoints
                 AcceptMissingReferer: clientType == PortalTokenClientType.Referer,
                 // Carry the verified credential so the issuer clamps this token's lifetime to
                 // that credential's own expiry and re-checks it on every restore, instead of
-                // leaving the token valid after the credential is no longer valid.
+                // leaving the token valid after the credential expires or is revoked.
                 Source: verified.Source)
             {
                 RolesDependOnlyOnRoleClaimSelection = verified.RolesDependOnlyOnRoleClaimSelection,
