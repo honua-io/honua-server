@@ -205,30 +205,22 @@ internal static class FileGdbReader
 
         using (catalogReader)
         {
-            // Find field indices for "Name" in the catalog.
-            var nameFieldIndex = -1;
-            for (var i = 0; i < catalogReader.Fields.Count; i++)
-            {
-                if (string.Equals(catalogReader.Fields[i].Name, "Name", StringComparison.OrdinalIgnoreCase))
-                {
-                    nameFieldIndex = i;
-                    break;
-                }
-            }
-
-            if (nameFieldIndex < 0)
+            var nameField = catalogReader.Fields.FirstOrDefault(
+                field => string.Equals(field.Name, "Name", StringComparison.OrdinalIgnoreCase));
+            var objectIdField = catalogReader.Fields.FirstOrDefault(field => field.FieldType == GdbFieldType.ObjectId);
+            if (nameField is null || objectIdField is null)
             {
                 return [];
             }
 
-            // The row's ObjectID (1-based) maps to filename a{objectId:08x}.gdbtable.
-            var objectId = 0;
+            // A catalog row's ObjectID names its data file a{objectId:x8}.gdbtable. Deleted rows leave
+            // gaps in the ObjectIDs, so the id must come from the row, not from a count of rows read.
             foreach (var row in catalogReader.ReadRows())
             {
-                objectId++;
-
-                if (!row.TryGetValue(catalogReader.Fields[nameFieldIndex].Name, out var nameObj) ||
-                    nameObj is not string tableName)
+                if (!row.TryGetValue(nameField.Name, out var nameObj) ||
+                    nameObj is not string tableName ||
+                    !row.TryGetValue(objectIdField.Name, out var objectIdObj) ||
+                    objectIdObj is not int objectId)
                 {
                     continue;
                 }

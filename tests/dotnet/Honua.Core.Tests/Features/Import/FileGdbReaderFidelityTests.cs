@@ -81,6 +81,31 @@ public sealed class FileGdbReaderFidelityTests
             .WithMessage("*feature class 'multipatch'*multipatch (3D surface) geometry*");
     }
 
+    [UnitTest]
+    public async Task DiscoverLayers_CatalogRowDeletedBeforeFeatureClasses_PairsEachNameWithItsOwnFile()
+    {
+        using var gdb = ExtractedGdb.Open();
+        var before = FileGdbReader.DiscoverLayers(gdb.Path);
+        var multipointFile = before.Single(layer => layer.Name == "multipoint").FileNumber;
+        var linestringFile = before.Single(layer => layer.Name == "linestring").FileNumber;
+
+        gdb.DeleteFeatureClass(before.Single(layer => layer.Name == "point").FileNumber);
+        var after = FileGdbReader.DiscoverLayers(gdb.Path);
+
+        after.Should().NotContain(layer => layer.Name == "point");
+        after.Single(layer => layer.Name == "multipoint").FileNumber.Should().Be(multipointFile);
+        var linestring = after.Single(layer => layer.Name == "linestring");
+        linestring.FileNumber.Should().Be(linestringFile);
+        var geometryTypes = new HashSet<string>();
+        await foreach (var feature in FileGdbReader.ReadLayerStreamingAsync(gdb.Path, linestring, CancellationToken.None))
+        {
+            geometryTypes.Add(feature.Geometry?.GeometryType ?? "none");
+        }
+
+        geometryTypes.Should().Contain(type => type.EndsWith(nameof(LineString), StringComparison.Ordinal))
+            .And.NotContain(nameof(MultiPoint));
+    }
+
     private static byte[] Blob(uint typeCode, byte[] body)
     {
         var blob = new List<byte>();
@@ -115,6 +140,21 @@ public sealed class FileGdbReaderFidelityTests
                 System.IO.Path.Join(AppContext.BaseDirectory, "Features", "Import", "Fixtures", "testopenfilegdb.gdb.zip"),
                 root);
             return new ExtractedGdb(root);
+        }
+
+        // Models a feature class deleted in ArcGIS: its catalog row is marked deleted in the
+        // index and its data files are gone, while later tables keep their file numbers.
+        public void DeleteFeatureClass(int catalogObjectId)
+        {
+            var indexPath = System.IO.Path.Join(Path, "a00000001.gdbtablx");
+            var index = File.ReadAllBytes(indexPath);
+            var entrySize = BitConverter.ToInt32(index, 12);
+            Array.Clear(index, 16 + ((catalogObjectId - 1) * entrySize), entrySize);
+            File.WriteAllBytes(indexPath, index);
+            foreach (var file in Directory.GetFiles(Path, $"a{catalogObjectId:x8}.*"))
+            {
+                File.Delete(file);
+            }
         }
 
         public void Dispose() => Directory.Delete(_root, recursive: true);
