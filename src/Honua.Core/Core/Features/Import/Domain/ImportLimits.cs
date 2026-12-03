@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Configuration;
+using Honua.Core.Features.FileImport.Domain;
 
 namespace Honua.Core.Features.Import.Domain;
 
@@ -56,6 +57,11 @@ public sealed record ImportLimits
     public int MaxBackgroundJobQueueDepth { get; init; } = 16;
 
     public bool SkipInvalidGeometry { get; init; } = true;
+
+    // GeoServices JSON and WKB readers parse the whole source in memory; every other reader streams.
+    public bool FitsInMemoryBoundReader(SupportedFileFormat format, long sizeBytes)
+        => format is not (SupportedFileFormat.GeoServicesJson or SupportedFileFormat.Wkb)
+            || sizeBytes <= MaxMemoryBytes;
 
     public static ImportLimits Default => new();
 

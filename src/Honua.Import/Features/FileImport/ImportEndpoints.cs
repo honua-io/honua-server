@@ -338,11 +338,10 @@ internal static partial class ImportEndpoints
 
         IFileImportService importService = context.RequestServices.GetRequiredService<IFileImportService>();
         var securityOptions = context.RequestServices.GetRequiredService<IOptions<FileUploadSecurityOptions>>();
-        var maxFileSizeBytes = Math.Max(importService.Limits.BackgroundJobThresholdBytes, importService.Limits.MaxMemoryBytes);
         var parseResult = await ParseMultipartImportUploadAsync(
             context,
             importService,
-            maxFileSizeBytes,
+            ResolveMaxImportBytes(context.RequestServices),
             securityOptions.Value.MaxSecurityScanSizeBytes,
             cancellationToken);
 
@@ -556,13 +555,12 @@ internal static partial class ImportEndpoints
 
         IFileImportService importService = context.RequestServices.GetRequiredService<IFileImportService>();
         var securityOptions = context.RequestServices.GetRequiredService<IOptions<FileUploadSecurityOptions>>();
-        var maxFileSizeBytes = Math.Max(importService.Limits.BackgroundJobThresholdBytes, importService.Limits.MaxMemoryBytes);
         var staged = await DownloadRemoteImportSourceAsync(
             context,
             request.SourceUrl,
             request.FileName,
             importService,
-            maxFileSizeBytes,
+            ResolveMaxImportBytes(context.RequestServices),
             securityOptions.Value.MaxSecurityScanSizeBytes,
             cancellationToken);
 
@@ -1143,6 +1141,11 @@ internal static partial class ImportEndpoints
 
             return MultipartImportParseResult.Success(request);
         }
+        catch (Exception ex) when (ex is ImportSourceRejectedException or IOException)
+        {
+            MultipartParsingHelpers.TryDeleteFile(stagedFile?.LocalFilePath);
+            return RejectedUpload(ex);
+        }
         catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or ArgumentException)
         {
             MultipartParsingHelpers.TryDeleteFile(stagedFile?.LocalFilePath);
@@ -1224,6 +1227,10 @@ internal static partial class ImportEndpoints
                 cancellationToken);
             return RemoteImportDownloadResult.Success(stagedFile);
         }
+        catch (ImportSourceRejectedException ex)
+        {
+            return RemoteImportDownloadResult.Failure(ex.Message, ex.StatusCode);
+        }
         catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or ArgumentException)
         {
             return RemoteImportDownloadResult.Failure(
@@ -1245,13 +1252,22 @@ internal static partial class ImportEndpoints
         var extension = Path.GetExtension(safeFileName);
         if (string.Equals(extension, ".shp", StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidDataException("Shapefile uploads must be a .zip containing .shp and .dbf files.");
+            throw new ImportSourceRejectedException("Shapefile uploads must be a .zip containing .shp and .dbf files.");
         }
 
         var tempFilePath = CreateStagedImportFilePath(safeFileName);
         try
         {
-            var sizeBytes = await MultipartParsingHelpers.CopyStreamToTempFileAsync(sourceStream, tempFilePath, maxFileSizeBytes, cancellationToken);
+            long sizeBytes;
+            try
+            {
+                sizeBytes = await MultipartParsingHelpers.CopyStreamToTempFileAsync(sourceStream, tempFilePath, maxFileSizeBytes, cancellationToken);
+            }
+            catch (InvalidDataException sizeExceeded)
+            {
+                throw ImportSourceRejectedException.TooLarge(sizeExceeded.Message);
+            }
+
             var validation = await FileUploadSecurity.ValidateFileAsync(
                 safeFileName,
                 string.IsNullOrWhiteSpace(contentType) ? "application/octet-stream" : contentType,
@@ -1262,14 +1278,10 @@ internal static partial class ImportEndpoints
                 cancellationToken);
             if (!validation.IsValid)
             {
-                throw new InvalidDataException(validation.ErrorMessage ?? "File validation failed.");
+                throw new ImportSourceRejectedException(validation.ErrorMessage ?? "File validation failed.");
             }
 
-            SupportedFileFormat? format = importService.DetectFormat(safeFileName);
-            if (format == null)
-            {
-                throw new NotSupportedException($"Unsupported file format: {Path.GetExtension(safeFileName)}");
-            }
+            EnsureReadableFormat(importService, safeFileName, sizeBytes);
 
             return new StagedImportFile
             {
@@ -1315,7 +1327,7 @@ internal static partial class ImportEndpoints
     {
         if (!fields.TryGetValue(fieldName, out var value) || string.IsNullOrWhiteSpace(value)) return null;
         if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)) return parsed;
-        throw new ArgumentException("The coordinate-system code must be an integer.");
+        throw new ImportSourceRejectedException("The coordinate-system code must be an integer.");
     }
 
     private static int? ParseDatumTransformationWkid(Dictionary<string, string> fields)
@@ -1327,7 +1339,7 @@ internal static partial class ImportEndpoints
 
         if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var wkid) || wkid <= 0)
         {
-            throw new ArgumentException("DatumTransformationWkid must be a positive integer.");
+            throw new ImportSourceRejectedException("DatumTransformationWkid must be a positive integer.");
         }
 
         return wkid;
@@ -1342,7 +1354,7 @@ internal static partial class ImportEndpoints
 
         if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var epoch) || !double.IsFinite(epoch))
         {
-            throw new ArgumentException("coordinateEpoch must be a finite decimal year.");
+            throw new ImportSourceRejectedException("coordinateEpoch must be a finite decimal year.");
         }
 
         return epoch;
@@ -1358,7 +1370,7 @@ internal static partial class ImportEndpoints
         var trimmed = value.Trim();
         if (trimmed.Length > 128 || trimmed.Any(static ch => !(char.IsLetterOrDigit(ch) || ch is '-' or '_' or '.' or ':')))
         {
-            throw new ArgumentException("UploadId contains invalid characters.");
+            throw new ImportSourceRejectedException("UploadId contains invalid characters.");
         }
 
         return trimmed;
