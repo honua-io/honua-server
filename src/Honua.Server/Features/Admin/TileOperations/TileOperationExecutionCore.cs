@@ -1053,7 +1053,7 @@ internal sealed partial class TileOperationExecutionCore
 
     private TileCoordinateSelection BuildTileCoordinates(TileOperationStartRequest request)
     {
-        var maxTiles = Math.Clamp(request.MaxTiles ?? 500, 1, _maxTilesCeiling);
+        var maxTiles = EffectiveMaxTiles(request);
         var minZoom = Math.Clamp(request.MinZoom ?? _tileLimits.MinTileZoom, _tileLimits.MinTileZoom, _tileLimits.MaxTileZoom);
         var maxZoom = Math.Clamp(request.MaxZoom ?? minZoom, minZoom, _tileLimits.MaxTileZoom);
 
@@ -1193,14 +1193,17 @@ internal sealed partial class TileOperationExecutionCore
     private static double TileYToLatitude(int y, int matrixSize)
         => Math.Atan(Math.Sinh(Math.PI * (1.0 - (2.0 * y / matrixSize)))) * 180.0 / Math.PI;
 
-    private static int LonToTileX(double lon, int z, int n)
+    private int EffectiveMaxTiles(TileOperationStartRequest request)
+        => Math.Clamp(request.MaxTiles ?? 500, 1, _maxTilesCeiling);
+
+    internal static int LonToTileX(double lon, int z, int n)
     {
         var clampedLon = Math.Clamp(lon, -180d, 180d);
         var x = (int)Math.Floor((clampedLon + 180d) / 360d * n);
         return Math.Clamp(x, 0, n - 1);
     }
 
-    private static int LatToTileY(double lat, int z, int n)
+    internal static int LatToTileY(double lat, int z, int n)
     {
         var clampedLat = Math.Clamp(lat, -SpatialConstants.WebMercatorMaxLatitude, SpatialConstants.WebMercatorMaxLatitude);
         var latRad = clampedLat * Math.PI / 180d;

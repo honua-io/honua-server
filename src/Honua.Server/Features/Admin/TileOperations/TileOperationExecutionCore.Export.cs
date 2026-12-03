@@ -108,7 +108,7 @@ internal sealed partial class TileOperationExecutionCore
         var parquet = capture.EncodeGeoParquet(context.Source.Resource, context.Fields, limits, extensions);
         var inputs = new PMTilesBuildInputs(extensions, [.. context.Fields.Hidden, .. capture.UndeclaredAttributes], UnbudgetedTileLimits());
         var build = await BuildPMTilesArchiveAsync(
-            TileCacheExecutionSpecBuilder.ExportOperation, progress, request with { Bbox = capture.Bounds },
+            TileCacheExecutionSpecBuilder.ExportOperation, progress, CapturedTileRequest(request, capture.Bounds),
             request.LayerId.Value, tileSources, graphProvider, inputs, cancellationToken).ConfigureAwait(false);
         if (!build.HasArchive)
         {
@@ -226,6 +226,17 @@ internal sealed partial class TileOperationExecutionCore
             throw new ExportException(
                 "This export id already exports a different layer; choose another export id.");
         }
+    }
+
+    private TileOperationStartRequest CapturedTileRequest(TileOperationStartRequest request, double[] bounds)
+    {
+        var (minZoom, maxZoom) = ExportZoomDefaults.Complete(request.MinZoom, request.MaxZoom, new ExportZoomInputs
+        {
+            Bounds = bounds,
+            MaxTiles = EffectiveMaxTiles(request),
+            Zooms = new ExportZoomBounds(_tileLimits.MinTileZoom, _tileLimits.MaxTileZoom)
+        });
+        return request with { Bbox = bounds, MinZoom = minZoom, MaxZoom = maxZoom };
     }
 
     private static ImmutableDictionary<string, string> ExportMetadata(ExportVersionRun run)
