@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Configuration;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.MultiTenancy;
@@ -135,7 +136,9 @@ internal static class TileOperationsEndpoints
             return StandardErrorHelpers.CreateNotFound(context, $"Tile job '{jobId}' not found.");
         }
 
-        return Results.Json(progress, TileOperationsJsonContext.Default.TileOperationProgress);
+        var signed = await ProgressDownloadLinks.SignAsync(
+            context.RequestServices.GetService<ICloudFileStorage>(), progress, cancellationToken).ConfigureAwait(false);
+        return Results.Json(signed, TileOperationsJsonContext.Default.TileOperationProgress);
     }
 
     private static async Task<IResult> HandleListJobs(
@@ -145,12 +148,13 @@ internal static class TileOperationsEndpoints
     {
         var jobService = context.RequestServices.GetRequiredService<ITileCacheJobService>();
         var listed = await jobService.ListAsync(activeOnly ? TileOperationListScope.Active : TileOperationListScope.All, cancellationToken).ConfigureAwait(false);
+        var signer = context.RequestServices.GetService<ICloudFileStorage>();
         var jobs = new List<TileOperationProgress>(listed.Count);
         foreach (var job in listed)
         {
             if (await OperationTenantAuthorization.CanAccessJobAsync(context, job.JobId, cancellationToken).ConfigureAwait(false))
             {
-                jobs.Add(job);
+                jobs.Add(await ProgressDownloadLinks.SignAsync(signer, job, cancellationToken).ConfigureAwait(false));
             }
         }
 

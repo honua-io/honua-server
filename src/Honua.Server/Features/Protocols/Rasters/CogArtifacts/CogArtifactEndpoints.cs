@@ -98,8 +98,9 @@ internal static class CogArtifactEndpoints
 
         var accessError = await AccessPolicyHelpers.RequireResourceAccessAsync(
             context, target.Source.Resource, AuthorizationOperation.Export, target.Source.Service, cancellationToken).ConfigureAwait(false);
-        var refusal = accessError ?? await ImmutableArchiveReadPolicy.RequireUnrestrictedReadAsync(
-            context, target.Source.Resource, cancellationToken).ConfigureAwait(false);
+        // A raster export applies no row filter and withholds no field.
+        var refusal = accessError ?? await ImmutableArchiveReadPolicy.RequireReadScopeAsync(
+            context, ImmutableArchive.Unscoped(target.Source.Resource), cancellationToken).ConfigureAwait(false);
         if (refusal is not null)
         {
             return refusal;

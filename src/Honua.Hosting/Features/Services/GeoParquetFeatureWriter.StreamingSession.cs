@@ -49,9 +49,14 @@ public static partial class GeoParquetFeatureWriter
                 var columnCount = encoding.Resource.SchemaFields.Count + _runtimeFields.Count + 6;
                 var bytes = EstimateFeatureBytes(feature, columnCount);
                 totalBytes += bytes;
-                if (bytes > batchLimit || (encoding.Scratch is null && totalBytes > encoding.Limits.MaxEstimatedInputBytes))
+                if (bytes > batchLimit)
                 {
-                    throw new GeoParquetLimitExceededException();
+                    throw new GeoParquetLimitExceededException(RowLimitBreach(encoding.Limits));
+                }
+
+                if (encoding.Scratch is null && totalBytes > encoding.Limits.MaxEstimatedInputBytes)
+                {
+                    throw new GeoParquetLimitExceededException(InputLimitBreach(encoding.Limits));
                 }
 
                 if (batch.Count > 0 && (batch.Count == encoding.Limits.MaxRowsPerBatch || batchBytes + bytes > batchLimit))
@@ -96,7 +101,11 @@ public static partial class GeoParquetFeatureWriter
 
         public Exception AbortAndTranslate(Exception ex)
         {
-            var limitExceeded = _stream?.LimitExceeded == true || encoding.Scratch?.LimitExceeded == true;
+            // A refusal can surface after the spool that raised it was swapped out; an unattributed
+            // refusal that the scratch budget did not raise came from the output cap.
+            var outputLimitExceeded = _stream?.LimitExceeded == true || ex is GeoParquetLimitExceededException { Breach: null };
+            var scratchLimitExceeded = encoding.Scratch?.LimitExceeded == true;
+            var limitExceeded = outputLimitExceeded || scratchLimitExceeded;
             var storageFull = _stream?.StorageFull == true || IsStorageFull(ex);
             try
             {
@@ -109,7 +118,9 @@ public static partial class GeoParquetFeatureWriter
 
             if (limitExceeded)
             {
-                return new GeoParquetLimitExceededException();
+                return new GeoParquetLimitExceededException(scratchLimitExceeded
+                    ? ScratchLimitBreach(encoding.Limits)
+                    : OutputLimitBreach(encoding.Limits));
             }
 
             if (storageFull)
