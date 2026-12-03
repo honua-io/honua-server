@@ -42,21 +42,80 @@ internal static partial class LayerValidationHelpers
         return new MetadataV2ValidationResult(false, null, null, null, error);
     }
 
+    private readonly record struct StorageCandidateLookup
+    {
+        public required MetadataV2GraphSnapshot Snapshot { get; init; }
+        public required int LayerId { get; init; }
+        public string? RequiredProtocol { get; init; }
+        public required List<MetadataV2Layer> Candidates { get; init; }
+    }
+
     internal static async Task<(MetadataV2Layer? Publication, MetadataV2Object? Resource, MetadataV2Service? Service, string? AmbiguityError)>
         ResolveV2TripleAsync(
             HttpContext context,
             (MetadataV2GraphSnapshot Snapshot, int LayerId, string? RequiredProtocol) lookup,
             CancellationToken cancellationToken)
     {
+        var tenantId = TenantScopeHelpers.ResolveRequestTenantId(context);
+        var storageCandidates = lookup.Snapshot.PublicationsForStorageLayer(lookup.LayerId)
+            .Where(p => IsPublicationVisibleToTenant(lookup.Snapshot, p, tenantId))
+            .ToList();
+        if (storageCandidates.Count > 0)
+        {
+            var storageLookup = new StorageCandidateLookup
+            {
+                Snapshot = lookup.Snapshot,
+                LayerId = lookup.LayerId,
+                RequiredProtocol = lookup.RequiredProtocol,
+                Candidates = storageCandidates,
+            };
+            return await SelectStorageTripleAsync(context, storageLookup, cancellationToken).ConfigureAwait(false);
+        }
+
         var resolved = ResolveV2TripleForTenant(
             lookup.Snapshot,
             lookup.LayerId,
             lookup.RequiredProtocol,
-            TenantScopeHelpers.ResolveRequestTenantId(context),
+            tenantId,
             applyTenantScope: true);
         return resolved.AmbiguityError is null
             ? resolved
             : await ResolveAmongReadableIndexCandidatesAsync(context, lookup, cancellationToken).ConfigureAwait(false);
+    }
+
+    // When multiple distinct resources share a storage layer id, prefer one the caller may read so
+    // an admin-only resource never shadows an authorized one.
+    private static async Task<(MetadataV2Layer? Publication, MetadataV2Object? Resource, MetadataV2Service? Service, string? AmbiguityError)>
+        SelectStorageTripleAsync(
+            HttpContext context,
+            StorageCandidateLookup lookup,
+            CancellationToken cancellationToken)
+    {
+        if (!HasMultipleDistinctResources(lookup.Candidates))
+        {
+            return SelectTripleFromCandidates(lookup.Snapshot, lookup.Candidates, lookup.RequiredProtocol);
+        }
+
+        var readable = await FilterReadablePublicationsAsync(context, (lookup.Snapshot, lookup.Candidates), cancellationToken)
+            .ConfigureAwait(false);
+        var effective = readable.Count > 0 ? readable : lookup.Candidates;
+        var exactIndex = effective.Where(p => p.LayerIndex == lookup.LayerId).ToList();
+        return SelectTripleFromCandidates(lookup.Snapshot, exactIndex.Count > 0 ? exactIndex : effective, lookup.RequiredProtocol);
+    }
+
+    private static bool HasMultipleDistinctResources(List<MetadataV2Layer> candidates) =>
+        candidates.Select(static p => p.ObjectId).Distinct(StringComparer.Ordinal).Skip(1).Any();
+
+    private static bool IsPublicationVisibleToTenant(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Layer publication,
+        string? tenantId)
+    {
+        var resource = snapshot.ResolveResource(publication);
+        var service = snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var resolvedService)
+            ? resolvedService
+            : null;
+        return MetadataV2TenantVisibility.IsVisibleToTenant(publication, resource, service, tenantId);
     }
 
     // Only layers the caller may read decide whether a layer index is ambiguous, so a hidden layer is never disclosed.
@@ -112,19 +171,7 @@ internal static partial class LayerValidationHelpers
             string? tenantId,
             bool applyTenantScope)
     {
-        bool IsVisible(MetadataV2Layer p)
-        {
-            if (!applyTenantScope)
-            {
-                return true;
-            }
-
-            var resource = snapshot.ResolveResource(p);
-            var service = snapshot.Index.ServicesById.TryGetValue(p.ServiceId, out var resolvedService)
-                ? resolvedService
-                : null;
-            return MetadataV2TenantVisibility.IsVisibleToTenant(p, resource, service, tenantId);
-        }
+        bool IsVisible(MetadataV2Layer p) => !applyTenantScope || IsPublicationVisibleToTenant(snapshot, p, tenantId);
 
         var storageCandidates = snapshot.PublicationsForStorageLayer(layerId).Where(IsVisible).ToList();
         if (storageCandidates.Count > 0)
@@ -160,7 +207,14 @@ internal static partial class LayerValidationHelpers
         var storageCandidates = snapshot.PublicationsForStorageLayer(numericId).Where(isVisible).ToList();
         if (storageCandidates.Count > 0)
         {
-            var (pub, _, _, _) = SelectTripleFromCandidates(snapshot, storageCandidates, requiredProtocol);
+            var storageLookup = new StorageCandidateLookup
+            {
+                Snapshot = snapshot,
+                LayerId = numericId,
+                RequiredProtocol = requiredProtocol,
+                Candidates = storageCandidates,
+            };
+            var (pub, _, _, _) = await SelectStorageTripleAsync(context, storageLookup, cancellationToken).ConfigureAwait(false);
             return (pub, null);
         }
 
