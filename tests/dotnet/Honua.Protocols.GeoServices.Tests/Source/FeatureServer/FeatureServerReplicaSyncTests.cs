@@ -204,6 +204,36 @@ public sealed partial class FeatureServerReplicaSyncTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.SynchronizeReplica)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    public async Task SynchronizeReplica_MisspelledSyncDirection_ReturnsBadRequestWithoutApplyingEdits()
+    {
+        var featureCountBefore = await CountAllFeaturesAsync();
+        var replicaId = await CreateReplicaAsync("MisspelledSyncDirection", "0");
+
+        var edits = JsonSerializer.Serialize(new object[]
+        {
+            new { id = 0, adds = new[] { new { attributes = new { name = $"typo_direction_{Guid.NewGuid():N}" } } } },
+        });
+        var payload = JsonSerializer.Serialize(new
+        {
+            replicaID = replicaId,
+            syncDirection = "downlaod",
+            edits,
+            f = "json"
+        });
+
+        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+        var response = await _fixture.Client.PostAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/synchronizeReplica",
+            content);
+
+        await response.AssertGeoServicesErrorAsync(400);
+        var featureCountAfter = await CountAllFeaturesAsync();
+        featureCountAfter.Should().Be(featureCountBefore, "an unknown syncDirection must not be applied as an upload");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
     public async Task SynchronizeReplica_DuplicateLayerEntries_ReturnsBadRequest()
     {
         // Each per-layer entry becomes its own upload batch whose edit slots restart at zero, and
