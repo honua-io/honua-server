@@ -61,7 +61,8 @@ internal static class ImportedTileCacheAccess
             }
         }
 
-        return true;
+        return await ImmutableArchiveReadPolicy.AllowsCallerAsync(context, sources[0].Resource, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     internal static IReadOnlyList<ImportedTileCacheSource> ResolveSources(
