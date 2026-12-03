@@ -633,7 +633,7 @@ public sealed partial class FeatureServerQueryExecutorTests
             .Returns(_ => (IAsyncEnumerable<Feature>)StreamFeatures(
             [
                 Feature.Create(1, geometry: null, ImmutableDictionary<string, object?>.Empty
-                    .Add("objectid", 1L).Add("active", true).Add("vacant", JsonDocument.Parse("false").RootElement))
+                    .Add("objectid", 1L).Add("active", true).Add("vacant", JsonElement.Parse("false")))
             ]));
         var resource = CreateResource(
             "test-layer",
