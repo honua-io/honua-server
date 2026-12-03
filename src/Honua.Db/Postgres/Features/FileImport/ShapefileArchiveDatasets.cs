@@ -99,7 +99,7 @@ internal static class ShapefileArchiveDatasets
         return slashIndex >= 0 ? string.Concat(normalizedName[..slashIndex], "/", baseName) : baseName;
     }
 
-    private static string ListNames(IReadOnlyList<ShapefileArchiveDataset> datasets)
+    private static string ListNames(List<ShapefileArchiveDataset> datasets)
         => string.Join(", ", datasets.Take(MaxListedDatasets).Select(dataset => ImportMessageText.Excerpt(dataset.DisplayName, MaxListedNameLength)))
             + (datasets.Count > MaxListedDatasets ? $" and {datasets.Count - MaxListedDatasets} more" : string.Empty);
 
