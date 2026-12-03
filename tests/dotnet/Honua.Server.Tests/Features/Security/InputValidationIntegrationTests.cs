@@ -254,10 +254,10 @@ public sealed class InputValidationIntegrationTests : IClassFixture<InputValidat
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     public async Task Query_WithPathTraversalPatternInQueryParameter_ReturnsBadRequest()
     {
-        var where = Uri.EscapeDataString("../etc/passwd");
+        var format = Uri.EscapeDataString("../etc/passwd");
         using var request = new HttpRequestMessage(
             HttpMethod.Get,
-            $"/rest/services/test/FeatureServer/1/query?where={where}&f=json");
+            $"/rest/services/test/FeatureServer/1/query?where=1%3D1&f={format}");
         request.Headers.Add("X-API-Key", AdminPassword);
 
         using var response = await _fixture.Client.SendAsync(request);
@@ -348,6 +348,48 @@ public sealed class InputValidationIntegrationTests : IClassFixture<InputValidat
             .BeTrue("the edit response should contain results: {0}", content);
         addResults.GetArrayLength().Should().Be(1);
         addResults[0].GetProperty("success").GetBoolean().Should().BeTrue();
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    public async Task Query_WithOrdinaryWordsAndPunctuationInExpressions_IsAllowed()
+    {
+        var where = Uri.EscapeDataString("(name = 'Water System' OR name LIKE '%...%') AND ((objectid > 0))");
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            $"/rest/services/test/FeatureServer/0/query?where={where}&outFields=objectid,name&orderByFields=name&f=json");
+        request.Headers.Add("X-API-Key", AdminPassword);
+
+        using var response = await _fixture.Client.SendAsync(request);
+        var content = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        content.Should().NotContain("\"error\"");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ApplyEdits)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
+    public async Task ApplyEdits_FormUrlEncoded_OrdinaryAttributeText_IsSaved()
+    {
+        var name = $"Sewer System (north (east)) {Guid.NewGuid():N}...";
+        var adds = JsonSerializer.Serialize(new[]
+        {
+            new { geometry = new { x = -122.4194, y = 37.7749 }, attributes = new { name } }
+        });
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/rest/services/test/FeatureServer/0/applyEdits")
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["f"] = "json", ["adds"] = adds })
+        };
+        request.Headers.Add("X-API-Key", AdminPassword);
+
+        using var response = await _fixture.Client.SendAsync(request);
+        var content = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var document = JsonDocument.Parse(content);
+        document.RootElement.TryGetProperty("addResults", out var addResults).Should().BeTrue(content);
+        addResults[0].GetProperty("success").GetBoolean().Should().BeTrue(content);
     }
 
     // A malicious where clause submitted via a
