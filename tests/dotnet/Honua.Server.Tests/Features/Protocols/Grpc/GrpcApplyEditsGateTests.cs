@@ -98,7 +98,7 @@ public sealed partial class GrpcApplyEditsGateTests : IDisposable
             RollbackRequest(adds: [Shirt("red", "S"), Shirt("red", "S", RecordingHooks.BlockedName)]));
 
         exception!.StatusCode.Should().Be(StatusCode.InvalidArgument);
-        exception.Status.Detail.Should().Be("rejected by plugin");
+        exception.Status.Detail.Should().Be("adds[1]: rejected by plugin");
         _written.Should().BeEmpty();
         _hooks.AfterBatches.Should().BeEmpty();
     }
@@ -132,7 +132,7 @@ public sealed partial class GrpcApplyEditsGateTests : IDisposable
         var exception = await CallAsync(harness, request);
 
         exception!.StatusCode.Should().Be(StatusCode.InvalidArgument);
-        exception.Status.Detail.Should().Be("Invalid feature data.");
+        exception.Status.Detail.Should().Be("adds[0]: Invalid feature data.");
         _written.Should().BeEmpty();
         _hooks.AfterBatches.Should().BeEmpty();
     }
