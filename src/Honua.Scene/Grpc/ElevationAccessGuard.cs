@@ -52,12 +52,14 @@ internal static class ElevationAccessGuard
     {
         var provider = http.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
         var snapshot = await provider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var (publication, resource, service) = LayerValidationHelpers.ResolveV2TripleForTenant(
-            snapshot,
-            layerId,
-            ServiceProtocols.Elevation,
-            TenantScopeHelpers.ResolveRequestTenantId(http),
-            applyTenantScope: true);
+        var (publication, resource, service, ambiguityError) = await LayerValidationHelpers.ResolveV2TripleAsync(
+            http,
+            (snapshot, layerId, ServiceProtocols.Elevation),
+            cancellationToken).ConfigureAwait(false);
+        if (ambiguityError is not null)
+        {
+            throw new RpcException(new Status(StatusCode.FailedPrecondition, ambiguityError));
+        }
 
         if (publication is null || resource is null || !snapshot.IsRoutable(publication))
         {

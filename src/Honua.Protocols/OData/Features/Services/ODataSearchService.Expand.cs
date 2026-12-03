@@ -88,7 +88,7 @@ internal sealed partial class ODataSearchService
         var storageLayerId = snapshot.ResolveStorageLayerId(publication)
             ?? snapshot.ResolveStorageLayerId(resource);
         return storageLayerId.HasValue
-            ? new ResolvedRelatedResource(resource, publication.LayerIndex.Value, storageLayerId.Value)
+            ? new ResolvedRelatedResource(resource, storageLayerId.Value, storageLayerId.Value)
             : null;
     }
 

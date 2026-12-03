@@ -1560,6 +1560,11 @@ internal static partial class TilesEndpoints
         bool missingCollectionIsBadRequest,
         CancellationToken cancellationToken)
     {
+        if (int.TryParse(collectionId, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
+        {
+            return await ResolveNumericCollectionLayer(context, (snapshot, collectionId, missingCollectionIsBadRequest), cancellationToken).ConfigureAwait(false);
+        }
+
         var publication = FindCollectionPublication(context, snapshot, collectionId, requireProtocol: true, out var service);
         if (publication is null || service is null)
         {
@@ -1602,6 +1607,31 @@ internal static partial class TilesEndpoints
         return new TileRequestLayerResolution(layer, null);
     }
 
+    private static async Task<TileRequestLayerResolution> ResolveNumericCollectionLayer(
+        HttpContext context,
+        (MetadataV2GraphSnapshot Snapshot, string CollectionId, bool MissingIsBadRequest) lookup,
+        CancellationToken cancellationToken)
+    {
+        var snapshot = lookup.Snapshot;
+        var collectionId = lookup.CollectionId;
+        var validation = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
+            context, collectionId, snapshot, requiredProtocol: OgcApiTilesProtocol,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (!validation.IsValid)
+        {
+            var error = lookup.MissingIsBadRequest && validation.Publication is null &&
+                validation.ErrorResult is IStatusCodeHttpResult { StatusCode: StatusCodes.Status404NotFound }
+                ? StandardErrorHelpers.CreateBadRequest(context, $"Collection '{collectionId}' not found.")
+                : validation.ErrorResult;
+            return new TileRequestLayerResolution(null, error);
+        }
+
+        var layer = CreateTileRequestLayer(snapshot, validation.Publication!, validation.Service!, validation.Resource!);
+        return new TileRequestLayerResolution(layer, layer is null
+            ? StandardErrorHelpers.CreateInternalServerError(context, $"Collection '{collectionId}' is not bound to a storage layer.")
+            : null);
+    }
+
     private static MetadataV2Layer? FindCollectionPublication(
         HttpContext context,
         MetadataV2GraphSnapshot snapshot,
@@ -1615,7 +1645,7 @@ internal static partial class TilesEndpoints
             snapshot,
             requireProtocol,
             publication => string.Equals(
-                LayerValidationHelpers.AdvertisedCollectionId(publication, snapshot.ResolveResource(publication)),
+                LayerValidationHelpers.AdvertisedCollectionId(snapshot, publication, snapshot.ResolveResource(publication)),
                 collectionId,
                 StringComparison.OrdinalIgnoreCase));
         selected ??= SelectTileCollectionPublication(
@@ -1699,7 +1729,7 @@ internal static partial class TilesEndpoints
         }
 
         var publicLayerId = publication.LayerIndex ?? storageLayerId.Value;
-        var collectionId = ResolveCollectionId(publication, resource);
+        var collectionId = ResolveCollectionId(snapshot, publication, resource);
         var displayName = DescriptiveMetadataResolver.DatasetTitle(resource, publication);
         if (string.IsNullOrWhiteSpace(displayName))
         {
@@ -1773,9 +1803,12 @@ internal static partial class TilesEndpoints
             "which does not support vector tile generation."));
     }
 
-    private static string ResolveCollectionId(MetadataV2Layer publication, MetadataV2Object resource)
+    private static string ResolveCollectionId(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Layer publication,
+        MetadataV2Object resource)
     {
-        var collectionId = publication.ServiceLocalId ?? publication.Path ?? resource.Metadata.Name;
+        var collectionId = LayerValidationHelpers.AdvertisedCollectionId(snapshot, publication, resource);
         return string.IsNullOrWhiteSpace(collectionId) ? resource.Metadata.Id : collectionId;
     }
 

@@ -242,46 +242,31 @@ internal static partial class SearchEndpoints
             var visible = await StacV2Lookups.ResolveVisibleStacPublicationsAsync(
                 context, cancellationToken).ConfigureAwait(false);
 
-            // Multiple STAC-enabled publications can resolve to the same storage layer
-            // (e.g. one resource published through two services). The v1 layer-keyed
-            // walk produced a single hit per layer; preserve that contract so feature
-            // counts and result-sets remain stable. Keep the first encountered
-            // publication — ResolveVisibleStacPublicationsAsync already orders by
-            // LayerIndex so this is deterministic.
-            IEnumerable<StacV2Lookups.ResolvedStacPublication> targets = visible
-                .GroupBy(t => t.LayerIndex)
-                .Select(g => g.First())
-                .ToArray();
-
+            IEnumerable<StacV2Lookups.ResolvedStacPublication> matchedPublications = visible;
             if (request.Collections is { IsDefault: false } requestedCollections && requestedCollections.Length > 0)
             {
-                // STAC API Item Search spec: collections is an array of string collection IDs.
-                // Filter using the same multi-field matching logic as the single-collection lookup
-                // path (ServiceLocalId, Path, Metadata.Name, Metadata.Id, or legacy numeric ID)
-                // so human-readable slugs (e.g. "sentinel-2-l2a") and legacy numeric IDs both
-                // work without requiring integer parsing.
-                targets = targets.Where(t =>
+                // Match requested collection IDs against all visible STAC publications before
+                // storage-layer deduplication so an alias on a secondary publication is not dropped.
+                var selection = SelectRequestedCollections(visible, requestedCollections);
+                if (selection.AmbiguityError is not null)
                 {
-                    var pub = t.Publication;
-                    foreach (var requestedId in requestedCollections)
-                    {
-                        int? numericId = int.TryParse(
-                            requestedId,
-                            System.Globalization.NumberStyles.Integer,
-                            System.Globalization.CultureInfo.InvariantCulture,
-                            out var parsed)
-                            ? parsed
-                            : null;
+                    StacTelemetry.SetFailed(activity, "ambiguous_collection");
+                    return StandardErrorHelpers.CreateConflict(context, selection.AmbiguityError);
+                }
 
-                        if (StacV2Lookups.MatchesCollectionId(pub, requestedId, numericId))
-                        {
-                            return true;
-                        }
-                    }
-
-                    return false;
-                });
+                matchedPublications = selection.Targets;
             }
+
+            // Multiple STAC-enabled publications can resolve to the same storage layer
+            // (e.g. one resource published through two services). Deduplicate by storage
+            // layer (or resource id when unbound) rather than per-service LayerIndex so
+            // distinct services that both publish layer 0 are both searchable.
+            IEnumerable<StacV2Lookups.ResolvedStacPublication> targets = matchedPublications
+                .GroupBy(static t => t.StorageLayerId is { } storageId
+                    ? $"storage:{storageId}"
+                    : $"resource:{t.Resource.Metadata.Id}", StringComparer.Ordinal)
+                .Select(g => g.First())
+                .ToArray();
 
             if (request.Ids is { IsDefault: false } requestedIds && requestedIds.Length > 0)
             {
@@ -396,11 +381,11 @@ internal static partial class SearchEndpoints
                     candidate.Feature,
                     candidate.Target.Resource,
                     candidate.Target.Publication,
-                    candidate.Target.LayerIndex,
+                    candidate.Target.CollectionNumber,
                     baseUrl,
                     candidate.Projection?.SelectedProperties,
                     geometrySrid: Wgs84Srid,
-                    cogArtifact: cogByLayer.TryGetValue(candidate.Target.LayerIndex, out var artifact) ? artifact : null),
+                    cogArtifact: cogByLayer.TryGetValue(candidate.Target.CollectionNumber, out var artifact) ? artifact : null),
                 candidate.Projection);
 
         using var activity = StacTelemetry.StartActivity(
@@ -486,7 +471,7 @@ internal static partial class SearchEndpoints
                     geometryService,
                     filterProcessor,
                     defaultFilterLangIsText,
-                    target.LayerIndex.ToString(CultureInfo.InvariantCulture),
+                    target.CollectionNumber.ToString(CultureInfo.InvariantCulture),
                     isStorageBound,
                     crossCollectionResources,
                     cancellationToken);
@@ -514,6 +499,7 @@ internal static partial class SearchEndpoints
                 var query = layerQueryResult.Query;
                 var projection = layerQueryResult.Projection;
                 var layerId = target.LayerIndex;
+                var collectionNumber = target.CollectionNumber;
                 var resolvedOrder = query.OrderBy is { IsDefaultOrEmpty: false } orderBy
                     ? orderBy
                     : ImmutableArray<OrderByClause>.Empty;
@@ -570,12 +556,12 @@ internal static partial class SearchEndpoints
                     var remaining = pageLimit - allItems.Count;
                     if (remaining > 0)
                     {
-                        var matchedCog = await CogForLayerAsync(layerId, cancellationToken);
+                        var matchedCog = await CogForLayerAsync(collectionNumber, cancellationToken);
                         var mappingContext = new StacMappingService.StacItemMappingContext(new StacMappingService.StacItemMappingOptions
                         {
                             Resource = target.Resource,
                             Publication = target.Publication,
-                            LayerIndex = layerId,
+                            LayerIndex = collectionNumber,
                             BaseUrl = baseUrl,
                             SelectedProperties = projection?.SelectedProperties,
                             GeometrySrid = Wgs84Srid,
@@ -679,12 +665,12 @@ internal static partial class SearchEndpoints
                             targetReader, storageLayerId,
                             query with { Offset = localOffset, Limit = pageLimit - allItems.Count },
                             true, cancellationToken);
-                        var pageCog = await CogForLayerAsync(layerId, cancellationToken);
+                        var pageCog = await CogForLayerAsync(collectionNumber, cancellationToken);
                         var mappingContext = new StacMappingService.StacItemMappingContext(new StacMappingService.StacItemMappingOptions
                         {
                             Resource = target.Resource,
                             Publication = target.Publication,
-                            LayerIndex = layerId,
+                            LayerIndex = collectionNumber,
                             BaseUrl = baseUrl,
                             SelectedProperties = projection?.SelectedProperties,
                             GeometrySrid = Wgs84Srid,
@@ -717,12 +703,12 @@ internal static partial class SearchEndpoints
 
                     var result = await StacPageReader.ReadAsync(
                         targetReader, storageLayerId, query, false, cancellationToken, layerCount);
-                    var layerCog = await CogForLayerAsync(layerId, cancellationToken);
+                    var layerCog = await CogForLayerAsync(collectionNumber, cancellationToken);
                     var mappingContext = new StacMappingService.StacItemMappingContext(new StacMappingService.StacItemMappingOptions
                     {
                         Resource = target.Resource,
                         Publication = target.Publication,
-                        LayerIndex = layerId,
+                        LayerIndex = collectionNumber,
                         BaseUrl = baseUrl,
                         SelectedProperties = projection?.SelectedProperties,
                         GeometrySrid = Wgs84Srid,
@@ -742,12 +728,12 @@ internal static partial class SearchEndpoints
                     var result = await targetReader.QueryAsync(storageLayerId, query, cancellationToken);
                     totalMatched += result.TotalCount;
 
-                    var layerCog = await CogForLayerAsync(layerId, cancellationToken);
+                    var layerCog = await CogForLayerAsync(collectionNumber, cancellationToken);
                     var mappingContext = new StacMappingService.StacItemMappingContext(new StacMappingService.StacItemMappingOptions
                     {
                         Resource = target.Resource,
                         Publication = target.Publication,
-                        LayerIndex = layerId,
+                        LayerIndex = collectionNumber,
                         BaseUrl = baseUrl,
                         SelectedProperties = projection?.SelectedProperties,
                         GeometrySrid = Wgs84Srid,
@@ -781,7 +767,7 @@ internal static partial class SearchEndpoints
                     .Skip(offset)
                     .Take(effectiveLimit)
                     .ToList();
-                foreach (var layer in pageCandidates.Select(candidate => candidate.Target.LayerIndex).Distinct())
+                foreach (var layer in pageCandidates.Select(candidate => candidate.Target.CollectionNumber).Distinct())
                 {
                     await CogForLayerAsync(layer, cancellationToken).ConfigureAwait(false);
                 }
@@ -802,7 +788,7 @@ internal static partial class SearchEndpoints
                     .ToList();
                 // Candidates span layers, so warm every one this page touches before
                 // projecting - the projection itself cannot await.
-                foreach (var layer in pageCandidates.Select(c => c.Target.LayerIndex).Distinct())
+                foreach (var layer in pageCandidates.Select(c => c.Target.CollectionNumber).Distinct())
                 {
                     await CogForLayerAsync(layer, cancellationToken);
                 }
@@ -2125,5 +2111,38 @@ internal static partial class SearchEndpoints
             context,
             "Tenant context is required to search STAC items.");
         return false;
+    }
+
+    internal readonly record struct RequestedCollectionSelection(
+        StacV2Lookups.ResolvedStacPublication[] Targets,
+        string? AmbiguityError);
+
+    // A numeric id names a storage layer when one has it; otherwise it falls back to a layer index held by one collection only.
+    internal static RequestedCollectionSelection SelectRequestedCollections(
+        StacV2Lookups.ResolvedStacPublication[] targets,
+        ImmutableArray<string> requestedCollections)
+    {
+        var selected = new HashSet<StacV2Lookups.ResolvedStacPublication>();
+        foreach (var requestedId in requestedCollections)
+        {
+            int? numericId = int.TryParse(requestedId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+                ? parsed
+                : null;
+            var byStorage = numericId.HasValue
+                ? targets.Where(t => t.StorageLayerId == numericId.Value).ToArray()
+                : [];
+            var matches = byStorage.Length > 0
+                ? byStorage
+                : targets.Where(t => StacV2Lookups.MatchesCollectionId(t.Publication, requestedId, numericId)).ToArray();
+            if (numericId.HasValue && byStorage.Length == 0
+                && matches.Select(static m => m.Resource.Metadata.Id).Distinct(StringComparer.Ordinal).Skip(1).Any())
+            {
+                return new([], $"Collection id '{requestedId}' is a layer index shared by several services. Use the collection id listed by /stac/collections.");
+            }
+
+            selected.UnionWith(matches);
+        }
+
+        return new(targets.Where(selected.Contains).ToArray(), null);
     }
 }

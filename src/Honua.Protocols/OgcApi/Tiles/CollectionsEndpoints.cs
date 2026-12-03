@@ -308,8 +308,7 @@ internal static class CollectionsEndpoints
         CancellationToken cancellationToken)
     {
         var baseUrl = BaseUrlResolver.GetBaseUrl(context);
-        var collectionId = publication.ServiceLocalId
-            ?? publication.Path
+        var collectionId = LayerValidationHelpers.AdvertisedCollectionId(snapshot, publication, resource)
             ?? resource.Metadata.Name;
         var displayName = DescriptiveMetadataResolver.DatasetTitle(resource, publication) ?? resource.Metadata.Name;
         var escapedCollectionId = Uri.EscapeDataString(collectionId);
