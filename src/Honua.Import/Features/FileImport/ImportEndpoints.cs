@@ -1175,8 +1175,13 @@ internal static partial class ImportEndpoints
         var httpClientFactory = context.RequestServices.GetRequiredService<IHttpClientFactory>();
         using var requestMessage = new HttpRequestMessage(HttpMethod.Get, sourceUri);
         var httpClient = httpClientFactory.CreateClient("import-source");
-        using var response = await httpClient
-            .SendAsync(requestMessage, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        var sent = await RemoteImportSourceFailure.SendAsync(httpClient, requestMessage, cancellationToken);
+        if (sent.Failure is not null)
+        {
+            return sent.Failure;
+        }
+
+        using var response = sent.Response!;
 
         // If the server responds with a redirect, reject it rather than following
         // to an unvalidated destination (SSRF defense).
@@ -1224,6 +1229,10 @@ internal static partial class ImportEndpoints
             return RemoteImportDownloadResult.Failure(
                 "Invalid remote import source.",
                 StatusCodes.Status400BadRequest);
+        }
+        catch (Exception ex) when (RemoteImportSourceFailure.Classify(ex, cancellationToken) is { } sourceFailure)
+        {
+            return sourceFailure;
         }
     }
 
