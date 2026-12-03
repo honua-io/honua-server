@@ -1,6 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers;
+using System.Text;
+using System.Text.Json;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Exceptions;
 using Honua.Alerts.Ops;
@@ -1795,26 +1798,53 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             cancellationToken).ConfigureAwait(false);
     }
 
-    private static string BuildAutonomyAuditDetails(
+    internal static string BuildAutonomyAuditDetails(
         OperationGatewayRequest request,
         string? message,
         string? operationId)
-        => "{\"kind\":\"" + JsonEscape(request.Kind.ToString())
-            + "\",\"rule\":\"" + JsonEscape(request.AutonomyContext?.Rule)
-            + "\",\"findingId\":\"" + JsonEscape(request.AutonomyContext?.FindingId)
-            + "\",\"actionDiscriminator\":\"" + JsonEscape(request.ActionDiscriminator ?? request.AutonomyContext?.ActionDiscriminator)
-            + "\",\"operationId\":\"" + JsonEscape(operationId)
-            + "\",\"evidenceRefs\":" + BuildJsonArray(request.AutonomyContext?.EvidenceRefs)
-            + ",\"message\":\"" + JsonEscape(message)
-            + "\"}";
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("kind", request.Kind.ToString());
+            writer.WriteString("rule", request.AutonomyContext?.Rule ?? string.Empty);
+            writer.WriteString("findingId", request.AutonomyContext?.FindingId ?? string.Empty);
+            writer.WriteString("actionDiscriminator", request.ActionDiscriminator ?? request.AutonomyContext?.ActionDiscriminator ?? string.Empty);
+            writer.WriteString("operationId", operationId ?? string.Empty);
+            writer.WriteStartArray("evidenceRefs");
+            if (request.AutonomyContext?.EvidenceRefs is { Count: > 0 } evidenceRefs)
+            {
+                foreach (var evidenceRef in evidenceRefs)
+                {
+                    writer.WriteStringValue(evidenceRef ?? string.Empty);
+                }
+            }
 
-    private static string BuildProposalAuditDetails(OperationProposal proposal)
-        => "{\"kind\":\"" + JsonEscape(proposal.Kind.ToString())
-            + "\",\"status\":\"" + JsonEscape(proposal.Status.ToString())
-            + "\",\"rule\":\"" + JsonEscape(proposal.AutonomyMetadata?.Rule)
-            + "\",\"findingId\":\"" + JsonEscape(proposal.AutonomyMetadata?.FindingId)
-            + "\",\"actionDiscriminator\":\"" + JsonEscape(proposal.AutonomyMetadata?.ActionDiscriminator)
-            + "\"}";
+            writer.WriteEndArray();
+            writer.WriteString("message", message ?? string.Empty);
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    internal static string BuildProposalAuditDetails(OperationProposal proposal)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("kind", proposal.Kind.ToString());
+            writer.WriteString("status", proposal.Status.ToString());
+            writer.WriteString("rule", proposal.AutonomyMetadata?.Rule ?? string.Empty);
+            writer.WriteString("findingId", proposal.AutonomyMetadata?.FindingId ?? string.Empty);
+            writer.WriteString("actionDiscriminator", proposal.AutonomyMetadata?.ActionDiscriminator ?? string.Empty);
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
 
     private static OperationProposalAutonomyMetadata? NormalizeAutonomyContext(
         OperationGatewayAutonomyContext? context,
@@ -1916,19 +1946,6 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             attributes[key] = value;
         }
     }
-
-    private static string BuildJsonArray(IReadOnlyList<string>? values)
-    {
-        if (values is null || values.Count == 0)
-        {
-            return "[]";
-        }
-
-        return "[\"" + string.Join("\",\"", values.Select(JsonEscape)) + "\"]";
-    }
-
-    private static string JsonEscape(string? value)
-        => (value ?? string.Empty).Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
 
     private static partial class Log
     {

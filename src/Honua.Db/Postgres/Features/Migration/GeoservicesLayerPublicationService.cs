@@ -92,7 +92,7 @@ internal sealed partial class GeoservicesLayerPublicationService
                     hasM: false),
             HasZ = layerInfo.HasZ,
             HasM = layerInfo.HasM,
-            Srid = request.TargetSrid,
+            Srid = GeoservicesImportService.ResolveTargetSrid(request.TargetSrid, layerInfo),
             PrimaryKey = FieldNames.ObjectId,
             GlobalIdField = ResolveImportedGlobalIdField(layerInfo, columnMap),
             SupportsAttachments = supportsAttachments,

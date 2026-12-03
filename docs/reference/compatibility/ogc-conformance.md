@@ -6,8 +6,9 @@ resource: "honua://capability/serve.ogc-api-features"
 ---
 # OGC conformance
 
-Honua Server currently passes 1138/1138 OGC CITE assertions across 14 suites on
-`trunk`, including WFS 2.0 `basic` at 167/167. The canonical per-suite pass rates and evidence-run links
+Honua Server passes official OGC CITE test suites (1138/1138 assertions across 14 suites on
+`trunk`, including WFS 2.0 `basic` at 167/167) in self-run CI; Honua is not yet listed in the
+official OGC compliance database. The canonical per-suite pass rates and evidence-run links
 live in [`docs/cite-status.md`](../../cite-status.md) — see that page for the
 current numbers; they are not restated here so there is nothing for this page
 to fall out of sync with.

@@ -9,7 +9,7 @@ public sealed class GeocodingConfiguration
 
     public bool Enabled { get; set; } = true;
 
-    public string DefaultProvider { get; set; } = "nominatim";
+    public string DefaultProvider { get; set; } = string.Empty;
 
     public int DefaultSpatialReferenceWkid { get; set; } = 4326;
 

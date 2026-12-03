@@ -342,7 +342,7 @@ internal static partial class GeoservicesImportEndpoints
                 LayerId = request.LayerId,
                 TableName = request.TableName,
                 TargetSchema = request.TargetSchema,
-                TargetSrid = request.TargetSrid ?? 4326,
+                TargetSrid = request.TargetSrid,
                 OverwriteExisting = request.OverwriteExisting ?? false,
                 WhereClause = request.WhereClause,
                 OutputFields = request.OutputFields,

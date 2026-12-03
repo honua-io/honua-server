@@ -18,6 +18,8 @@ internal sealed class ListStudioItemsTool(IGeoprocessingJobService jobs, ILogger
     public string Name => ToolName;
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
 
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
     public McpToolDescriptor Describe() => new()
     {
         Name = Name,
@@ -60,6 +62,8 @@ internal sealed class ListStudioVersionsTool(IGeoprocessingJobService jobs, ILog
     public const string ToolName = "honua_studio_list_versions";
     public string Name => ToolName;
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
+
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
 
     public McpToolDescriptor Describe() => new()
     {

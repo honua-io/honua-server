@@ -98,6 +98,59 @@ public sealed class McpAccessAuditQueueTests
         auditLog.Batches.Should().ContainSingle().Which.Single().ResourceId.Should().Be("honua_list_layers");
     }
 
+    [UnitTest]
+    public async Task EnqueueAsync_UnderTransientSaturation_AbsorbsBurstViaBoundedBackpressure()
+    {
+        var auditLog = new BatchRecordingAuditLog();
+        using var queue = new McpAccessAuditQueue(
+            new ServiceCollection().AddSingleton<IAuditLog>(auditLog).BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<McpAccessAuditQueue>.Instance,
+            new McpAccessAuditQueueOptions(Capacity: 2, BackpressureTimeout: TimeSpan.FromSeconds(2)));
+        var events = Events(5);
+
+        await queue.EnqueueAsync(events[0]);
+        await queue.EnqueueAsync(events[1]);
+
+        await queue.StartAsync(CancellationToken.None);
+        await queue.EnqueueAsync(events[2]);
+        await queue.EnqueueAsync(events[3]);
+        await queue.EnqueueAsync(events[4]);
+        await queue.StopAsync(CancellationToken.None);
+
+        queue.DroppedCount.Should().Be(0, "bounded backpressure should absorb bursts while the background drainer runs");
+        auditLog.Batches.SelectMany(batch => batch).Should().Equal(events);
+    }
+
+    [UnitTest]
+    public async Task EnqueueAsync_WhenQueueRemainsSaturatedBeyondBackpressure_DropsAndCounts()
+    {
+        var auditLog = new BatchRecordingAuditLog();
+        using var queue = new McpAccessAuditQueue(
+            new ServiceCollection().AddSingleton<IAuditLog>(auditLog).BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<McpAccessAuditQueue>.Instance,
+            new McpAccessAuditQueueOptions(Capacity: 1, BackpressureTimeout: TimeSpan.FromMilliseconds(20)));
+        var events = Events(2);
+
+        await queue.EnqueueAsync(events[0]);
+        await queue.EnqueueAsync(events[1]);
+
+        queue.DroppedCount.Should().Be(1);
+    }
+
+    [UnitTest]
+    public async Task FailedBatch_IncrementsDroppedCount()
+    {
+        var auditLog = new BatchRecordingAuditLog { FailNextBatch = true };
+        using var queue = Queue(auditLog, capacity: 10);
+        await queue.StartAsync(CancellationToken.None);
+
+        queue.Enqueue(Events(1)[0]);
+        (await auditLog.FirstAttempt.Task.WaitAsync(TimeSpan.FromSeconds(10))).Should().BeTrue();
+        await queue.StopAsync(CancellationToken.None);
+
+        queue.DroppedCount.Should().Be(1, "failed batch persistence must be accounted for in dropped telemetry");
+    }
+
     private static McpAccessAuditQueue Queue(IAuditLog auditLog, int capacity) =>
         new(
             new ServiceCollection().AddSingleton(auditLog).BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),

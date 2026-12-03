@@ -1,7 +1,7 @@
 ---
 type: reference
 title: "WMS, WFS, WCS, WMTS (classic OGC)"
-description: "Honua serves the classic OGC KVP/XML web services for clients that have not moved to the OGC API family: desktop GIS, legacy integrations, and CITE-certified workflows."
+description: "Honua serves the classic OGC KVP/XML web services for clients that have not moved to the OGC API family: desktop GIS, legacy integrations, and workflows verified against official OGC CITE test suites."
 resource: "honua://capability/serve.wms"
 resources:
   - "honua://capability/serve.wmts"
@@ -9,7 +9,7 @@ resources:
 ---
 # WMS, WFS, WCS, WMTS (classic OGC)
 
-Honua serves the classic OGC KVP/XML web services for clients that have not moved to the OGC API family: desktop GIS, legacy integrations, and CITE-certified workflows.
+Honua serves the classic OGC KVP/XML web services for clients that have not moved to the OGC API family: desktop GIS, legacy integrations, and workflows verified against official OGC CITE test suites.
 
 ## Supported versions
 

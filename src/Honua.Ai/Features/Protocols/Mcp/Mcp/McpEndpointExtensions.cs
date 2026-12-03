@@ -48,7 +48,8 @@ internal static class McpEndpointExtensions
             .WithName("McpDataAccessSurface")
             .WithSummary("MCP JSON-RPC dispatcher for planning, execution, lifecycle, and results.")
             .WithDescription("Accepts JSON-RPC 2.0 requests over the Streamable-HTTP transport. Supports stateless 2026-07-28 requests with per-request metadata and mirrored headers, including server/discover. Legacy initialize negotiates 2025-06-18 or 2025-03-26 sessions. Responds with application/json or, when the client accepts text/event-stream, a single SSE message frame. Modern requests are single messages. Legacy batches support: notifications/initialized, tools/list, tools/call, resources/list, resources/templates/list, resources/read, prompts/list, and prompts/get.")
-            .WithTags("Mcp");
+            .WithTags("Mcp")
+            .WithRouteAgentRule("Enforces central MCP tool side-effect and human-approval gating at dispatch.");
 
         endpoints.MapGet(RoutePath,
                 static (HttpContext context, CancellationToken ct) => HandleGetAsync(context, ct))
@@ -73,7 +74,8 @@ internal static class McpEndpointExtensions
             .WithName("McpDataAccessSurfaceTerminate")
             .WithSummary("Terminates a legacy MCP session.")
             .WithDescription("Legacy Streamable-HTTP DELETE endpoint. Removes the session identified by the Mcp-Session-Id header. The modern transport uses POST.")
-            .WithTags("Mcp");
+            .WithTags("Mcp")
+            .WithRouteAgentRule("Terminates only the caller's own MCP session.");
 
         return endpoints;
     }

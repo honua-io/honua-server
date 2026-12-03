@@ -6,6 +6,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Services;
 using Honua.TestKit;
@@ -739,12 +740,12 @@ public sealed class McpEndpointIntegrationTests : IClassFixture<WebAppFixture>
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
     public async Task ToolsCall_WithToolExecutionFailure_SurfacesIsErrorInsideResult()
     {
-        // honua_cancel_job throws GeoprocessingValidationException for a blank
+        // honua_get_job_results throws GeoprocessingValidationException for a blank
         // job id. Per MCP 2025-03-26 tool execution errors must appear inside
         // result with isError: true so the client can read a structured
         // envelope without parsing JSON-RPC protocol errors.
         var response = await PostRpcAsync("""
-            {"jsonrpc":"2.0","id":"err-1","method":"tools/call","params":{"name":"honua_cancel_job","arguments":{"jobId":""}}}
+            {"jsonrpc":"2.0","id":"err-1","method":"tools/call","params":{"name":"honua_get_job_results","arguments":{"jobId":""}}}
             """);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -760,6 +761,36 @@ public sealed class McpEndpointIntegrationTests : IClassFixture<WebAppFixture>
         structured.GetProperty("status").GetString().Should().Be("error");
         structured.GetProperty("code").GetString().Should().Be("invalid_argument");
         structured.GetProperty("message").GetString().Should().NotBeNullOrWhiteSpace();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /mcp")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_DirectMutatingToolsOnMcpRoute_FailClosedWithApprovalRequired()
+    {
+        var cancelResponse = await PostRpcAsync("""
+            {"jsonrpc":"2.0","id":"gate-cancel","method":"tools/call","params":{"name":"honua_cancel_job","arguments":{"jobId":"job-1"}}}
+            """);
+        cancelResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var cancelDoc = await ReadJsonAsync(cancelResponse);
+        var cancelResult = cancelDoc.RootElement.GetProperty("result");
+        cancelResult.GetProperty("isError").GetBoolean().Should().BeTrue();
+        var cancelStructured = cancelResult.GetProperty("structuredContent");
+        cancelStructured.GetProperty("code").GetString().Should().Be("failed_precondition");
+        cancelStructured.GetProperty("approvalRequired").GetBoolean().Should().BeTrue();
+
+        var executeResponse = await PostRpcAsync("""
+            {"jsonrpc":"2.0","id":"gate-execute","method":"tools/call","params":{"name":"honua_execute_plan","arguments":{"plan":{"planId":"gate-plan","steps":[{"stepId":"buffer","kind":"Geoprocess","processId":"geometry.buffer","inputs":{"wkb":"AQEAAAAAAAAAAAAAAAAAAAAAAAAA","srid":"3857","distance":"10"}}],"outputs":["FeatureLayer"]}}}}
+            """);
+        executeResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var executeDoc = await ReadJsonAsync(executeResponse);
+        var executeResult = executeDoc.RootElement.GetProperty("result");
+        executeResult.GetProperty("isError").GetBoolean().Should().BeTrue();
+        var executeStructured = executeResult.GetProperty("structuredContent");
+        executeStructured.GetProperty("code").GetString().Should().Be("failed_precondition");
+        executeStructured.GetProperty("approvalRequired").GetBoolean().Should().BeTrue();
+        executeStructured.GetProperty("policyRef").GetString().Should().Be(ExecutePlanTool.AgentApprovalPolicyRef);
     }
 
     [IntegrationTest]

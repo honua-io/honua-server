@@ -5,6 +5,11 @@ using System.Net;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Raster.Abstractions;
+using Honua.Geocoding.Features.Geocoding.Abstractions;
+using Honua.Geocoding.Features.Geocoding.Domain;
+using Honua.Server.Features.Geocoding;
+using LibraryGeocodeProvider = Honua.Geocoding.Features.Geocoding.Abstractions.IGeocodeProvider;
+using LibraryGeocodeCapabilities = Honua.Geocoding.Features.Geocoding.Domain.GeocodeProviderCapabilities;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
@@ -77,12 +82,32 @@ public sealed class Issue5536RootMountedGeocodeDiscoveryTests
     {
         // The services directory resolves a metadata graph and a raster store before it
         // appends the locator. The shared RBAC host supplies an in-memory graph; a raster
-        // substitute keeps that read off a database. The locator entry is still the one
-        // this sequence resolves.
+        // substitute keeps that read off a database. An explicit stub provider keeps the
+        // discovery test independent of public Nominatim opt-in.
+        var provider = Substitute.For<LibraryGeocodeProvider>();
+        provider.Name.Returns("discovery-stub");
+        provider.Capabilities.Returns(new LibraryGeocodeCapabilities { SupportsSuggest = true, SupportsBatch = true });
+        var registry = Substitute.For<IGeocodeProviderRegistry>();
+        registry.GetProvider("discovery-stub").Returns(provider);
+
         var factory = ServiceRbacTestFixture.CreateFactory(configureServices: services =>
         {
             services.RemoveAll<IRasterStore>();
             services.AddSingleton(Substitute.For<IRasterStore>());
+            services.RemoveAll<IGeocodeProviderRegistry>();
+            services.AddSingleton(registry);
+            services.PostConfigure<GeocodingOptions>(static options =>
+            {
+                options.Enabled = true;
+                options.DefaultProvider = "discovery-stub";
+                options.LocatorName = LocatorName;
+            });
+            services.PostConfigure<GeocodingConfiguration>(static options =>
+            {
+                options.Enabled = true;
+                options.DefaultProvider = "discovery-stub";
+                options.LocatorName = LocatorName;
+            });
         });
 
         if (publicBaseUrl is null)

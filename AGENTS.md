@@ -68,15 +68,15 @@ WARNING:
 - **TDD**: write a failing integration test first (Testcontainers + PostGIS), then implement.
 - **Attributes**: `[Protocol]`, `[Operation]`, `[Endpoint]`, plus `[InterfaceOperation]` for dispatch-style
   operations (WFS/WMS/OData/gRPC). `EndpointRegistry` and `OperationRegistry` coverage is a hard 100% gate.
-- **Naming**: `MethodUnderTest_Scenario_ExpectedBehavior`. Targets: 80% line, 70% branch coverage.
+- **Naming/gates**: `MethodUnderTest_Scenario_ExpectedBehavior`; TestKit tiers, 100%
+  `EndpointRegistry`/`OperationRegistry`, shrink-only tier/analyzer ratchets.
 - **Flakes**: a Postgres `40P01` deadlock on an integration shard is environmental; rerun the shard.
 
 ## Issues and PRs
 - **Issues**: search duplicates; use `gh issue create` with a `.github/ISSUE_TEMPLATE/` form.
   Cross-repo work needs an umbrella and linked children.
-- **Required checks are `PR Gate` and `Review Gate`**; the full CI matrix trails on trunk. The fleet's
-  lander merges green, thread-free, non-draft PRs based on `trunk`; do not dispatch anything.
-  Never touch `land/batch/*` branches.
+- **Required checks (`trunk`)**: `PR Gate`, `PR Gate / Affected shards`, `clean-code / Clean code`,
+  `repo-hygiene / Repository hygiene`, resolved threads; full CI trails on trunk.
 - **Scope**: plan in issues; build nothing unscoped. Before committing, delete scratch plans/notes or fold them into canonical docs/ADRs.
 
 ## Release component versions

@@ -78,10 +78,10 @@ public sealed partial class NightlyImageCertificationTests
         nightly.Should().Contain("annotations: ${{ steps.meta.outputs.annotations }}", Exactly.Times(3));
         nightly.Should().Contain("--annotation \"index:org.opencontainers.image.revision=${CANDIDATE_SHA}\"", Exactly.Times(3),
             "every published multi-arch index is annotated with the candidate sha");
-        nightly.Should().Contain("uses: actions/checkout@", Exactly.Times(9),
-            "only the selector itself checks out the workflow revision; every build, including the Compose executor, checks out the candidate");
-        nightly.Should().Contain($"ref: {CandidateSha}", Exactly.Times(8),
-            "five builds plus the three manifest jobs' sparse checkout of the immutable-tag guard");
+        nightly.Should().Contain("uses: actions/checkout@", Exactly.Times(10),
+            "only the selector itself checks out the workflow revision; every build, including the Compose executor, and the candidate certification tests check out the candidate");
+        nightly.Should().Contain($"ref: {CandidateSha}", Exactly.Times(9),
+            "five builds, the three manifest jobs' sparse checkout of the immutable-tag guard and the candidate certification tests");
         foreach (var manifest in new[] { "manifest-aot", "manifest-lambda-aot", "manifest-jit" })
         {
             var block = Job(nightly, manifest);

@@ -1,6 +1,12 @@
 name: CITE Evidence Report
 
 on:
+  schedule:
+    # Weekly Sunday 04:30 UTC (outside the 12:00-13:15 UTC runner quiet window)
+    - cron: '30 4 * * 0'
+  push:
+    tags:
+      - 'v*.*.*'
   workflow_dispatch:
     inputs:
       publish_pages:

@@ -28,6 +28,10 @@ internal sealed class ListCapabilitiesTool : IMcpTool
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Results;
 
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
+    public McpToolOutputTrust OutputTrust => McpToolOutputTrust.TrustedSystem;
+
     public McpToolDescriptor Describe() => new()
     {
         Name = ToolName,

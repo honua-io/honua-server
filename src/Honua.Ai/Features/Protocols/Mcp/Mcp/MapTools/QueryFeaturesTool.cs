@@ -50,6 +50,8 @@ internal sealed class QueryFeaturesTool : IMcpTool, IChecksOwnArgumentNames
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Results;
 
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
     public McpToolDescriptor Describe() => new()
     {
         Name = ToolName,

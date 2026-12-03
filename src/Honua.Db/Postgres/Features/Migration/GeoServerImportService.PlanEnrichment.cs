@@ -151,7 +151,7 @@ internal sealed partial class GeoServerImportService
             Table = ctx.Table,
             LayerName = ctx.Step.TargetResourceName ?? ctx.Layer.Name,
             Description = ctx.Layer.Abstract,
-            Srid = ctx.Request.TargetSrid ?? ResolveSrid(ctx.Layer.SRS),
+            Srid = ctx.Request.TargetSrid ?? ResolveSrid(ctx.Layer.SRS) ?? ResolveSrid(ctx.Layer.NativeBoundingBox?.CRS),
             TemporalColumn = temporalInfo?.StartTimeField,
             Temporal = temporalInfo,
             AccessPolicy = security.AccessPolicy,

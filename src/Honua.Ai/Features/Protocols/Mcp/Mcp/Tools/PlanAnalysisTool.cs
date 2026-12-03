@@ -33,6 +33,8 @@ internal sealed class PlanAnalysisTool : IMcpTool
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Planning;
 
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
     public McpToolDescriptor Describe() => new()
     {
         Name = ToolName,

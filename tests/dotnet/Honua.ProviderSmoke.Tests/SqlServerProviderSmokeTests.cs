@@ -88,8 +88,7 @@ public sealed class SqlServerProviderSmokeTests : IClassFixture<SqlServerProvide
         document.RootElement.GetProperty("features").GetArrayLength().Should().Be(ProviderSmokeData.Parcels.Count);
     }
 
-    [Fact(Skip = Cql2FilterUnsupportedReason)]
-    [Trait("Category", "Integration")]
+    [IntegrationTest(Skip = Cql2FilterUnsupportedReason)]
     [Protocol(ProtocolNames.OgcApiFeatures)]
     [Operation(Operations.CqlFilter)]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]

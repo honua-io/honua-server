@@ -13,7 +13,7 @@ internal sealed class GeocodingOptions
 
     public bool Enabled { get; set; } = true;
 
-    public string DefaultProvider { get; set; } = Providers.NominatimGeocodeProvider.ProviderName;
+    public string DefaultProvider { get; set; } = string.Empty;
 
     public string LocatorName { get; set; } = "World";
 
@@ -55,21 +55,23 @@ internal sealed class GeocodingOptionsValidator : OptionsValidator<GeocodingOpti
             failures.Add($"Geocoding:LocatorName: {GeocodeLocatorNameRules.ValidationMessage}");
         }
 
-        if (string.IsNullOrWhiteSpace(options.DefaultProvider))
-        {
-            failures.Add("Geocoding:DefaultProvider is required.");
-        }
-
         if (options.DefaultSpatialReferenceWkid <= 0)
         {
             failures.Add("Geocoding:DefaultSpatialReferenceWkid must be greater than 0.");
         }
 
-        ValidateOutboundHttpUrl(options.Nominatim.BaseUrl, "Geocoding:Nominatim:BaseUrl", failures);
-
-        if (string.IsNullOrWhiteSpace(options.Nominatim.UserAgent))
+        var nominatimSelected = string.Equals(
+            options.DefaultProvider,
+            Providers.NominatimGeocodeProvider.ProviderName,
+            StringComparison.OrdinalIgnoreCase);
+        if (nominatimSelected)
         {
-            failures.Add("Geocoding:Nominatim:UserAgent is required.");
+            ValidateOutboundHttpUrl(options.Nominatim.BaseUrl, "Geocoding:Nominatim:BaseUrl", failures);
+
+            if (string.IsNullOrWhiteSpace(options.Nominatim.UserAgent))
+            {
+                failures.Add("Geocoding:Nominatim:UserAgent is required.");
+            }
         }
 
         if (options.Nominatim.TimeoutSeconds <= 0)

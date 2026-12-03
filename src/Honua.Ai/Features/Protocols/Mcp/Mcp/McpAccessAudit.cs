@@ -141,7 +141,7 @@ internal static class McpAccessAudit
             var auditEvent = ToAuditEvent(context, access);
             if (context.RequestServices.GetService<McpAccessAuditQueue>() is { } queue)
             {
-                queue.Enqueue(auditEvent);
+                await queue.EnqueueAsync(auditEvent, context.RequestAborted).ConfigureAwait(false);
                 return;
             }
 

@@ -132,6 +132,8 @@ services:
       HONUA_ADMIN_PASSWORD: ClientCompatAdmin123!
       Geocoding__Enabled: "true"
       Geocoding__LocatorName: World
+      Geocoding__DefaultProvider: local
+      Geocoding__Providers__Local__Enabled: "true"
       # The compatibility container runs as a non-root user.
       SceneGeneration__OutputRoot: /tmp/honua-client-compat-scenes
       # The scene publisher and both client read surfaces are opt-in routes.
