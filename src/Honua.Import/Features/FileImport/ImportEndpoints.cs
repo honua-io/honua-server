@@ -485,7 +485,7 @@ internal static partial class ImportEndpoints
             return;
         }
 
-        CancellationToken cancellationToken = context.RequestAborted;
+        CancellationToken cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
         if (!await AuthorizeImportMutationAsync(context, cancellationToken).ConfigureAwait(false))
         {
             return;
@@ -591,7 +591,7 @@ internal static partial class ImportEndpoints
         {
             await ExecuteStagedImportAsync(context, executionRequest, cancellationToken);
         }
-        catch (OperationCanceledException) when (IsCancelledOrTimedOut(context))
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }

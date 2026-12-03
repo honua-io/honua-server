@@ -36,8 +36,9 @@ internal static partial class ImportEndpoints
         }
     }
 
-    // Uploads and downloads are staged on RequestAborted at the client's pace; the request-timeout
-    // budget applies only to the inline import of a small file.
+    // Uploads are staged on RequestAborted at the client's pace; the request-timeout budget applies
+    // only to the inline import of a small file. URL downloads keep the budget, because the
+    // outbound client stops timing a response once its headers arrive.
     private static bool IsCancelledOrTimedOut(HttpContext context)
         => TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context).IsCancellationRequested;
 
