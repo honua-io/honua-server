@@ -57,6 +57,9 @@ internal class SpatialReferenceResolver
         return null;
     }
 
+    public ValueTask<CrsDefinition?> ResolveCrsDefinitionAsync(int srid, CancellationToken cancellationToken = default)
+        => _crsRegistry.ResolveBySridAsync(srid, cancellationToken);
+
     public async Task<int> ResolveGeodeticBaseSridAsync(
         int srid,
         CancellationToken cancellationToken = default)
