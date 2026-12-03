@@ -344,8 +344,8 @@ internal static class InfrastructureCompositionRoot
     {
         services.AddOptions<CacheOptions>()
             .Bind(configuration.GetSection(CacheOptions.SectionName))
-            .ValidateDataAnnotations()
             .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<CacheOptions>, CacheOptionsValidator>();
 
         services.AddMemoryCache();
         services.AddDistributedMemoryCache();

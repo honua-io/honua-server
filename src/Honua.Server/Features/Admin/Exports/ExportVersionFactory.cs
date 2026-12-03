@@ -70,8 +70,8 @@ internal static class ExportVersionFactory
             companions.Description, string.IsNullOrWhiteSpace(license) ? null : license.Trim()));
         collection["providers"] = ExportStacFacts.Providers(companions);
         var links = collection["links"]!.AsArray();
-        links.Add(Link("agents", ExportCompanionFiles.AgentsFileName));
-        links.Add(Link("describedby", ExportCompanionFiles.ReadmeFileName));
+        links.Add((JsonNode)Link("agents", ExportCompanionFiles.AgentsFileName));
+        links.Add((JsonNode)Link("describedby", ExportCompanionFiles.ReadmeFileName));
         var assets = collection["assets"]!.AsObject();
         assets["style"] = Asset(ExportCompanionFiles.StyleFileName, ExportCompanionFiles.StyleMediaType, "style");
         if (companions.Thumbnail is not null)

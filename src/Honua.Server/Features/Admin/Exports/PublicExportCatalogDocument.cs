@@ -20,13 +20,13 @@ internal static class PublicExportCatalogDocument
         ArgumentNullException.ThrowIfNull(exports);
         var links = new JsonArray
         {
-            CreateSelfLink("self"),
-            CreateSelfLink("root")
+            (JsonNode)CreateSelfLink("self"),
+            (JsonNode)CreateSelfLink("root")
         };
 
         foreach (var export in exports.OrderBy(item => item.PublicationId, StringComparer.Ordinal))
         {
-            links.Add(CreateChildLink(export));
+            links.Add((JsonNode)CreateChildLink(export));
         }
 
         return new JsonObject

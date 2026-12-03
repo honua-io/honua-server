@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.ComponentModel.DataAnnotations;
+using Honua.Server.Features.Infrastructure.Validation;
 using Honua.Server.Features.Admin.Models;
 using Honua.Server.Features.Operations;
 using Honua.Infrastructure.Authentication;
@@ -217,7 +218,7 @@ internal static partial class OAuthClientEndpoints
         clientType = OAuthClientType.Confidential;
 
         var validationResults = new List<ValidationResult>();
-        if (!Validator.TryValidateObject(request, new ValidationContext(request), validationResults, true))
+        if (!TrimSafeDataAnnotationValidator.TryValidate(request, validationResults))
         {
             validationMessage = $"Validation failed: {string.Join(", ", validationResults.Select(r => r.ErrorMessage))}";
             return false;
@@ -314,7 +315,7 @@ internal static partial class OAuthClientEndpoints
     private static bool TryValidateDefineScopeRequest(DefineOAuthScopeRequest request, out string validationMessage)
     {
         var validationResults = new List<ValidationResult>();
-        if (!Validator.TryValidateObject(request, new ValidationContext(request), validationResults, true))
+        if (!TrimSafeDataAnnotationValidator.TryValidate(request, validationResults))
         {
             validationMessage = $"Validation failed: {string.Join(", ", validationResults.Select(r => r.ErrorMessage))}";
             return false;

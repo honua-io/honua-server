@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.ComponentModel.DataAnnotations;
+using Honua.Server.Features.Infrastructure.Validation;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.MultiTenancy.Billing;
@@ -158,7 +159,7 @@ internal static partial class TenantAdminEndpoints
         try
         {
             var validationResults = new List<ValidationResult>();
-            if (!Validator.TryValidateObject(request, new ValidationContext(request), validationResults, true))
+            if (!TrimSafeDataAnnotationValidator.TryValidate(request, validationResults))
             {
                 var errors = string.Join(", ", validationResults.Select(r => r.ErrorMessage));
                 return TypedResults.BadRequest(ApiResponse<object>.Failure($"Validation failed: {errors}"));

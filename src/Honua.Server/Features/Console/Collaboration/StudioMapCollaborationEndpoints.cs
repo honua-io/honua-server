@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.ComponentModel.DataAnnotations;
+using Honua.Server.Features.Infrastructure.Validation;
 using System.Diagnostics.CodeAnalysis;
 using Honua.Core.Features.Console.Collaboration.Abstractions;
 using Honua.Core.Features.Console.Collaboration.Domain;
@@ -272,8 +273,7 @@ internal static class StudioMapCollaborationEndpoints
         where TRequest : notnull
     {
         var validationResults = new List<ValidationResult>();
-        var context = new ValidationContext(request) { DisplayName = typeof(TRequest).Name };
-        if (Validator.TryValidateObject(request, context, validationResults, validateAllProperties: true))
+        if (TrimSafeDataAnnotationValidator.TryValidate(request, validationResults))
         {
             error = string.Empty;
             return true;

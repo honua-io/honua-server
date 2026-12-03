@@ -406,16 +406,18 @@ public sealed class ServingImageBoundaryTests
     }
 
     [ArchitectureTest]
-    public void PublishedTags_ShouldMakeJitCanonicalAndAotExplicit()
+    public void PublishedTags_ShouldMakeAotCanonicalAndJitExplicit()
     {
         var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
         var genericDeploy = File.ReadAllText(Path.Join(repositoryRoot, ".github/workflows/deploy.yml"))
             .ReplaceLineEndings("\n");
         var platformDeploy = File.ReadAllText(Path.Join(repositoryRoot, ".github/workflows/deploy-platform-images.yml"));
 
-        genericDeploy.Should().Contain("dockerfile: Dockerfile\n            tag_suffix: \"\"");
-        genericDeploy.Should().Contain("dockerfile: docker/Dockerfile.aot\n            tag_suffix: -aot");
-        genericDeploy.Should().Contain("compatibility_alias: -jit");
+        genericDeploy.Should().Contain("dockerfile: docker/Dockerfile.aot\n            tag_suffix: \"\"");
+        genericDeploy.Should().Contain("dockerfile: Dockerfile\n            tag_suffix: -jit");
+        genericDeploy.Should().Contain("compatibility_alias: -aot");
+        genericDeploy.Should().Contain("HONUA_INCLUDE_ORACLE=false");
+        genericDeploy.Should().NotContain("continue-on-error:");
         genericDeploy.Should().Contain("- name: Classify mutable latest promotion", Exactly.Twice());
         genericDeploy.Should().Contain(
             "type=raw,value=latest${{ matrix.tag_suffix }},enable=${{ steps.release_kind.outputs.promote_latest }}",
@@ -425,7 +427,7 @@ public sealed class ServingImageBoundaryTests
         genericDeploy.Should().Contain(
             "\"$RELEASE_TAG\" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+(\\+[0-9A-Za-z.-]+)?$",
             Exactly.Twice(),
-            "only stable semantic-version tags may advance latest and latest-jit");
+            "only stable semantic-version tags may advance latest and latest-aot");
         genericDeploy.Should().Contain(
             "\"$GITHUB_REF_TYPE\" == \"branch\" && \"$RELEASE_TAG\" == \"$DEFAULT_BRANCH\"",
             Exactly.Twice(),
