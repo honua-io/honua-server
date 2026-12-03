@@ -69,4 +69,13 @@ public sealed class GeoParquetLimits
             CompressWithZstd = true,
         };
     }
+
+    // A background export writes its file to scratch and then to object storage, so the HTTP
+    // response cap does not apply; the scratch ceiling bounds the file instead.
+    public static GeoParquetLimits ForStoredArtifact(GeoParquetLimits configured)
+    {
+        var limits = ForArtifact(configured);
+        limits.MaxArtifactBytes = configured.MaxArtifactBytes ?? Math.Min(configured.MaxScratchBytes, Array.MaxLength);
+        return limits;
+    }
 }

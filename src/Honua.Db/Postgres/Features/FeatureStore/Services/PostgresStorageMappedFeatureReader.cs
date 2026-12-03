@@ -766,7 +766,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     // timestamptz already serialises as RFC 3339 text inside jsonb, so it keeps the column.
     private static string ColumnValueExpression(MetadataV2Field field)
     {
-        var column = ValidateAndQuoteIdentifier(field.Name);
+        var column = QuoteSourceColumn(field);
         return field.Type == MetadataV2FieldType.Decimal ? $"{column}::text" : column;
     }
 
@@ -788,10 +788,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         var maskedFields = query.EnforcedMaskedFields is { IsDefaultOrEmpty: false } fields
             ? fields.ToHashSet(StringComparer.OrdinalIgnoreCase)
             : [];
-        // A field name only has to be a safe SQL identifier when the resource maps
-        // each field to its own column — that is the branch in
-        // BuildAttributesExpressionChunk which emits ValidateAndQuoteIdentifier.
-        // When the resource declares an attributes JSONB column the name is used
+        // A field mapped to its own column only needs a column name QuoteSourceColumn can
+        // emit. When the resource declares an attributes JSONB column the name is used
         // solely as a JSON key and an escaped string literal, so requiring
         // identifier safety there silently dropped legitimate field names from
         // every protocol's projection. STAC extension properties are the concrete
@@ -801,11 +799,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         // ungated, though: it keeps the jsonb-key allow-list (which admits the prefixed
         // shapes but no quote, whitespace or control character), so nothing that could
         // break out of the escaped string literal reaches the emitted SQL either way.
-        var requiresIdentifierSafeNames = string.IsNullOrWhiteSpace(_mapping.AttributesColumn);
+        var readsPhysicalColumns = string.IsNullOrWhiteSpace(_mapping.AttributesColumn);
         var declaredFields = _resource.SchemaFields
              .Where(field => field.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)
-                 && (requiresIdentifierSafeNames
-                     ? IsSafeIdentifier(field.Name)
+                 && (readsPhysicalColumns
+                     ? SqlIdentifier.IsQuotableIdentifier(SourceColumnOf(field))
                      : FeatureQueryBuilder.IsValidJsonAttributeKey(field.Name))
                 && !maskedFields.Contains(field.Name))
             .ToArray();
@@ -1588,8 +1586,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return ValidateAndQuoteIdentifier(_mapping.AttributesColumn!);
         }
 
+        // The quoted-identifier pass revisits columns this method already emitted, so a mapped
+        // source column resolves to its own field.
         var field = _resource.SchemaFields.FirstOrDefault(candidate =>
-            candidate.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase));
+            candidate.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(candidate.SourceColumn, fieldName, StringComparison.Ordinal));
         if (field == null)
         {
             if (IsObjectIdField(fieldName))
@@ -1626,7 +1627,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return $"({jsonbAccessor} ->> {sql.AddParameter(field.Name)}::text)";
         }
 
-        return ValidateAndQuoteIdentifier(field.Name);
+        return QuoteSourceColumn(field);
     }
 
     private string ResolveSortColumnExpression(string fieldName, SqlBuilder sql)
@@ -2041,6 +2042,24 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         return SqlIdentifier.QuoteIdentifier(sanitized);
     }
+
+    private static string SourceColumnOf(MetadataV2Field field) => field.SourceColumn ?? field.Name;
+
+    private static string QuoteSourceColumn(MetadataV2Field field)
+    {
+        var column = SourceColumnOf(field);
+        if (!SqlIdentifier.IsQuotableIdentifier(column))
+        {
+            throw new InvalidOperationException($"Invalid PostGIS column '{column}'.");
+        }
+
+        return SqlIdentifier.QuoteIdentifier(column);
+    }
+
+    private string QuoteFieldColumn(string fieldName)
+        => QuoteSourceColumn(_resource.SchemaFields.FirstOrDefault(candidate =>
+                candidate.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase))
+            ?? new MetadataV2Field { Name = fieldName });
 
     // Column names may use any script (a table column `名前` is as legitimate as `name`);
     // the predicate still rejects quotes, whitespace and control characters and enforces

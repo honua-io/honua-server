@@ -2125,13 +2125,13 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
     [Fact]
     public void BuildAttributesExpression_WithWideTables_ChunksJsonbBuildObjectCalls()
     {
-        var columns = Enumerable.Range(1, 51)
-            .Select(index => new ColumnInfo
-            {
-                Name = $"field_{index}",
-                DataType = "text"
-            })
-            .ToArray();
+        var attributeType = typeof(PostgreSqlLayerPublishingService).GetNestedType("SnapshotAttribute", BindingFlags.NonPublic)!;
+        var attributes = Array.CreateInstance(attributeType, 51);
+        for (var index = 1; index <= 51; index++)
+        {
+            var sourceColumn = index == 51 ? "Field 51" : $"field_{index}";
+            attributes.SetValue(Activator.CreateInstance(attributeType, $"field_{index}", sourceColumn), index - 1);
+        }
 
         var method = typeof(PostgreSqlLayerPublishingService).GetMethod(
             "BuildAttributesExpression",
@@ -2139,11 +2139,11 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 
         method.Should().NotBeNull();
 
-        var expression = (string)method!.Invoke(null, [columns])!;
+        var expression = (string)method!.Invoke(null, [attributes])!;
 
         expression.Split("jsonb_build_object", StringSplitOptions.None).Length.Should().Be(3);
         expression.Should().Contain(" || ");
         expression.Should().Contain("'field_1', src.\"field_1\"");
-        expression.Should().Contain("'field_51', src.\"field_51\"");
+        expression.Should().Contain("'field_51', src.\"Field 51\"");
     }
 }

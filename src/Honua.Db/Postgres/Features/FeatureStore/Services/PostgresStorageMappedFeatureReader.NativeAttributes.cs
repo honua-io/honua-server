@@ -52,7 +52,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
         foreach (var field in nativeFields)
         {
-            var column = ValidateAndQuoteIdentifier(field.Name);
+            var column = QuoteSourceColumn(field);
             var key = sql.AddParameter(field.Name);
             // Match actual database types, not stale publication hints. Unknown,
             // floating, numeric, temporal, domain and other types retain exactly
@@ -71,7 +71,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         return $"({string.Join(" || ", parts)})";
     }
 
-    private static string BuildNativeAttributeSelect(SqlBuilder sql)
+    private string BuildNativeAttributeSelect(SqlBuilder sql)
     {
         if (sql.NativeAttributeNames.Length == 0)
         {
@@ -79,7 +79,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         }
 
         return ", " + string.Join(", ", sql.NativeAttributeNames.Select((name, index) =>
-            ValidateAndQuoteIdentifier(name) + " AS " + NativeAttributeAliasPrefix + index.ToString(CultureInfo.InvariantCulture)));
+            QuoteFieldColumn(name) + " AS " + NativeAttributeAliasPrefix + index.ToString(CultureInfo.InvariantCulture)));
     }
 
     private static NativeAttributeDecoder? BindNativeAttributeDecoder(SqlBuilder sql, NpgsqlDataReader reader)

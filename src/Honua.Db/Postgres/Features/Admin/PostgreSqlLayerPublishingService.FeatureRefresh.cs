@@ -128,9 +128,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return null;
         }
 
-        var attributeColumns = SelectMaterializedAttributeColumns(
+        var sourceColumns = await ReadSourceColumnsAsync(metadata.LayerId, cancellationToken).ConfigureAwait(false);
+        var snapshotAttributes = SelectMaterializedAttributes(
             tableInfo,
-            metadata.FieldNames,
+            metadata.FieldNames
+                .Select(name => new SnapshotAttribute(name, sourceColumns.GetValueOrDefault(name) ?? name))
+                .ToList(),
             metadata.GeometryColumn);
 
         await using var connection = new NpgsqlConnection(connectionString);
@@ -150,7 +153,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 metadata.Table,
                 metadata.GeometryColumn,
                 metadata.Srid,
-                attributeColumns,
+                snapshotAttributes,
                 featuresSchema: null,
                 cancellationToken)
             .ConfigureAwait(false);
@@ -170,9 +173,18 @@ internal sealed partial class PostgreSqlLayerPublishingService
         };
     }
 
-    private static List<ColumnInfo> SelectMaterializedAttributeColumns(
+    private async Task<IReadOnlyDictionary<string, string>> ReadSourceColumnsAsync(
+        int layerId, CancellationToken cancellationToken)
+    {
+        var (graph, _) = await LoadCurrentOrEmptyGraphAsync(null, cancellationToken).ConfigureAwait(false);
+        return (FindPublishedResource(graph, layerId)?.SchemaFields ?? [])
+            .Where(static field => field.SourceColumn is not null)
+            .ToDictionary(static field => field.Name, static field => field.SourceColumn!, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static List<SnapshotAttribute> SelectMaterializedAttributes(
         TableInfo tableInfo,
-        IReadOnlyList<string> publishedFieldNames,
+        IReadOnlyList<SnapshotAttribute> publishedAttributes,
         string geometryColumn)
     {
         // Mirror the publish-time projection: every published, non-geometry source column is
@@ -183,18 +195,18 @@ internal sealed partial class PostgreSqlLayerPublishingService
             column => column.Name,
             StringComparer.OrdinalIgnoreCase);
 
-        var selected = new List<ColumnInfo>(publishedFieldNames.Count);
+        var selected = new List<SnapshotAttribute>(publishedAttributes.Count);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var fieldName in publishedFieldNames)
+        foreach (var published in publishedAttributes)
         {
-            if (string.Equals(fieldName, geometryColumn, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(published.SourceColumn, geometryColumn, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            if (sourceColumns.TryGetValue(fieldName, out var column) && seen.Add(column.Name))
+            if (sourceColumns.TryGetValue(published.SourceColumn, out var column) && seen.Add(column.Name))
             {
-                selected.Add(column);
+                selected.Add(published with { SourceColumn = column.Name });
             }
         }
 
