@@ -62,6 +62,42 @@ internal sealed partial class PostgreSqlLayerPublishingService
         public required List<TablePublishValidationCheck> Checks { get; init; }
     }
 
+    private async Task AddSourceKeyCheckAsync(
+        SourceRowInspection inspection,
+        string? primaryKeyName,
+        CancellationToken cancellationToken)
+    {
+        if (inspection.Request.ManagedStore || HasRejectedKey(inspection.Checks))
+        {
+            return;
+        }
+
+        var candidate = new SourceKeyCandidate(inspection.Source.Schema, inspection.Source.Table, primaryKeyName);
+        if (await CheckSourceKeyUniquenessAsync(inspection.Connection, candidate, cancellationToken).ConfigureAwait(false) is
+            { } keyCheck)
+        {
+            inspection.Checks.Add(keyCheck);
+        }
+    }
+
+    private static (int? SourceSrid, int? TargetSrid) ResolveValidationSrids(
+        SourceRowInspection inspection,
+        GeometryHealth? geometryHealth,
+        int? serviceSrid)
+    {
+        if (string.IsNullOrWhiteSpace(inspection.Source.GeometryColumn))
+        {
+            return (null, null);
+        }
+
+        var requestedSrid = inspection.Request.TargetSrid;
+        var evidence = new SourceSridEvidence(inspection.TableInfo.Srid, requestedSrid, geometryHealth);
+        var sourceSrid = ResolveSourceSridForValidation(evidence, inspection.Checks);
+        var targetSrid = ResolveTargetSridForValidation(sourceSrid, serviceSrid, requestedSrid, inspection.Checks);
+        AddUntaggedReprojectionCheck(evidence, targetSrid, inspection.Checks);
+        return (sourceSrid, targetSrid);
+    }
+
     private async Task<GeometryHealth?> InspectSpatialRowsAsync(
         SourceRowInspection inspection,
         CancellationToken cancellationToken)

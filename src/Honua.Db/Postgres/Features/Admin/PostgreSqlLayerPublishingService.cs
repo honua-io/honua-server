@@ -860,17 +860,6 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             request.PrimaryKey,
             request.ManagedStore,
             checks);
-        if (!request.ManagedStore && !HasRejectedKey(checks) &&
-            await CheckSourceKeyUniquenessAsync(
-                    connection, new SourceKeyCandidate(schema, table, primaryKeyName), cancellationToken)
-                .ConfigureAwait(false) is { } keyCheck)
-        {
-            checks.Add(keyCheck);
-        }
-
-        var serviceSrid = await ResolveExistingServiceSridAsync(connection, serviceName, cancellationToken)
-            .ConfigureAwait(false);
-
         var inspection = new SourceRowInspection
         {
             Connection = connection,
@@ -879,6 +868,9 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             Request = request,
             Checks = checks
         };
+        await AddSourceKeyCheckAsync(inspection, primaryKeyName, cancellationToken).ConfigureAwait(false);
+        var serviceSrid = await ResolveExistingServiceSridAsync(connection, serviceName, cancellationToken)
+            .ConfigureAwait(false);
         GeometryHealth? geometryHealth = null;
         long? nonSpatialRowCount = null;
         if (!string.IsNullOrWhiteSpace(geometryColumn) &&
@@ -891,14 +883,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             nonSpatialRowCount = await InspectNonSpatialRowsAsync(inspection, cancellationToken).ConfigureAwait(false);
         }
 
-        var sridEvidence = new SourceSridEvidence(tableInfo.Srid, request.TargetSrid, geometryHealth);
-        var sourceSrid = string.IsNullOrWhiteSpace(geometryColumn)
-            ? null
-            : ResolveSourceSridForValidation(sridEvidence, checks);
-        var targetSrid = string.IsNullOrWhiteSpace(geometryColumn)
-            ? null
-            : ResolveTargetSridForValidation(sourceSrid, serviceSrid, request.TargetSrid, checks);
-        AddUntaggedReprojectionCheck(sridEvidence, targetSrid, checks);
+        var (sourceSrid, targetSrid) = ResolveValidationSrids(inspection, geometryHealth, serviceSrid);
 
         // A managed-store publication is an independent copy of the source rows, so an existing
         // layer over the same table is not a conflict.
