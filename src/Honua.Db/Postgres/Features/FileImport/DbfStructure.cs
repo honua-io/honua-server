@@ -14,6 +14,7 @@ internal sealed class DbfStructure
     private const int DescriptorLength = 32;
     private const int FieldNameLength = 11;
     private const byte HeaderTerminator = 0x0D;
+    private const byte DecimalComma = (byte)',';
 
     private DbfStructure(DbfHeader header, IReadOnlyList<DbfField> fields)
     {
@@ -34,6 +35,35 @@ internal sealed class DbfStructure
         var fields = ReadFields(dbf, header);
         ValidateRecordCount(header, dbf.Length);
         return new DbfStructure(header, fields);
+    }
+
+    // Numeric fields in which some value is written with a comma; the shapefile library would read "1,50" as 150.
+    public IReadOnlyList<DbfField> FieldsWithCommas(string dbfPath)
+    {
+        var numeric = Fields.Where(field => field.IsNumeric).ToList();
+        if (numeric.Count == 0)
+        {
+            return [];
+        }
+
+        using var dbf = new FileStream(dbfPath, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024, FileOptions.SequentialScan);
+        dbf.Position = Header.HeaderLength;
+        var record = new byte[Header.RecordLength];
+        var flagged = new List<DbfField>();
+        for (var index = 0; index < Header.RecordCount && numeric.Count > 0; index++)
+        {
+            dbf.ReadExactly(record);
+            for (var fieldIndex = numeric.Count - 1; fieldIndex >= 0; fieldIndex--)
+            {
+                if (record.AsSpan(numeric[fieldIndex].Offset, numeric[fieldIndex].Length).Contains(DecimalComma))
+                {
+                    flagged.Add(numeric[fieldIndex]);
+                    numeric.RemoveAt(fieldIndex);
+                }
+            }
+        }
+
+        return flagged;
     }
 
     private static DbfHeader ReadHeader(FileStream dbf)

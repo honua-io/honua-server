@@ -39,6 +39,7 @@ internal sealed partial class StreamingFileImportService
         };
 
         using var reader = Shapefile.OpenRead(shapefilePath, options);
+        using var commaValues = new DbfDecimalCommaValues(Path.ChangeExtension(shapefilePath, ".dbf"), structure.Dbf);
         for (var recordIndex = 0; ReadShapefileRecord(reader, recordIndex) is { } record; recordIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -47,7 +48,7 @@ internal sealed partial class StreamingFileImportService
                 continue;
             }
 
-            yield return ShapefileRecordFeature(record.Feature, recordIndex, structure);
+            yield return ShapefileRecordFeature(record.Feature, recordIndex, (structure, commaValues));
             if (recordIndex % 256 == 255)
             {
                 await Task.Yield();
@@ -55,9 +56,17 @@ internal sealed partial class StreamingFileImportService
         }
     }
 
-    private static IFeature ShapefileRecordFeature(IFeature feature, int recordIndex, ShapefileStructure structure)
+    private static IFeature ShapefileRecordFeature(
+        IFeature feature,
+        int recordIndex,
+        (ShapefileStructure Structure, DbfDecimalCommaValues CommaValues) source)
     {
-        if (feature.Geometry is null or { IsEmpty: true } && structure.RecordHasCoordinates(recordIndex))
+        if (source.CommaValues.Apply(recordIndex, feature.Attributes) is { } unreadableValue)
+        {
+            return new UnreadableSourceFeature(recordIndex, unreadableValue);
+        }
+
+        if (feature.Geometry is null or { IsEmpty: true } && source.Structure.RecordHasCoordinates(recordIndex))
         {
             return new UnreadableSourceFeature(recordIndex, "the shape's coordinates could not be read");
         }
