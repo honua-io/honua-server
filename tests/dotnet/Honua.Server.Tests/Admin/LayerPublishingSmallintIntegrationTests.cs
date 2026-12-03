@@ -36,7 +36,7 @@ public sealed partial class LayerPublishingIntegrationTests
         });
         TrackPublishedLayer(published);
         var graph = _fixture.GetCurrentV2GraphSnapshot();
-        var binding = graph.Graph.StorageBindings.Single(candidate => candidate.StorageLayerId == published.StorageLayerId);
+        var binding = PublishedTableBinding(graph.Graph, published.StorageLayerId);
         binding.Options["postgresSmallintColumn:population"].GetBoolean().Should().BeTrue();
         graph.Index.ResourcesById[binding.ResourceId].SchemaFields.Single(field => field.Name == "population")
             .Type.Should().Be(MetadataV2FieldType.Integer);
@@ -55,6 +55,13 @@ public sealed partial class LayerPublishingIntegrationTests
             $"ALTER TABLE {_schema}.{_tableName} ALTER COLUMN population TYPE boolean USING population > 0;");
         await AssertSmallintPublishedQueryAsync("population = 1", expectedCount: 1);
     }
+
+    // A storage layer id is unique only within one connection's store, so a seeded managed layer can
+    // share this table's id; the table locator tells them apart.
+    private MetadataV2StorageBinding PublishedTableBinding(MetadataV2Graph graph, int? storageLayerId)
+        => graph.StorageBindings.Single(candidate =>
+            candidate.StorageLayerId == storageLayerId &&
+            candidate.Locator == $"{_schema}.{_tableName}");
 
     private async Task AssertSmallintPublishedQueryAsync(string filter, int expectedCount)
     {
