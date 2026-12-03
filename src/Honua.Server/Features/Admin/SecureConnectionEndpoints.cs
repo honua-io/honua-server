@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.ComponentModel.DataAnnotations;
+using Honua.Server.Features.Infrastructure.Validation;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -133,8 +134,7 @@ internal static partial class SecureConnectionEndpoints
         try
         {
             var validationResults = new List<ValidationResult>();
-            var validationContext = new ValidationContext(request);
-            if (!Validator.TryValidateObject(request, validationContext, validationResults, true))
+            if (!TrimSafeDataAnnotationValidator.TryValidate(request, validationResults))
             {
                 var errors = validationResults.Select(r => r.ErrorMessage).ToList();
                 var errorMessage = string.Join(", ", errors);
@@ -410,8 +410,7 @@ internal static partial class SecureConnectionEndpoints
         {
             // Validate request
             var validationResults = new List<ValidationResult>();
-            var validationContext = new ValidationContext(request);
-            if (!Validator.TryValidateObject(request, validationContext, validationResults, true))
+            if (!TrimSafeDataAnnotationValidator.TryValidate(request, validationResults))
             {
                 var errors = validationResults.Select(r => r.ErrorMessage).ToList();
                 var errorMessage = string.Join(", ", errors);
@@ -731,8 +730,7 @@ internal static partial class SecureConnectionEndpoints
         try
         {
             var validationResults = new List<ValidationResult>();
-            var validationContext = new ValidationContext(request);
-            if (!Validator.TryValidateObject(request, validationContext, validationResults, true))
+            if (!TrimSafeDataAnnotationValidator.TryValidate(request, validationResults))
             {
                 var errors = validationResults.Select(r => r.ErrorMessage).ToList();
                 var errorMessage = string.Join(", ", errors);

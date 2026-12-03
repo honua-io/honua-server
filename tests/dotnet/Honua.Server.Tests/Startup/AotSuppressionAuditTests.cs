@@ -4,9 +4,13 @@
 using System.ComponentModel.DataAnnotations;
 using System.Xml.Linq;
 using FluentAssertions;
+using Honua.ControlPlane;
 using Honua.Core.Features.Migration.Services;
 using Honua.Plugins;
+using Honua.Server.Features.Infrastructure.Validation;
+using Honua.Server.Features.Operations.Status;
 using Honua.TestKit;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -25,6 +29,12 @@ public sealed class AotSuppressionAuditTests
 
         GetPropertyValue(document, "PublishAot").Should().Be("true");
         GetPropertyValue(document, "JsonSerializerIsReflectionEnabledByDefault").Should().Be("false");
+        var noWarnCodes = (GetPropertyValue(document, "NoWarn") ?? string.Empty)
+            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        noWarnCodes.Should().NotContain(
+            code => code.StartsWith("IL2", StringComparison.OrdinalIgnoreCase)
+                || code.StartsWith("IL3", StringComparison.OrdinalIgnoreCase),
+            "publish-root IL2xxx/IL3xxx AOT and trim warnings must never be blanket-suppressed");
     }
 
     [Fact]
@@ -113,6 +123,46 @@ public sealed class AotSuppressionAuditTests
             source.Should().NotContain("GeoJsonReader", path);
             source.Should().NotContain("GeoJsonWriter", path);
         }
+    }
+
+    [UnitTest]
+    public void TrimSafeDataAnnotationValidator_ValidatesRequiredRangeAndCustomRules()
+    {
+        var validResults = new List<ValidationResult>();
+        TrimSafeDataAnnotationValidator.TryValidate(
+            new AuditPluginOptions { MaxItems = 42, Mode = "strict" },
+            validResults).Should().BeTrue();
+        validResults.Should().BeEmpty();
+
+        var invalidResults = new List<ValidationResult>();
+        TrimSafeDataAnnotationValidator.TryValidate(
+            new AuditPluginOptions { MaxItems = 0, Mode = string.Empty },
+            invalidResults).Should().BeFalse();
+        invalidResults.Should().HaveCount(2);
+    }
+
+    [UnitTest]
+    public void ControlPlaneRetentionOptionsValidator_RejectsOutOfRangeDurations()
+    {
+        var validator = new ControlPlaneRetentionOptionsValidator();
+
+        validator.Validate(null, new ControlPlaneRetentionOptions()).Succeeded.Should().BeTrue();
+        validator.Validate(null, new ControlPlaneRetentionOptions { Proposals = TimeSpan.FromSeconds(10) })
+            .Failed.Should().BeTrue();
+        validator.Validate(null, new ControlPlaneRetentionOptions { WorkflowRuns = TimeSpan.FromDays(4000) })
+            .Failed.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void OperateSloOptionsValidator_RejectsOutOfRangeAvailabilityTargets()
+    {
+        var validator = new OperateSloOptionsValidator();
+
+        validator.Validate(null, new OperateSloOptions()).Succeeded.Should().BeTrue();
+        validator.Validate(null, new OperateSloOptions { Availability = new AvailabilityOptions { Target = 1.5 } })
+            .Failed.Should().BeTrue();
+        validator.Validate(null, new OperateSloOptions { Availability = new AvailabilityOptions { RollingWindowSeconds = 0 } })
+            .Failed.Should().BeTrue();
     }
 
     private static string? GetPropertyValue(XDocument document, string propertyName)
