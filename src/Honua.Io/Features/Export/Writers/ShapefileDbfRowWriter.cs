@@ -76,8 +76,7 @@ internal sealed class ShapefileDbfRowWriter(ExportField[] fields, Dictionary<str
     {
         ExportFieldType.Boolean when value is bool b => b,
         ExportFieldType.Boolean when value is string s && bool.TryParse(s, out var parsedBool) => parsedBool,
-        ExportFieldType.Date => StoredTemporalValues.ToUtcInstant(value)?.UtcDateTime,
-        ExportFieldType.DateTime => ToDbfDate(field.Name, value),
+        ExportFieldType.Date or ExportFieldType.DateTime => ToDbfDate(field.Name, value),
         // An exact decimal arrives as canonical text; the DBF numeric column takes the double.
         ExportFieldType.Double when value is string text && ExactAttributeValues.ToFiniteDouble(text) is { } number => number,
         ExportFieldType.String

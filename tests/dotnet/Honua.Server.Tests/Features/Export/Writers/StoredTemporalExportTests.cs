@@ -94,11 +94,13 @@ public sealed class StoredTemporalExportTests
         archive.CodePage.Should().Be("UTF-8");
     }
 
-    [UnitTest]
+    [UnitTheory]
+    [InlineData(nameof(ExportFieldType.DateTime))]
+    [InlineData(nameof(ExportFieldType.Date))]
     [Operation(Operations.Export)]
-    public async Task ShapefileExport_TimestampWithTimeOfDay_WarnsThatTheTimeWasDropped()
+    public async Task ShapefileExport_TimestampWithTimeOfDay_WarnsThatTheTimeWasDropped(string fieldType)
     {
-        var fields = new[] { new ExportField("seen", ExportFieldType.DateTime, true) };
+        var fields = new[] { new ExportField("seen", Enum.Parse<ExportFieldType>(fieldType), true) };
         var archive = await ShapefileArchive.WriteAsync(
             fields,
             Row(1, ("seen", "2026-11-03T14:25:00Z")),
