@@ -443,9 +443,15 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 : BuildLayerFields(selectedColumns, primaryKeyColumn!, geometryColumn, request.FieldDomains),
             selectedColumns,
             PublishFieldTypePolicy.ForPublish(request, primaryKeyColumn?.Name));
-        var attributeColumns = isManagedStore && !request.CreateEditableCopy
-            ? SelectManagedAttributeColumns(selectedColumns, primaryKeyColumn, geometryColumn)
-            : selectedColumns;
+        if (!isManagedStore || request.CreateEditableCopy)
+        {
+            fields = WithExpressibleFieldNames(fields, primaryKeyColumn!.Name);
+        }
+        var snapshotAttributes = SnapshotAttributesFor(
+            isManagedStore && !request.CreateEditableCopy
+                ? SelectManagedAttributeColumns(selectedColumns, primaryKeyColumn, geometryColumn)
+                : selectedColumns,
+            fields);
 
         var managedSchema = request.CreateEditableCopy
             ? await ValidateManagedCopyTargetAsync(connection, fields, managedCopyTarget!, cancellationToken).ConfigureAwait(false)
@@ -520,8 +526,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                         _configuredFeatureSchema,
                         srid)
                     : PublishedLayerStorage.ForSourceTable(schema, effectiveTable, primaryKeyColumn!.Name, geometryColumn, storageSrid,
-                        selectedColumns.Where(column => column.DataType.Equals("smallint", StringComparison.OrdinalIgnoreCase))
-                            .Select(column => column.Name).ToArray());
+                        SmallintFieldNames(selectedColumns, fields));
 
                 var storageCoordinateEpoch = await ResolveImportedStorageEpochAsync(
                     connection, transaction, request, schema, sourceTable, geometryColumn, storageSrid,
@@ -574,7 +579,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                     effectiveTable,
                     geometryColumn,
                     srid,
-                    attributeColumns,
+                    snapshotAttributes,
                     storage.IsManagedStore ? storage.Schema : null,
                     cancellationToken);
                 Log.LayerMaterialized(_logger, layerId, materializedCount);
@@ -1167,7 +1172,14 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         bool Nullable,
         string? Description,
         object? DefaultValue = null,
-        MetadataV2FieldDomain? Domain = null);
+        MetadataV2FieldDomain? Domain = null)
+    {
+        public string? SourceColumn { get; init; }
+
+        public bool Publishes(string requestedColumn)
+            => Name.Equals(requestedColumn, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(SourceColumn, requestedColumn, StringComparison.OrdinalIgnoreCase);
+    }
 
     private sealed record LayerExtentInsert(
         double MinX,

@@ -53,7 +53,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private string BuildSmallintTypeGuard(SmallintComparison comparison, bool lockRelation)
     {
-        var column = ValidateAndQuoteIdentifier(comparison.FieldName);
+        var column = QuoteFieldColumn(comparison.FieldName);
         var typedValue = lockRelation
             ? $"(SELECT {column} FROM {_qualifiedTableName} LIMIT 0)"
             : $"(NULL::{_qualifiedTableName}).{column}";

@@ -7,6 +7,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
+using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Services;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Algorithm;
@@ -466,7 +467,7 @@ internal sealed partial class PbfQueryFormatter
                         value = converted!;
                     }
 
-                    WriteAttributeValue(ref valueMsg, value);
+                    WriteAttributeValue(ref valueMsg, FeatureAttributeValueNormalizer.NormalizeBoolean(value)!);
                 }
 
                 // WriteUInt32 skips zero, but field index 0 is valid;
@@ -513,9 +514,6 @@ internal sealed partial class PbfQueryFormatter
                 break;
             case ReadOnlyMemory<byte> rom:
                 writer.WriteBytesAlways(8, rom.Span); // bytes_value
-                break;
-            case bool b:
-                writer.WriteBoolAlways(9, b);       // bool_value
                 break;
             case short s:
                 writer.WriteSInt32Always(4, s);
