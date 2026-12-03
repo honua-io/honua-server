@@ -78,7 +78,7 @@ public static class PortalTokenAuthenticationExtensions
 
     private static void TryAddSingletonPortalTokenIssuer(this IServiceCollection services)
     {
-        // Re-checks the credential a stored token was minted from on every restore (SEC-9).
+        // Re-checks the credential a stored token was minted from on every restore.
         // Registered unconditionally, including when an operator supplies a custom issuer, so
         // the binding is never silently absent.
         services.TryAddSingleton<IPortalTokenSourceValidator>(sp => new PortalTokenSourceValidator(

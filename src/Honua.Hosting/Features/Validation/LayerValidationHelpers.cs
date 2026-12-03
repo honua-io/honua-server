@@ -124,8 +124,9 @@ internal static partial class LayerValidationHelpers
             : cancellationToken;
 
         var snapshot = await GetV2SnapshotAsync(context, effectiveToken).ConfigureAwait(false);
+        var operation = AccessPolicyHelpers.DefaultOperationForScope(scope);
         var (publication, resource, service, ambiguityError) = await ResolveV2TripleAsync(
-            context, (snapshot, layerId, requiredProtocol), effectiveToken).ConfigureAwait(false);
+            context, (snapshot, layerId, requiredProtocol, operation), effectiveToken).ConfigureAwait(false);
         if (TryCreateAmbiguousLayerResult(context, ambiguityError, protocol) is { } ambiguousResult)
         {
             return ambiguousResult;
@@ -236,7 +237,7 @@ internal static partial class LayerValidationHelpers
     {
         var snapshot = await GetV2SnapshotAsync(context, cancellationToken).ConfigureAwait(false);
         var (publication, resource, service, ambiguityError) = await ResolveV2TripleAsync(
-            context, (snapshot, layerId, requiredProtocol), cancellationToken).ConfigureAwait(false);
+            context, (snapshot, layerId, requiredProtocol, operation), cancellationToken).ConfigureAwait(false);
         if (TryCreateAmbiguousLayerResult(context, ambiguityError) is { } ambiguousResult) return ambiguousResult;
 
         if (publication is null || !snapshot.IsRoutable(publication))
@@ -452,7 +453,7 @@ internal static partial class LayerValidationHelpers
 
         var (numericPublication, numericAmbiguity) = await TryResolveNumericCollectionAsync(
             context,
-            (snapshot, collectionId, requiredProtocol, IsTenantVisible),
+            (snapshot, collectionId, requiredProtocol, IsTenantVisible, AccessPolicyHelpers.DefaultOperationForScope(scope)),
             cancellationToken).ConfigureAwait(false);
         if (TryCreateAmbiguousLayerResult(context, numericAmbiguity) is { } ambiguousResult) return ambiguousResult;
         publication = numericPublication;
@@ -658,7 +659,7 @@ internal static partial class LayerValidationHelpers
     {
         var snapshot = await GetV2SnapshotAsync(context, cancellationToken).ConfigureAwait(false);
         var (publication, resource, service, _) = await ResolveV2TripleAsync(
-            context, (snapshot, layerId, requiredProtocol), cancellationToken).ConfigureAwait(false);
+            context, (snapshot, layerId, requiredProtocol, AuthorizationOperation.Query), cancellationToken).ConfigureAwait(false);
 
         if (publication is null || !snapshot.IsRoutable(publication))
         {
@@ -1178,7 +1179,7 @@ internal static partial class LayerValidationHelpers
         }
 
         // Declared capabilities bound single-entity writes here exactly as they bound the
-        // OGC API Features surface above (SEC-5). Callers that pass no operation (for example
+        // OGC API Features surface above. Callers that pass no operation (for example
         // the geoprocessing sink) keep the coarse any-write behaviour.
         var capabilityError = ValidateDeclaredEditCapability(context, validation, operation);
         if (capabilityError != null)

@@ -15,9 +15,7 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Honua.Server.Tests.Features.Admin;
 
@@ -26,20 +24,7 @@ namespace Honua.Server.Tests.Features.Admin;
 [Operation(Operations.Metadata)]
 public sealed class AdminMetadataHistoryAndSchemasTests : IAsyncLifetime
 {
-    private readonly WebAppFixture _fixture = new WebAppFixture().UseSeed("tests/seed/server.yaml")
-        .ConfigureWebHost(builder => builder.UseEnvironment("Test")
-            .UseSetting("HONUA_DEV_AUTH", "false")
-            .UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword))
-        .ConfigureServices(services =>
-        {
-            services.RemoveAll<IMetadataV2GraphStore>();
-            services.RemoveAll<IMetadataFieldHistoryStore>();
-            services.AddSingleton(sp => new RecordingMetadataHistoryStore(
-                sp.GetRequiredService<TestMetadataV2GraphProvider>(),
-                sp.GetRequiredService<IMetadataActorProvider>()));
-            services.AddSingleton<IMetadataV2GraphStore>(sp => sp.GetRequiredService<RecordingMetadataHistoryStore>());
-            services.AddSingleton<IMetadataFieldHistoryStore>(sp => sp.GetRequiredService<RecordingMetadataHistoryStore>());
-        });
+    private readonly WebAppFixture _fixture = RecordingMetadataHistoryStore.CreateHistoryFixture();
 
     public Task InitializeAsync() => _fixture.InitializeAsync();
     public Task DisposeAsync() => _fixture.DisposeAsync();

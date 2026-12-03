@@ -1323,7 +1323,7 @@ internal sealed partial class Wfs20Handler
         }
 
         // Declared capabilities of the advertised feature type's publication bound every
-        // Transaction action, including on anonymously writable layers (SEC-5).
+        // Transaction action, including on anonymously writable layers.
         var editPublication = ResolveEditCapabilityPublication(descriptor, featureType.Visible);
         var undeclared = LayerValidationHelpers.FindUndeclaredEditCapability(descriptor.Service, editPublication, operation);
         if (undeclared is not null)

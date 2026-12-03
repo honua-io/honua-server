@@ -161,7 +161,7 @@ internal sealed class PortalOAuthTokenService(
                 grantedScope: null,
                 cancellationToken,
                 // Same managed key, same rule as the generateToken bridge: the minted token is
-                // clamped to the key's expiry and stops when the key is revoked or rotated (SEC-9).
+                // clamped to the key's expiry and stops when the key is revoked or rotated.
                 source: new PortalCredentialSource(
                     PortalCredentialSourceKind.ManagedApiKey,
                     Reference: validation.Record.Id.ToString("D"),
@@ -518,7 +518,7 @@ internal sealed class PortalOAuthTokenService(
         DateTimeOffset? absoluteRefreshExpiresAt = null)
     {
         var now = DateTimeOffset.UtcNow;
-        // The IdP token is the backing credential (SEC-9). An already-expired source
+        // The IdP token is the backing credential. An already-expired source
         // must not mint a portal token or a 90-day refresh token.
         if (principal.Source?.ExpiresAt is { } sourceExpiresAt && sourceExpiresAt <= now)
         {
