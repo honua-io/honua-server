@@ -131,8 +131,8 @@ internal static partial class PMTilesProxyEndpoints
             case ArtifactRangeOutcome.TooLarge:
                 return StandardErrorHelpers.CreatePayloadTooLarge(
                     context,
-                    $"Artifact '{artifactId}' is {rangeResult.TotalSize:N0} bytes, which exceeds the " +
-                    $"{ArtifactByteReader.LambdaMaxDirectResponseBytes:N0}-byte limit for one serverless response. " +
+                    $"The requested bytes of artifact '{artifactId}' ({rangeResult.TotalSize:N0} bytes) exceed what this server " +
+                    "returns in one response. " +
                     "Request a smaller byte range (this endpoint advertises Accept-Ranges: bytes).");
 
             case ArtifactRangeOutcome.Partial:

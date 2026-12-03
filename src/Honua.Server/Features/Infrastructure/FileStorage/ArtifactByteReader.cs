@@ -11,7 +11,9 @@ namespace Honua.Server.Features.Infrastructure.FileStorage;
 
 internal sealed class ArtifactByteReader
 {
-    private const long MaxRangeLength = 64 * 1024 * 1024; // 64 MiB cap per range request
+    // A range is buffered in memory before it is written, so one request holds at most this much;
+    // a range covering the whole object is streamed instead.
+    internal const long MaxBufferedRangeBytes = 16 * 1024 * 1024;
 
     // A synchronous Lambda response is capped at 6 MB, and binary bodies grow by about a third
     // when base64-encoded for the proxy envelope; an oversized response fails as an opaque 500.
@@ -66,7 +68,7 @@ internal sealed class ArtifactByteReader
         }
 
         var length = end - start + 1;
-        if (length <= 0 || length > MaxRangeLength)
+        if (length <= 0)
         {
             return ArtifactRangeResult.Unsatisfiable(totalSize);
         }
@@ -74,6 +76,11 @@ internal sealed class ArtifactByteReader
         if (ExceedsDirectResponseBudget(length))
         {
             return ArtifactRangeResult.TooLarge(totalSize);
+        }
+
+        if (length > MaxBufferedRangeBytes)
+        {
+            return length == totalSize ? ArtifactRangeResult.Full(totalSize) : ArtifactRangeResult.TooLarge(totalSize);
         }
 
         if (string.IsNullOrWhiteSpace(metadata.ETag))

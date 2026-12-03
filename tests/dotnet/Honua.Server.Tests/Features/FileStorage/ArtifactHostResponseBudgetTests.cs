@@ -54,6 +54,27 @@ public sealed class ArtifactHostResponseBudgetTests
             Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
+    [UnitTheory]
+    [InlineData("bytes=0-", nameof(ArtifactRangeOutcome.Full))]
+    [InlineData("bytes=1-", nameof(ArtifactRangeOutcome.TooLarge))]
+    [InlineData("bytes=0-17825791", nameof(ArtifactRangeOutcome.TooLarge))]
+    public async Task ReadRangeAsync_ContainerHostRangeOverTheBufferBudget_StreamsOnlyTheWholeObject(
+        string rangeHeader, string expected)
+    {
+        var storage = Substitute.For<ICloudFileStorage>();
+        var reader = new ArtifactByteReader(storage, [], [], Options.Create(new CloudStorageOptions()))
+        {
+            MaxDirectResponseBytes = null
+        };
+
+        var result = await reader.ReadRangeAsync(
+            Metadata() with { SizeBytes = 2 * ArtifactByteReader.MaxBufferedRangeBytes }, rangeHeader, CancellationToken.None);
+
+        result.Outcome.Should().Be(Enum.Parse<ArtifactRangeOutcome>(expected), "a buffered range never holds more than the buffer budget in memory");
+        await storage.DidNotReceive().DownloadIfMatchAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
     private static CloudFile Metadata() => new()
     {
         FileId = "exports/parcels/v1/parcels.parquet",
