@@ -181,8 +181,8 @@ internal sealed partial class GeoServicesRestClient
             Name = layerResponse.Name ?? $"Layer {layerResponse.Id}",
             Description = layerResponse.Description,
             GeometryType = layerResponse.GeometryType,
-            HasZ = layerResponse.HasZ ?? false,
-            HasM = layerResponse.HasM ?? false,
+            HasZ = layerResponse.HasZ,
+            HasM = layerResponse.HasM,
             SupportsPagination = layerResponse.SupportsPagination
                 ?? GetOptionalSourceBoolean(layerResponse.AdvancedQueryCapabilities, "supportsPagination"),
             SpatialReferenceWkid = AdvertisedOrNull(layerResponse.Extent?.SpatialReference?.Wkid),

@@ -34,13 +34,13 @@ public sealed class LayerResponse
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SpatialReferenceInfo? SpatialReference { get; init; }
 
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     [JsonPropertyName("hasZ")]
-    public bool HasZ { get; init; }
+    public bool? HasZ { get; init; }
 
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     [JsonPropertyName("hasM")]
-    public bool HasM { get; init; }
+    public bool? HasM { get; init; }
 
     public required GeoServicesFieldInfo[] Fields { get; init; }
 

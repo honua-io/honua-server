@@ -1034,7 +1034,7 @@ internal sealed partial class GeoservicesImportService
         if (!string.IsNullOrEmpty(layerInfo.GeometryType))
         {
             var pgGeomType = MapEsriGeometryType(layerInfo.GeometryType);
-            columns.Add($"geom geometry({pgGeomType}{GetGeometryDimensionSuffix(layerInfo.HasZ, layerInfo.HasM)}, {targetSrid})");
+            columns.Add($"geom geometry({pgGeomType}{GetGeometryDimensionSuffix(layerInfo.HasZ == true, layerInfo.HasM == true)}, {targetSrid})");
         }
 
         var sb = new StringBuilder();

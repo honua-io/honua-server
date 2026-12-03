@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Npgsql;
@@ -159,8 +160,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .ToList();
 
         var display = resource.Display;
-        if (display is not null)
+        if (display is not null || request.HasZ || request.HasM)
         {
+            display ??= new MetadataV2ObjectDisplay();
             var displayField = declared.Contains(display.DisplayField ?? string.Empty)
                 ? display.DisplayField
                 : schemaFields.FirstOrDefault(field =>
@@ -241,8 +243,18 @@ internal sealed partial class PostgreSqlLayerPublishingService
             extrusion = null;
         }
 
+        var extensions = resource.Extensions;
+        if (request.Extensions?.TryGetValue(GeoServicesDimensionDeclarations.ExtensionKey, out var dimensions) == true)
+        {
+            extensions = new Dictionary<string, JsonElement>(extensions, StringComparer.Ordinal)
+            {
+                [GeoServicesDimensionDeclarations.ExtensionKey] = dimensions
+            };
+        }
+
         return resource with
         {
+            Extensions = extensions,
             Metadata = resource.Metadata with { UpdatedAt = now },
             TypeValue = datasetKind,
             SchemaFields = schemaFields,

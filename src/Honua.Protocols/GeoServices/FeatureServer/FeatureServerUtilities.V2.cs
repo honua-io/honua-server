@@ -180,11 +180,8 @@ internal static partial class FeatureServerEndpoints
             GeometryType = resource.Type == MetadataV2ObjectType.Table
                 ? null : MapGeometryTypeV2(resource.Spatial?.GeometryType ?? MetadataV2GeometryType.None),
             SpatialReference = resource.Type == MetadataV2ObjectType.Table ? null : spatialReference,
-            // Advertise hasZ/hasM from the authored Metadata v2 display flags so 3D/measured
-            // layers self-describe to Esri clients. Both default to false and are
-            // omitted from the response when unset to keep 2D documents CITE/byte-stable.
-            HasZ = resource.Display?.HasZ ?? false,
-            HasM = resource.Display?.HasM ?? false,
+            HasZ = GeoServicesDimensionDeclarations.Project(resource, GeoServicesDimensionDeclarations.HasZ, resource.Display?.HasZ == true),
+            HasM = GeoServicesDimensionDeclarations.Project(resource, GeoServicesDimensionDeclarations.HasM, resource.Display?.HasM == true),
             Extent = resource.Type == MetadataV2ObjectType.Table ? null : extent,
             TimeInfo = timeInfo,
             ExtrusionInfo = extrusionInfo,

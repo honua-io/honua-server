@@ -46,6 +46,7 @@ namespace Honua.Core.Features.Metadata.Domain.V2;
 [JsonSerializable(typeof(MetadataV2OwnerEditPolicy))]
 [JsonSerializable(typeof(MetadataV2Relationship))]
 [JsonSerializable(typeof(MetadataV2LayerIdentifier))]
+[JsonSerializable(typeof(string[]))]
 [JsonSerializable(typeof(MetadataV2SpatialReference))]
 [JsonSerializable(typeof(MetadataV2Bbox))]
 [JsonSerializable(typeof(MetadataV2ObjectSpatial))]

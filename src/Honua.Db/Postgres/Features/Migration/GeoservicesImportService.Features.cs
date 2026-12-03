@@ -150,7 +150,7 @@ internal sealed partial class GeoservicesImportService
                         higherDimensionCount++;
                     }
 
-                    var wkt = ConvertEsriGeometryToWkt(feature.Geometry.Value, layerInfo.HasZ, layerInfo.HasM);
+                    var wkt = ConvertEsriGeometryToWkt(feature.Geometry.Value, layerInfo.HasZ == true, layerInfo.HasM == true);
                     if (wkt is null)
                     {
                         sourceGeometryUnconverted = true;

@@ -44,9 +44,9 @@ public sealed record GeoservicesLayerInfo
 
     public string? GeometryType { get; init; }
 
-    public bool HasZ { get; init; }
+    public bool? HasZ { get; init; }
 
-    public bool HasM { get; init; }
+    public bool? HasM { get; init; }
 
     // Null means the source did not advertise pagination, which is different from an explicit false.
     public bool? SupportsPagination { get; init; }

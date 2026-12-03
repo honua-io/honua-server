@@ -30,6 +30,35 @@ public sealed class PublishedLayerFieldRewriteTests
     }
 
     [Fact]
+    public void ApplyReplacementFieldMetadata_UpdatesDimensionDeclarationsAndPreservesOtherExtensions()
+    {
+        var original = new MetadataV2Object
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "res-layer-3", Name = "points" },
+            Status = new MetadataV2Status(),
+            Extensions = new Dictionary<string, JsonElement>(GeoServicesDimensionDeclarations.FromSource(false, null))
+            {
+                ["example:keep"] = JsonSerializer.SerializeToElement(42)
+            }
+        };
+        var request = new LayerPublishRequest
+        {
+            Schema = "public", Table = "points", LayerName = "Points",
+            HasM = true,
+            Extensions = GeoServicesDimensionDeclarations.FromSource(null, true)
+        };
+
+        var replaced = PostgreSqlLayerPublishingService.ApplyReplacementFieldMetadata(
+            original, [], request, "objectid", "geom", "POINT", DateTimeOffset.UnixEpoch);
+
+        GeoServicesDimensionDeclarations.Project(replaced, "hasZ", false).Should().BeNull();
+        var hasM = replaced.Display!.HasM;
+        hasM.Should().BeTrue();
+        GeoServicesDimensionDeclarations.Project(replaced, "hasM", hasM).Should().BeTrue();
+        replaced.Extensions["example:keep"].GetInt32().Should().Be(42);
+    }
+
+    [Fact]
     public void ApplyReplacementFieldMetadata_DropsDanglingReferencesAndKeepsTheNewSchema()
     {
         var now = new DateTimeOffset(2026, 10, 16, 12, 0, 0, TimeSpan.Zero);

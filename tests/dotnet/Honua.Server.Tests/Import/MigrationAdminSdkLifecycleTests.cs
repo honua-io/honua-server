@@ -219,6 +219,46 @@ public sealed class MigrationAdminSdkLifecycleTests : IClassFixture<MigrationAdm
         await AssertHydrantsReadBackAsync(schema, hydrantsTable);
     }
 
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/geoservices/start")]
+    [Endpoint("GET /api/v1/admin/import/geoservices/jobs/{jobId}")]
+    public async Task LayerImport_MirrorsDeclaredDimensions_OnPublicationAndReplacement()
+    {
+        using var http = _host.Web.CreateAdminClient();
+        var sdk = new HonuaAdminClient(http);
+        var name = $"dimensions_{Guid.NewGuid().ToString("N")[..8]}";
+        _host.TrackImportedTables(name);
+        var request = new SdkModels.GeoservicesStartImportRequest
+        {
+            ServiceUrl = FieldOpsFeatureServer.ServiceUrl,
+            LayerId = 0,
+            TargetSchema = SdkMigrationHost.ImportSchema,
+            TableName = name,
+            ServiceName = name,
+            AutoPublish = true
+        };
+
+        foreach (var replace in new[] { false, true })
+        {
+            var sourceUrl = replace ? FieldOpsFeatureServer.WithoutMeasureFlagUrl : FieldOpsFeatureServer.ServiceUrl;
+            var job = await sdk.StartGeoservicesImportAsync(request with { ServiceUrl = sourceUrl, OverwriteExisting = replace });
+            var result = await sdk.WaitForGeoservicesImportJobAsync(job.JobId, TimeSpan.FromMilliseconds(500), _lifecycleTimeout);
+            result.Status.Should().Be(SdkModels.GeoservicesImportStatus.Completed, "{0}", result.ErrorMessage);
+            result.PublishedLayerId.Should().NotBeNull();
+            var path = $"/rest/services/{name}/FeatureServer";
+            using var service = JsonDocument.Parse(await http.GetStringAsync($"{path}?f=json"));
+            var id = service.RootElement.GetProperty("layers").EnumerateArray().Single().GetProperty("id").GetInt32();
+            using var layer = JsonDocument.Parse(await http.GetStringAsync($"{path}/{id}?f=json"));
+            layer.RootElement.GetProperty("hasZ").GetBoolean().Should().BeTrue();
+            var declaresMeasure = layer.RootElement.TryGetProperty("hasM", out var measure);
+            declaresMeasure.Should().Be(!replace);
+            if (declaresMeasure)
+            {
+                measure.GetBoolean().Should().BeFalse();
+            }
+        }
+    }
+
     private static SdkModels.MigrationBatchLayerSpec Layer(
         string sourceResourceId,
         int layerId,
@@ -522,8 +562,10 @@ public sealed class MigrationAdminSdkLifecycleTests : IClassFixture<MigrationAdm
 
     public sealed class FieldOpsFeatureServer
     {
-        public const string ServiceUrl = "https://example.com/arcgis/rest/services/FieldOps/FeatureServer";
+        public const string ServiceUrl = "https://example.com" + ServicePath;
+        public const string WithoutMeasureFlagUrl = "https://example.com" + WithoutMeasureFlagPath;
         private const string ServicePath = "/arcgis/rest/services/FieldOps/FeatureServer";
+        private const string WithoutMeasureFlagPath = "/arcgis/rest/services/UpdatedFieldOps/FeatureServer";
         private const int MaxRecordCount = 2;
 
         public static readonly Hydrant[] Hydrants =
@@ -550,6 +592,10 @@ public sealed class MigrationAdminSdkLifecycleTests : IClassFixture<MigrationAdm
             _requests.Enqueue(uri.PathAndQuery);
             var query = QueryHelpers.ParseQuery(uri.Query);
             var path = uri.AbsolutePath;
+            if (path == WithoutMeasureFlagPath || path.StartsWith(WithoutMeasureFlagPath + "/", StringComparison.Ordinal))
+            {
+                path = ServicePath + path[WithoutMeasureFlagPath.Length..];
+            }
             var answer = path switch
             {
                 ServicePath => ServiceRoot(),
@@ -566,6 +612,10 @@ public sealed class MigrationAdminSdkLifecycleTests : IClassFixture<MigrationAdm
                 return (HttpStatusCode.OK, """{"error":{"code":400,"message":"Unsupported request for the FieldOps fixture."}}""");
             }
 
+            if (uri.AbsolutePath == WithoutMeasureFlagPath + "/0")
+            {
+                answer.Remove("hasM");
+            }
             return (HttpStatusCode.OK, answer.ToJsonString());
         }
 

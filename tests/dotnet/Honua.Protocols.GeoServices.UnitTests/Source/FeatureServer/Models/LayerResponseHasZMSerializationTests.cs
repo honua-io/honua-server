@@ -10,7 +10,7 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.Models
 [global::Xunit.Trait("Tier", "Fast")]
 public sealed class LayerResponseHasZMSerializationTests
 {
-    private static LayerResponse BuildLayer(bool hasZ, bool hasM) => new()
+    private static LayerResponse BuildLayer(bool? hasZ, bool? hasM) => new()
     {
         Id = 0,
         Name = "test",
@@ -33,9 +33,9 @@ public sealed class LayerResponseHasZMSerializationTests
     }
 
     [Fact]
-    public void Serialize_WhenHasZAndHasMFalse_OmitsBothFlags()
+    public void Serialize_WhenHasZAndHasMUndeclared_OmitsBothFlags()
     {
-        var json = JsonSerializer.Serialize(BuildLayer(hasZ: false, hasM: false), FeatureServerJsonContext.Default.LayerResponse);
+        var json = JsonSerializer.Serialize(BuildLayer(hasZ: null, hasM: null), FeatureServerJsonContext.Default.LayerResponse);
 
         using var doc = JsonDocument.Parse(json);
         doc.RootElement.TryGetProperty("hasZ", out _).Should().BeFalse(
@@ -47,10 +47,20 @@ public sealed class LayerResponseHasZMSerializationTests
     [Fact]
     public void Serialize_WhenOnlyHasZTrue_EmitsHasZOnly()
     {
-        var json = JsonSerializer.Serialize(BuildLayer(hasZ: true, hasM: false), FeatureServerJsonContext.Default.LayerResponse);
+        var json = JsonSerializer.Serialize(BuildLayer(hasZ: true, hasM: null), FeatureServerJsonContext.Default.LayerResponse);
 
         using var doc = JsonDocument.Parse(json);
         doc.RootElement.GetProperty("hasZ").GetBoolean().Should().BeTrue();
         doc.RootElement.TryGetProperty("hasM", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Serialize_WhenFalseIsDeclared_EmitsFalse()
+    {
+        var json = JsonSerializer.Serialize(BuildLayer(hasZ: false, hasM: false), FeatureServerJsonContext.Default.LayerResponse);
+
+        using var doc = JsonDocument.Parse(json);
+        doc.RootElement.GetProperty("hasZ").GetBoolean().Should().BeFalse();
+        doc.RootElement.GetProperty("hasM").GetBoolean().Should().BeFalse();
     }
 }
