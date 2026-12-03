@@ -69,16 +69,37 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var estimatedRows = inspection.TableInfo.EstimatedRows;
         var health = await InspectGeometryHealthAsync(inspection.Connection, inspection.Source, cancellationToken)
             .ConfigureAwait(false);
-        AddSampledScanCheck(health?.FeatureCount, estimatedRows, inspection.Checks);
+        var sampledRows = health?.FeatureCount;
+        AddSampledScanCheck(sampledRows, estimatedRows, inspection.Checks);
         if (health is { } sampled)
         {
             health = sampled with { FeatureCount = ReportedRowCount(sampled.FeatureCount, estimatedRows)!.Value };
         }
 
         var request = inspection.Request;
+        var family = request.ManagedStore ? null : MixedGeometryFamily(request.GeometryType);
         AddGeometryHealthChecks(health, inspection.Checks, request.AllowEmptyTable);
-        SelectGeometryFamily(health, inspection.Checks, request.ManagedStore ? null : MixedGeometryFamily(request.GeometryType));
+        SelectGeometryFamily(health, inspection.Checks, family);
+        AddUnsampledFamilyFilter(inspection, sampledRows, family);
         return health;
+    }
+
+    // A sample that saw one geometry type does not prove a generic column holds only that type,
+    // so a requested family still publishes through its filtered view.
+    private void AddUnsampledFamilyFilter(SourceRowInspection inspection, long? sampledRows, string? family)
+    {
+        var sampleTruncated = sampledRows is { } rows && rows >= _validationSampleRows;
+        var genericColumn = string.Equals(inspection.TableInfo.GeometryType, "GEOMETRY", StringComparison.OrdinalIgnoreCase);
+        var singleTypeIndex = inspection.Checks.FindIndex(
+            check => check.Code == "mixed-geometry" && check.Severity == SeverityPass);
+        if (family is null || !sampleTruncated || !genericColumn || singleTypeIndex < 0)
+        {
+            return;
+        }
+
+        inspection.Checks[singleTypeIndex] = Warning(
+            "mixed-geometry",
+            $"Publishing only the {family} rows; the validation sample did not cover every row of this generic geometry column.");
     }
 
     private async Task<long?> InspectNonSpatialRowsAsync(
