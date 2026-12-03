@@ -176,6 +176,16 @@ public sealed class ObjectStoragePolicyTests
         badRegion.Should().Throw<ArgumentException>();
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void SessionPolicy_ForTheLongestBucketAndNonAsciiPrefix_StaysWithinTheStsLimit()
+    {
+        var prefix = new string('é', ObjectStoragePolicy.MaxPrefixLength - 1) + "/";
+        var connection = ImportsConnection(prefix) with { Bucket = new string('b', 63), Region = "ap-southeast-2" };
+
+        ObjectStorageSessionPolicy.Build(connection).Length.Should().BeLessThanOrEqualTo(2048);
+    }
+
     private static ObjectStorageConnection ImportsConnection(string prefix) => new()
     {
         Id = Guid.Empty,

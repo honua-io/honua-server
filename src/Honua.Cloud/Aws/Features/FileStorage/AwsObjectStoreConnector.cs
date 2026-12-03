@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Net;
 using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
@@ -48,7 +49,7 @@ internal sealed class AwsObjectStoreConnector(AwsObjectStoreClientFactory client
             var sample = (listing.S3Objects ?? []).FirstOrDefault(item =>
                 item.Size > 0 && ObjectStoragePolicy.IsKeyUnderPrefix(connection.Prefix, item.Key));
             return sample is null
-                ? new ObjectStorageTestResult { IsHealthy = true, Message = "Connected. The role can list the connection prefix; it holds no object to test a read with." }
+                ? new ObjectStorageTestResult { IsHealthy = true, Message = "Connected. The role can list the connection prefix; read access is not verified because no object with content was found to read." }
                 : await TestReadAsync(new SniffTarget(lease.Client, connection.Bucket, connection.ExpectedBucketOwner), sample.Key, cancellationToken).ConfigureAwait(false);
         }
         catch (ImportObjectStoreException ex)
@@ -71,9 +72,13 @@ internal sealed class AwsObjectStoreConnector(AwsObjectStoreClientFactory client
             }, cancellationToken).ConfigureAwait(false);
             return new ObjectStorageTestResult { IsHealthy = true, Message = "Connected. The role can list the connection prefix and read its objects." };
         }
-        catch (AmazonS3Exception ex)
+        catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.Forbidden)
         {
             return Unhealthy($"The role can list the connection prefix but cannot read '{key}'. {AwsObjectStoreErrors.ReadDenialCause(ex)}");
+        }
+        catch (AmazonS3Exception ex)
+        {
+            return Unhealthy($"Reading '{key}' failed with {ex.ErrorCode ?? ex.StatusCode.ToString()}. Try again later.");
         }
         catch (AmazonClientException)
         {

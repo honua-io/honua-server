@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 
 namespace Honua.Core.Features.ObjectStorage;
@@ -26,7 +27,8 @@ public static class ObjectStorageSessionPolicy
         }
 
         using var buffer = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(buffer))
+        // STS caps the policy at 2,048 characters; escaping non-ASCII prefixes as \uXXXX would overrun it.
+        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
         {
             writer.WriteStartObject();
             writer.WriteString("Version", "2012-10-17");
@@ -73,6 +75,7 @@ public static class ObjectStorageSessionPolicy
     }
 
     // S3 binds the object ARN as the encryption context, or the bucket ARN when the bucket uses an S3 Bucket Key.
+    // The object statements already confine reads to the prefix, so the context names only the bucket and keeps the policy short.
     private static void WriteDecryptStatement(Utf8JsonWriter writer, ObjectStorageConnection connection)
     {
         writer.WriteStartObject();
@@ -87,7 +90,7 @@ public static class ObjectStorageSessionPolicy
         writer.WriteStartObject("StringLike");
         writer.WriteStartArray("kms:EncryptionContext:aws:s3:arn");
         writer.WriteStringValue($"arn:aws:s3:::{connection.Bucket}");
-        writer.WriteStringValue($"arn:aws:s3:::{connection.Bucket}/{connection.Prefix}*");
+        writer.WriteStringValue($"arn:aws:s3:::{connection.Bucket}/*");
         writer.WriteEndArray();
         writer.WriteEndObject();
         writer.WriteEndObject();

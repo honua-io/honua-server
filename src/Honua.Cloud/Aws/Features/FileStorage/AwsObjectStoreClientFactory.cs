@@ -281,8 +281,9 @@ internal static class AwsObjectStoreErrors
 
     // S3 reports a KMS refusal on an SSE-KMS object as AccessDenied naming the KMS action, or as a KMS error code.
     public static bool IsKmsDenial(AmazonS3Exception exception)
-        => exception.Message.Contains("kms", StringComparison.OrdinalIgnoreCase)
-           || exception.ErrorCode?.StartsWith("KMS", StringComparison.OrdinalIgnoreCase) == true;
+        => exception.ErrorCode?.StartsWith("KMS", StringComparison.OrdinalIgnoreCase) == true
+           || exception.Message.Contains("kms:", StringComparison.OrdinalIgnoreCase)
+           || exception.Message.Contains("KMS key", StringComparison.OrdinalIgnoreCase);
 
     public static string ReadDenialCause(AmazonS3Exception exception)
         => IsKmsDenial(exception)

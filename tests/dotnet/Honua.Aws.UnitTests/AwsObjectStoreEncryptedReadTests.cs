@@ -36,7 +36,7 @@ public sealed class AwsObjectStoreEncryptedReadTests
         var condition = decrypt.GetProperty("Condition");
         Assert.Equal("s3.eu-west-1.amazonaws.com", condition.GetProperty("StringEquals").GetProperty("kms:ViaService").GetString());
         Assert.Equal(
-            ["arn:aws:s3:::customer-bucket", "arn:aws:s3:::customer-bucket/layers/*"],
+            ["arn:aws:s3:::customer-bucket", "arn:aws:s3:::customer-bucket/*"],
             condition.GetProperty("StringLike").GetProperty("kms:EncryptionContext:aws:s3:arn").EnumerateArray().Select(value => value.GetString()));
         Assert.DoesNotContain(
             policy.RootElement.GetProperty("Statement").EnumerateArray(),
@@ -59,10 +59,12 @@ public sealed class AwsObjectStoreEncryptedReadTests
         Assert.Equal("layers/parcels.parquet", Assert.Single(s3.Reads).Key);
     }
 
-    [UnitTest]
-    public async Task Test_ReadDeniedByKms_NamesTheKmsKeyAsTheCause()
+    [UnitTheory]
+    [InlineData(KmsDenial, "kms:Decrypt")]
+    [InlineData("Access Denied on arn:aws:s3:::kms-exports/layers/parcels.parquet", "s3:GetObject")]
+    public async Task Test_ReadDenied_NamesWhetherKmsOrS3Refused(string denial, string missingPermission)
     {
-        using var s3 = new FakeS3 { UnreadableMessage = KmsDenial };
+        using var s3 = new FakeS3 { UnreadableMessage = denial };
         using var factory = s3.CreateFactory();
         s3.Objects["layers/parcels.parquet"] = Encoding.ASCII.GetBytes("PAR1rest");
         s3.Unreadable.Add("layers/parcels.parquet");
@@ -70,8 +72,7 @@ public sealed class AwsObjectStoreEncryptedReadTests
         var result = await new AwsObjectStoreConnector(factory).TestAsync(BuiltIn, CancellationToken.None);
 
         Assert.False(result.IsHealthy);
-        Assert.Contains("KMS", result.Message, StringComparison.Ordinal);
-        Assert.Contains("kms:Decrypt", result.Message, StringComparison.Ordinal);
+        Assert.Contains(missingPermission, result.Message, StringComparison.Ordinal);
     }
 
     [UnitTest]
