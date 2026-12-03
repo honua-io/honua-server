@@ -41,8 +41,8 @@ internal sealed class OverlayClipExecutor(
                 continue;
             }
 
-            var clipped = geometry.Intersection(clipGeometry);
-            if (clipped is null || clipped.IsEmpty)
+            var clipped = OverlayExecutorSupport.OverlayIntersection(geometry, clipGeometry);
+            if (clipped is null)
             {
                 continue;
             }

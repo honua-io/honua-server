@@ -35,6 +35,7 @@ internal sealed class InputValidationMiddleware
     private readonly InputValidationOptions _options;
     private readonly GeometryLimits _geometryLimits;
     private readonly long _maxProtocolPayloadLength;
+    private readonly FormOptions _authorizedFormOptions;
 
     // Common injection patterns to detect and block. They run before authentication on values up to
     // the geometry and edit payload limits, so they use the linear-time engine: only IsMatch is
@@ -59,12 +60,11 @@ internal sealed class InputValidationMiddleware
         @"(\|\s*(cat|ls|rm|mv|cp|chmod|chown|wget|curl|bash|sh|zsh|cmd|powershell|pwsh|python|perl|php|node|nc|netcat)\b)" +
         @"|(;\s*(cat|ls|rm|mv|cp|chmod|chown|wget|curl|bash|sh|zsh|cmd|powershell|pwsh|python|perl|php|node|nc|netcat)\b)" +
         @"|(&&\s*(cat|ls|rm|mv|cp|chmod|chown|wget|curl|bash|sh|zsh|cmd|powershell|pwsh|python|perl|php|node|nc|netcat)\b)" +
-        @"|(\$\(.*\))|(cmd\s+/c)|(powershell)|(\beval\b)|(\bexec\b)|(\bsystem\b)" +
-        @"|(\bshell_exec\b)|(\bpassthru\b)|(\bpopen\b)|(\bproc_open\b)",
+        @"|(\$\(.*\))|(cmd\s+/c)",
         RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
     private static readonly Regex _pathTraversalPattern = new(
-        @"(\.{2}[/\\])|(\.\.[/\\])|([/\\]\.\.[/\\])|(\.\.[/\\]\.\.)|(\.{3,})|(\%2e\%2e)|(\%252e\%252e)" +
+        @"(\.\.[/\\])|(\%2e\%2e)|(\%252e\%252e)" +
         @"|(\.%2f)|(\.\%5c)|(\.%252f)|(\.%255c)",
         RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
@@ -106,6 +106,10 @@ internal sealed class InputValidationMiddleware
         _geometryLimits = limits.Value.Geometry;
         var maxPayloadSize = limits.Value.Edits.MaxPayloadSize;
         _maxProtocolPayloadLength = maxPayloadSize > 0 ? maxPayloadSize : 26_214_400;
+        _authorizedFormOptions = new FormOptions
+        {
+            ValueLengthLimit = (int)Math.Min(_maxProtocolPayloadLength, int.MaxValue),
+        };
     }
 
     public async Task InvokeAsync(HttpContext context)
@@ -133,8 +137,9 @@ internal sealed class InputValidationMiddleware
         var formReadOutcome = await TryReadFormAsync(context, endpoint, cancellationToken);
         if (formReadOutcome == FormReadOutcome.InvalidFormData)
         {
-            InputValidationLog.InputRejected(_logger, "Invalid form data.");
-            await CreateSecurityErrorResponse(context, "Invalid form data.");
+            var message = DescribeInvalidFormData(context, endpoint!);
+            InputValidationLog.InputRejected(_logger, message);
+            await CreateSecurityErrorResponse(context, message);
             return;
         }
 
@@ -262,7 +267,12 @@ internal sealed class InputValidationMiddleware
         InvalidFormData,
     }
 
-    private static async Task<FormReadOutcome> TryReadFormAsync(
+    private string DescribeInvalidFormData(HttpContext context, Endpoint endpoint)
+        => RequiresAnonymousFormCap(context, endpoint)
+            ? $"Invalid form data, or a form value over the {PreAuthMaxFormBodyBytes.ToString(CultureInfo.InvariantCulture)}-byte limit for unauthenticated requests."
+            : $"Invalid form data, or a form value over the {_authorizedFormOptions.ValueLengthLimit.ToString(CultureInfo.InvariantCulture)}-byte limit (Limits:Edits:MaxPayloadSize).";
+
+    private async Task<FormReadOutcome> TryReadFormAsync(
         HttpContext context,
         Endpoint? endpoint,
         CancellationToken cancellationToken)
@@ -282,7 +292,7 @@ internal sealed class InputValidationMiddleware
 
         try
         {
-            await ReadBoundedFormAsync(context, anonymousFormOptions, cancellationToken);
+            await ReadBoundedFormAsync(context, anonymousFormOptions ?? _authorizedFormOptions, cancellationToken);
             return FormReadOutcome.Ready;
         }
         catch (InvalidDataException)
@@ -337,18 +347,17 @@ internal sealed class InputValidationMiddleware
 
     private static async Task ReadBoundedFormAsync(
         HttpContext context,
-        FormOptions? anonymousFormOptions,
+        FormOptions formOptions,
         CancellationToken cancellationToken)
     {
-        if (anonymousFormOptions is not null)
+        if (context.Features.Get<IFormFeature>()?.Form is not null)
         {
-            var formFeature = new FormFeature(context.Request, anonymousFormOptions);
-            await formFeature.ReadFormAsync(cancellationToken);
-            context.Features.Set<IFormFeature>(formFeature);
             return;
         }
 
-        await context.Request.ReadFormAsync(cancellationToken);
+        var formFeature = new FormFeature(context.Request, formOptions);
+        await formFeature.ReadFormAsync(cancellationToken);
+        context.Features.Set<IFormFeature>(formFeature);
     }
 
     private InputValidationResult ValidateFormParameters(

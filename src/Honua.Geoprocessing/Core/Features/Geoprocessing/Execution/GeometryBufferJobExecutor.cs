@@ -13,7 +13,10 @@ using NetTopologySuite.Operation.Union;
 
 namespace Honua.Geoprocessing.Execution;
 
-internal sealed partial class GeometryBufferJobExecutor : IProcessExecutor
+internal sealed partial class GeometryBufferJobExecutor(
+    IOptionsMonitor<GeoprocessingExecutorOptions> options,
+    ILogger<GeometryBufferJobExecutor> logger,
+    CrsMeasurementFrame? measurementFrame = null) : IProcessExecutor
 {
     internal const string HandledProcessId = "geometry.buffer";
 
@@ -23,16 +26,9 @@ internal sealed partial class GeometryBufferJobExecutor : IProcessExecutor
     // checked between pieces. One piece still runs to completion.
     internal const int CooperativeChunkSize = 1024;
 
-    private readonly IOptionsMonitor<GeoprocessingExecutorOptions> _options;
-    private readonly ILogger<GeometryBufferJobExecutor> _logger;
-
-    public GeometryBufferJobExecutor(
-        IOptionsMonitor<GeoprocessingExecutorOptions> options,
-        ILogger<GeometryBufferJobExecutor> logger)
-    {
-        _options = options;
-        _logger = logger;
-    }
+    private readonly IOptionsMonitor<GeoprocessingExecutorOptions> _options = options;
+    private readonly CrsMeasurementFrame _measurementFrame = measurementFrame ?? new CrsMeasurementFrame();
+    private readonly ILogger<GeometryBufferJobExecutor> _logger = logger;
 
     public IReadOnlySet<string> ProcessIds { get; } =
         new HashSet<string>(StringComparer.Ordinal) { HandledProcessId };
@@ -94,12 +90,10 @@ internal sealed partial class GeometryBufferJobExecutor : IProcessExecutor
         cancellationToken.ThrowIfCancellationRequested();
         await context.ReportProgressAsync(40, "Computing buffer geometry", cancellationToken).ConfigureAwait(false);
 
-        Geometry buffered;
+        Geometry? buffered;
         try
         {
-            buffered = inputs.Geodesic && GeodesicGeometryOperations.IsGeographicSrid(inputs.Srid)
-                ? GeodesicGeometryOperations.BufferGeodesic(geometry, inputs.Distance * inputs.MetersPerUnit, cancellationToken)
-                : BufferCooperatively(geometry, inputs.Geodesic ? inputs.Distance * inputs.MetersPerUnit : inputs.Distance, cancellationToken);
+            buffered = await BufferInRequestedUnitAsync(geometry, inputs, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -108,7 +102,13 @@ internal sealed partial class GeometryBufferJobExecutor : IProcessExecutor
                 $"Buffer computation failed: {ex.GetType().Name}.");
         }
 
-        if (buffered == null || buffered.IsEmpty)
+        if (buffered is null)
+        {
+            return JobExecutionResult.InvalidInput(
+                $"Invalid buffer inputs: {MeasureOutcome.Unprojectable(inputs.Srid).Error}.");
+        }
+
+        if (buffered.IsEmpty)
         {
             return JobExecutionResult.Failed(
                 "Buffer computation produced an empty geometry; verify distance and input geometry.");
@@ -136,6 +136,36 @@ internal sealed partial class GeometryBufferJobExecutor : IProcessExecutor
         await context.ReportProgressAsync(100, "Buffer completed", cancellationToken).ConfigureAwait(false);
 
         return JobExecutionResult.Succeeded();
+    }
+
+    private async ValueTask<Geometry?> BufferInRequestedUnitAsync(
+        Geometry geometry,
+        BufferInputs inputs,
+        CancellationToken cancellationToken)
+    {
+        var units = await _measurementFrame.ResolveUnitsAsync(inputs.Srid, cancellationToken).ConfigureAwait(false);
+        var distanceMeters = inputs.Distance * inputs.MetersPerUnit;
+        if (!inputs.Geodesic)
+        {
+            var crsDistance = units.IsGeographic ? inputs.Distance : distanceMeters / units.MetersPerUnit;
+            return BufferCooperatively(geometry, crsDistance, cancellationToken);
+        }
+
+        if (units.IsGeographic)
+        {
+            return GeodesicGeometryOperations.BufferGeodesic(geometry, distanceMeters, cancellationToken);
+        }
+
+        var geodetic = await _measurementFrame
+            .ReprojectAsync(geometry, GeometryReprojector.GeodeticSrid, cancellationToken)
+            .ConfigureAwait(false);
+        if (geodetic is null)
+        {
+            return null;
+        }
+
+        var bufferedGeodetic = GeodesicGeometryOperations.BufferGeodesic(geodetic, distanceMeters, cancellationToken);
+        return await _measurementFrame.ReprojectAsync(bufferedGeodetic, inputs.Srid, cancellationToken).ConfigureAwait(false);
     }
 
     internal sealed class BufferCooperativeRequest
