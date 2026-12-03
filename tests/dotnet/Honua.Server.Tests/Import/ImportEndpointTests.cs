@@ -866,7 +866,7 @@ public class ImportEndpointTests : IAsyncLifetime
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         var responseContent = await response.Content.ReadAsStringAsync();
-        responseContent.Should().Contain("Invalid table name");
+        responseContent.Should().Contain("Table name must start with a letter");
     }
 
     [IntegrationTest]
