@@ -50,7 +50,7 @@ internal sealed partial class Wfs20Handler
                 "resultType");
         }
 
-        if (!Wfs20Utilities.TryParseCount(count, out var maxFeatures))
+        if (!Wfs20Utilities.TryParseCount(count, Wfs20Utilities.ResolveLimits(context), out var maxFeatures))
         {
             return Wfs20ErrorResults.CreateBadRequest(
                 context,

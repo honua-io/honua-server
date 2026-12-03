@@ -18,12 +18,11 @@ dotnet test tests/dotnet/Honua.Architecture.Tests/Honua.Architecture.Tests.cspro
 # Tier filters: Tier=Fast, Tier!=Slow, Category=Scale (scale stack required)
 ```
 Local stack: `docker compose up -d`; expect `Ready` at http://localhost:8080/healthz/ready.
-Docs-only: no build/tests unless asked. [Pre-PR scope/flags](docs/internal/contributor/local-pre-pr-validation.md).
+Docs-only: no build/tests unless asked.
 
 ## Where things are
 - `src/Honua.Core/<Core|Abstractions>/`: models, abstractions, canonical pipelines. Providers: `src/Honua.Db/<Provider>`.
 - Protocol adapters: `src/Honua.Protocols/<Family>`, `src/Honua.Server/Features/Protocols/`, MCP under `src/Honua.Ai/`.
-- Read the relevant ADR in `docs/internal/contributor/adr/` before changing cross-cutting behaviour.
 
 ## Protocol Adapter Architecture (required invariants)
 - **Thin adapters over canonical pipelines**: query, edit/transaction, metadata/capabilities,
@@ -42,10 +41,9 @@ Docs-only: no build/tests unless asked. [Pre-PR scope/flags](docs/internal/contr
 - **Docs examples** use the Honua CLI, SDKs or MCP, never raw HTTP (exceptions:
   `scripts/ci/doc-wire-reference-allowlist.v1.json`).
 - **Never quote CITE pass rates from memory**: `docs/cite-status.md` is the single source.
-[Architecture criteria](docs/internal/contributor/architecture-criteria.md).
 
 ## Review guidelines: architecture enforcement and Clean Code (BLOCKING / WARNING)
-Review changed lines against *Clean Code*, citing [smell codes](docs/internal/contributor/architecture-criteria.md#clean-code-robert-c-martin).
+Review changed lines against *Clean Code*, citing smell codes.
 `Clean code` automates checks; PR body `quality-exception: <reason>` is logged.
 
 BLOCKING:
@@ -73,14 +71,12 @@ WARNING:
 - **Naming/gates**: `MethodUnderTest_Scenario_ExpectedBehavior`; TestKit tiers, 100%
   `EndpointRegistry`/`OperationRegistry`, shrink-only tier/analyzer ratchets.
 - **Flakes**: a Postgres `40P01` deadlock on an integration shard is environmental; rerun the shard.
-  Others: [known flakes](docs/internal/ci/known-flakes.md). Scale tests: [TestKit](docs/internal/contributor/testkit.md).
 
 ## Issues and PRs
 - **Issues**: search duplicates; use `gh issue create` with a `.github/ISSUE_TEMPLATE/` form.
   Cross-repo work needs an umbrella and linked children.
 - **Required checks (`trunk`)**: `PR Gate`, `PR Gate / Affected shards`, `clean-code / Clean code`,
-  `repo-hygiene / Repository hygiene`, resolved threads; full CI trails on trunk
-  ([merge recovery](docs/internal/contributor/merge-coordination-runbook.md)).
+  `repo-hygiene / Repository hygiene`, resolved threads; full CI trails on trunk.
 - **Scope**: plan in issues; build nothing unscoped. Before committing, delete scratch plans/notes or fold them into canonical docs/ADRs.
 
 ## Release component versions

@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Raster.Domain;
@@ -14,7 +15,9 @@ using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Services;
 using Honua.ServiceDefaults;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 
 namespace Honua.Protocols.GeoServices.ImageServer.Handlers;
@@ -64,11 +67,15 @@ internal sealed class ImageServerCatalogQueryHandler
                 return StandardErrorHelpers.CreateNotFound(context, "Layer not found.");
             }
 
-            if (!TryParseQuery(
-                    values,
-                    GeoServicesGeometryConverter.ResolveConfiguredCurveVertexBudget(context.RequestServices),
-                    out var query,
-                    out var parseError))
+            var limits = context.RequestServices?.GetService<IOptions<LimitsOptions>>()?.Value;
+            var parseLimits = new CatalogQueryParseLimits(
+                GeoServicesGeometryConverter.ResolveConfiguredCurveVertexBudget(context.RequestServices),
+                limits?.MaxPageSize is > 0 ? limits.MaxPageSize : MaxRecordCount,
+                limits?.Query.MaxRecordCount is > 0
+                    ? limits.Query.MaxRecordCount
+                    : ImageServerCatalogReader.DefaultMaxInMemoryScanLimit);
+            var (query, parseError) = ParseQuery(values, parseLimits);
+            if (query is null)
             {
                 ImageServerLog.InvalidCatalogQueryParameters(_logger, layerId, parseError ?? "Invalid query parameter.");
                 return StandardErrorHelpers.CreateBadRequest(
@@ -99,6 +106,10 @@ internal sealed class ImageServerCatalogQueryHandler
             try
             {
                 page = await _catalogReader.ReadAsync(layerId, query, cancellationToken);
+            }
+            catch (ImageServerCatalogScanLimitException ex)
+            {
+                return StandardErrorHelpers.CreateBadRequest(context, ex.Message);
             }
             catch (ImageServerCatalogFilterException ex)
             {
@@ -194,27 +205,29 @@ internal sealed class ImageServerCatalogQueryHandler
         }
     }
 
-    private static bool TryParseQuery(
+    private readonly record struct CatalogQueryParseLimits(
+        int MaxCurveVertices,
+        int MaxRecordCount,
+        int MaxScanLimit);
+
+    private static (ImageServerCatalogQuery? Query, string? Error) ParseQuery(
         IReadOnlyDictionary<string, StringValues> values,
-        int maxCurveVertices,
-        out ImageServerCatalogQuery query,
-        out string? error)
+        CatalogQueryParseLimits limits)
     {
-        query = new ImageServerCatalogQuery();
-        error = null;
+        var maxCurveVertices = limits.MaxCurveVertices;
+        var maxRecordCount = limits.MaxRecordCount;
+        var maxScanLimit = limits.MaxScanLimit;
 
         var format = ImageServerRequestValues.GetString(values, "f");
         if (!IsSupportedFormat(format))
         {
-            error = "Only JSON format is supported. Use f=json or f=pjson.";
-            return false;
+            return (null, "Only JSON format is supported. Use f=json or f=pjson.");
         }
 
         var where = ImageServerRequestValues.GetString(values, "where");
         if (where is { Length: > 2000 })
         {
-            error = "where clause exceeds the maximum length of 2000 characters.";
-            return false;
+            return (null, "where clause exceeds the maximum length of 2000 characters.");
         }
 
         var objectIds = ParseObjectIds(ImageServerRequestValues.GetString(values, "objectIds"));
@@ -226,47 +239,33 @@ internal sealed class ImageServerCatalogQueryHandler
             outputSrid = SpatialReferenceHelpers.TryParseSrid(outSr);
             if (!outputSrid.HasValue)
             {
-                error = $"Invalid outSR '{outSr}'.";
-                return false;
+                return (null, $"Invalid outSR '{outSr}'.");
             }
         }
 
         if (!ImageServerMosaicHelpers.TryParseTime(ImageServerRequestValues.GetString(values, "time"), out var time, out var timeStart, out var timeError))
         {
-            error = timeError;
-            return false;
+            return (null, timeError);
         }
 
-        if (!TryParseSpatialFilter(values, maxCurveVertices, out var spatialFilter, out error))
+        if (!TryParseSpatialFilter(values, maxCurveVertices, out var spatialFilter, out var spatialError))
         {
-            return false;
+            return (null, spatialError);
         }
 
-        if (!TryParseInt(ImageServerRequestValues.GetString(values, "resultOffset"), out var offset, defaultValue: 0))
+        if (!TryParseInt(ImageServerRequestValues.GetString(values, "resultOffset"), out var offset, defaultValue: 0) || offset < 0)
         {
-            error = "resultOffset must be a non-negative integer.";
-            return false;
-        }
-        if (offset < 0)
-        {
-            error = "resultOffset must be a non-negative integer.";
-            return false;
+            return (null, "resultOffset must be a non-negative integer.");
         }
 
-        if (!TryParseInt(ImageServerRequestValues.GetString(values, "resultRecordCount"), out var limit, defaultValue: DefaultRecordCount))
+        if (!TryParseInt(ImageServerRequestValues.GetString(values, "resultRecordCount"), out var limit, defaultValue: Math.Min(DefaultRecordCount, maxRecordCount)) || limit <= 0)
         {
-            error = "resultRecordCount must be a positive integer.";
-            return false;
-        }
-        if (limit <= 0)
-        {
-            error = "resultRecordCount must be a positive integer.";
-            return false;
+            return (null, "resultRecordCount must be a positive integer.");
         }
 
-        if (limit > MaxRecordCount)
+        if (limit > maxRecordCount)
         {
-            limit = MaxRecordCount;
+            limit = maxRecordCount;
         }
 
         var returnGeometry = ParseBool(ImageServerRequestValues.GetString(values, "returnGeometry"), defaultValue: true);
@@ -274,17 +273,17 @@ internal sealed class ImageServerCatalogQueryHandler
         var returnCountOnly = ParseBool(ImageServerRequestValues.GetString(values, "returnCountOnly"), defaultValue: false);
         var returnExtentOnly = ParseBool(ImageServerRequestValues.GetString(values, "returnExtentOnly"), defaultValue: false);
 
-        if (!TryParseOrderByFields(ImageServerRequestValues.GetString(values, "orderByFields"), out var orderBy, out error))
+        if (!TryParseOrderByFields(ImageServerRequestValues.GetString(values, "orderByFields"), out var orderBy, out var orderError))
         {
-            return false;
+            return (null, orderError);
         }
 
-        if (!TryParseOutFields(ImageServerRequestValues.GetString(values, "outFields"), out var outFields, out error))
+        if (!TryParseOutFields(ImageServerRequestValues.GetString(values, "outFields"), out var outFields, out var outFieldsError))
         {
-            return false;
+            return (null, outFieldsError);
         }
 
-        query = new ImageServerCatalogQuery
+        return (new ImageServerCatalogQuery
         {
             Where = where,
             ObjectIds = objectIds,
@@ -294,14 +293,14 @@ internal sealed class ImageServerCatalogQueryHandler
             TimeStart = timeStart,
             Offset = offset,
             Limit = limit,
+            MaxScanLimit = maxScanLimit,
             OrderBy = orderBy,
             OutFields = outFields,
             ReturnGeometry = returnGeometry,
             ReturnIdsOnly = returnIdsOnly,
             ReturnCountOnly = returnCountOnly,
             ReturnExtentOnly = returnExtentOnly,
-        };
-        return true;
+        }, null);
     }
 
     private static bool TryParseSpatialFilter(

@@ -6,6 +6,7 @@ using Honua.Core.Features.Mobile.FieldCollection;
 using Honua.Core.Features.Mobile.FieldCollection.Abstractions;
 using Honua.Infrastructure.Events;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using PinnedDnsConnector = Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector;
 
 namespace Honua.Server.Features.Mobile.FieldCollection.Automations;
 
@@ -45,7 +46,7 @@ internal static class FieldCollectionAutomationServiceCollectionExtensions
             WebhookFieldCollectionActionHandler.HttpClientName,
             HttpResiliencePolicies.FastApiDefaults,
             configureClient: static client => client.Timeout = TimeSpan.FromSeconds(30),
-            configureHandler: static () => WebhookDeliveryHelper.CreatePinnedDnsHttpMessageHandler());
+            configureHandler: static () => PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(WebhookDeliveryHelper.PinnedDnsOptions));
 
         services.AddHostedService<FieldCollectionAutomationDispatchBackgroundService>();
 

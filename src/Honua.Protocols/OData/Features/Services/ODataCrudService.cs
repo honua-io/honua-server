@@ -179,7 +179,7 @@ internal sealed partial class ODataCrudService
             var validatedAttributes = attributesResult.Value!;
 
             var editResult = await ExecuteEditAsync(
-                new ODataMutationTarget(storageLayerId, resource, reader),
+                new ODataMutationTarget(storageLayerId, resource, reader) { PublicLayerId = layerId },
                 new ODataEditRequest
                 {
                     Operation = ODataOperation.Create,
@@ -372,7 +372,7 @@ internal sealed partial class ODataCrudService
 
             var operation = replace ? ODataOperation.Update : ODataOperation.Patch;
             var editResult = await ExecuteEditAsync(
-                new ODataMutationTarget(storageLayerId, resource, reader),
+                new ODataMutationTarget(storageLayerId, resource, reader) { PublicLayerId = layerId },
                 new ODataEditRequest
                 {
                     Operation = operation,
@@ -521,7 +521,11 @@ internal sealed partial class ODataCrudService
                 : FeatureStateToken.FromReadSnapshot(existingFeature.Value);
 
             var editResult = await ExecuteEditAsync(
-                new ODataMutationTarget(storageLayerId, resource, reader),
+                new ODataMutationTarget(storageLayerId, resource, reader)
+                {
+                    PublicLayerId = layerId,
+                    StoredFeature = existingFeature.Value,
+                },
                 new ODataEditRequest
                 {
                     Operation = ODataOperation.Delete,
@@ -641,25 +645,32 @@ internal sealed partial class ODataCrudService
 
         var optimizedRequest = _editProcessor.OptimizeEdit(conversion.EditRequest.Value, resource);
         var editBatch = _editProcessor.ToFeatureEditBatch(optimizedRequest, resource);
-        var principal = ServiceDataEditorAuthorization.ResolveEditPrincipal(_httpContextAccessor?.HttpContext);
-        var prepared = await OwnerEditPolicyFieldAccess.PrepareBatchAsync(
-            reader,
-            storageLayerId,
-            resource.OwnerEditPolicy,
+        var gate = await ODataFeatureEditGate.PrepareAsync(
+            new ODataFeatureEditGate.Target(storageLayerId, resource, reader)
+            {
+                PublicLayerId = target.PublicLayerId,
+                HttpContext = _httpContextAccessor?.HttpContext,
+                StoredRows = target.StoredFeature is { } stored
+                    ? new Dictionary<long, Feature> { [stored.Id] = stored }
+                    : null,
+            },
             editBatch,
-            principal,
             cancellationToken).ConfigureAwait(false);
-        if (!prepared.IsAllowed)
+        if (!gate.IsAllowed)
         {
             return UnifiedEditResult.Failure(
-                prepared.DenialReason ?? "Edit not permitted.",
-                StatusCodes.Status403Forbidden);
+                gate.ErrorMessage,
+                gate.ErrorStatusCode);
         }
 
-        editBatch = prepared.Batch;
+        editBatch = gate.Batch;
         // Storage handle is still int-keyed at the IFeatureWriter boundary.
         var editResult = await _featureWriter.ApplyEditsAsync(storageLayerId, editBatch, cancellationToken)
             .ConfigureAwait(false);
+        if (!editResult.WasRolledBack)
+        {
+            await ODataFeatureEditGate.RunAfterAsync(gate, editResult).ConfigureAwait(false);
+        }
 
         return UnifiedEditResult.Success(
             editResult,

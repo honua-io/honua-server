@@ -3,6 +3,7 @@
 
 using System.Net;
 using System.Net.Http;
+using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Infrastructure.Events;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -26,9 +27,13 @@ public sealed class PinnedDnsHandlerSsrfTests
     [InlineData("http://[::1]/")] // IPv6 loopback
     public async Task PinnedDnsHandler_LiteralBlockedAddress_RejectsBeforeConnect(string url)
     {
-        using var client = CreateClient(WebhookDeliveryHelper.CreatePinnedDnsHttpMessageHandler(
-            hostAddressResolver: (_, _) => throw new InvalidOperationException(
-                "Literal IP targets must not trigger DNS resolution.")));
+        using var handler = PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+            WebhookDeliveryHelper.PinnedDnsOptions with
+            {
+                HostAddressResolver = (_, _) => throw new InvalidOperationException(
+                    "Literal IP targets must not trigger DNS resolution.")
+            });
+        using var client = CreateClient(handler);
 
         var exception = await Assert.ThrowsAsync<HttpRequestException>(() => client.GetAsync(url));
 
@@ -41,8 +46,12 @@ public sealed class PinnedDnsHandlerSsrfTests
     {
         // DNS-rebinding shape: a benign-looking host name resolves to the cloud
         // metadata endpoint. The pinned resolver result must be validated.
-        using var client = CreateClient(WebhookDeliveryHelper.CreatePinnedDnsHttpMessageHandler(
-            hostAddressResolver: (_, _) => Task.FromResult(new[] { IPAddress.Parse("169.254.169.254") })));
+        using var handler = PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+            WebhookDeliveryHelper.PinnedDnsOptions with
+            {
+                HostAddressResolver = (_, _) => Task.FromResult(new[] { IPAddress.Parse("169.254.169.254") })
+            });
+        using var client = CreateClient(handler);
 
         var exception = await Assert.ThrowsAsync<HttpRequestException>(
             () => client.GetAsync("https://metadata.attacker.example/latest/meta-data/"));
@@ -56,12 +65,16 @@ public sealed class PinnedDnsHandlerSsrfTests
     {
         // A single private address in the answer set poisons the whole
         // resolution: the handler must not fall back to the public address.
-        using var client = CreateClient(WebhookDeliveryHelper.CreatePinnedDnsHttpMessageHandler(
-            hostAddressResolver: (_, _) => Task.FromResult(new[]
+        using var handler = PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+            WebhookDeliveryHelper.PinnedDnsOptions with
             {
-                IPAddress.Parse("93.184.216.34"),
-                IPAddress.Parse("10.0.0.5")
-            })));
+                HostAddressResolver = (_, _) => Task.FromResult(new[]
+                {
+                    IPAddress.Parse("93.184.216.34"),
+                    IPAddress.Parse("10.0.0.5")
+                })
+            });
+        using var client = CreateClient(handler);
 
         var exception = await Assert.ThrowsAsync<HttpRequestException>(
             () => client.GetAsync("https://rebind.attacker.example/payload"));
@@ -73,8 +86,12 @@ public sealed class PinnedDnsHandlerSsrfTests
     [Operation(Operations.TestInfrastructure)]
     public async Task PinnedDnsHandler_HostWithEmptyResolution_RejectsBeforeConnect()
     {
-        using var client = CreateClient(WebhookDeliveryHelper.CreatePinnedDnsHttpMessageHandler(
-            hostAddressResolver: (_, _) => Task.FromResult(Array.Empty<IPAddress>())));
+        using var handler = PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+            WebhookDeliveryHelper.PinnedDnsOptions with
+            {
+                HostAddressResolver = (_, _) => Task.FromResult(Array.Empty<IPAddress>())
+            });
+        using var client = CreateClient(handler);
 
         var exception = await Assert.ThrowsAsync<HttpRequestException>(
             () => client.GetAsync("https://unresolvable.example/"));
@@ -88,7 +105,9 @@ public sealed class PinnedDnsHandlerSsrfTests
     {
         // The import-from-URL surface delegates to the same pinned-DNS handler;
         // prove the wiring blocks the metadata endpoint end to end.
-        using var client = CreateClient(ImportHttpClientHelper.CreatePinnedDnsHttpMessageHandler());
+        using var handler = PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+            ImportHttpClientHelper.PinnedDnsOptions);
+        using var client = CreateClient(handler);
 
         var exception = await Assert.ThrowsAsync<HttpRequestException>(
             () => client.GetAsync("http://169.254.169.254/latest/meta-data/iam/"));
@@ -97,7 +116,7 @@ public sealed class PinnedDnsHandlerSsrfTests
     }
 
     private static HttpClient CreateClient(HttpMessageHandler handler)
-        => new(handler, disposeHandler: true)
+        => new(handler, disposeHandler: false)
         {
             Timeout = TimeSpan.FromSeconds(10)
         };
