@@ -52,6 +52,17 @@ public sealed class ExportZoomDefaultsTests
     }
 
     [UnitTest]
+    public void Complete_ExplicitMinZoomOnly_FitsTheBudgetFromThatMinimum()
+    {
+        var inputs = new ExportZoomInputs { Bounds = World, MaxTiles = 84, Zooms = new ExportZoomBounds(0, 24) };
+
+        var (minZoom, maxZoom) = ExportZoomDefaults.Complete(0, null, inputs);
+
+        minZoom.Should().Be(0);
+        maxZoom.Should().Be(2, "zooms 0 to 2 hold 21 tiles and adding zoom 3 would pass 84");
+    }
+
+    [UnitTest]
     public void Complete_ExplicitMinZoomOnly_KeepsItAndChoosesADeeperMaxZoom()
     {
         var inputs = new ExportZoomInputs { Bounds = MauiParcels, MaxTiles = 5_000, Zooms = new ExportZoomBounds(0, 24) };
@@ -59,6 +70,8 @@ public sealed class ExportZoomDefaultsTests
         var (minZoom, maxZoom) = ExportZoomDefaults.Complete(3, null, inputs);
 
         minZoom.Should().Be(3);
-        maxZoom.Should().Be(ExportZoomDefaults.Choose(inputs).MaxZoom);
+        maxZoom.Should().BeGreaterThan(3);
+        Enumerable.Range(3, maxZoom!.Value - 2)
+            .Sum(zoom => ExportZoomDefaults.TileCount(MauiParcels, zoom)).Should().BeLessThanOrEqualTo(5_000);
     }
 }

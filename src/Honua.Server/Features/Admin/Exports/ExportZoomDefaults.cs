@@ -25,7 +25,7 @@ internal static class ExportZoomDefaults
 
     public static ExportZoomRange Choose(ExportZoomInputs inputs)
     {
-        var highest = Math.Max(inputs.Zooms.Lowest, Math.Min(inputs.Zooms.Highest, DetailCeiling));
+        var highest = HighestZoom(inputs);
         var overviewTiles = Math.Min(OverviewTiles, inputs.MaxTiles);
         var minZoom = inputs.Zooms.Lowest;
         while (minZoom < highest && TileCount(inputs.Bounds, minZoom + 1) <= overviewTiles)
@@ -50,10 +50,19 @@ internal static class ExportZoomDefaults
             return (minZoom, maxZoom);
         }
 
+        if (minZoom is { } requestedMin)
+        {
+            return (requestedMin, DeepestFittingZoom(inputs, requestedMin, Math.Max(requestedMin, HighestZoom(inputs))));
+        }
+
         var chosen = Choose(inputs);
-        var min = minZoom ?? Math.Min(chosen.MinZoom, maxZoom ?? chosen.MinZoom);
-        return (min, maxZoom ?? Math.Max(chosen.MaxZoom, min));
+        return maxZoom is { } requestedMax
+            ? (Math.Min(chosen.MinZoom, requestedMax), requestedMax)
+            : (chosen.MinZoom, chosen.MaxZoom);
     }
+
+    private static int HighestZoom(ExportZoomInputs inputs)
+        => Math.Max(inputs.Zooms.Lowest, Math.Min(inputs.Zooms.Highest, DetailCeiling));
 
     internal static long TileCount(double[] bounds, int zoom)
         => TileOperationExecutionCore.TileSpanAt(bounds, zoom).Count;

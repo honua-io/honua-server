@@ -1202,11 +1202,13 @@ internal sealed partial class TileOperationExecutionCore
     internal static TileSpan TileSpanAt(double[] bbox, int z)
     {
         var n = 1 << z;
-        return new TileSpan(
-            XMin: LonToTileX(Math.Min(bbox[0], bbox[2]), z, n),
-            XMax: LonToTileX(Math.Max(bbox[0], bbox[2]), z, n),
-            YMin: LatToTileY(Math.Max(bbox[1], bbox[3]), z, n),
-            YMax: LatToTileY(Math.Min(bbox[1], bbox[3]), z, n));
+        return new TileSpan
+        {
+            XMin = LonToTileX(Math.Min(bbox[0], bbox[2]), z, n),
+            XMax = LonToTileX(Math.Max(bbox[0], bbox[2]), z, n),
+            YMin = LatToTileY(Math.Max(bbox[1], bbox[3]), z, n),
+            YMax = LatToTileY(Math.Min(bbox[1], bbox[3]), z, n)
+        };
     }
 
     private static int LonToTileX(double lon, int z, int n)
@@ -1225,8 +1227,13 @@ internal sealed partial class TileOperationExecutionCore
         return Math.Clamp(y, 0, n - 1);
     }
 
-    internal readonly record struct TileSpan(int XMin, int XMax, int YMin, int YMax)
+    internal readonly record struct TileSpan
     {
+        public required int XMin { get; init; }
+        public required int XMax { get; init; }
+        public required int YMin { get; init; }
+        public required int YMax { get; init; }
+
         public long Count => (XMax - XMin + 1L) * (YMax - YMin + 1L);
     }
 
