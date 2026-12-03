@@ -34,6 +34,19 @@ internal static class BaseUrlResolver
         return request.PathBase.HasValue ? request.PathBase.Value!.TrimEnd('/') : string.Empty;
     }
 
+    // Clients fetch an export href from wherever they run, so a server-relative path is resolved
+    // against the public base URL. A URL that is already absolute (a CDN or presigned link) is kept.
+    public static string ToAbsoluteUrl(HttpContext context, string href)
+    {
+        if (Uri.TryCreate(href, UriKind.Absolute, out var absoluteHref)
+            && (absoluteHref.Scheme == Uri.UriSchemeHttp || absoluteHref.Scheme == Uri.UriSchemeHttps))
+        {
+            return href;
+        }
+
+        return $"{GetBaseUrl(context)}{(href.StartsWith('/') ? string.Empty : "/")}{href}";
+    }
+
     public static string PreserveToken(HttpRequest request, string url)
     {
         ArgumentNullException.ThrowIfNull(request);

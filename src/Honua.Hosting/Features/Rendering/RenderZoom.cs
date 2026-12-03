@@ -14,6 +14,9 @@ internal sealed class RenderZoom
 
     private const int ReferencePixelSpan = 256;
 
+    private const double ZoomZeroScaleDenominator =
+        MercatorWorldSpanMeters / MapLibreWorldTileSize / SpatialConstants.PixelSizeMeters;
+
     private RenderZoom(double? level, string? notDerivableReason)
     {
         Level = level;
@@ -50,6 +53,9 @@ internal sealed class RenderZoom
             ReferencePixelSpan,
             ReferencePixelSpan);
     }
+
+    // The inverse of FromScaleDenominator, for writing a zoom gate back out as an OGC scale denominator.
+    public static double ScaleDenominatorAt(double level) => ZoomZeroScaleDenominator / Math.Pow(2d, level);
 
     public static RenderZoom FromWebMercatorExtent(
         SkiaMapRenderer.RenderExtent extent,
