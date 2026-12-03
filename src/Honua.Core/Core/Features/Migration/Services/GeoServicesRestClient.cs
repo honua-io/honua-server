@@ -51,13 +51,11 @@ internal sealed partial class GeoServicesRestClient
         _hostAddressResolver = hostAddressResolver ?? MigrationPinnedDns.SystemHostAddressResolver;
     }
 
-    internal static HttpMessageHandler CreatePinnedDnsHttpMessageHandler(
-        Func<string, CancellationToken, Task<IPAddress[]>>? hostAddressResolver = null)
+    internal static PinnedDnsHandlerOptions PinnedDnsOptions { get; } = new()
     {
-        var resolver = hostAddressResolver ?? MigrationPinnedDns.SystemHostAddressResolver;
-
-        return new PinnedDnsConnector(resolver, PinnedConnectionFailures).CreateHandler(MaxConnectionsPerArcGisHost);
-    }
+        Messages = PinnedConnectionFailures,
+        MaxConnectionsPerServer = MaxConnectionsPerArcGisHost,
+    };
 
     public async Task<GeoservicesServiceInfo> DiscoverServiceAsync(
         string serviceUrl,

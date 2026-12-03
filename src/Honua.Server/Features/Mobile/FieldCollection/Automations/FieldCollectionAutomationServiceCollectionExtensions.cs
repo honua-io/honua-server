@@ -45,7 +45,8 @@ internal static class FieldCollectionAutomationServiceCollectionExtensions
             WebhookFieldCollectionActionHandler.HttpClientName,
             HttpResiliencePolicies.FastApiDefaults,
             configureClient: static client => client.Timeout = TimeSpan.FromSeconds(30),
-            configureHandler: static () => WebhookDeliveryHelper.CreatePinnedDnsHttpMessageHandler());
+            configureHandler: static () => Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+                WebhookDeliveryHelper.PinnedDnsOptions));
 
         services.AddHostedService<FieldCollectionAutomationDispatchBackgroundService>();
 

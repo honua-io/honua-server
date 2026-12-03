@@ -36,11 +36,11 @@ internal sealed partial class ExternalServiceDiscoveryService(
     // A JSON discovery body is size-capped so one response cannot exhaust server memory.
     internal const long MaxJsonResponseBytes = 8 * 1024 * 1024;
 
-    internal static HttpMessageHandler CreatePinnedDnsHttpMessageHandler()
-        => new PinnedDnsConnector(
-                static (host, cancellationToken) => Dns.GetHostAddressesAsync(host, cancellationToken),
-                PinnedConnectionFailures)
-            .CreateHandler(maxConnectionsPerServer: int.MaxValue);
+    internal static PinnedDnsHandlerOptions PinnedDnsOptions { get; } = new()
+    {
+        Messages = PinnedConnectionFailures,
+        MaxConnectionsPerServer = int.MaxValue,
+    };
 
     public async Task<ExternalServiceDiscoveryResponse> DiscoverAsync(
         ExternalServiceDiscoveryRequest request,

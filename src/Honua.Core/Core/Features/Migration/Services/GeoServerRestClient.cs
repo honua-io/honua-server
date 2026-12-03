@@ -68,9 +68,8 @@ internal sealed partial class GeoServerRestClient
         _hostAddressResolver = hostAddressResolver ?? MigrationPinnedDns.SystemHostAddressResolver;
     }
 
-    internal static HttpMessageHandler CreatePinnedDnsHttpMessageHandler(
-        Func<string, CancellationToken, Task<IPAddress[]>>? hostAddressResolver = null)
-        => MigrationPinnedDns.CreateHandler(PinnedDnsClient, hostAddressResolver);
+    internal static PinnedDnsHandlerOptions PinnedDnsOptions { get; }
+        = MigrationPinnedDns.ToHandlerOptions(PinnedDnsClient);
 
     public async Task<GeoServerServiceInfo> DiscoverServiceAsync(
         string geoServerRestUrl,

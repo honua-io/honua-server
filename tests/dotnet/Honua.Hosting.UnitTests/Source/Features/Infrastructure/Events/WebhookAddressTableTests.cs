@@ -40,7 +40,9 @@ public sealed class WebhookAddressTableTests
     [MemberData(nameof(OutboundAddressCases.Disallowed), MemberType = typeof(OutboundAddressCases))]
     public async Task Delivery_HostResolvingToDisallowedRange_IsRefusedBeforeConnecting(string address, string range)
     {
-        using var client = new HttpClient(WebhookDeliveryHelper.CreatePinnedDnsHttpMessageHandler(Resolve(address)));
+        using var client = new HttpClient(
+            Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+                WebhookDeliveryHelper.PinnedDnsOptions with { HostAddressResolver = Resolve(address) }));
 
         var send = () => client.PostAsync(WebhookUrl, new StringContent("{}"));
 

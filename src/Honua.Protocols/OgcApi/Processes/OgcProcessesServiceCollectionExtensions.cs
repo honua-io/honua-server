@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Geoprocessing.Abstractions;
+using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Migration.Services;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -25,7 +26,7 @@ internal static class OgcProcessesServiceCollectionExtensions
                 client.Timeout = TimeSpan.FromSeconds(30);
             })
             .ConfigurePrimaryHttpMessageHandler(
-                static () => OgcApiFeaturesMigrationScanner.CreatePinnedDnsHttpMessageHandler());
+                static () => PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(OgcApiFeaturesMigrationScanner.PinnedDnsOptions));
 
         var citeEchoEnabled = OgcProcessesCiteEchoFixture.IsEnabled(
             configuration,

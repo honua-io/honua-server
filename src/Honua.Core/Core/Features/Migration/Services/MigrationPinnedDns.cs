@@ -21,8 +21,18 @@ internal sealed record MigrationPinnedDnsClient(
 
 internal static class MigrationPinnedDns
 {
-    internal static Func<string, CancellationToken, Task<IPAddress[]>> SystemHostAddressResolver { get; }
-        = (host, cancellationToken) => Dns.GetHostAddressesAsync(host, cancellationToken);
+    internal static Func<string, CancellationToken, Task<IPAddress[]>> SystemHostAddressResolver
+        => PinnedDnsConnector.SystemHostAddressResolver;
+
+    internal static PinnedDnsHandlerOptions ToHandlerOptions(MigrationPinnedDnsClient client)
+        => new()
+        {
+            Messages = new PinnedDnsFailureMessages(
+                client.Policy.DisallowedAddressMessage,
+                client.Policy.ConnectionFailureMessage),
+            MaxConnectionsPerServer = client.MaxConnectionsPerServer,
+            AllowUnsafeLocalUrls = () => client.UnsafeLocalUrlsAllowed.Value,
+        };
 
     // Redirects are never followed and every connection re-resolves and re-checks the host,
     // so DNS cannot change between URL validation and the socket.
@@ -30,17 +40,8 @@ internal static class MigrationPinnedDns
     internal static SocketsHttpHandler CreateHandler(
         MigrationPinnedDnsClient client,
         Func<string, CancellationToken, Task<IPAddress[]>>? hostAddressResolver)
-    {
-        var resolver = hostAddressResolver ?? SystemHostAddressResolver;
-        return new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            UseProxy = false,
-            MaxConnectionsPerServer = client.MaxConnectionsPerServer,
-            ConnectCallback = (context, cancellationToken) =>
-                ConnectAsync(context, resolver, client.UnsafeLocalUrlsAllowed.Value, client.Policy, cancellationToken)
-        };
-    }
+        => PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+            ToHandlerOptions(client) with { HostAddressResolver = hostAddressResolver });
 
     internal static Uri ValidateServiceUri(string serviceUrl, bool allowUnsafeLocalUrls, MigrationServiceUrlPolicy policy)
     {
@@ -77,52 +78,9 @@ internal static class MigrationPinnedDns
         CancellationToken cancellationToken)
     {
         var addresses = allowUnsafeLocalUrls
-            ? await ResolveAnyAddressesAsync(host, hostAddressResolver, cancellationToken).ConfigureAwait(false)
+            ? await PinnedDnsConnector.TryResolveAnyAddressesAsync(host, hostAddressResolver, cancellationToken).ConfigureAwait(false)
             : await PinnedDnsConnector.TryResolveAllowedAddressesAsync(host, hostAddressResolver, cancellationToken).ConfigureAwait(false);
         return addresses ?? throw new HttpRequestException(policy.DisallowedAddressMessage);
-    }
-
-    internal static async ValueTask<Stream> ConnectAsync(
-        SocketsHttpConnectionContext context,
-        Func<string, CancellationToken, Task<IPAddress[]>> hostAddressResolver,
-        bool allowUnsafeLocalUrls,
-        MigrationServiceUrlPolicy policy,
-        CancellationToken cancellationToken)
-    {
-        var addresses = await ResolveAllowedAddressesAsync(
-                context.DnsEndPoint.Host,
-                hostAddressResolver,
-                allowUnsafeLocalUrls,
-                policy,
-                cancellationToken)
-            .ConfigureAwait(false);
-
-        var connector = new PinnedDnsConnector(
-            hostAddressResolver,
-            new PinnedDnsFailureMessages(policy.DisallowedAddressMessage, policy.ConnectionFailureMessage));
-        return await connector.ConnectToFirstReachableAsync(addresses, context.DnsEndPoint.Port, cancellationToken)
-            .ConfigureAwait(false);
-    }
-
-    private static async Task<IPAddress[]?> ResolveAnyAddressesAsync(
-        string host,
-        Func<string, CancellationToken, Task<IPAddress[]>> hostAddressResolver,
-        CancellationToken cancellationToken)
-    {
-        if (IPAddress.TryParse(host, out var literalAddress))
-        {
-            return [literalAddress];
-        }
-
-        try
-        {
-            var addresses = await hostAddressResolver(host, cancellationToken).ConfigureAwait(false);
-            return addresses.Length == 0 ? null : addresses;
-        }
-        catch (Exception ex) when (ex is SocketException or ArgumentException)
-        {
-            return null;
-        }
     }
 
     internal static Uri? ResolveRedirectUri(Uri requestUri, Uri? location)

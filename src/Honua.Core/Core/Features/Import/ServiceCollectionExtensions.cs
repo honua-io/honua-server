@@ -5,6 +5,7 @@ using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Infrastructure.Resilience;
+using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.Raster.Abstractions;
@@ -31,7 +32,7 @@ public static class ServiceCollectionExtensions
                 client.DefaultRequestHeaders.Add("User-Agent", "HonuaServer/1.0");
                 client.Timeout = TimeSpan.FromMinutes(2);
             },
-            configureHandler: static () => OgcApiFeaturesMigrationScanner.CreatePinnedDnsHttpMessageHandler())
+            configureHandler: static () => PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(OgcApiFeaturesMigrationScanner.PinnedDnsOptions))
             .AddHttpMessageHandler<MigrationRequestCountingHandler>();
         services.TryAddScoped<IOgcApiFeaturesMigrationScanner>(serviceProvider =>
             serviceProvider.GetRequiredService<OgcApiFeaturesMigrationScanner>());
@@ -51,7 +52,7 @@ public static class ServiceCollectionExtensions
                 client.DefaultRequestHeaders.Add("User-Agent", "HonuaServer/1.0");
                 client.Timeout = TimeSpan.FromMinutes(10);
             },
-            configureHandler: static () => OgcServiceMigrationScanner.CreatePinnedDnsHttpMessageHandler());
+            configureHandler: static () => PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(OgcServiceMigrationScanner.PinnedDnsOptions));
         services.TryAddScoped(serviceProvider => new OgcCoverageImportService(
             serviceProvider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(OgcCoverageImportService)),
             serviceProvider.GetRequiredService<IRasterImportService>(),

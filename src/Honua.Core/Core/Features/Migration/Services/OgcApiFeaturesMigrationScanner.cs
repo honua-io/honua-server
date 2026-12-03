@@ -48,9 +48,8 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
         _hostAddressResolver = hostAddressResolver ?? MigrationPinnedDns.SystemHostAddressResolver;
     }
 
-    public static HttpMessageHandler CreatePinnedDnsHttpMessageHandler(
-        Func<string, CancellationToken, Task<IPAddress[]>>? hostAddressResolver = null)
-        => MigrationPinnedDns.CreateHandler(PinnedDnsClient, hostAddressResolver);
+    public static PinnedDnsHandlerOptions PinnedDnsOptions { get; }
+        = MigrationPinnedDns.ToHandlerOptions(PinnedDnsClient);
 
     public async Task<MigrationSourceInventoryArtifact> ScanSourceAsync(
         OgcApiFeaturesScanRequest request,

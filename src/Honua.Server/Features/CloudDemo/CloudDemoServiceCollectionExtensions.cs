@@ -10,6 +10,11 @@ internal static class CloudDemoServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
 
+        if (!CloudDemoConfiguration.IsEnabled(configuration))
+        {
+            return services;
+        }
+
         services.AddScoped<CloudDemoServiceSeeder>();
         services.AddHostedService<CloudDemoSeedHostedService>();
 

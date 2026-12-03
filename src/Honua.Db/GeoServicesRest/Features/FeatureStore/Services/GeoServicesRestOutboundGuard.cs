@@ -18,13 +18,11 @@ internal static class GeoServicesRestOutboundGuard
         DisallowedNetworkAddressMessage,
         "Unable to establish a secure connection to the ArcGIS service host.");
 
-    public static HttpMessageHandler CreatePinnedDnsHttpMessageHandler(
-        Func<string, CancellationToken, Task<IPAddress[]>>? hostAddressResolver = null)
+    public static PinnedDnsHandlerOptions PinnedDnsOptions { get; } = new()
     {
-        var resolver = hostAddressResolver ?? ((host, ct) => Dns.GetHostAddressesAsync(host, ct));
-
-        return new PinnedDnsConnector(resolver, PinnedConnectionFailures).CreateHandler(MaxConnectionsPerArcGisHost);
-    }
+        Messages = PinnedConnectionFailures,
+        MaxConnectionsPerServer = MaxConnectionsPerArcGisHost,
+    };
 
     public static async Task<IPAddress[]> ResolveAllowedAddressesAsync(
         string host,

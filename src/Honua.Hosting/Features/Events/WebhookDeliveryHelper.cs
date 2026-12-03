@@ -21,13 +21,11 @@ internal static partial class WebhookDeliveryHelper
         FeatureChangeWebhookUrlValidation.DisallowedAddressMessage,
         "Unable to establish a secure connection to the webhook host.");
 
-    internal static HttpMessageHandler CreatePinnedDnsHttpMessageHandler(
-        Func<string, CancellationToken, Task<IPAddress[]>>? hostAddressResolver = null)
+    internal static PinnedDnsHandlerOptions PinnedDnsOptions { get; } = new()
     {
-        var resolver = hostAddressResolver ?? ((host, ct) => Dns.GetHostAddressesAsync(host, ct));
-
-        return new PinnedDnsConnector(resolver, PinnedConnectionFailures).CreateHandler(MaxConnectionsPerWebhookHost);
-    }
+        Messages = PinnedConnectionFailures,
+        MaxConnectionsPerServer = MaxConnectionsPerWebhookHost,
+    };
 
     internal static string ComputeSignature(string secret, string timestamp, string payload)
         => WebhookSignatureHelper.ComputeSignature(secret, timestamp, payload);

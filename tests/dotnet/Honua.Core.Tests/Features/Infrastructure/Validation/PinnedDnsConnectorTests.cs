@@ -4,6 +4,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Validation;
 using Honua.TestKit.Attributes;
 
@@ -11,6 +12,10 @@ namespace Honua.Core.Tests.Features.Infrastructure.Validation;
 
 public sealed class PinnedDnsConnectorTests
 {
+    private static readonly PinnedDnsFailureMessages TestMessages = new(
+        "Target host resolves to a disallowed network address.",
+        "Unable to connect to target host.");
+
     [UnitTest]
     public void CreateHandler_DefaultConfiguration_DisablesProxyRouting()
     {
@@ -97,5 +102,54 @@ public sealed class PinnedDnsConnectorTests
             () => client.GetAsync("http://127.0.0.1:1/"));
 
         Assert.Contains("Loopback destination is blocked.", exception.Message, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
+    public void CreatePinnedDnsHttpMessageHandler_DisablesRedirectsAndProxy_AndConfiguresPoolLimit()
+    {
+        using var handler = PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(new PinnedDnsHandlerOptions
+        {
+            Messages = TestMessages,
+            MaxConnectionsPerServer = 24,
+        });
+
+        handler.AllowAutoRedirect.Should().BeFalse();
+        handler.UseProxy.Should().BeFalse();
+        handler.MaxConnectionsPerServer.Should().Be(24);
+        handler.ConnectCallback.Should().NotBeNull();
+    }
+
+    [UnitTest]
+    public async Task CreatePinnedDnsHttpMessageHandler_WhenHostResolvesToPrivateAddress_RejectsBeforeConnect()
+    {
+        using var handler = PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(new PinnedDnsHandlerOptions
+        {
+            Messages = TestMessages,
+            HostAddressResolver = (_, _) => Task.FromResult(new[] { IPAddress.Parse("169.254.169.254") }),
+        });
+        using var client = new HttpClient(handler);
+
+        var act = () => client.GetAsync("https://rebind.example/secret");
+
+        (await act.Should().ThrowAsync<HttpRequestException>())
+            .Which.Message.Should().Contain(TestMessages.DisallowedAddress);
+    }
+
+    [UnitTest]
+    public async Task CreatePinnedDnsHttpMessageHandler_WithUnsafeLocalCallbackFalse_RejectsLoopback()
+    {
+        var allowLocal = false;
+        using var handler = PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(new PinnedDnsHandlerOptions
+        {
+            Messages = TestMessages,
+            HostAddressResolver = (_, _) => Task.FromResult(new[] { IPAddress.Loopback }),
+            AllowUnsafeLocalUrls = () => allowLocal,
+        });
+        using var client = new HttpClient(handler);
+
+        var act = () => client.GetAsync("https://local.example/test");
+
+        (await act.Should().ThrowAsync<HttpRequestException>())
+            .Which.Message.Should().Contain(TestMessages.DisallowedAddress);
     }
 }

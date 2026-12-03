@@ -72,7 +72,7 @@ internal static class DataEnrichmentEndpoints
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status501NotImplemented)
             .Produces(StatusCodes.Status413PayloadTooLarge)
-            .AllowAnonymous();
+            .RequireAuthorization();
 
         // Admin registration surface for the managed catalog. No-ops on
         // non-Postgres profiles where the registry store is unavailable.

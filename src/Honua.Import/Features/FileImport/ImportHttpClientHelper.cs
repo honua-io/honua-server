@@ -20,6 +20,6 @@ namespace Honua.Import.FileImport;
 
 internal static class ImportHttpClientHelper
 {
-    internal static HttpMessageHandler CreatePinnedDnsHttpMessageHandler()
-        => WebhookDeliveryHelper.CreatePinnedDnsHttpMessageHandler();
+    internal static Honua.Core.Features.Infrastructure.Validation.PinnedDnsHandlerOptions PinnedDnsOptions
+        => WebhookDeliveryHelper.PinnedDnsOptions;
 }

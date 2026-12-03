@@ -177,7 +177,8 @@ internal static class FeatureEventsAndStreamingRegistration
             "feature-change-webhook",
             "feature-change-webhook",
             HttpResiliencePolicies.FastApiDefaults,
-            configureHandler: static () => WebhookDeliveryHelper.CreatePinnedDnsHttpMessageHandler());
+            configureHandler: static () => Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+                WebhookDeliveryHelper.PinnedDnsOptions));
         if (configuration.GetValue<bool>($"{FeatureChangeWebhookOptions.SectionName}:Enabled"))
         {
             services.AddHostedService(sp =>

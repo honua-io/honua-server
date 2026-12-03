@@ -54,6 +54,9 @@ public sealed class EndpointRegistryDriftTests(WebAppFixture fixture) : IClassFi
         // Explicit Development/Test fixture endpoint, mapped only when
         // OperateObservabilityFixture:Enabled=true.
         "POST /api/v1/admin/dev/fixtures/operate-observability/{profile}",
+        // Cloud demo endpoints, mapped only when CloudDemoServices:Enabled=true.
+        "POST /api/v1/cloud-demo/reset",
+        "GET /api/v1/realtime/incidents/sse",
         // RFC 9728 protected-resource metadata. Mapped only when the host has a
         // valid OIDC authority configured; with no authorization server the surface is
         // deliberately absent rather than serving an empty authorization_servers array,

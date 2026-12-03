@@ -52,9 +52,8 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         _hostAddressResolver = hostAddressResolver ?? MigrationPinnedDns.SystemHostAddressResolver;
     }
 
-    public static HttpMessageHandler CreatePinnedDnsHttpMessageHandler(
-        Func<string, CancellationToken, Task<IPAddress[]>>? hostAddressResolver = null)
-        => MigrationPinnedDns.CreateHandler(PinnedDnsClient, hostAddressResolver);
+    public static PinnedDnsHandlerOptions PinnedDnsOptions { get; }
+        = MigrationPinnedDns.ToHandlerOptions(PinnedDnsClient);
 
     // Shared handlers reject loopback and private addresses unless the caller sets this flag for the current async flow.
     public static IDisposable CreateUnsafeLocalUrlScope(bool allowUnsafeLocalUrls)
