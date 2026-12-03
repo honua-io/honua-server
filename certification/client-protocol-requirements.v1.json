@@ -1845,10 +1845,11 @@
         "producerBinding": {
           "status": "present",
           "producer": {
-            "envelopeClientLane": "py-pystac",
-            "envelopeProtocol": "stac",
-            "envelopeClientVersion": "pystac=1.15.2;pystac-client=0.9.0",
-            "baseline": "tests/baselines/client-compat/pystac/py-pystac-stac.cert.json"
+            "workflow": ".github/workflows/client-roster-certification.yml",
+            "runner": "certification/bounded-roster/run-roster.sh",
+            "testIds": [
+              "client-cert/pystac-client/stac/serve.stac"
+            ]
           },
           "reasonCode": null,
           "reason": null
@@ -2879,10 +2880,11 @@
         "producerBinding": {
           "status": "present",
           "producer": {
-            "envelopeClientLane": "desktop-qgis",
-            "envelopeProtocol": "ogc-features",
-            "envelopeClientVersion": "3.44.13-Solothurn",
-            "baseline": "tests/baselines/client-compat/pyqgis/desktop-qgis-ogc-features.cert.json"
+            "workflow": ".github/workflows/client-roster-certification.yml",
+            "runner": "certification/bounded-roster/run-roster.sh",
+            "testIds": [
+              "client-cert/qgis/ogc-features/serve.ogc-api-features"
+            ]
           },
           "reasonCode": null,
           "reason": null
@@ -2928,10 +2930,11 @@
         "producerBinding": {
           "status": "present",
           "producer": {
-            "envelopeClientLane": "desktop-qgis",
-            "envelopeProtocol": "wfs",
-            "envelopeClientVersion": "3.44.13-Solothurn",
-            "baseline": "tests/baselines/client-compat/pyqgis/desktop-qgis-wfs.cert.json"
+            "workflow": ".github/workflows/client-roster-certification.yml",
+            "runner": "certification/bounded-roster/run-roster.sh",
+            "testIds": [
+              "client-cert/qgis/wfs/serve.wfs"
+            ]
           },
           "reasonCode": null,
           "reason": null

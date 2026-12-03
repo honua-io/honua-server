@@ -242,10 +242,6 @@ class ManifestVerificationTests(unittest.TestCase):
         self.assertIn(case_id, wfs["extensionCases"])
         self.assertIn("CERT-QFLT-01", wfs["applicableCases"])
         self.assertNotIn(case_id, wfs["applicableCases"])
-        baseline = json.loads((REPOSITORY_ROOT / "tests/baselines/client-compat/openlayers/js-wfs.cert.json").read_text())
-        self.assertEqual(24, len(baseline["results"]))
-        self.assertEqual("skip", next(row["status"] for row in baseline["results"] if row["test_case_id"] == "CERT-QFLT-01"))
-        self.assertEqual("pass", next(row["status"] for row in baseline["extensions"] if row["test_case_id"] == case_id))
         self.manifest["cases"] = [row for row in self.manifest["cases"] if row["id"] != case_id]
         self.assertTrue(any(case_id in problem and "unknown case ids" in problem for problem in module.verify_case_graph(self.manifest)))
 

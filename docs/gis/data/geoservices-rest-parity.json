@@ -3196,8 +3196,7 @@
       ],
       "evidence": {
         "canonicalModel": [
-          "docs/guides/query-analyze/run-geoprocessing.md",
-          "docs/internal/contributor/adr/0029-geoprocess-canonical-model-mappings.md"
+          "docs/guides/query-analyze/run-geoprocessing.md"
         ],
         "code": [
           "src/Honua.Server/Features/PrintingTools/PrintingToolsEndpoints.cs",
@@ -3485,7 +3484,7 @@
       "id": "geocode-server",
       "displayName": "GeocodeServer",
       "parity": "partial",
-      "drillDownDoc": "docs/internal/spikes/geocode-server-matrix.md",
+      "drillDownDoc": "docs/reference/compatibility/geoservices-parity.md",
       "implementedSurface": [
         "service metadata",
         "findAddressCandidates",
