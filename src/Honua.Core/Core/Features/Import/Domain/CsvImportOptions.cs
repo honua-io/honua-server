@@ -18,6 +18,9 @@ public sealed record CsvImportOptions
     public CsvAddressGeocoder? AddressGeocoder { get; init; }
 
     public int? MaxGeocodedRows { get; init; }
+
+    // An encoding name or code page number; when null the reader detects UTF-8 or falls back to Windows-1252.
+    public string? Encoding { get; init; }
 }
 
 // The message is built only from caller-supplied options and CSV header names, so it is safe to show to a client.

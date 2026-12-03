@@ -34,10 +34,13 @@ internal static class KmlFormatReader
         Stream stream,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        using var reader = XmlReader.Create(stream, BoundedXmlCoordinateTextReader.CreateReaderSettings());
+        // Whitespace between inline elements in a name or description is part of the text.
+        var settings = BoundedXmlCoordinateTextReader.CreateReaderSettings();
+        settings.IgnoreWhitespace = false;
+        using var reader = XmlReader.Create(stream, settings);
         var context = new KmlParseContext(reader, new GeometryFactory(new PrecisionModel(), 4326), cancellationToken);
 
-        while (await reader.ReadAsync())
+        while (await ReadDocumentNodeAsync(reader))
         {
             cancellationToken.ThrowIfCancellationRequested();
             BoundedXmlCoordinateTextReader.EnsureXmlDepth(reader, FormatLabel);
@@ -61,12 +64,36 @@ internal static class KmlFormatReader
         {
             return await ParsePlacemarkAsync(context);
         }
+        catch (XmlException ex)
+        {
+            throw NotWellFormed(ex);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException and not InvalidDataException)
         {
-            // Skip a single malformed placemark rather than aborting the whole import stream.
+            // Skip a placemark whose content cannot become a feature; the document itself is still readable.
             return null;
         }
     }
+
+    // After an XmlException the reader cannot continue, so the document fails as a whole rather than
+    // ending early with only the placemarks read so far.
+    private static async Task<bool> ReadDocumentNodeAsync(XmlReader reader)
+    {
+        try
+        {
+            return await reader.ReadAsync();
+        }
+        catch (XmlException ex)
+        {
+            throw NotWellFormed(ex);
+        }
+    }
+
+    private static InvalidDataException NotWellFormed(XmlException ex)
+        => new(
+            $"KML is not well-formed XML at line {ex.LineNumber}, position {ex.LinePosition}. "
+            + "Fix the file, for example write '&' as '&amp;' or wrap HTML in CDATA, and import it again.",
+            ex);
 
     private static void EnsureXmlDepth(XmlReader reader)
         => BoundedXmlCoordinateTextReader.EnsureXmlDepth(reader, FormatLabel);
@@ -77,11 +104,8 @@ internal static class KmlFormatReader
         var attributes = new AttributesTable();
         NtsGeometry? geometry = null;
 
-        // ReadElementContentAsStringAsync consumes the element's end tag and leaves the reader ON
-        // the following node. Calling ReadAsync again would then step over that node, and the node
-        // after a Placemark's <name>/<description> is very often the geometry itself — which was
-        // silently dropped, yielding a feature with no geometry at all. Reuse
-        // the already-positioned node instead of advancing past it.
+        // Reading an element's text consumes its end tag and leaves the reader on the following node,
+        // often the geometry, so that node is reused instead of read past.
         var reuseCurrentNode = false;
         while (reuseCurrentNode || await reader.ReadAsync())
         {
@@ -97,12 +121,12 @@ internal static class KmlFormatReader
                 switch (reader.LocalName)
                 {
                     case "name":
-                        var name = await reader.ReadElementContentAsStringAsync();
+                        var name = await KmlElementText.ReadAsync(reader, context.CancellationToken);
                         AddOrReplaceAttribute(attributes, "name", name);
                         reuseCurrentNode = true;
                         break;
                     case "description":
-                        var desc = await reader.ReadElementContentAsStringAsync();
+                        var desc = await KmlElementText.ReadAsync(reader, context.CancellationToken);
                         AddOrReplaceAttribute(attributes, "description", desc);
                         reuseCurrentNode = true;
                         break;
@@ -114,7 +138,7 @@ internal static class KmlFormatReader
                         break;
                     case "SimpleData":
                         var simpleDataName = reader.GetAttribute("name");
-                        var simpleDataValue = await reader.ReadElementContentAsStringAsync();
+                        var simpleDataValue = await KmlElementText.ReadAsync(reader, context.CancellationToken);
                         if (!string.IsNullOrWhiteSpace(simpleDataName))
                         {
                             AddOrReplaceAttribute(attributes, simpleDataName, simpleDataValue);
@@ -167,7 +191,7 @@ internal static class KmlFormatReader
             else if (reader.LocalName == "SimpleData")
             {
                 var name = reader.GetAttribute("name");
-                var value = await reader.ReadElementContentAsStringAsync();
+                var value = await KmlElementText.ReadAsync(reader, cancellationToken);
                 if (!string.IsNullOrWhiteSpace(name))
                 {
                     AddOrReplaceAttribute(attributes, name, value);
@@ -203,7 +227,7 @@ internal static class KmlFormatReader
 
                 if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "value")
                 {
-                    value = await reader.ReadElementContentAsStringAsync();
+                    value = await KmlElementText.ReadAsync(reader, cancellationToken);
                     if (reader.NodeType == XmlNodeType.EndElement &&
                         reader.Depth == dataDepth &&
                         reader.LocalName == "Data")
