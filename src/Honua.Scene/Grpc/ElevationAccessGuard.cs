@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Grpc.Core;
+using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
@@ -54,7 +55,7 @@ internal static class ElevationAccessGuard
         var snapshot = await provider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var (publication, resource, service, ambiguityError) = await LayerValidationHelpers.ResolveV2TripleAsync(
             http,
-            (snapshot, layerId, ServiceProtocols.Elevation),
+            (snapshot, layerId, ServiceProtocols.Elevation, AuthorizationOperation.Query),
             cancellationToken).ConfigureAwait(false);
         if (ambiguityError is not null)
         {
