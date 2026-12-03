@@ -891,12 +891,14 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             nonSpatialRowCount = await InspectNonSpatialRowsAsync(inspection, cancellationToken).ConfigureAwait(false);
         }
 
+        var sridEvidence = new SourceSridEvidence(tableInfo.Srid, request.TargetSrid, geometryHealth);
         var sourceSrid = string.IsNullOrWhiteSpace(geometryColumn)
             ? null
-            : ResolveSourceSridForValidation(new SourceSridEvidence(tableInfo.Srid, request.TargetSrid, geometryHealth), checks);
+            : ResolveSourceSridForValidation(sridEvidence, checks);
         var targetSrid = string.IsNullOrWhiteSpace(geometryColumn)
             ? null
             : ResolveTargetSridForValidation(sourceSrid, serviceSrid, request.TargetSrid, checks);
+        AddUntaggedReprojectionCheck(sridEvidence, targetSrid, checks);
 
         // A managed-store publication is an independent copy of the source rows, so an existing
         // layer over the same table is not a conflict.

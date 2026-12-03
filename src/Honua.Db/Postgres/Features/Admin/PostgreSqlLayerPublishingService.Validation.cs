@@ -226,6 +226,27 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return null;
     }
 
+    // The snapshot copy stamps untagged rows with the layer SRID, so coordinates whose SRID comes
+    // only from the request cannot be reprojected into a service that uses a different one.
+    private static void AddUntaggedReprojectionCheck(
+        SourceSridEvidence evidence,
+        int? targetSrid,
+        List<TablePublishValidationCheck> checks)
+    {
+        var rowsUntagged = evidence.DeclaredSrid is not > 0 && evidence.Rows is { MinSrid: null };
+        if (!rowsUntagged || evidence.RequestedSrid is not { } assumed || targetSrid is not { } target || assumed == target)
+        {
+            return;
+        }
+
+        checks.Add(Error(
+            "source-srid",
+            $"Source rows carry no SRID; they publish only in the requested SRID {assumed.ToString(CultureInfo.InvariantCulture)}, " +
+            $"not into a service in SRID {target.ToString(CultureInfo.InvariantCulture)}. Use a service in that SRID or tag the geometries.",
+            target.ToString(CultureInfo.InvariantCulture),
+            assumed.ToString(CultureInfo.InvariantCulture)));
+    }
+
     private static int? ResolveTargetSridForValidation(
         int? tableSrid,
         int? serviceSrid,
