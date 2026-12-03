@@ -1,7 +1,8 @@
 # ADR-0086: One source of truth and one generation number for configuration and caches
 
 ## Status
-Accepted (2026-11-12). Founder-approved. Builds on [ADR-0082](0082-postgres-control-plane-state.md)
+Accepted (2026-11-12). Founder-approved. Amended 2026-12-02: polling only, every registry write
+advances the generation, single-transaction publishing. Builds on [ADR-0082](0082-postgres-control-plane-state.md)
 (PostgreSQL holds all shared state) and [ADR-0083](0083-cdn-is-the-shared-cache.md) (the CDN is the
 shared cache). First stage ships in 2026.1-rc.2 with honua-server#7392.
 
@@ -31,9 +32,15 @@ invalidators, timed reloads. That is what let them disagree.
    setting has its PostgreSQL store, a deployment configured for more than one task refuses to
    change it, with an error that says why.
 2. **One generation number.** A single monotonically increasing generation is bumped in the same
-   transaction as any configuration change. Tasks read it: at most every 2 s for reads, and
-   immediately before writes, admin requests and tool calls. There is no pub/sub. `LISTEN/NOTIFY`
-   may later wake the poll early as a latency optimisation layered on top; it never replaces it.
+   transaction as any configuration change, including service, layer and field registry rows and
+   the metadata graph. Each task polls it in the background (`ConfigurationGeneration:PollInterval`,
+   default 1 s); reads use the polled value with no database lookup, and writes, admin requests and
+   tool calls read it before they run. There is no pub/sub and no `LISTEN/NOTIFY`, not even as an
+   early wake-up. A task that cannot poll for `ConfigurationGeneration:StaleAfter` (default 30 s)
+   reads the generation on every request again, so it fails closed instead of serving configuration
+   it cannot confirm.
+   Publishing writes the layer registry rows and the metadata graph in one transaction; there is no
+   second commit and no compensating undo.
 3. **Every cache is keyed by the generation.** The catalog snapshot, the output cache and ETags carry
    it, so an entry from an older generation becomes unreachable without invalidation code. A cached
    response about a protected resource is replayed only if the access check granted it under the

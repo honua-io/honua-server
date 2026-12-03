@@ -11,6 +11,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
 using Honua.Db.Postgres.Features.Metadata;
 using Honua.Infrastructure.Caching;
+using Honua.Server.Features.Infrastructure.Configuration;
 using Honua.Server.Startup;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -24,7 +25,8 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace Honua.Server.Tests.Features.Caching;
 
 // Two server tasks on one database, each with its own in-process catalog snapshot and output cache and nothing
-// broadcast between them: a change committed through task A must govern task B's very next answer.
+// broadcast between them: a change committed through task A must govern task B's first answer after B polls
+// the configuration generation.
 [Collection("Database")]
 [Protocol(TestProtocols.OgcApiFeatures)]
 [Operation(Operations.Cache)]
@@ -71,6 +73,7 @@ public sealed partial class MultiTaskCacheCoherenceTests : IAsyncLifetime
             Metadata = resource.Metadata with { Description = "Described on task A" }
         });
 
+        await WaitForTaskBGenerationAdvanceAsync();
         using var afterChange = await clientB.GetAsync(CollectionPath);
         afterChange.StatusCode.Should().Be(HttpStatusCode.OK);
         (await afterChange.Content.ReadAsStringAsync()).Should().Contain("Described on task A");
@@ -88,10 +91,57 @@ public sealed partial class MultiTaskCacheCoherenceTests : IAsyncLifetime
 
         await ChangeLayerAsync(_taskA, resource => resource with { AccessPolicy = new AccessPolicy { AllowAnonymous = false } });
 
+        await WaitForTaskBGenerationAdvanceAsync();
         using var collection = await clientB.GetAsync(CollectionPath);
         using var tile = await clientB.GetAsync(TilePath);
         collection.StatusCode.Should().BeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden, HttpStatusCode.NotFound);
         tile.StatusCode.Should().BeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden, HttpStatusCode.NotFound);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/collections/{collectionId}")]
+    public async Task RevisionRolledBackOnTaskA_ReachesTaskBCachedCollection_AfterItsNextPoll()
+    {
+        using var clientB = _taskB.CreateClient();
+        var original = await CurrentCatalogAsync(_taskA);
+        await ChangeLayerAsync(_taskA, resource => resource with
+        {
+            Metadata = resource.Metadata with { Description = "Rolled out on task A" }
+        });
+        await WaitForTaskBGenerationAdvanceAsync();
+        await ReadUntilReplayedAsync(clientB, CollectionPath);
+
+        var changed = await CurrentCatalogAsync(_taskA);
+        await using (var scope = _taskA.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<IMetadataV2GraphStore>()
+                .ActivateRevisionAsync(original.Revision, changed.Etag);
+        }
+
+        await WaitForTaskBGenerationAdvanceAsync();
+        using var afterRollback = await clientB.GetAsync(CollectionPath);
+        afterRollback.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await afterRollback.Content.ReadAsStringAsync()).Should().NotContain("Rolled out on task A");
+        CacheStatus(afterRollback).Should().StartWith("Honua; fwd=miss");
+    }
+
+    private async Task WaitForTaskBGenerationAdvanceAsync()
+    {
+        var expected = await _taskA.GetService<PostgresConfigurationDocuments>().GetGenerationAsync(CancellationToken.None);
+        var refreshB = _taskB.GetService<ConfigurationRuntimeRefresh>();
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(5);
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            if (refreshB.ObservedGeneration >= expected)
+            {
+                return;
+            }
+
+            await Task.Delay(25);
+        }
+
+        refreshB.ObservedGeneration.Should().BeGreaterThanOrEqualTo(
+            expected, "task B's background poller must observe task A's generation advance");
     }
 
     // The first read renders and stores; the second must come from task B's own cache, or the test proves nothing.
@@ -110,7 +160,11 @@ public sealed partial class MultiTaskCacheCoherenceTests : IAsyncLifetime
     {
         var fixture = new WebAppFixture()
             .WithTestLicense(HonuaEdition.Pro)
-            .ConfigureWebHost(builder => builder.UseSetting("HONUA_DEV_AUTH", "false"));
+            .ConfigureWebHost(builder =>
+            {
+                builder.UseSetting("HONUA_DEV_AUTH", "false");
+                builder.UseSetting("ConfigurationGeneration:PollInterval", "00:00:00.050");
+            });
         fixture.ConfigureServices(services =>
         {
             ConfigureExternalRevisions(services);
@@ -121,23 +175,24 @@ public sealed partial class MultiTaskCacheCoherenceTests : IAsyncLifetime
                 _environment,
                 provider.GetRequiredService<IDatabaseSchemaGuard>(),
                 schemaName: "honua",
-                cacheInvalidator: provider.GetRequiredService<IMetadataV2GraphCacheInvalidator>()));
+                cacheInvalidator: provider.GetRequiredService<IMetadataV2GraphCacheInvalidator>())
+            {
+                GenerationRefresher = provider.GetService<IConfigurationGenerationRefresher>(),
+            });
             services.AddScoped<IMetadataV2GraphProvider>(provider =>
             {
                 var store = provider.GetRequiredService<IMetadataV2GraphStore>();
                 return new CachingMetadataV2GraphProvider(
                     store,
                     provider.GetRequiredService<MetadataV2GraphSnapshotCache>(),
-                    _environment,
-                    provider.GetRequiredService<IServiceScopeFactory>(),
-                    static scope => scope.GetRequiredService<IMetadataV2GraphStore>(),
-                    new IntervalMetadataV2GraphRevisionProbe(
-                        (IMetadataV2GraphRevisionProbe)store,
-                        provider.GetRequiredService<MetadataV2GraphRevisionProbeSchedule>(),
-                        // Production polls at most every 2 s for reads; zero makes "the next request" exact for the test.
-                        new MetadataV2GraphRevalidation(TimeSpan.Zero, RequireCurrentRevision: false)));
+                    new MetadataV2GraphCacheConfiguration
+                    {
+                        Environment = _environment,
+                        LoadScopeFactory = provider.GetRequiredService<IServiceScopeFactory>(),
+                        ResolveLoader = static scope => scope.GetRequiredService<IMetadataV2GraphStore>(),
+                        GenerationSource = provider.GetService<IConfigurationGenerationSource>()
+                    });
             });
-            services.TryAddSingleton(static provider => new MetadataV2GraphRevisionProbeSchedule(TimeProvider.System));
         });
         return fixture;
     }
@@ -167,6 +222,12 @@ public sealed partial class MultiTaskCacheCoherenceTests : IAsyncLifetime
             .Select(resource => layerResourceIds.Contains(resource.Metadata.Id) ? change(resource) : resource)
             .ToArray();
         await store.SaveAsync(current.Graph with { Resources = resources }, current.Etag);
+    }
+
+    private static async Task<MetadataV2GraphSnapshot> CurrentCatalogAsync(WebAppFixture task)
+    {
+        await using var scope = task.Services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<IMetadataV2GraphStore>().GetCurrentAsync();
     }
 
     private static async Task SaveCatalogAsync(WebAppFixture task, MetadataV2Graph graph, string? expectedEtag)

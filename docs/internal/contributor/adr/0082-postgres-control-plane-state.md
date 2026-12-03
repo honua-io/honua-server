@@ -99,27 +99,18 @@ ring. The per-node memory mirrors are deleted because they honour a credential a
 | C2 | `IDistributedLeaderElection`: Redis lock in imports; always-leader for CRS warm-up; the unused `RedisDistributedLeaderElection`; alerts use a session advisory lock on a dedicated connection | Coordination | One `LeaseLeaderElection` (30 s lease, 10 s renewal) for import, migration batches and alert evaluation. CRS warm-up is per node and takes no election. `PostgresAdvisoryLockLeaderElectionStrategy` and `SingleInstanceLeaderElectionStrategy` deleted | One leader per key; after a leader stops, another leads within the lease duration. A leader's work must still be idempotent or fenced by its own record. `LeaseLeaderElectionTests.TryAcquireLeadershipAsync_EightNodes_ExactlyOneLeads`, `...Leadership_AfterTheLeaderStopsRenewing_MovesWithinTheLeaseDuration` |
 | C3 | `ExecutionAdmissionCoordinator` submission lease | Coordination | `leases` row `execution-admission:submission`, same options | Snapshot, admit and create never interleave across nodes. `ExecutionAdmissionMultiNodeTests`, `TileExportAdmissionSharedLeaseTests` (converted) |
 | C4 | `RedisVersionLock` with in-process fallback | Coordination | `PostgresVersionLock` over `ILeaseStore` (15 min, renewed); `InProcessVersionLock` becomes a test double | Two nodes cannot reconcile or post one version together. `PostgresVersionLockTests.TryAcquireAsync_SecondNode_ReturnsNullUntilRelease` |
-| C5 | `RedisMetadataV2GraphCacheInvalidator` pub/sub | Push | Revision probe, below | `TwoNodeTests.CatalogChange_OnOneNode_IsServedByTheOtherWithinTheInterval`, `...PermissionRevocation_OnOneNode_IsEnforcedOnTheNextSensitiveOperationOnTheOther` |
+| C5 | `RedisMetadataV2GraphCacheInvalidator` pub/sub | Push | The polled configuration generation (catalog coherence, below) | `TwoNodeTests.CatalogChange_OnOneNode_IsServedByTheOtherWithinTheInterval`, `...PermissionRevocation_OnOneNode_IsEnforcedOnTheNextSensitiveOperationOnTheOther` |
 | C6 | `DistributedCacheRefreshCoordinator` claims and a channel nothing publishes to | Rebuild | Its local path only | Existing coordinator tests, without the multiplexer |
 | C7 | "MultiNode requires Redis" and the `Cache:EnableFallback` warning in `ConfigurationValidationService`; `McpSessionModeResolver` and API-key selection by host type | Rule | Deleted. MultiNode still refuses local file storage | `MultiNodeWithoutRedisStartupTests` |
 | C8 | Every place that chooses behaviour by whether a multiplexer is registered (stores, fallbacks, capability causes) | Rule | Deleted with the multiplexer; a registration no longer has an alternative | Final check: `git grep -n -i redis -- src docker-compose.yml` is empty |
 
-**Catalog coherence.** `CachingMetadataV2GraphProvider` already compares the cached snapshot's etag
-with `SELECT etag FROM metadata_v2_current WHERE environment = @environment` (a primary-key read of
-one row). It does so per request, only on Lambda with no Redis. It becomes the only mechanism, on
-every host:
-- A request that reads (GET, HEAD, OPTIONS, outside the admin API) uses the snapshot if this node
-  (`MetadataV2GraphRevisionProbeSchedule`, one per process) probed within `Cache:MetadataGraphRevalidationSeconds` (default 2, range 0 to 60; 0 probes every
-  request). Otherwise it probes first. There is no timer: an idle node sends nothing.
-- Every other request (any other method, and everything under the admin API) probes before it reads
-  the catalog. An edit, a publish, an admin mutation or a tool call therefore sees the layer
-  security and configuration committed before it started.
-- The node that commits a change invalidates its own snapshot, as now.
-
-Worst-case staleness for a read on another node is the interval plus one probe. Cost is at most one
-primary-key read per interval per serving node, plus one per non-read request. Roles, row and field
-policies, API keys and tokens are read from the database on each request and are never stale.
-`Cache:MetadataGraphRevalidateOnRead` and the Lambda special case are deleted.
+**Catalog coherence.** Superseded by the configuration generation of
+[ADR-0086](0086-one-generation-for-configuration-and-caches.md): the catalog snapshot is keyed by the
+generation, each node polls it in the background, reads use the polled value and every other request
+(any other method, and everything under the admin API) reads it first. The per-request etag probe and
+`Cache:MetadataGraphRevalidationSeconds` are deleted. The node that commits a change refreshes its own
+generation at once. Roles, row and field policies, API keys and tokens are read from the database on
+each request and are never stale.
 
 #### D. Older job managers and progress (9 rows)
 | # | Redis use today | Kind | Replacement | Invariant and test |
