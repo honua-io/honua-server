@@ -75,7 +75,7 @@ internal static class McpEndpointExtensions
             .WithSummary("Terminates a legacy MCP session.")
             .WithDescription("Legacy Streamable-HTTP DELETE endpoint. Removes the session identified by the Mcp-Session-Id header. The modern transport uses POST.")
             .WithTags("Mcp")
-            .WithRouteAgentRule("Terminates only the caller's own MCP session and changes no server state.");
+            .WithRouteAgentRule("Terminates only the caller's own MCP session.");
 
         return endpoints;
     }

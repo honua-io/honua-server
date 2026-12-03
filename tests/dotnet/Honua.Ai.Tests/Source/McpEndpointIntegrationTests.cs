@@ -6,6 +6,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Services;
 using Honua.TestKit;
@@ -779,16 +780,17 @@ public sealed class McpEndpointIntegrationTests : IClassFixture<WebAppFixture>
         cancelStructured.GetProperty("code").GetString().Should().Be("failed_precondition");
         cancelStructured.GetProperty("approvalRequired").GetBoolean().Should().BeTrue();
 
-        var artifactResponse = await PostRpcAsync("""
-            {"jsonrpc":"2.0","id":"gate-artifact","method":"tools/call","params":{"name":"honua_ingest_job_artifact","arguments":{"kind":"server-job-artifact","targetId":"t1","jobId":"j1","resultPackageId":"j1:v1","artifactId":"a1","referenceSha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","schema":"honua_data","table":"t","intentId":"i1","targetSrid":4326}}}
+        var executeResponse = await PostRpcAsync("""
+            {"jsonrpc":"2.0","id":"gate-execute","method":"tools/call","params":{"name":"honua_execute_plan","arguments":{"plan":{"planId":"gate-plan","steps":[{"stepId":"buffer","kind":"Geoprocess","processId":"geometry.buffer","inputs":{"wkb":"AQEAAAAAAAAAAAAAAAAAAAAAAAAA","srid":"3857","distance":"10"}}],"outputs":["FeatureLayer"]}}}}
             """);
-        artifactResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-        using var artifactDoc = await ReadJsonAsync(artifactResponse);
-        var artifactResult = artifactDoc.RootElement.GetProperty("result");
-        artifactResult.GetProperty("isError").GetBoolean().Should().BeTrue();
-        var artifactStructured = artifactResult.GetProperty("structuredContent");
-        artifactStructured.GetProperty("code").GetString().Should().Be("failed_precondition");
-        artifactStructured.GetProperty("approvalRequired").GetBoolean().Should().BeTrue();
+        executeResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var executeDoc = await ReadJsonAsync(executeResponse);
+        var executeResult = executeDoc.RootElement.GetProperty("result");
+        executeResult.GetProperty("isError").GetBoolean().Should().BeTrue();
+        var executeStructured = executeResult.GetProperty("structuredContent");
+        executeStructured.GetProperty("code").GetString().Should().Be("failed_precondition");
+        executeStructured.GetProperty("approvalRequired").GetBoolean().Should().BeTrue();
+        executeStructured.GetProperty("policyRef").GetString().Should().Be(ExecutePlanTool.AgentApprovalPolicyRef);
     }
 
     [IntegrationTest]

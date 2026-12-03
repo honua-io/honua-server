@@ -9,7 +9,7 @@ DELETE /api/v{version:apiVersion}/admin/oauth-scopes/{scope} | Its own agent rul
 DELETE /api/v{version:apiVersion}/admin/rls-policies/{id:guid} | Its own agent rule decides (AgentApprovalFilter.AccessGrants).
 DELETE /api/v{version:apiVersion}/admin/roles/{id:guid} | Its own agent rule decides (AgentApprovalFilter.AccessGrants).
 DELETE /api/v{version:apiVersion}/console/access/{environmentId}/roles/{roleId:guid} | Its own agent rule decides (AgentApprovalFilter.AccessGrants).
-DELETE /mcp | Terminates only the caller's own MCP session and changes no server state.
+DELETE /mcp | Terminates only the caller's own MCP session.
 PATCH /api/v{version:apiVersion}/console/content/{id} | Its own agent rule decides (AgentApprovalFilter.ContentVisibility).
 PATCH /api/v{version:apiVersion}/console/publications/{publicationId}/policy | Its own agent rule decides (AgentApprovalFilter.AccessGrants).
 POST /api/v{version:apiVersion}/admin/connections/encryption/validate | Changes nothing.
