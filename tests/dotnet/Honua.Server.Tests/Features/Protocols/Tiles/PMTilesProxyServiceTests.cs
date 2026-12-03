@@ -154,7 +154,7 @@ public sealed class PMTilesProxyServiceTests
         result.TotalSize.Should().Be(8);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task ReadRangeAsync_NoRangeHeaderOnContainerHost_LargeArtifact_ReturnsFull()
     {
         var stub = new TestCloudStorage();
@@ -168,7 +168,7 @@ public sealed class PMTilesProxyServiceTests
         result.TotalSize.Should().Be(ArtifactByteReader.LambdaMaxDirectResponseBytes + 1);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task ReadRangeAsync_SmallRangeOfLargeArtifact_ReturnsPartial()
     {
         var stub = new TestCloudStorage();
@@ -184,7 +184,7 @@ public sealed class PMTilesProxyServiceTests
         result.Payload.Should().Equal(42);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task ReadRangeAsync_FullObjectRangeOnContainerHost_ReturnsEveryByte()
     {
         var stub = new TestCloudStorage();
