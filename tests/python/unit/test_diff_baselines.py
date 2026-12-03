@@ -74,6 +74,45 @@ def test_exact_client_registry_stays_joined_to_documented_extensions():
     assert "JS-EXT-OL-WFS-GETFEATURE-01" in automated
 
 
+def test_allow_missing_baselines_enforces_current_evidence_and_failures():
+    import json
+    import subprocess
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        baselines = root / "baselines"
+        current = root / "current"
+        baselines.mkdir()
+        current.mkdir()
+        pairs = root / "expected-pairs.json"
+        pairs.write_text(json.dumps({"expected_pairs": [{"client_lane": "gdal", "protocol": "wfs"}]}))
+        gap = root / "gap.md"
+        envelope = {
+            "client_lane": "gdal",
+            "protocol": "wfs",
+            "results": [{"test_case_id": "CERT-CONN-01", "status": "pass"}],
+        }
+        (current / "gdal-wfs.cert.json").write_text(json.dumps(envelope))
+        ok = subprocess.run(
+            [sys.executable, str(SCRIPT), "--baselines", str(baselines), "--current", str(current),
+             "--expected-pairs", str(pairs), "--gap-report", str(gap),
+             "--allow-missing-baselines", "--strict"],
+            capture_output=True, text=True, check=False,
+        )
+        assert ok.returncode == 0, ok.stderr
+
+        envelope["results"][0]["status"] = "fail"
+        (current / "gdal-wfs.cert.json").write_text(json.dumps(envelope))
+        failed = subprocess.run(
+            [sys.executable, str(SCRIPT), "--baselines", str(baselines), "--current", str(current),
+             "--expected-pairs", str(pairs), "--gap-report", str(gap),
+             "--allow-missing-baselines", "--strict"],
+            capture_output=True, text=True, check=False,
+        )
+        assert failed.returncode == 1
+
+
 if __name__ == "__main__":
     import unittest
     suite = unittest.TestSuite(unittest.FunctionTestCase(value) for name, value in list(globals().items())

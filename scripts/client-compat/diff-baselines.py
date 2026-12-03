@@ -395,6 +395,14 @@ def main() -> int:
         action="store_true",
         help="Exit non-zero if any regressions are detected.",
     )
+    parser.add_argument(
+        "--allow-missing-baselines",
+        action="store_true",
+        help=(
+            "Allow expected pairs to lack committed baseline envelopes when current-run "
+            "envelopes are present (still enforces expected_missing, regressions, new-fails, and gaps)."
+        ),
+    )
     args = parser.parse_args()
 
     baselines_dir = Path(args.baselines)
@@ -433,10 +441,9 @@ def main() -> int:
     expected_set = set(expected_pairs)
     present_set = set(baselines.keys()) | set(current.keys())
     expected_missing = sorted(expected_set - present_set)
-    # Stronger gate: expected pair MUST have a committed baseline. Until a
-    # reviewed baseline lands, strict mode fails loudly so a never-baselined
-    # lane cannot silently produce uncertified evidence.
-    expected_without_baseline = sorted(expected_set - set(baselines.keys()))
+    expected_without_baseline = (
+        [] if args.allow_missing_baselines else sorted(expected_set - set(baselines.keys()))
+    )
 
     if no_current_evidence:
         print(
