@@ -20,6 +20,11 @@ internal static class SpatialJoinSupport
 
     private const double MinimumLongitudeGroundScale = 1e-6;
 
+    // WGS 84 bounds rounded down: a degree of latitude is shortest at the equator (110 574 m) and a
+    // degree of longitude spans at least 111 319 m times the cosine of its latitude.
+    private const double MinimumMetersPerDegreeOfLatitude = 110_570;
+    private const double EquatorialMetersPerDegreeOfLongitude = 111_319;
+
     internal static STRtree<IFeature> BuildIndex(
         IReadOnlyList<IFeature> joinFeatures,
         CancellationToken cancellationToken)
@@ -269,9 +274,9 @@ internal static class SpatialJoinSupport
         return double.IsFinite(meters) ? meters : double.PositiveInfinity;
     }
 
-    // The index ranks in degrees, and a degree of longitude shrinks toward the poles, so the planar
-    // nearest only bounds the search: every feature that could be closer on the ground lies within
-    // its distance in latitude and that distance over the poleward longitude scale in longitude.
+    // The index ranks in degrees, which do not order ground distance, so the planar nearest only
+    // bounds the search: its ellipsoidal distance, turned into degrees with the shortest degree of
+    // latitude and the shortest degree of longitude in the band, encloses every closer feature.
     internal static IFeature? NearestOnGround(STRtree<IFeature> index, NtsGeometry geometry)
     {
         var planar = index.NearestNeighbour(geometry.EnvelopeInternal, new Feature(geometry, null), FeatureDistance.Instance);
@@ -280,11 +285,17 @@ internal static class SpatialJoinSupport
             return null;
         }
 
-        var reach = geometry.Distance(planarGeometry);
+        var reachMeters = GeodesicDistanceMeters(geometry, planarGeometry);
+        if (!double.IsFinite(reachMeters))
+        {
+            return planar;
+        }
+
         var search = geometry.EnvelopeInternal.Copy();
-        var polewardLatitude = Math.Min(Math.Max(Math.Abs(search.MinY - reach), Math.Abs(search.MaxY + reach)), 90.0);
+        var latitudeReach = reachMeters / MinimumMetersPerDegreeOfLatitude;
+        var polewardLatitude = Math.Min(Math.Max(Math.Abs(search.MinY - latitudeReach), Math.Abs(search.MaxY + latitudeReach)), 90.0);
         var longitudeScale = Math.Max(Math.Cos(polewardLatitude * Math.PI / 180.0), MinimumLongitudeGroundScale);
-        search.ExpandBy(reach / longitudeScale, reach);
+        search.ExpandBy(reachMeters / (EquatorialMetersPerDegreeOfLongitude * longitudeScale), latitudeReach);
         return index.Query(search)
             .Where(candidate => candidate.Geometry is { IsEmpty: false })
             .MinBy(candidate => GeodesicDistanceMeters(geometry, candidate.Geometry));

@@ -170,6 +170,30 @@ public sealed class EnrichmentJobExecutorTests
             .Should().BeInRange(19_000, 20_000);
     }
 
+    [UnitTest]
+    public async Task Enrich_NearestNeighborJustBeyondTheDegreeDistance_PicksTheClosestFeatureOnTheGround()
+    {
+        var services = DefaultServices(
+            dataset: Dataset(),
+            datasetFeatures:
+            [
+                PointFeature(1, 0, ("name", "one degree east")),
+                PointFeature(0, 1.004, ("name", "just over a degree north")),
+            ],
+            sourceFeatures: [PointFeature(0, 0, ("id", 1))]);
+
+        var (status, uri) = await RunAsync(
+            services,
+            ("datasetId", DatasetId),
+            ("layerId", SourceLayerId.ToString(CultureInfo.InvariantCulture)),
+            ("method", "nearest-neighbor"),
+            ("outputFields", "name"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        ReadFeatures(uri!).Should().ContainSingle().Which.Attributes.GetOptionalValue("name")
+            .Should().Be("just over a degree north", "1.004 degrees of latitude is about 111 017 m and one degree of longitude at the equator about 111 319 m");
+    }
+
     [UnitTheory]
     [InlineData("600", 1L)]
     [InlineData("400", 0L)]
