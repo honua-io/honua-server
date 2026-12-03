@@ -224,7 +224,7 @@ With a system database, MCP session records are shared through the `mcp_sessions
 | `Limits__GeoParquet__MaxScratchBytes` | `536870912` (512 MiB) | Combined disk ceiling for streaming Hilbert feature/index scratch files and encoded output (including simultaneous spools during schema upgrades). Streaming Hilbert exports spill to disk; `MaxEstimatedInputBytes` bounds their in-memory batch estimate rather than cumulative input. Scratch files are private and deleted on close. |
 | `Limits__GeoParquet__MaxResponseBytes` | `67108864` (64 MiB) | Encoded HTTP GeoParquet payload ceiling, including footer. Query responses ignore `MaxArtifactBytes`. |
 | `Limits__GeoParquet__RowsPerRowGroup` | unset | Stored-artifact row-group length. Unset uses 16384. Values outside 1–150000 fail startup. HTTP GeoParquet responses ignore this and keep one row group per batch. |
-| `Limits__GeoParquet__MaxArtifactBytes` | unset | Byte cap for a stored GeoParquet artifact. Unset uses `MaxResponseBytes`. It does not raise the HTTP response cap. |
+| `Limits__GeoParquet__MaxArtifactBytes` | unset | Byte cap for a stored GeoParquet artifact. Unset: an Export capture uses `MaxResponseBytes` and a background layer export uses `MaxScratchBytes`. It does not raise the HTTP response cap. A background export that hits a limit fails with the setting name and its value. |
 | `Limits__Query__MaxRecordCount` | `10000` | Max features per query response. |
 | `Limits__Query__DefaultRecordCount` | `1000` | Default page size when the client does not specify one. |
 | `Limits__Query__MaxOffset` | `1000000` | Max pagination offset. |

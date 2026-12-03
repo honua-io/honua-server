@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Shared.Services;
+using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Services;
 using NetTopologySuite.IO;
 
@@ -47,7 +48,7 @@ internal static class CsvExportWriter
             {
                 if (i > 0) sb.Append(',');
                 feature.Attributes.TryGetValue(fields[i].Name, out var value);
-                sb.Append(FormatCsvValue(value));
+                sb.Append(FormatCsvValue(value, fields[i].Type));
             }
 
             sb.Append(',');
@@ -74,13 +75,18 @@ internal static class CsvExportWriter
         return EscapeCsvField(WktWriter.Write(geometry));
     }
 
-    private static string FormatCsvValue(object? value)
+    private static string FormatCsvValue(object? value, ExportFieldType fieldType)
     {
         if (value is null or DBNull)
             return string.Empty;
 
         return value switch
         {
+            _ when fieldType == ExportFieldType.Date && StoredTemporalValues.ToUtcInstant(value) is { } day
+                => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            not (DateTime or DateTimeOffset) when fieldType == ExportFieldType.DateTime
+                && StoredTemporalValues.ToUtcInstant(value) is { } instant
+                => instant.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
             string s => EscapeCsvField(s),
             DateTime dt => EscapeCsvField(dt.ToString("O", CultureInfo.InvariantCulture)),
             DateTimeOffset dto => EscapeCsvField(dto.ToString("O", CultureInfo.InvariantCulture)),

@@ -35,4 +35,26 @@ public sealed partial class PbfQueryFormatterTests
         GetFirstVarintField(GetFirstLengthDelimitedField(outputFeature, 1, 1), 6)
             .Should().Be((ulong)new DateTimeOffset(2024, 2, 29, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds());
     }
+
+    [UnitTest]
+    public void FormatAsPbf_BooleanAttributes_EncodeTheDeclaredSmallInteger()
+    {
+        var resource = CreateLayer([
+            new MetadataV2Field { Name = "active", Type = MetadataV2FieldType.Boolean },
+            new MetadataV2Field { Name = "vacant", Type = MetadataV2FieldType.Boolean }
+        ], MetadataV2GeometryType.Point);
+        var feature = Feature.Create(1, null, new Dictionary<string, object?>
+        {
+            ["active"] = true,
+            ["vacant"] = false
+        }.ToImmutableDictionary());
+
+        var (payload, _) = _sut.FormatAsPbf(QueryResult<Feature>.Create(1, [feature]), resource,
+            false, null, false, false, null, null, ["active", "vacant"]);
+
+        var result = GetFirstLengthDelimitedField(GetFirstLengthDelimitedField(payload, 2), 1);
+        var outputFeature = GetFirstLengthDelimitedField(result, 15);
+        GetFirstVarintField(GetFirstLengthDelimitedField(outputFeature, 1, 0), 4).Should().Be(2, "zigzag-encoded sint 1");
+        GetFirstVarintField(GetFirstLengthDelimitedField(outputFeature, 1, 1), 4).Should().Be(0);
+    }
 }

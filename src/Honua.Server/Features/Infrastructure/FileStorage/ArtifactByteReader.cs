@@ -4,30 +4,20 @@
 using System.Net.Http.Headers;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.ServiceDefaults;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Infrastructure.FileStorage;
 
 internal sealed class ArtifactByteReader
 {
-    private const long MaxRangeLength = 64 * 1024 * 1024; // 64 MiB cap per range request
+    // A range is buffered in memory before it is written, so one request holds at most this much;
+    // a range covering the whole object is streamed instead.
+    internal const long MaxBufferedRangeBytes = 16 * 1024 * 1024;
 
-    // A no-Range GET falls back to streaming the whole artifact. In a serverless
-    // Lambda-proxy deployment the entire HTTP response has to fit inside a single
-    // synchronous Lambda invocation result, which AWS hard-caps at 6 MB (larger still
-    // once binary bodies are base64-encoded for the Lambda/API Gateway proxy envelope,
-    // ~33% inflation). Above that ceiling the platform doesn't return a clean error: the
-    // Lambda response fails to transmit and API Gateway/CloudFront synthesize an opaque
-    // generic 500 with no correlation id even though honua-server itself served
-    // 200 internally. PMTiles browser clients always read archives via byte-range
-    // requests (the header, directories, and tiles are all fetched by range) and never
-    // perform a full-file GET in normal operation, so rejecting an oversized full-file
-    // GET with a fast, bounded, honest error only affects callers that intentionally
-    // want the whole artifact in one response (health checks, curl, wget) — never a
-    // real map client — while keeping small archives' existing no-Range fast path
-    // unchanged. Kept comfortably under the 6 MB Lambda ceiling even after the ~33%
-    // base64 inflation a binary body incurs over that transport.
-    internal const long MaxDirectFullStreamBytes = 4 * 1024 * 1024; // 4 MiB
+    // A synchronous Lambda response is capped at 6 MB, and binary bodies grow by about a third
+    // when base64-encoded for the proxy envelope; an oversized response fails as an opaque 500.
+    internal const long LambdaMaxDirectResponseBytes = 4 * 1024 * 1024;
 
     // Cap on how many bytes the download fallback may read-and-discard to reach
     // the range start when the provider stream is not seekable. Artifact clients
@@ -54,6 +44,9 @@ internal sealed class ArtifactByteReader
         _storageOptions = storageOptions?.Value ?? throw new ArgumentNullException(nameof(storageOptions));
     }
 
+    internal long? MaxDirectResponseBytes { get; init; } =
+        LambdaTelemetry.IsRunningOnLambda ? LambdaMaxDirectResponseBytes : null;
+
     public async Task<ArtifactRangeResult> ReadRangeAsync(
         CloudFile metadata,
         string? rangeHeader,
@@ -64,7 +57,7 @@ internal sealed class ArtifactByteReader
         var totalSize = metadata.SizeBytes;
         if (string.IsNullOrWhiteSpace(rangeHeader))
         {
-            return totalSize > MaxDirectFullStreamBytes
+            return ExceedsDirectResponseBudget(totalSize)
                 ? ArtifactRangeResult.TooLarge(totalSize)
                 : ArtifactRangeResult.Full(totalSize);
         }
@@ -75,19 +68,19 @@ internal sealed class ArtifactByteReader
         }
 
         var length = end - start + 1;
-        if (length <= 0 || length > MaxRangeLength)
+        if (length <= 0)
         {
             return ArtifactRangeResult.Unsatisfiable(totalSize);
         }
 
-        // A Range response crosses the same synchronous serverless payload
-        // boundary as a no-Range response. Reject callers that spell a full
-        // oversized download as "bytes=0-" (and any other oversized range)
-        // before reading the object; normal Artifact clients request small
-        // header, directory, and tile slices.
-        if (length > MaxDirectFullStreamBytes)
+        if (ExceedsDirectResponseBudget(length))
         {
             return ArtifactRangeResult.TooLarge(totalSize);
+        }
+
+        if (length > MaxBufferedRangeBytes)
+        {
+            return length == totalSize ? ArtifactRangeResult.Full(totalSize) : ArtifactRangeResult.TooLarge(totalSize);
         }
 
         if (string.IsNullOrWhiteSpace(metadata.ETag))
@@ -155,6 +148,9 @@ internal sealed class ArtifactByteReader
         return ArtifactRangeResult.Partial(start, end, totalSize, payload);
     }
 
+    private bool ExceedsDirectResponseBudget(long responseBytes)
+        => MaxDirectResponseBytes is { } budget && responseBytes > budget;
+
     internal static bool IsProviderNotFound(Exception exception, IReadOnlyList<ICloudNotFoundClassifier> classifiers)
     {
         for (var i = 0; i < classifiers.Count; i++)
@@ -170,7 +166,7 @@ internal sealed class ArtifactByteReader
 
     public async Task<ArtifactRangeResult> ReadFullAsync(CloudFile metadata, CancellationToken cancellationToken)
     {
-        if (metadata.SizeBytes > MaxDirectFullStreamBytes)
+        if (ExceedsDirectResponseBudget(metadata.SizeBytes))
         {
             return ArtifactRangeResult.TooLarge(metadata.SizeBytes);
         }

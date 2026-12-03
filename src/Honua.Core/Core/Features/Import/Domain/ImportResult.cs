@@ -140,6 +140,8 @@ public static class ImportValidationErrorCodes
     public const string AddressGeocodeFailed = "import.address_geocode_failed";
 
     public const string AllRowsFailed = "import.all_rows_failed";
+
+    public const string SourceFeatureUnreadable = "import.source_feature_unreadable";
 }
 
 public enum ImportValidationSeverity
