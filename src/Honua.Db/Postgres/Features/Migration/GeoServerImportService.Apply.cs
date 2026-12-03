@@ -240,6 +240,7 @@ internal sealed partial class GeoServerImportService
             return await ApplyLayerGroupCatalogStepAsync(
                     step,
                     layerGroupsById,
+                    filteredResources.Layers,
                     request,
                     cancellationToken)
                 .ConfigureAwait(false);
@@ -524,7 +525,7 @@ internal sealed partial class GeoServerImportService
                     targetServiceName: targetServiceName,
                     targetResourceName: workspace.Name,
                     description: BuildWorkspaceDescription(workspace, applyPlan),
-                    srid: request.TargetSrid ?? 4326,
+                    srid: ResolveWorkspaceSrid(filteredResources.Layers, workspace.Name, request.TargetSrid),
                     applyMode: request.ApplyMode,
                     deferredMessage: "Workspace catalog persistence is deferred until applyMode=true and a catalog writer is configured.",
                     cancellationToken)
@@ -1065,6 +1066,7 @@ internal sealed partial class GeoServerImportService
     private async Task<MigrationApplyExecutionStepResult> ApplyLayerGroupCatalogStepAsync(
         MigrationApplyPlanStep step,
         Dictionary<string, GeoServerLayerGroupInfo> layerGroupsById,
+        GeoServerLayerInfo[] layers,
         GeoServerImportRequest request,
         CancellationToken cancellationToken)
     {
@@ -1090,7 +1092,7 @@ internal sealed partial class GeoServerImportService
                 step,
                 targetServiceName,
                 description,
-                srid: request.TargetSrid ?? 4326,
+                srid: ResolveLayerGroupSrid(layerGroup, layers, request.TargetSrid),
                 applyMode: request.ApplyMode,
                 deferredMessage: "Layer-group catalog persistence is deferred until applyMode=true and a catalog writer is configured; layer membership and rendering remain manual review.",
                 cancellationToken)
@@ -1326,6 +1328,66 @@ internal sealed partial class GeoServerImportService
         }
 
         return identifier.All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '_');
+    }
+
+    internal static int ResolveWorkspaceSrid(
+        IReadOnlyList<GeoServerLayerInfo> layers,
+        string workspaceName,
+        int? requestedTargetSrid)
+    {
+        if (requestedTargetSrid.HasValue)
+        {
+            return requestedTargetSrid.Value;
+        }
+
+        foreach (var layer in layers)
+        {
+            if (!string.Equals(layer.WorkspaceName, workspaceName, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if ((ResolveSrid(layer.SRS) ?? ResolveSrid(layer.NativeBoundingBox?.CRS)) is { } srid)
+            {
+                return srid;
+            }
+        }
+
+        return 4326;
+    }
+
+    internal static int ResolveLayerGroupSrid(
+        GeoServerLayerGroupInfo layerGroup,
+        IReadOnlyList<GeoServerLayerInfo> layers,
+        int? requestedTargetSrid)
+    {
+        if (requestedTargetSrid.HasValue)
+        {
+            return requestedTargetSrid.Value;
+        }
+
+        if (ResolveSrid(layerGroup.Bounds?.CRS) is { } boundsSrid)
+        {
+            return boundsSrid;
+        }
+
+        foreach (var entry in layerGroup.Layers)
+        {
+            var memberWorkspace = string.IsNullOrWhiteSpace(entry.WorkspaceName)
+                ? layerGroup.WorkspaceName
+                : entry.WorkspaceName;
+            var match = layers.FirstOrDefault(layer =>
+                string.Equals(layer.Name, entry.Name, StringComparison.OrdinalIgnoreCase) &&
+                (string.IsNullOrWhiteSpace(memberWorkspace) ||
+                 string.Equals(layer.WorkspaceName, memberWorkspace, StringComparison.OrdinalIgnoreCase)));
+            if (match is not null &&
+                (ResolveSrid(match.SRS) ?? ResolveSrid(match.NativeBoundingBox?.CRS)) is { } memberSrid)
+            {
+                return memberSrid;
+            }
+        }
+
+        return 4326;
     }
 
     private static int? ResolveSrid(string? srs)

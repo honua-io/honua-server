@@ -23,15 +23,15 @@ internal static class GeocodingServiceCollectionExtensions
         // Add core geocoding services
         services.AddGeocodingCore(configuration);
 
-        // Nominatim stays the default when the flag is absent. An explicit false removes
-        // it from the host so a deployment can refuse public geocoding.
-        if (configuration.GetValue<bool?>("Geocoding:Providers:Nominatim:Enabled") != false)
+        // Public Nominatim is strictly opt-in so addresses never leave a deployment by default.
+        var geocodingConfig = configuration.GetSection(GeocodingOptions.SectionName);
+
+        if (geocodingConfig.GetValue<bool>("Providers:Nominatim:Enabled"))
         {
             services.AddNominatimGeocodeProvider(configuration);
         }
 
         // Add other providers based on configuration
-        var geocodingConfig = configuration.GetSection("Geocoding");
 
         if (geocodingConfig.GetValue<bool>("Providers:AmazonLocation:Enabled"))
         {

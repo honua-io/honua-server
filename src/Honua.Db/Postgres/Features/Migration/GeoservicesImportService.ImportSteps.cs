@@ -106,6 +106,9 @@ internal sealed partial class GeoservicesImportService
 
             var totalFeatures = layerInfo.FeatureCount;
             var batchSize = request.BatchSize ?? layerInfo.MaxRecordCount ?? 1000;
+            var sourceSrid = layerInfo.SpatialReferenceWkid ?? layerInfo.Extent?.SpatialReferenceWkid;
+            var targetSrid = ResolveTargetSrid(request.TargetSrid, layerInfo);
+            var queryOutSrid = request.TargetSrid ?? (sourceSrid.HasValue ? null : targetSrid);
 
             // An import that is not a replacement says so instead of failing inside CREATE TABLE.
             // A job restarted after its data committed lands here too, so the message names that case.
@@ -145,7 +148,7 @@ internal sealed partial class GeoservicesImportService
             ReportProgress(progress, jobId, startedAt, GeoservicesImportStatus.CreatingTable, request,
                 "Creating PostGIS table", 0, totalFeatures, layerInfo.Name);
 
-            await CreateTableAsync(connection, targetSchema, loadTable, layerInfo, request.TargetSrid, cancellationToken);
+            await CreateTableAsync(connection, targetSchema, loadTable, layerInfo, targetSrid, cancellationToken);
 
             // Phase 3: Retrieve and insert features
             stage = ImportFailureStage.TransferringFeatures;
@@ -205,7 +208,7 @@ internal sealed partial class GeoservicesImportService
                     batchSize,
                     request.WhereClause,
                     request.OutputFields,
-                    request.TargetSrid,
+                    queryOutSrid,
                     request.RequestTimeoutSeconds,
                     request.MaxRetries,
                     cancellationToken,
@@ -271,7 +274,7 @@ internal sealed partial class GeoservicesImportService
                     loadTable,
                     layerInfo,
                     newFeatures,
-                    request.TargetSrid,
+                    targetSrid,
                     cancellationToken);
 
                 featuresProcessed += batchInsert.Inserted;
@@ -1077,6 +1080,12 @@ internal sealed partial class GeoservicesImportService
 
         return newFeatures.ToArray();
     }
+
+    internal static int ResolveTargetSrid(int? requestedTargetSrid, GeoservicesLayerInfo layerInfo)
+        => requestedTargetSrid
+            ?? layerInfo.SpatialReferenceWkid
+            ?? layerInfo.Extent?.SpatialReferenceWkid
+            ?? 4326;
 
     internal static bool IsGeometryField(GeoservicesFieldInfo field)
         => field.Type.Equals("esriFieldTypeGeometry", StringComparison.OrdinalIgnoreCase);
