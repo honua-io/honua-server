@@ -42,6 +42,24 @@ public sealed class UploadContentSignatureTests
 
     [UnitTheory]
     [SecurityTest]
+    [InlineData("archive.zip")]
+    [InlineData("layer.gpkg")]
+    [InlineData("data.csv")]
+    public async Task ValidateFileAsync_PortableExecutableWithHeaderBeyondInspectedPrefix_RejectsFile(string fileName)
+    {
+        const int peHeaderOffset = 0x9000;
+        var image = new byte[peHeaderOffset + 1024];
+        "MZ"u8.CopyTo(image);
+        BinaryPrimitives.WriteInt32LittleEndian(image.AsSpan(0x3C), peHeaderOffset);
+        "PE\0\0"u8.CopyTo(image.AsSpan(peHeaderOffset));
+
+        var result = await ValidateAsync(fileName, image);
+
+        result.IsValid.Should().BeFalse();
+    }
+
+    [UnitTheory]
+    [SecurityTest]
     [InlineData("tool.gpkg")]
     [InlineData("data.csv")]
     public async Task ValidateFileAsync_ElfExecutable_RejectsFile(string fileName)

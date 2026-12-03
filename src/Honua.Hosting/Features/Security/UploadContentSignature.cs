@@ -24,9 +24,11 @@ internal static class UploadContentSignature
     private static readonly byte[] _utf16BigEndianBom = [0xFE, 0xFF];
 
     // A text data file may start with any of these (a CSV column named "Dim ension"), so they are
-    // refused only for binary formats, which cannot start with text.
-    private static readonly byte[][] _scriptSignatures =
+    // refused only for binary formats, which never start with them. "MZ" covers an executable whose
+    // PE header lies beyond the inspected prefix; in a text format the DOS header's NULs refuse it.
+    private static readonly byte[][] _binaryFormatRefusedPrefixes =
     [
+        "MZ"u8.ToArray(),
         "#!/"u8.ToArray(),
         "@echo"u8.ToArray(),
         "Dim "u8.ToArray(),
@@ -47,7 +49,7 @@ internal static class UploadContentSignature
 
         if (!_textDataExtensions.Contains(Path.GetExtension(fileName)))
         {
-            return StartsWithScriptSignature(prefix)
+            return StartsWithRefusedPrefix(prefix)
                 ? FileValidationResult.Invalid(MaliciousSignatureMessage)
                 : FileValidationResult.Valid();
         }
@@ -68,9 +70,9 @@ internal static class UploadContentSignature
                && prefix.Slice(peHeaderOffset, _peSignature.Length).SequenceEqual(_peSignature);
     }
 
-    private static bool StartsWithScriptSignature(ReadOnlySpan<byte> prefix)
+    private static bool StartsWithRefusedPrefix(ReadOnlySpan<byte> prefix)
     {
-        foreach (var signature in _scriptSignatures)
+        foreach (var signature in _binaryFormatRefusedPrefixes)
         {
             if (prefix.StartsWith(signature))
             {
