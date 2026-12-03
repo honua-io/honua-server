@@ -996,16 +996,15 @@ internal sealed partial class FeatureServerQueryHandler(
                 && !hasUnknownRequestedFields
                 && !validatedParams.ReturnDistinctValues);
 
-            var truncation = await FindUnpagedFileTruncationAsync(
-                new UnpagedFileRequest
-                {
-                    Layer = queryLayer,
-                    ServiceId = serviceId,
-                    Query = query,
-                    RequestedParams = queryParams,
-                    Format = format
-                },
-                cancellationToken).ConfigureAwait(false);
+            var fileRequest = new UnpagedFileRequest
+            {
+                Layer = queryLayer,
+                ServiceId = serviceId,
+                Query = query,
+                RequestedParams = queryParams,
+                Format = format
+            };
+            var truncation = await FindUnpagedFileTruncationAsync(fileRequest, cancellationToken).ConfigureAwait(false);
             if (truncation is not null)
             {
                 return StandardErrorHelpers.CreateBadRequest(context, "Result exceeds one page", [truncation]);
@@ -1211,6 +1210,10 @@ internal sealed partial class FeatureServerQueryHandler(
                         offset: providerAppliesDistinct ? null : query.Offset,
                         limit: query.Limit,
                         scanTruncated: distinctScanTruncated);
+                    if (FindDistinctFileTruncation(fileRequest, result) is { } distinctTruncation)
+                    {
+                        return StandardErrorHelpers.CreateBadRequest(context, "Result exceeds one page", [distinctTruncation]);
+                    }
                 }
 
                 (object? formattedResponse, string? contentType) = await _queryServices.FormatQueryResultAsync(

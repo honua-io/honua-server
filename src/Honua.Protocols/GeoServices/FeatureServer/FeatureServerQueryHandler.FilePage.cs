@@ -30,12 +30,7 @@ internal sealed partial class FeatureServerQueryHandler
         UnpagedFileRequest request,
         CancellationToken cancellationToken)
     {
-        var requested = request.RequestedParams;
-        if (!_formatsWithoutTransferLimitFlag.Contains(request.Format)
-            || requested.ResultOffset.HasValue
-            || requested.ResultRecordCount.HasValue
-            || requested.ObjectIds is { Length: > 0 }
-            || requested.ReturnDistinctValues
+        if (!IsUnpagedFile(request) || request.RequestedParams.ReturnDistinctValues
             || request.Query.Limit is not int pageSize)
         {
             return null;
@@ -51,11 +46,23 @@ internal sealed partial class FeatureServerQueryHandler
             },
             request.Query with { Offset = (request.Query.Offset ?? 0) + pageSize, Limit = 0 },
             cancellationToken).ConfigureAwait(false);
-        if (!beyondPage.ExceededTransferLimit)
-        {
-            return null;
-        }
+        return beyondPage.ExceededTransferLimit ? TruncationMessage(request, pageSize) : null;
+    }
 
+    // Distinct values are counted only after the scan, so the cut is known from the materialized page.
+    private static string? FindDistinctFileTruncation(UnpagedFileRequest request, QueryResult<Feature> distinctPage)
+        => IsUnpagedFile(request) && distinctPage.HasMoreResults && request.Query.Limit is int pageSize
+            ? TruncationMessage(request, pageSize)
+            : null;
+
+    private static bool IsUnpagedFile(UnpagedFileRequest request)
+        => _formatsWithoutTransferLimitFlag.Contains(request.Format)
+            && !request.RequestedParams.ResultOffset.HasValue
+            && !request.RequestedParams.ResultRecordCount.HasValue
+            && request.RequestedParams.ObjectIds is not { Length: > 0 };
+
+    private static string TruncationMessage(UnpagedFileRequest request, int pageSize)
+    {
         var layerId = request.Layer.PublicLayerId.ToString(CultureInfo.InvariantCulture);
         return $"The query matches more than {pageSize.ToString(CultureInfo.InvariantCulture)} features, " +
             $"the most one f={request.Format} response returns without paging. Request pages with resultOffset " +

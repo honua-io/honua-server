@@ -25,7 +25,7 @@ Which formats are available depends on the surface: OGC API Features items serve
 
    Open `/rest/services/{service}/FeatureServer/{layerIndex}?f=json` and inspect the response's `supportedQueryFormats`. To download encoded data, open `/rest/services/{service}/FeatureServer/{layerIndex}/query?where=1%3D1&outFields=*&f=parquet` or the same URL with `f=arrow`.
 
-   A query returns one page: the layer's default record count (1,000 unless configured) or up to `maxRecordCount` with `resultRecordCount`. A file has no `exceededTransferLimit` flag, so a `fgb`, `geobuf`, `parquet` or `arrow` request without `resultOffset` or `resultRecordCount` that matches more features than one page is refused with an error instead of returning a cut file. Page with `resultOffset` and `resultRecordCount` (a page shorter than `resultRecordCount` is the last one), or download the whole layer with the bulk export in step 5.
+   A query returns one page: the layer's default record count (1,000 unless configured) or up to `maxRecordCount` with `resultRecordCount`. A file has no `exceededTransferLimit` flag, so a `fgb`, `geobuf`, `parquet` or `arrow` request (including `returnDistinctValues=true`) without `resultOffset` or `resultRecordCount` that matches more features than one page is refused with an error instead of returning a cut file. Page with `resultOffset` and `resultRecordCount` (a page shorter than `resultRecordCount` is the last one), or download the whole layer with the bulk export in step 5.
 
    GeoParquet output follows GeoParquet 1.1.0 (XY and XYZ geometries; `returnM=true` is rejected). The Arrow output is an IPC stream (`application/vnd.apache.arrow.stream`) with GeoArrow metadata.
 
