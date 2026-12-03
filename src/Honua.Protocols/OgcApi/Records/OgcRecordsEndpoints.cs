@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Crosswalk;
@@ -18,6 +19,8 @@ using Honua.Infrastructure.Validation;
 using Honua.Protocols.Ogc.Api.Records.Models;
 using Honua.Protocols.Ogc.Common;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 
 namespace Honua.Protocols.Ogc.Api.Records;
@@ -156,7 +159,8 @@ internal static partial class OgcRecordsEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, $"Unsupported format '{f}'. Supported formats: json.");
         }
 
-        var document = OgcRecordsOpenApiDocument.Build(BaseUrlResolver.GetBaseUrl(context), DefaultLimit, MaxLimit);
+        var maxLimit = ResolveMaxLimit(context);
+        var document = OgcRecordsOpenApiDocument.Build(BaseUrlResolver.GetBaseUrl(context), Math.Min(DefaultLimit, maxLimit), maxLimit);
         return Results.Text(document, MediaTypes.OpenApi);
     }
 
@@ -266,9 +270,11 @@ internal static partial class OgcRecordsEndpoints
             return formatError;
         }
 
-        if (!TryParseLimitOffset(limit, offset, out var pageLimit, out var pageOffset, out var pageError))
+        var maxLimit = ResolveMaxLimit(context);
+        var (pageLimit, pageOffset, pageError) = ParseLimitOffset(limit, offset, maxLimit);
+        if (pageError is not null)
         {
-            return StandardErrorHelpers.CreateBadRequest(context, pageError!);
+            return StandardErrorHelpers.CreateBadRequest(context, pageError);
         }
 
         if (!TryParseBbox(bbox, out var bboxFilter, out var bboxError))
@@ -808,29 +814,31 @@ internal static partial class OgcRecordsEndpoints
             out outputFormat,
             out errorResult);
 
-    private static bool TryParseLimitOffset(int? limit, int? offset, out int pageLimit, out int pageOffset, out string? error)
+    internal static int ResolveMaxLimit(HttpContext? context)
+        => context?.RequestServices?.GetService<IOptions<LimitsOptions>>()?.Value.MaxPageSize is > 0 and var configured
+            ? configured
+            : MaxLimit;
+
+    internal static (int PageLimit, int PageOffset, string? Error) ParseLimitOffset(int? limit, int? offset, int maxLimit)
     {
-        pageLimit = limit ?? DefaultLimit;
-        pageOffset = offset ?? 0;
-        error = null;
+        var pageLimit = limit ?? Math.Min(DefaultLimit, maxLimit);
+        var pageOffset = offset ?? 0;
 
         if (pageLimit < 1)
         {
-            error = "limit must be greater than or equal to 1.";
-            return false;
+            return (pageLimit, pageOffset, "limit must be greater than or equal to 1.");
         }
 
         // OGC API - Features Part 1 §7.15.4: a limit above the maximum SHALL NOT result in an
         // error; the maximum is used instead, and the paging links carry the applied value.
-        pageLimit = Math.Min(pageLimit, MaxLimit);
+        pageLimit = Math.Min(pageLimit, maxLimit);
 
         if (pageOffset < 0)
         {
-            error = "offset must be greater than or equal to 0.";
-            return false;
+            return (pageLimit, pageOffset, "offset must be greater than or equal to 0.");
         }
 
-        return true;
+        return (pageLimit, pageOffset, null);
     }
 
     internal static bool TryParseBbox(string? value, out BboxFilter? bbox, out string? error)

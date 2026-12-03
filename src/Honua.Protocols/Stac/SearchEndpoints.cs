@@ -227,7 +227,7 @@ internal static partial class SearchEndpoints
         var effectiveLimit = Math.Clamp(
             request.Limit ?? StacConstants.DefaultSearchLimit,
             1,
-            StacConstants.MaxSearchLimit);
+            StacConstants.ResolveMaxSearchLimit(context));
 
         var collectionCount = request.Collections is { IsDefault: false } c ? c.Length : 0;
         StacLog.SearchRequested(logger, collectionCount, effectiveLimit);

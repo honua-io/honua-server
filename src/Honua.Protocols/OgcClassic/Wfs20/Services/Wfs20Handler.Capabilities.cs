@@ -111,7 +111,7 @@ internal sealed partial class Wfs20Handler
                 ? CreateCatalogServiceProvider(metadata)
                 : null,
             OperationsMetadata = ShouldIncludeCapabilitiesSection(input.RequestedSections, "OperationsMetadata")
-                ? BuildOperationsMetadata(wfsUrl)
+                ? BuildOperationsMetadata(wfsUrl, Wfs20Utilities.ResolveDefaultFeatures(Wfs20Utilities.ResolveLimits(context)))
                 : null,
             FeatureTypeList = builtTypes.Length > 0
                 ? new FeatureTypeList { FeatureTypes = builtTypes }
@@ -583,7 +583,7 @@ internal sealed partial class Wfs20Handler
             ? Crs84Urn
             : FormatCrs(srid);
 
-    private static OperationsMetadata BuildOperationsMetadata(string wfsUrl)
+    private static OperationsMetadata BuildOperationsMetadata(string wfsUrl, int defaultMaxFeatures)
     {
         return new OperationsMetadata
         {
@@ -671,8 +671,8 @@ internal sealed partial class Wfs20Handler
                 CreateBooleanConstraint("KVPEncoding", true),
                 CreateBooleanConstraint("XMLEncoding", true),
                 CreateBooleanConstraint("SOAPEncoding", false),
-                CreateOpenConstraint("DefaultMaxFeatures", Wfs20Utilities.DefaultMaxFeatures.ToString(CultureInfo.InvariantCulture)),
-                CreateOpenConstraint("CountDefault", Wfs20Utilities.DefaultMaxFeatures.ToString(CultureInfo.InvariantCulture))
+                CreateOpenConstraint("DefaultMaxFeatures", defaultMaxFeatures.ToString(CultureInfo.InvariantCulture)),
+                CreateOpenConstraint("CountDefault", defaultMaxFeatures.ToString(CultureInfo.InvariantCulture))
             ]
         };
     }

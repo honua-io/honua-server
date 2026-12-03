@@ -2,9 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Configuration;
 using Honua.Protocols.SensorThings.Services;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Honua.Server.Tests.Features.Protocols.SensorThings;
@@ -95,5 +97,21 @@ public sealed class StaQueryOptionsPagingTests
         var options = Parse("?$skip=-5&$top=10");
 
         options.Skip.Should().Be(0);
+    }
+
+    [UnitTest]
+    public void Top_WithConfiguredLimitsOptions_ClampsToConfiguredMaxPageSize()
+    {
+        var context = new DefaultHttpContext
+        {
+            RequestServices = new ServiceCollection()
+                .Configure<LimitsOptions>(static options => options.MaxPageSize = 50)
+                .BuildServiceProvider()
+        };
+        context.Request.QueryString = new QueryString("?$top=500");
+
+        var options = StaQueryOptions.FromRequest(context.Request);
+
+        options.Top.Should().Be(50);
     }
 }

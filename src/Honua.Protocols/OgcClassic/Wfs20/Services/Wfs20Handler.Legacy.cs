@@ -145,7 +145,7 @@ internal sealed partial class Wfs20Handler
                 IsWfs10(version) ? StatusCodes.Status200OK : StatusCodes.Status400BadRequest);
         }
 
-        if (!Wfs20Utilities.TryParseCount(maxFeatures, out var limit))
+        if (!Wfs20Utilities.TryParseCount(maxFeatures, Wfs20Utilities.ResolveLimits(context), out var limit))
         {
             return CreateLegacyWfsException(
                 version,

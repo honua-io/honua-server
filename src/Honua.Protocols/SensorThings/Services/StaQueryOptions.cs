@@ -2,7 +2,10 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Configuration;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Protocols.SensorThings.Services;
 
@@ -48,11 +51,14 @@ internal sealed record StaQueryOptions
     public static StaQueryOptions FromRequest(HttpRequest request)
     {
         var query = request.Query;
+        var maxTop = request.HttpContext?.RequestServices?.GetService<IOptions<LimitsOptions>>()?.Value.MaxPageSize is > 0 and var configured
+            ? configured
+            : MaxTop;
 
-        var top = DefaultTop;
+        var top = Math.Min(DefaultTop, maxTop);
         if (TryGetPagingValue(query, "$top", out var parsedTop) && parsedTop >= 0)
         {
-            top = (int)Math.Min(parsedTop, MaxTop);
+            top = (int)Math.Min(parsedTop, maxTop);
         }
 
         var skip = 0;
