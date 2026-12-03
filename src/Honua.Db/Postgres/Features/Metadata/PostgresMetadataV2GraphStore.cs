@@ -225,8 +225,7 @@ internal sealed partial class PostgresMetadataV2GraphStore : IMetadataV2GraphSto
         var validation = MetadataV2GraphValidator.Validate(graph);
         if (!validation.IsValid)
         {
-            throw new InvalidDataException(
-                $"Metadata v2 graph failed validation: {string.Join("; ", validation.Errors)}");
+            throw new MetadataV2GraphValidationException(validation.Errors);
         }
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -393,8 +392,7 @@ internal sealed partial class PostgresMetadataV2GraphStore : IMetadataV2GraphSto
         var validation = MetadataV2GraphValidator.Validate(graph);
         if (!validation.IsValid)
         {
-            throw new InvalidDataException(
-                $"Metadata v2 graph failed validation: {string.Join("; ", validation.Errors)}");
+            throw new MetadataV2GraphValidationException(validation.Errors);
         }
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
