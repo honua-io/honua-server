@@ -265,7 +265,8 @@ nullability, concurrency and idempotency behavior, including anonymous intake.
 | Resource/operation | Input | Output |
 |---|---|---|
 | `/api/v1/assets/profiles` list/create; `/{id}` get/update | Layer identity, mapped fields, labels; expectedVersion/commandId on update | Profile and validation diagnostics; schema setup preview |
-| `/api/v1/tasks` list/create; `/{id}` get | Filters status/assignee/programme/type/due/bbox, cursor; create client task UUID, commandId, assetRef or location, type, dueAt, priority, optional form override; optional `notes` for type `request` | Task projection with version, permitted actions and provenance |
+| `/api/v1/tasks` list/create; `/{id}` get | Filters status/assignee/programme/type/due/bbox, cursor; create client task UUID, commandId, assetRef or location, type, dueAt, priority, optional form override; optional `notes` and ready `requestPhotoIds` for type `request` | Task projection with version, permitted actions, provenance and claimed `requestPhotos` |
+| `/api/v1/tasks/{id}/request-photos` list; `/{photoId}` stage/get; `/{photoId}/content` download | Multipart photo staging bound to authenticated principal, prospective task UUID, active asset reference, expected byte count and SHA-256; idempotent by `(taskId, photoId)` | Ready or claimed photo reference metadata and authorized original bytes |
 | `/api/v1/tasks/{id}/transitions` create | commandId, expectedVersion, action, assignee/reason as applicable | Task and durable command receipt |
 | `/api/v1/tasks/{id}/completion` create | commandId, expectedVersion, optional downloaded summary revision (informational), observedAt, pinned form reference, condition/answers/notes, ready attachment references | Task, inspection/service IDs, versions and receipt |
 | `/api/v1/tasks/{id}/history` list | Authorized cursor/limit | Immutable history projection |

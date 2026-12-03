@@ -8062,6 +8062,70 @@
       "capability": "fieldops.forms"
     },
     {
+      "id": "get-api-v1-tasks-taskid-request-photos",
+      "route": "/api/v1/tasks/{taskId}/request-photos",
+      "method": "GET",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.Assets.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.CreateRequest_TwoRequestsForSameAsset_IsolateTaskEvidenceAndHideFromFeatureAttachments",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.OpenApi_PublishesRequestPhotoRoutesAndTaskPhotoContracts",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.PermissionRevoked_AfterStagingAndAfterCreate_BlocksCreateReplayAndEvidenceReads"
+      ],
+      "security_tests": [
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.PermissionRevoked_AfterStagingAndAfterCreate_BlocksCreateReplayAndEvidenceReads"
+      ],
+      "proof_ledger_surface": "asset-tasks",
+      "maturity": "implemented",
+      "capability": "fieldops.forms"
+    },
+    {
+      "id": "get-api-v1-tasks-taskid-request-photos-photoid",
+      "route": "/api/v1/tasks/{taskId}/request-photos/{photoId}",
+      "method": "GET",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.Assets.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.CreateRequest_TwoRequestsForSameAsset_IsolateTaskEvidenceAndHideFromFeatureAttachments",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.OpenApi_PublishesRequestPhotoRoutesAndTaskPhotoContracts",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.PermissionRevoked_AfterStagingAndAfterCreate_BlocksCreateReplayAndEvidenceReads",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.RequestPhotos_WrongPrincipalTaskOrAssetScope_AreDenied"
+      ],
+      "security_tests": [
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.PermissionRevoked_AfterStagingAndAfterCreate_BlocksCreateReplayAndEvidenceReads",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.RequestPhotos_WrongPrincipalTaskOrAssetScope_AreDenied"
+      ],
+      "proof_ledger_surface": "asset-tasks",
+      "maturity": "implemented",
+      "capability": "fieldops.forms"
+    },
+    {
+      "id": "get-api-v1-tasks-taskid-request-photos-photoid-content",
+      "route": "/api/v1/tasks/{taskId}/request-photos/{photoId}/content",
+      "method": "GET",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.Assets.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.Cleanup_ReclaimsExpiredUnclaimedOnlyAndCommittedEvidenceRemainsReadableAfterExpiry",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.CreateRequest_TwoRequestsForSameAsset_IsolateTaskEvidenceAndHideFromFeatureAttachments",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.LayerScopedApiKey_RevokedAfterStaging_BlocksCreateAndReplay",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.OpenApi_PublishesRequestPhotoRoutesAndTaskPhotoContracts",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.PermissionRevoked_AfterStagingAndAfterCreate_BlocksCreateReplayAndEvidenceReads",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.RequestPhotos_WrongPrincipalTaskOrAssetScope_AreDenied"
+      ],
+      "security_tests": [
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.LayerScopedApiKey_RevokedAfterStaging_BlocksCreateAndReplay",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.PermissionRevoked_AfterStagingAndAfterCreate_BlocksCreateReplayAndEvidenceReads",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.RequestPhotos_WrongPrincipalTaskOrAssetScope_AreDenied"
+      ],
+      "proof_ledger_surface": "asset-tasks",
+      "maturity": "implemented",
+      "capability": "fieldops.forms"
+    },
+    {
       "id": "get-api-v1-temporal-services-serviceid-layers-layerid-as-of",
       "route": "/api/v1/temporal/services/{serviceId}/layers/{layerId}/as-of",
       "method": "GET",
@@ -8513,6 +8577,7 @@
         "Honua.Server.Tests.Features.Geoprocessing.GeoprocessingOutputStoreReadinessEndpointTests.ReadinessProbe_AttestationMarkerRemoved_FailsClosedAndLivenessUnaffected",
         "Honua.Server.Tests.Features.Geoprocessing.GeoprocessingOutputStoreReadinessEndpointTests.ReadinessProbe_DevelopmentTopology_AttestationMarkerRemoved_FailsClosed",
         "Honua.Server.Tests.Features.Infrastructure.Hosting.ServerInstanceHeaderIntegrationTests.ReadinessProbe_CarriesInstanceHeader",
+        "Honua.Server.Tests.Features.Infrastructure.Resilience.ConcurrentMigrationRecoveryIntegrationTests.DatabaseRecovery_TwoDegradedReplicasRecoverConcurrently_BothTransitionToReadyWithSingleApply",
         "Honua.Server.Tests.Features.Security.SecurityComplianceTests.HTTPS_Redirection_ShouldBeEnforced",
         "Honua.Server.Tests.Features.Security.SecurityComplianceTests.SecurityHeaders_ShouldBePresent",
         "Honua.Server.Tests.HealthEndpointTests.ReadinessEndpoint_ReturnsReady",
@@ -24327,11 +24392,23 @@
         "Honua.Server.Tests.Features.Assets.WorkTaskEndpointsTests.CreateTask_FromAsset_CopiesGeometryPinsFormAndReplaysOnce",
         "Honua.Server.Tests.Features.Assets.WorkTaskEndpointsTests.CreateTask_InvalidTargets_ReturnFieldErrors",
         "Honua.Server.Tests.Features.Assets.WorkTaskEndpointsTests.CreateTask_Reader_CannotWrite",
-        "Honua.Server.Tests.Features.Assets.WorkTaskEndpointsTests.CreateTask_ServiceEditor_CanReportUnassignedRequest"
+        "Honua.Server.Tests.Features.Assets.WorkTaskEndpointsTests.CreateTask_ServiceEditor_CanReportUnassignedRequest",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.CleanupAndClaimRace_CleanupWinsRowLock_CreateRejectsCleanlyWithoutWrites",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.CreateRequest_ConcurrentIdenticalRetries_AcceptOnceAndReplayDuplicate",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.CreateRequest_FaultInjectedDuringCreate_LeavesPhotosUnclaimedAndRecoverableOnRetry",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.CreateRequest_TwoRequestsForSameAsset_IsolateTaskEvidenceAndHideFromFeatureAttachments",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.LayerScopedApiKey_RevokedAfterStaging_BlocksCreateAndReplay",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.PermissionRevoked_AfterStagingAndAfterCreate_BlocksCreateReplayAndEvidenceReads",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.RequestPhotos_WrongPrincipalTaskOrAssetScope_AreDenied",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.StageAndCreate_InvalidContentPendingExpiredOrMixedPhotos_PreventTaskCreation",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.StageAndCreate_LostAckRetriesAndConflicts_CommitExactlyOnce"
       ],
       "security_tests": [
         "Honua.Server.Tests.Features.Assets.WorkTaskCrewAccessTests.Anonymous_IsRefusedEvenWhenTheServiceAllowsAnonymousWrites",
-        "Honua.Server.Tests.Features.Assets.WorkTaskEndpointsTests.CreateTask_Anonymous_CannotWrite"
+        "Honua.Server.Tests.Features.Assets.WorkTaskEndpointsTests.CreateTask_Anonymous_CannotWrite",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.LayerScopedApiKey_RevokedAfterStaging_BlocksCreateAndReplay",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.PermissionRevoked_AfterStagingAndAfterCreate_BlocksCreateReplayAndEvidenceReads",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.RequestPhotos_WrongPrincipalTaskOrAssetScope_AreDenied"
       ],
       "proof_ledger_surface": "asset-tasks",
       "maturity": "implemented",
@@ -31421,6 +31498,34 @@
       "proof_ledger_surface": "studio-package-lifecycle",
       "maturity": "implemented",
       "capability": "admin.control-plane"
+    },
+    {
+      "id": "put-api-v1-tasks-taskid-request-photos-photoid",
+      "route": "/api/v1/tasks/{taskId}/request-photos/{photoId}",
+      "method": "PUT",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.Assets.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.Cleanup_ReclaimsExpiredUnclaimedOnlyAndCommittedEvidenceRemainsReadableAfterExpiry",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.CreateRequest_FaultInjectedDuringCreate_LeavesPhotosUnclaimedAndRecoverableOnRetry",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.CreateRequest_TwoRequestsForSameAsset_IsolateTaskEvidenceAndHideFromFeatureAttachments",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.LayerScopedApiKey_RevokedAfterStaging_BlocksCreateAndReplay",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.OpenApi_PublishesRequestPhotoRoutesAndTaskPhotoContracts",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.PermissionRevoked_AfterStagingAndAfterCreate_BlocksCreateReplayAndEvidenceReads",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.RequestPhotos_WrongPrincipalTaskOrAssetScope_AreDenied",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.StageAndCreate_InvalidContentPendingExpiredOrMixedPhotos_PreventTaskCreation",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.StageAndCreate_LostAckRetriesAndConflicts_CommitExactlyOnce",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.StagePhoto_PendingRecoveryAndPerRequestAndAggregateQuotas_AreEnforced"
+      ],
+      "security_tests": [
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.LayerScopedApiKey_RevokedAfterStaging_BlocksCreateAndReplay",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.PermissionRevoked_AfterStagingAndAfterCreate_BlocksCreateReplayAndEvidenceReads",
+        "Honua.Server.Tests.Features.Assets.WorkTaskRequestPhotosTests.RequestPhotos_WrongPrincipalTaskOrAssetScope_AreDenied"
+      ],
+      "proof_ledger_surface": "asset-tasks",
+      "maturity": "implemented",
+      "capability": "fieldops.forms"
     },
     {
       "id": "put-healthz-deep",

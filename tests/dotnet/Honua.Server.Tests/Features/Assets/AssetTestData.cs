@@ -7,7 +7,10 @@ using System.Text.Json.Nodes;
 using FluentAssertions;
 using Honua.Core.Features.Assets;
 using Honua.Core.Features.Forms.Packages;
+using Honua.Server.Tests.Features.Admin;
 using Honua.TestKit;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Assets;
@@ -20,7 +23,7 @@ internal static class AssetTestData
     public static async Task ResetAsync(WebAppFixture fixture)
     {
         string[] tables = ["asset_inspections", "asset_service_records", "work_task_history",
-            "asset_command_receipts", "asset_summaries", "work_task_attachments", "work_tasks", "asset_profiles"];
+            "asset_command_receipts", "asset_summaries", "work_task_attachments", "work_task_request_photos", "work_tasks", "asset_profiles"];
         await using var connection = await fixture.Postgres.GetConnectionAsync(fixture.CurrentSchema);
         await using var transaction = await connection.BeginTransactionAsync();
         await using var command = connection.CreateCommand();
@@ -124,6 +127,31 @@ internal static class AssetTestData
 
     public static async Task<JsonObject> ReadJsonAsync(HttpResponseMessage response)
         => JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsObject();
+
+    public static WebAppFixture CreateAuthenticatedFixture() => new WebAppFixture()
+        .ConfigureWebHost(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.UseSetting("HONUA_DEV_AUTH", "false");
+            builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);
+        })
+        .ConfigureServices(services =>
+        {
+            services.AddAuthentication()
+                .AddScheme<AuthenticationSchemeOptions, RlsClaimsTestAuthHandler>(RlsClaimsTestAuthHandler.SchemeName, _ => { })
+                .AddPolicyScheme("TestOrApiKey", "Test or API key", options =>
+                {
+                    options.ForwardDefaultSelector = context => context.Request.Headers.ContainsKey("X-API-Key")
+                        ? "ApiKey"
+                        : RlsClaimsTestAuthHandler.SchemeName;
+                });
+            services.PostConfigureAll<AuthenticationOptions>(options =>
+            {
+                options.DefaultAuthenticateScheme = "TestOrApiKey";
+                options.DefaultChallengeScheme = "TestOrApiKey";
+                options.DefaultScheme = "TestOrApiKey";
+            });
+        });
 
     public static async Task<long> CountAsync(WebAppFixture fixture, string table)
     {
