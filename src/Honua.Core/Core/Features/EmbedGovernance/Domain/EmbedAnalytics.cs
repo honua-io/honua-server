@@ -83,6 +83,9 @@ public sealed record EmbedUsageAggregate
 
 public sealed record EmbedUsageReport
 {
+    // Usage reports return at most this many buckets, largest first; Total still counts every match.
+    public const int MaxAggregates = 1000;
+
     public required EmbedUsageDimension GroupBy { get; init; }
 
     public required long Total { get; init; }

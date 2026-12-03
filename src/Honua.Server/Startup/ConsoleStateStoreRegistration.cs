@@ -42,6 +42,12 @@ internal static class ConsoleStateStoreRegistration
                 Storage(provider), provider.GetRequiredService<JobStoreDatabase>(),
                 provider.GetService<ILogger<PostgresEmbedKeyStore>>())
             : new InMemoryEmbedKeyStore(provider.GetService<TimeProvider>()));
+        services.AddSingleton<IEmbedAnalyticsStore>(static provider => HasDatabase(provider)
+            ? new PostgresEmbedAnalyticsStore(provider.GetRequiredService<JobStoreDatabase>())
+            : new InMemoryEmbedAnalyticsStore());
+        services.AddSingleton<IExpiredRowSweep>(static provider =>
+            provider.GetRequiredService<IEmbedAnalyticsStore>() as IExpiredRowSweep ?? NoExpiredRows.Instance);
+        services.AddHostedService<EmbedAnalyticsWriter>();
         services.AddSingleton(static provider => HasDatabase(provider)
             ? ConsolePersistenceNotice.Postgres
             : ConsolePersistenceNotice.InMemory);

@@ -58,7 +58,7 @@ internal static partial class EmbedPolicyEndpoints
     private static async Task<Results<Ok<EmbedPolicyResponse>, UnauthorizedHttpResult, JsonHttpResult<ApiResponse<object>>>>
         HandlePolicy(
             [FromServices] IEmbedKeyStore store,
-            [FromServices] InMemoryEmbedAnalyticsStore analytics,
+            [FromServices] IEmbedAnalyticsStore analytics,
             [FromServices] IAuditLog auditLog,
             [FromServices] ILogger<EmbedPolicyEndpointsLog> logger,
             [FromQuery] string? serviceId,
@@ -114,7 +114,7 @@ internal static partial class EmbedPolicyEndpoints
         HandleAnalytics(
             IngestEmbedAnalyticsRequest request,
             [FromServices] IEmbedKeyStore store,
-            [FromServices] InMemoryEmbedAnalyticsStore analytics,
+            [FromServices] IEmbedAnalyticsStore analytics,
             [FromServices] IAuditLog auditLog,
             [FromServices] ILogger<EmbedPolicyEndpointsLog> logger,
             HttpContext context)
@@ -163,18 +163,15 @@ internal static partial class EmbedPolicyEndpoints
             return batchError;
         }
 
-        foreach (var analyticsEvent in mapped!)
-        {
-            await analytics.IngestAsync(analyticsEvent, context.RequestAborted);
-        }
+        await analytics.IngestBatchAsync(mapped!, context.RequestAborted);
 
-        var response = new EmbedAnalyticsIngestResponse { Accepted = mapped.Count };
+        var response = new EmbedAnalyticsIngestResponse { Accepted = mapped!.Count };
         return TypedResults.Ok(ApiResponse<EmbedAnalyticsIngestResponse>.CreateSuccess(response));
     }
 
     private sealed class AnalyticsRequestContext
     {
-        public required InMemoryEmbedAnalyticsStore Analytics { get; init; }
+        public required IEmbedAnalyticsStore Analytics { get; init; }
         public required IAuditLog AuditLog { get; init; }
         public required ILogger<EmbedPolicyEndpointsLog> Logger { get; init; }
         public required HttpContext HttpContext { get; init; }
@@ -365,7 +362,7 @@ internal static partial class EmbedPolicyEndpoints
     }
 
     private static Task IngestDenialAsync(
-        InMemoryEmbedAnalyticsStore analytics,
+        IEmbedAnalyticsStore analytics,
         EmbedKeyRecord key,
         EmbedPolicyRequest request,
         EmbedPolicyDecision decision,

@@ -857,9 +857,6 @@ if (Honua.Infrastructure.Hosting.LambdaHostStopExitGuard.IsAwsLambda(Environment
 {
     builder.Services.AddHostedService<Honua.Infrastructure.Hosting.LambdaHostStopExitGuard>();
 }
-// Embed analytics ingestion is redacted, and the usage report reads a bounded buffer in this task's memory.
-builder.Services.AddSingleton<Honua.Core.Features.EmbedGovernance.InMemoryEmbedAnalyticsStore>(
-    new Honua.Core.Features.EmbedGovernance.InMemoryEmbedAnalyticsStore());
 // Admin metadata edits go through IMetadataV2GraphStore, on the canonical MetadataV2Graph document.
 
 // Console content, share, open-data and embed-key state: in the system database when there is one,

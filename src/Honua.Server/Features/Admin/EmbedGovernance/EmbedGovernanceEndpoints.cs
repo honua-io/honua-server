@@ -183,7 +183,7 @@ internal static partial class EmbedGovernanceEndpoints
     }
 
     private static async Task<Results<Ok<ApiResponse<EmbedUsageResponse>>, BadRequest<ApiResponse<object>>>> HandleUsage(
-        [FromServices] InMemoryEmbedAnalyticsStore analytics,
+        [FromServices] IEmbedAnalyticsStore analytics,
         [FromQuery] string? groupBy,
         [FromQuery] string? integrationId,
         [FromQuery] string? tenantId,
