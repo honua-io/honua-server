@@ -32,10 +32,10 @@ internal sealed partial class StreamingFileImportService
         string shapefilePath,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        ShapefileStructure.Validate(shapefilePath);
+        var structure = ShapefileStructure.Validate(shapefilePath);
         var options = new ShapefileReaderOptions
         {
-            GeometryBuilderMode = GeometryBuilderMode.QuickFixInvalidShapes
+            GeometryBuilderMode = GeometryBuilderMode.IgnoreInvalidShapes
         };
 
         using var reader = Shapefile.OpenRead(shapefilePath, options);
@@ -47,12 +47,22 @@ internal sealed partial class StreamingFileImportService
                 continue;
             }
 
-            yield return record.Feature;
+            yield return ShapefileRecordFeature(record.Feature, recordIndex, structure);
             if (recordIndex % 256 == 255)
             {
                 await Task.Yield();
             }
         }
+    }
+
+    private static IFeature ShapefileRecordFeature(IFeature feature, int recordIndex, ShapefileStructure structure)
+    {
+        if (feature.Geometry is null or { IsEmpty: true } && structure.RecordHasCoordinates(recordIndex))
+        {
+            return new UnreadableSourceFeature(recordIndex, "the shape's coordinates could not be read");
+        }
+
+        return ShapefilePolygons.Normalize(feature);
     }
 
     private static (bool Deleted, IFeature Feature)? ReadShapefileRecord(ShapefileReader reader, int recordIndex)
