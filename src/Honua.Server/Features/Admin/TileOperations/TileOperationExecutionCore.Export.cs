@@ -93,8 +93,8 @@ internal sealed partial class TileOperationExecutionCore
         var graphProvider = services.GetRequiredService<IMetadataV2GraphProvider>();
         var context = await OpenExportAsync(request, graphProvider, services, cancellationToken).ConfigureAwait(false);
         var tileSource = tileSources[request.LayerId!.Value];
-        if (tileSource.StorageLayerId != context.Source.StorageLayerId || context.ReadScope != await ImmutableArchiveReadPolicy
-                .RecordBuildScopeAsync(services, tileSource.Resource, cancellationToken).ConfigureAwait(false))
+        if (tileSource.StorageLayerId != context.Source.StorageLayerId || context.ReadScope != (await ImmutableArchiveReadPolicy
+                .CaptureBuildScopeAsync(services, tileSource.Resource, cancellationToken).ConfigureAwait(false)).ReadScope)
         {
             throw new ExportException("The layer was rebound or changed while the publish started; retry the publish.");
         }
@@ -174,8 +174,8 @@ internal sealed partial class TileOperationExecutionCore
             Source = source,
             Fields = ExportFields.Resolve(source.Resource, request.IdentityField!),
             Store = store,
-            ReadScope = await ImmutableArchiveReadPolicy.RecordBuildScopeAsync(
-                services, source.Resource, cancellationToken).ConfigureAwait(false),
+            ReadScope = (await ImmutableArchiveReadPolicy.CaptureBuildScopeAsync(
+                services, source.Resource, cancellationToken).ConfigureAwait(false)).ReadScope,
             PointerETag = pointerETag,
             UnpublishedETag = unpublishedETag,
             PublicPromoter = services.GetService<PublicExportPromoter>(),

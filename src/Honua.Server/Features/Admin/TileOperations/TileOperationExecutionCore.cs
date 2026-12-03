@@ -16,6 +16,7 @@ using Honua.Core.Features.Security;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Tiles;
 using Honua.Core.Features.Tiles.PMTiles;
+using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Progress;
@@ -542,7 +543,7 @@ internal sealed partial class TileOperationExecutionCore
             generationSnapshot,
             request.ServiceId,
             layerId);
-        var readScope = await ImmutableArchiveReadPolicy.RecordBuildScopeAsync(
+        var buildScope = await ImmutableArchiveReadPolicy.CaptureBuildScopeAsync(
             serviceProvider, tileSources[layerId].Resource, cancellationToken).ConfigureAwait(false);
 
         var cloudOptions = serviceProvider.GetRequiredService<IOptions<CloudStorageOptions>>().Value;
@@ -563,7 +564,7 @@ internal sealed partial class TileOperationExecutionCore
         }
 
         var build = await BuildPMTilesArchiveAsync(
-            "publish", progress, request, layerId, tileSources, graphProvider, inputs: null, cancellationToken).ConfigureAwait(false);
+            "publish", progress, request, layerId, tileSources, graphProvider, PinnedTo(buildScope), cancellationToken).ConfigureAwait(false);
         if (!build.HasArchive)
         {
             return build.Progress;
@@ -653,7 +654,7 @@ internal sealed partial class TileOperationExecutionCore
                 ImmutableArchiveReadPolicy.StampReadScope(ImmutableDictionary<string, string>.Empty
                     .Add("jobId", current.JobId)
                     .Add("operation", "publish")
-                    .Add("layerId", layerId.ToString(CultureInfo.InvariantCulture)), readScope),
+                    .Add("layerId", layerId.ToString(CultureInfo.InvariantCulture)), buildScope.ReadScope),
                 publishSource)
         }, cancellationToken).ConfigureAwait(false);
 
@@ -783,7 +784,9 @@ internal sealed partial class TileOperationExecutionCore
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var resource = ResolveArchiveResource(snapshot, request, layerId);
-        var tileQuery = inputs is null ? HiddenFieldMask(tileSources[layerId].Resource ?? resource) : new FeatureQuery { EnforcedMaskedFields = inputs.MaskedFields };
+        var tileQuery = inputs is null
+            ? HiddenFieldMask(tileSources[layerId].Resource ?? resource)
+            : new FeatureQuery { EnforcedMaskedFields = inputs.MaskedFields, EnforcedSqlFilter = inputs.Filter };
         var tileLimits = inputs?.Limits ?? _tileLimits;
 
         var writer = new PMTilesWriter(tileCompression: tileCompression);
@@ -1143,6 +1146,15 @@ internal sealed partial class TileOperationExecutionCore
         return null;
     }
 
+    // Every tile read uses the captured layer state, so a filter relaxed mid-build cannot widen the archive.
+    private PMTilesBuildInputs? PinnedTo(ArchiveBuildScope scope)
+        => scope.Query is { } query
+            ? new PMTilesBuildInputs(new Dictionary<string, string>(), query.EnforcedMaskedFields ?? [], _tileLimits)
+            {
+                Filter = query.EnforcedSqlFilter
+            }
+            : null;
+
     // Hidden fields are withheld from every archive, as from every other read surface.
     private static FeatureQuery? HiddenFieldMask(MetadataV2Object? resource)
     {
@@ -1249,7 +1261,10 @@ internal sealed partial class TileOperationExecutionCore
     private sealed record PMTilesBuildInputs(
         IReadOnlyDictionary<string, string> Extensions,
         ImmutableArray<string> MaskedFields,
-        TileLimits Limits);
+        TileLimits Limits)
+    {
+        public SqlFragment? Filter { get; init; }
+    }
 
     private sealed record PMTilesBuildResult
     {

@@ -7,11 +7,16 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Hosting;
+using Honua.Core.Configuration;
+using Honua.Core.Features.Authorization;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
+using Honua.Core.Features.Tiles;
 using Honua.Core.Features.Tiles.PMTiles;
+using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Protocols.Tiles.PMTilesProxy;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -510,6 +515,35 @@ public sealed class PMTilesPublishEndpointTests(PMTilesPublishEndpointTests.Tile
 
             var republished = await PublishArchiveAsync();
             (await RangeStatusAsync(republished)).Should().Be(HttpStatusCode.PartialContent);
+        }
+        finally
+        {
+            RestoreGraph(initial);
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/tile-operations/jobs")]
+    public async Task PublishBuildScope_PermanentFilterRelaxedAfterCapture_TileReadKeepsRecordedFilter()
+    {
+        var initial = _fixture.GetCurrentV2GraphSnapshot();
+        using var scope = _fixture.Services.CreateScope();
+        using var systemRead = JobSecurityScope.BeginSystem();
+        var tiles = scope.ServiceProvider.GetRequiredService<ITileProvider>();
+        try
+        {
+            _fixture.UpdateV2ResourceMetadata(WebAppFixture.TestLayerId,
+                permanentFilter: new MetadataV2PermanentFilter { Expression = "name = 'archive-read-scope-no-feature'" });
+            var resource = PMTilesProxySourceResolver.ResolveForPublish(
+                _fixture.GetCurrentV2GraphSnapshot(), WebAppFixture.TestServiceId, WebAppFixture.TestLayerId)!.Resource;
+            var buildScope = await ImmutableArchiveReadPolicy.CaptureBuildScopeAsync(scope.ServiceProvider, resource, CancellationToken.None);
+            RestoreGraph(initial);
+
+            var pinned = await tiles.GetMvtTileAsync(WebAppFixture.TestLayerId, 0, 0, 0, buildScope.Query, new TileOptions(), new LimitsOptions().Tiles);
+            var unpinned = await tiles.GetMvtTileAsync(WebAppFixture.TestLayerId, 0, 0, 0, null, new TileOptions(), new LimitsOptions().Tiles);
+
+            unpinned.Should().NotBeNullOrEmpty("the relaxed layer has features in the world tile");
+            (pinned ?? []).Should().BeEmpty("a build read with the captured scope applies the filter recorded before the change");
         }
         finally
         {

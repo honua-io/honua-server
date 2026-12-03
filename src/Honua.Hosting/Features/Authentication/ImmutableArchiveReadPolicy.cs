@@ -25,6 +25,12 @@ internal sealed record ImmutableArchive(MetadataV2Object Resource, string? ReadS
     internal static ImmutableArchive Unscoped(MetadataV2Object resource) => new(resource, null);
 }
 
+// Query is the layer state the build must read with on every feature read; ReadScope fingerprints it.
+internal sealed record ArchiveBuildScope(FeatureQuery? Query, string? ReadScope)
+{
+    internal static readonly ArchiveBuildScope None = new(null, null);
+}
+
 // Archives built once for every reader cannot apply a request-specific read policy, so a caller whose
 // current policy filters rows or masks fields beyond what the archive was built with is refused the bytes.
 internal static class ImmutableArchiveReadPolicy
@@ -36,15 +42,15 @@ internal static class ImmutableArchiveReadPolicy
 
     private static readonly string[] ClockFunctions = ["CURRENT_DATE", "CURRENT_TIME", "LOCALTIME", "NOW(", "TRANSACTION_TIMESTAMP(", "STATEMENT_TIMESTAMP(", "CLOCK_TIMESTAMP("];
 
-    // Record before the build reads features: a policy change during the build then refuses the archive
-    // instead of vouching for bytes it does not describe.
-    internal static async Task<string?> RecordBuildScopeAsync(
+    // Capture before the build reads features and pass Query to every read, so the archive holds exactly
+    // the rows and fields its fingerprint describes even if the layer changes during the build.
+    internal static async Task<ArchiveBuildScope> CaptureBuildScopeAsync(
         IServiceProvider services, MetadataV2Object? resource, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(services);
         if (resource is null)
         {
-            return null;
+            return ArchiveBuildScope.None;
         }
 
         var buildPolicy = new LayerReadSecurityResolver(null, services.GetService<IFilterExpressionService>(), null, null);
@@ -53,10 +59,11 @@ internal static class ImmutableArchiveReadPolicy
         if (query.EnforcedSqlFilter is { } filter &&
             ClockFunctions.Any(function => filter.Sql.Contains(function, StringComparison.OrdinalIgnoreCase)))
         {
-            return null;
+            return new ArchiveBuildScope(query, null);
         }
 
-        return Fingerprint(query with { EnforcedMaskedFields = WithheldByArchive(resource, query.EnforcedMaskedFields) });
+        var withheld = query with { EnforcedMaskedFields = WithheldByArchive(resource, query.EnforcedMaskedFields) };
+        return new ArchiveBuildScope(query, Fingerprint(withheld));
     }
 
     // Tiles always carry the object id, so an archive never withholds it even when the schema hides it.
