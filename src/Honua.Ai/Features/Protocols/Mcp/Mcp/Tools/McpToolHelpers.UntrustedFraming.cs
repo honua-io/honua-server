@@ -68,7 +68,7 @@ internal static partial class McpToolHelpers
 
             if (isText && firstText.Kind == FirstTextKind.None)
             {
-                firstText = new FirstTextScan(i, ClassifyFirstText(block.Text, isMirroredJson));
+                firstText = new FirstTextScan(i, ClassifyFirstText(block.Text, payload.OriginalRaw));
             }
 
             blocks.Add(isMirroredJson && payload.Changed && payload.FramedRaw is not null
@@ -79,14 +79,16 @@ internal static partial class McpToolHelpers
         return (blocks, firstText);
     }
 
-    private static FirstTextKind ClassifyFirstText(string? text, bool isMirroredJson)
+    private static FirstTextKind ClassifyFirstText(string? text, string? originalRaw)
     {
         if (text is not null && text.StartsWith(UntrustedDataNotice, StringComparison.Ordinal))
         {
             return FirstTextKind.AlreadyNoticed;
         }
 
-        return isMirroredJson ? FirstTextKind.MirroredJson : FirstTextKind.SummaryText;
+        return originalRaw is not null && string.Equals(text, originalRaw, StringComparison.Ordinal)
+            ? FirstTextKind.MirroredJson
+            : FirstTextKind.SummaryText;
     }
 
     private static void ApplyUntrustedNotice(List<McpContentBlock> blocks, FirstTextScan firstText)
