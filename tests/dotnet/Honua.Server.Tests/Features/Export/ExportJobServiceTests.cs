@@ -255,6 +255,29 @@ public sealed class ExportJobServiceTests
 
     [UnitTest]
     [Operation(Operations.Export)]
+    public async Task Execute_CompletedExport_StoresNoPresignedLink()
+    {
+        var storage = Substitute.For<ICloudFileStorage>();
+        storage.UploadAsync(Arg.Any<FileUploadRequest>(), Arg.Any<CancellationToken>())
+            .Returns(ExportJobTestData.Uploaded("csv-link", "text/csv"));
+        storage.GetPresignedUrlAsync(Arg.Any<string>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+            .Returns("https://signed.example/expires-with-the-signing-credentials");
+        var store = Substitute.For<IStreamingFeatureStore>();
+        store.StreamFeaturesAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(ExportJobTestData.CreateFeatures());
+        var progressStore = new ComparingInMemoryProgressStore();
+        var job = ExportJobTestData.CreateJob(Guid.NewGuid().ToString("N"));
+
+        var result = await ExecuteAsync(progressStore, (store, storage), job);
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded);
+        (await progressStore.GetProgressAsync<ExportProgress>(job.JobId))!.DownloadUrl
+            .Should().BeNull("a stored presigned link stops working when the credentials that signed it rotate");
+        await storage.DidNotReceiveWithAnyArgs().GetPresignedUrlAsync(default!, default, default);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
     public async Task Execute_ShapefileNullRow_PreservesRowAndSurfacesWarningsAndActualCount()
     {
         await using var uploaded = new MemoryStream();
