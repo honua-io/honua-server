@@ -107,6 +107,15 @@ internal static partial class ExceptionMapper
                 validationEx.Details
             ),
 
+            // A source-backed layer's table changed under its publication; the message names the layer and
+            // columns for the client, and only an administrator can fix it.
+            SourceSchemaDriftException driftEx => (
+                StatusCodes.Status502BadGateway,
+                "Layer Source Changed",
+                driftEx.Message,
+                null
+            ),
+
             ResourceNotFoundException => (
                 StatusCodes.Status404NotFound,
                 "Not Found",
@@ -281,7 +290,8 @@ internal static partial class ExceptionMapper
             || exception is ValidationException
             || exception is ResourceNotFoundException
             || exception is ResourceConflictException
-            || exception is ServiceUnavailableException;
+            || exception is ServiceUnavailableException
+            || exception is SourceSchemaDriftException;
     }
 
     private static bool IsAuthenticationInvalidOperation(InvalidOperationException ex)

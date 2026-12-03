@@ -67,7 +67,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                 ? CreateSerialSourceSpatialCountBatch(connection, sql, disableJit)
                 : CreateScopedPlannerReadBatch(connection, sql,
                     "SELECT pg_catalog.set_config('jit', 'off', true)");
-            await using var reader = await batch.ExecuteReaderAsync(options.CancellationToken).ConfigureAwait(false);
+            await using var reader = await ExecuteCountBatchAsync(batch, options.CancellationToken).ConfigureAwait(false);
             if (!await reader.NextResultAsync(options.CancellationToken).ConfigureAwait(false) ||
                 !await reader.ReadAsync(options.CancellationToken).ConfigureAwait(false))
             {
@@ -80,6 +80,19 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_count");
         var result = await ExecuteScalarWithPlanHealAsync(readRequest, options.CancellationToken).ConfigureAwait(false);
         return Convert.ToInt64(result, CultureInfo.InvariantCulture);
+    }
+
+    private async Task<NpgsqlDataReader> ExecuteCountBatchAsync(NpgsqlBatch batch, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (PostgresException exception) when (IsPossibleSchemaDrift(exception))
+        {
+            await ThrowIfSchemaDriftAsync(exception).ConfigureAwait(false);
+            throw;
+        }
     }
 
     private static NpgsqlBatch CreateSerialSourceSpatialCountBatch(

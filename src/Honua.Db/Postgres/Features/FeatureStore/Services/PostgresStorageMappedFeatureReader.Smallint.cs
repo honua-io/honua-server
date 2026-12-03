@@ -218,11 +218,16 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                 }
             }
         }
-        catch
+        catch (Exception exception)
         {
             // Initialization owns every partial resource until it returns the session.
             // Failures, including cancellation before the verdict, release the full lease.
             await session.DisposeAsync().ConfigureAwait(false);
+            if (exception is PostgresException postgres)
+            {
+                await ThrowIfSchemaDriftAsync(postgres).ConfigureAwait(false);
+            }
+
             throw;
         }
     }
