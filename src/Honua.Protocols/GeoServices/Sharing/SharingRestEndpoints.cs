@@ -83,7 +83,7 @@ public static class SharingRestEndpoints
             .WithTags("GeoServices Sharing")
             .WithMetadata(new HeadRequestRejectedEndpointMetadata([HttpMethods.Get, HttpMethods.Post]))
             .AllowAnonymous()
-            // NoCache is required (SEC-20): the response body is a freshly issued,
+            // NoCache is required: the response body is a freshly issued,
             // caller-bound credential, so it must never enter the shared output cache
             // where the next caller of the same URL would be handed it.
             .CacheOutput(NoOutputCache)
@@ -423,7 +423,7 @@ public static class SharingRestEndpoints
                 AcceptMissingReferer: clientType == PortalTokenClientType.Referer,
                 // Carry the verified credential so the issuer clamps this token's lifetime to
                 // that credential's own expiry and re-checks it on every restore, instead of
-                // leaving the token valid after the credential stops being (SEC-9).
+                // leaving the token valid after the credential is no longer valid.
                 Source: verified.Source)
             {
                 RolesDependOnlyOnRoleClaimSelection = verified.RolesDependOnlyOnRoleClaimSelection,

@@ -144,18 +144,16 @@ class OptionalInputTests(unittest.TestCase):
             work = Path(directory)
             scripts = work / "scripts/ci"
             scripts.mkdir(parents=True)
-            for name in ("generate-workflow-inventory.py", "generate-capability-concepts.py"):
-                (scripts / name).write_text(
-                    "from pathlib import Path\n"
-                    "with Path('generation-order').open('a') as output:\n"
-                    f"    output.write({name!r} + '\\n')\n")
-            (scripts / "workflow-inventory.template.md").write_text("fixture")
+            (scripts / "generate-capability-concepts.py").write_text(
+                "from pathlib import Path\n"
+                "with Path('generation-order').open('a') as output:\n"
+                "    output.write('generate-capability-concepts.py\\n')\n")
             completed = subprocess.run(
                 ["bash", "-e", "-c", step("Regenerate trunk-owned documentation for validation")["run"]],
                 cwd=work, capture_output=True, text=True, env=fixture_environment(), check=False)
             self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
             self.assertEqual((work / "generation-order").read_text().splitlines(),
-                             ["generate-workflow-inventory.py", "generate-capability-concepts.py"])
+                             ["generate-capability-concepts.py"])
         self.assertIn("""--base "${{ github.event_name == 'pull_request' && 'HEAD^1' || 'origin/trunk' }}\"""",
                       step("Reject raw curl additions in documentation")["run"])
 
@@ -192,10 +190,7 @@ class OptionalInputTests(unittest.TestCase):
         steps = [step for step in router["steps"] if "check-doc-links.py" in step.get("run", "")]
         self.assertEqual(len(steps), 1)
         self.assertIn("python3 scripts/ci/check-doc-links.test.py", steps[0]["run"])
-        # The router leaves the tracked inventory page untouched; links are
-        # checked against this head's projection, as in Docs Link Gate.
-        self.assertLess(steps[0]["run"].index("python3 scripts/ci/generate-workflow-inventory.py\n"),
-                        steps[0]["run"].index("python3 scripts/ci/check-doc-links.py"))
+        self.assertIn("python3 scripts/ci/check-doc-links.py", steps[0]["run"])
         self.assertNotIn("if", steps[0])
         self.assertNotIn("continue-on-error", steps[0])
         self.assertNotIn("continue-on-error", router)

@@ -41,7 +41,7 @@ internal sealed partial class PortalTokenIssuer(
 
         // A derived credential may never outlive the credential it was derived from, so the
         // requested lifetime (already clamped to the configured maximum by the caller) is
-        // clamped again to the source's own expiry (SEC-9).
+        // clamped again to the source's own expiry.
         var expiresAt = source.ExpiresAt is { } sourceExpiresAt && sourceExpiresAt < request.ExpiresAt
             ? sourceExpiresAt
             : request.ExpiresAt;
