@@ -38,7 +38,7 @@ public sealed partial class TileCacheJobExecutorPublishTests
                 job with { AttemptCount = 2 }, successorContext, CancellationToken.None);
             result.Status.Should().Be(ExecutionJobStatus.Succeeded);
             var winner = await progress.GetProgressAsync<TileOperationProgress>(job.OperationId);
-            winner!.DownloadUrl.Should().NotBeNullOrWhiteSpace();
+            winner!.ArchiveFileId.Should().NotBeNullOrWhiteSpace();
             resume.TrySetResult();
             Func<Task> finishRetired = async () => await retired;
             await finishRetired.Should().ThrowAsync<OperationCanceledException>();

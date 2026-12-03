@@ -69,7 +69,7 @@ public sealed class PMTilesPublishEndpointTests(PMTilesPublishEndpointTests.Tile
         var artifactId = await PublishArchiveAsync();
         var url = $"/api/v1/tiles/pmtiles/{artifactId}";
         await ArtifactHttpAssertions.AssertConditionalReadsAsync(_client, url);
-        await ArtifactHttpAssertions.AssertIgnoredRangePreservesBudgetAsync(
+        await ArtifactHttpAssertions.AssertIgnoredRangeServesWholeLargeArtifactAsync(
             _client, url, _fixture.GetOptionalService<ICloudFileStorage>()!,
             artifactId);
     }

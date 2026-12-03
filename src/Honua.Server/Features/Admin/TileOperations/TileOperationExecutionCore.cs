@@ -497,11 +497,6 @@ internal sealed partial class TileOperationExecutionCore
             };
         }
 
-        var downloadUrl = await cloudStorage.GetPresignedUrlAsync(
-            archiveFileId,
-            TimeSpan.FromHours(24),
-            cancellationToken).ConfigureAwait(false);
-
         TileOperationMetrics.ArchivesGenerated.Add(1);
         TileOperationMetrics.ArchiveSizeBytes.Record(build.ArchiveSize);
 
@@ -510,7 +505,6 @@ internal sealed partial class TileOperationExecutionCore
         {
             ArchiveSizeBytes = build.ArchiveSize,
             ArchiveFileId = archiveFileId,
-            DownloadUrl = downloadUrl,
             Status = completedStatus,
             CompletedAt = DateTimeOffset.UtcNow,
             ErrorMessage = build.Failed > 0 ? $"{build.Failed} tiles failed during generation." : null,
@@ -1072,7 +1066,7 @@ internal sealed partial class TileOperationExecutionCore
 
     private TileCoordinateSelection BuildTileCoordinates(TileOperationStartRequest request)
     {
-        var maxTiles = Math.Clamp(request.MaxTiles ?? 500, 1, _maxTilesCeiling);
+        var maxTiles = EffectiveMaxTiles(request);
         var minZoom = Math.Clamp(request.MinZoom ?? _tileLimits.MinTileZoom, _tileLimits.MinTileZoom, _tileLimits.MaxTileZoom);
         var maxZoom = Math.Clamp(request.MaxZoom ?? minZoom, minZoom, _tileLimits.MaxTileZoom);
 
@@ -1080,28 +1074,18 @@ internal sealed partial class TileOperationExecutionCore
             ? request.Bbox
             : [-180d, -SpatialConstants.WebMercatorMaxLatitude, 180d, SpatialConstants.WebMercatorMaxLatitude];
 
-        var minLon = Math.Min(bbox[0], bbox[2]);
-        var maxLon = Math.Max(bbox[0], bbox[2]);
-        var minLat = Math.Min(bbox[1], bbox[3]);
-        var maxLat = Math.Max(bbox[1], bbox[3]);
-
         var result = new List<TileCoordinate>(Math.Min(maxTiles, 1024));
         for (var z = minZoom; z <= maxZoom; z++)
         {
-            var n = 1 << z;
-            var xMin = LonToTileX(minLon, z, n);
-            var xMax = LonToTileX(maxLon, z, n);
-            var yMin = LatToTileY(maxLat, z, n);
-            var yMax = LatToTileY(minLat, z, n);
-
-            for (var x = xMin; x <= xMax; x++)
+            var span = TileSpanAt(bbox, z);
+            for (var x = span.XMin; x <= span.XMax; x++)
             {
-                for (var y = yMin; y <= yMax; y++)
+                for (var y = span.YMin; y <= span.YMax; y++)
                 {
                     result.Add(new TileCoordinate(z, x, y));
                     if (result.Count >= maxTiles)
                     {
-                        var hasRemaining = y < yMax || x < xMax || z < maxZoom;
+                        var hasRemaining = y < span.YMax || x < span.XMax || z < maxZoom;
                         return new TileCoordinateSelection(result, hasRemaining, maxTiles);
                     }
                 }
@@ -1212,6 +1196,21 @@ internal sealed partial class TileOperationExecutionCore
     private static double TileYToLatitude(int y, int matrixSize)
         => Math.Atan(Math.Sinh(Math.PI * (1.0 - (2.0 * y / matrixSize)))) * 180.0 / Math.PI;
 
+    private int EffectiveMaxTiles(TileOperationStartRequest request)
+        => Math.Clamp(request.MaxTiles ?? 500, 1, _maxTilesCeiling);
+
+    internal static TileSpan TileSpanAt(double[] bbox, int z)
+    {
+        var n = 1 << z;
+        return new TileSpan
+        {
+            XMin = LonToTileX(Math.Min(bbox[0], bbox[2]), z, n),
+            XMax = LonToTileX(Math.Max(bbox[0], bbox[2]), z, n),
+            YMin = LatToTileY(Math.Max(bbox[1], bbox[3]), z, n),
+            YMax = LatToTileY(Math.Min(bbox[1], bbox[3]), z, n)
+        };
+    }
+
     private static int LonToTileX(double lon, int z, int n)
     {
         var clampedLon = Math.Clamp(lon, -180d, 180d);
@@ -1226,6 +1225,16 @@ internal sealed partial class TileOperationExecutionCore
         var y = (int)Math.Floor(
             (1d - Math.Log(Math.Tan(latRad) + (1d / Math.Cos(latRad))) / Math.PI) / 2d * n);
         return Math.Clamp(y, 0, n - 1);
+    }
+
+    internal readonly record struct TileSpan
+    {
+        public required int XMin { get; init; }
+        public required int XMax { get; init; }
+        public required int YMin { get; init; }
+        public required int YMax { get; init; }
+
+        public long Count => (XMax - XMin + 1L) * (YMax - YMin + 1L);
     }
 
     private readonly record struct TileCoordinate(int Z, int X, int Y);
