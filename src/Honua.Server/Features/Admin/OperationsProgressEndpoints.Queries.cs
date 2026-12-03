@@ -59,6 +59,9 @@ internal static partial class OperationsProgressEndpoints
                 $"Operation '{operationId}' not found");
         }
 
+        progress = await ProgressDownloadLinks.SignAsync(
+            httpContext.RequestServices.GetService<ICloudFileStorage>(), progress, cancellationToken).ConfigureAwait(false);
+
         return CreateOperationStatusResult(progress);
     }
 

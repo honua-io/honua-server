@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using System.Xml;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
@@ -18,8 +19,13 @@ using Honua.Core.Features.FileImport.Services;
 
 namespace Honua.Core.Features.FileImport.Services;
 
-internal static class KmlFormatReader
+internal static partial class KmlFormatReader
 {
+    // Hand-edited KML often has spaces after the commas inside a tuple ("-157.8, 21.3, 0"); tuples are
+    // separated by whitespace only, so spacing around a comma belongs to the tuple.
+    [GeneratedRegex(@"\s*,\s*")]
+    private static partial Regex CommaSpacing();
+
     private const int MaxMultiGeometryDepth = 32;
     private const string FormatLabel = "KML";
 
@@ -39,6 +45,7 @@ internal static class KmlFormatReader
         settings.IgnoreWhitespace = false;
         using var reader = XmlReader.Create(stream, settings);
         var context = new KmlParseContext(reader, new GeometryFactory(new PrecisionModel(), 4326), cancellationToken);
+        var placemarkIndex = 0;
 
         while (await ReadDocumentNodeAsync(reader))
         {
@@ -50,15 +57,11 @@ internal static class KmlFormatReader
                 continue;
             }
 
-            var feature = await TryReadPlacemarkAsync(context);
-            if (feature != null)
-            {
-                yield return feature;
-            }
+            yield return await TryReadPlacemarkAsync(context, placemarkIndex++);
         }
     }
 
-    private static async Task<IFeature?> TryReadPlacemarkAsync(KmlParseContext context)
+    private static async Task<IFeature> TryReadPlacemarkAsync(KmlParseContext context, int placemarkIndex)
     {
         try
         {
@@ -68,10 +71,14 @@ internal static class KmlFormatReader
         {
             throw NotWellFormed(ex);
         }
+        catch (UnreadableGeometryException ex)
+        {
+            return new UnreadableSourceFeature(placemarkIndex, ex.Message);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException and not InvalidDataException)
         {
-            // Skip a placemark whose content cannot become a feature; the document itself is still readable.
-            return null;
+            // One malformed placemark is a reported row failure; the rest of the document is still read.
+            return new UnreadableSourceFeature(placemarkIndex, "the placemark could not be read");
         }
     }
 
@@ -98,7 +105,7 @@ internal static class KmlFormatReader
     private static void EnsureXmlDepth(XmlReader reader)
         => BoundedXmlCoordinateTextReader.EnsureXmlDepth(reader, FormatLabel);
 
-    private static async Task<IFeature?> ParsePlacemarkAsync(KmlParseContext context)
+    private static async Task<IFeature> ParsePlacemarkAsync(KmlParseContext context)
     {
         var reader = context.Reader;
         var attributes = new AttributesTable();
@@ -250,7 +257,7 @@ internal static class KmlFormatReader
 
     private static async Task<NtsGeometry?> ParsePointAsync(KmlParseContext context)
     {
-        var reader = context.Reader;
+        var reader = ElementWithContent(context);
         while (await reader.ReadAsync())
         {
             context.CancellationToken.ThrowIfCancellationRequested();
@@ -263,18 +270,18 @@ internal static class KmlFormatReader
             {
                 var coords = await ReadBoundedCoordinateTextAsync(reader, context.CancellationToken);
                 var coordinates = ParseCoordinates(coords);
-                if (coordinates.Length > 0)
-                {
-                    return context.Factory.CreatePoint(coordinates[0]);
-                }
+                return coordinates.Length > 0
+                    ? context.Factory.CreatePoint(coordinates[0])
+                    : throw new UnreadableGeometryException("the Point has no coordinates");
             }
         }
-        return null;
+
+        throw new UnreadableGeometryException("the Point has no coordinates");
     }
 
     private static async Task<NtsGeometry?> ParseLineStringAsync(KmlParseContext context)
     {
-        var reader = context.Reader;
+        var reader = ElementWithContent(context);
         while (await reader.ReadAsync())
         {
             context.CancellationToken.ThrowIfCancellationRequested();
@@ -287,11 +294,13 @@ internal static class KmlFormatReader
             {
                 var coords = await ReadBoundedCoordinateTextAsync(reader, context.CancellationToken);
                 var coordinates = ParseCoordinates(coords);
-                if (coordinates.Length >= 2)
-                    return context.Factory.CreateLineString(coordinates);
+                return coordinates.Length >= 2
+                    ? context.Factory.CreateLineString(coordinates)
+                    : throw new UnreadableGeometryException("the LineString has fewer than 2 coordinates");
             }
         }
-        return null;
+
+        throw new UnreadableGeometryException("the LineString has no coordinates");
     }
 
     private static async Task<NtsGeometry?> ParseMultiGeometryAsync(KmlParseContext context, int depth)
@@ -302,7 +311,7 @@ internal static class KmlFormatReader
                 $"KML MultiGeometry nesting depth exceeds the maximum of {MaxMultiGeometryDepth}.");
         }
 
-        var reader = context.Reader;
+        var reader = ElementWithContent(context);
         var geometries = new List<NtsGeometry>();
 
         while (await reader.ReadAsync())
@@ -336,7 +345,7 @@ internal static class KmlFormatReader
 
     private static async Task<NtsGeometry?> ParsePolygonAsync(KmlParseContext context)
     {
-        var reader = context.Reader;
+        var reader = ElementWithContent(context);
         LinearRing? outerRing = null;
         var innerRings = new List<LinearRing>();
 
@@ -369,15 +378,19 @@ internal static class KmlFormatReader
             }
         }
 
-        if (outerRing != null)
-            return context.Factory.CreatePolygon(outerRing, innerRings.ToArray());
-
-        return null;
+        return outerRing != null
+            ? context.Factory.CreatePolygon(outerRing, innerRings.ToArray())
+            : throw new UnreadableGeometryException("the Polygon has no outer boundary");
     }
 
     private static async Task<LinearRing?> ParseBoundaryAsync(KmlParseContext context, string boundaryName)
     {
         var reader = context.Reader;
+        if (reader.IsEmptyElement)
+        {
+            return null;
+        }
+
         while (await reader.ReadAsync())
         {
             context.CancellationToken.ThrowIfCancellationRequested();
@@ -390,12 +403,19 @@ internal static class KmlFormatReader
             {
                 var coords = await ReadBoundedCoordinateTextAsync(reader, context.CancellationToken);
                 var coordinates = EnsureClosedRing(ParseCoordinates(coords));
-                if (coordinates.Length >= 4)
-                    return context.Factory.CreateLinearRing(coordinates);
+                return coordinates.Length >= 4
+                    ? context.Factory.CreateLinearRing(coordinates)
+                    : throw new UnreadableGeometryException($"a Polygon {boundaryName} ring has fewer than 4 coordinates");
             }
         }
         return null;
     }
+
+    // A self-closing geometry element has no end tag; reading on would take the next placemark's coordinates.
+    private static XmlReader ElementWithContent(KmlParseContext context)
+        => context.Reader.IsEmptyElement
+            ? throw new UnreadableGeometryException($"the {context.Reader.LocalName} element is empty")
+            : context.Reader;
 
     private static Task<string> ReadBoundedCoordinateTextAsync(
         XmlReader reader,
@@ -418,13 +438,12 @@ internal static class KmlFormatReader
     private static Coordinate[] ParseCoordinates(string coordsString)
     {
         BoundedXmlCoordinateTextReader.EnsureCoordinateLength(coordsString, FormatLabel);
-        var parts = coordsString.Trim().Split(_coordinateSeparators, StringSplitOptions.RemoveEmptyEntries);
+        var parts = CommaSpacing().Replace(coordsString.Trim(), ",").Split(_coordinateSeparators, StringSplitOptions.RemoveEmptyEntries);
         BoundedXmlCoordinateTextReader.EnsureVertexCount(parts.Length, FormatLabel);
 
         return parts
-            .Select(ParseCoordinateTuple)
-            .Where(coordinate => coordinate != null)
-            .Select(coordinate => coordinate!)
+            .Select(part => ParseCoordinateTuple(part)
+                ?? throw new UnreadableGeometryException("a coordinate tuple is not a longitude,latitude[,altitude] number list"))
             .ToArray();
     }
 

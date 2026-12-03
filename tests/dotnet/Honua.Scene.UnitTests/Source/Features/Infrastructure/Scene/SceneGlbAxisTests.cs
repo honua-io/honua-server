@@ -45,15 +45,37 @@ public sealed class SceneGlbAxisTests
     }
 
     [UnitTest]
-    public void Read_BinaryDagNodeGraph_RejectsWithinNodeVisitBudget()
+    public void Read_BinaryDagNodeGraphOverNodeVisitBudget_RejectsGraph()
     {
-        var nodes = new List<string>();
-        for (var i = 0; i < 31; i++)
+        var act = () => ReadIdentity(BuildBinaryDagGlb(depth: 16));
+
+        act.Should().Throw<InvalidDataException>()
+            .WithMessage("*Invalid glTF node graph*");
+    }
+
+    [UnitTest]
+    public void Read_BinaryDagNodeGraphWithinNodeVisitBudget_ReadsMesh()
+    {
+        var meshes = ReadIdentity(BuildBinaryDagGlb(depth: 15));
+
+        meshes.Single().Triangles.Should().ContainSingle();
+    }
+
+    private static IReadOnlyList<SceneDecodedMesh> ReadIdentity(byte[] glb)
+        => SceneGlbAssetReader.Read(glb, SceneAffineTransform.Identity,
+            "Y", _ => throw new InvalidOperationException(), CancellationToken.None);
+
+    // Every node links twice to the next one, so the walk visits 2^(depth + 1) - 1 nodes: depth 15
+    // stays under the 100,000-visit budget and depth 16 exceeds it, both far inside the depth limit.
+    private static byte[] BuildBinaryDagGlb(int depth)
+    {
+        var nodes = new List<string> { """{"mesh":0,"children":[1,1]}""" };
+        for (var i = 1; i < depth; i++)
         {
             nodes.Add($$"""{"children":[{{i + 1}},{{i + 1}}]}""");
         }
 
-        nodes.Add("""{"mesh":0}""");
+        nodes.Add("{}");
         var json = $$$"""
             {"asset":{"version":"2.0"},
              "scenes":[{"nodes":[0]}],"nodes":[{{{string.Join(",", nodes)}}}],
@@ -61,19 +83,7 @@ public sealed class SceneGlbAxisTests
              "buffers":[{"byteLength":36}],"bufferViews":[{"buffer":0,"byteLength":36}],
              "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}]}
             """;
-        var glb = BuildGlbFromJson(json);
-
-        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-        var act = () => SceneGlbAssetReader.Read(
-            glb,
-            SceneAffineTransform.Identity,
-            "Y",
-            _ => throw new InvalidOperationException(),
-            CancellationToken.None);
-
-        act.Should().Throw<InvalidDataException>()
-            .WithMessage("*Invalid glTF node graph*");
-        stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(2));
+        return BuildGlbFromJson(json);
     }
 
     private static byte[] BuildStandardYUpGlb() => BuildLegacyGlb("{\"honuaUpAxis\":\"Y\"}");

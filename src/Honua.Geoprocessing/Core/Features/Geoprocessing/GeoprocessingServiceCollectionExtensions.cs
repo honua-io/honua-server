@@ -299,6 +299,7 @@ internal static class GeoprocessingServiceCollectionExtensions
 
     private static void AddProcessExecutors(IServiceCollection services)
     {
+        services.TryAddSingleton<CrsMeasurementFrame>();
         Register<GeometryBufferJobExecutor>(services);
         Register<GeometryClipJobExecutor>(services);
         Register<GeometryIntersectJobExecutor>(services);

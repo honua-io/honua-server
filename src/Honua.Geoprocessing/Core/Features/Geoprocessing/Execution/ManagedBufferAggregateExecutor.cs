@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Features.Infrastructure.Crs;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
@@ -25,10 +26,12 @@ internal sealed class ManagedBufferAggregateExecutor(
         CancellationToken cancellationToken)
     {
         var distance = inputs.ReadDistance();
-        var unitFactor = inputs.ReadUnitFactor();
-        var effectiveDistance = distance * unitFactor;
-
-        var useGeodesicBuffer = ShouldUseGeodesicBuffer(inputs, distance);
+        var distanceMeters = distance * inputs.ReadUnitFactor();
+        var sourceSrid = ReadSourceSrid(inputs);
+        var useGeodesicBuffer = ShouldUseGeodesicBuffer(inputs, distance, sourceSrid);
+        var effectiveDistance = useGeodesicBuffer || sourceSrid is not { } projectedSrid
+            ? distanceMeters
+            : distanceMeters / CrsLinearUnitFactor.LinearUnitToMeters(projectedSrid);
         var dissolve = inputs.ReadBoolDefaultTrue("dissolve");
         var groupByFields = ReadGroupByFields(inputs);
 
@@ -132,30 +135,40 @@ internal sealed class ManagedBufferAggregateExecutor(
         return string.Join("\u001f", parts);
     }
 
-    private static bool ShouldUseGeodesicBuffer(StepInputReader inputs, double distance)
+    private static bool ShouldUseGeodesicBuffer(StepInputReader inputs, double distance, int? sourceSrid)
     {
         if (distance <= 0d)
         {
             return false;
         }
 
-        if (inputs.ReadBoolDefaultFalse("geodesic"))
+        var isGeographicSource = sourceSrid is { } srid && Honua.Core.Features.Shared.Models.SpatialReference.Create(srid).IsGeographic;
+        if (!inputs.ReadBoolDefaultFalse("geodesic"))
         {
-            return true;
+            return isGeographicSource;
         }
 
-        if (!inputs.TryGet("sourceCrs", out var rawCrs) || string.IsNullOrWhiteSpace(rawCrs))
-        {
-            return false;
-        }
-
-        if (!TryResolveSrid(rawCrs!, out var srid))
+        if (sourceSrid is not null && !isGeographicSource)
         {
             throw new TransformInputException(
-                $"'sourceCrs' value '{rawCrs}' is not a recognized SRID or EPSG identifier");
+                $"'geodesic' buffering needs longitude/latitude input, but 'sourceCrs' EPSG:{sourceSrid} is projected; "
+                + "omit 'geodesic' to buffer in that CRS's linear unit");
         }
 
-        return Honua.Core.Features.Shared.Models.SpatialReference.Create(srid).IsGeographic;
+        return true;
+    }
+
+    private static int? ReadSourceSrid(StepInputReader inputs)
+    {
+        if (!inputs.TryGet("sourceCrs", out var rawCrs) || string.IsNullOrWhiteSpace(rawCrs))
+        {
+            return null;
+        }
+
+        return TryResolveSrid(rawCrs!, out var srid)
+            ? srid
+            : throw new TransformInputException(
+                $"'sourceCrs' value '{rawCrs}' is not a recognized SRID or EPSG identifier");
     }
 
     // Accepts a bare EPSG code ("4326"), an "EPSG:<code>" identifier, or the OGC CRS84 URIs;

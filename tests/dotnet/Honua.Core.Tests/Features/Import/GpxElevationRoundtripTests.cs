@@ -114,15 +114,15 @@ public sealed class GpxElevationRoundtripTests
     [InlineData("not-a-number")]
     [InlineData("NaN")]
     [InlineData("Infinity")]
-    public async Task ReadStreamingAsync_InvalidElevation_RejectsInsteadOfDiscardingValue(string elevation)
+    public async Task ReadStreamingAsync_InvalidElevation_ReportsTheRouteAsUnreadableInsteadOfDiscardingValue(string elevation)
     {
         using var input = new MemoryStream(Encoding.UTF8.GetBytes(
             $"<gpx><rte><rtept lat=\"0\" lon=\"0\"><ele>{elevation}</ele></rtept><rtept lat=\"1\" lon=\"1\"/></rte></gpx>"));
-        await Assert.ThrowsAsync<InvalidDataException>(async () =>
-        {
-            await using var features = GpxFormatReader.ReadStreamingAsync(input, CancellationToken.None).GetAsyncEnumerator();
-            await features.MoveNextAsync();
-        });
+        await using var features = GpxFormatReader.ReadStreamingAsync(input, CancellationToken.None).GetAsyncEnumerator();
+
+        Assert.True(await features.MoveNextAsync());
+        var unreadable = Assert.IsType<UnreadableSourceFeature>(features.Current);
+        Assert.Contains("elevation", unreadable.Reason, StringComparison.Ordinal);
     }
 
 }

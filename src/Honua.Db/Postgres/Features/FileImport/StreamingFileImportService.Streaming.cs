@@ -108,6 +108,7 @@ internal sealed partial class StreamingFileImportService
                 var totalFailed = 0;
                 var batchesCommitted = 0;
                 var repairTally = new GeometryRepairTally();
+                var unreadableFeatures = new UnreadableSourceFeatures(_limits);
                 var startTime = DateTimeOffset.UtcNow;
 
                 // Stream features based on format
@@ -137,7 +138,7 @@ internal sealed partial class StreamingFileImportService
                     Shapefile = shapefileScratch,
                     FileGdbPath = fileGdbScratch?.GdbPath,
                 }, cancellationToken);
-                await foreach (var feature in featureStream.WithCancellation(cancellationToken))
+                await foreach (var feature in unreadableFeatures.Readable(featureStream).WithCancellation(cancellationToken))
                 {
                     // FileGDB included: the resolved/explicit source SRID must win over whatever the
                     // reader's geometry factory carried. CSV is the exception: an EWKT/EWKB
@@ -250,6 +251,7 @@ internal sealed partial class StreamingFileImportService
                 // Parser skips never enter a batch, so count them before deciding whether
                 // the staging dataset is complete enough to replace an existing target.
                 totalFailed += wktGeometryDiagnostics?.UnparseableRecords ?? 0;
+                totalFailed += unreadableFeatures.Count;
 
                 if (loadMode == ImportLoadMode.CreateOnly && csvGeometryDiagnostics is not null)
                 {
@@ -373,6 +375,7 @@ internal sealed partial class StreamingFileImportService
                     featureIndex: failure.RowNumber - 1))];
                 }
 
+                rowIssues = unreadableFeatures.Report(completionWarningsBuilder, rowIssues);
                 if (_limits.ContinueOnError && totalFailed > 0)
                 {
                     completionWarningsBuilder.Add(string.Format(null, _partialImportWarningFormat, totalFailed));
