@@ -25,21 +25,21 @@ internal sealed partial class PostgreSqlLayerPublishingService
         Unverified
     }
 
-    private async Task AddSourceKeyUniquenessCheckAsync(
+    private static bool HasRejectedKey(List<TablePublishValidationCheck> checks)
+        => checks.Any(check => check.Severity == SeverityError && check.Code is "primary-key" or "primary-key-type");
+
+    private async Task<TablePublishValidationCheck?> CheckSourceKeyUniquenessAsync(
         NpgsqlConnection connection,
         SourceKeyCandidate candidate,
-        List<TablePublishValidationCheck> checks,
         CancellationToken cancellationToken)
     {
-        var keyAlreadyRejected = checks.Any(check => check.Severity == SeverityError &&
-            check.Code is "primary-key" or "primary-key-type");
-        if (string.IsNullOrWhiteSpace(candidate.Column) || keyAlreadyRejected)
+        if (string.IsNullOrWhiteSpace(candidate.Column))
         {
-            return;
+            return null;
         }
 
         var proof = await ProveSourceKeyUniqueAsync(connection, candidate, cancellationToken).ConfigureAwait(false);
-        checks.Add(ToKeyCheck(candidate, proof));
+        return ToKeyCheck(candidate, proof);
     }
 
     private async Task RequireUniqueSourceKeyAsync(
@@ -47,15 +47,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
         SourceKeyCandidate candidate,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(candidate.Column))
-        {
-            return;
-        }
-
-        var check = ToKeyCheck(
-            candidate,
-            await ProveSourceKeyUniqueAsync(connection, candidate, cancellationToken).ConfigureAwait(false));
-        if (check.Severity == SeverityError)
+        if (await CheckSourceKeyUniquenessAsync(connection, candidate, cancellationToken).ConfigureAwait(false) is
+            { Severity: SeverityError } check)
         {
             throw new LayerPublishingException(
                 LayerPublishingErrorKind.Validation,
@@ -75,7 +68,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         var repeats = await RunBoundedSourceScanAsync(
                 connection,
-                transaction => FindRepeatedOrNullKeyAsync(connection, transaction, candidate, cancellationToken),
+                transaction => FindRepeatedOrNullKeyAsync(transaction, candidate, cancellationToken),
                 cancellationToken)
             .ConfigureAwait(false);
         return repeats switch
@@ -98,11 +91,14 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
                 WHERE i.indrelid = to_regclass(format('%I.%I', @schema, @table))
                   AND (i.indisprimary OR i.indisunique)
+                  AND i.indisvalid
+                  AND i.indislive
                   AND i.indnkeyatts = 1
                   AND i.indpred IS NULL
                   AND i.indexprs IS NULL
                   AND a.attname = @column
-                  AND (i.indisprimary OR a.attnotnull));
+                  AND (i.indisprimary OR a.attnotnull)
+                  AND NOT EXISTS (SELECT 1 FROM pg_inherits h WHERE h.inhparent = i.indrelid));
             """;
         await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue("schema", candidate.Schema);
@@ -111,8 +107,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
     }
 
-    private static async Task<bool?> FindRepeatedOrNullKeyAsync(
-        NpgsqlConnection connection,
+    private async Task<bool?> FindRepeatedOrNullKeyAsync(
         NpgsqlTransaction transaction,
         SourceKeyCandidate candidate,
         CancellationToken cancellationToken)
@@ -123,7 +118,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             SELECT EXISTS (SELECT 1 FROM {source} WHERE {key} IS NULL)
                 OR EXISTS (SELECT 1 FROM {source} GROUP BY {key} HAVING COUNT(*) > 1);
             """;
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        await using var command = BoundedScanCommand(sql, transaction);
         return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
     }
 

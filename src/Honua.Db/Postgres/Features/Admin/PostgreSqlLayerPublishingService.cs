@@ -883,14 +883,12 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             request.PrimaryKey,
             request.ManagedStore,
             checks);
-        if (!request.ManagedStore)
+        if (!request.ManagedStore && !HasRejectedKey(checks) &&
+            await CheckSourceKeyUniquenessAsync(
+                    connection, new SourceKeyCandidate(schema, table, primaryKeyName), cancellationToken)
+                .ConfigureAwait(false) is { } keyCheck)
         {
-            await AddSourceKeyUniquenessCheckAsync(
-                    connection,
-                    new SourceKeyCandidate(schema, table, primaryKeyName),
-                    checks,
-                    cancellationToken)
-                .ConfigureAwait(false);
+            checks.Add(keyCheck);
         }
 
         var serviceSrid = await ResolveExistingServiceSridAsync(connection, serviceName, cancellationToken)
@@ -920,7 +918,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         }
         else if (string.IsNullOrWhiteSpace(geometryColumn))
         {
-            var sampledRows = await CountSampledRowsAsync(connection, schema, table, cancellationToken)
+            var sampledRows = await CountSampledRowsAsync(connection, new PostGisTableLookup { Schema = schema, Table = table }, cancellationToken)
                 .ConfigureAwait(false);
             AddSampledScanCheck(sampledRows, tableInfo.EstimatedRows, checks);
             nonSpatialRowCount = ReportedRowCount(sampledRows, tableInfo.EstimatedRows);
