@@ -118,6 +118,62 @@ public sealed class ConfigurationGenerationMigrationTests(DatabaseFixtureAdapter
         (await GenerationAsync(harness)).Should().Be(initial + 9);
     }
 
+    [IntegrationTest]
+    public async Task LayerAndServiceChanges_AdvanceTheSharedGenerationForEveryWrite()
+    {
+        await using var harness = await CreateHarnessAsync();
+        await harness.InstallLayerAndServiceTablesAsync();
+        var initial = await GenerationAsync(harness);
+
+        await harness.ExecuteAsync($"INSERT INTO {harness.Table("services")} (service_name, description) VALUES ('parcels', 'Parcels')");
+        (await GenerationAsync(harness)).Should().Be(initial + 1);
+        await harness.ExecuteAsync($"UPDATE {harness.Table("services")} SET description = 'Updated parcels' WHERE service_name = 'parcels'");
+        (await GenerationAsync(harness)).Should().Be(initial + 2);
+
+        await harness.ExecuteAsync($"INSERT INTO {harness.Table("layers")} (layer_id, layer_name, table_schema, table_name, geometry_type) VALUES (1, 'Parcels', 'public', 'parcels', 'Polygon')");
+        (await GenerationAsync(harness)).Should().Be(initial + 3);
+        await harness.ExecuteAsync($"UPDATE {harness.Table("layers")} SET enabled = FALSE WHERE layer_id = 1");
+        (await GenerationAsync(harness)).Should().Be(initial + 4);
+
+        await harness.ExecuteAsync($"INSERT INTO {harness.Table("service_layers")} (service_name, layer_id, layer_order) VALUES ('parcels', 1, 0)");
+        (await GenerationAsync(harness)).Should().Be(initial + 5);
+        await harness.ExecuteAsync($"UPDATE {harness.Table("service_layers")} SET layer_order = 1 WHERE service_name = 'parcels' AND layer_id = 1");
+        (await GenerationAsync(harness)).Should().Be(initial + 6);
+
+        await harness.ExecuteAsync($"INSERT INTO {harness.Table("layer_fields")} (layer_id, field_name, field_type, field_order) VALUES (1, 'name', 'String', 1)");
+        (await GenerationAsync(harness)).Should().Be(initial + 7);
+        await harness.ExecuteAsync($"UPDATE {harness.Table("layer_fields")} SET description = 'Parcel name' WHERE layer_id = 1 AND field_name = 'name'");
+        (await GenerationAsync(harness)).Should().Be(initial + 8);
+        await harness.ExecuteAsync($"DELETE FROM {harness.Table("layer_fields")} WHERE layer_id = 1 AND field_name = 'name'");
+        (await GenerationAsync(harness)).Should().Be(initial + 9);
+
+        await harness.ExecuteAsync($"DELETE FROM {harness.Table("service_layers")} WHERE service_name = 'parcels' AND layer_id = 1");
+        (await GenerationAsync(harness)).Should().Be(initial + 10);
+        await harness.ExecuteAsync($"DELETE FROM {harness.Table("layers")} WHERE layer_id = 1");
+        (await GenerationAsync(harness)).Should().Be(initial + 11);
+        await harness.ExecuteAsync($"DELETE FROM {harness.Table("services")} WHERE service_name = 'parcels'");
+        (await GenerationAsync(harness)).Should().Be(initial + 12);
+    }
+
+    // A publish holds its registry rows for as long as it copies features; the generation row is only
+    // locked at commit, so other configuration writes are not blocked behind it.
+    [IntegrationTest]
+    public async Task LayerAndServiceGenerationTriggers_AreDeferredToCommit()
+    {
+        await using var harness = await CreateHarnessAsync();
+        await harness.InstallLayerAndServiceTablesAsync();
+        var tables = string.Join(", ", new[] { "services", "layers", "service_layers", "layer_fields" }
+            .Select(table => $"'{harness.Table(table)}'::regclass"));
+
+        var deferred = await harness.ScalarAsync<long>($"""
+            SELECT COUNT(*) FROM pg_trigger
+            WHERE tgrelid IN ({tables}) AND tgname LIKE '%configuration_generation'
+              AND tgdeferrable AND tginitdeferred
+            """);
+
+        deferred.Should().Be(4);
+    }
+
     private Task<ControlPlaneStateHarness> CreateHarnessAsync()
         => ControlPlaneStateHarness.CreateAsync(database, nameof(ConfigurationGenerationMigrationTests));
 

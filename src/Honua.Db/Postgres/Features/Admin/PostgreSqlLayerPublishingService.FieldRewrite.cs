@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Admin;
@@ -98,26 +99,27 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 ? tableInfo.GeometryType
                 : request.GeometryType;
 
-        MetadataV2GraphMutation? mutation = null;
-        try
-        {
-            mutation = await RetryMetadataGraphConflictAsync(() => RewritePublishedLayerGraphAsync(
-                    layerId,
-                    request,
-                    schemaFields,
-                    primaryKeyColumn.Name,
-                    geometryColumn,
-                    geometryType,
-                    cancellationToken))
-                .ConfigureAwait(false);
-            await ReplaceLayerFieldRowsAsync(connectionString, layerId, fields, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (Exception exception) when (mutation is not null)
-        {
-            await CompensateMetadataV2MutationAsync(mutation, exception).ConfigureAwait(false);
-            throw;
-        }
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+
+        await ReplaceLayerFieldRowsAsync(connection, transaction, layerId, fields, cancellationToken)
+            .ConfigureAwait(false);
+        var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
+            .ConfigureAwait(false);
+        var mutation = await RetryMetadataGraphConflictAsync(() => RewritePublishedLayerGraphAsync(
+                layerId,
+                request,
+                schemaFields,
+                primaryKeyColumn.Name,
+                geometryColumn,
+                geometryType,
+                sharedMetadataTransaction,
+                cancellationToken))
+            .ConfigureAwait(false);
+
+        await FeatureDataAccess.CommitEditTransactionAsync(transaction, cancellationToken).ConfigureAwait(false);
+        await NotifyMetadataTransactionCommittedAsync(mutation, cancellationToken).ConfigureAwait(false);
 
         return new PublishedLayerSummary
         {
@@ -267,9 +269,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
         string primaryKey,
         string? geometryColumn,
         string? geometryType,
+        NpgsqlTransaction? sharedMetadataTransaction,
         CancellationToken cancellationToken)
     {
-        var (graph, expectedEtag) = await LoadCurrentOrEmptyGraphAsync(cancellationToken).ConfigureAwait(false);
+        var (graph, expectedEtag) = await LoadCurrentOrEmptyGraphAsync(sharedMetadataTransaction, cancellationToken)
+            .ConfigureAwait(false);
         var resource = FindPublishedResource(graph, layerId);
         if (resource is null)
         {
@@ -302,7 +306,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 "Replaced layer field metadata is invalid: " + string.Join("; ", validation.Errors));
         }
 
-        return await PersistMetadataV2MutationAsync(graph, updatedGraph, expectedEtag, cancellationToken)
+        return await PersistMetadataV2MutationAsync(
+                new MetadataV2GraphChange(graph, updatedGraph, expectedEtag),
+                sharedMetadataTransaction,
+                cancellationToken)
             .ConfigureAwait(false);
     }
 
@@ -325,14 +332,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
     }
 
     private async Task ReplaceLayerFieldRowsAsync(
-        string connectionString,
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
         int layerId,
         List<LayerFieldInsert> fields,
         CancellationToken cancellationToken)
     {
-        await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         await using (var delete = new NpgsqlCommand(
             $"DELETE FROM {LayerFieldsTable} WHERE layer_id = @layerId",
             connection,
@@ -343,7 +348,6 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
 
         await InsertFieldsAsync(connection, transaction, layerId, fields, cancellationToken).ConfigureAwait(false);
-        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<LayerFieldRewriteTarget?> ReadLayerFieldRewriteTargetAsync(

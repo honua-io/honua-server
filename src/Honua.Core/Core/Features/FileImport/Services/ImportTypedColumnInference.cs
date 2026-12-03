@@ -14,6 +14,10 @@ internal sealed partial class ImportTypedColumnInference(bool preserveStringScal
 {
     internal const int MaxColumns = 128;
 
+    // Integers beyond 2^53 and decimals with more than 15 significant digits do not survive a double.
+    private const long MaxExactDoubleInteger = 1L << 53;
+    private const int MaxExactDoubleDigits = 15;
+
     private static readonly HashSet<string> ReservedNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "id",
@@ -89,7 +93,8 @@ internal sealed partial class ImportTypedColumnInference(bool preserveStringScal
         string text => ClassifyString(text, preserveStringScalars, inferTemporalStrings),
         bool => Kind.Boolean,
         JsonElement element => ClassifyJsonElement(element, preserveStringScalars, inferTemporalStrings),
-        byte or sbyte or short or ushort or int or uint or long => Kind.Bigint,
+        byte or sbyte or short or ushort or int or uint => Kind.Bigint,
+        long integer => ClassifyInteger(integer),
         ulong unsigned => ClassifyUnsigned(unsigned),
         float or double => Kind.Double,
         decimal number => ClassifyDecimal(number),
@@ -105,7 +110,7 @@ internal sealed partial class ImportTypedColumnInference(bool preserveStringScal
     {
         if (value <= long.MaxValue)
         {
-            return Kind.Bigint;
+            return ClassifyInteger((long)value);
         }
 
         var widened = (double)value;
@@ -116,7 +121,7 @@ internal sealed partial class ImportTypedColumnInference(bool preserveStringScal
     {
         if (value == decimal.Truncate(value) && value >= long.MinValue && value <= long.MaxValue)
         {
-            return Kind.Bigint;
+            return ClassifyInteger((long)value);
         }
 
         return Kind.Double;
@@ -127,7 +132,7 @@ internal sealed partial class ImportTypedColumnInference(bool preserveStringScal
         JsonValueKind.Null or JsonValueKind.Undefined => Kind.Null,
         JsonValueKind.True or JsonValueKind.False => Kind.Boolean,
         JsonValueKind.String => ClassifyString(element.GetString() ?? string.Empty, preserveStringScalars, inferTemporalStrings),
-        JsonValueKind.Number when element.TryGetInt64(out _) => Kind.Bigint,
+        JsonValueKind.Number when element.TryGetInt64(out var integer) => ClassifyInteger(integer),
         JsonValueKind.Number when element.TryGetDouble(out var number) && double.IsFinite(number) => Kind.Double,
         _ => Kind.Reject
     };
@@ -164,25 +169,9 @@ internal sealed partial class ImportTypedColumnInference(bool preserveStringScal
             return Kind.Boolean;
         }
 
-        if (IntegerPattern().IsMatch(value))
+        if (FloatPattern().IsMatch(value))
         {
-            if (long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
-            {
-                return Kind.Bigint;
-            }
-
-            if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var widened)
-                && double.IsFinite(widened))
-            {
-                return Kind.Double;
-            }
-        }
-
-        if (FloatPattern().IsMatch(value)
-            && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
-            && double.IsFinite(number))
-        {
-            return Kind.Double;
+            return ClassifyNumberText(value);
         }
 
         if (DatePattern().IsMatch(value)
@@ -198,6 +187,42 @@ internal sealed partial class ImportTypedColumnInference(bool preserveStringScal
         }
 
         return Kind.Text;
+    }
+
+    private static Kind ClassifyInteger(long value)
+        => value is >= -MaxExactDoubleInteger and <= MaxExactDoubleInteger ? Kind.Bigint : Kind.WideBigint;
+
+    // Codes such as ZIP, FIPS and parcel numbers look numeric but are identifiers: a leading zero, or a
+    // value no numeric type holds exactly, keeps the column text so the stored value matches the file.
+    private static Kind ClassifyNumberText(string value)
+    {
+        var unsigned = value.StartsWith('-') ? value[1..] : value;
+        if (unsigned.Length > 1 && unsigned[0] == '0' && unsigned[1] != '.')
+        {
+            return Kind.Text;
+        }
+
+        if (IntegerPattern().IsMatch(value))
+        {
+            return long.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var integer)
+                ? ClassifyInteger(integer)
+                : Kind.Text;
+        }
+
+        var significantDigits = SignificantDigitCount(unsigned);
+        return significantDigits <= MaxExactDoubleDigits
+            && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+            && double.IsFinite(number)
+            && (number != 0 || significantDigits == 0)
+                ? Kind.Double
+                : Kind.Text;
+    }
+
+    private static int SignificantDigitCount(string unsignedNumber)
+    {
+        var exponentIndex = unsignedNumber.IndexOfAny(['e', 'E']);
+        var mantissa = exponentIndex >= 0 ? unsignedNumber[..exponentIndex] : unsignedNumber;
+        return mantissa.Replace(".", string.Empty, StringComparison.Ordinal).Trim('0').Length;
     }
 
     private static Kind Merge(Kind current, Kind next)
@@ -222,9 +247,19 @@ internal sealed partial class ImportTypedColumnInference(bool preserveStringScal
             return current;
         }
 
+        return MergeNumbers(current, next);
+    }
+
+    private static Kind MergeNumbers(Kind current, Kind next)
+    {
         if ((current is Kind.Bigint && next is Kind.Double) || (current is Kind.Double && next is Kind.Bigint))
         {
             return Kind.Double;
+        }
+
+        if ((current is Kind.Bigint && next is Kind.WideBigint) || (current is Kind.WideBigint && next is Kind.Bigint))
+        {
+            return Kind.WideBigint;
         }
 
         return Kind.Text;
@@ -233,7 +268,7 @@ internal sealed partial class ImportTypedColumnInference(bool preserveStringScal
     private static string? PostgresType(Kind kind) => kind switch
     {
         Kind.Null or Kind.Text => "text",
-        Kind.Bigint => "bigint",
+        Kind.Bigint or Kind.WideBigint => "bigint",
         Kind.Double => "double precision",
         Kind.Boolean => "boolean",
         Kind.Date => "date",
@@ -261,6 +296,7 @@ internal sealed partial class ImportTypedColumnInference(bool preserveStringScal
         None = 0,
         Null,
         Bigint,
+        WideBigint,
         Double,
         Boolean,
         Text,

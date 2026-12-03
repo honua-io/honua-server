@@ -7,3 +7,8 @@ public interface IConfigurationGenerationSource
 {
     Task<long> GetGenerationAsync(CancellationToken cancellationToken);
 }
+
+public interface IConfigurationGenerationRefresher
+{
+    Task RefreshAsync(CancellationToken cancellationToken);
+}

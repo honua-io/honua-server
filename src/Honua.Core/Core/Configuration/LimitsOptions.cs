@@ -90,8 +90,10 @@ public class QueryLimits
     [Range(100, 10000)]
     public int DefaultRecordCount { get; set; } = 1000;
 
-    [Range(0.1, 100000000)]
-    public double MaxBboxAreaSqKm { get; set; } = 100000;
+    // Ground area of a query geometry's envelope. Off (0) by default: zoomed-out maps of global layers
+    // send whole-world envelopes, and record limits, paging and the query timeout already bound cost.
+    [Range(0, 1000000000)]
+    public double MaxBboxAreaSqKm { get; set; }
 
     [Range(100, 1000000)]
     public int MaxH3CellsPerQuery { get; set; } = 100000;

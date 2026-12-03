@@ -56,6 +56,57 @@ internal static class OverlayExecutorSupport
         };
     }
 
+    // Polygons that only share an edge or a corner intersect in a line or a point, which is
+    // contact, not overlap, so a polygon-on-polygon piece keeps only its areal parts. Lines and
+    // points keep every part: two crossing lines genuinely intersect in a point.
+    public static NtsGeometry? OverlayIntersection(NtsGeometry geometry, NtsGeometry other)
+    {
+        var piece = geometry.Intersection(other);
+        if (piece is null || piece.IsEmpty)
+        {
+            return null;
+        }
+
+        if (geometry.Dimension != NetTopologySuite.Geometries.Dimension.Surface
+            || other.Dimension != NetTopologySuite.Geometries.Dimension.Surface)
+        {
+            return piece;
+        }
+
+        var parts = AtomicParts(piece).ToList();
+        var kept = parts.Where(part => part.Dimension == NetTopologySuite.Geometries.Dimension.Surface && !part.IsEmpty).ToList();
+        if (kept.Count == 0)
+        {
+            return null;
+        }
+
+        if (kept.Count == parts.Count && piece.OgcGeometryType != NetTopologySuite.Geometries.OgcGeometryType.GeometryCollection)
+        {
+            return piece;
+        }
+
+        var rebuilt = piece.Factory.BuildGeometry(kept);
+        rebuilt.SRID = piece.SRID;
+        return rebuilt;
+    }
+
+    private static IEnumerable<NtsGeometry> AtomicParts(NtsGeometry geometry)
+    {
+        if (geometry is not NetTopologySuite.Geometries.GeometryCollection collection)
+        {
+            yield return geometry;
+            yield break;
+        }
+
+        for (var i = 0; i < collection.NumGeometries; i++)
+        {
+            foreach (var part in AtomicParts(collection.GetGeometryN(i)))
+            {
+                yield return part;
+            }
+        }
+    }
+
     private static NtsGeometry CascadedPolygonUnionOrCollection(IReadOnlyList<NtsGeometry> geometries)
     {
         // CascadedPolygonUnion only handles (multi)polygons; for mixed/linear/point

@@ -347,6 +347,16 @@ public class LimitsOptionsValidatorTests
     }
 
     [UnitTest]
+    public void Validate_ZeroBboxArea_TurnsTheCheckOffAndSucceeds()
+    {
+        var options = new LimitsOptions { Query = new QueryLimits { MaxBboxAreaSqKm = 0 } };
+
+        var result = _validator.Validate(null, options);
+
+        Assert.True(result.Succeeded, string.Join("; ", result.Failures ?? []));
+    }
+
+    [UnitTest]
     public void Validate_NegativeBboxArea_ReturnsFail()
     {
         // Arrange

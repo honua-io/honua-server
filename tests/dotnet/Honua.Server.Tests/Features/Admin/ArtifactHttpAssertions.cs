@@ -12,6 +12,20 @@ namespace Honua.Server.Tests.Features.Admin;
 
 internal static class ArtifactHttpAssertions
 {
+    // A plain read, a ranged read, a HEAD probe and a conditional read: each must be refused
+    // before the artifact's validators or bytes are evaluated.
+    internal static IEnumerable<HttpRequestMessage> RestrictedReadRequests(string url, long rangeEnd)
+    {
+        yield return new HttpRequestMessage(HttpMethod.Get, url);
+        var ranged = new HttpRequestMessage(HttpMethod.Get, url);
+        ranged.Headers.Range = new RangeHeaderValue(0, rangeEnd);
+        yield return ranged;
+        yield return new HttpRequestMessage(HttpMethod.Head, url);
+        var conditional = new HttpRequestMessage(HttpMethod.Get, url);
+        conditional.Headers.TryAddWithoutValidation("If-None-Match", "*");
+        yield return conditional;
+    }
+
     internal static async Task AssertIgnoredRangePreservesBudgetAsync(
         HttpClient client, string url, ICloudFileStorage storage, string artifactId)
     {
