@@ -33,7 +33,7 @@ internal static class SourceRelationColumns
             information_schema._pg_char_max_length(
                 information_schema._pg_truetypid(a.*, t.*),
                 information_schema._pg_truetypmod(a.*, t.*)) AS character_maximum_length,
-            coalesce(a.attnum = ANY(relation_key.indkey), false) AS is_primary_key,
+            coalesce(a.attnum = ANY(relation_key.key_columns), false) AS is_primary_key,
             (a.attname IN ('properties', 'created_at')
                 AND col_description(c.oid, a.attnum) = 'honua:import-bookkeeping:v1') IS TRUE AS is_internal_import_column
         FROM pg_catalog.pg_attribute AS a
@@ -44,9 +44,10 @@ internal static class SourceRelationColumns
         LEFT JOIN pg_catalog.pg_type AS bt ON t.typtype = 'd' AND bt.oid = t.typbasetype
         LEFT JOIN pg_catalog.pg_namespace AS nbt ON nbt.oid = bt.typnamespace
         LEFT JOIN LATERAL (
-            SELECT i.indkey
+            SELECT (i.indkey::int2[])[0:i.indnkeyatts - 1] AS key_columns
             FROM pg_catalog.pg_index AS i
             WHERE i.indrelid = c.oid
+              AND i.indisvalid
               AND (i.indisprimary
                    OR (i.indisunique AND i.indnkeyatts = 1 AND i.indpred IS NULL AND i.indexprs IS NULL))
             ORDER BY i.indisprimary DESC, i.indexrelid
