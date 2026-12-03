@@ -1356,8 +1356,19 @@
           "Connections"
         ],
         "summary": "List Secure Connections",
-        "description": "Get all configured database connections (credential values are never exposed)",
+        "description": "Get every configured database connection, active and inactive, with its isActive state (credential values are never exposed)",
         "operationId": "getConnections",
+        "parameters": [
+          {
+            "name": "isActive",
+            "in": "query",
+            "required": false,
+            "description": "Return only active (true) or only inactive (false) connections. Omit to list both.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "List of secure connections",
