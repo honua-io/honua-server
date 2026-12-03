@@ -2371,7 +2371,7 @@ internal sealed partial class FeatureServerQueryHandler(
         }
 
         return ValidationResult.Failure(
-            $"Geometry bounding box area ({bboxAreaSqKm.ToString("F2", CultureInfo.InvariantCulture)} sq km) exceeds maximum allowed area ({maxBboxAreaSqKm.ToString("F2", CultureInfo.InvariantCulture)} sq km).");
+            $"Geometry bounding box area ({bboxAreaSqKm.ToString("F2", CultureInfo.InvariantCulture)} sq km) exceeds maximum allowed area ({maxBboxAreaSqKm.ToString("F2", CultureInfo.InvariantCulture)} sq km). The limit is set by Limits:Query:MaxBboxAreaSqKm; 0 turns the check off.");
     }
 
     private static ValidationResult ValidateGeometryCoordinates(

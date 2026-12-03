@@ -102,6 +102,7 @@ public sealed class FeatureServerSpatialLimitsTests : IClassFixture<FeatureServe
         var content = await QueryAsync("geometry=6250000,1850000,6270000,1870000&geometryType=esriGeometryEnvelope&inSR=2230");
 
         content.Should().Contain("exceeds maximum allowed area (10.00 sq km)");
+        content.Should().Contain("Limits:Query:MaxBboxAreaSqKm");
     }
 
     private async Task<string> QueryAsync(string geometryParameters)
