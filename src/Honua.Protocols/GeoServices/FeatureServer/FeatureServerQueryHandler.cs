@@ -996,6 +996,21 @@ internal sealed partial class FeatureServerQueryHandler(
                 && !hasUnknownRequestedFields
                 && !validatedParams.ReturnDistinctValues);
 
+            var truncation = await FindUnpagedFileTruncationAsync(
+                new UnpagedFileRequest
+                {
+                    Layer = queryLayer,
+                    ServiceId = serviceId,
+                    Query = query,
+                    RequestedParams = queryParams,
+                    Format = format
+                },
+                cancellationToken).ConfigureAwait(false);
+            if (truncation is not null)
+            {
+                return StandardErrorHelpers.CreateBadRequest(context, "Result exceeds one page", [truncation]);
+            }
+
             if (!useStreaming)
             {
                 if (isFgb)

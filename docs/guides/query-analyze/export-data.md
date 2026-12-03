@@ -25,9 +25,11 @@ Which formats are available depends on the surface: OGC API Features items serve
 
    Open `/rest/services/{service}/FeatureServer/{layerIndex}?f=json` and inspect the response's `supportedQueryFormats`. To download encoded data, open `/rest/services/{service}/FeatureServer/{layerIndex}/query?where=1%3D1&outFields=*&f=parquet` or the same URL with `f=arrow`.
 
+   A query returns one page: the layer's default record count (1,000 unless configured) or up to `maxRecordCount` with `resultRecordCount`. A file has no `exceededTransferLimit` flag, so a `fgb`, `geobuf`, `parquet` or `arrow` request without `resultOffset` or `resultRecordCount` that matches more features than one page is refused with an error instead of returning a cut file. Page with `resultOffset` and `resultRecordCount` (a page shorter than `resultRecordCount` is the last one), or download the whole layer with the bulk export in step 5.
+
    GeoParquet output follows GeoParquet 1.1.0 (XY and XYZ geometries; `returnM=true` is rejected). The Arrow output is an IPC stream (`application/vnd.apache.arrow.stream`) with GeoArrow metadata.
 
-3. Load it straight into the Python analyst stack:
+3. Load a query result that fits in one page straight into the Python analyst stack:
 
    ```python
    import io, urllib.request, geopandas as gpd
@@ -50,7 +52,7 @@ Which formats are available depends on the surface: OGC API Features items serve
 
    Shapefile records use one ordinate layout for the entire file. If a later feature introduces Z or M dimensions that this layout cannot preserve, export fails explicitly; use CSV or GeoPackage for mixed ordinate layouts.
 
-   Valid formats are `csv`, `shapefile`, and `gpkg`. Small exports stream back directly; large exports return `202 Accepted` with an `operationId` and a `statusUrl` (`/api/v1/admin/operations/{id}`) to poll — the async path requires cloud storage to be configured.
+   Valid formats are `csv`, `shapefile`, `gpkg`, and `geoparquet`. Small exports stream back directly; large exports return `202 Accepted` with an `operationId` and a `statusUrl` (`/api/v1/admin/operations/{id}`) to poll — the async path requires cloud storage to be configured.
 
    A background export is a job in the server's PostgreSQL database. It runs once, on whichever server claims it, and still runs if the server that accepted it stops. It retains the submitting identity and resolved tenant; the worker applies current row and field policies for that identity when it reads the layer. Exports queued before an upgrade to this release are not carried over; submit those exports again.
 
@@ -70,6 +72,7 @@ Expected: a row/column tuple such as `(5, 12)` with a populated `geometry` colum
 - **GeoServices `error.code=400` (HTTP `200` JSON envelope) on `f=parquet` with `returnM=true`** — GeoParquet 1.1.0 supports only XY and XYZ geometries; drop `returnM`.
 - **400 `Shapefile format does not support mixed geometry types`** — bulk-export mixed-geometry layers as `gpkg` or `csv` instead.
 - **503 `Large exports require cloud storage`** — the async export path needs a configured cloud storage provider; reduce the export scope with `where`/`bbox` or configure storage.
+- **400 `Result exceeds one page` on `f=parquet`, `f=arrow`, `f=fgb` or `f=geobuf`** — the query matches more features than one page holds; page with `resultOffset` and `resultRecordCount`, or use the bulk export in step 5.
 - **503 `Export queue is full`** — five background exports are already queued or running across the deployment; retry after one finishes.
 - **CSV is missing geometry detail** — CSV serializes geometry to a text column; use GeoJSON/GeoParquet for full-fidelity geometry. See [troubleshooting](../deploy/troubleshooting.md).
 
