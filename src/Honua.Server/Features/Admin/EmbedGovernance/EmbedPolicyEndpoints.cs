@@ -93,7 +93,10 @@ internal static partial class EmbedPolicyEndpoints
             await EmitDenialAuditAsync(auditLog, context, key.Id, decision);
 
             var failure = ApiResponse<object>.Failure($"embed policy denied: {decision.Reason}");
-            return TypedResults.Json(failure, statusCode: StatusCodes.Status403Forbidden);
+            return TypedResults.Json(
+                failure,
+                EmbedGovernanceJsonContext.Default.ApiResponseObject,
+                statusCode: StatusCodes.Status403Forbidden);
         }
 
         // Authoritative server-side CORS echo for the approved origin.
@@ -243,7 +246,10 @@ internal static partial class EmbedPolicyEndpoints
         await EmitDenialAuditAsync(ctx.AuditLog, ctx.HttpContext, ctx.Key.Id, decision);
 
         var failure = ApiResponse<object>.Failure($"embed policy denied: {decision.Reason}");
-        return TypedResults.Json(failure, statusCode: StatusCodes.Status403Forbidden);
+        return TypedResults.Json(
+            failure,
+            EmbedGovernanceJsonContext.Default.ApiResponseObject,
+            statusCode: StatusCodes.Status403Forbidden);
     }
 
     private static async Task<EmbedKeyValidationResult?> ResolveKeyAsync(IEmbedKeyStore store, HttpContext context)

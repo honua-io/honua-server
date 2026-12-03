@@ -3,8 +3,10 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Reflection;
 using Honua.Core.Configuration;
+using Honua.Server.Features.Infrastructure.Validation;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -18,6 +20,8 @@ internal interface IConfigurationOptionsRegistration
     IReadOnlyList<ConfigurationPropertyAccessor> PropertyAccessors { get; }
 
     object? GetConfiguredOptions(IServiceProvider serviceProvider);
+
+    void ValidateDataAnnotations(object instance, ValidationContext context, ICollection<ValidationResult> results);
 }
 
 internal sealed class ConfigurationOptionsRegistration<
@@ -72,6 +76,9 @@ internal sealed class ConfigurationOptionsRegistration<
 
         return options;
     }
+
+    public void ValidateDataAnnotations(object instance, ValidationContext context, ICollection<ValidationResult> results)
+        => TrimSafeDataAnnotationValidator.TryValidate((TOptions)instance, context, results);
 }
 
 internal sealed class ManualConfigurationOptionsRegistration<
@@ -100,10 +107,6 @@ internal sealed class ManualConfigurationOptionsRegistration<
 
     public IReadOnlyList<ConfigurationPropertyAccessor> PropertyAccessors { get; }
 
-    [UnconditionalSuppressMessage(
-        "AOT",
-        "SYSLIB1104",
-        Justification = "This fallback only exists for manually registered options types that do not have a typed options pipeline. NativeAOT startup uses typed registrations instead.")]
     public object? GetConfiguredOptions(IServiceProvider serviceProvider)
     {
         ArgumentNullException.ThrowIfNull(serviceProvider);
@@ -134,11 +137,64 @@ internal sealed class ManualConfigurationOptionsRegistration<
         }
 
         var instance = Activator.CreateInstance<TOptions>();
-        var bindMethod = typeof(ConfigurationBinder).GetMethod(
-            nameof(ConfigurationBinder.Bind),
-            new[] { typeof(IConfiguration), typeof(object) });
-        bindMethod?.Invoke(null, new object?[] { _configuration.GetSection(SectionName), instance });
+        BindScalarProperties(_configuration.GetSection(SectionName), instance);
         return instance;
+    }
+
+    public void ValidateDataAnnotations(object instance, ValidationContext context, ICollection<ValidationResult> results)
+        => TrimSafeDataAnnotationValidator.TryValidate((TOptions)instance, context, results);
+
+    private static void BindScalarProperties(IConfigurationSection section, TOptions instance)
+    {
+        foreach (var property in typeof(TOptions).GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (!property.CanWrite || property.GetIndexParameters().Length > 0)
+            {
+                continue;
+            }
+
+            var raw = section[property.Name];
+            if (raw is not null && ConvertScalar(raw, property.PropertyType) is { } converted)
+            {
+                property.SetValue(instance, converted);
+            }
+        }
+    }
+
+    private static object? ConvertScalar(string raw, Type targetType)
+    {
+        var underlying = Nullable.GetUnderlyingType(targetType) ?? targetType;
+        if (underlying == typeof(string))
+        {
+            return raw;
+        }
+
+        if (underlying == typeof(bool) && bool.TryParse(raw, out var boolValue))
+        {
+            return boolValue;
+        }
+
+        if (underlying == typeof(int) && int.TryParse(raw, CultureInfo.InvariantCulture, out var intValue))
+        {
+            return intValue;
+        }
+
+        if (underlying == typeof(long) && long.TryParse(raw, CultureInfo.InvariantCulture, out var longValue))
+        {
+            return longValue;
+        }
+
+        if (underlying == typeof(double) && double.TryParse(raw, CultureInfo.InvariantCulture, out var doubleValue))
+        {
+            return doubleValue;
+        }
+
+        if (underlying == typeof(TimeSpan) && TimeSpan.TryParse(raw, CultureInfo.InvariantCulture, out var timeSpanValue))
+        {
+            return timeSpanValue;
+        }
+
+        return null;
     }
 }
 
