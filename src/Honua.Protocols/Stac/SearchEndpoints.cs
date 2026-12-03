@@ -1336,22 +1336,14 @@ internal static partial class SearchEndpoints
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
-        if (selected.Length == 0 && !includeAll)
-        {
-            error = null;
-            outFields = ImmutableArray<string>.Empty;
-            projection = new StacFieldProjection(
-                new HashSet<string>(StringComparer.OrdinalIgnoreCase),
-                isIncludeMode,
-                includedTopLevelFields,
-                excludedTopLevelFields);
-            return true;
-        }
-
         var temporalFields = resource.ReadTemporalFields();
         var timeField = temporalFields.StartTimeField;
         var endTimeField = temporalFields.EndTimeField;
-        var requiresUnprojectedAttributes = selected.Any(IsReservedAttributeProjectionName);
+        // Without a declared identity the item id may come from an undeclared stac_id, item_id
+        // or id attribute, which only an unprojected read returns.
+        var itemIdentity = StacItemIdentity.Resolve(resource);
+        var requiresUnprojectedAttributes = !itemIdentity.IsDeclaredIdentity
+            || selected.Any(IsReservedAttributeProjectionName);
         var queryFields = requiresUnprojectedAttributes
             ? default
             : selected.Length == 0
@@ -1395,15 +1387,14 @@ internal static partial class SearchEndpoints
             }
         }
 
-        ReadOnlySpan<string> itemIdCandidates = ["stac_id", "item_id", "id"];
+        // The item mapper reads the declared item id, and its asset links use the public feature id.
         if (!requiresUnprojectedAttributes)
         {
-            foreach (var candidate in itemIdCandidates)
+            foreach (var idField in new[] { itemIdentity.Field, resource.FindPrimaryIdField() })
             {
-                if (availableFields.ContainsKey(candidate) &&
-                    !queryFields.Contains(candidate, StringComparer.OrdinalIgnoreCase))
+                if (idField is not null && !queryFields.Contains(idField.Name, StringComparer.OrdinalIgnoreCase))
                 {
-                    queryFields = queryFields.Add(candidate);
+                    queryFields = queryFields.Add(idField.Name);
                 }
             }
         }
