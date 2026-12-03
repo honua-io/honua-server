@@ -52,7 +52,7 @@ internal sealed class ShapefileStructure
     public DbfStructure Dbf { get; }
 
     public bool RecordHasCoordinates(int recordIndex)
-        => recordIndex < _records.Count && _records[recordIndex].HasCoordinates;
+        => recordIndex < _records.Count && _records[recordIndex].Record.HasCoordinates;
 
     public IReadOnlyList<Coordinate[]> ReadRings(int recordIndex)
         => recordIndex < _records.Count ? ShapefileRings.Read(_shpPath, _records[recordIndex].ContentOffset) : [];
@@ -82,7 +82,8 @@ internal sealed class ShapefileStructure
         {
             var contentOffset = shp.Position + RecordHeaderLength;
             var record = ReadRecordHead(shp, records.Count + 1, head);
-            records.Add(new RecordEntry(contentOffset, ValidateRecord(record, fileShapeType)));
+            ValidateRecord(record, fileShapeType);
+            records.Add(new RecordEntry(contentOffset, record));
             ValidatePartStarts(shp, record);
             shp.Position = contentOffset + record.ContentLength;
         }
@@ -144,7 +145,7 @@ internal sealed class ShapefileStructure
         return ShapeRecord.Parse(recordNumber, contentLength, head.AsSpan(0, headLength));
     }
 
-    private static bool ValidateRecord(ShapeRecord record, int fileShapeType)
+    private static void ValidateRecord(ShapeRecord record, int fileShapeType)
     {
         if (record.ShapeType != NullShape && record.ShapeType != fileShapeType)
         {
@@ -160,8 +161,6 @@ internal sealed class ShapefileStructure
                 $"The .shp file is damaged: record {record.Number:N0} declares {record.Points:N0} points in {record.Parts:N0} parts, "
                 + $"more than its {record.ContentLength:N0} bytes can hold.");
         }
-
-        return record.ShapeType != NullShape && (record.HasFixedCoordinates || record.Points > 0);
     }
 
     private static void ValidateIndex(string shxPath, int shapeCount)
@@ -187,7 +186,7 @@ internal sealed class ShapefileStructure
     private static InvalidDataException Incomplete(int recordNumber)
         => new($"The .shp file is incomplete: record {recordNumber:N0} is cut off. The file may have been cut off during copy.");
 
-    private readonly record struct RecordEntry(long ContentOffset, bool HasCoordinates);
+    private readonly record struct RecordEntry(long ContentOffset, ShapeRecord Record);
 
     private readonly record struct ShapeRecord(int Number, int ShapeType, long ContentLength)
     {
@@ -195,7 +194,7 @@ internal sealed class ShapefileStructure
 
         public int Points { get; init; }
 
-        public bool HasFixedCoordinates => ShapeType is 1 or 11 or 21;
+        public bool HasCoordinates => ShapeType != NullShape && (ShapeType is 1 or 11 or 21 || Points > 0);
 
         public static ShapeRecord Parse(int number, long contentLength, ReadOnlySpan<byte> head)
         {
@@ -222,7 +221,9 @@ internal sealed class ShapefileStructure
 
         private long ZSectionLength => ShapeType is 11 ? 8 : ShapeType is 13 or 15 or 18 or 31 ? 16 + (8L * Points) : 0;
 
-        public long RequiredContentLength() => ZSectionLength + ShapeType switch
+        public long RequiredContentLength() => ZSectionLength + XySectionLength();
+
+        private long XySectionLength() => ShapeType switch
         {
             NullShape => 4,
             1 or 11 or 21 => 20,

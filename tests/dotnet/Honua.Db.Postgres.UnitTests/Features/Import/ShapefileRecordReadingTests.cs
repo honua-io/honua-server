@@ -1,13 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Db.Postgres.Features.FileImport;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
-using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
 
 namespace Honua.Db.Postgres.UnitTests.Features.Import;
@@ -22,7 +20,7 @@ public sealed class ShapefileRecordReadingTests
     [Operation(Operations.Import)]
     public async Task ReadShapefile_SelfIntersectingPolygon_IsRepairedAndCountedNotEmptied()
     {
-        var features = await ReadAsync(Polygons(_bowTieWithUnequalLobes, _square));
+        var features = await Polygons(_bowTieWithUnequalLobes, _square).ReadFeaturesAsync();
 
         var repaired = features[0].Should().BeOfType<RepairedSourceGeometryFeature>().Subject;
         repaired.Geometry!.IsValid.Should().BeTrue();
@@ -36,7 +34,7 @@ public sealed class ShapefileRecordReadingTests
     [Operation(Operations.Import)]
     public async Task ReadShapefile_RingWrittenOpen_IsClosedAndKept()
     {
-        var features = await ReadAsync(Polygons(_square[..^1]));
+        var features = await Polygons(_square[..^1]).ReadFeaturesAsync();
 
         var repaired = features.Should().ContainSingle().Which.Should().BeOfType<RepairedSourceGeometryFeature>().Subject;
         repaired.Geometry!.Area.Should().BeApproximately(100, 1e-9);
@@ -52,7 +50,7 @@ public sealed class ShapefileRecordReadingTests
         shapefile.Shapes.Add(ShapefileTestFiles.PolygonRecord(shell, counterClockwiseShell));
         shapefile.Rows.Add(["two"]);
 
-        var feature = (await ReadAsync(shapefile)).Should().ContainSingle().Subject;
+        var feature = (await shapefile.ReadFeaturesAsync()).Should().ContainSingle().Subject;
 
         feature.Geometry!.Area.Should().BeApproximately(2.0, 1e-9);
     }
@@ -69,7 +67,7 @@ public sealed class ShapefileRecordReadingTests
             shapefile.Rows[i] = [shapefile.Rows[i][0], areas[i]];
         }
 
-        var features = await ReadAsync(shapefile);
+        var features = await shapefile.ReadFeaturesAsync();
 
         features.Take(3).Select(feature => Convert.ToDouble(feature.Attributes["AREA"], System.Globalization.CultureInfo.InvariantCulture))
             .Should().Equal(1.5, 1.5, 2.25);
@@ -86,24 +84,5 @@ public sealed class ShapefileRecordReadingTests
         }
 
         return shapefile;
-    }
-
-    private static async Task<List<IFeature>> ReadAsync(ShapefileTestFiles shapefile)
-    {
-        var shpPath = ShapefileTestFiles.WriteToDirectory(shapefile.Build());
-        try
-        {
-            var features = new List<IFeature>();
-            await foreach (var feature in ShapefileFeatureReader.ReadAsync(shpPath, Encoding.UTF8, CancellationToken.None))
-            {
-                features.Add(feature);
-            }
-
-            return features;
-        }
-        finally
-        {
-            Directory.Delete(Path.GetDirectoryName(shpPath)!, recursive: true);
-        }
     }
 }

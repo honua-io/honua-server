@@ -4,6 +4,8 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text;
+using Honua.Db.Postgres.Features.FileImport;
+using NetTopologySuite.Features;
 
 namespace Honua.Db.Postgres.UnitTests.Features.Import;
 
@@ -100,6 +102,25 @@ internal sealed class ShapefileTestFiles
         }
 
         return Path.Join(directory, "data.shp");
+    }
+
+    public async Task<List<IFeature>> ReadFeaturesAsync()
+    {
+        var shpPath = WriteToDirectory(Build());
+        try
+        {
+            var features = new List<IFeature>();
+            await foreach (var feature in ShapefileFeatureReader.ReadAsync(shpPath, Encoding.UTF8, CancellationToken.None))
+            {
+                features.Add(feature);
+            }
+
+            return features;
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(shpPath)!, recursive: true);
+        }
     }
 
     private byte[] ShpFile()
