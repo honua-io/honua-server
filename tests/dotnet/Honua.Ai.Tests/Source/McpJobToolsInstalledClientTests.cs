@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.ControlPlane;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.TestKit.Extensions;
@@ -53,6 +54,7 @@ public sealed class McpJobToolsInstalledClientTests
         var result = receipt.RootElement;
         result.GetProperty("schema").GetString().Should().Be("honua.mcp-job-tools-journey/v1");
         result.GetProperty("sdkVersion").GetString().Should().Be("1.32.1");
+        result.GetProperty("agentExecutionPolicy").GetString().Should().Be(ExecutePlanTool.AgentApprovalPolicyRef);
         result.GetProperty("status").GetString().Should().Be("Succeeded");
         result.GetProperty("resultStatus").GetString().Should().Be("Completed");
         result.GetProperty("crossUserRead").GetString().Should().Be("not_found");

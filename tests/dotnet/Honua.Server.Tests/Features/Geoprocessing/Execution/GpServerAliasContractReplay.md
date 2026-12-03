@@ -19,7 +19,7 @@ disposable PostGIS/Redis pair and a throwaway key-ring PKCS#12
 GET /rest/services/geoprocessing/GPServer?f=json
 ```
 
-`gpserver-alias-candidate-548b7a5-tasklist.json` is the raw response: 119
+The raw response returned 119
 tasks, 37 of them aliases (not 39). `DeleteFeatures` and `CalculateField` are
 absent under both the alias and canonical spellings — the exact gap the
 issue reported. The pinned candidate's own

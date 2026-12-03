@@ -33,6 +33,8 @@ internal sealed class CreateStudioDraftTool : StudioDraftToolBase, IMcpTool
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
 
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ProposesChange;
+
     public McpToolDescriptor Describe() => new()
     {
         Name = ToolName,
@@ -214,6 +216,8 @@ internal sealed class GetStudioDraftTool : StudioDraftToolBase, IMcpTool
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
 
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
     public McpToolDescriptor Describe() => new()
     {
         Name = ToolName,
@@ -275,6 +279,8 @@ internal sealed class UpdateStudioDraftTool : StudioDraftToolBase, IMcpTool, IMc
     public bool Resumes(McpRequestStateKind kind) => kind == McpRequestStateKind.Approval;
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
+
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ProposesChange;
 
     public McpToolDescriptor Describe() => new()
     {
@@ -406,6 +412,8 @@ internal sealed class ValidateStudioDraftTool : StudioDraftToolBase, IMcpTool
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
 
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
     public McpToolDescriptor Describe() => new()
     {
         Name = ToolName,
@@ -467,6 +475,8 @@ internal sealed class PreviewStudioDraftTool : StudioDraftToolBase, IMcpTool
     public string Name => ToolName;
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
+
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
 
     public McpToolDescriptor Describe() => new()
     {

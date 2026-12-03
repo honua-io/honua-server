@@ -21,7 +21,7 @@ public sealed class OgcFeaturesCollectionsExceptionFilterTests : IClassFixture<O
         _fixture = fixture.App;
     }
 
-    [Fact]
+    [IntegrationTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /ogc/features/collections/{collectionId}")]
     public async Task GetCollection_WhenMetadataGraphThrowsArgumentException_Returns500()
@@ -33,7 +33,7 @@ public sealed class OgcFeaturesCollectionsExceptionFilterTests : IClassFixture<O
         payload.Should().NotContain("Invalid Parse failure");
     }
 
-    [Fact]
+    [IntegrationTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /ogc/features/collections/{collectionId}/queryables")]
     public async Task GetQueryables_WhenMetadataGraphThrowsArgumentException_Returns500()

@@ -100,6 +100,7 @@ public sealed class McpCatalogAuthorizationDenominatorTests
         public int InvocationCount { get; private set; }
         public string Name { get; } = name;
         public string WorkflowFamily => "authorization-denominator";
+        public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
         public McpToolDescriptor Describe() => new() { Name = Name };
         public Task<McpToolsCallResult> InvokeAsync(
             HttpContext httpContext,

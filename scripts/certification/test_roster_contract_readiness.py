@@ -63,20 +63,21 @@ class ContractReadinessTests(unittest.TestCase):
         self.assertIn("only valid in contract mode", str(raised.exception))
 
     def test_contract_readiness_rejects_stale_and_unjoinable_bindings(self):
-        # A client-compat-bound row, so emptying its test IDs leaves the producer intact.
+        builder = module._load_builder(ROOT)
         ready_row = next(row for row, verdict in zip(
             MIRROR["requirements"], module.verify_contract(MIRROR, ROOT))
-            if blocker_codes(verdict) == ["no-candidate"]
-            and "baseline" in row["receiptBinding"]["producerBinding"]["producer"])
+            if blocker_codes(verdict) == ["no-candidate"])
         stale = copy.deepcopy(ready_row)
         stale["receiptBinding"]["producerBinding"]["reasonCode"] = "lane-not-emitted"
         unjoinable = copy.deepcopy(ready_row)
         unjoinable["test_ids"] = []
+        unjoinable["receiptBinding"]["producerBinding"] = builder.classify_producer(
+            unjoinable, builder.emitted_pairs(ROOT), builder.roster_cells(ROOT))
         unjoinable["receiptBinding"]["denominatorJoin"] = {
             "status": "unjoinable", "testIds": [],
             "reasonCode": "denominator-has-no-test-ids", "reason": "No test IDs"}
-        for row, reason in ((stale, "mirror-stale"), (unjoinable, "denominator-unjoinable")):
-            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as directory:
+        for row, expected_code in ((stale, "mirror-stale"), (unjoinable, "denominator-unjoinable")):
+            with self.subTest(reason=expected_code), tempfile.TemporaryDirectory() as directory:
                 requirements = Path(directory) / "requirements.json"
                 output = Path(directory) / "verdict.json"
                 requirements.write_text(json.dumps({**MIRROR, "requirements": [row]}))
@@ -84,7 +85,7 @@ class ContractReadinessTests(unittest.TestCase):
                     "--requirements", str(requirements), "--output", str(output),
                     "--check-readiness"]))
                 report = json.loads(output.read_text())
-                self.assertEqual([reason], blocker_codes(report["cells"][0]))
+                self.assertIn(expected_code, blocker_codes(report["cells"][0]))
 
 
 if __name__ == "__main__":

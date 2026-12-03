@@ -31,6 +31,8 @@ internal sealed class RouteTool : IMcpTool
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Execution;
 
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
     public McpToolDescriptor Describe() => new()
     {
         Name = ToolName,

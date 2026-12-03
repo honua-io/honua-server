@@ -668,7 +668,7 @@ class RealMirrorContractTierTests(unittest.TestCase):
         expected: dict[str, str] = {}
         for row in MIRROR["requirements"]:
             pair = (row["client_lane"], row["surface"])
-            if pair not in emitted and any(f'"{test_id}"' in roster_cells for test_id in row["test_ids"]):
+            if any(f'"{test_id}"' in roster_cells for test_id in row["test_ids"]):
                 continue
             if row["client_lane"] not in emitted_lanes:
                 expected[module.cell_id(row)] = "producer-lane-not-emitted"
@@ -763,8 +763,8 @@ class RealBaselinesReleaseTierTests(unittest.TestCase):
         cls.receipts = module.read_receipts(ROOT / "tests" / "baselines" / "client-compat")
         cls.verdicts = module.verify_release(MIRROR, cls.receipts, candidate())
 
-    def test_the_committed_baselines_are_real_envelopes(self):
-        self.assertEqual(32, len(self.receipts))
+    def test_no_committed_baseline_envelopes_exist_in_repo(self):
+        self.assertEqual(0, len(self.receipts))
 
     def test_no_committed_baseline_certifies_any_governed_cell(self):
         summary = module.summarize(self.verdicts)

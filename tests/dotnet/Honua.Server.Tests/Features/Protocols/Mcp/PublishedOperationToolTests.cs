@@ -1151,6 +1151,8 @@ public sealed partial class PublishedOperationToolTests
 
         public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
 
+        public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
         public McpToolDescriptor Describe() => new()
         {
             Name = name,

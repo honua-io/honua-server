@@ -4,6 +4,8 @@
 using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Ai.Protocols.Mcp;
+using Honua.Ai.Protocols.Mcp.Discovery;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Resources;
 using Honua.Ai.Protocols.Mcp.Tools;
@@ -134,5 +136,86 @@ public sealed class McpUntrustedDataFramingTests
         content.Meta.Should().NotBeNull();
         content.Meta!.DataTrust.Should().Be(McpToolHelpers.UntrustedDataTrust);
         content.Meta.UntrustedDataNotice.Should().Be(McpToolHelpers.UntrustedDataNotice);
+    }
+
+    [UnitTest]
+    public async Task CentralDispatch_TagsPlainToolOutputAsUntrustedByDefault()
+    {
+        var tool = new PlainUntrustedTool();
+        var surface = new McpDataAccessSurface([tool], [], NullLogger<McpDataAccessSurface>.Instance);
+        var request = new McpJsonRpcRequest
+        {
+            JsonRpc = "2.0",
+            Id = McpTestFactory.ParseJson("\"trust-1\""),
+            Method = "tools/call",
+            Params = McpTestFactory.ParseJson("""{"name":"honua_plain_untrusted","arguments":{}}"""),
+        };
+
+        var response = await surface.DispatchAsync(
+            McpTestFactory.AuthenticatedHttpContext(),
+            request,
+            CancellationToken.None);
+
+        response!.Error.Should().BeNull();
+        var result = response.Result!.Value;
+        result.GetProperty("isError").GetBoolean().Should().BeFalse();
+        result.GetProperty("structuredContent").GetProperty("dataTrust").GetString()
+            .Should().Be(McpToolHelpers.UntrustedDataTrust);
+        result.GetProperty("content")[0].GetProperty("text").GetString()
+            .Should().StartWith(McpToolHelpers.UntrustedDataNotice);
+    }
+
+    [UnitTest]
+    public async Task CentralDispatch_AllowsVerifiedStaticSystemToolsToOptOutOfUntrustedTagging()
+    {
+        var tool = new SupportedOperationKindsTool(NullLogger<SupportedOperationKindsTool>.Instance);
+        tool.OutputTrust.Should().Be(McpToolOutputTrust.TrustedSystem);
+        new ListCapabilitiesTool(
+            Substitute.For<Honua.Geoprocessing.IGeoprocessingJobService>(),
+            NullLogger<ListCapabilitiesTool>.Instance).OutputTrust.Should().Be(McpToolOutputTrust.TrustedSystem);
+
+        var reader = Substitute.For<IMcpPlatformOpsReader>();
+        reader.GetSupportedOperationKindsAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+            .Returns(new McpSupportedOperationKindsOutput { SupportedKinds = ["Deploy"] });
+        var context = McpTestFactory.AuthenticatedHttpContextWithServices(services => services.AddSingleton(reader));
+        var surface = new McpDataAccessSurface([tool], [], NullLogger<McpDataAccessSurface>.Instance);
+
+        var response = await surface.DispatchAsync(
+            context,
+            new McpJsonRpcRequest
+            {
+                JsonRpc = "2.0",
+                Id = McpTestFactory.ParseJson("\"trust-static\""),
+                Method = "tools/call",
+                Params = McpTestFactory.ParseJson("""{"name":"honua_supported_operation_kinds","arguments":{}}"""),
+            },
+            CancellationToken.None);
+
+        var result = response!.Result!.Value;
+        result.GetProperty("isError").GetBoolean().Should().BeFalse();
+        result.GetProperty("structuredContent").TryGetProperty("dataTrust", out _).Should().BeFalse();
+        result.GetProperty("content")[0].GetProperty("text").GetString()
+            .Should().NotStartWith(McpToolHelpers.UntrustedDataNotice);
+    }
+
+    private sealed class PlainUntrustedTool : IMcpTool
+    {
+        public string Name => "honua_plain_untrusted";
+        public string WorkflowFamily => McpTelemetry.WorkflowFamily.Results;
+        public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
+        public McpToolDescriptor Describe() => new()
+        {
+            Name = Name,
+            Title = "Plain untrusted tool",
+            InputSchema = McpTestFactory.ParseJson("""{"type":"object","additionalProperties":false,"properties":{}}"""),
+            Annotations = McpToolAnnotationSets.ReadOnly("Plain untrusted tool"),
+        };
+
+        public Task<McpToolsCallResult> InvokeAsync(
+            HttpContext httpContext,
+            JsonElement? arguments,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(McpToolHelpers.SuccessJsonElement(McpTestFactory.ParseJson("""{"name":"user-editable"}""")));
     }
 }

@@ -11,7 +11,7 @@ using Honua.Ai.Protocols.Mcp.Models;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
 
-internal static class McpToolHelpers
+internal static partial class McpToolHelpers
 {
     public static AnalysisPlan ToDomainPlan(McpPlanInput? input)
     {

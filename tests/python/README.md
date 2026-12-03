@@ -1,6 +1,6 @@
 # Python Integration Tests
 
-Documentation has moved to [testing-python.md](../../docs/internal/contributor/testing-python.md).
+Python client compatibility and unit test suites live under `tests/python/` and run via `pytest`.
 
 ### Shared-host process isolation
 

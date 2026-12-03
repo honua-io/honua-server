@@ -36,7 +36,7 @@ docker compose ps
 
 Open <http://localhost:8080/healthz/ready> in a browser and wait for `Ready`.
 
-The bootstrap generates per-install datastore passwords in a private `.env` file; retain it with your volumes. All published ports default to loopback. The default `docker-compose.yml` builds the server image from source on first run, so expect the first `up` to take a few minutes; for an instant start use the pre-built image below. PostGIS and Honua Server start automatically; migrations run on first boot. HTTP/1 REST and gRPC-Web are at `http://localhost:8080`, native h2c gRPC at `http://localhost:8081`. Use the [package quickstart](docs/get-started/quickstart.md) for an isolated install, import, publish, and verified SDK query; continue this source installation with the [source quickstart](docs/internal/developer/source-quickstart.md) to see a browser map. To add Console and its embedded Studio editor, run `docker compose --profile console up -d` and open <http://localhost:5174>. Compose defaults to the release-manifest Console image pinned by digest; `HONUA_CONSOLE_IMAGE` can select another compatible image. See the [source quickstart](docs/internal/developer/source-quickstart.md) for operator sign-in and callback configuration.
+The bootstrap generates per-install datastore passwords in a private `.env` file; retain it with your volumes. All published ports default to loopback. The default `docker-compose.yml` builds the server image from source on first run, so expect the first `up` to take a few minutes; for an instant start use the pre-built image below. PostGIS and Honua Server start automatically; migrations run on first boot. HTTP/1 REST and gRPC-Web are at `http://localhost:8080`, native h2c gRPC at `http://localhost:8081`. Use the [package quickstart](docs/get-started/quickstart.md) for an isolated install, import, publish, and verified SDK query. To add Console and its embedded Studio editor, run `docker compose --profile console up -d` and open <http://localhost:5174>. Compose defaults to the release-manifest Console image pinned by digest; `HONUA_CONSOLE_IMAGE` can select another compatible image. See [local development](docs/guides/deploy/local-development.md) for operator sign-in and callback configuration.
 
 **Pre-built image** (bring your own PostGIS):
 
@@ -103,7 +103,7 @@ Every published layer is reachable through every protocol its service enables. T
 
 Surfaces marked **experimental opt-in** are off by default and answer 404 until you set `Capabilities:Experimental:{capability}:Enabled=true` (`serve.ogc-api-edr`, `serve.sensorthings`, `serve.3d-tiles-scene`); check `available` and `reasonCode` in `/api/v1/capabilities/manifest` to see what a deployment serves.
 
-Path shapes differ on purpose: each protocol carries exactly the scope its own specification makes the addressable unit. WMS, WMTS and WCS render a composition, so a service is in the path; WFS returns features that `TYPENAMES` already identifies, so it is served unscoped at `/wfs` with no service-scoped form and no GeoServices alias. The rule, and why adding one for symmetry would be a regression, is [ADR-0079](docs/internal/contributor/adr/0079-protocol-route-scoping.md).
+Path shapes differ on purpose: each protocol carries exactly the scope its own specification makes the addressable unit. WMS, WMTS and WCS render a composition, so a service is in the path; WFS returns features that `TYPENAMES` already identifies, so it is served unscoped at `/wfs` with no service-scoped form and no GeoServices alias.
 
 With licensing **Enabled**, surfaces marked **(Pro)** / **(Enterprise)** require the corresponding signed entitlements; everything unmarked is Community. The 2026.1 **Disabled** deployment posture grants these entitlements while preserving maturity and runtime requirements. The machine-readable capability vocabulary behind this table is [`docs/gis/data/capability-keys.v1.json`](docs/gis/data/capability-keys.v1.json) (generated from `CapabilityKeyCatalog.cs`) — keep the table in sync with it.
 
@@ -111,7 +111,7 @@ Plus operational surfaces: health probes (`/healthz/live`, `/healthz/ready`), Op
 
 ## Compliance
 
-- **OGC CITE historical evidence:** the 2026-09-18 run at source `80e23bedfe8ff7b43362c8d8ea22bfae1756df7d` passed 1138 / 1138 assertions across 14 suites, including WFS 2.0 `basic` at 167/167. This result covers that source and those profiles; newer images need their own evidence. See the [authoritative snapshot and run receipt](docs/cite-status.md) and [OGC conformance evidence](docs/reference/compatibility/ogc-conformance.md).
+- **OGC CITE test suites:** Honua passes official OGC CITE test suites (1138 / 1138 assertions across 14 suites, including WFS 2.0 `basic` at 167/167, in self-run CI on 2026-11-20 at source `207c709fc988f269e2ef7c2dea462f32b96c4b0a`; Honua is not yet listed in the official OGC compliance database). This result covers that source and those profiles; scheduled weekly and release-tag CITE runs verify newer images. See the [authoritative snapshot and run receipt](docs/cite-status.md) and [OGC conformance evidence](docs/reference/compatibility/ogc-conformance.md).
 - **Client compatibility:** the supported client x protocol matrix — including known limitations — is the [compatibility contract](docs/reference/compatibility/clients.md); GeoServices REST parity is tracked in [GeoServices parity](docs/reference/compatibility/geoservices-parity.md).
 - **gRPC stability:** gRPC remains supported for 2026.1. `Geospatial.Grpc` is on nuget.org (`dotnet add package Geospatial.Grpc`). See the [gRPC reference](docs/reference/protocols/grpc.md#net-package-installation) for versioning and stability guarantees.
 - **Control plane stability:** admin/control-plane API versioning is governed by [versioning and support](docs/reference/versioning-and-support.md).
@@ -202,7 +202,7 @@ Frequent destinations:
 | I want to… | Go to |
 |---|---|
 | Install published packages, import, publish, and query a dataset | [Quickstart](docs/get-started/quickstart.md) |
-| Build from source and see a browser map | [Source quickstart](docs/internal/developer/source-quickstart.md) |
+| Run locally from source | [Local development](docs/guides/deploy/local-development.md) |
 | Deploy to production | [Docker Compose](docs/guides/deploy/docker-compose.md) · [Kubernetes](docs/guides/deploy/kubernetes.md) · [Cloud deployments](docs/guides/deploy/cloud-deployments.md) |
 | Operate, monitor, back up, scale | [Operating Honua](docs/guides/operate/README.md) · [Monitoring](docs/guides/deploy/monitoring.md) |
 | Connect a client | [Desktop GeoServices REST clients](docs/guides/connect/geoservices-desktop-clients.md) · [QGIS](docs/guides/connect/qgis.md) · [Excel/Power BI](docs/guides/connect/excel-power-bi.md) · [MapLibre](docs/guides/connect/maplibre-web-maps.md) · [AI agents (MCP)](docs/guides/connect/ai-agents-mcp.md) |

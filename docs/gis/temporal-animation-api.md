@@ -88,8 +88,7 @@ are the `error.code` value. OGC API Features (`datetime=`) returns the status it
   vector tiles (`temporal.time-series-tiles`, Pro).
 
 Temporal data-history (`/api/v1/temporal/*`: as-of / diff / timeline / rollback,
-#1166) reuses the `temporal.filtering` capability gate but is a separate feature
-documented in `docs/internal/design/temporal-data-history.md`.
+#1166) reuses the `temporal.filtering` capability gate as a separate feature.
 
 ## Provider support
 

@@ -14,6 +14,7 @@ using Honua.Ai.Protocols.Mcp.Views;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Security;
 
 namespace Honua.Ai.Protocols.Mcp;
@@ -502,6 +503,7 @@ internal sealed partial class McpDataAccessSurface
         // invoke finally so the next element cannot seal it.
         httpContext.Items.Remove(ProposalEvidenceVerifier.HttpContextItemKey);
         httpContext.Items.Remove(ProposalEvidenceVerifier.InvokingToolItemKey);
+        httpContext.Items.Remove(McpCentralApprovalGate.AuthorizedToolItemKey);
 
         // Per docs/developer/MCP_SERVER.md the authenticated principal gate
         // precedes any protocol-level param or tool-name validation so an
@@ -647,10 +649,17 @@ internal sealed partial class McpDataAccessSurface
             }
 
             invocationStarted = true;
+            AgentPrincipal.MarkRequestPrincipal(httpContext);
+            await McpCentralApprovalGate.EnsureToolAuthorizedAsync(httpContext, tool, cancellationToken).ConfigureAwait(false);
+            McpCentralApprovalGate.EnsureApproved(httpContext, tool);
             McpDeclaredArgumentGuard.EnsureDeclared(tool, parameters.Arguments);
             result = await tool
                 .InvokeAsync(httpContext, parameters.Arguments, cancellationToken)
                 .ConfigureAwait(false);
+            if (!result.IsError && result.InputRequired is null && tool.OutputTrust == McpToolOutputTrust.Untrusted)
+            {
+                result = McpToolHelpers.EnsureUntrustedFramed(result);
+            }
             RecordToolCompletion(execution, result);
         }
         catch (OperationCanceledException)
@@ -670,6 +679,7 @@ internal sealed partial class McpDataAccessSurface
         {
             httpContext.Items.Remove(ProposalEvidenceVerifier.HttpContextItemKey);
             httpContext.Items.Remove(ProposalEvidenceVerifier.InvokingToolItemKey);
+            httpContext.Items.Remove(McpCentralApprovalGate.AuthorizedToolItemKey);
             McpRequestContinuation.Detach(httpContext);
         }
 

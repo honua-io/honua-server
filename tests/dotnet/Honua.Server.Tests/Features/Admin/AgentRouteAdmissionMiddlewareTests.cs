@@ -35,7 +35,9 @@ public sealed class AgentRouteAdmissionMiddlewareTests
     [InlineData("/api/v{version:apiVersion}/console/content/{id}/share/link")]
     [InlineData("/api/V{version:apiversion}/Admin")]
     [InlineData("api/v{version:apiVersion}/admin/rate-limits")]
-    public void IsRefused_AgentChangingAnyAdminOrConsoleRoute_ReturnsTrue(string route)
+    [InlineData("/mcp")]
+    [InlineData("/MCP/sessions")]
+    public void IsRefused_AgentChangingAnyGovernedRoute_ReturnsTrue(string route)
         => AgentRouteAdmissionMiddleware.IsRefused(Context("POST", route, Agent())).Should().BeTrue();
 
     [UnitTheory]
@@ -48,7 +50,7 @@ public sealed class AgentRouteAdmissionMiddlewareTests
     [UnitTheory]
     [InlineData("/api/v{version:apiVersion}/operations/{operationId}/submit")]
     [InlineData("/api/v{version:apiVersion}/administration")]
-    [InlineData("/mcp")]
+    [InlineData("/mcpserver")]
     [InlineData("/rest/services/{service}/FeatureServer/{layer}/applyEdits")]
     public void IsRefused_AgentOnARouteWithoutAdministratorAuthority_ReturnsFalse(string route)
         => AgentRouteAdmissionMiddleware.IsRefused(Context("POST", route, Agent())).Should().BeFalse();
@@ -82,6 +84,14 @@ public sealed class AgentRouteAdmissionMiddlewareTests
 
         AgentRouteAdmissionMiddleware.IsRefused(Context("POST", AdminRoute, person)).Should().BeFalse();
         AgentRouteAdmissionMiddleware.IsRefused(Context("POST", AdminRoute, new ClaimsPrincipal(new ClaimsIdentity()))).Should().BeFalse();
+    }
+
+    [UnitTest]
+    public void IsRefused_McpRouteWithItsDispatchApprovalRule_ReturnsFalse()
+    {
+        var context = Context("POST", Endpoint("/mcp", new RouteAgentRuleMetadata("gates tools at dispatch")), Agent());
+
+        AgentRouteAdmissionMiddleware.IsRefused(context).Should().BeFalse();
     }
 
     [UnitTest]

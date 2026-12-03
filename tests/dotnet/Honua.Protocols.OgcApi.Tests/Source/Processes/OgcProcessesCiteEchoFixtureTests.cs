@@ -481,7 +481,7 @@ public sealed class OgcProcessesCiteEchoFixtureTests
         }
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("{\"literal\":1}", "literal")]
     [InlineData("{\"literal\":\"ok\",\"object\":\"text\"}", "object")]
     [InlineData("{\"literal\":\"ok\",\"mixed\":42}", "mixed")]
@@ -511,7 +511,7 @@ public sealed class OgcProcessesCiteEchoFixtureTests
         error.Should().Contain(expectedInput);
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("{\"literal\":\"ok\",\"bbox\":{\"bbox\":[1,2,3,4]}}")]
     [InlineData("{\"literal\":\"ok\",\"bbox\":{\"bbox\":[1,2,3,4,5,6]}}")]
     [InlineData("{\"literal\":\"ok\",\"binary\":\"\"}")]

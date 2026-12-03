@@ -395,14 +395,22 @@ def main() -> None:
     )
 
     # The inventory may be a scratch projection; name the file an author edits.
-    for policy_file, label in ((AGENTS, AGENTS),
-                               (WORKFLOW_INVENTORY, "scripts/ci/workflow-inventory.template.md")):
-        policy = read_text(policy_file)
-        if "`PR Gate` and `Review Gate`" not in policy:
-            raise AssertionError(
-                f"{label}: branch-protection contract must require PR Gate and Review Gate"
-            )
     agents = read_text(AGENTS)
+    for required_check in (
+        "`PR Gate`",
+        "`PR Gate / Affected shards`",
+        "`clean-code / Clean code`",
+        "`repo-hygiene / Repository hygiene`",
+    ):
+        if required_check not in agents:
+            raise AssertionError(
+                f"{AGENTS}: branch-protection contract must document required check {required_check}"
+            )
+    inventory_policy = read_text(WORKFLOW_INVENTORY)
+    if "`PR Gate` and `Review Gate`" not in inventory_policy:
+        raise AssertionError(
+            "scripts/ci/workflow-inventory.template.md: branch-protection contract must require PR Gate and Review Gate"
+        )
     if "pr-merge-train.yml" in agents:
         raise AssertionError("AGENTS.md must not instruct operators to wait for the deleted lander")
     # The inventory is only useful if it is COMPLETE and HONEST. It had silently

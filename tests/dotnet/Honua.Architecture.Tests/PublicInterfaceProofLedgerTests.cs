@@ -311,14 +311,12 @@ public sealed partial class PublicInterfaceProofLedgerTests
                            !line.Contains(".cert.example.json", StringComparison.Ordinal))
             .ToArray();
 
-        exampleRows.Should().NotBeEmpty("historical schema examples remain discoverable without entering certification collectors");
-        exampleRows.Should().OnlyContain(row => row.Contains("Not certified", StringComparison.Ordinal),
-            "a .cert.example.json link must never be presented as a certification pass");
+        exampleRows.Should().BeEmpty("historical .cert.example.json snapshots are not committed to the repository");
         certifyingRows.Should().NotBeEmpty("active automated lanes must identify their emitted .cert.json evidence");
         certifyingRows.Should().OnlyContain(row => row.Contains("automated", StringComparison.OrdinalIgnoreCase),
             "a certifying row must identify the automated producer until an immutable release artifact is linked");
 
-        foreach (var row in exampleRows.Concat(certifyingRows))
+        foreach (var row in certifyingRows)
         {
             row.Should().NotContain("TBD",
                 "required client rows must point at concrete immutable evidence instead of placeholders");
@@ -669,12 +667,12 @@ public sealed partial class PublicInterfaceProofLedgerTests
                 "tool-interoperability" =>
                     string.Equals(proof.ExecutionLane, "ci:mcp-certification", StringComparison.OrdinalIgnoreCase) &&
                     proof.EvidenceLocations.SequenceEqual(
-                        [".github/workflows/ci.yml", "docs/internal/contributor/mcp-certification.md", "docs/guides/connect/ai-agents-mcp.md"],
+                        [".github/workflows/ci.yml", "docs/guides/connect/ai-agents-mcp.md"],
                         StringComparer.OrdinalIgnoreCase),
                 "real-client-certification" =>
                     string.Equals(proof.ExecutionLane, "ci:mcp-llm-smoke", StringComparison.OrdinalIgnoreCase) &&
                     proof.EvidenceLocations.SequenceEqual(
-                        [".github/workflows/ci.yml", "docs/internal/contributor/mcp-certification.md"],
+                        [".github/workflows/ci.yml"],
                         StringComparer.OrdinalIgnoreCase),
                 _ => false
             };

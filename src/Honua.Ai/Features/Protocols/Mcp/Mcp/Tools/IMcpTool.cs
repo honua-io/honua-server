@@ -6,13 +6,37 @@ using Honua.Ai.Protocols.Mcp.Models;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
 
+internal enum McpToolSideEffectClass
+{
+    ReadOnly,
+    DraftAuthoring,
+    ProposesChange,
+    MutatesState,
+}
+
+internal enum McpToolOutputTrust
+{
+    Untrusted,
+    TrustedSystem,
+}
+
+internal sealed record McpToolApprovalPolicy(string PolicyRef, string Guidance);
+
 internal interface IMcpTool
 {
     string Name { get; }
 
     string WorkflowFamily { get; }
 
+    McpToolSideEffectClass SideEffectClass { get; }
+
+    McpToolOutputTrust OutputTrust => McpToolOutputTrust.Untrusted;
+
+    McpToolApprovalPolicy? ApprovalPolicy => null;
+
     McpToolDescriptor Describe();
+
+    Task AuthorizeAsync(HttpContext httpContext, CancellationToken cancellationToken) => Task.CompletedTask;
 
     Task<McpToolsCallResult> InvokeAsync(
         HttpContext httpContext,

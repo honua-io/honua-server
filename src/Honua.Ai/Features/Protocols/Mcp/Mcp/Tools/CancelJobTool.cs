@@ -11,6 +11,13 @@ internal sealed class CancelJobTool : IMcpTool
 {
     public const string ToolName = "honua_cancel_job";
 
+    internal const string AgentApprovalPolicyRef = "operator.agent.job-cancel";
+
+    internal const string AgentApprovalGuidance =
+        "Agent job cancellation is destructive and requires one human approval in every edition. "
+        + "File a governed proposal for human approval in Console Approvals. "
+        + "Do not retry with another credential.";
+
     private readonly IGeoprocessingJobService _jobService;
     private readonly ILogger<CancelJobTool> _logger;
 
@@ -23,6 +30,10 @@ internal sealed class CancelJobTool : IMcpTool
     public string Name => ToolName;
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
+
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.MutatesState;
+
+    public McpToolApprovalPolicy? ApprovalPolicy => new(AgentApprovalPolicyRef, AgentApprovalGuidance);
 
     public McpToolDescriptor Describe() => new()
     {

@@ -7,37 +7,53 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Ai.Protocols.Mcp;
 
+internal sealed record McpAccessAuditQueueOptions(int Capacity, TimeSpan BackpressureTimeout);
+
 // MCP reads are frequent and the audit sink serializes every insert on one chain lock, so a
-// request hands its access record to this bounded queue and returns without waiting. One
-// background writer drains the queue in batches (one chain lock per batch) and writes what is
-// still queued when the host stops. A record that finds the queue full is dropped, counted and
-// logged; the call it describes never waits for room.
+// request hands its access record to this bounded queue. One background writer drains the queue
+// in batches (one chain lock per batch) and writes what is still queued when the host stops.
+// Under transient spikes, EnqueueAsync applies bounded backpressure so bursts absorb cleanly;
+// sustained overload beyond the backpressure timeout drops, counts, and logs a warning.
 internal sealed class McpAccessAuditQueue : BackgroundService
 {
     internal const int DefaultCapacity = 4096;
     internal const int MaxBatchSize = 256;
+    internal static readonly TimeSpan DefaultBackpressureTimeout = TimeSpan.FromMilliseconds(100);
 
     private readonly Channel<AuditEvent> _channel;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<McpAccessAuditQueue> _logger;
     private readonly int _capacity;
+    private readonly TimeSpan _backpressureTimeout;
     private long _dropped;
     private volatile bool _stopping;
 
     public McpAccessAuditQueue(IServiceScopeFactory scopeFactory, ILogger<McpAccessAuditQueue> logger)
-        : this(scopeFactory, logger, DefaultCapacity)
+        : this(scopeFactory, logger, new McpAccessAuditQueueOptions(DefaultCapacity, DefaultBackpressureTimeout))
     {
     }
 
     internal McpAccessAuditQueue(IServiceScopeFactory scopeFactory, ILogger<McpAccessAuditQueue> logger, int capacity)
+        : this(scopeFactory, logger, new McpAccessAuditQueueOptions(capacity, DefaultBackpressureTimeout))
+    {
+    }
+
+    internal McpAccessAuditQueue(
+        IServiceScopeFactory scopeFactory,
+        ILogger<McpAccessAuditQueue> logger,
+        McpAccessAuditQueueOptions options)
     {
         ArgumentNullException.ThrowIfNull(scopeFactory);
         ArgumentNullException.ThrowIfNull(logger);
-        ArgumentOutOfRangeException.ThrowIfLessThan(capacity, 1);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.Capacity, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.BackpressureTimeout, TimeSpan.Zero);
+
         _scopeFactory = scopeFactory;
         _logger = logger;
-        _capacity = capacity;
-        _channel = Channel.CreateBounded<AuditEvent>(new BoundedChannelOptions(capacity)
+        _capacity = options.Capacity;
+        _backpressureTimeout = options.BackpressureTimeout;
+        _channel = Channel.CreateBounded<AuditEvent>(new BoundedChannelOptions(_capacity)
         {
             SingleReader = true,
             FullMode = BoundedChannelFullMode.Wait,
@@ -56,13 +72,63 @@ internal sealed class McpAccessAuditQueue : BackgroundService
 
         if (_stopping)
         {
-            // The host is stopping and the writer is closed; this is not an overloaded queue.
             McpLog.AccessAuditAfterStop(_logger);
             return;
         }
 
+        RecordQueueFullDrop();
+    }
+
+    public ValueTask EnqueueAsync(AuditEvent auditEvent, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(auditEvent);
+        if (_channel.Writer.TryWrite(auditEvent))
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        if (_stopping)
+        {
+            McpLog.AccessAuditAfterStop(_logger);
+            return ValueTask.CompletedTask;
+        }
+
+        if (_backpressureTimeout == TimeSpan.Zero)
+        {
+            RecordQueueFullDrop();
+            return ValueTask.CompletedTask;
+        }
+
+        return EnqueueWithBackpressureAsync(auditEvent, cancellationToken);
+    }
+
+    private async ValueTask EnqueueWithBackpressureAsync(AuditEvent auditEvent, CancellationToken cancellationToken)
+    {
+        using var backpressure = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        backpressure.CancelAfter(_backpressureTimeout);
+
+        try
+        {
+            await _channel.Writer.WriteAsync(auditEvent, backpressure.Token).ConfigureAwait(false);
+        }
+        catch (ChannelClosedException)
+        {
+            McpLog.AccessAuditAfterStop(_logger);
+        }
+        catch (OperationCanceledException) when (_stopping)
+        {
+            McpLog.AccessAuditAfterStop(_logger);
+        }
+        catch (OperationCanceledException)
+        {
+            RecordQueueFullDrop();
+        }
+    }
+
+    private void RecordQueueFullDrop()
+    {
         var dropped = Interlocked.Increment(ref _dropped);
-        McpTelemetry.AccessAuditDroppedCount.Add(1);
+        McpTelemetry.AccessAuditDroppedCount.Add(1, new KeyValuePair<string, object?>("reason", "queue_full"));
 
         // The first drop and every doubling after it, so sustained overload stays visible
         // without one log line per dropped record.
@@ -111,6 +177,10 @@ internal sealed class McpAccessAuditQueue : BackgroundService
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            Interlocked.Add(ref _dropped, batch.Length);
+            McpTelemetry.AccessAuditDroppedCount.Add(
+                batch.Length,
+                new KeyValuePair<string, object?>("reason", "batch_write_failed"));
             McpLog.AccessAuditBatchFailed(_logger, batch.Length, ex);
         }
     }

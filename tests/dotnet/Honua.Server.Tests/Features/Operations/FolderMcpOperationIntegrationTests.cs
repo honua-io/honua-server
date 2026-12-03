@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -136,9 +137,11 @@ public sealed partial class FolderOperationIntegrationTests
         var isError = result.TryGetProperty("isError", out var error) && error.ValueKind == JsonValueKind.True;
         var structured = result.GetProperty("structuredContent");
         var text = result.GetProperty("content").EnumerateArray()
-            .Where(block => block.GetProperty("type").GetString() == "text").ToArray();
+            .Where(block => block.GetProperty("type").GetString() == "text")
+            .Select(block => block.GetProperty("text").GetString()!)
+            .Where(block => block != McpToolHelpers.UntrustedDataNotice).ToArray();
         text.Should().ContainSingle("the operation result must be available to text-only MCP clients");
-        using var textDocument = JsonDocument.Parse(text[0].GetProperty("text").GetString()!);
+        using var textDocument = JsonDocument.Parse(text[0]);
         JsonElement.DeepEquals(structured, textDocument.RootElement).Should().BeTrue(
             "both MCP result channels must describe the same operation outcome");
         return (isError, structured.Clone(), payload);

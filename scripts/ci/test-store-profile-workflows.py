@@ -452,6 +452,26 @@ class StoreProfileWorkflowTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, 'ghcr.io/honua/server:' + source)
 
+    def test_nightly_container_build_runs_candidate_aot_certification_tests(self):
+        job = workflow('nightly-container-build.yml')['jobs']['candidate-aot-certification']
+        self.assertIn('manifest-aot', job['needs'])
+        run_step = next(step for step in job['steps'] if step.get('id') == 'run-tests')
+        self.assertEqual(run_step['env']['HONUA_CANDIDATE_IMAGE'], '${{ needs.manifest-aot.outputs.image }}')
+        self.assertIn('Category=CandidateCertification', run_step['run'])
+        prove_step = next(step for step in job['steps'] if step.get('name') == 'Prove all candidate certification tests executed')
+        self.assertIn('scripts/ci/assert-trx-executed.py', prove_step['run'])
+        self.assertIn('--min-passed 4', prove_step['run'])
+        self.assertIn('--max-skipped 0', prove_step['run'])
+
+    def test_cite_evidence_report_runs_on_schedule_outside_quiet_window_and_on_release_tags(self):
+        triggers = workflow('cite-evidence-report.yml')['on']
+        self.assertIn('schedule', triggers)
+        for entry in triggers['schedule']:
+            minute, hour, *_ = entry['cron'].split()
+            minutes_utc = int(hour) * 60 + int(minute)
+            self.assertFalse(12 * 60 <= minutes_utc <= 13 * 60 + 15, f"cron {entry['cron']} falls in 12:00-13:15 UTC quiet window")
+        self.assertIn('v*.*.*', triggers['push']['tags'])
+
     def run_gate(self, required, result, **overrides):
         script = workflow('ci.yml')['jobs']['ci-gate']['steps'][0]['run']
         script = re.sub(r'\$\{\{.*?\}\}', 'false', script)
