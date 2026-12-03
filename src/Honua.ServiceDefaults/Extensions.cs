@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Attachments.Services;
@@ -77,7 +76,6 @@ public static partial class Extensions
         "Honua.Core.Raster.Zarr"
     ];
 
-    [RequiresUnreferencedCode("Calls AddAdaptiveSampling which binds configuration via Configure<TOptions>(IConfiguration).")]
     public static IHostApplicationBuilder AddTelemetryDefaults(this IHostApplicationBuilder builder)
     {
         builder.AddAdaptiveSampling();

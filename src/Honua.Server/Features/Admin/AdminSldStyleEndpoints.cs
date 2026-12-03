@@ -357,7 +357,7 @@ internal static class AdminSldStyleEndpoints
 
         foreach (var converted in convertedLayers)
         {
-            layerArray.Add(BuildConvertedLayerNode(converted, sourceId));
+            layerArray.Add((JsonNode)BuildConvertedLayerNode(converted, sourceId));
         }
 
         document["layers"] = layerArray;

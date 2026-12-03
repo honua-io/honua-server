@@ -3,17 +3,18 @@
 
 using System.ComponentModel.DataAnnotations;
 using System.Diagnostics.CodeAnalysis;
+using Honua.Server.Features.Infrastructure.Validation;
 
 namespace Honua.Server.Features.Console;
 
 internal static class ConsoleRequestValidationHelpers
 {
-    public static string? Validate<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TRequest>(TRequest request)
+    public static string? Validate<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TRequest>(TRequest request)
         where TRequest : notnull
     {
         var validationResults = new List<ValidationResult>();
-        var context = new ValidationContext(request) { DisplayName = typeof(TRequest).Name };
-        if (Validator.TryValidateObject(request, context, validationResults, validateAllProperties: true))
+        if (TrimSafeDataAnnotationValidator.TryValidate(request, validationResults))
         {
             return null;
         }
