@@ -3125,7 +3125,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
 
     private MetadataV2Layer GetPublishedStacPublication(MetadataV2GraphSnapshot snapshot)
     {
-        var datasetId = snapshot.Graph.StorageBindings.Single(binding => binding.StorageLayerId == _layerId).ObjectId;
+        var datasetId = PublishedTableBinding(snapshot.Graph, _layerId).ObjectId;
         return snapshot.Graph.Publications.Single(publication =>
             publication.ObjectId == datasetId &&
             publication.LayerTypeValue.Value == MetadataV2LayerType.StacCollection);
