@@ -11,6 +11,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Exports;
 using Honua.Core.Features.Styling.Abstractions;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Progress;
 using Honua.Infrastructure.Services;
 using Honua.Server.Features.Admin.Exports;
@@ -32,6 +33,8 @@ internal sealed partial class TileOperationExecutionCore
         public required ExportFields Fields { get; init; }
 
         public required ExportStore Store { get; init; }
+
+        public string? ReadScope { get; init; }
 
         public string? PointerETag { get; init; }
 
@@ -89,9 +92,11 @@ internal sealed partial class TileOperationExecutionCore
     {
         var graphProvider = services.GetRequiredService<IMetadataV2GraphProvider>();
         var context = await OpenExportAsync(request, graphProvider, services, cancellationToken).ConfigureAwait(false);
-        if (tileSources[request.LayerId!.Value].StorageLayerId != context.Source.StorageLayerId)
+        var tileSource = tileSources[request.LayerId!.Value];
+        if (tileSource.StorageLayerId != context.Source.StorageLayerId || context.ReadScope != await ImmutableArchiveReadPolicy
+                .RecordBuildScopeAsync(services, tileSource.Resource, cancellationToken).ConfigureAwait(false))
         {
-            throw new ExportException("The layer was rebound while the publish started; retry the publish.");
+            throw new ExportException("The layer was rebound or changed while the publish started; retry the publish.");
         }
 
         var previous = await context.Store.BeginOperationAsync(progress.JobId, context.Run, cancellationToken).ConfigureAwait(false);
@@ -169,6 +174,8 @@ internal sealed partial class TileOperationExecutionCore
             Source = source,
             Fields = ExportFields.Resolve(source.Resource, request.IdentityField!),
             Store = store,
+            ReadScope = await ImmutableArchiveReadPolicy.RecordBuildScopeAsync(
+                services, source.Resource, cancellationToken).ConfigureAwait(false),
             PointerETag = pointerETag,
             UnpublishedETag = unpublishedETag,
             PublicPromoter = services.GetService<PublicExportPromoter>(),
@@ -269,9 +276,9 @@ internal sealed partial class TileOperationExecutionCore
         var run = context.Run;
         var pmtilesKey = context.Store.VersionKey(run.Version, ExportVersionFactory.PmtilesFileName(run));
         var parquetKey = context.Store.VersionKey(run.Version, ExportVersionFactory.GeoparquetFileName(run));
-        var tags = ImmutableDictionary<string, string>.Empty
+        var tags = ImmutableArchiveReadPolicy.StampReadScope(ImmutableDictionary<string, string>.Empty
             .Add("jobId", jobId)
-            .Add("layerId", context.Source.StorageLayerId.ToString(CultureInfo.InvariantCulture));
+            .Add("layerId", context.Source.StorageLayerId.ToString(CultureInfo.InvariantCulture)), context.ReadScope);
 
         // The paired operation tag keeps these archives out of the generic PMTiles range proxy, which
         // serves only "publish" objects and cannot apply the publication read policy.

@@ -542,6 +542,8 @@ internal sealed partial class TileOperationExecutionCore
             generationSnapshot,
             request.ServiceId,
             layerId);
+        var readScope = await ImmutableArchiveReadPolicy.RecordBuildScopeAsync(
+            serviceProvider, tileSources[layerId].Resource, cancellationToken).ConfigureAwait(false);
 
         var cloudOptions = serviceProvider.GetRequiredService<IOptions<CloudStorageOptions>>().Value;
         var publishOptions = cloudOptions.PMTilesPublish ?? new PMTilesPublishOptions();
@@ -648,10 +650,10 @@ internal sealed partial class TileOperationExecutionCore
             TimeToLive = null,
             ObjectKeyOverride = objectKey,
             Metadata = PMTilesProxySourceResolver.StampPublishMetadata(
-                ImmutableDictionary<string, string>.Empty
+                ImmutableArchiveReadPolicy.StampReadScope(ImmutableDictionary<string, string>.Empty
                     .Add("jobId", current.JobId)
                     .Add("operation", "publish")
-                    .Add("layerId", layerId.ToString(CultureInfo.InvariantCulture)),
+                    .Add("layerId", layerId.ToString(CultureInfo.InvariantCulture)), readScope),
                 publishSource)
         }, cancellationToken).ConfigureAwait(false);
 
@@ -781,7 +783,7 @@ internal sealed partial class TileOperationExecutionCore
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var resource = ResolveArchiveResource(snapshot, request, layerId);
-        var tileQuery = inputs is null ? HiddenFieldMask(resource) : new FeatureQuery { EnforcedMaskedFields = inputs.MaskedFields };
+        var tileQuery = inputs is null ? HiddenFieldMask(tileSources[layerId].Resource ?? resource) : new FeatureQuery { EnforcedMaskedFields = inputs.MaskedFields };
         var tileLimits = inputs?.Limits ?? _tileLimits;
 
         var writer = new PMTilesWriter(tileCompression: tileCompression);

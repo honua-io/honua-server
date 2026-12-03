@@ -9,6 +9,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Exports;
 using Honua.Core.Features.Shared.Models;
+using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Protocols.Tiles.PMTilesProxy;
 using Microsoft.Extensions.Options;
 
@@ -106,7 +107,7 @@ internal sealed class ExportReader(
         {
             return null;
         }
-        return new(store, descriptor, source, snapshot);
+        return new(store, descriptor, source, snapshot) { ReadScope = ImmutableArchiveReadPolicy.ReadScope(pmtiles.Metadata) };
     }
 
     private static bool IsPublicField(MetadataV2Object resource, string name)
@@ -155,4 +156,9 @@ internal sealed class ExportReader(
 }
 
 internal sealed record ExportReadTarget(
-    ExportStore Store, ExportVersion Descriptor, PMTilesPublishedSource Source, MetadataV2GraphSnapshot Snapshot);
+    ExportStore Store, ExportVersion Descriptor, PMTilesPublishedSource Source, MetadataV2GraphSnapshot Snapshot)
+{
+    public string? ReadScope { get; init; }
+
+    public ImmutableArchive Archive => new(Source.Resource, ReadScope);
+}
