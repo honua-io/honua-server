@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Configuration;
@@ -239,41 +240,42 @@ internal static partial class FeatureServerEndpoints
                 [queryError ?? "Invalid query parameters."]);
         }
 
-        // When no objectIds are provided, check for where/geometry filter parameters.
-        // These may arrive in the query string OR the request body (ArcGIS clients commonly
+        // where/geometry may arrive in the query string OR the request body (ArcGIS clients commonly
         // POST them form-encoded), so resolve against a merged value map with the query string
         // taking precedence over the body for any overlapping key.
-        if (request.Deletes == null || request.Deletes.Length == 0)
+        var filterValues = MergeDeleteFilterValues(bodyFilterValues, context.Request.Query);
+        var filter = DeleteFilter.From(filterValues, request);
+        if (filter.Error is not null)
         {
-            var filterValues = MergeDeleteFilterValues(bodyFilterValues, context.Request.Query);
-            var resolveResult = await TryResolveDeleteIdsFromFilterAsync(
-                serviceId, layerId, context, filterValues, limitsOptions.Value, cancellationToken);
-            if (resolveResult.Error != null)
+            return StandardErrorHelpers.CreateBadRequest(context, "Invalid deleteFeatures request", [filter.Error]);
+        }
+
+        var resolveResult = await TryResolveDeleteIdsFromFilterAsync(
+            serviceId, layerId, context, filter, limitsOptions.Value, cancellationToken);
+        if (resolveResult.Error != null)
+        {
+            return resolveResult.Error;
+        }
+
+        if (resolveResult.Ids != null)
+        {
+            // A filter that selects no rows is still a well-formed request, so it returns an empty
+            // success response rather than the "parameter is required" error below.
+            if (resolveResult.Ids.Length == 0)
             {
-                return resolveResult.Error;
+                return Results.Json(
+                    new ApplyEditsResponse
+                    {
+                        AddResults = [],
+                        UpdateResults = [],
+                        DeleteResults = [],
+                        Success = true
+                    },
+                    FeatureServerJsonContext.Default.ApplyEditsResponse,
+                    contentType: "application/json");
             }
 
-            if (resolveResult.Ids != null)
-            {
-                // A where/geometry filter was supplied and resolved. When it selects no rows the
-                // request is still well-formed (it simply matched nothing), so return an empty
-                // success response rather than the "parameter is required" error below.
-                if (resolveResult.Ids.Length == 0)
-                {
-                    return Results.Json(
-                        new ApplyEditsResponse
-                        {
-                            AddResults = [],
-                            UpdateResults = [],
-                            DeleteResults = [],
-                            Success = true
-                        },
-                        FeatureServerJsonContext.Default.ApplyEditsResponse,
-                        contentType: "application/json");
-                }
-
-                request.Deletes = resolveResult.Ids;
-            }
+            request.Deletes = resolveResult.Ids;
         }
 
         if (request.Deletes == null || request.Deletes.Length == 0)
@@ -292,6 +294,46 @@ internal static partial class FeatureServerEndpoints
             context,
             limitsOptions.Value.Edits,
             request);
+    }
+
+    // objectIds together with where or geometry select the rows that satisfy every filter, as query
+    // does. The requested ids narrow the filter query itself, so its limit counts only those rows.
+    private sealed record DeleteFilter(IReadOnlyDictionary<string, StringValues> Values)
+    {
+        public ImmutableArray<long>? RequestedIds { get; init; }
+
+        public string? Error { get; init; }
+
+        public static DeleteFilter From(IReadOnlyDictionary<string, StringValues> values, ApplyEditsRequest request)
+        {
+            var filter = new DeleteFilter(values);
+            var hasFilter = !string.IsNullOrWhiteSpace(GetValueString(values, "where")) ||
+                !string.IsNullOrWhiteSpace(GetValueString(values, "geometry"));
+            if (!hasFilter || request.Deletes is not { Length: > 0 } requested)
+            {
+                return filter;
+            }
+
+            if (request.UseGlobalIds == true)
+            {
+                return filter with { Error = "useGlobalIds cannot be combined with where or geometry; pass objectIds." };
+            }
+
+            var ids = requested.Select(ParseObjectId).ToArray();
+            return ids.Any(static id => id is null)
+                ? filter with { Error = "objectIds must be integers when combined with where or geometry." }
+                : filter with { RequestedIds = [.. ids.Select(static id => id!.Value)] };
+        }
+
+        private static long? ParseObjectId(object? id) => id switch
+        {
+            long value => value,
+            int value => value,
+            JsonElement { ValueKind: JsonValueKind.Number } element when element.TryGetInt64(out var value) => value,
+            _ when long.TryParse(Convert.ToString(id, CultureInfo.InvariantCulture), NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out var value) => value,
+            _ => null,
+        };
     }
 
     private static Dictionary<string, StringValues> MergeDeleteFilterValues(
@@ -322,10 +364,11 @@ internal static partial class FeatureServerEndpoints
         string serviceId,
         int layerId,
         HttpContext context,
-        IReadOnlyDictionary<string, StringValues> values,
+        DeleteFilter filter,
         LimitsOptions limits,
         CancellationToken cancellationToken)
     {
+        var values = filter.Values;
         var whereClause = GetValueString(values, "where");
         var geometry = GetValueString(values, "geometry");
 
@@ -433,9 +476,10 @@ internal static partial class FeatureServerEndpoints
             }
         }
 
+        var filterService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
+        FilterExpression? expression = null;
         if (!string.IsNullOrWhiteSpace(whereClause))
         {
-            var filterService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
             var parseResult = filterService.Parse(FilterLanguage.GeoServicesSql, whereClause);
             if (!parseResult.IsSuccess)
             {
@@ -444,18 +488,32 @@ internal static partial class FeatureServerEndpoints
                     [parseResult.ErrorMessage ?? "Invalid filter syntax."]));
             }
 
-            if (parseResult.Expression != null)
-            {
-                var translationResult = filterService.Translate(parseResult.Expression, resource.WithoutHiddenSchemaFields());
-                if (!translationResult.IsSuccess)
-                {
-                    return (null, StandardErrorHelpers.CreateBadRequest(context,
-                        "Invalid where clause",
-                        [translationResult.ErrorMessage ?? "Invalid filter syntax."]));
-                }
+            expression = parseResult.Expression;
+        }
 
-                query = query with { SqlFilter = translationResult.SqlFilter };
+        if (filter.RequestedIds is { } requestedIds)
+        {
+            if (FeatureServerQueryHandler.TryCreateObjectIdsExpression(resource, requestedIds, out var idsExpression))
+            {
+                expression = expression is null ? idsExpression : new BinaryExpression(expression, BinaryOperator.And, idsExpression);
             }
+            else
+            {
+                query = query with { ObjectIds = requestedIds };
+            }
+        }
+
+        if (expression != null)
+        {
+            var translationResult = filterService.Translate(expression, resource.WithoutHiddenSchemaFields());
+            if (!translationResult.IsSuccess)
+            {
+                return (null, StandardErrorHelpers.CreateBadRequest(context,
+                    "Invalid where clause",
+                    [translationResult.ErrorMessage ?? "Invalid filter syntax."]));
+            }
+
+            query = query with { SqlFilter = translationResult.SqlFilter };
         }
 
         var queryResult = await featureReader.QueryAsync(storageLayerId.Value, query, cancellationToken);

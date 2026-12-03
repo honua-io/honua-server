@@ -1906,7 +1906,7 @@ internal sealed partial class FeatureServerQueryHandler(
     private static bool ShouldUseInternalObjectIdsFastPath(MetadataV2Object resource)
         => GeoServicesObjectIdFieldResolver.ResolveObjectIdField(resource) is null;
 
-    private static bool TryCreateObjectIdsExpression(
+    internal static bool TryCreateObjectIdsExpression(
         MetadataV2Object resource,
         IReadOnlyCollection<long> objectIds,
         out FilterExpression expression)
