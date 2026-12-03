@@ -92,13 +92,13 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 return collectionError;
             }
 
-            var (resource, publication, service, snapshot, ogcCacheCollectionId, layerId) = validated;
-            int? storageLayerId = layerId;
+            var (layerValidation, ogcCacheCollectionId, layerId) = validated;
+            var resource = layerValidation.Resource!;
+            var publication = layerValidation.Publication!;
+            var service = layerValidation.Service;
+            var snapshot = layerValidation.Snapshot!;
 
-            var activity = Activity.Current;
-            activity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.OgcFeatures);
-            activity?.SetTag(HonuaTelemetry.Tags.CollectionId, collectionId);
-            activity?.SetTag(HonuaTelemetry.Tags.LayerId, layerId.ToString(CultureInfo.InvariantCulture));
+            TagOgcFeaturesActivity(collectionId, layerId);
 
             featureActivity = HonuaTelemetry.StartFeatureActivity(
                 "query",
@@ -159,7 +159,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 service,
                 resource,
                 publication,
-                storageLayerId.Value,
+                layerId,
                 FeatureProviderReadOperation.Query,
                 cancellationToken).ConfigureAwait(false);
             var resolvedStreamingFeatureStore = featureReader as IStreamingFeatureStore;
@@ -587,13 +587,13 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 return collectionError;
             }
 
-            var (resource, publication, service, snapshot, ogcCacheCollectionId, layerId) = validated;
-            int? storageLayerId = layerId;
+            var (layerValidation, ogcCacheCollectionId, layerId) = validated;
+            var resource = layerValidation.Resource!;
+            var publication = layerValidation.Publication!;
+            var service = layerValidation.Service;
+            var snapshot = layerValidation.Snapshot!;
 
-            var activity = Activity.Current;
-            activity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.OgcFeatures);
-            activity?.SetTag(HonuaTelemetry.Tags.CollectionId, collectionId);
-            activity?.SetTag(HonuaTelemetry.Tags.LayerId, layerId.ToString(CultureInfo.InvariantCulture));
+            TagOgcFeaturesActivity(collectionId, layerId);
 
             featureActivity = HonuaTelemetry.StartFeatureActivity(
                 "feature",
@@ -651,7 +651,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 service,
                 resource,
                 publication,
-                storageLayerId.Value,
+                layerId,
                 FeatureProviderReadOperation.Query,
                 cancellationToken).ConfigureAwait(false);
 
@@ -1657,11 +1657,16 @@ internal sealed partial class OgcFeaturesQueryHandler(
         }
     }
 
+    private static void TagOgcFeaturesActivity(string collectionId, int layerId)
+    {
+        var activity = Activity.Current;
+        activity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.OgcFeatures);
+        activity?.SetTag(HonuaTelemetry.Tags.CollectionId, collectionId);
+        activity?.SetTag(HonuaTelemetry.Tags.LayerId, layerId.ToString(CultureInfo.InvariantCulture));
+    }
+
     private readonly record struct ValidatedCollectionTarget(
-        MetadataV2Object Resource,
-        MetadataV2Layer Publication,
-        MetadataV2Service? Service,
-        MetadataV2GraphSnapshot Snapshot,
+        LayerValidationHelpers.MetadataV2ValidationResult Validation,
         string OgcCacheCollectionId,
         int StorageLayerId);
 
@@ -1685,16 +1690,14 @@ internal sealed partial class OgcFeaturesQueryHandler(
         var resource = layerValidation.Resource!;
         var publication = layerValidation.Publication!;
         var snapshot = layerValidation.Snapshot!;
-        var ogcCacheCollectionId = ResponseCacheUtilities.CanonicalOgcCollectionId(
-            publication.Metadata.Id,
-            LayerValidationHelpers.AdvertisedCollectionId(snapshot, publication, resource));
-        var storageLayerId = snapshot.ResolveStorageLayerId(publication, resource);
-        if (storageLayerId is not { } layerId)
+        if (snapshot.ResolveStorageLayerId(publication, resource) is not { } layerId)
         {
             return (default, StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' has no storage binding."));
         }
 
-        return (new ValidatedCollectionTarget(
-            resource, publication, layerValidation.Service, snapshot, ogcCacheCollectionId, layerId), null);
+        var ogcCacheCollectionId = ResponseCacheUtilities.CanonicalOgcCollectionId(
+            publication.Metadata.Id,
+            LayerValidationHelpers.AdvertisedCollectionId(snapshot, publication, resource));
+        return (new ValidatedCollectionTarget(layerValidation, ogcCacheCollectionId, layerId), null);
     }
 }
