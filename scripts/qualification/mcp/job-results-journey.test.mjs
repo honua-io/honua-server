@@ -59,6 +59,18 @@ function toolResult({ mode, params, foreign, state }) {
   return result;
 }
 
+const processExecutionPath = '/ogc/processes/processes/honua-geoprocessing/execution';
+
+function acceptProcessExecution({ request, response, body, mode }, calls) {
+  assert.equal(request.headers['x-api-key'], 'owner-key');
+  assert.equal(request.headers.prefer, 'respond-async');
+  assert.equal(body.inputs.plan.steps[0].processId, 'geometry.buffer');
+  calls.push({ body: { method: 'ogc/execute' }, foreign: false, path: request.url });
+  if (mode === 'submission-refused') { response.writeHead(403).end(); return; }
+  response.writeHead(201, { 'Content-Type': 'application/json' });
+  response.end(JSON.stringify({ jobID: 'job-1', status: mode === 'submission-completed' ? 'successful' : 'accepted' }));
+}
+
 async function run(mode = 'positive') {
   const calls = [];
   const state = { polls: 0 };
@@ -75,16 +87,7 @@ async function run(mode = 'positive') {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString());
-    if (request.url === '/ogc/processes/processes/honua-geoprocessing/execution') {
-      assert.equal(request.headers['x-api-key'], 'owner-key');
-      assert.equal(request.headers.prefer, 'respond-async');
-      assert.equal(body.inputs.plan.steps[0].processId, 'geometry.buffer');
-      calls.push({ body: { method: 'ogc/execute' }, foreign: false, path: request.url });
-      if (mode === 'submission-refused') { response.writeHead(403).end(); return; }
-      response.writeHead(201, { 'Content-Type': 'application/json' });
-      response.end(JSON.stringify({ jobID: 'job-1', status: mode === 'submission-completed' ? 'successful' : 'accepted' }));
-      return;
-    }
+    if (request.url === processExecutionPath) { acceptProcessExecution({ request, response, body, mode }, calls); return; }
     const foreign = request.headers['x-api-key'] === 'other-key';
     calls.push({ body, foreign, path: request.url });
     if (!('id' in body)) { response.writeHead(202).end(); return; }
