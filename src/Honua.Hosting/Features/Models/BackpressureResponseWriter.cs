@@ -16,13 +16,6 @@ internal static class BackpressureResponseWriter
     private static readonly byte[] SsePrefix = "event: message\ndata: "u8.ToArray();
     private static readonly byte[] SseSuffix = "\n\n"u8.ToArray();
 
-    internal static Task WriteAsync(
-        HttpContext context,
-        BackpressureKind kind,
-        int? retryAfterSeconds,
-        CancellationToken cancellationToken = default)
-        => WriteAsync(context, new BackpressureResponse { Kind = kind, RetryAfterSeconds = retryAfterSeconds }, cancellationToken);
-
     internal static async Task WriteAsync(
         HttpContext context,
         BackpressureResponse response,

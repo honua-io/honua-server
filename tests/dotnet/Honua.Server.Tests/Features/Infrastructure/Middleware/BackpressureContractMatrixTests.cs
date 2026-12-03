@@ -31,6 +31,11 @@ public sealed class BackpressureContractMatrixTests
 {
     private const string CorrelationId = "backpressure-correlation";
     private const int SaturationDelaySeconds = 17;
+    private static readonly BackpressureResponse SaturatedResponse = new()
+    {
+        Kind = BackpressureKind.Saturated,
+        RetryAfterSeconds = SaturationDelaySeconds,
+    };
 
     public static TheoryData<string, string> ContractCells
     {
@@ -213,7 +218,7 @@ public sealed class BackpressureContractMatrixTests
         context.Request.Body = body;
         context.Response.Body = new MemoryStream();
 
-        await BackpressureResponseWriter.WriteAsync(context, BackpressureKind.Saturated, 17);
+        await BackpressureResponseWriter.WriteAsync(context, SaturatedResponse);
 
         body.BytesRead.Should().BeLessOrEqualTo(16 * 1024);
         await context.Response.CompleteAsync();
@@ -231,7 +236,7 @@ public sealed class BackpressureContractMatrixTests
         context.Request.Body = new MemoryStream(
             Encoding.UTF8.GetBytes("{\"jsonrpc\":\"2.0\",\"id\":3905,\"method\":\"tools/list\"}"));
 
-        await BackpressureResponseWriter.WriteAsync(context, BackpressureKind.Saturated, SaturationDelaySeconds);
+        await BackpressureResponseWriter.WriteAsync(context, SaturatedResponse);
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
         await context.Response.CompleteAsync();
@@ -254,7 +259,7 @@ public sealed class BackpressureContractMatrixTests
             Encoding.UTF8.GetBytes("{\"jsonrpc\":\"2.0\",\"id\":3905,\"method\":\"tools/list\"}"));
         context.Request.Body = body;
 
-        await BackpressureResponseWriter.WriteAsync(context, BackpressureKind.Saturated, SaturationDelaySeconds);
+        await BackpressureResponseWriter.WriteAsync(context, SaturatedResponse);
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
         context.Response.ContentType.Should().Be("application/problem+json");
@@ -274,7 +279,7 @@ public sealed class BackpressureContractMatrixTests
         var body = new CountingRequestBody(payload);
         context.Request.Body = body;
 
-        await BackpressureResponseWriter.WriteAsync(context, BackpressureKind.Saturated, SaturationDelaySeconds);
+        await BackpressureResponseWriter.WriteAsync(context, SaturatedResponse);
 
         body.BytesRead.Should().BeLessOrEqualTo(16 * 1024);
         await context.Response.CompleteAsync();
@@ -299,7 +304,7 @@ public sealed class BackpressureContractMatrixTests
         var context = CreateMcpContext(HttpMethods.Post, "/mcp");
         context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(payload));
 
-        await BackpressureResponseWriter.WriteAsync(context, BackpressureKind.Saturated, SaturationDelaySeconds);
+        await BackpressureResponseWriter.WriteAsync(context, SaturatedResponse);
 
         await context.Response.CompleteAsync();
         context.Response.Body.Position = 0;
@@ -465,11 +470,7 @@ public sealed class BackpressureContractMatrixTests
         }
         else
         {
-            app.Use(_ => context => BackpressureResponseWriter.WriteAsync(
-                context,
-                BackpressureKind.Saturated,
-                SaturationDelaySeconds,
-                context.RequestAborted));
+            app.Use(_ => context => BackpressureResponseWriter.WriteAsync(context, SaturatedResponse, context.RequestAborted));
         }
 
         app.MapMethods(route.Path, [HttpMethods.Get, HttpMethods.Post], () =>

@@ -101,7 +101,6 @@ internal sealed class BackpressureHttpResult : IResult
     public Task ExecuteAsync(HttpContext httpContext)
         => BackpressureResponseWriter.WriteAsync(
             httpContext,
-            _kind,
-            _retryAfterSeconds,
+            new BackpressureResponse { Kind = _kind, RetryAfterSeconds = _retryAfterSeconds },
             httpContext.RequestAborted);
 }
