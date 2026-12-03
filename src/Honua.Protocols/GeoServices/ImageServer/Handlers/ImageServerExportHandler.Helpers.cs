@@ -81,7 +81,7 @@ internal sealed partial class ImageServerExportHandler
 
         var exportResponse = new ExportImageResponse
         {
-            Href = imageUrl,
+            Href = BaseUrlResolver.ToAbsoluteUrl(context, imageUrl),
             Width = result.Width,
             Height = result.Height,
             Extent = BuildExtent(extent, responseContext.Request.Bbox, bboxSrid: SpatialReferenceHelpers.TryParseSrid(responseContext.Request.BboxSr), result.Srid),

@@ -47,9 +47,7 @@ public sealed partial class ExportEndpointTests
         export.GetProperty("versions")[1].GetProperty("artifacts").EnumerateArray().Select(artifact => Text(artifact, "kind"))
             .Should().BeEquivalentTo("collection", "geoparquet", "pmtiles");
 
-        using var list = JsonDocument.Parse(await _client.GetStringAsync($"{ExportsRoute}?limit=50&offset=0"));
-        list.RootElement.GetProperty("data").GetProperty("items").EnumerateArray()
-            .Should().Contain(item => Text(item, "id") == _exportId);
+        (await ListedExportIdsAsync()).Should().Contain(_exportId);
     }
 
     [IntegrationTest]
@@ -288,6 +286,23 @@ public sealed partial class ExportEndpointTests
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         return body.RootElement.GetProperty("data").Clone();
+    }
+
+    // Other cases in this process publish Exports too, so read every page rather than the first.
+    private async Task<List<string>> ListedExportIdsAsync()
+    {
+        const int pageSize = 50;
+        var ids = new List<string>();
+        for (var offset = 0; ; offset += pageSize)
+        {
+            using var page = JsonDocument.Parse(await _client.GetStringAsync($"{ExportsRoute}?limit={pageSize}&offset={offset}"));
+            var items = page.RootElement.GetProperty("data").GetProperty("items");
+            ids.AddRange(items.EnumerateArray().Select(item => Text(item, "id")));
+            if (items.GetArrayLength() < pageSize)
+            {
+                return ids;
+            }
+        }
     }
 
     private async Task WaitForJobAsync(string jobId)

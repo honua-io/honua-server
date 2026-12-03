@@ -77,6 +77,9 @@ public sealed class LayerPublishRequest
 
     public int? ServiceLayerIndex { get; init; }
 
+    // Kept when the Service has not given it to another layer; otherwise the next free index is used.
+    public int? PreferredServiceLayerIndex { get; init; }
+
     // A grouping namespace requires a trusted tenant context; null keeps the legacy unscoped publication, and an existing service cannot be retagged.
     public string? Namespace { get; init; }
 

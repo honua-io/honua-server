@@ -635,11 +635,10 @@ internal static partial class ImageServerSoapEndpoints
         if (!returnMimeData && exportResult is IValueHttpResult { Value: ExportImageResponse response })
         {
             XNamespace xsi = XmlSchemaInstanceNamespace;
-            var imageUrl = ResolveImageUrl(requestContext.HttpContext, response.Href);
             var urlResult = new XElement(
                 "Result",
                 new XAttribute(xsi + "type", "tns:ImageResult"),
-                new XElement("ImageURL", imageUrl),
+                new XElement("ImageURL", response.Href),
                 new XElement("ImageHeight", response.Height),
                 new XElement("ImageWidth", response.Width),
                 new XElement("ImageDPI", 0),
@@ -655,17 +654,6 @@ internal static partial class ImageServerSoapEndpoints
             exportResult,
             "Image export failed.",
             requestContext.SoapNamespace);
-    }
-
-    internal static string ResolveImageUrl(HttpContext context, string href)
-    {
-        if (Uri.TryCreate(href, UriKind.Absolute, out var absoluteHref)
-            && (absoluteHref.Scheme == Uri.UriSchemeHttp || absoluteHref.Scheme == Uri.UriSchemeHttps))
-        {
-            return href;
-        }
-
-        return $"{BaseUrlResolver.GetBaseUrl(context)}{(href.StartsWith('/') ? string.Empty : "/")}{href}";
     }
 
     private static async Task<IResult> HandleGetImageAsync(
