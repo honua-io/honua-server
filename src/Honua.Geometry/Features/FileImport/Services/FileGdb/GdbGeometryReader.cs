@@ -146,13 +146,13 @@ internal sealed class GdbGeometryReader
         }
 
         // Point ordinates are unsigned varints stored one above the scaled value.
-        var x = ReadPointOrdinate(blob, ref offset) / _geomDef.XYScale + _geomDef.XOrigin;
-        var y = ReadPointOrdinate(blob, ref offset) / _geomDef.XYScale + _geomDef.YOrigin;
+        var x = StoredPointOrdinate(GdbVarInt.ReadVarUInt(blob, ref offset)) / _geomDef.XYScale + _geomDef.XOrigin;
+        var y = StoredPointOrdinate(GdbVarInt.ReadVarUInt(blob, ref offset)) / _geomDef.XYScale + _geomDef.YOrigin;
 
         double? z = null;
         if (hasZ && offset < blob.Length)
         {
-            z = ReadPointOrdinate(blob, ref offset) / _geomDef.ZScale + _geomDef.ZOrigin;
+            z = StoredPointOrdinate(GdbVarInt.ReadVarUInt(blob, ref offset)) / _geomDef.ZScale + _geomDef.ZOrigin;
         }
 
         // Carry the M (measure) ordinate so XYM/XYZM points round-trip instead of
@@ -160,14 +160,13 @@ internal sealed class GdbGeometryReader
         double? m = null;
         if (hasM && offset < blob.Length)
         {
-            m = ReadPointOrdinate(blob, ref offset) / _geomDef.MScale + _geomDef.MOrigin;
+            m = StoredPointOrdinate(GdbVarInt.ReadVarUInt(blob, ref offset)) / _geomDef.MScale + _geomDef.MOrigin;
         }
 
         return _factory.CreatePoint(BuildCoordinate(x, y, z, m));
     }
 
-    private static double ReadPointOrdinate(ReadOnlySpan<byte> blob, ref int offset)
-        => (double)GdbVarInt.ReadVarUInt(blob, ref offset) - 1;
+    private static double StoredPointOrdinate(ulong stored) => (double)stored - 1;
 
     private NtsGeometry? ReadMultiVertexGeometry(
         ReadOnlySpan<byte> blob,
