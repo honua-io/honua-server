@@ -78,6 +78,17 @@ public sealed class EmbedGovernanceEndpointsTests : IAsyncLifetime
         Assert.Equal(created.EmbedKey.Id, fetched?.Data?.Id);
     }
 
+    [IntegrationTheory]
+    [InlineData("99")]
+    [InlineData("nonsense")]
+    [Endpoint("GET /api/v1/admin/embed/usage")]
+    public async Task GetUsage_WithUndefinedGroupBy_ReturnsBadRequest(string groupBy)
+    {
+        var usage = await _client.GetAsync($"/api/v1/admin/embed/usage?groupBy={groupBy}");
+
+        Assert.Equal(HttpStatusCode.BadRequest, usage.StatusCode);
+    }
+
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/embed/keys")]
     public async Task CreateEmbedKey_WithoutAllowedOrigins_ReturnsBadRequest()

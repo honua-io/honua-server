@@ -2,11 +2,12 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Concurrent;
+using Honua.Core.Features.EmbedGovernance.Abstractions;
 using Honua.Core.Features.EmbedGovernance.Domain;
 
 namespace Honua.Core.Features.EmbedGovernance;
 
-public sealed class InMemoryEmbedAnalyticsStore
+public sealed class InMemoryEmbedAnalyticsStore : IEmbedAnalyticsStore
 {
     private const string Unknown = "(unknown)";
     private readonly int _capacity;
@@ -31,6 +32,17 @@ public sealed class InMemoryEmbedAnalyticsStore
         return Task.CompletedTask;
     }
 
+    public async Task IngestBatchAsync(
+        IReadOnlyList<EmbedAnalyticsEvent> analyticsEvents,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(analyticsEvents);
+        foreach (var analyticsEvent in analyticsEvents)
+        {
+            await IngestAsync(analyticsEvent, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     public Task<EmbedUsageReport> QueryAsync(EmbedUsageQuery query, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -45,6 +57,7 @@ public sealed class InMemoryEmbedAnalyticsStore
             .Select(g => new EmbedUsageAggregate { Key = g.Key, Count = g.LongCount() })
             .OrderByDescending(a => a.Count)
             .ThenBy(a => a.Key, StringComparer.Ordinal)
+            .Take(EmbedUsageReport.MaxAggregates)
             .ToList()
             .AsReadOnly();
 

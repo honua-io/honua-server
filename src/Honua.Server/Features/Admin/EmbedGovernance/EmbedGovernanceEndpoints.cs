@@ -183,7 +183,7 @@ internal static partial class EmbedGovernanceEndpoints
     }
 
     private static async Task<Results<Ok<ApiResponse<EmbedUsageResponse>>, BadRequest<ApiResponse<object>>>> HandleUsage(
-        [FromServices] InMemoryEmbedAnalyticsStore analytics,
+        [FromServices] IEmbedAnalyticsStore analytics,
         [FromQuery] string? groupBy,
         [FromQuery] string? integrationId,
         [FromQuery] string? tenantId,
@@ -404,7 +404,7 @@ internal static partial class EmbedGovernanceEndpoints
             return true;
         }
 
-        return Enum.TryParse(value, ignoreCase: true, out dimension);
+        return Enum.TryParse(value, ignoreCase: true, out dimension) && Enum.IsDefined(dimension);
     }
 
     private static bool TryParseEventType(string value, out EmbedAnalyticsEventType eventType) =>
