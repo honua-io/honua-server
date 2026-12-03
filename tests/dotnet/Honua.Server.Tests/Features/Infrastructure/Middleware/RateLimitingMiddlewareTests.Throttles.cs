@@ -75,6 +75,35 @@ public sealed partial class RateLimitingMiddlewareTests
         statuses.Should().AllBeEquivalentTo(StatusCodes.Status200OK);
     }
 
+    [UnitTest]
+    public async Task InvokeAsync_DefaultThrottles_AdmitAnOfficeSigningInFromOneAddress()
+    {
+        var middleware = CreateThrottlingMiddleware(new RateLimitThrottleOptions());
+
+        var signIns = await InvokeRepeatedlyAsync(middleware, 20, () =>
+            WithEndpoint(CreateContext("198.51.100.175"), new RateLimitAttribute(EndpointThrottle.PasswordSignIn)));
+        var singleSignOnStarts = await InvokeRepeatedlyAsync(middleware, 100, () =>
+            WithEndpoint(CreateContext("198.51.100.175"), new RateLimitAttribute(EndpointThrottle.SingleSignOn)));
+
+        signIns.Should().AllBeEquivalentTo(StatusCodes.Status200OK);
+        singleSignOnStarts.Should().AllBeEquivalentTo(StatusCodes.Status200OK);
+    }
+
+    [UnitTest]
+    public async Task InvokeAsync_DefaultSignInThrottle_StillBoundsOneAddress()
+    {
+        var throttles = new RateLimitThrottleOptions();
+        var middleware = CreateThrottlingMiddleware(throttles);
+
+        var statuses = await InvokeRepeatedlyAsync(middleware, throttles.PasswordSignInPerMinute + 1, () =>
+            WithEndpoint(CreateContext("198.51.100.176"), new RateLimitAttribute(EndpointThrottle.PasswordSignIn)));
+        var otherAddress = await InvokeRepeatedlyAsync(middleware, 1, () =>
+            WithEndpoint(CreateContext("198.51.100.177"), new RateLimitAttribute(EndpointThrottle.PasswordSignIn)));
+
+        statuses[^1].Should().Be(StatusCodes.Status429TooManyRequests);
+        otherAddress.Should().Equal(StatusCodes.Status200OK);
+    }
+
     [UnitTheory]
     [InlineData("RateLimiting:Enabled", "true")]
     [InlineData("RateLimiting:QueryRequestsPerMinute", "1000")]

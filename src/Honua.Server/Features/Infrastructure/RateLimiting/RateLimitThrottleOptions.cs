@@ -15,11 +15,14 @@ internal sealed class RateLimitThrottleOptions
 
     public bool Enabled { get; set; } = true;
 
-    public int PasswordSignInPerMinute { get; set; } = 5;
+    // Password sign-in carries no account name (it is the one built-in administrator), so it is keyed by
+    // source address and sized for colleagues behind one office address; Authentication:FailedAttempts
+    // bounds password guessing. Single sign-on start and code exchange carry no credential to guess.
+    public int PasswordSignInPerMinute { get; set; } = 30;
 
-    public int SingleSignOnPerMinute { get; set; } = 5;
+    public int SingleSignOnPerMinute { get; set; } = 300;
 
-    public int BearerIssuancePerMinute { get; set; } = 10;
+    public int BearerIssuancePerMinute { get; set; } = 60;
 
     public int InvalidCredentialPerMinute { get; set; } = 1000;
 
