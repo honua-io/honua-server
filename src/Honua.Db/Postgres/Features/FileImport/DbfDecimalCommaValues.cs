@@ -10,7 +10,8 @@ namespace Honua.Db.Postgres.Features.FileImport;
 
 // Rereads the raw text of numeric fields that hold commas. The shapefile library parses with thousands
 // separators allowed, so "1,50" would become 150. A single comma in a field with decimal places is a decimal
-// comma; any other comma makes the value unreadable, reported as a row failure rather than guessed.
+// comma, stored as the same number type the library chose for the field; any other comma makes the value
+// unreadable, reported as a row failure rather than guessed.
 internal sealed class DbfDecimalCommaValues : IDisposable
 {
     private const int MaxQuotedValueLength = 40;
@@ -45,7 +46,7 @@ internal sealed class DbfDecimalCommaValues : IDisposable
 
             if (attributes.Exists(field.Name))
             {
-                attributes[field.Name] = value.Value;
+                attributes[field.Name] = attributes[field.Name] is decimal ? value.Value : (double)value.Value;
             }
         }
 
@@ -63,15 +64,14 @@ internal sealed class DbfDecimalCommaValues : IDisposable
         return Encoding.ASCII.GetString(cell).Trim(' ', '*', '\0');
     }
 
-    private static double? ParseDecimalComma(string text, DbfStructure.DbfField field)
+    private static decimal? ParseDecimalComma(string text, DbfStructure.DbfField field)
     {
         var commaIndex = text.IndexOf(',', StringComparison.Ordinal);
         var isDecimalComma = field.DecimalCount > 0
             && commaIndex == text.LastIndexOf(',')
             && !text.Contains('.', StringComparison.Ordinal);
         return isDecimalComma
-            && double.TryParse(text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
-            && double.IsFinite(value)
+            && decimal.TryParse(text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
                 ? value
                 : null;
     }
