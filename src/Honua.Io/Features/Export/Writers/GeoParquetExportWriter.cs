@@ -59,9 +59,7 @@ internal static class GeoParquetExportWriter
         ArgumentNullException.ThrowIfNull(features);
         ArgumentNullException.ThrowIfNull(request);
 
-        var encodingLimits = request.Target == GeoParquetExportTarget.StoredArtifact
-            ? GeoParquetLimits.ForStoredArtifact(request.Limits.GeoParquet)
-            : GeoParquetLimits.ForArtifact(request.Limits.GeoParquet);
+        var encodingLimits = EncodingLimitsFor(request);
         var resource = BuildResource(request);
         var objectIdFieldName = ResolveObjectIdFieldName(request.Fields);
         var writtenCount = 0;
@@ -92,6 +90,11 @@ internal static class GeoParquetExportWriter
             }
         }
     }
+
+    private static GeoParquetLimits EncodingLimitsFor(GeoParquetExportRequest request)
+        => request.Target == GeoParquetExportTarget.StoredArtifact
+            ? GeoParquetLimits.ForStoredArtifact(request.Limits.GeoParquet)
+            : GeoParquetLimits.ForArtifact(request.Limits.GeoParquet);
 
     private static MetadataV2Object BuildResource(GeoParquetExportRequest request)
     {
