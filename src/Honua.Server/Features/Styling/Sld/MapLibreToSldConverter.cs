@@ -14,8 +14,6 @@ internal static class MapLibreToSldConverter
     private static readonly XNamespace Ogc = SldNamespaces.OgcNs;
     private static readonly XNamespace Xlink = SldNamespaces.XlinkNs;
 
-    private const double WebMercatorScaleReference = 559_082_264.028d;
-
     public static SldExportResult Export(MapLibreStyleLayer[] layers, string layerName)
     {
         ArgumentNullException.ThrowIfNull(layers);
@@ -726,10 +724,7 @@ internal static class MapLibreToSldConverter
     }
 
     private static double ZoomToScale(double zoom)
-    {
-        var clamped = Math.Clamp(zoom, 0d, 24d);
-        return WebMercatorScaleReference / Math.Pow(2d, clamped);
-    }
+        => RenderZoom.ScaleDenominatorAt(Math.Clamp(zoom, 0d, 24d));
 
     private static string FormatNumber(double value)
         => value.ToString("R", CultureInfo.InvariantCulture);

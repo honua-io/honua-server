@@ -39,12 +39,15 @@ internal static class FlatGeobufFormatReader
 
         try
         {
+            FlatGeobufStructure.Validate(readable, cancellationToken);
+
             // Deserialize is lazy — features are materialized one at a time.
             // Passing null rect means no spatial filter: forward-only sequential scan.
-            foreach (var feature in FeatureCollectionConversions.Deserialize(readable, null))
+            using var features = FeatureCollectionConversions.Deserialize(readable, null).GetEnumerator();
+            for (var featureIndex = 0; MoveNext(features, featureIndex); featureIndex++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                yield return feature;
+                yield return features.Current;
             }
         }
         finally
@@ -56,10 +59,28 @@ internal static class FlatGeobufFormatReader
         }
     }
 
+    private static bool MoveNext(IEnumerator<IFeature> features, int featureIndex)
+    {
+        try
+        {
+            return features.MoveNext();
+        }
+        catch (Exception ex) when (ex is ArgumentException or IndexOutOfRangeException or InvalidOperationException or EndOfStreamException)
+        {
+            throw new InvalidDataException(
+                $"The FlatGeobuf file is damaged: feature {featureIndex + 1:N0} could not be read.", ex);
+        }
+    }
+
     internal static int? ReadHeaderFeatureCount(Stream stream)
     {
         try
         {
+            if (!FlatGeobufStructure.HeaderFits(stream))
+            {
+                return null;
+            }
+
             var header = Helpers.ReadHeader(stream);
             var count = header.FeaturesCount;
             return count > 0 ? (int)Math.Min(count, int.MaxValue) : null;
@@ -74,6 +95,11 @@ internal static class FlatGeobufFormatReader
     {
         try
         {
+            if (!FlatGeobufStructure.HeaderFits(stream))
+            {
+                return (null, null, false);
+            }
+
             var header = Helpers.ReadHeader(stream);
             var srid = ResolveSrid(header);
             if (srid.HasValue) return (srid, null, true);
