@@ -231,7 +231,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             var counted = await RunBoundedSourceScanAsync(
                     connection,
                     transaction => CountRowsUpToAsync(
-                        new BoundedRowCount(connection, transaction, sourceTable, aboveThreshold), cancellationToken),
+                        new BoundedRowCount(transaction, sourceTable, aboveThreshold), cancellationToken),
                     cancellationToken)
                 .ConfigureAwait(false);
             if (counted is { } rows && rows < aboveThreshold)
@@ -253,14 +253,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private readonly int _asyncPublishRowThreshold =
         (publishingOptions ?? new LayerPublishingOptions()).GetValidatedAsyncPublishRowThreshold();
 
-    private readonly record struct BoundedRowCount(
-        NpgsqlConnection Connection, NpgsqlTransaction Transaction, string SourceTable, long Limit);
+    private readonly record struct BoundedRowCount(NpgsqlTransaction Transaction, string SourceTable, long Limit);
 
-    private static async Task<long?> CountRowsUpToAsync(BoundedRowCount request, CancellationToken cancellationToken)
+    private async Task<long?> CountRowsUpToAsync(BoundedRowCount request, CancellationToken cancellationToken)
     {
-        await using var command = new NpgsqlCommand(
+        await using var command = BoundedScanCommand(
             $"SELECT COUNT(*)::bigint FROM (SELECT 1 FROM {request.SourceTable} AS src LIMIT @limit) sampled;",
-            request.Connection,
             request.Transaction);
         command.Parameters.AddWithValue("limit", request.Limit);
         return (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;

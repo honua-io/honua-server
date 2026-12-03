@@ -13,6 +13,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private readonly int _validationSampleRows =
         (publishingOptions ?? new LayerPublishingOptions()).GetValidatedValidationSampleRows();
 
+    private const int BoundedScanClientGraceSeconds = 10;
+
     private readonly int _validationTimeoutSeconds =
         (publishingOptions ?? new LayerPublishingOptions()).GetValidatedValidationTimeoutSeconds();
 
@@ -28,7 +30,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 connection,
                 async transaction =>
                 {
-                    await using var command = new NpgsqlCommand(sql, connection, transaction);
+                    await using var command = BoundedScanCommand(sql, transaction);
                     command.Parameters.AddWithValue("sampleRows", _validationSampleRows);
                     await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
                     _ = await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
@@ -70,15 +72,14 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     private Task<long?> CountSampledRowsAsync(
         NpgsqlConnection connection,
-        string schema,
-        string table,
+        PostGisTableLookup source,
         CancellationToken cancellationToken)
     {
         var sql = $"""
             SELECT COUNT(*)::bigint
             FROM (
                 SELECT 1
-                FROM {SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(table)}
+                FROM {SqlIdentifier.QuoteIdentifier(source.Schema)}.{SqlIdentifier.QuoteIdentifier(source.Table)}
                 LIMIT @sampleRows
             ) sampled;
             """;
@@ -86,7 +87,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             connection,
             async transaction =>
             {
-                await using var command = new NpgsqlCommand(sql, connection, transaction);
+                await using var command = BoundedScanCommand(sql, transaction);
                 command.Parameters.AddWithValue("sampleRows", _validationSampleRows);
                 return (long?)(long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
             },
@@ -121,6 +122,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return null;
         }
     }
+
+    private NpgsqlCommand BoundedScanCommand(string sql, NpgsqlTransaction transaction)
+        => new(sql, transaction.Connection, transaction) { CommandTimeout = _validationTimeoutSeconds + BoundedScanClientGraceSeconds };
 
     private long? ReportedRowCount(long? sampledRows, long? estimatedRows)
         => sampledRows is { } rows && rows >= _validationSampleRows
