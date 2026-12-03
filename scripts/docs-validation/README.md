@@ -46,7 +46,7 @@ receipt from a successful run; that receipt is evidence, not generated prose.
 
 `validate-quickstart.sh` proves the source-development quickstart against a clean,
 isolated Docker Compose project. It extracts commands directly from
-`docs/internal/developer/source-quickstart.md`; there is no second command sequence in the
+`docs/get-started/quickstart.md` (override with `HONUA_QUICKSTART_DOC`); there is no second command sequence in the
 harness.
 
 Each `bash` or `sh` fence in the quickstart must have an immediately preceding,

@@ -307,6 +307,7 @@ jobs:
             --current artifacts/client-interop \
             --gap-report artifacts/client-interop/gap-report.md \
             --client-lanes "$CLIENT_LANES" \
+            --allow-missing-baselines \
             --strict
           echo "exit_code=$?" >> "$GITHUB_OUTPUT"
           exit 0

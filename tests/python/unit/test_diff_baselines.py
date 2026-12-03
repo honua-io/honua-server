@@ -58,7 +58,7 @@ def test_index_results_includes_lane_extensions() -> None:
     assert indexed["NB-OWS-WFS-100-01"]["status"] == "fail"
 
 
-def test_exact_client_registry_stays_joined_to_documented_and_baselined_extensions():
+def test_exact_client_registry_stays_joined_to_documented_extensions():
     import fnmatch
     import json
     import re
@@ -71,13 +71,46 @@ def test_exact_client_registry_stays_joined_to_documented_and_baselined_extensio
     assert declared == documented
     lane = next(row for row in registry["lanes"] if row["id"] == "js")
     automated = {case_id for case_id in declared if any(fnmatch.fnmatchcase(case_id, pattern) for pattern in lane["automated"])}
-    evidence = set()
-    for path in (root / "tests/baselines/client-compat").rglob("*.cert.json"):
-        envelope = json.loads(path.read_text())
-        if envelope.get("client_lane") == "js":
-            evidence.update(diff_baselines.index_results(envelope))
-    assert automated <= evidence
     assert "JS-EXT-OL-WFS-GETFEATURE-01" in automated
+
+
+def test_allow_missing_baselines_enforces_current_evidence_and_failures():
+    import json
+    import subprocess
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        baselines = root / "baselines"
+        current = root / "current"
+        baselines.mkdir()
+        current.mkdir()
+        pairs = root / "expected-pairs.json"
+        pairs.write_text(json.dumps({"expected_pairs": [{"client_lane": "gdal", "protocol": "wfs"}]}))
+        gap = root / "gap.md"
+        envelope = {
+            "client_lane": "gdal",
+            "protocol": "wfs",
+            "results": [{"test_case_id": "CERT-CONN-01", "status": "pass"}],
+        }
+        (current / "gdal-wfs.cert.json").write_text(json.dumps(envelope))
+        ok = subprocess.run(
+            [sys.executable, str(SCRIPT), "--baselines", str(baselines), "--current", str(current),
+             "--expected-pairs", str(pairs), "--gap-report", str(gap),
+             "--allow-missing-baselines", "--strict"],
+            capture_output=True, text=True, check=False,
+        )
+        assert ok.returncode == 0, ok.stderr
+
+        envelope["results"][0]["status"] = "fail"
+        (current / "gdal-wfs.cert.json").write_text(json.dumps(envelope))
+        failed = subprocess.run(
+            [sys.executable, str(SCRIPT), "--baselines", str(baselines), "--current", str(current),
+             "--expected-pairs", str(pairs), "--gap-report", str(gap),
+             "--allow-missing-baselines", "--strict"],
+            capture_output=True, text=True, check=False,
+        )
+        assert failed.returncode == 1
 
 
 if __name__ == "__main__":

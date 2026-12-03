@@ -242,8 +242,6 @@ Each link resolves to the page's source on `trunk`. These pages are also rendere
 - [Editing parity conformance](https://github.com/honua-io/honua-server/blob/trunk/docs/reference/compatibility/editing-parity-conformance.md): Supported editing behaviour, partial capabilities and executable conformance coverage.
 - [SCIM / SAML IdP Conformance Matrix](https://github.com/honua-io/honua-server/blob/trunk/docs/reference/compatibility/idp-conformance-matrix.md): Which SAML 2.0 and SCIM 2.0 capabilities are supported, partial or unsupported against Okta, Entra ID, Auth0 and PingFederate, with the per-provider attribute settings and quirks.
 - [ImageServer admin operations → Honua admin API](https://github.com/honua-io/honua-server/blob/trunk/docs/reference/compatibility/imageserver-admin-mapping.md): Maps GeoServices REST ImageServer admin/mutation operations (addRasters, deleteRasters, updateRaster, uploads, downloadRasters, validate) to the Honua admin API and notes analytic/inspection operations shipped directly on ImageServer.
-
-## Internal
-
-- [Internal engineering docs](https://github.com/honua-io/honua-server/blob/trunk/docs/internal/README.md): Contributor notes, ADRs, spikes and evidence; not part of the published product documentation.
-- [Demo runbooks](https://github.com/honua-io/honua-server/blob/trunk/docs/internal/demo/README.md): Entry point for the demo runbooks, which now live in honua-demo.
+- [2026.1 capacity evidence producer](https://github.com/honua-io/honua-server/blob/trunk/docs/CAPACITY-ENVELOPE-2026.1.md): Server producer status and candidate requirements for the frozen release capacity envelope.
+- [Nightly image guide compatibility](https://github.com/honua-io/honua-server/blob/trunk/docs/ops/nightly-images.md): Stable links to the current nightly image guide and data store variants.
+- [Managed GP feature streams](https://github.com/honua-io/honua-server/blob/trunk/docs/reference/gp-managed-feature-streams.md): Shared staging, immutable receipts and operational requirements for large managed GeoETL outputs.

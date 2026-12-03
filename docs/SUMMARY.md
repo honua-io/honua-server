@@ -242,8 +242,9 @@
   - [Editing parity conformance](reference/compatibility/editing-parity-conformance.md)
   - [SCIM / SAML IdP conformance](reference/compatibility/idp-conformance-matrix.md)
   - [ImageServer admin mapping](reference/compatibility/imageserver-admin-mapping.md)
+- Operations & Runtime Reference
+  - [2026.1 capacity evidence producer](CAPACITY-ENVELOPE-2026.1.md)
+  - [Nightly image guide compatibility](ops/nightly-images.md)
+  - [Managed GP feature streams](reference/gp-managed-feature-streams.md)
 ## Security
 - [Security policy](../SECURITY.md)
-## Internal
-- [Internal engineering docs](internal/README.md)
-- [Demo runbooks (moved to honua-demo)](internal/demo/README.md)

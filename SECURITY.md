@@ -53,7 +53,7 @@ These are response targets, not a guarantee that every issue will be fixed in th
 
 - Security fixes are applied to the current supported release line and current development branch.
 - Older releases may require customers to upgrade to receive a fix if no patch branch exists.
-- A fix that customers need before the next planned release ships as a patch release with a GitHub security advisory. The maintainer procedure is [`docs/internal/security/security-patch-releases.md`](docs/internal/security/security-patch-releases.md); the customer upgrade steps are in [`docs/guides/secure/container-vulnerabilities.md`](docs/guides/secure/container-vulnerabilities.md).
+- A fix that customers need before the next planned release ships as a patch release with a GitHub security advisory; customer upgrade steps are in [`docs/guides/secure/container-vulnerabilities.md`](docs/guides/secure/container-vulnerabilities.md).
 
 ## Container Image Vulnerabilities
 
@@ -79,9 +79,3 @@ Honua's current operator-facing security guidance lives in:
 - `docs/guides/deploy/kubernetes.md`
 
 These documents define the shared-responsibility model for TLS termination, WAF/rate limiting, identity configuration, managed database usage, and production deployment expectations.
-
-## Code-scanning Remediation Notes
-
-Periodic remediation passes against the GitHub Code Scanning backlog (Trivy / CodeQL / Hadolint) are documented under `docs/internal/security/`. Each note records refreshed image digests, dismissed findings with rationale, and findings inherited from upstream base images.
-
-- [`docs/internal/security/code-scanning-2026-Q2-remediation.md`](docs/internal/security/code-scanning-2026-Q2-remediation.md) — 2026 Q2 backlog reduction (issue [#757](https://github.com/honua-io/honua-server/issues/757))

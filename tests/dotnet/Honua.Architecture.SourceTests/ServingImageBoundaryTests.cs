@@ -375,11 +375,6 @@ public sealed class ServingImageBoundaryTests
             "mutable latest tags must only be collected inside the GA guard");
         publicationIndex.Should().BeGreaterThan(latestTagIndex);
         workflow[gaGuardIndex..publicationIndex].Should().Contain(":latest-jit\"");
-
-        var documentation = File.ReadAllText(
-            Path.Join(repositoryRoot, "docs/internal/contributor/release-bundle.md"));
-        documentation.Should().Contain("It advances `latest` and `latest-jit` only");
-        documentation.Should().Contain("preview and RC promotions do not move the stable tags");
     }
 
     [ArchitectureTest]

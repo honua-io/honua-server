@@ -3,7 +3,7 @@
 This directory contains the Playwright-based browser compatibility suites used by
 the JavaScript certification lane.
 
-Canonical contributor documentation: [testing-javascript.md](../../docs/internal/contributor/testing-javascript.md).
+Browser and JavaScript client tests run via Playwright and Vitest from this directory (`npm ci && npm test`).
 
 Quick start:
 
