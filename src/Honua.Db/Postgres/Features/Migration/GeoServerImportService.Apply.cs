@@ -238,7 +238,13 @@ internal sealed partial class GeoServerImportService
             }
 
             return await ApplyLayerGroupCatalogStepAsync(
-                    new LayerGroupCatalogStepContext(step, layerGroupsById, filteredResources.Layers, request),
+                    new LayerGroupCatalogStepContext
+                    {
+                        Step = step,
+                        LayerGroupsById = layerGroupsById,
+                        Layers = filteredResources.Layers,
+                        Request = request
+                    },
                     cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -1060,17 +1066,22 @@ internal sealed partial class GeoServerImportService
             $"Catalog write for {kind} '{sourceId}' rejected: source workspace '{workspaceName}' is outside the requested workspace scope (issue #1098).");
     }
 
-    private sealed record LayerGroupCatalogStepContext(
-        MigrationApplyPlanStep Step,
-        Dictionary<string, GeoServerLayerGroupInfo> LayerGroupsById,
-        GeoServerLayerInfo[] Layers,
-        GeoServerImportRequest Request);
+    private sealed record LayerGroupCatalogStepContext
+    {
+        public required MigrationApplyPlanStep Step { get; init; }
+        public required Dictionary<string, GeoServerLayerGroupInfo> LayerGroupsById { get; init; }
+        public required GeoServerLayerInfo[] Layers { get; init; }
+        public required GeoServerImportRequest Request { get; init; }
+    }
 
     private async Task<MigrationApplyExecutionStepResult> ApplyLayerGroupCatalogStepAsync(
         LayerGroupCatalogStepContext context,
         CancellationToken cancellationToken)
     {
-        var (step, layerGroupsById, layers, request) = context;
+        var step = context.Step;
+        var layerGroupsById = context.LayerGroupsById;
+        var layers = context.Layers;
+        var request = context.Request;
         if (!layerGroupsById.TryGetValue(step.SourceId, out var layerGroup))
         {
             return CreateExecutionStepResult(
