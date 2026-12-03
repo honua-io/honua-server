@@ -443,13 +443,15 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 : BuildLayerFields(selectedColumns, primaryKeyColumn!, geometryColumn, request.FieldDomains),
             selectedColumns,
             PublishFieldTypePolicy.ForPublish(request, primaryKeyColumn?.Name));
-        if (!isManagedStore)
+        if (!isManagedStore || request.CreateEditableCopy)
         {
             fields = WithExpressibleFieldNames(fields, primaryKeyColumn!.Name);
         }
-        var attributeColumns = isManagedStore && !request.CreateEditableCopy
-            ? SelectManagedAttributeColumns(selectedColumns, primaryKeyColumn, geometryColumn)
-            : selectedColumns;
+        var snapshotAttributes = SnapshotAttributesFor(
+            isManagedStore && !request.CreateEditableCopy
+                ? SelectManagedAttributeColumns(selectedColumns, primaryKeyColumn, geometryColumn)
+                : selectedColumns,
+            fields);
 
         var managedSchema = request.CreateEditableCopy
             ? await ValidateManagedCopyTargetAsync(connection, fields, managedCopyTarget!, cancellationToken).ConfigureAwait(false)
@@ -577,7 +579,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                     effectiveTable,
                     geometryColumn,
                     srid,
-                    attributeColumns,
+                    snapshotAttributes,
                     storage.IsManagedStore ? storage.Schema : null,
                     cancellationToken);
                 Log.LayerMaterialized(_logger, layerId, materializedCount);

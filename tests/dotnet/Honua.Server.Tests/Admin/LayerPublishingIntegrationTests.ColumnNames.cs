@@ -23,13 +23,86 @@ public sealed partial class LayerPublishingIntegrationTests
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
     public async Task PublishSourceTable_ColumnNamesThatAreNotIdentifiers_AreReadFilteredAndSorted()
     {
-        var layer = await PublishCensusColumnsLayerAsync();
+        var layer = await PublishCensusColumnsLayerAsync(CensusLayerRequest());
 
         using var metadata = await GetJsonAsync($"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}?f=json");
         var aliases = metadata.RootElement.GetProperty("fields").EnumerateArray()
             .ToDictionary(field => field.GetProperty("name").GetString()!, field => field.GetProperty("alias").GetString());
         aliases.Should().Contain("Zip_Code", "Zip Code").And.Contain("_2020_pop", "2020_pop").And.Contain("pop_density", "pop-density");
 
+        await AssertCensusColumnsAreFilteredAndSortedAsync(layer);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Operation(Operations.Query)]
+    [Protocol(TestProtocols.Admin, TestProtocols.FeatureServer, TestProtocols.OgcApiFeatures)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task PublishEditableCopy_ColumnNamesThatAreNotIdentifiers_AreReadFilteredAndSorted()
+    {
+        var request = JsonSerializer.SerializeToNode(CensusLayerRequest(), _jsonOptions)!;
+        request["createEditableCopy"] = true;
+
+        var layer = await PublishCensusColumnsLayerAsync(request.Deserialize<PublishLayerRequest>(_jsonOptions)!);
+
+        await AssertCensusColumnsAreFilteredAndSortedAsync(layer);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Operation(Operations.Update)]
+    [Protocol(TestProtocols.Admin)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers/{storageLayerId}/features/refresh")]
+    public async Task RefreshSnapshot_ColumnNamesThatAreNotIdentifiers_KeepThePublishedFieldNames()
+    {
+        var layer = await PublishCensusColumnsLayerAsync(CensusLayerRequest());
+        string[] publishedNames = ["Zip_Code", "_2020_pop", "pop_density"];
+        (await GetSnapshotAttributeNamesAsync(layer.StorageLayerId)).Should().Contain(publishedNames).And.NotContain("Zip Code");
+
+        using var refresh = await _client.PostAsync(
+            $"/api/v1/admin/connections/{_connectionId}/layers/{layer.StorageLayerId}/features/refresh", content: null);
+        refresh.StatusCode.Should().Be(HttpStatusCode.OK, await refresh.Content.ReadAsStringAsync());
+
+        (await GetSnapshotAttributeNamesAsync(layer.StorageLayerId)).Should().Contain(publishedNames).And.NotContain("Zip Code");
+    }
+
+    private sealed record CensusQuery(string Path, string ValuesMember);
+
+    private PublishLayerRequest CensusLayerRequest() => new()
+    {
+        Schema = _schema,
+        Table = _tableName,
+        LayerName = "Census columns",
+        ServiceName = _serviceName,
+        GeometryColumn = "geom",
+        GeometryType = "Point",
+        Srid = 4326,
+        PrimaryKey = "id",
+        Enabled = true
+    };
+
+    private async Task<PublishedLayerSummary> PublishCensusColumnsLayerAsync(PublishLayerRequest request)
+    {
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
+            ALTER TABLE public.{_tableName}
+                ADD COLUMN "Zip Code" TEXT,
+                ADD COLUMN "2020_pop" INTEGER,
+                ADD COLUMN "pop-density" DOUBLE PRECISION;
+            UPDATE public.{_tableName} SET "Zip Code" = '96813', "2020_pop" = 500, "pop-density" = 1.5;
+            INSERT INTO public.{_tableName} (name, population, geom, "Zip Code", "2020_pop", "pop-density")
+            VALUES ('Second', 2, ST_SetSRID(ST_Point(2, 2), 4326), '96815', 900, 3.25),
+                   ('Third', 3, ST_SetSRID(ST_Point(3, 3), 4326), '96701', 700, 2.5);
+            """);
+        var layer = await PublishLayerAsync(request);
+        TrackPublishedLayer(layer);
+        return layer;
+    }
+
+    private async Task AssertCensusColumnsAreFilteredAndSortedAsync(PublishedLayerSummary layer)
+    {
         var rows = await GetCensusRowsAsync(new CensusQuery(
             $"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}/query?f=json"
                 + "&where=Zip_Code%20IN%20('96813','96815')&outFields=Zip_Code,_2020_pop,pop_density&orderByFields=_2020_pop%20DESC",
@@ -43,34 +116,20 @@ public sealed partial class LayerPublishingIntegrationTests
         properties.Should().Equal(("96815", 900, 3.25), ("96701", 700, 2.5));
     }
 
-    private sealed record CensusQuery(string Path, string ValuesMember);
-
-    private async Task<PublishedLayerSummary> PublishCensusColumnsLayerAsync()
+    private async Task<List<string>> GetSnapshotAttributeNamesAsync(int layerId)
     {
-        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
-            ALTER TABLE public.{_tableName}
-                ADD COLUMN "Zip Code" TEXT,
-                ADD COLUMN "2020_pop" INTEGER,
-                ADD COLUMN "pop-density" DOUBLE PRECISION;
-            UPDATE public.{_tableName} SET "Zip Code" = '96813', "2020_pop" = 500, "pop-density" = 1.5;
-            INSERT INTO public.{_tableName} (name, population, geom, "Zip Code", "2020_pop", "pop-density")
-            VALUES ('Second', 2, ST_SetSRID(ST_Point(2, 2), 4326), '96815', 900, 3.25),
-                   ('Third', 3, ST_SetSRID(ST_Point(3, 3), 4326), '96701', 700, 2.5);
-            """);
-        var layer = await PublishLayerAsync(new PublishLayerRequest
+        await using var connection = await _fixture.Postgres.GetConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT DISTINCT jsonb_object_keys(attributes) FROM features WHERE layer_id = @layerId;";
+        command.Parameters.AddWithValue("layerId", layerId);
+        await using var reader = await command.ExecuteReaderAsync();
+        var names = new List<string>();
+        while (await reader.ReadAsync())
         {
-            Schema = _schema,
-            Table = _tableName,
-            LayerName = "Census columns",
-            ServiceName = _serviceName,
-            GeometryColumn = "geom",
-            GeometryType = "Point",
-            Srid = 4326,
-            PrimaryKey = "id",
-            Enabled = true
-        });
-        TrackPublishedLayer(layer);
-        return layer;
+            names.Add(reader.GetString(0));
+        }
+
+        return names;
     }
 
     private async Task<(string?, int, double)[]> GetCensusRowsAsync(CensusQuery query)
