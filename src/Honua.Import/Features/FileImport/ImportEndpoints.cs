@@ -719,6 +719,7 @@ internal static partial class ImportEndpoints
                 TargetSchema = request.TargetSchema,
                 SourceSrid = request.SourceSrid,
                 SourceLayer = request.SourceLayer,
+                CsvOptions = request.CsvEncoding is null ? null : new CsvImportOptions { Encoding = request.CsvEncoding },
                 DatumTransformationWkid = request.DatumTransformationWkid,
                 DatumTransformationName = request.DatumTransformationName,
                 CoordinateEpoch = request.CoordinateEpoch,
@@ -1126,6 +1127,7 @@ internal static partial class ImportEndpoints
                 UploadId = NormalizeOptionalOperationId(fields, "UploadId"),
                 SourceSrid = ParseOptionalSrid(fields, "SourceSrid"),
                 SourceLayer = fields.GetValueOrDefault("SourceLayer") is { Length: > 0 } layer ? layer.Trim() : null,
+                CsvEncoding = NormalizeOptionalField(fields, "Encoding"),
                 TargetSrid = ParseOptionalSrid(fields, "TargetSrid"),
                 DatumTransformationWkid = ParseDatumTransformationWkid(fields),
                 DatumTransformationName = fields.GetValueOrDefault("DatumTransformationName"),
@@ -1806,6 +1808,7 @@ internal sealed record ImportExecutionRequest
     public string? TargetSchema { get; init; }
     public int? SourceSrid { get; init; }
     public string? SourceLayer { get; init; }
+    public string? CsvEncoding { get; init; }
     public int? DatumTransformationWkid { get; init; }
     public string? DatumTransformationName { get; init; }
     public double? CoordinateEpoch { get; init; }

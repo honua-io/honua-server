@@ -372,7 +372,7 @@ public sealed partial class GPServerDurableRuntimeTests(WebAppFixture featureSch
             measure.GetProperty("type").GetString().Should().Be("MeasureResult");
             measure.GetProperty("processId").GetString().Should().Be("geometry.area");
             measure.GetProperty("measure").GetString().Should().Be("area");
-            measure.GetProperty("unit").GetString().Should().Be("input-crs-units-squared");
+            measure.GetProperty("unit").GetString().Should().Be("square-meters");
             measure.GetProperty("inputSrid").GetInt32().Should().Be(3857);
             measure.GetProperty("inputGeometryType").GetString().Should().Be("Polygon");
         }

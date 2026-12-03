@@ -164,7 +164,7 @@ internal static class NAServerMetadata
                 document["directionsLanguage"] = "en";
                 document["directionsSupportedLanguages"] = new JsonArray("en");
                 document["directionsStyleNames"] = new JsonArray("NA Desktop", "NA Navigation");
-                document["directionsLengthUnits"] = "esriNAUKilometers";
+                document["directionsLengthUnits"] = NAServerLengthUnit.DefaultDirections.EsriName;
                 document["directionsTimeAttribute"] = TimeAttributeName;
                 document["findBestSequence"] = false;
                 document["preserveFirstStop"] = true;
@@ -488,7 +488,7 @@ internal static class NAServerMetadata
 
         return new JsonArray(
             Attribute(TimeAttributeName, "Minutes", "esriNAUMinutes"),
-            Attribute(DistanceAttributeName, "Kilometers", "esriNAUKilometers"));
+            Attribute(DistanceAttributeName, "Kilometers", NAServerLengthUnit.NetworkDistance.EsriName));
     }
 
     private static JsonArray BuildNetworkClasses(string layerName)
