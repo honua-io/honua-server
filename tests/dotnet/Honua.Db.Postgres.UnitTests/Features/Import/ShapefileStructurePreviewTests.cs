@@ -14,6 +14,7 @@ public sealed class ShapefileStructurePreviewTests
 {
     private const int PartCountOffset = 8 + 36;
     private const int PointCountOffset = 8 + 40;
+    private const int FirstPartOffset = 8 + 44;
 
     [UnitTheory]
     [Operation(Operations.Import)]
@@ -96,6 +97,29 @@ public sealed class ShapefileStructurePreviewTests
         shapefile.Shapes[1] = ShapefileTestFiles.PolygonRecord([(0, 0), (0, 1), (1, 1), (0, 0)]);
 
         (await PreviewFailureAsync(shapefile.Build())).WithMessage("*record 2 holds a Polygon*declares Point*");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public async Task PreviewFileAsync_PartOffsetBeyondThePoints_FailsBeforeReading()
+    {
+        var files = Square().Build();
+        BinaryPrimitives.WriteInt32LittleEndian(files[".shp"].AsSpan(100 + FirstPartOffset), 1_000_000);
+
+        (await PreviewFailureAsync(files)).WithMessage("*record 1 has part offsets outside its 5 points*");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public async Task PreviewFileAsync_DbfPaddedAfterItsEndMarker_Previews()
+    {
+        var files = ShapefileTestFiles.Points(3).Build();
+        files[".dbf"] = [.. files[".dbf"], .. new byte[200]];
+        await using var zip = ShapefileTestFiles.Zip(files);
+
+        var preview = await PreviewImportServiceFactory.Create().PreviewFileAsync(zip, "data.zip");
+
+        preview.SampleProperties.Values.Should().Contain("Name0000");
     }
 
     [UnitTest]

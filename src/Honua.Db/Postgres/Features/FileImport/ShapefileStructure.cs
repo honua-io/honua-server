@@ -3,12 +3,15 @@
 
 using System.Buffers.Binary;
 using System.Collections.Frozen;
+using System.Text;
+using NetTopologySuite.Geometries;
 
 namespace Honua.Db.Postgres.Features.FileImport;
 
 // The shapefile library sizes its buffers from the counts in each record header, so a few hundred bytes can
 // claim gigabytes. Every record's declared size, part count and point count is checked against the bytes the
-// file holds before the library reads it, and the .shp, .shx and .dbf must agree on the number of records.
+// file holds before the library reads it, part offsets must lie within the record's points, and the .shp, .shx
+// and .dbf must agree on the number of records.
 internal sealed class ShapefileStructure
 {
     private const int MainHeaderLength = 100;
@@ -36,24 +39,29 @@ internal sealed class ShapefileStructure
         [31] = "MultiPatch"
     }.ToFrozenDictionary();
 
-    private readonly List<bool> _recordHasCoordinates;
+    private readonly string _shpPath;
+    private readonly List<RecordEntry> _records;
 
-    private ShapefileStructure(List<bool> recordHasCoordinates, DbfStructure dbf)
+    private ShapefileStructure(string shpPath, List<RecordEntry> records, DbfStructure dbf)
     {
-        _recordHasCoordinates = recordHasCoordinates;
+        _shpPath = shpPath;
+        _records = records;
         Dbf = dbf;
     }
 
     public DbfStructure Dbf { get; }
 
     public bool RecordHasCoordinates(int recordIndex)
-        => recordIndex < _recordHasCoordinates.Count && _recordHasCoordinates[recordIndex];
+        => recordIndex < _records.Count && _records[recordIndex].HasCoordinates;
 
-    public static ShapefileStructure Validate(string shpPath)
+    public IReadOnlyList<Coordinate[]> ReadRings(int recordIndex)
+        => recordIndex < _records.Count ? ShapefileRings.Read(_shpPath, _records[recordIndex].ContentOffset) : [];
+
+    public static ShapefileStructure Validate(string shpPath, Encoding encoding)
     {
         var records = ReadShapeRecords(shpPath);
         ValidateIndex(Path.ChangeExtension(shpPath, ".shx"), records.Count);
-        var dbf = DbfStructure.Read(Path.ChangeExtension(shpPath, ".dbf"));
+        var dbf = DbfStructure.Read(Path.ChangeExtension(shpPath, ".dbf"), encoding);
         if (dbf.RecordCount != records.Count)
         {
             throw new InvalidDataException(
@@ -61,23 +69,34 @@ internal sealed class ShapefileStructure
                 + $"{dbf.RecordCount:N0} attribute records. Export the shapefile again so all its files come from the same save.");
         }
 
-        return new ShapefileStructure(records, dbf);
+        return new ShapefileStructure(shpPath, records, dbf);
     }
 
-    private static List<bool> ReadShapeRecords(string shpPath)
+    private static List<RecordEntry> ReadShapeRecords(string shpPath)
     {
         using var shp = new FileStream(shpPath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan);
         var fileShapeType = ReadMainHeader(shp);
-        var records = new List<bool>();
+        var records = new List<RecordEntry>();
         var head = new byte[RecordHeadLength];
         while (shp.Position < shp.Length)
         {
+            var contentOffset = shp.Position + RecordHeaderLength;
             var record = ReadRecordHead(shp, records.Count + 1, head);
-            records.Add(ValidateRecord(record, fileShapeType));
-            shp.Position += record.ContentLength - Math.Min(record.ContentLength, RecordHeadLength);
+            records.Add(new RecordEntry(contentOffset, ValidateRecord(record, fileShapeType)));
+            ValidatePartStarts(shp, record);
+            shp.Position = contentOffset + record.ContentLength;
         }
 
         return records;
+    }
+
+    private static void ValidatePartStarts(FileStream shp, ShapeRecord record)
+    {
+        if (record.Parts > 0 && ShapefileRings.ReadPartStarts(shp, record.Parts, record.Points) is null)
+        {
+            throw new InvalidDataException(
+                $"The .shp file is damaged: record {record.Number:N0} has part offsets outside its {record.Points:N0} points.");
+        }
     }
 
     private static int ReadMainHeader(FileStream shp)
@@ -168,6 +187,8 @@ internal sealed class ShapefileStructure
     private static InvalidDataException Incomplete(int recordNumber)
         => new($"The .shp file is incomplete: record {recordNumber:N0} is cut off. The file may have been cut off during copy.");
 
+    private readonly record struct RecordEntry(long ContentOffset, bool HasCoordinates);
+
     private readonly record struct ShapeRecord(int Number, int ShapeType, long ContentLength)
     {
         public int Parts { get; init; }
@@ -199,7 +220,9 @@ internal sealed class ShapefileStructure
             };
         }
 
-        public long RequiredContentLength() => ShapeType switch
+        private long ZSectionLength => ShapeType is 11 ? 8 : ShapeType is 13 or 15 or 18 or 31 ? 16 + (8L * Points) : 0;
+
+        public long RequiredContentLength() => ZSectionLength + ShapeType switch
         {
             NullShape => 4,
             1 or 11 or 21 => 20,
