@@ -995,19 +995,10 @@ internal sealed partial class FeatureServerQueryHandler(
                 && !validatedParams.ReturnDistance
                 && !hasUnknownRequestedFields
                 && !validatedParams.ReturnDistinctValues);
-
-            var fileRequest = new UnpagedFileRequest
+            var fileRequest = new UnpagedFileRequest { Layer = queryLayer, ServiceId = serviceId, Query = query, RequestedParams = queryParams, Format = format };
+            if (await RefuseUnpagedFileAsync(context, fileRequest, cancellationToken).ConfigureAwait(false) is { } refusedFile)
             {
-                Layer = queryLayer,
-                ServiceId = serviceId,
-                Query = query,
-                RequestedParams = queryParams,
-                Format = format
-            };
-            var truncation = await FindUnpagedFileTruncationAsync(fileRequest, cancellationToken).ConfigureAwait(false);
-            if (truncation is not null)
-            {
-                return StandardErrorHelpers.CreateBadRequest(context, "Result exceeds one page", [truncation]);
+                return refusedFile;
             }
 
             if (!useStreaming)
@@ -1210,9 +1201,9 @@ internal sealed partial class FeatureServerQueryHandler(
                         offset: providerAppliesDistinct ? null : query.Offset,
                         limit: query.Limit,
                         scanTruncated: distinctScanTruncated);
-                    if (FindDistinctFileTruncation(fileRequest, result) is { } distinctTruncation)
+                    if (RefuseDistinctFile(context, fileRequest, result) is { } refusedDistinctFile)
                     {
-                        return StandardErrorHelpers.CreateBadRequest(context, "Result exceeds one page", [distinctTruncation]);
+                        return refusedDistinctFile;
                     }
                 }
 

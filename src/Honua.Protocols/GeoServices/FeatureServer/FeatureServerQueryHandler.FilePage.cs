@@ -4,6 +4,7 @@
 using System.Collections.Frozen;
 using System.Globalization;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Infrastructure.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Microsoft.AspNetCore.Http;
@@ -25,6 +26,20 @@ internal sealed partial class FeatureServerQueryHandler
         public required QueryParameters RequestedParams { get; init; }
         public required string Format { get; init; }
     }
+
+    private async Task<IResult?> RefuseUnpagedFileAsync(
+        HttpContext context,
+        UnpagedFileRequest request,
+        CancellationToken cancellationToken)
+        => await FindUnpagedFileTruncationAsync(request, cancellationToken).ConfigureAwait(false) is { } truncation
+            ? TruncatedFileResult(context, truncation)
+            : null;
+
+    private static IResult? RefuseDistinctFile(HttpContext context, UnpagedFileRequest request, QueryResult<Feature> distinctPage)
+        => FindDistinctFileTruncation(request, distinctPage) is { } truncation ? TruncatedFileResult(context, truncation) : null;
+
+    private static IResult TruncatedFileResult(HttpContext context, string truncation)
+        => StandardErrorHelpers.CreateBadRequest(context, "Result exceeds one page", [truncation]);
 
     private async Task<string?> FindUnpagedFileTruncationAsync(
         UnpagedFileRequest request,
