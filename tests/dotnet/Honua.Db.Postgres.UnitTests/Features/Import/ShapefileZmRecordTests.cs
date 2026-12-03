@@ -78,12 +78,12 @@ public sealed class ShapefileZmRecordTests
         WriteXy(record, shapeType, points);
         if (HasZ(shapeType))
         {
-            WriteOrdinates(record, shapeType, points.Length, Elevation);
+            WriteOrdinates(record, shapeType, Elevation);
         }
 
         for (var section = 0; section < measureSections; section++)
         {
-            WriteOrdinates(record, shapeType, points.Length, 3);
+            WriteOrdinates(record, shapeType, 3);
         }
 
         return record.ToArray();
@@ -112,14 +112,14 @@ public sealed class ShapefileZmRecordTests
         }
     }
 
-    private static void WriteOrdinates(MemoryStream record, int shapeType, int pointCount, double value)
+    private static void WriteOrdinates(MemoryStream record, int shapeType, double value)
     {
         if (shapeType is not (11 or 21))
         {
             WriteDoubles(record, value, value);
         }
 
-        WriteDoubles(record, Enumerable.Repeat(value, pointCount).ToArray());
+        WriteDoubles(record, Enumerable.Repeat(value, PointCount(shapeType)).ToArray());
     }
 
     private static void Write(MemoryStream stream, int value)
