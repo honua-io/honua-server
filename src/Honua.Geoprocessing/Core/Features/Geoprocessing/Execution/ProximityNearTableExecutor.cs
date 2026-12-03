@@ -24,6 +24,7 @@ internal sealed class ProximityNearTableExecutor(
         var opts = _options.CurrentValue;
         var nearLayer = await OverlayExecutorSupport.ReadLayerAsync(
             inputs, "near", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
+        OverlayExecutorSupport.AlignToInputSrid(nearLayer, source);
         var nearIdField = inputs.GetOrDefault("nearIdField", string.Empty);
         var inputIdField = inputs.GetOrDefault("inputIdField", string.Empty);
         var searchRadius = ProximityNearSupport.ReadSearchRadius(inputs);

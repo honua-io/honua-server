@@ -27,6 +27,7 @@ internal sealed class OverlayIntersectExecutor(
         var opts = _options.CurrentValue;
         var overlayLayer = await OverlayExecutorSupport.ReadLayerAsync(
             inputs, "overlay", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
+        OverlayExecutorSupport.AlignToInputSrid(overlayLayer, source);
         var index = BuildIndex(overlayLayer, cancellationToken);
 
         var output = new List<IFeature>();

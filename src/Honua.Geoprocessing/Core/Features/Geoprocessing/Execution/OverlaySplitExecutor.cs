@@ -31,6 +31,7 @@ internal sealed class OverlaySplitExecutor(
         {
             var splitLayer = await OverlayExecutorSupport.ReadLayerAsync(
                 inputs, "split", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
+            OverlayExecutorSupport.AlignToInputSrid(splitLayer, source);
             return SplitByFeatures(source, splitLayer, splitField, cancellationToken);
         }
 

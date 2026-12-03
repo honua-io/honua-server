@@ -24,6 +24,7 @@ internal sealed class OverlayMergeExecutor(
         var opts = _options.CurrentValue;
         var mergeLayer = await OverlayExecutorSupport.ReadLayerAsync(
             inputs, "merge", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
+        OverlayExecutorSupport.AlignToInputSrid(mergeLayer, source);
 
         var output = new List<IFeature>(source.Count + mergeLayer.Count);
         foreach (var feature in source)
