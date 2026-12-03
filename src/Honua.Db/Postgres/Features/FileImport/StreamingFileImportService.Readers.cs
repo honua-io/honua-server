@@ -29,15 +29,16 @@ internal sealed partial class StreamingFileImportService
         ["yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", "yyyy-MM-dd'T'HH:mm:ssK"];
 
     private static async IAsyncEnumerable<IFeature> ReadShapefileStreamingAsync(
-        string shapefilePath,
+        ShapefileScratch shapefile,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var options = new ShapefileReaderOptions
         {
-            GeometryBuilderMode = GeometryBuilderMode.QuickFixInvalidShapes
+            GeometryBuilderMode = GeometryBuilderMode.QuickFixInvalidShapes,
+            Encoding = shapefile.TextEncoding.Encoding
         };
 
-        using var reader = Shapefile.OpenRead(shapefilePath, options);
+        using var reader = Shapefile.OpenRead(shapefile.ShpPath, options);
         var recordIndex = 0;
 
         while (reader.Read(out var deleted, out var feature))

@@ -15,7 +15,11 @@ using NpgsqlTypes;
 
 namespace Honua.Db.Postgres.Features.Metadata;
 
-internal sealed partial class PostgresMetadataV2GraphStore : IMetadataV2GraphStore, IMetadataV2GraphRevisionStager, IMetadataV2GraphWriteBaseReader, IMetadataV2GraphRevisionProbe
+internal sealed partial class PostgresMetadataV2GraphStore
+    : IMetadataV2GraphStore,
+      IMetadataV2GraphRevisionStager,
+      IMetadataV2GraphWriteBaseReader,
+      ITransactionalMetadataV2GraphStore
 {
     // Shared with schema-coupled metadata publishers such as the demo STAC seed.
     // The environment hash is the second key so unrelated environments can publish concurrently.
@@ -41,9 +45,12 @@ internal sealed partial class PostgresMetadataV2GraphStore : IMetadataV2GraphSto
     private readonly string _storageBindingsIdxTable;
     private readonly string _connectionsIdxTable;
     private MetadataV2GraphSnapshot? _cachedCurrent;
+    private DatabaseIdentity? _databaseIdentity;
 
     // Names the editor recorded in metadata_v2_field_history; without one the trigger records the publisher.
     public IMetadataActorProvider? ActorProvider { get; init; }
+
+    public IConfigurationGenerationRefresher? GenerationRefresher { get; init; }
 
     public PostgresMetadataV2GraphStore(
         IAdoNetDatabaseConnectionProvider connectionProvider,
@@ -220,13 +227,6 @@ internal sealed partial class PostgresMetadataV2GraphStore : IMetadataV2GraphSto
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(graph);
-        graph = MetadataV2EditingConsistency.RepairCanModify(graph);
-
-        var validation = MetadataV2GraphValidator.Validate(graph);
-        if (!validation.IsValid)
-        {
-            throw new MetadataV2GraphValidationException(validation.Errors);
-        }
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await VerifySchemaFloorAsync(connection, cancellationToken).ConfigureAwait(false);
@@ -236,50 +236,8 @@ internal sealed partial class PostgresMetadataV2GraphStore : IMetadataV2GraphSto
             .CaptureTransactionIdAsync(connection, transaction, cancellationToken)
             .ConfigureAwait(false);
 
-        // Lock before reading metadata_v2_current. FOR UPDATE cannot lock an absent bootstrap
-        // row, so the advisory lock is the authoritative serialization seam for both bootstrap
-        // and established environments. Every publisher uses this lock/order before touching
-        // the current pointer, preventing revision-1 overwrite and cross-writer deadlocks.
-        await AcquireEnvironmentWriteLockAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
-
-        var current = await ReadCurrentStateAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
-        if (expectedEtag is not null)
-        {
-            // A deployment without a v2 current row still returns an exact synthesized ETag:
-            // either a V1 compatibility graph or the empty graph. Recompute that bootstrap
-            // base after acquiring the authoritative environment lock so V1 catalog changes
-            // are detected just like a stale v2 pointer. No other non-null ETag is accepted
-            // without a v2 current.
-            var actualEtag = current?.Etag;
-            if (current is null)
-            {
-                var hasV1Catalog = await HasV1CatalogAsync(
-                    connection, transaction, cancellationToken).ConfigureAwait(false);
-                actualEtag = hasV1Catalog
-                    ? (await TryBuildCompatSnapshotFromV1CatalogAsync(
-                        connection, transaction, cancellationToken).ConfigureAwait(false))?.Etag
-                    : null;
-                actualEtag ??= BuildEmptySnapshot().Etag;
-            }
-
-            if (!string.Equals(actualEtag, expectedEtag, StringComparison.Ordinal))
-            {
-                throw new MetadataV2GraphConcurrencyException(
-                    $"Metadata v2 etag mismatch for environment '{_environment}': expected {expectedEtag} but found {actualEtag ?? "<none>"}.",
-                    expectedEtag,
-                    actualEtag);
-            }
-        }
-
-        MetadataV2GraphSnapshot snapshot;
-        try
-        {
-            snapshot = await PublishGraphAsync(transaction, graph, cancellationToken).ConfigureAwait(false);
-        }
-        catch (PostgresException ex) when (IsGlobalIdIntegrityFailure(ex))
-        {
-            throw new MetadataV2GlobalIdIntegrityException(ex);
-        }
+        var snapshot = await SaveInTransactionCoreAsync(transaction, new MetadataV2GraphWrite(graph, expectedEtag), cancellationToken)
+            .ConfigureAwait(false);
 
         var commitWasReconciled = false;
         try
@@ -288,10 +246,6 @@ internal sealed partial class PostgresMetadataV2GraphStore : IMetadataV2GraphSto
         }
         catch (FeatureEditCommitOutcomeUnknownException commitException)
         {
-            // SaveAsync is the mutation-receipt boundary for every graph writer. If PostgreSQL made
-            // this exact xid durable before the acknowledgement was lost, preserving the receipt lets
-            // the caller either commit its paired catalog transaction or compensate this graph write.
-            // A raw commit exception would leave the caller with no mutation identity and an orphan graph.
             var committed = await PostgresTransactionOutcomeObserver
                 .TryObserveCommitAsync(_connectionProvider, transactionId)
                 .ConfigureAwait(false);
@@ -319,10 +273,9 @@ internal sealed partial class PostgresMetadataV2GraphStore : IMetadataV2GraphSto
         _cachedCurrent = commitWasReconciled ? null : snapshot;
 
         // Drop this node's snapshot so its read surfaces observe the committed mutation immediately.
-        // Other nodes notice the new ETag at their next revision probe. This is the canonical catalog
-        // write, so every mutation path (admin publish, migration, import, release reconcilers)
-        // invalidates through here.
+        // Other tasks observe the new configuration_generation on their next background poll.
         _cacheInvalidator?.Invalidate(_environment);
+        await NotifyGenerationRefresherAsync(cancellationToken).ConfigureAwait(false);
 
         return snapshot;
     }
@@ -371,14 +324,11 @@ internal sealed partial class PostgresMetadataV2GraphStore : IMetadataV2GraphSto
             cancellationToken).ConfigureAwait(false);
         await UpsertCurrentAsync(connection, transaction, revision, target.Etag, cancellationToken).ConfigureAwait(false);
         await PruneSnapshotsAsync(connection, transaction, revision, cancellationToken).ConfigureAwait(false);
-        await NotifyRevisionAsync(
-            transaction,
-            MetadataV2RevisionNotification.ForActivation(target, new MetadataV2RevisionScope(_schemaName, _environment)),
-            cancellationToken).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
 
         _cachedCurrent = target;
         _cacheInvalidator?.Invalidate(_environment);
+        await NotifyGenerationRefresherAsync(cancellationToken).ConfigureAwait(false);
         return target;
     }
 
@@ -472,23 +422,17 @@ internal sealed partial class PostgresMetadataV2GraphStore : IMetadataV2GraphSto
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public async ValueTask<string?> GetCurrentEtagAsync(CancellationToken cancellationToken = default)
+    private async Task<MetadataV2GraphSnapshot?> TryLoadCurrentAsync(CancellationToken cancellationToken)
     {
-        var sql = $"SELECT etag FROM {_currentTable} WHERE environment = @environment";
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(sql, connection);
-        command.Parameters.AddWithValue("@environment", _environment);
-        try
-        {
-            return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
-        }
-        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedTable)
-        {
-            return null;
-        }
+        await VerifySchemaFloorAsync(connection, cancellationToken).ConfigureAwait(false);
+        return await TryLoadCurrentCoreAsync(connection, transaction: null, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<MetadataV2GraphSnapshot?> TryLoadCurrentAsync(CancellationToken cancellationToken)
+    private async Task<MetadataV2GraphSnapshot?> TryLoadCurrentCoreAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction? transaction,
+        CancellationToken cancellationToken)
     {
         var sql = $"""
             SELECT s.document, s.etag
@@ -496,9 +440,7 @@ internal sealed partial class PostgresMetadataV2GraphStore : IMetadataV2GraphSto
             JOIN {_snapshotsTable} s ON s.environment = c.environment AND s.revision = c.revision
             WHERE c.environment = @environment
             """;
-        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await VerifySchemaFloorAsync(connection, cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
         command.Parameters.AddWithValue("@environment", _environment);
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -510,6 +452,27 @@ internal sealed partial class PostgresMetadataV2GraphStore : IMetadataV2GraphSto
         var json = reader.GetString(0);
         var etag = reader.GetString(1);
         return MaterializeSnapshot(json, etag);
+    }
+
+    private async Task NotifyGenerationRefresherAsync(CancellationToken cancellationToken)
+    {
+        if (GenerationRefresher is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await GenerationRefresher.RefreshAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Caller cancelled after commit already succeeded.
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Commit already succeeded; the background poller will advance this task's generation on the next tick.
+        }
     }
 
     private Task VerifySchemaFloorAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
@@ -632,20 +595,6 @@ internal sealed partial class PostgresMetadataV2GraphStore : IMetadataV2GraphSto
         command.Parameters.AddWithValue("@revision", revision);
         command.Parameters.AddWithValue("@etag", etag);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-    }
-
-    private static async Task NotifyRevisionAsync(
-        NpgsqlTransaction transaction,
-        MetadataV2RevisionNotification notification,
-        CancellationToken cancellationToken)
-    {
-        await using var command = new NpgsqlCommand(
-            "SELECT pg_notify(@channel, @payload)",
-            transaction.Connection,
-            transaction);
-        _ = command.Parameters.AddWithValue("@channel", MetadataV2RevisionNotification.ChannelName);
-        _ = command.Parameters.AddWithValue("@payload", notification.FormatPayload());
-        _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task RefreshSidecarsAsync(

@@ -85,6 +85,8 @@ internal sealed partial class PostgreSqlLayerPublishingService(
     // the legacy throw-on-missing GetCurrentAsync behavior below.
     private readonly Features.Metadata.IMetadataV2GraphWriteBaseReader? _metadataWriteBaseReader =
         metadataGraphStore as Features.Metadata.IMetadataV2GraphWriteBaseReader;
+    private readonly Features.Metadata.ITransactionalMetadataV2GraphStore? _transactionalMetadataGraphStore =
+        metadataGraphStore as Features.Metadata.ITransactionalMetadataV2GraphStore;
     private readonly ILogger<PostgreSqlLayerPublishingService> _logger = logger;
     private readonly int _materializationTimeoutSeconds =
         (publishingOptions ?? new LayerPublishingOptions()).GetValidatedMaterializationTimeoutSeconds();
@@ -461,215 +463,213 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         // Reject a bad temporal column before any rows are copied; the graph projection resolves it again.
         _ = ResolveTemporalColumnForPublish(request.TemporalColumn, fields);
 
-        // Every physical-cursor page must observe the same source snapshot.
-        await using var transaction = await connection.BeginTransactionAsync(
-            System.Data.IsolationLevel.RepeatableRead, cancellationToken);
-        await ImportedDatasetSpatialMetadata.LockRelationAsync(connection, transaction, schema, table, cancellationToken);
-        var protectedTable = await ResolveTableInfoForValidationAsync(
-            connection, sourceLookup with { Transaction = transaction }, cancellationToken);
-        if (protectedTable is null || protectedTable.GeometryColumn != tableInfo.GeometryColumn ||
-            protectedTable.GeometryType != tableInfo.GeometryType || protectedTable.Srid != tableInfo.Srid ||
-            protectedTable.Columns.Count != columns.Count ||
-            !protectedTable.Columns.Zip(columns).All(pair => pair.First.Name == pair.Second.Name &&
-                pair.First.DataType == pair.Second.DataType && pair.First.IsNullable == pair.Second.IsNullable &&
-                pair.First.IsPrimaryKey == pair.Second.IsPrimaryKey && pair.First.MaxLength == pair.Second.MaxLength))
-        {
-            throw new LayerPublishingException(LayerPublishingErrorKind.Validation,
-                "Source schema changed while preparing publication; retry against the current source.");
-        }
-        var transactionId = await PostgresTransactionOutcomeObserver
-            .CaptureTransactionIdAsync(connection, transaction, cancellationToken)
-            .ConfigureAwait(false);
-
-        // One type from a mixed table publishes through its own view, so each type is its own layer.
         var sourceTable = table;
-        if (!isManagedStore && GeometryFamilyViewFor(validation, request.GeometryType) is { } familyView)
+        var initialGeometryType = geometryType;
+        for (var attempt = 1; ; attempt++)
         {
-            (table, geometryType) = await PrepareGeometryFamilyViewAsync(transaction, familyView, cancellationToken)
-                .ConfigureAwait(false);
-        }
-
-        await using var connectionLease = await AcquireConnectionPublishLeaseAsync(
-                transaction, request.ConnectionId, cancellationToken)
-            .ConfigureAwait(false);
-        var serviceCreated = await EnsureServiceAsync(connection, transaction, serviceName, srid, request.ConnectionId, cancellationToken);
-        await AcquireLayerPublishLockAsync(connection, transaction, schema, table, cancellationToken);
-
-        // A managed-store layer is an independent copy of the source rows, so the one-layer-
-        // per-source-table rule that protects source-backed layers does not apply to it.
-        if (!isManagedStore)
-        {
-            var existingLayerId = await FindExistingLayerAsync(connection, transaction, schema, table, cancellationToken);
-            if (existingLayerId.HasValue)
+            var effectiveTable = sourceTable;
+            var effectiveGeometryType = initialGeometryType;
+            try
             {
-                throw new LayerPublishingException(
-                    LayerPublishingErrorKind.Conflict,
-                    $"Layer already exists for table '{schema}.{table}'.",
-                    existingLayerId);
-            }
-        }
+                // Every physical-cursor page must observe the same source snapshot.
+                await using var transaction = await connection.BeginTransactionAsync(
+                    System.Data.IsolationLevel.RepeatableRead, cancellationToken);
+                await ImportedDatasetSpatialMetadata.LockRelationAsync(connection, transaction, schema, effectiveTable, cancellationToken);
+                var protectedTable = await ResolveTableInfoForValidationAsync(
+                    connection, sourceLookup with { Table = effectiveTable, Transaction = transaction }, cancellationToken);
+                if (protectedTable is null || protectedTable.GeometryColumn != tableInfo.GeometryColumn ||
+                    protectedTable.GeometryType != tableInfo.GeometryType || protectedTable.Srid != tableInfo.Srid ||
+                    protectedTable.Columns.Count != columns.Count ||
+                    !protectedTable.Columns.Zip(columns).All(pair => pair.First.Name == pair.Second.Name &&
+                        pair.First.DataType == pair.Second.DataType && pair.First.IsNullable == pair.Second.IsNullable &&
+                        pair.First.IsPrimaryKey == pair.Second.IsPrimaryKey && pair.First.MaxLength == pair.Second.MaxLength))
+                {
+                    throw new LayerPublishingException(LayerPublishingErrorKind.Validation,
+                        "Source schema changed while preparing publication; retry against the current source.");
+                }
 
-        var storage = isManagedStore
-            ? PublishedLayerStorage.ForManagedStore(
-                _configuredFeatureSchema
-                    ?? managedStoreIdentity?.Schema
-                    ?? await ResolveCanonicalFeaturesSchemaAsync(connection, transaction, cancellationToken).ConfigureAwait(false),
-                _configuredFeatureSchema,
-                srid)
-            : PublishedLayerStorage.ForSourceTable(schema, table, primaryKeyColumn!.Name, geometryColumn, storageSrid,
-                selectedColumns.Where(column => column.DataType.Equals("smallint", StringComparison.OrdinalIgnoreCase))
-                    .Select(column => column.Name).ToArray());
+                // One type from a mixed table publishes through its own view, so each type is its own layer.
+                if (!isManagedStore && GeometryFamilyViewFor(validation, request.GeometryType) is { } familyView)
+                {
+                    (effectiveTable, effectiveGeometryType) = await PrepareGeometryFamilyViewAsync(transaction, familyView, cancellationToken)
+                        .ConfigureAwait(false);
+                }
 
-        var storageCoordinateEpoch = await ResolveImportedStorageEpochAsync(
-            connection, transaction, request, schema, sourceTable, geometryColumn, storageSrid,
-            storage.StorageSrid, cancellationToken);
+                await using var connectionLease = await AcquireConnectionPublishLeaseAsync(
+                        transaction, request.ConnectionId, cancellationToken)
+                    .ConfigureAwait(false);
+                var serviceCreated = await EnsureServiceAsync(connection, transaction, serviceName, srid, request.ConnectionId, cancellationToken);
+                await AcquireLayerPublishLockAsync(connection, transaction, schema, effectiveTable, cancellationToken);
 
-        if (storage.IsManagedStore)
-        {
-            await VerifyManagedStoreConnectionAsync(connection, transaction, cancellationToken, managedStoreIdentity).ConfigureAwait(false);
-        }
+                // A managed-store layer is an independent copy of the source rows, so the one-layer-
+                // per-source-table rule that protects source-backed layers does not apply to it.
+                if (!isManagedStore)
+                {
+                    var existingLayerId = await FindExistingLayerAsync(connection, transaction, schema, effectiveTable, cancellationToken);
+                    if (existingLayerId.HasValue)
+                    {
+                        throw new LayerPublishingException(
+                            LayerPublishingErrorKind.Conflict,
+                            $"Layer already exists for table '{schema}.{effectiveTable}'.",
+                            existingLayerId);
+                    }
+                }
 
-        await EnsureLayerSequenceAsync(connection, transaction, cancellationToken);
+                var storage = isManagedStore
+                    ? PublishedLayerStorage.ForManagedStore(
+                        _configuredFeatureSchema
+                            ?? managedStoreIdentity?.Schema
+                            ?? await ResolveCanonicalFeaturesSchemaAsync(connection, transaction, cancellationToken).ConfigureAwait(false),
+                        _configuredFeatureSchema,
+                        srid)
+                    : PublishedLayerStorage.ForSourceTable(schema, effectiveTable, primaryKeyColumn!.Name, geometryColumn, storageSrid,
+                        selectedColumns.Where(column => column.DataType.Equals("smallint", StringComparison.OrdinalIgnoreCase))
+                            .Select(column => column.Name).ToArray());
 
-        var extent = await ReadLayerExtentAsync(
-                connection,
-                transaction,
-                schema,
-                table,
-                geometryColumn,
-                storageSrid,
-                managedLayerId: null,
-                cancellationToken)
-            .ConfigureAwait(false);
+                var storageCoordinateEpoch = await ResolveImportedStorageEpochAsync(
+                    connection, transaction, request, schema, sourceTable, geometryColumn, storageSrid,
+                    storage.StorageSrid, cancellationToken);
 
-        var layerId = await InsertLayerAsync(
-            connection,
-            transaction,
-            request.LayerName.Trim(),
-            request.Description,
-            storage.Schema,
-            storage.Table,
-            storage.PrimaryKeyColumn,
-            storage.GeometryColumn,
-            geometryType,
-            srid,
-            storage.StorageSrid,
-            extent,
-            request.Enabled,
-            storage.StorageOptionsJson,
-            cancellationToken);
+                if (storage.IsManagedStore)
+                {
+                    await VerifyManagedStoreConnectionAsync(connection, transaction, cancellationToken, managedStoreIdentity).ConfigureAwait(false);
+                }
 
-        await InsertFieldsAsync(connection, transaction, layerId, fields, cancellationToken);
+                await EnsureLayerSequenceAsync(connection, transaction, cancellationToken);
 
-        var globalIdIndex = ManagedGlobalIdIndexFor(storage, layerId, ResolveEditingForPublish(request, fields)?.GlobalIdField);
-        await SerializeGlobalIdPublishAsync(transaction, globalIdIndex, cancellationToken).ConfigureAwait(false);
-        var materializedCount = await MaterializeLayerFeaturesAsync(
-            connection,
-            transaction,
-            layerId,
-            schema,
-            table,
-            geometryColumn,
-            srid,
-            attributeColumns,
-            storage.IsManagedStore ? storage.Schema : null,
-            cancellationToken);
-        Log.LayerMaterialized(_logger, layerId, materializedCount);
+                var extent = await ReadLayerExtentAsync(
+                        connection,
+                        transaction,
+                        schema,
+                        effectiveTable,
+                        geometryColumn,
+                        storageSrid,
+                        managedLayerId: null,
+                        cancellationToken)
+                    .ConfigureAwait(false);
 
-        if (managedSchema is not null)
-        {
-            await PrepareManagedCopyAsync(connection, transaction, layerId, managedSchema, primaryKeyColumn!.Name,
-                srid, cancellationToken).ConfigureAwait(false);
-        }
-
-        await BuildManagedGlobalIdIndexAsync(transaction, globalIdIndex, cancellationToken).ConfigureAwait(false);
-
-        var refreshedExtent = await RefreshLayerExtentAsync(connection, transaction, layerId, cancellationToken);
-
-        await EnsureServiceLayerAsync(connection, transaction, serviceName, layerId, cancellationToken);
-        await UpdateServiceExtentAsync(connection, transaction, serviceName, cancellationToken);
-
-        // Project into the Metadata v2 graph BEFORE committing the layer transaction. The graph store uses
-        // its own connection/transaction, so it only needs the computed publish values (not the uncommitted
-        // layer row). Doing it first means a projection failure leaves the layer transaction uncommitted and
-        // rolled back on dispose â€” instead of committing an orphaned layer that then blocks re-publish with
-        // "Layer already exists". (Publish is atomic from the caller's perspective.)
-        MetadataV2GraphMutation? metadataMutation = null;
-        try
-        {
-            metadataMutation = await UpsertPublishedLayerMetadataV2Async(
-                    serviceName,
-                    request,
-                    layerId,
-                    storage,
-                    request.CreateEditableCopy ? primaryKeyColumn!.Name : storage.PrimaryKeyColumn,
-                    request.CreateEditableCopy ? geometryColumn : storage.GeometryColumn,
-                    geometryType,
+                var layerId = await InsertLayerAsync(
+                    connection,
+                    transaction,
+                    request.LayerName.Trim(),
+                    request.Description,
+                    storage.Schema,
+                    storage.Table,
+                    storage.PrimaryKeyColumn,
+                    storage.GeometryColumn,
+                    effectiveGeometryType,
                     srid,
-                    storageCoordinateEpoch,
-                    fields,
-                    refreshedExtent?.Extent,
-                    publicationCapabilities,
-                    publicationScope,
-                    requireExistingScopedService: !serviceCreated && publicationScope.Namespace is not null,
-                    cancellationToken)
-                .ConfigureAwait(false);
+                    storage.StorageSrid,
+                    extent,
+                    request.Enabled,
+                    storage.StorageOptionsJson,
+                    cancellationToken);
 
-            if (connectionLease is not null)
-            {
-                await connectionLease.VerifyAliveAsync(cancellationToken).ConfigureAwait(false);
+                await InsertFieldsAsync(connection, transaction, layerId, fields, cancellationToken);
+
+                var globalIdIndex = ManagedGlobalIdIndexFor(storage, layerId, ResolveEditingForPublish(request, fields)?.GlobalIdField);
+                await SerializeGlobalIdPublishAsync(transaction, globalIdIndex, cancellationToken).ConfigureAwait(false);
+                var materializedCount = await MaterializeLayerFeaturesAsync(
+                    connection,
+                    transaction,
+                    layerId,
+                    schema,
+                    effectiveTable,
+                    geometryColumn,
+                    srid,
+                    attributeColumns,
+                    storage.IsManagedStore ? storage.Schema : null,
+                    cancellationToken);
+                Log.LayerMaterialized(_logger, layerId, materializedCount);
+
+                if (managedSchema is not null)
+                {
+                    await PrepareManagedCopyAsync(connection, transaction, layerId, managedSchema, primaryKeyColumn!.Name,
+                        srid, cancellationToken).ConfigureAwait(false);
+                }
+
+                await BuildManagedGlobalIdIndexAsync(transaction, globalIdIndex, cancellationToken).ConfigureAwait(false);
+
+                var refreshedExtent = await RefreshLayerExtentAsync(connection, transaction, layerId, cancellationToken);
+
+                await EnsureServiceLayerAsync(connection, transaction, serviceName, layerId, cancellationToken);
+                await UpdateServiceExtentAsync(connection, transaction, serviceName, cancellationToken);
+
+                // Project into the Metadata v2 graph inside the SAME database transaction as the layer
+                // rows when the metadata store shares this database, so both commit or roll back atomically.
+                var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
+                    .ConfigureAwait(false);
+                var metadataMutation = await UpsertPublishedLayerMetadataV2Async(
+                        serviceName,
+                        request,
+                        layerId,
+                        storage,
+                        request.CreateEditableCopy ? primaryKeyColumn!.Name : storage.PrimaryKeyColumn,
+                        request.CreateEditableCopy ? geometryColumn : storage.GeometryColumn,
+                        effectiveGeometryType,
+                        srid,
+                        storageCoordinateEpoch,
+                        fields,
+                        refreshedExtent?.Extent,
+                        publicationCapabilities,
+                        publicationScope,
+                        requireExistingScopedService: !serviceCreated && publicationScope.Namespace is not null,
+                        sharedMetadataTransaction,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+
+                if (connectionLease is not null)
+                {
+                    await connectionLease.VerifyAliveAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                await FeatureDataAccess.CommitEditTransactionAsync(transaction, cancellationToken).ConfigureAwait(false);
+                await NotifyMetadataTransactionCommittedAsync(metadataMutation, cancellationToken).ConfigureAwait(false);
+
+                return new PublishedLayerSummary
+                {
+                    StorageLayerId = layerId,
+                    ServiceLayerIndex = metadataMutation?.ServiceLayerIndex,
+                    LayerName = request.LayerName.Trim(),
+                    Description = request.Description,
+                    License = request.SourceGovernance?.License,
+                    Attribution = request.SourceGovernance?.Attribution,
+                    Publisher = request.SourceGovernance?.Publisher,
+                    LicenseUrl = request.SourceGovernance?.EffectiveLicenseUrl,
+                    SourceUrl = request.SourceGovernance?.SourceUrl,
+                    Schema = storage.Schema,
+                    Table = storage.Table,
+                    GeometryType = effectiveGeometryType,
+                    Srid = srid,
+                    PrimaryKey = storage.PrimaryKeyColumn,
+                    FieldCount = fields.Count,
+                    Enabled = request.Enabled,
+                    ServiceName = serviceName,
+                    MetadataRevision = metadataMutation?.PersistedGraph.Revision,
+                    StorageMode = storage.IsManagedStore ? ManagedStorageModeName : SourceStorageModeName,
+                    Capabilities = publicationCapabilities
+                };
             }
-
-            await FeatureDataAccess.CommitEditTransactionAsync(transaction, cancellationToken).ConfigureAwait(false);
-        }
-        catch (FeatureEditCommitOutcomeUnknownException commitException) when (metadataMutation is not null)
-        {
-            // A dropped COMMIT acknowledgement does not prove rollback. PostgreSQL's xid status is
-            // the marker for this exact transaction, unlike an idempotent service-layer row that may
-            // have existed before it began.
-            var commitVisible = await PostgresTransactionOutcomeObserver
-                .TryObserveCommitAsync(connectionString, transactionId)
-                .ConfigureAwait(false);
-            if (commitVisible == false)
+            catch (MetadataV2GraphConcurrencyException) when (request.ExpectedMetadataRevision is not null)
             {
-                await CompensateMetadataV2MutationAsync(metadataMutation, commitException).ConfigureAwait(false);
-                throw;
+                throw LayerPublicationBaseChanged.Create();
             }
-
-            if (commitVisible is null)
+            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.SerializationFailure
+                && attempt < MetadataGraphConflictAttempts)
             {
-                throw;
+                // Any configuration write committed meanwhile can cause this, so a pinned publication
+                // retries too: the next attempt rechecks the pinned revision against a new snapshot.
+            }
+            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.SerializationFailure
+                && request.ExpectedMetadataRevision is not null)
+            {
+                throw LayerPublicationBaseChanged.Create();
+            }
+            catch (MetadataV2GraphConcurrencyException) when (attempt < MetadataGraphConflictAttempts)
+            {
+                // The single transaction rolled back cleanly; retry against the new snapshot.
             }
         }
-        catch (Exception commitException) when (metadataMutation is not null)
-        {
-            await CompensateMetadataV2MutationAsync(metadataMutation, commitException).ConfigureAwait(false);
-            throw;
-        }
-
-        return new PublishedLayerSummary
-        {
-            StorageLayerId = layerId,
-            ServiceLayerIndex = metadataMutation?.ServiceLayerIndex,
-            LayerName = request.LayerName.Trim(),
-            Description = request.Description,
-            License = request.SourceGovernance?.License,
-            Attribution = request.SourceGovernance?.Attribution,
-            Publisher = request.SourceGovernance?.Publisher,
-            LicenseUrl = request.SourceGovernance?.EffectiveLicenseUrl,
-            SourceUrl = request.SourceGovernance?.SourceUrl,
-            Schema = storage.Schema,
-            Table = storage.Table,
-            GeometryType = geometryType,
-            Srid = srid,
-            PrimaryKey = storage.PrimaryKeyColumn,
-            FieldCount = fields.Count,
-            Enabled = request.Enabled,
-            ServiceName = serviceName,
-            MetadataRevision = metadataMutation?.PersistedGraph.Revision,
-            StorageMode = storage.IsManagedStore ? ManagedStorageModeName : SourceStorageModeName,
-            Capabilities = publicationCapabilities
-        };
     }
 
     public Task<PublishedLayerSummary?> LinkExistingLayerToServiceAsync(
@@ -700,15 +700,15 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-        var transactionId = await PostgresTransactionOutcomeObserver
-            .CaptureTransactionIdAsync(connection, transaction, cancellationToken)
-            .ConfigureAwait(false);
 
         var storageScope = await ResolveLayerStorageScopeAsync(connection, transaction,
             new HashSet<int> { layerId }, connectionId, cancellationToken).ConfigureAwait(false);
         await ValidateTenantAccessAsync(normalizedService, new HashSet<int> { layerId }, storageScope, cancellationToken).ConfigureAwait(false);
 
-        var (linkGraph, _) = await LoadCurrentOrEmptyGraphAsync(cancellationToken).ConfigureAwait(false);
+        var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
+            .ConfigureAwait(false);
+        var (linkGraph, _) = await LoadCurrentOrEmptyGraphAsync(sharedMetadataTransaction, cancellationToken)
+            .ConfigureAwait(false);
         ValidateLegacyLinkScope(linkGraph, normalizedService, layerId, storageScope);
 
         var layer = await GetLayerSummaryByIdAsync(connection, transaction, layerId, cancellationToken)
@@ -731,44 +731,21 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             .ConfigureAwait(false);
 
         MetadataV2GraphMutation? metadataMutation = null;
-        try
+        if (linkedLayer is not null)
         {
-            if (linkedLayer is not null)
-            {
-                metadataMutation = await UpsertLinkedLayerMetadataV2Async(
-                        normalizedService,
-                        linkedLayer,
-                        storageScope, cancellationToken)
-                    .ConfigureAwait(false);
-                linkedLayer = HydrateSourceGovernance(
-                    linkedLayer,
-                    metadataMutation.PersistedGraph,
-                    normalizedService, storageScope);
-            }
-
-            await FeatureDataAccess.CommitEditTransactionAsync(transaction, cancellationToken).ConfigureAwait(false);
-        }
-        catch (FeatureEditCommitOutcomeUnknownException commitException) when (metadataMutation is not null)
-        {
-            var commitVisible = await PostgresTransactionOutcomeObserver
-                .TryObserveCommitAsync(connectionString, transactionId)
+            metadataMutation = await UpsertLinkedLayerMetadataV2Async(
+                    new LinkedLayerChange(normalizedService, linkedLayer, storageScope),
+                    sharedMetadataTransaction,
+                    cancellationToken)
                 .ConfigureAwait(false);
-            if (commitVisible == false)
-            {
-                await CompensateMetadataV2MutationAsync(metadataMutation, commitException).ConfigureAwait(false);
-                throw;
-            }
+            linkedLayer = HydrateSourceGovernance(
+                linkedLayer,
+                metadataMutation.PersistedGraph,
+                normalizedService, storageScope);
+        }
 
-            if (commitVisible is null)
-            {
-                throw;
-            }
-        }
-        catch (Exception commitException) when (metadataMutation is not null)
-        {
-            await CompensateMetadataV2MutationAsync(metadataMutation, commitException).ConfigureAwait(false);
-            throw;
-        }
+        await FeatureDataAccess.CommitEditTransactionAsync(transaction, cancellationToken).ConfigureAwait(false);
+        await NotifyMetadataTransactionCommittedAsync(metadataMutation, cancellationToken).ConfigureAwait(false);
 
         return linkedLayer;
     }
@@ -994,9 +971,6 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-        var transactionId = await PostgresTransactionOutcomeObserver
-            .CaptureTransactionIdAsync(connection, transaction, cancellationToken)
-            .ConfigureAwait(false);
 
         var storageScope = await ResolveLayerStorageScopeAsync(connection, transaction,
             new HashSet<int> { layerId }, connectionId, cancellationToken).ConfigureAwait(false);
@@ -1020,18 +994,15 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         layer = CloneWithEnabled(layer, enabled);
 
         await UpdateServiceExtentAsync(connection, transaction, normalizedService, cancellationToken);
-        var metadataMutation = await UpdateLayerLifecycleMetadataV2Async(
-                [layerId],
-                enabled,
-                storageScope, cancellationToken)
+        var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
             .ConfigureAwait(false);
-        await CommitLayerLifecycleTransactionAsync(
-                transaction,
-                connectionString,
-                transactionId,
-                metadataMutation,
+        var metadataMutation = await UpdateLayerLifecycleMetadataV2Async(
+                new LayerLifecycleChange([layerId], enabled, storageScope),
+                sharedMetadataTransaction,
                 cancellationToken)
             .ConfigureAwait(false);
+        await FeatureDataAccess.CommitEditTransactionAsync(transaction, cancellationToken).ConfigureAwait(false);
+        await NotifyMetadataTransactionCommittedAsync(metadataMutation, cancellationToken).ConfigureAwait(false);
         return layer;
     }
 
@@ -1057,9 +1028,6 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-        var transactionId = await PostgresTransactionOutcomeObserver
-            .CaptureTransactionIdAsync(connection, transaction, cancellationToken)
-            .ConfigureAwait(false);
         var layerIds = await ListServiceLayerIdsAsync(
                 connection,
                 transaction,
@@ -1095,53 +1063,16 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             .ConfigureAwait(false);
         var hydratedLayers = await HydrateSourceGovernanceAsync(layers, normalizedService, storageScope, cancellationToken)
             .ConfigureAwait(false);
-        var metadataMutation = await UpdateLayerLifecycleMetadataV2Async(
-                layerIds.ToHashSet(),
-                enabled,
-                storageScope, cancellationToken)
+        var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
             .ConfigureAwait(false);
-        await CommitLayerLifecycleTransactionAsync(
-                transaction,
-                connectionString,
-                transactionId,
-                metadataMutation,
+        var metadataMutation = await UpdateLayerLifecycleMetadataV2Async(
+                new LayerLifecycleChange(layerIds.ToHashSet(), enabled, storageScope),
+                sharedMetadataTransaction,
                 cancellationToken)
             .ConfigureAwait(false);
+        await FeatureDataAccess.CommitEditTransactionAsync(transaction, cancellationToken).ConfigureAwait(false);
+        await NotifyMetadataTransactionCommittedAsync(metadataMutation, cancellationToken).ConfigureAwait(false);
         return hydratedLayers;
-    }
-
-    private async Task CommitLayerLifecycleTransactionAsync(
-        NpgsqlTransaction transaction,
-        string connectionString,
-        string transactionId,
-        MetadataV2GraphMutation? metadataMutation,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            await FeatureDataAccess.CommitEditTransactionAsync(transaction, cancellationToken).ConfigureAwait(false);
-        }
-        catch (FeatureEditCommitOutcomeUnknownException commitException) when (metadataMutation is not null)
-        {
-            var commitVisible = await PostgresTransactionOutcomeObserver
-                .TryObserveCommitAsync(connectionString, transactionId)
-                .ConfigureAwait(false);
-            if (commitVisible == false)
-            {
-                await CompensateMetadataV2MutationAsync(metadataMutation, commitException).ConfigureAwait(false);
-                throw;
-            }
-
-            if (commitVisible is null)
-            {
-                throw;
-            }
-        }
-        catch (Exception commitException) when (metadataMutation is not null)
-        {
-            await CompensateMetadataV2MutationAsync(metadataMutation, commitException).ConfigureAwait(false);
-            throw;
-        }
     }
 
     public Task<LayerExtentRefreshResult?> RefreshLayerExtentsAsync(
@@ -1204,13 +1135,14 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         await UpdateServiceExtentAsync(connection, transaction, normalizedService, cancellationToken)
             .ConfigureAwait(false);
         await ValidateTenantAccessAsync(normalizedService, layerIds.ToHashSet(), storageScope, cancellationToken).ConfigureAwait(false);
-        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
 
-        // Mirror the recomputed extents into the canonical Metadata v2 graph so the
-        // FeatureServer / OGC API Features / OData metadata endpoints (which read
-        // resource.Spatial.Bbox from the V2 snapshot) receive bounds in each resource CRS.
-        // The legacy honua.layers cache remains in WGS84.
-        await SyncRefreshedExtentsIntoV2GraphAsync(refreshedExtents, storageScope, cancellationToken).ConfigureAwait(false);
+        var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
+            .ConfigureAwait(false);
+        var extentSnapshot = await SyncRefreshedExtentsIntoV2GraphAsync(
+                new ExtentRefreshChange(refreshedExtents, storageScope), sharedMetadataTransaction, cancellationToken)
+            .ConfigureAwait(false);
+        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+        await NotifyMetadataTransactionCommittedAsync(extentSnapshot, cancellationToken).ConfigureAwait(false);
 
         var layersWithExtent = layers.Count(layer => layer.HasExtent);
         return new LayerExtentRefreshResult
@@ -1338,5 +1270,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         string PersistedEtag)
     {
         public int? ServiceLayerIndex { get; init; }
+
+        public MetadataV2GraphSnapshot? PendingCommitSnapshot { get; init; }
     }
 }
