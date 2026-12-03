@@ -1557,23 +1557,7 @@ internal sealed partial class Wfs20Handler
             return null;
         }
 
-        var rawValue = valueElement.Value.Trim();
-        return field.Type switch
-        {
-            MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger
-                => long.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out var integerValue)
-                    ? integerValue
-                    : rawValue,
-            MetadataV2FieldType.Double or MetadataV2FieldType.Float
-                => double.TryParse(rawValue, NumberStyles.Float, CultureInfo.InvariantCulture, out var numericValue)
-                    ? numericValue
-                    : rawValue,
-            MetadataV2FieldType.Boolean
-                => bool.TryParse(rawValue, out var booleanValue)
-                    ? booleanValue
-                    : rawValue,
-            _ => rawValue
-        };
+        return WfsXsdLexicalValues.Parse(field, valueElement.Value.Trim());
     }
 
 
