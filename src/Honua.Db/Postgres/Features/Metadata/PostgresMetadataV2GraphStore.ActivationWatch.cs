@@ -96,6 +96,7 @@ internal sealed partial class PostgresMetadataV2GraphStore : ICatalogActivationW
             _cachedCurrent = null;
             _cacheInvalidator?.Invalidate(_environment);
         }
+        await NotifyGenerationRefresherAsync(cancellationToken).ConfigureAwait(false);
         return CatalogRollbackOutcome.RolledBack;
     }
 
@@ -178,12 +179,7 @@ internal sealed partial class PostgresMetadataV2GraphStore : ICatalogActivationW
         await RefreshSidecarsAsync(connection, transaction, graph, clearStaleEnvironmentRows: current is null, cancellationToken).ConfigureAwait(false);
         await UpsertCurrentAsync(connection, transaction, graph.Revision, etag, cancellationToken).ConfigureAwait(false);
         await PruneSnapshotsAsync(connection, transaction, graph.Revision, cancellationToken).ConfigureAwait(false);
-        var snapshot = new MetadataV2GraphSnapshot(graph, etag, DateTimeOffset.UtcNow);
-        await NotifyRevisionAsync(
-            transaction,
-            MetadataV2RevisionNotification.ForPublish(snapshot, new MetadataV2RevisionScope(_schemaName, _environment)),
-            cancellationToken).ConfigureAwait(false);
-        return snapshot;
+        return new MetadataV2GraphSnapshot(graph, etag, DateTimeOffset.UtcNow);
     }
 
     private static MetadataV2Graph ReadRepairedGraph(string document, string missingMessage)
