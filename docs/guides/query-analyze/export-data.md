@@ -73,6 +73,7 @@ Expected: a row/column tuple such as `(5, 12)` with a populated `geometry` colum
 - **400 `Shapefile format does not support mixed geometry types`** — bulk-export mixed-geometry layers as `gpkg` or `csv` instead.
 - **503 `Large exports require cloud storage`** — the async export path needs a configured cloud storage provider; reduce the export scope with `where`/`bbox` or configure storage.
 - **400 `Result exceeds one page` on `f=parquet`, `f=arrow`, `f=fgb` or `f=geobuf`** — the query matches more features than one page holds; page with `resultOffset` and `resultRecordCount`, or use the bulk export in step 5.
+- **Background export failed naming a `Limits:GeoParquet:...` setting** — the file grew past that limit; narrow the export or raise the named setting ([environment variables](../../reference/configuration/environment-variables.md)).
 - **503 `Export queue is full`** — five background exports are already queued or running across the deployment; retry after one finishes.
 - **CSV is missing geometry detail** — CSV serializes geometry to a text column; use GeoJSON/GeoParquet for full-fidelity geometry. See [troubleshooting](../deploy/troubleshooting.md).
 

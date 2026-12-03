@@ -63,7 +63,9 @@ public static partial class GeoParquetFeatureWriter
             // The native callback can wrap a managed Stream exception. Keep the shared
             // budget contract even when the refusal occurs while writing the footer.
             stream.Dispose();
-            throw new GeoParquetLimitExceededException();
+            throw encode.Limits is { } limits
+                ? new GeoParquetLimitExceededException(OutputLimitBreach(limits))
+                : new GeoParquetLimitExceededException();
         }
         catch (Exception ex) when (stream.StorageFull || IsStorageFull(ex))
         {

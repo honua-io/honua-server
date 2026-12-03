@@ -152,7 +152,7 @@ public sealed class GeoParquetExportJobTests
 
     [UnitTest]
     [Operation(Operations.Export)]
-    public async Task Execute_GeoParquetExceedsArtifactBudget_FailsNonRetryableWithoutUpload()
+    public async Task Execute_GeoParquetExceedsArtifactBudget_FailsNonRetryableNamingTheLimitWithoutUpload()
     {
         var storage = Substitute.For<ICloudFileStorage>();
         var store = Substitute.For<IStreamingFeatureStore>();
@@ -163,7 +163,11 @@ public sealed class GeoParquetExportJobTests
         {
             Format = "geoparquet",
             GeometryType = ExportGeometryType.Point,
-            Fields = [new ExportField("name", ExportFieldType.String, true)],
+            Fields =
+            [
+                new ExportField("objectid", ExportFieldType.BigInteger, false),
+                new ExportField("name", ExportFieldType.String, true)
+            ],
             OutputSrid = 4326,
             TotalFeatures = 32
         };
@@ -177,7 +181,43 @@ public sealed class GeoParquetExportJobTests
 
         result.Status.Should().Be(ExecutionJobStatus.Failed);
         result.IsRetryable.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("Limits:GeoParquet:MaxArtifactBytes").And.Contain("32 bytes");
         await storage.DidNotReceive().UploadAsync(Arg.Any<FileUploadRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task Execute_GeoParquetLargerThanHttpResponseCap_IsNotBoundByTheResponseCap()
+    {
+        var storage = Substitute.For<ICloudFileStorage>();
+        storage.UploadAsync(Arg.Any<FileUploadRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(
+                ExportJobTestData.Uploaded("geoparquet-artifact", call.Arg<FileUploadRequest>().ContentType)));
+        var store = Substitute.For<IStreamingFeatureStore>();
+        store.StreamFeaturesAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(InterleavedCoastPointsAsync());
+
+        var job = ExportJobTestData.CreateJob(Guid.NewGuid().ToString("N")) with
+        {
+            Format = "geoparquet",
+            GeometryType = ExportGeometryType.Point,
+            Fields =
+            [
+                new ExportField("objectid", ExportFieldType.BigInteger, false),
+                new ExportField("name", ExportFieldType.String, true)
+            ],
+            OutputSrid = 4326,
+            TotalFeatures = 32
+        };
+
+        var limits = new LimitsOptions
+        {
+            GeoParquet = new GeoParquetLimits { MaxResponseBytes = 32 }
+        };
+
+        var result = await ExecuteAsync(new ComparingInMemoryProgressStore(), store, storage, limits, job);
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
     }
 
     [UnitTest]

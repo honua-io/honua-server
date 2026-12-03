@@ -20,6 +20,13 @@ internal sealed record GeoParquetExportRequest
     public MetadataV2ObjectSpatial? SourceSpatial { get; init; }
     public required LimitsOptions Limits { get; init; }
     public required ILogger Logger { get; init; }
+    public GeoParquetExportTarget Target { get; init; } = GeoParquetExportTarget.HttpResponse;
+}
+
+internal enum GeoParquetExportTarget
+{
+    HttpResponse,
+    StoredArtifact
 }
 
 internal static class GeoParquetExportWriter
@@ -52,7 +59,9 @@ internal static class GeoParquetExportWriter
         ArgumentNullException.ThrowIfNull(features);
         ArgumentNullException.ThrowIfNull(request);
 
-        var encodingLimits = GeoParquetLimits.ForArtifact(request.Limits.GeoParquet);
+        var encodingLimits = request.Target == GeoParquetExportTarget.StoredArtifact
+            ? GeoParquetLimits.ForStoredArtifact(request.Limits.GeoParquet)
+            : GeoParquetLimits.ForArtifact(request.Limits.GeoParquet);
         var resource = BuildResource(request);
         var objectIdFieldName = ResolveObjectIdFieldName(request.Fields);
         var writtenCount = 0;

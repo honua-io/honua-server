@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
+using System.Globalization;
 using Honua.Core.Configuration;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
@@ -116,7 +117,7 @@ internal sealed class ExportJobExecutor(
         {
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             ExportLog.AsyncExportFailed(logger, run.Request.JobId, ex);
-            return NotRetryable(ExportFailureMessage);
+            return NotRetryable(FailureReason(ex));
         }
         finally
         {
@@ -229,6 +230,15 @@ internal sealed class ExportJobExecutor(
         return activity;
     }
 
+    private static string FailureReason(Exception exception) => exception switch
+    {
+        GeoParquetLimitExceededException { Breach: { } breach } =>
+            $"The export exceeds the GeoParquet limit Limits:GeoParquet:{breach.Setting} " +
+            $"({breach.Bytes.ToString(CultureInfo.InvariantCulture)} bytes). Narrow the export or raise the limit.",
+        GeoParquetLimitExceededException => GeoParquetLimitExceededException.ClientMessage,
+        _ => ExportFailureMessage
+    };
+
     private static JobExecutionResult NotRetryable(string message)
         => JobExecutionResult.Failed(message) with
         { IsRetryable = false };
@@ -283,7 +293,8 @@ internal sealed class ExportJobExecutor(
                             OutputSrid = job.OutputSrid,
                             SourceSpatial = job.GeoParquetSpatial,
                             Limits = limits,
-                            Logger = logger
+                            Logger = logger,
+                            Target = GeoParquetExportTarget.StoredArtifact
                         },
                         cancellationToken).ConfigureAwait(false);
                     return new ExportFileResult($"{basePath}.parquet", writtenCount, []);
