@@ -83,6 +83,34 @@ public sealed class MigrationSourceCrsPreservationTests
     }
 
     [UnitTest]
+    public void ResolveTargetSrid_NoExplicitTargetWithWebMercatorAlias102100_NormalizesTo3857()
+    {
+        var layerInfo = new GeoservicesLayerInfo
+        {
+            Id = 0,
+            Name = "WebMercatorLayer",
+            SpatialReferenceWkid = 102100
+        };
+        var extentOnlyAlias = new GeoservicesLayerInfo
+        {
+            Id = 1,
+            Name = "WebMercatorExtentLayer",
+            SpatialReferenceWkid = null,
+            Extent = new GeoServicesExtent
+            {
+                Xmin = -100,
+                Ymin = -100,
+                Xmax = 100,
+                Ymax = 100,
+                SpatialReferenceWkid = 102113
+            }
+        };
+
+        GeoservicesImportService.ResolveTargetSrid(null, layerInfo).Should().Be(3857);
+        GeoservicesImportService.ResolveTargetSrid(null, extentOnlyAlias).Should().Be(3857);
+    }
+
+    [UnitTest]
     public void ResolveWorkspaceSrid_NoExplicitTarget_PreservesWorkspaceLayerSourceSrid()
     {
         var layers = new[]
@@ -91,9 +119,9 @@ public sealed class MigrationSourceCrsPreservationTests
             new GeoServerLayerInfo { Name = "parcels", WorkspaceName = "city", SRS = "EPSG:2263" }
         };
 
-        GeoServerImportService.ResolveWorkspaceSrid(layers, "city", null).Should().Be(2263);
-        GeoServerImportService.ResolveWorkspaceSrid(layers, "city", 3857).Should().Be(3857);
-        GeoServerImportService.ResolveWorkspaceSrid(layers, "empty_ws", null).Should().Be(4326);
+        GeoServerCatalogSridResolver.ResolveWorkspaceSrid(layers, "city", null).Should().Be(2263);
+        GeoServerCatalogSridResolver.ResolveWorkspaceSrid(layers, "city", 3857).Should().Be(3857);
+        GeoServerCatalogSridResolver.ResolveWorkspaceSrid(layers, "empty_ws", null).Should().Be(4326);
     }
 
     [UnitTest]
@@ -116,8 +144,8 @@ public sealed class MigrationSourceCrsPreservationTests
             Layers = [new GeoServerLayerGroupEntry { Name = "roads", WorkspaceName = "city", Type = "layer" }]
         };
 
-        GeoServerImportService.ResolveLayerGroupSrid(withBounds, layers, null).Should().Be(3857);
-        GeoServerImportService.ResolveLayerGroupSrid(withoutBounds, layers, null).Should().Be(26918);
-        GeoServerImportService.ResolveLayerGroupSrid(withBounds, layers, 4326).Should().Be(4326);
+        GeoServerCatalogSridResolver.ResolveLayerGroupSrid(withBounds, layers, null).Should().Be(3857);
+        GeoServerCatalogSridResolver.ResolveLayerGroupSrid(withoutBounds, layers, null).Should().Be(26918);
+        GeoServerCatalogSridResolver.ResolveLayerGroupSrid(withBounds, layers, 4326).Should().Be(4326);
     }
 }

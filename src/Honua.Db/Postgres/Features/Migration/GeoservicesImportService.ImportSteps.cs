@@ -106,9 +106,10 @@ internal sealed partial class GeoservicesImportService
 
             var totalFeatures = layerInfo.FeatureCount;
             var batchSize = request.BatchSize ?? layerInfo.MaxRecordCount ?? 1000;
-            var sourceSrid = layerInfo.SpatialReferenceWkid ?? layerInfo.Extent?.SpatialReferenceWkid;
+            var sourceSrid = NormalizeGeoServicesWkid(layerInfo.SpatialReferenceWkid)
+                ?? NormalizeGeoServicesWkid(layerInfo.Extent?.SpatialReferenceWkid);
             var targetSrid = ResolveTargetSrid(request.TargetSrid, layerInfo);
-            var queryOutSrid = request.TargetSrid ?? (sourceSrid.HasValue ? null : targetSrid);
+            var queryOutSrid = NormalizeGeoServicesWkid(request.TargetSrid) ?? (sourceSrid.HasValue ? null : targetSrid);
 
             // An import that is not a replacement says so instead of failing inside CREATE TABLE.
             // A job restarted after its data committed lands here too, so the message names that case.
@@ -1082,9 +1083,9 @@ internal sealed partial class GeoservicesImportService
     }
 
     internal static int ResolveTargetSrid(int? requestedTargetSrid, GeoservicesLayerInfo layerInfo)
-        => requestedTargetSrid
-            ?? layerInfo.SpatialReferenceWkid
-            ?? layerInfo.Extent?.SpatialReferenceWkid
+        => NormalizeGeoServicesWkid(requestedTargetSrid)
+            ?? NormalizeGeoServicesWkid(layerInfo.SpatialReferenceWkid)
+            ?? NormalizeGeoServicesWkid(layerInfo.Extent?.SpatialReferenceWkid)
             ?? 4326;
 
     internal static bool IsGeometryField(GeoservicesFieldInfo field)
