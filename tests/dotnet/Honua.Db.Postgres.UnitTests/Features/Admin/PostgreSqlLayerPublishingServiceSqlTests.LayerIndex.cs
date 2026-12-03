@@ -69,6 +69,22 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
     }
 
     [UnitTest]
+    public void ResolveServiceLayerIndexForPublish_PreferredIndex_KeepsFreeSourceIdAndMovesTakenOne()
+    {
+        var graph = new MetadataV2Graph
+        {
+            Publications = [NumericFeaturePublication("svc-a", "res-1", 0)],
+        };
+
+        PostgreSqlLayerPublishingService.ResolveServiceLayerIndexForPublish(
+            graph, Allocation("svc-a", null, "res-2") with { PreferredIndex = 5 }).Should().Be(5);
+        PostgreSqlLayerPublishingService.ResolveServiceLayerIndexForPublish(
+            graph, Allocation("svc-a", null, "res-1") with { PreferredIndex = 0 }).Should().Be(0);
+        PostgreSqlLayerPublishingService.ResolveServiceLayerIndexForPublish(
+            graph, Allocation("svc-a", null, "res-2") with { PreferredIndex = 0 }).Should().Be(1);
+    }
+
+    [UnitTest]
     public void BuildLinkedLayerMetadataV2Graph_NewService_AssignsZeroThenOne()
     {
         var graph = CreateTwoStorageLayerGraph();

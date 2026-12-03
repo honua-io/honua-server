@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Infrastructure.Rendering;
+
 namespace Honua.Server.Features.Styling.Sld;
 
 internal sealed record SldDocument(
@@ -192,7 +194,7 @@ internal readonly record struct SldDiagnosticContext(
 
 internal static class SldSharedConstants
 {
-    public const double WellKnownMarkBaseSizePx = 16d;
+    public const double WellKnownMarkBaseSizePx = SymbolMarkerShapes.WellKnownMarkBaseSize;
     public const double DefaultFontSizePx = 16d;
-    public const string WellKnownMarkPrefix = "honua-mark-";
+    public const string WellKnownMarkPrefix = SymbolMarkerShapes.WellKnownMarkPrefix;
 }

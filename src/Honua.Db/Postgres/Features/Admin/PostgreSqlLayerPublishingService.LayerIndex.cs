@@ -8,13 +8,15 @@ namespace Honua.Db.Postgres.Features.Admin;
 
 internal sealed partial class PostgreSqlLayerPublishingService
 {
-    internal sealed class ServiceLayerIndexAllocationRequest
+    internal sealed record ServiceLayerIndexAllocationRequest
     {
         public required string ServiceId { get; init; }
 
         public required string ServiceName { get; init; }
 
         public int? RequestedIndex { get; init; }
+
+        public int? PreferredIndex { get; init; }
 
         public required string DatasetId { get; init; }
 
@@ -23,7 +25,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     internal static int ResolvePublishedLayerIndex(
         MetadataV2Graph graph,
-        (string ServiceId, string ServiceName, int? RequestedIndex) target,
+        (string ServiceId, string ServiceName, int? RequestedIndex, int? PreferredIndex) target,
         (string DatasetId, string BindingId) source)
         => ResolveServiceLayerIndexForPublish(
             graph,
@@ -32,6 +34,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 ServiceId = target.ServiceId,
                 ServiceName = target.ServiceName,
                 RequestedIndex = target.RequestedIndex,
+                PreferredIndex = target.PreferredIndex,
                 DatasetId = source.DatasetId,
                 BindingId = source.BindingId
             });
@@ -39,9 +42,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
     internal static int ResolveServiceLayerIndexForPublish(
         MetadataV2Graph graph,
         ServiceLayerIndexAllocationRequest allocation)
-        => allocation.RequestedIndex is { } requested
-            ? ValidateRequestedServiceLayerIndex(graph, allocation, requested)
-            : AllocateNextFreeServiceLayerIndex(graph, allocation.ServiceId, allocation.ServiceName);
+        => allocation switch
+        {
+            { RequestedIndex: { } requested } => ValidateRequestedServiceLayerIndex(graph, allocation, requested),
+            { PreferredIndex: { } preferred } when preferred >= 0 && !IsHeldByAnotherBinding(graph, allocation, preferred)
+                => preferred,
+            _ => AllocateNextFreeServiceLayerIndex(graph, allocation.ServiceId, allocation.ServiceName)
+        };
 
     private static int ValidateRequestedServiceLayerIndex(
         MetadataV2Graph graph,
@@ -55,12 +62,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 "serviceLayerIndex must be zero or greater.");
         }
 
-        var colliding = graph.Publications.FirstOrDefault(publication =>
-            string.Equals(publication.ServiceId, allocation.ServiceId, StringComparison.Ordinal) &&
-            publication.LayerIndex == requested &&
-            (!string.Equals(publication.ObjectId, allocation.DatasetId, StringComparison.Ordinal) ||
-             !string.Equals(publication.StorageBindingId, allocation.BindingId, StringComparison.Ordinal)));
-        if (colliding is not null)
+        if (IsHeldByAnotherBinding(graph, allocation, requested))
         {
             throw new LayerPublishingException(
                 LayerPublishingErrorKind.Conflict,
@@ -69,6 +71,16 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         return requested;
     }
+
+    private static bool IsHeldByAnotherBinding(
+        MetadataV2Graph graph,
+        ServiceLayerIndexAllocationRequest allocation,
+        int index)
+        => graph.Publications.Any(publication =>
+            string.Equals(publication.ServiceId, allocation.ServiceId, StringComparison.Ordinal) &&
+            publication.LayerIndex == index &&
+            (!string.Equals(publication.ObjectId, allocation.DatasetId, StringComparison.Ordinal) ||
+             !string.Equals(publication.StorageBindingId, allocation.BindingId, StringComparison.Ordinal)));
 
     private static int AllocateNextFreeServiceLayerIndex(
         MetadataV2Graph graph,
