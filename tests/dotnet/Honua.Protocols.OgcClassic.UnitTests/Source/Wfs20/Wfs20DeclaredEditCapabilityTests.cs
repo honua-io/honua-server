@@ -114,7 +114,41 @@ public sealed class Wfs20DeclaredEditCapabilityTests
             Resource(),
             Changes("code", "B"),
             CancellationToken.None);
-        await readOnly.Should().ThrowAsync<ArgumentException>().WithMessage("*code*not editable*");
+        await readOnly.Should().ThrowAsync<Exception>().WithMessage("*code*not editable*");
+    }
+
+    [UnitTest]
+    public async Task BuildTransactionUpdatedFeatureAsync_StoredEpochDateOnAnotherField_IsCarriedThrough()
+    {
+        var handler = CreateHandler(CreateProvider(capabilities: null), Substitute.For<IFeatureWriter>());
+        var existing = Feature.Create(
+            1,
+            null,
+            ImmutableDictionary<string, object?>.Empty.Add("name", "before").Add("inspected", 1_700_000_000_000L));
+
+        var updated = await handler.BuildTransactionUpdatedFeatureAsync(
+            existing,
+            Resource(),
+            Changes("name", "after"),
+            CancellationToken.None);
+
+        updated.Attributes["name"].Should().Be("after");
+        updated.Attributes["inspected"].Should().Be(1_700_000_000_000L);
+    }
+
+    [UnitTest]
+    public async Task BuildTransactionUpdatedFeatureAsync_InvalidSubmittedValue_NamesTheField()
+    {
+        var handler = CreateHandler(CreateProvider(capabilities: null), Substitute.For<IFeatureWriter>());
+        var existing = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("name", "before"));
+
+        var update = async () => await handler.BuildTransactionUpdatedFeatureAsync(
+            existing,
+            Resource(),
+            Changes("inspected", "not a date"),
+            CancellationToken.None);
+
+        await update.Should().ThrowAsync<Exception>().WithMessage("*'inspected'*");
     }
 
     [UnitTheory]
@@ -285,7 +319,8 @@ public sealed class Wfs20DeclaredEditCapabilityTests
             new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Nullable = true, Editable = true },
             new MetadataV2Field { Name = "code", Type = MetadataV2FieldType.String, Nullable = true, Editable = false },
             new MetadataV2Field { Name = "globalid", Type = MetadataV2FieldType.String, Nullable = true, Editable = true },
-            new MetadataV2Field { Name = "description", Type = MetadataV2FieldType.String, Nullable = true, Editable = true }
+            new MetadataV2Field { Name = "description", Type = MetadataV2FieldType.String, Nullable = true, Editable = true },
+            new MetadataV2Field { Name = "inspected", Type = MetadataV2FieldType.DateTime, Nullable = true, Editable = true }
         ];
 
     private static TestMetadataV2GraphProvider CreateProvider(string[]? capabilities)

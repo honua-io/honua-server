@@ -21,6 +21,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Validation;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.Infrastructure.Authentication;
@@ -829,15 +830,11 @@ internal sealed partial class Wfs20Handler
             resource, featureElement, cancellationToken, actionSrsName).ConfigureAwait(false);
         var sanitizedAttributes = EditorTrackingBatch.OmitClientValues(resource, payload.Attributes);
 
-        var attributes = _mutationValidator.ValidateAttributes(
+        _ = RequireValidAttributes(_mutationValidator.ValidateAttributes(
             resource,
             sanitizedAttributes,
             ValidationExtensions.AttributeValidationMode.Strict,
-            isUpdate: true);
-        if (!attributes.IsValid)
-        {
-            throw new ArgumentException(attributes.ErrorMessage ?? "Invalid attributes.");
-        }
+            isUpdate: true));
 
         return await CreateTransactionFeatureAsync(
             resource,
@@ -858,35 +855,39 @@ internal sealed partial class Wfs20Handler
         // The shared feature writer currently replaces both geometry and attributes; it
         // does not carry EditUpdateMode through to the provider. Materialize the merged
         // row here so a property-only WFS-T update cannot clear omitted fields or geometry.
-        // Only the submitted changes are checked against the update contract (read-only
-        // fields); untouched stored values are carried through unchanged.
+        // As with OGC API Features and OData PATCH, only the submitted changes are
+        // validated; untouched stored values are carried through unchanged.
         var sanitizedChanges = EditorTrackingBatch.OmitClientValues(resource, changes.Attributes);
-        var changesResult = _mutationValidator.ValidateAttributes(
+        var validatedChanges = RequireValidAttributes(_mutationValidator.ValidateAttributes(
             resource,
             sanitizedChanges,
             ValidationExtensions.AttributeValidationMode.Strict,
-            isUpdate: true);
-        if (!changesResult.IsValid)
-        {
-            throw new ArgumentException(changesResult.ErrorMessage ?? "Invalid attributes.");
-        }
+            isUpdate: true));
 
-        var mergedAttributes = existing.Attributes.ToBuilder();
-        foreach (var (name, value) in sanitizedChanges)
-        {
-            mergedAttributes[name] = value;
-        }
-
-        var sanitizedMerged = EditorTrackingBatch.OmitClientValues(resource, mergedAttributes.ToImmutable());
-        var updated = await CreateTransactionFeatureAsync(
+        var changed = await CreateTransactionFeatureAsync(
             resource,
             existing.Id,
             changes.GeometrySpecified ? changes.Geometry : existing.Geometry,
-            sanitizedMerged,
+            validatedChanges,
             geometrySupplied: changes.GeometrySpecified,
             cancellationToken).ConfigureAwait(false);
-        return updated with { ReadStateToken = FeatureStateToken.FromReadSnapshot(existing) };
+        return changed with
+        {
+            Attributes = EditorTrackingBatch.OmitClientValues(resource, existing.Attributes.SetItems(changed.Attributes)),
+            ReadStateToken = FeatureStateToken.FromReadSnapshot(existing)
+        };
     }
+
+    // The shared validator authors messages that name the offending field, so the client
+    // sees which value to correct.
+    private static ImmutableDictionary<string, object?> RequireValidAttributes(
+        ValidationResult<ImmutableDictionary<string, object?>> result)
+        => result.IsValid
+            ? result.Value!
+            : throw new WfsTransactionException(
+                "InvalidParameterValue",
+                $"Attribute validation failed: {result.ErrorMessage}",
+                "property");
 
 
     private async Task<Feature> CreateTransactionFeatureAsync(
@@ -912,16 +913,12 @@ internal sealed partial class Wfs20Handler
                 "geometry");
         }
 
-        var attributesResult = _mutationValidator.ValidateAttributes(
+        var validatedAttributes = RequireValidAttributes(_mutationValidator.ValidateAttributes(
             resource,
             attributes,
-            ValidationExtensions.AttributeValidationMode.Strict);
-        if (!attributesResult.IsValid)
-        {
-            throw new ArgumentException(attributesResult.ErrorMessage ?? "Invalid attributes.");
-        }
+            ValidationExtensions.AttributeValidationMode.Strict));
 
-        return Feature.Create(objectId, geometryValidation.Geometry, attributesResult.Value!);
+        return Feature.Create(objectId, geometryValidation.Geometry, validatedAttributes);
     }
 
 
