@@ -995,6 +995,11 @@ internal sealed partial class FeatureServerQueryHandler(
                 && !validatedParams.ReturnDistance
                 && !hasUnknownRequestedFields
                 && !validatedParams.ReturnDistinctValues);
+            var fileRequest = new UnpagedFileRequest { Layer = queryLayer, ServiceId = serviceId, Query = query, RequestedParams = queryParams, Format = format };
+            if (await RefuseUnpagedFileAsync(context, fileRequest, cancellationToken).ConfigureAwait(false) is { } refusedFile)
+            {
+                return refusedFile;
+            }
 
             if (!useStreaming)
             {
@@ -1196,6 +1201,10 @@ internal sealed partial class FeatureServerQueryHandler(
                         offset: providerAppliesDistinct ? null : query.Offset,
                         limit: query.Limit,
                         scanTruncated: distinctScanTruncated);
+                    if (RefuseDistinctFile(context, fileRequest, result) is { } refusedDistinctFile)
+                    {
+                        return refusedDistinctFile;
+                    }
                 }
 
                 (object? formattedResponse, string? contentType) = await _queryServices.FormatQueryResultAsync(
