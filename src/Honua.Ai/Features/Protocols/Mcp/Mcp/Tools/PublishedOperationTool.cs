@@ -85,6 +85,11 @@ internal sealed class PublishedOperationTool : IMcpTool, IMcpInputRequiredTool, 
         _ => McpTelemetry.WorkflowFamily.Lifecycle,
     };
 
+    public McpToolSideEffectClass SideEffectClass =>
+        _descriptor.Policy.SideEffectClass == OperationSideEffectClass.ReadOnly
+            ? McpToolSideEffectClass.ReadOnly
+            : McpToolSideEffectClass.ProposesChange;
+
     public bool IsDeterministic =>
         _descriptor.Policy.Determinism == OperationDeterminism.Deterministic;
 

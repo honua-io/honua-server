@@ -88,6 +88,8 @@ internal sealed class ListJobsTool : IMcpTool
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
 
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
     public McpToolDescriptor Describe() => new()
     {
         Name = ToolName,

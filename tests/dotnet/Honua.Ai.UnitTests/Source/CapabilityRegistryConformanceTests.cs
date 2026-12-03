@@ -437,6 +437,8 @@ public sealed class CapabilityRegistryConformanceTests
 
         public string WorkflowFamily => McpTelemetry.WorkflowFamily.Results;
 
+        public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
         public McpToolDescriptor Describe() => new() { Name = Name };
 
         public Task<McpToolsCallResult> InvokeAsync(

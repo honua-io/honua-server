@@ -14,6 +14,7 @@ using Honua.Ai.Protocols.Mcp.Views;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Security;
 
 namespace Honua.Ai.Protocols.Mcp;
@@ -647,10 +648,17 @@ internal sealed partial class McpDataAccessSurface
             }
 
             invocationStarted = true;
+            AgentPrincipal.MarkRequestPrincipal(httpContext);
+            await tool.AuthorizeAsync(httpContext, cancellationToken).ConfigureAwait(false);
+            McpCentralApprovalGate.EnsureApproved(httpContext, tool);
             McpDeclaredArgumentGuard.EnsureDeclared(tool, parameters.Arguments);
             result = await tool
                 .InvokeAsync(httpContext, parameters.Arguments, cancellationToken)
                 .ConfigureAwait(false);
+            if (!result.IsError && result.InputRequired is null && tool.OutputTrust == McpToolOutputTrust.Untrusted)
+            {
+                result = McpToolHelpers.EnsureUntrustedFramed(result);
+            }
             RecordToolCompletion(execution, result);
         }
         catch (OperationCanceledException)

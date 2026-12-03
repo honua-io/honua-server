@@ -134,6 +134,8 @@ internal static class McpToolOutputSchemas
                     successOverlapProperties[propertyName]?.DeepClone() ?? new JsonObject();
             }
 
+            allowedSuccessProperties["dataTrust"] ??= new JsonObject { ["type"] = "string" };
+            successProperties["dataTrust"] ??= new JsonObject { ["type"] = "string" };
             successBranch["properties"] = allowedSuccessProperties;
             successBranch["additionalProperties"] = false;
         }

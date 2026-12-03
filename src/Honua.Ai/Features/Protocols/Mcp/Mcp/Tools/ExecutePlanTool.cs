@@ -17,6 +17,13 @@ internal sealed class ExecutePlanTool : IMcpTool
 {
     public const string ToolName = "honua_execute_plan";
 
+    internal const string AgentApprovalPolicyRef = "operator.agent.plan-execute";
+
+    internal const string AgentApprovalGuidance =
+        "Agent plan execution requires one human approval in every edition. "
+        + "File a governed proposal for human approval in Console Approvals. "
+        + "Do not retry with another credential.";
+
     private const string ProtocolMetadataSource = "honua.mcp";
 
     private readonly IGeoprocessingJobService _jobService;
@@ -31,6 +38,18 @@ internal sealed class ExecutePlanTool : IMcpTool
     public string Name => ToolName;
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Execution;
+
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.MutatesState;
+
+    public McpToolApprovalPolicy? ApprovalPolicy => new(AgentApprovalPolicyRef, AgentApprovalGuidance);
+
+    public async Task AuthorizeAsync(HttpContext httpContext, CancellationToken cancellationToken)
+    {
+        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
+        await _jobService
+            .EnsureCallerAuthorizedAsync(principal, OperatorResourceType.Process, OperatorOperation.Execute, cancellationToken)
+            .ConfigureAwait(false);
+    }
 
     public McpToolDescriptor Describe() => new()
     {

@@ -739,12 +739,12 @@ public sealed class McpEndpointIntegrationTests : IClassFixture<WebAppFixture>
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
     public async Task ToolsCall_WithToolExecutionFailure_SurfacesIsErrorInsideResult()
     {
-        // honua_cancel_job throws GeoprocessingValidationException for a blank
+        // honua_get_job_results throws GeoprocessingValidationException for a blank
         // job id. Per MCP 2025-03-26 tool execution errors must appear inside
         // result with isError: true so the client can read a structured
         // envelope without parsing JSON-RPC protocol errors.
         var response = await PostRpcAsync("""
-            {"jsonrpc":"2.0","id":"err-1","method":"tools/call","params":{"name":"honua_cancel_job","arguments":{"jobId":""}}}
+            {"jsonrpc":"2.0","id":"err-1","method":"tools/call","params":{"name":"honua_get_job_results","arguments":{"jobId":""}}}
             """);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -760,6 +760,35 @@ public sealed class McpEndpointIntegrationTests : IClassFixture<WebAppFixture>
         structured.GetProperty("status").GetString().Should().Be("error");
         structured.GetProperty("code").GetString().Should().Be("invalid_argument");
         structured.GetProperty("message").GetString().Should().NotBeNullOrWhiteSpace();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /mcp")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_DirectMutatingToolsOnMcpRoute_FailClosedWithApprovalRequired()
+    {
+        var cancelResponse = await PostRpcAsync("""
+            {"jsonrpc":"2.0","id":"gate-cancel","method":"tools/call","params":{"name":"honua_cancel_job","arguments":{"jobId":"job-1"}}}
+            """);
+        cancelResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var cancelDoc = await ReadJsonAsync(cancelResponse);
+        var cancelResult = cancelDoc.RootElement.GetProperty("result");
+        cancelResult.GetProperty("isError").GetBoolean().Should().BeTrue();
+        var cancelStructured = cancelResult.GetProperty("structuredContent");
+        cancelStructured.GetProperty("code").GetString().Should().Be("failed_precondition");
+        cancelStructured.GetProperty("approvalRequired").GetBoolean().Should().BeTrue();
+
+        var artifactResponse = await PostRpcAsync("""
+            {"jsonrpc":"2.0","id":"gate-artifact","method":"tools/call","params":{"name":"honua_ingest_job_artifact","arguments":{"kind":"server-job-artifact","targetId":"t1","jobId":"j1","resultPackageId":"j1:v1","artifactId":"a1","referenceSha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","schema":"honua_data","table":"t","intentId":"i1","targetSrid":4326}}}
+            """);
+        artifactResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var artifactDoc = await ReadJsonAsync(artifactResponse);
+        var artifactResult = artifactDoc.RootElement.GetProperty("result");
+        artifactResult.GetProperty("isError").GetBoolean().Should().BeTrue();
+        var artifactStructured = artifactResult.GetProperty("structuredContent");
+        artifactStructured.GetProperty("code").GetString().Should().Be("failed_precondition");
+        artifactStructured.GetProperty("approvalRequired").GetBoolean().Should().BeTrue();
     }
 
     [IntegrationTest]

@@ -180,6 +180,8 @@ public sealed class McpAccessAuditTests
 
         public string WorkflowFamily => McpTelemetry.WorkflowFamily.Results;
 
+        public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
         public McpToolDescriptor Describe() =>
             new() { Name = name, InputSchema = JsonElement.Parse("""{"type":"object"}""") };
 
@@ -203,6 +205,8 @@ public sealed class McpAccessAuditTests
         public string OperationId => "stub.propose";
 
         public string TargetProperty => "targetId";
+
+        public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ProposesChange;
 
         public string WorkflowFamily => McpTelemetry.WorkflowFamily.Results;
 

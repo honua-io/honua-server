@@ -37,6 +37,7 @@ internal sealed class SaveStudioVersionTool(IGeoprocessingJobService jobService,
     public const string ToolName = "honua_studio_save_version";
     public string Name => ToolName;
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ProposesChange;
     public McpToolDescriptor Describe() => new()
     {
         Name = Name,
@@ -94,6 +95,7 @@ internal sealed class ReopenStudioVersionTool(IGeoprocessingJobService jobServic
     public const string ToolName = "honua_studio_reopen_version";
     public string Name => ToolName;
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ProposesChange;
     public McpToolDescriptor Describe() => new()
     {
         Name = Name,
@@ -141,6 +143,7 @@ internal sealed class GetStudioVersionTool(IGeoprocessingJobService jobService, 
     public const string ToolName = "honua_studio_get_version";
     public string Name => ToolName;
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
 
     public McpToolDescriptor Describe() => new()
     {

@@ -60,6 +60,22 @@ internal sealed partial class IngestDatasetTool : IMcpTool
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
 
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.MutatesState;
+
+    public McpToolApprovalPolicy? ApprovalPolicy => new(AgentApprovalPolicyRef, AgentApprovalGuidance);
+
+    public async Task AuthorizeAsync(HttpContext httpContext, CancellationToken cancellationToken)
+    {
+        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
+        if (!await ImportAdminAuthorization.IsAuthorizedAsync(
+                httpContext, principal, cancellationToken).ConfigureAwait(false))
+        {
+            throw new GeoprocessingAuthorizationException(
+                requiresAuthentication: false,
+                message: "Caller requires admin write authority to import a dataset.");
+        }
+    }
+
     public McpToolDescriptor Describe() => new()
     {
         Name = ToolName,
@@ -97,8 +113,6 @@ internal sealed partial class IngestDatasetTool : IMcpTool
                 requiresAuthentication: false,
                 message: "Caller requires admin write authority to import a dataset.");
         }
-
-        EnsureAgentApproved(httpContext, principal);
 
         var argument = McpToolHelpers.ParseArguments(arguments, McpJsonContext.Default.McpIngestDatasetArgument);
         var validated = ValidateArguments(argument);
@@ -146,15 +160,6 @@ internal sealed partial class IngestDatasetTool : IMcpTool
         var output = await ProjectAsync(importResult, validated, httpContext.RequestServices, cancellationToken)
             .ConfigureAwait(false);
         return IngestResult(output);
-    }
-
-    private static void EnsureAgentApproved(HttpContext httpContext, ClaimsPrincipal principal)
-    {
-        if (AgentPrincipal.IsAgent(httpContext)
-            && !AdminApiKeyPermission.IsServerMintedApprovedOperation(principal))
-        {
-            throw new GeoprocessingApprovalRequiredException(AgentApprovalPolicyRef, AgentApprovalGuidance);
-        }
     }
 
     private static McpToolsCallResult IngestResult(McpIngestDatasetOutput output)

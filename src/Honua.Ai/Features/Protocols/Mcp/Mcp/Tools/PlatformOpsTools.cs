@@ -23,6 +23,8 @@ internal sealed class PlatformReleaseStatusTool(ILogger<PlatformReleaseStatusToo
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Results;
 
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
     public McpToolDescriptor Describe() => new()
     {
         Name = ToolName,
@@ -65,6 +67,8 @@ internal sealed class DeployOperationsTool(ILogger<DeployOperationsTool> logger)
     public string Name => ToolName;
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Results;
+
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
 
     public McpToolDescriptor Describe() => new()
     {
@@ -113,6 +117,10 @@ internal sealed class SupportedOperationKindsTool(ILogger<SupportedOperationKind
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Results;
 
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
+    public McpToolOutputTrust OutputTrust => McpToolOutputTrust.TrustedSystem;
+
     public McpToolDescriptor Describe() => new()
     {
         Name = ToolName,
@@ -153,6 +161,8 @@ internal sealed class ProposeRollbackTool(ILogger<ProposeRollbackTool> logger) :
     public string Name => ToolName;
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
+
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ProposesChange;
 
     public McpToolDescriptor Describe() => new()
     {
@@ -201,6 +211,8 @@ internal abstract class GovernedPlatformMutationTool<TArgument>(ILogger logger) 
     protected abstract Task<McpProposeOperationOutput> ProposeAsync(IMcpPlatformOpsReader reader, ClaimsPrincipal principal, TArgument argument, CancellationToken cancellationToken);
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
+
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ProposesChange;
 
     public McpToolDescriptor Describe() => new()
     {
