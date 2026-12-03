@@ -179,7 +179,7 @@ internal sealed partial class ODataCrudService
             var validatedAttributes = attributesResult.Value!;
 
             var editResult = await ExecuteEditAsync(
-                new ODataMutationTarget(storageLayerId, resource, reader),
+                new ODataMutationTarget(storageLayerId, resource, reader) { PublicLayerId = layerId },
                 new ODataEditRequest
                 {
                     Operation = ODataOperation.Create,
@@ -372,7 +372,7 @@ internal sealed partial class ODataCrudService
 
             var operation = replace ? ODataOperation.Update : ODataOperation.Patch;
             var editResult = await ExecuteEditAsync(
-                new ODataMutationTarget(storageLayerId, resource, reader),
+                new ODataMutationTarget(storageLayerId, resource, reader) { PublicLayerId = layerId },
                 new ODataEditRequest
                 {
                     Operation = operation,
@@ -521,7 +521,11 @@ internal sealed partial class ODataCrudService
                 : FeatureStateToken.FromReadSnapshot(existingFeature.Value);
 
             var editResult = await ExecuteEditAsync(
-                new ODataMutationTarget(storageLayerId, resource, reader),
+                new ODataMutationTarget(storageLayerId, resource, reader)
+                {
+                    PublicLayerId = layerId,
+                    StoredFeature = existingFeature.Value,
+                },
                 new ODataEditRequest
                 {
                     Operation = ODataOperation.Delete,
@@ -644,8 +648,11 @@ internal sealed partial class ODataCrudService
         var gate = await ODataFeatureEditGate.PrepareAsync(
             new ODataFeatureEditGate.Target(storageLayerId, resource, reader)
             {
-                PublicLayerId = storageLayerId,
-                HttpContext = _httpContextAccessor?.HttpContext
+                PublicLayerId = target.PublicLayerId,
+                HttpContext = _httpContextAccessor?.HttpContext,
+                StoredRows = target.StoredFeature is { } stored
+                    ? new Dictionary<long, Feature> { [stored.Id] = stored }
+                    : null,
             },
             editBatch,
             cancellationToken).ConfigureAwait(false);

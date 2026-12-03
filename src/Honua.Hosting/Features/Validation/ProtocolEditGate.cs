@@ -51,7 +51,7 @@ internal static class ProtocolEditGate
 
     private readonly record struct EffectiveEdits(
         FeatureEditBatch Batch,
-        Dictionary<(FeatureEditOperationKind Kind, long Id), IReadOnlyDictionary<string, object?>> Rows);
+        Dictionary<(FeatureEditOperationKind Kind, int Index), IReadOnlyDictionary<string, object?>> Rows);
 
     private readonly record struct EffectiveBatchCheck(
         EffectiveEdits Effective,
@@ -234,14 +234,12 @@ internal static class ProtocolEditGate
         var updates = rows
             .Where(static row => row.Kind == FeatureEditOperationKind.Update && row.Feature is { } feature &&
                 (feature.PreserveOmittedMaskedAttributes || !feature.PreservedAttributeNames.IsDefaultOrEmpty))
-            .Select(static row => row.Feature!.Value)
             .ToArray();
-        var effective = new Dictionary<(FeatureEditOperationKind Kind, long Id), IReadOnlyDictionary<string, object?>>();
+        var effective = new Dictionary<(FeatureEditOperationKind Kind, int Index), IReadOnlyDictionary<string, object?>>();
         var deletes = target.Resource.AttributeRules.Count == 0 ? [] : rows
             .Where(static row => row.Kind == FeatureEditOperationKind.Delete)
-            .Select(static row => row.ObjectId!.Value)
             .ToArray();
-        var ids = updates.Select(static row => row.Id).Concat(deletes).Distinct().ToImmutableArray();
+        var ids = updates.Concat(deletes).Select(static row => RowId(row)).Distinct().ToImmutableArray();
         if (ids.IsEmpty)
         {
             return new(batch, effective);
@@ -254,32 +252,33 @@ internal static class ProtocolEditGate
 
     private static EffectiveEdits? BindEffectiveSnapshots(
         FeatureEditBatch batch,
-        Feature[] updates,
-        (long[] Deletes, Dictionary<long, Feature> Stored) snapshots)
+        FeatureEditRow[] updates,
+        (FeatureEditRow[] Deletes, Dictionary<long, Feature> Stored) snapshots)
     {
-        var effective = new Dictionary<(FeatureEditOperationKind Kind, long Id), IReadOnlyDictionary<string, object?>>();
+        var effective = new Dictionary<(FeatureEditOperationKind Kind, int Index), IReadOnlyDictionary<string, object?>>();
         var preconditions = batch.Preconditions.IsDefault ? [] : batch.Preconditions.ToList();
-        foreach (var update in updates)
+        // Each operation is judged on its own state, so a replacement never inherits another update's values.
+        foreach (var row in updates)
         {
+            var update = row.Feature!.Value;
             if (!snapshots.Stored.TryGetValue(update.Id, out var snapshot))
             {
                 return null;
             }
 
-            // The first update of a row sets its base, so an earlier update is never judged with a later one's values.
-            effective.TryAdd((FeatureEditOperationKind.Update, update.Id), MergeEffectiveAttributes(update, snapshot));
+            effective[(row.Kind, row.Index)] = MergeEffectiveAttributes(update, snapshot);
             BindSnapshot(preconditions, update, snapshot);
         }
 
-        foreach (var id in snapshots.Deletes)
+        foreach (var row in snapshots.Deletes)
         {
-            if (!snapshots.Stored.TryGetValue(id, out var snapshot))
+            if (!snapshots.Stored.TryGetValue(RowId(row), out var snapshot))
             {
                 return null;
             }
 
-            effective[(FeatureEditOperationKind.Delete, id)] = snapshot.Attributes;
-            BindSnapshot(preconditions, Feature.Create(id, null), snapshot);
+            effective[(row.Kind, row.Index)] = snapshot.Attributes;
+            BindSnapshot(preconditions, Feature.Create(RowId(row), null), snapshot);
         }
 
         return new(batch with { Preconditions = [.. preconditions] }, effective);
@@ -353,10 +352,10 @@ internal static class ProtocolEditGate
 
     private static IReadOnlyDictionary<string, object?> EffectiveAttributes(
         FeatureEditRow row,
-        Dictionary<(FeatureEditOperationKind Kind, long Id), IReadOnlyDictionary<string, object?>> stored)
+        Dictionary<(FeatureEditOperationKind Kind, int Index), IReadOnlyDictionary<string, object?>> stored)
     {
         var attributes = row.Feature?.Attributes ?? ImmutableDictionary<string, object?>.Empty;
-        if (row.Kind == FeatureEditOperationKind.Create || !stored.TryGetValue((row.Kind, row.ObjectId ?? 0), out var snapshot))
+        if (row.Kind == FeatureEditOperationKind.Create || !stored.TryGetValue((row.Kind, row.Index), out var snapshot))
         {
             return attributes;
         }
@@ -369,6 +368,8 @@ internal static class ProtocolEditGate
 
         return merged;
     }
+
+    private static long RowId(FeatureEditRow row) => row.ObjectId ?? row.Feature?.Id ?? 0;
 
     private static FeatureEditHookRejection[] RepeatedUpdateRejections(FeatureEditBatch batch)
         => [.. FeatureEditRows.Enumerate(batch)

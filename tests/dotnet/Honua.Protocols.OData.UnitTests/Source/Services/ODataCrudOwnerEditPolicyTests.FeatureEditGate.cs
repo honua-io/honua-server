@@ -195,7 +195,32 @@ public sealed partial class ODataCrudOwnerEditPolicyTests
         accepted.IsSuccess.Should().BeTrue(accepted.ErrorMessage);
         hooks.BeforeCount.Should().Be(2);
         hooks.AfterCount.Should().Be(1);
+        hooks.Scopes.Should().OnlyContain(scope => scope.LayerId == RouteLayerId);
         writer.ApplyCount.Should().Be(1);
+    }
+
+    [UnitTest]
+    public async Task Delete_FeatureEditHooks_ReceiveStoredFeatureUnderPublicLayerId()
+    {
+        var reader = new OwnerReader();
+        var writer = new CapturingWriter();
+        var hooks = new RecordingEditHooks();
+        var httpContext = Principal("alice", admin: false);
+        httpContext.RequestServices = new ServiceCollection()
+            .AddOptions()
+            .AddSingleton<IFeatureEditHooks>(hooks)
+            .BuildServiceProvider();
+        var service = CreateService(reader, writer, httpContext);
+
+        var deleted = await service.DeleteFeatureAsync(new ODataDeleteRequest(
+            RouteLayerId, 42, null, null, StorageLayerId, GovernedResource(), reader), CancellationToken.None);
+
+        deleted.IsSuccess.Should().BeTrue(deleted.ErrorMessage);
+        hooks.AfterCount.Should().Be(1);
+        hooks.Scopes.Should().HaveCount(2).And.OnlyContain(scope =>
+            scope.LayerId == RouteLayerId &&
+            scope.StoredRows != null &&
+            Equals(scope.StoredRows[42].Attributes["name"], "visible"));
     }
 
     private static ParsedFeaturePayload AttributesPayload(params (string Name, object? Value)[] entries)
@@ -252,12 +277,15 @@ public sealed partial class ODataCrudOwnerEditPolicyTests
 
         public int AfterCount { get; private set; }
 
+        public List<FeatureEditHookScope> Scopes { get; } = [];
+
         public Task<IReadOnlyList<FeatureEditHookRejection>> RunBeforeAsync(
             FeatureEditHookScope scope,
             FeatureEditBatch batch,
             CancellationToken cancellationToken)
         {
             BeforeCount++;
+            Scopes.Add(scope);
             var rejections = new List<FeatureEditHookRejection>();
             for (var i = 0; i < batch.Creates.Length; i++)
             {
@@ -273,6 +301,7 @@ public sealed partial class ODataCrudOwnerEditPolicyTests
         public Task RunAfterAsync(FeatureEditHookScope scope, FeatureEditOutcome outcome, CancellationToken cancellationToken)
         {
             AfterCount++;
+            Scopes.Add(scope);
             return Task.CompletedTask;
         }
     }
