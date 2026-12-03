@@ -372,7 +372,7 @@ internal static class GeoServicesToMapLibreConverter
         var stepExpr = new List<object?> { "step", new object?[] { "to-number", new object?[] { "get", fieldName } }, baseColor.ToRgbaString() };
         for (var i = 1; i < breaks.Count; i++)
         {
-            stepExpr.Add(breaks[i - 1].MaxValue);
+            stepExpr.Add(ClassBreakBoundary.ToStepStop(breaks[i - 1].MaxValue));
             stepExpr.Add(breaks[i].Color.ToRgbaString());
         }
 
@@ -869,7 +869,7 @@ internal static class GeoServicesToMapLibreConverter
         {
             var imageId = BuildPictureMarkerId(layer.Id, index++);
             images.Add(new PictureMarkerImage(imageId, stops[i].Payload));
-            stepExpr.Add(stops[i - 1].MaxValue);
+            stepExpr.Add(ClassBreakBoundary.ToStepStop(stops[i - 1].MaxValue));
             stepExpr.Add(imageId);
         }
 
