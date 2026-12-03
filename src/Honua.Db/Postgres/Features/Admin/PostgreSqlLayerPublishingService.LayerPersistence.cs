@@ -223,16 +223,24 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
 
         var sourceTable = $"{SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(table)}";
+        var aboveThreshold = (long)_asyncPublishRowThreshold + 1;
         try
         {
             await using var connection = new NpgsqlConnection(connectionString);
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-            await using var command = new NpgsqlCommand(BuildSourceCountSql(sourceTable), connection)
+            var counted = await RunBoundedSourceScanAsync(
+                    connection,
+                    transaction => CountRowsUpToAsync(
+                        new BoundedRowCount(connection, transaction, sourceTable, aboveThreshold), cancellationToken),
+                    cancellationToken)
+                .ConfigureAwait(false);
+            if (counted is { } rows && rows < aboveThreshold)
             {
-                CommandTimeout = 30
-            };
-            var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-            return result is long count ? count : Convert.ToInt64(result, CultureInfo.InvariantCulture);
+                return rows;
+            }
+
+            var estimate = await EstimateRowsAsync(connection, sourceTable, cancellationToken).ConfigureAwait(false);
+            return Math.Max(aboveThreshold, estimate);
         }
         catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UndefinedTable)
         {
@@ -240,6 +248,34 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 LayerPublishingErrorKind.NotFound,
                 $"Source table '{schema}.{table}' was not found.");
         }
+    }
+
+    private readonly int _asyncPublishRowThreshold =
+        (publishingOptions ?? new LayerPublishingOptions()).GetValidatedAsyncPublishRowThreshold();
+
+    private readonly record struct BoundedRowCount(
+        NpgsqlConnection Connection, NpgsqlTransaction Transaction, string SourceTable, long Limit);
+
+    private static async Task<long?> CountRowsUpToAsync(BoundedRowCount request, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            $"SELECT COUNT(*)::bigint FROM (SELECT 1 FROM {request.SourceTable} AS src LIMIT @limit) sampled;",
+            request.Connection,
+            request.Transaction);
+        command.Parameters.AddWithValue("limit", request.Limit);
+        return (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
+    }
+
+    private static async Task<long> EstimateRowsAsync(
+        NpgsqlConnection connection,
+        string sourceTable,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT GREATEST(reltuples, 0)::bigint FROM pg_class WHERE oid = to_regclass(@relation);",
+            connection);
+        command.Parameters.AddWithValue("relation", sourceTable);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is long estimate ? estimate : 0;
     }
 
     private async Task<int> MaterializeLayerFeaturesAsync(

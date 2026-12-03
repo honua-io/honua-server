@@ -1,0 +1,166 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Globalization;
+using Honua.Core.Features.Admin.Domain;
+using Honua.Core.Queries.Filters;
+using Npgsql;
+
+namespace Honua.Db.Postgres.Features.Admin;
+
+internal sealed partial class PostgreSqlLayerPublishingService
+{
+    private readonly int _validationSampleRows =
+        (publishingOptions ?? new LayerPublishingOptions()).GetValidatedValidationSampleRows();
+
+    private readonly int _validationTimeoutSeconds =
+        (publishingOptions ?? new LayerPublishingOptions()).GetValidatedValidationTimeoutSeconds();
+
+    private async Task<GeometryHealth?> InspectGeometryHealthAsync(
+        NpgsqlConnection connection,
+        PostGisTableLookup source,
+        CancellationToken cancellationToken)
+    {
+        var sql = GeometryHealthSql(
+            $"{SqlIdentifier.QuoteIdentifier(source.Schema)}.{SqlIdentifier.QuoteIdentifier(source.Table)}",
+            SqlIdentifier.QuoteIdentifier(source.GeometryColumn!));
+        return await RunBoundedSourceScanAsync(
+                connection,
+                async transaction =>
+                {
+                    await using var command = new NpgsqlCommand(sql, connection, transaction);
+                    command.Parameters.AddWithValue("sampleRows", _validationSampleRows);
+                    await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                    _ = await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+                    return (GeometryHealth?)new GeometryHealth(
+                        reader.GetInt64(0),
+                        reader.GetInt64(1),
+                        reader.GetInt64(2),
+                        reader.IsDBNull(3) ? 0 : reader.GetInt32(3),
+                        reader.IsDBNull(4) ? null : reader.GetInt32(4),
+                        reader.IsDBNull(5) ? null : reader.GetInt32(5))
+                    {
+                        FamilyRowCounts = reader.GetFieldValue<long[]>(6)
+                    };
+                },
+                cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static string GeometryHealthSql(string sourceTable, string sourceGeometry) => $"""
+        WITH source AS (
+            SELECT {sourceGeometry}::geometry AS geom
+            FROM {sourceTable}
+            LIMIT @sampleRows
+        )
+        SELECT
+            COUNT(*)::bigint,
+            COUNT(*) FILTER (WHERE geom IS NULL)::bigint,
+            COUNT(*) FILTER (WHERE geom IS NOT NULL AND NOT ST_IsValid(geom))::bigint,
+            COUNT(DISTINCT GeometryType(geom)) FILTER (WHERE geom IS NOT NULL)::int,
+            MIN(NULLIF(ST_SRID(geom), 0)) FILTER (WHERE geom IS NOT NULL)::int,
+            MAX(NULLIF(ST_SRID(geom), 0)) FILTER (WHERE geom IS NOT NULL)::int,
+            ARRAY[
+                COUNT(*) FILTER (WHERE GeometryType(geom) IN ({GeometryFamilyViews.TypeList("Point")})),
+                COUNT(*) FILTER (WHERE GeometryType(geom) IN ({GeometryFamilyViews.TypeList("LineString")})),
+                COUNT(*) FILTER (WHERE GeometryType(geom) IN ({GeometryFamilyViews.TypeList("Polygon")}))
+            ]::bigint[]
+        FROM source;
+        """;
+
+    private Task<long?> CountSampledRowsAsync(
+        NpgsqlConnection connection,
+        string schema,
+        string table,
+        CancellationToken cancellationToken)
+    {
+        var sql = $"""
+            SELECT COUNT(*)::bigint
+            FROM (
+                SELECT 1
+                FROM {SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(table)}
+                LIMIT @sampleRows
+            ) sampled;
+            """;
+        return RunBoundedSourceScanAsync(
+            connection,
+            async transaction =>
+            {
+                await using var command = new NpgsqlCommand(sql, connection, transaction);
+                command.Parameters.AddWithValue("sampleRows", _validationSampleRows);
+                return (long?)(long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
+            },
+            cancellationToken);
+    }
+
+    // A statement_timeout cancels the scan server-side and leaves the connection usable, so a
+    // slow source turns into a warning instead of a failed request.
+    private async Task<T?> RunBoundedSourceScanAsync<T>(
+        NpgsqlConnection connection,
+        Func<NpgsqlTransaction, Task<T?>> scan,
+        CancellationToken cancellationToken)
+        where T : struct
+    {
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await using (var timeout = new NpgsqlCommand(
+                         "SELECT set_config('statement_timeout', @timeout, true);", connection, transaction))
+        {
+            timeout.Parameters.AddWithValue(
+                "timeout", (_validationTimeoutSeconds * 1000).ToString(CultureInfo.InvariantCulture));
+            await timeout.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        try
+        {
+            return await scan(transaction).ConfigureAwait(false);
+        }
+        catch (PostgresException exception) when (
+            exception.SqlState == PostgresErrorCodes.QueryCanceled && !cancellationToken.IsCancellationRequested)
+        {
+            Log.SourceScanTimedOut(_logger, _validationTimeoutSeconds);
+            return null;
+        }
+    }
+
+    private long? ReportedRowCount(long? sampledRows, long? estimatedRows)
+        => sampledRows is { } rows && rows >= _validationSampleRows
+            ? Math.Max(rows, estimatedRows ?? 0)
+            : sampledRows;
+
+    private void AddSampledScanCheck(
+        long? sampledRows,
+        long? estimatedRows,
+        List<TablePublishValidationCheck> checks)
+    {
+        if (sampledRows is not { } rows || rows < _validationSampleRows)
+        {
+            return;
+        }
+
+        var estimate = estimatedRows is > 0
+            ? $" of about {estimatedRows.Value.ToString(CultureInfo.InvariantCulture)}"
+            : string.Empty;
+        checks.Add(Warning(
+            "sampled-scan",
+            $"Checked the first {_validationSampleRows.ToString(CultureInfo.InvariantCulture)} rows{estimate}; " +
+            "rows beyond the sample were not checked for validity or geometry type.",
+            null,
+            rows.ToString(CultureInfo.InvariantCulture)));
+    }
+
+    private static void AddNonSpatialRowCountCheck(
+        long? rowCount,
+        bool allowEmptyTable,
+        List<TablePublishValidationCheck> checks)
+    {
+        if (rowCount is null)
+        {
+            checks.Add(Warning("feature-count", "Counting source rows did not finish in time; the row count was not verified."));
+            return;
+        }
+
+        checks.Add(rowCount == 0 && !allowEmptyTable
+            ? Error("feature-count", "Source table is empty.")
+            : Pass("feature-count", $"Source table contains {rowCount.Value.ToString(CultureInfo.InvariantCulture)} row(s)."));
+    }
+}

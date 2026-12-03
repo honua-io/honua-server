@@ -185,25 +185,53 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return primaryKeyColumn.Name;
     }
 
+    private readonly record struct SourceSridEvidence(int? DeclaredSrid, int? RequestedSrid, GeometryHealth? Rows);
+
+    // A column without a declared SRID (a view over ST_Transform, CREATE TABLE AS) takes the one
+    // SRID its rows carry, else the SRID the request states.
+    private static int? ResolveSourceSridForValidation(
+        SourceSridEvidence evidence,
+        List<TablePublishValidationCheck> checks)
+    {
+        if (evidence.DeclaredSrid is > 0)
+        {
+            checks.Add(Pass("source-srid", $"Source table SRID is {evidence.DeclaredSrid.Value}."));
+            return evidence.DeclaredSrid;
+        }
+
+        if (evidence.Rows is { MinSrid: { } rowSrid } rows && rows.MaxSrid == rowSrid)
+        {
+            checks.Add(Pass(
+                "source-srid",
+                $"Source column declares no SRID; its rows carry SRID {rowSrid.ToString(CultureInfo.InvariantCulture)}."));
+            return rowSrid;
+        }
+
+        if (evidence.RequestedSrid is > 0)
+        {
+            checks.Add(Warning(
+                "source-srid",
+                $"Source column declares no SRID; using the requested SRID {evidence.RequestedSrid.Value.ToString(CultureInfo.InvariantCulture)}.",
+                null,
+                "0"));
+            return evidence.RequestedSrid;
+        }
+
+        checks.Add(Error(
+            "source-srid",
+            "Source column declares no SRID and its rows carry none. Send 'srid' with the publish request, " +
+            "or declare the column as geometry(<type>, <srid>).",
+            null,
+            evidence.DeclaredSrid?.ToString(CultureInfo.InvariantCulture)));
+        return null;
+    }
+
     private static int? ResolveTargetSridForValidation(
         int? tableSrid,
         int? serviceSrid,
         int? requestedTargetSrid,
         List<TablePublishValidationCheck> checks)
     {
-        if (tableSrid is null or <= 0)
-        {
-            checks.Add(Error(
-                "source-srid",
-                "Source table does not report a valid SRID.",
-                null,
-                tableSrid?.ToString(CultureInfo.InvariantCulture)));
-        }
-        else
-        {
-            checks.Add(Pass("source-srid", $"Source table SRID is {tableSrid.Value}."));
-        }
-
         var targetSrid = serviceSrid ?? requestedTargetSrid ?? tableSrid;
         if (targetSrid is null or <= 0)
         {
@@ -243,7 +271,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
     {
         if (health is not { } value)
         {
-            checks.Add(Error("geometry-scan", "Geometry validation could not inspect the source table."));
+            checks.Add(Warning(
+                "geometry-scan",
+                "Geometry checks did not finish in time, so validity, geometry types and SRIDs were not verified."));
             return;
         }
 
@@ -327,7 +357,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             GeometryType = resolved?.GeometryType ?? tableInfo?.GeometryType,
             PrimaryKey = resolved?.PrimaryKey ?? request.PrimaryKey,
             ObjectIdStrategy = ResolveObjectIdStrategy(resolved?.PrimaryKey, checks),
-            SourceSrid = tableInfo?.Srid,
+            SourceSrid = resolved?.SourceSrid ?? tableInfo?.Srid,
             ServiceSrid = resolved?.ServiceSrid,
             TargetSrid = resolved?.TargetSrid,
             EstimatedRows = tableInfo?.EstimatedRows,
@@ -385,7 +415,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
     {
         var hasPrimaryKeyError = checks.Any(check =>
             check.Severity == SeverityError &&
-            (check.Code == "primary-key" || check.Code == "primary-key-type"));
+            check.Code is "primary-key" or "primary-key-type" or PrimaryKeyUniqueCheckCode);
         if (hasPrimaryKeyError)
         {
             return UnsupportedSourcePrimaryKeyObjectIdStrategy;
@@ -425,56 +455,6 @@ internal sealed partial class PostgreSqlLayerPublishingService
             })
             .ToArray();
     }
-
-    private static async Task<GeometryHealth?> InspectGeometryHealthAsync(
-        NpgsqlConnection connection,
-        string schema,
-        string table,
-        string geometryColumn,
-        CancellationToken cancellationToken,
-        NpgsqlTransaction? transaction = null)
-    {
-        var sql = GeometryHealthSql(
-            $"{SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(table)}",
-            SqlIdentifier.QuoteIdentifier(geometryColumn));
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken))
-        {
-            return null;
-        }
-
-        return new GeometryHealth(
-            reader.GetInt64(0),
-            reader.GetInt64(1),
-            reader.GetInt64(2),
-            reader.IsDBNull(3) ? 0 : reader.GetInt32(3),
-            reader.IsDBNull(4) ? null : reader.GetInt32(4),
-            reader.IsDBNull(5) ? null : reader.GetInt32(5))
-        {
-            FamilyRowCounts = reader.GetFieldValue<long[]>(6)
-        };
-    }
-
-    private static string GeometryHealthSql(string sourceTable, string sourceGeometry) => $"""
-        WITH source AS (
-            SELECT {sourceGeometry}::geometry AS geom
-            FROM {sourceTable}
-        )
-        SELECT
-            COUNT(*)::bigint,
-            COUNT(*) FILTER (WHERE geom IS NULL)::bigint,
-            COUNT(*) FILTER (WHERE geom IS NOT NULL AND NOT ST_IsValid(geom))::bigint,
-            COUNT(DISTINCT GeometryType(geom)) FILTER (WHERE geom IS NOT NULL)::int,
-            MIN(NULLIF(ST_SRID(geom), 0)) FILTER (WHERE geom IS NOT NULL)::int,
-            MAX(NULLIF(ST_SRID(geom), 0)) FILTER (WHERE geom IS NOT NULL)::int,
-            ARRAY[
-                COUNT(*) FILTER (WHERE GeometryType(geom) IN ({GeometryFamilyViews.TypeList("Point")})),
-                COUNT(*) FILTER (WHERE GeometryType(geom) IN ({GeometryFamilyViews.TypeList("LineString")})),
-                COUNT(*) FILTER (WHERE GeometryType(geom) IN ({GeometryFamilyViews.TypeList("Polygon")}))
-            ]::bigint[]
-        FROM source;
-        """;
 
     private async Task AddExistingLayerCheckAsync(
         NpgsqlConnection connection,
