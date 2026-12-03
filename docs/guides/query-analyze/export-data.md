@@ -46,7 +46,7 @@ Which formats are available depends on the surface: OGC API Features items serve
 
    In the authorized [API explorer](../../reference/openapi-and-explorer.md), run `GET /api/v1/admin/services/{service}/layers/{layerId}/export?format=gpkg` and save the response as `layer.gpkg`.
 
-   Shapefile downloads preserve records without geometry as null shapes with their attributes. When field names must change to fit DBF limits, the ZIP includes `export-warnings.txt` listing each change. This manifest is included in synchronous and background downloads; completed background job status also exposes `warnings` and the actual exported feature count.
+   Shapefile downloads preserve records without geometry as null shapes with their attributes. When the DBF format cannot hold a value as stored, the ZIP includes `export-warnings.txt` listing each change: field names shortened to 10 characters, text cut to 254 bytes (on a character boundary, with the row count per field), and timestamps whose time of day was dropped because DBF date fields store only the date (row count per field). Use GeoPackage or GeoParquet to keep long text and full timestamps. This manifest is included in synchronous and background downloads; completed background job status also exposes `warnings` and the actual exported feature count.
 
    Shapefile records use one ordinate layout for the entire file. If a later feature introduces Z or M dimensions that this layout cannot preserve, export fails explicitly; use CSV or GeoPackage for mixed ordinate layouts.
 

@@ -70,6 +70,58 @@ public sealed class StoredTemporalExportTests
             .Should().AllBe("2024-12-02T00:00:00.0000000Z,2024-12-02");
     }
 
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task ShapefileExport_TextOverDbfLimit_TruncatesOnCharacterBoundaryAndWarns()
+    {
+        var fields = new[]
+        {
+            new ExportField("notes", ExportFieldType.String, true),
+            new ExportField("place", ExportFieldType.String, true)
+        };
+        var archive = await ShapefileArchive.WriteAsync(
+            fields,
+            Row(1, ("notes", new string('a', 300)), ("place", new string('é', 200))),
+            Row(2, ("notes", "short"), ("place", "Hilo")));
+
+        archive.Rows[0]["notes"].Should().Be(new string('a', 254));
+        archive.Rows[0]["place"].Should().Be(new string('é', 127),
+            "a two-byte character must never be split at the 254-byte DBF limit");
+        archive.Warnings.Should().Contain(warning => warning.Contains("'notes'") && warning.Contains("1 row"));
+        archive.Warnings.Should().Contain(warning => warning.Contains("'place'") && warning.Contains("1 row"));
+        archive.ResultWarnings.Should().BeEquivalentTo(archive.Warnings);
+        archive.CodePage.Should().Be("UTF-8");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task ShapefileExport_TimestampWithTimeOfDay_WarnsThatTheTimeWasDropped()
+    {
+        var fields = new[] { new ExportField("seen", ExportFieldType.DateTime, true) };
+        var archive = await ShapefileArchive.WriteAsync(
+            fields,
+            Row(1, ("seen", "2026-11-03T14:25:00Z")),
+            Row(2, ("seen", "2026-11-04T00:00:00Z")),
+            Row(3, ("seen", 1_762_179_900_000L)));
+
+        archive.Rows.Select(row => row["seen"]).Should().Equal(
+            new DateTime(2026, 11, 3), new DateTime(2026, 11, 4), new DateTime(2025, 11, 3));
+        archive.Warnings.Should().ContainSingle(warning =>
+            warning.Contains("'seen'") && warning.Contains("2 rows") && warning.Contains("time of day"));
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task ShapefileExport_NothingLost_WritesNoWarningsFile()
+    {
+        var fields = new[] { new ExportField("seen", ExportFieldType.DateTime, true) };
+
+        var archive = await ShapefileArchive.WriteAsync(fields, Row(1, ("seen", "2026-11-04T00:00:00Z")));
+
+        archive.Warnings.Should().BeEmpty();
+        archive.ResultWarnings.Should().BeEmpty();
+    }
+
     private static Feature Row(long id, params (string Name, object Value)[] attributes)
     {
         var geometry = new WKBWriter().Write(new GeometryFactory().CreatePoint(new Coordinate(-155.08, 19.72)));
