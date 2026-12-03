@@ -42,7 +42,7 @@ internal static partial class McpToolHelpers
         FramedPayload payload)
     {
         var (blocks, firstText) = RewriteMirroredJsonBlocks(content, payload);
-        if (firstText.AlreadyNoticed)
+        if (firstText.Kind == FirstTextKind.AlreadyNoticed)
         {
             return payload.Changed ? blocks : content;
         }
@@ -66,11 +66,9 @@ internal static partial class McpToolHelpers
                 && payload.OriginalRaw is not null
                 && string.Equals(block.Text, payload.OriginalRaw, StringComparison.Ordinal);
 
-            if (isText && firstText.Index < 0)
+            if (isText && firstText.Kind == FirstTextKind.None)
             {
-                var noticed = block.Text is not null
-                    && block.Text.StartsWith(UntrustedDataNotice, StringComparison.Ordinal);
-                firstText = new FirstTextScan(i, isMirroredJson, noticed);
+                firstText = new FirstTextScan(i, ClassifyFirstText(block.Text, isMirroredJson));
             }
 
             blocks.Add(isMirroredJson && payload.Changed && payload.FramedRaw is not null
@@ -81,9 +79,19 @@ internal static partial class McpToolHelpers
         return (blocks, firstText);
     }
 
+    private static FirstTextKind ClassifyFirstText(string? text, bool isMirroredJson)
+    {
+        if (text is not null && text.StartsWith(UntrustedDataNotice, StringComparison.Ordinal))
+        {
+            return FirstTextKind.AlreadyNoticed;
+        }
+
+        return isMirroredJson ? FirstTextKind.MirroredJson : FirstTextKind.SummaryText;
+    }
+
     private static void ApplyUntrustedNotice(List<McpContentBlock> blocks, FirstTextScan firstText)
     {
-        if (firstText.Index >= 0 && !firstText.IsMirroredJson)
+        if (firstText.Kind == FirstTextKind.SummaryText)
         {
             var summaryBlock = blocks[firstText.Index];
             blocks[firstText.Index] = new McpContentBlock
@@ -97,9 +105,17 @@ internal static partial class McpToolHelpers
         blocks.Insert(0, new McpContentBlock { Type = "text", Text = UntrustedDataNotice });
     }
 
-    private readonly record struct FirstTextScan(int Index, bool IsMirroredJson, bool AlreadyNoticed)
+    private enum FirstTextKind
     {
-        public static FirstTextScan None => new(-1, false, false);
+        None,
+        AlreadyNoticed,
+        SummaryText,
+        MirroredJson,
+    }
+
+    private readonly record struct FirstTextScan(int Index, FirstTextKind Kind)
+    {
+        public static FirstTextScan None => new(-1, FirstTextKind.None);
     }
 
     private readonly record struct FramedPayload(string? OriginalRaw, string? FramedRaw)
