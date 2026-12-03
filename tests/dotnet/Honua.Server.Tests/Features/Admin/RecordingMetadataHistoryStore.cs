@@ -5,17 +5,40 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.TestKit;
 using Honua.TestKit.Infrastructure;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Honua.Server.Tests.Features.Admin;
 
-// Stands in for the Postgres history trigger on the in-memory graph: records resource title edits
-// with the actor the request-scoped provider reports at save time, and serves them back filtered.
+// Stands in for the Postgres history trigger on the in-memory graph: records resource and service
+// metadata edits with the actor the request-scoped provider reports at save time, and serves them back filtered.
 internal sealed class RecordingMetadataHistoryStore(
     TestMetadataV2GraphProvider inner,
     IMetadataActorProvider actorProvider) : IMetadataV2GraphStore, IMetadataFieldHistoryStore
 {
+    private readonly record struct HistoryDiffContext(string ItemKind, string ItemId, long Revision, string Actor);
+
+    private readonly record struct FieldChange(string[] FieldPath, string? OldValue, string? NewValue);
+
     private readonly ConcurrentQueue<MetadataFieldHistoryEntry> _entries = new();
+
+    public static WebAppFixture CreateHistoryFixture() => new WebAppFixture().UseSeed("tests/seed/server.yaml")
+        .ConfigureWebHost(builder => builder.UseEnvironment("Test")
+            .UseSetting("HONUA_DEV_AUTH", "false")
+            .UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword))
+        .ConfigureServices(services =>
+        {
+            services.RemoveAll<IMetadataV2GraphStore>();
+            services.RemoveAll<IMetadataFieldHistoryStore>();
+            services.AddSingleton(sp => new RecordingMetadataHistoryStore(
+                sp.GetRequiredService<TestMetadataV2GraphProvider>(),
+                sp.GetRequiredService<IMetadataActorProvider>()));
+            services.AddSingleton<IMetadataV2GraphStore>(sp => sp.GetRequiredService<RecordingMetadataHistoryStore>());
+            services.AddSingleton<IMetadataFieldHistoryStore>(sp => sp.GetRequiredService<RecordingMetadataHistoryStore>());
+        });
 
     public ConcurrentQueue<MetadataFieldHistoryQuery> Queries { get; } = new();
 
@@ -37,55 +60,42 @@ internal sealed class RecordingMetadataHistoryStore(
         {
             var previous = before.Graph.Resources.FirstOrDefault(r => r.Metadata.Id == resource.Metadata.Id);
             if (previous is not null)
-                RecordDiffs("resources", resource.Metadata.Id, saved.Graph.Revision, previous.Metadata, resource.Metadata, actor);
+                RecordDiffs(new("resources", resource.Metadata.Id, saved.Graph.Revision, actor), previous.Metadata, resource.Metadata);
         }
         foreach (var service in saved.Graph.Services)
         {
             var previous = before.Graph.Services.FirstOrDefault(s => s.Metadata.Id == service.Metadata.Id);
             if (previous is not null)
-                RecordDiffs("services", service.Metadata.Id, saved.Graph.Revision, previous.Metadata, service.Metadata, actor);
+                RecordDiffs(new("services", service.Metadata.Id, saved.Graph.Revision, actor), previous.Metadata, service.Metadata);
         }
         return saved;
     }
 
-    private void RecordDiffs(
-        string itemKind,
-        string itemId,
-        long revision,
-        MetadataV2ObjectMetadata previous,
-        MetadataV2ObjectMetadata current,
-        string actor)
+    private void RecordDiffs(HistoryDiffContext context, MetadataV2ObjectMetadata previous, MetadataV2ObjectMetadata current)
     {
-        RecordField(itemKind, itemId, revision, ["title"], previous.Title, current.Title, actor);
-        RecordField(itemKind, itemId, revision, ["license"], previous.License, current.License, actor);
-        RecordField(itemKind, itemId, revision, ["attribution"], previous.Attribution, current.Attribution, actor);
-        RecordField(itemKind, itemId, revision, ["publisher"], previous.Publisher, current.Publisher, actor);
-        RecordField(itemKind, itemId, revision, ["fees"], previous.Fees, current.Fees, actor);
-        RecordField(itemKind, itemId, revision, ["accessConstraints"], previous.AccessConstraints, current.AccessConstraints, actor);
-        RecordField(itemKind, itemId, revision, ["contactPoint", "email"], previous.ContactPoint?.Email, current.ContactPoint?.Email, actor);
+        RecordField(context, new(["title"], previous.Title, current.Title));
+        RecordField(context, new(["license"], previous.License, current.License));
+        RecordField(context, new(["attribution"], previous.Attribution, current.Attribution));
+        RecordField(context, new(["publisher"], previous.Publisher, current.Publisher));
+        RecordField(context, new(["fees"], previous.Fees, current.Fees));
+        RecordField(context, new(["accessConstraints"], previous.AccessConstraints, current.AccessConstraints));
+        RecordField(context, new(["contactPoint", "email"], previous.ContactPoint?.Email, current.ContactPoint?.Email));
     }
 
-    private void RecordField(
-        string itemKind,
-        string itemId,
-        long revision,
-        string[] fieldPath,
-        string? oldValue,
-        string? newValue,
-        string actor)
+    private void RecordField(HistoryDiffContext context, FieldChange change)
     {
-        if (oldValue == newValue)
+        if (change.OldValue == change.NewValue)
             return;
         _entries.Enqueue(new MetadataFieldHistoryEntry
         {
             Id = _entries.Count + 1,
-            Revision = revision,
-            ItemKind = itemKind,
-            ItemId = itemId,
-            FieldPath = fieldPath,
-            OldValue = JsonSerializer.SerializeToElement(oldValue),
-            NewValue = JsonSerializer.SerializeToElement(newValue),
-            Actor = actor,
+            Revision = context.Revision,
+            ItemKind = context.ItemKind,
+            ItemId = context.ItemId,
+            FieldPath = change.FieldPath,
+            OldValue = JsonSerializer.SerializeToElement(change.OldValue),
+            NewValue = JsonSerializer.SerializeToElement(change.NewValue),
+            Actor = context.Actor,
         });
     }
 

@@ -7,15 +7,10 @@ using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
 using FluentAssertions;
-using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Server.Features.Admin.Models;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
-using Honua.TestKit.Infrastructure;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Honua.Server.Tests.Features.Admin;
 
@@ -24,20 +19,9 @@ namespace Honua.Server.Tests.Features.Admin;
 [Operation(Operations.Metadata)]
 public sealed class AdminDiscoveryCapabilitiesMetadataTests : IAsyncLifetime
 {
-    private readonly WebAppFixture _fixture = new WebAppFixture().UseSeed("tests/seed/server.yaml")
-        .ConfigureWebHost(builder => builder.UseEnvironment("Test")
-            .UseSetting("HONUA_DEV_AUTH", "false")
-            .UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword))
-        .ConfigureServices(services =>
-        {
-            services.RemoveAll<IMetadataV2GraphStore>();
-            services.RemoveAll<IMetadataFieldHistoryStore>();
-            services.AddSingleton(sp => new RecordingMetadataHistoryStore(
-                sp.GetRequiredService<TestMetadataV2GraphProvider>(),
-                sp.GetRequiredService<IMetadataActorProvider>()));
-            services.AddSingleton<IMetadataV2GraphStore>(sp => sp.GetRequiredService<RecordingMetadataHistoryStore>());
-            services.AddSingleton<IMetadataFieldHistoryStore>(sp => sp.GetRequiredService<RecordingMetadataHistoryStore>());
-        });
+    private const string ServiceDiscoveryPath = "/api/v1/admin/services/test/discovery";
+
+    private readonly WebAppFixture _fixture = RecordingMetadataHistoryStore.CreateHistoryFixture();
 
     public Task InitializeAsync() => _fixture.InitializeAsync();
     public Task DisposeAsync() => _fixture.DisposeAsync();
@@ -53,102 +37,37 @@ public sealed class AdminDiscoveryCapabilitiesMetadataTests : IAsyncLifetime
     public async Task UpdateServiceDiscovery_WritesCapabilitiesMetadataAndRecordsHistory()
     {
         var client = _fixture.CreateAdminClient();
-        const string path = "/api/v1/admin/services/test/discovery";
-        var before = await ReadAsync(client, path);
+        var before = await ReadAsync(client, ServiceDiscoveryPath);
 
-        var response = await client.PutAsJsonAsync(path, new DiscoveryMetadataUpdateRequest
-        {
-            Etag = before.Etag,
-            Title = "County Parcels",
-            Description = "Authoritative tax parcels.",
-            Keywords = ["parcels", "cadastre"],
-            License = "CC-BY-4.0",
-            Attribution = "County GIS Department",
-            Publisher = "County Geospatial Office",
-            Fees = "No fee for public access",
-            AccessConstraints = "Attribution required for redistribution",
-            ContactPoint = new DiscoveryContactPoint
-            {
-                Name = "GIS Operations",
-                Email = "ops@example.com",
-                Url = "https://gis.example.com/contact",
-                Phone = "+1 (555) 010-2000",
-            },
-        }, DiscoveryMetadataJsonContext.Default.DiscoveryMetadataUpdateRequest);
-
+        var response = await PutAsync(client, ServiceDiscoveryPath, BuildCapabilitiesRequest(before.Etag));
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var saved = await ReadAsync(client, path);
-        saved.License.Should().Be("CC-BY-4.0");
-        saved.Attribution.Should().Be("County GIS Department");
-        saved.Publisher.Should().Be("County Geospatial Office");
-        saved.Fees.Should().Be("No fee for public access");
-        saved.AccessConstraints.Should().Be("Attribution required for redistribution");
-        saved.ContactPoint.Should().BeEquivalentTo(new DiscoveryContactPoint
-        {
-            Name = "GIS Operations",
-            Email = "ops@example.com",
-            Url = "https://gis.example.com/contact",
-            Phone = "+1 (555) 010-2000",
-        });
 
+        var saved = await ReadAsync(client, ServiceDiscoveryPath);
+        AssertCapabilitiesFields(saved);
         await AssertWmsCapabilitiesAsync(client);
         await AssertWcsCapabilitiesAsync(client);
-
-        using var historyResp = await client.GetAsync("/api/v1/admin/services/test/history?limit=20");
-        historyResp.StatusCode.Should().Be(HttpStatusCode.OK);
-        var historyJson = await historyResp.Content.ReadAsStringAsync();
-        var history = JsonSerializer.Deserialize(historyJson, DiscoveryMetadataJsonContext.Default.ApiResponseMetadataFieldHistoryResponse)?.Data;
-        history.Should().NotBeNull();
-        history!.Items.Should().Contain(entry => entry.FieldPath.SequenceEqual(new[] { "license" }));
-        history.Items.Should().Contain(entry => entry.FieldPath.SequenceEqual(new[] { "fees" }));
-        history.Items.Should().Contain(entry => entry.FieldPath.SequenceEqual(new[] { "accessConstraints" }));
-        history.Items.Should().Contain(entry => entry.FieldPath.SequenceEqual(new[] { "contactPoint", "email" }));
+        await AssertServiceHistoryRecordedAsync(client);
     }
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/services/{serviceName}/discovery")]
     [Endpoint("PUT /api/v1/admin/services/{serviceName}/discovery")]
-    public async Task UpdateServiceDiscovery_OmittedGovernanceFieldsPreservedAndEmptyStringsClear()
+    public async Task UpdateServiceDiscovery_OmittedGovernanceFields_PreservesStoredValues()
     {
         var client = _fixture.CreateAdminClient();
-        const string path = "/api/v1/admin/services/test/discovery";
-        var initial = await ReadAsync(client, path);
-
-        var seedResp = await client.PutAsJsonAsync(path, new DiscoveryMetadataUpdateRequest
-        {
-            Etag = initial.Etag,
-            Title = "Initial Service",
-            Description = "Initial",
-            Keywords = ["parcels"],
-            License = "Proprietary",
-            Attribution = "County GIS",
-            Publisher = "County Office",
-            Fees = "Standard schedule",
-            AccessConstraints = "Internal only",
-            ContactPoint = new DiscoveryContactPoint
-            {
-                Name = "Steward",
-                Email = "steward@example.com",
-                Url = "https://example.com",
-                Phone = "+1-555-0101",
-            },
-        }, DiscoveryMetadataJsonContext.Default.DiscoveryMetadataUpdateRequest);
-        seedResp.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        var seeded = await ReadAsync(client, path);
+        var seeded = await SeedServiceGovernanceAsync(client);
         seeded.License.Should().Be("proprietary");
 
-        // Omitting governance/contact fields must keep stored values intact.
-        var partialResp = await client.PutAsJsonAsync(path, new DiscoveryMetadataUpdateRequest
+        var partial = await PutAsync(client, ServiceDiscoveryPath, new DiscoveryMetadataUpdateRequest
         {
             Etag = seeded.Etag,
             Title = "Renamed Service",
             Description = "Updated text",
             Keywords = ["parcels"],
-        }, DiscoveryMetadataJsonContext.Default.DiscoveryMetadataUpdateRequest);
-        partialResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        });
+        partial.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        var preserved = await ReadAsync(client, path);
+        var preserved = await ReadAsync(client, ServiceDiscoveryPath);
         preserved.Title.Should().Be("Renamed Service");
         preserved.License.Should().Be("proprietary");
         preserved.Attribution.Should().Be("County GIS");
@@ -156,24 +75,20 @@ public sealed class AdminDiscoveryCapabilitiesMetadataTests : IAsyncLifetime
         preserved.Fees.Should().Be("Standard schedule");
         preserved.AccessConstraints.Should().Be("Internal only");
         preserved.ContactPoint!.Email.Should().Be("steward@example.com");
+    }
 
-        // Explicit empty strings and empty contactPoint clear stored values.
-        var clearResp = await client.PutAsJsonAsync(path, new DiscoveryMetadataUpdateRequest
-        {
-            Etag = preserved.Etag,
-            Title = "Renamed Service",
-            Description = "Updated text",
-            Keywords = ["parcels"],
-            License = "",
-            Attribution = "",
-            Publisher = "",
-            Fees = "",
-            AccessConstraints = "",
-            ContactPoint = new DiscoveryContactPoint(),
-        }, DiscoveryMetadataJsonContext.Default.DiscoveryMetadataUpdateRequest);
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/services/{serviceName}/discovery")]
+    [Endpoint("PUT /api/v1/admin/services/{serviceName}/discovery")]
+    public async Task UpdateServiceDiscovery_EmptyGovernanceAndContact_ClearsStoredValues()
+    {
+        var client = _fixture.CreateAdminClient();
+        var seeded = await SeedServiceGovernanceAsync(client);
+
+        var clearResp = await PutAsync(client, ServiceDiscoveryPath, BuildClearRequest(seeded.Etag));
         clearResp.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        var cleared = await ReadAsync(client, path);
+        var cleared = await ReadAsync(client, ServiceDiscoveryPath);
         cleared.License.Should().BeNull();
         cleared.Attribution.Should().BeNull();
         cleared.Publisher.Should().BeNull();
@@ -191,7 +106,7 @@ public sealed class AdminDiscoveryCapabilitiesMetadataTests : IAsyncLifetime
         const string path = "/api/v1/admin/metadata/layers/0/discovery";
         var before = await ReadAsync(client, path);
 
-        var response = await client.PutAsJsonAsync(path, new DiscoveryMetadataUpdateRequest
+        var response = await PutAsync(client, path, new DiscoveryMetadataUpdateRequest
         {
             Etag = before.Etag,
             Title = "Layer Title",
@@ -202,12 +117,8 @@ public sealed class AdminDiscoveryCapabilitiesMetadataTests : IAsyncLifetime
             Publisher = "City GIS",
             Fees = "Free",
             AccessConstraints = "None",
-            ContactPoint = new DiscoveryContactPoint
-            {
-                Name = "Layer Steward",
-                Email = "layer@example.com",
-            },
-        }, DiscoveryMetadataJsonContext.Default.DiscoveryMetadataUpdateRequest);
+            ContactPoint = new DiscoveryContactPoint { Name = "Layer Steward", Email = "layer@example.com" },
+        });
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var saved = await ReadAsync(client, path);
@@ -216,11 +127,7 @@ public sealed class AdminDiscoveryCapabilitiesMetadataTests : IAsyncLifetime
         saved.Publisher.Should().Be("City GIS");
         saved.Fees.Should().Be("Free");
         saved.AccessConstraints.Should().Be("None");
-        saved.ContactPoint.Should().BeEquivalentTo(new DiscoveryContactPoint
-        {
-            Name = "Layer Steward",
-            Email = "layer@example.com",
-        });
+        saved.ContactPoint.Should().BeEquivalentTo(new DiscoveryContactPoint { Name = "Layer Steward", Email = "layer@example.com" });
     }
 
     [IntegrationTheory]
@@ -236,9 +143,98 @@ public sealed class AdminDiscoveryCapabilitiesMetadataTests : IAsyncLifetime
     {
         var revision = _fixture.GetCurrentV2GraphSnapshot().Revision;
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
-        var response = await _fixture.CreateAdminClient().PutAsync("/api/v1/admin/services/test/discovery", content);
+        var response = await _fixture.CreateAdminClient().PutAsync(ServiceDiscoveryPath, content);
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         _fixture.GetCurrentV2GraphSnapshot().Revision.Should().Be(revision);
+    }
+
+    private static DiscoveryMetadataUpdateRequest BuildCapabilitiesRequest(string etag) => new()
+    {
+        Etag = etag,
+        Title = "County Parcels",
+        Description = "Authoritative tax parcels.",
+        Keywords = ["parcels", "cadastre"],
+        License = "CC-BY-4.0",
+        Attribution = "County GIS Department",
+        Publisher = "County Geospatial Office",
+        Fees = "No fee for public access",
+        AccessConstraints = "Attribution required for redistribution",
+        ContactPoint = new DiscoveryContactPoint
+        {
+            Name = "GIS Operations",
+            Email = "ops@example.com",
+            Url = "https://gis.example.com/contact",
+            Phone = "+1 (555) 010-2000",
+        },
+    };
+
+    private static DiscoveryMetadataUpdateRequest BuildClearRequest(string etag) => new()
+    {
+        Etag = etag,
+        Title = "Initial Service",
+        Description = "Initial",
+        Keywords = ["parcels"],
+        License = "",
+        Attribution = "",
+        Publisher = "",
+        Fees = "",
+        AccessConstraints = "",
+        ContactPoint = new DiscoveryContactPoint(),
+    };
+
+    private static async Task<DiscoveryMetadataResponse> SeedServiceGovernanceAsync(HttpClient client)
+    {
+        var initial = await ReadAsync(client, ServiceDiscoveryPath);
+        var seedResp = await PutAsync(client, ServiceDiscoveryPath, new DiscoveryMetadataUpdateRequest
+        {
+            Etag = initial.Etag,
+            Title = "Initial Service",
+            Description = "Initial",
+            Keywords = ["parcels"],
+            License = "Proprietary",
+            Attribution = "County GIS",
+            Publisher = "County Office",
+            Fees = "Standard schedule",
+            AccessConstraints = "Internal only",
+            ContactPoint = new DiscoveryContactPoint
+            {
+                Name = "Steward",
+                Email = "steward@example.com",
+                Url = "https://example.com",
+                Phone = "+1-555-0101",
+            },
+        });
+        seedResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        return await ReadAsync(client, ServiceDiscoveryPath);
+    }
+
+    private static void AssertCapabilitiesFields(DiscoveryMetadataResponse saved)
+    {
+        saved.License.Should().Be("CC-BY-4.0");
+        saved.Attribution.Should().Be("County GIS Department");
+        saved.Publisher.Should().Be("County Geospatial Office");
+        saved.Fees.Should().Be("No fee for public access");
+        saved.AccessConstraints.Should().Be("Attribution required for redistribution");
+        saved.ContactPoint.Should().BeEquivalentTo(new DiscoveryContactPoint
+        {
+            Name = "GIS Operations",
+            Email = "ops@example.com",
+            Url = "https://gis.example.com/contact",
+            Phone = "+1 (555) 010-2000",
+        });
+    }
+
+    private static async Task AssertServiceHistoryRecordedAsync(HttpClient client)
+    {
+        using var historyResp = await client.GetAsync("/api/v1/admin/services/test/history?limit=20");
+        historyResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        var historyJson = await historyResp.Content.ReadAsStringAsync();
+        var history = JsonSerializer.Deserialize(historyJson, DiscoveryMetadataJsonContext.Default.ApiResponseMetadataFieldHistoryResponse)?.Data;
+        history.Should().NotBeNull();
+        history!.Items.Should().Contain(entry => entry.FieldPath.SequenceEqual(new[] { "license" }));
+        history.Items.Should().Contain(entry => entry.FieldPath.SequenceEqual(new[] { "fees" }));
+        history.Items.Should().Contain(entry => entry.FieldPath.SequenceEqual(new[] { "accessConstraints" }));
+        history.Items.Should().Contain(entry => entry.FieldPath.SequenceEqual(new[] { "contactPoint", "email" }));
     }
 
     private static async Task AssertWmsCapabilitiesAsync(HttpClient client)
@@ -271,6 +267,9 @@ public sealed class AdminDiscoveryCapabilitiesMetadataTests : IAsyncLifetime
         xml.Descendants().Single(element => element.Name.LocalName == "AccessConstraints").Value
             .Should().Be("Attribution required for redistribution");
     }
+
+    private static Task<HttpResponseMessage> PutAsync(HttpClient client, string path, DiscoveryMetadataUpdateRequest request) =>
+        client.PutAsJsonAsync(path, request, DiscoveryMetadataJsonContext.Default.DiscoveryMetadataUpdateRequest);
 
     private static async Task<DiscoveryMetadataResponse> ReadAsync(HttpClient client, string path)
     {
