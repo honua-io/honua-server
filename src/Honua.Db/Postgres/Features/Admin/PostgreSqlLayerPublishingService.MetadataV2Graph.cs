@@ -196,7 +196,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 TemporalColumn = ResolveTemporalColumnForPublish(request.TemporalColumn, fields)
             });
         var serviceLayerIndex = ResolvePublishedLayerIndex(
-            graph, (service.Metadata.Id, serviceName, request.ServiceLayerIndex), (resource.Metadata.Id, binding.Metadata.Id));
+            graph, (service.Metadata.Id, serviceName, request.ServiceLayerIndex, request.PreferredServiceLayerIndex), (resource.Metadata.Id, binding.Metadata.Id));
         var layerIndexText = serviceLayerIndex.ToString(CultureInfo.InvariantCulture);
         var featurePublication = BuildPublishedPublication(
             service,
@@ -574,7 +574,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         else
         {
             var serviceLayerIndex = ResolvePublishedLayerIndex(
-                graph, (service.Metadata.Id, serviceName, null), (resource.Metadata.Id, binding.Metadata.Id));
+                graph, (service.Metadata.Id, serviceName, null, null), (resource.Metadata.Id, binding.Metadata.Id));
             var layerIndexText = serviceLayerIndex.ToString(CultureInfo.InvariantCulture);
             featurePublication = BuildPublishedPublication(
                 service,
