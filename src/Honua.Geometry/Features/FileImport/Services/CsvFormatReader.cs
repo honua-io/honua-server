@@ -137,7 +137,9 @@ internal static class CsvFormatReader
         CsvImportOptions? options,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
+        var encoding = await CsvTextEncoding.ResolveAsync(stream, options?.Encoding, cancellationToken).ConfigureAwait(false);
+        diagnostics?.RecordEncoding(encoding);
+        using var reader = new StreamReader(stream, encoding.Encoding, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
         var lineReader = new BoundedTextLineReader(reader, MaxRecordSizeBytes);
 
         string[]? headers = null;
@@ -914,6 +916,11 @@ internal sealed class CsvGeometryDiagnostics
     public void RecordExtraFields() => ExtraFieldRows++;
 
     public void RecordUnparseableGeometry() => UnparseableGeometryRows++;
+
+    // Set when the text was not valid UTF-8, had no byte order mark and no encoding option, and was read in this encoding.
+    public string? FallbackEncodingName { get; private set; }
+
+    public void RecordEncoding(ImportTextEncodingChoice choice) => FallbackEncodingName = choice.FallbackEncodingName;
 
     public int GeocodeFailureCount { get; private set; }
 

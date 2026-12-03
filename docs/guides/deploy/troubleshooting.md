@@ -226,7 +226,7 @@ capabilities and are not provided by these local commands.
 | Queries/tiles return nothing where data exists | SRID mismatch between request and stored geometry | `SELECT ST_SRID(geometry) ... GROUP BY 1;` then match the request CRS (`inSR`/`outSR`, `bbox-crs`) |
 | Tiles slow or timing out | Missing spatial index or oversized tiles | `CREATE INDEX CONCURRENTLY ... USING gist(geometry);`; lower `Limits__Tiles__MaxFeaturesPerTile`, raise `TileOptions__SimplifyZoom` |
 | Some features render, others don't | Invalid geometries | Find with `ST_IsValid`, repair with `ST_MakeValid` |
-| Large-area requests rejected | Bbox area guard | Intentional (`Limits__Query__MaxBboxAreaSqKm`); tile the request or raise the limit deliberately |
+| Large-area requests rejected | Bbox area guard (off by default) | An operator set `Limits__Query__MaxBboxAreaSqKm`; tile the request, raise the limit, or set it to `0` to turn the check off |
 | Stale tiles after edits | Edge/CDN caching | Tiles honor `TileOptions__CacheMaxAge`; purge the CDN or lower the TTL |
 
 ## Memory and performance
