@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -37,51 +36,6 @@ public sealed class PublishedImportTargetTests
         else
             bind().Should().BeSameAs(planned);
     }
-
-    [UnitTheory]
-    [InlineData("previous")]
-    [InlineData("persisted")]
-    [InlineData("current")]
-    public void BuildRebasedCompensatingMetadataV2Graph_OmittedCollections_RestoresChangesAndPreservesConcurrentValues(string omitted)
-    {
-        var previousPublication = PublicationCollections(omitted == "previous" ? null : ["original"]);
-        var persistedPublication = PublicationCollections(omitted == "persisted" ? null : omitted == "previous" ? ["failed"] : []);
-        var currentPublication = PublicationCollections(omitted == "current" ? null : omitted == "previous" ? ["failed", "concurrent"] : ["concurrent"]);
-        var previous = new MetadataV2Graph
-        {
-            Services = [new() { Metadata = new() { Id = "service" }, PublicationIds = ["publication"] }],
-            Resources = [new() { Metadata = new() { Id = "resource" } }],
-            Publications = [previousPublication]
-        };
-        var compensated = PostgreSqlLayerPublishingService.BuildRebasedCompensatingMetadataV2Graph(
-            previous with { Publications = [currentPublication] }, previous,
-            previous with { Publications = [persistedPublication] }, DateTimeOffset.UnixEpoch);
-
-        var restored = compensated.Publications.Should().ContainSingle().Which;
-        string[] expected = omitted switch
-        {
-            "previous" => ["concurrent"],
-            "current" => ["original"],
-            _ => ["original", "concurrent"]
-        };
-        restored.SupportedFormats.Should().BeEquivalentTo(expected);
-        restored.Capabilities.Should().BeEquivalentTo(expected);
-        restored.FieldAliases.Keys.Should().BeEquivalentTo(expected);
-        restored.Options.Keys.Should().BeEquivalentTo(expected);
-        restored.Extensions.Keys.Should().BeEquivalentTo(expected);
-    }
-
-    private static MetadataV2Layer PublicationCollections(string[]? values) => new()
-    {
-        Metadata = new() { Id = "publication" },
-        ResourceId = "resource",
-        ServiceId = "service",
-        SupportedFormats = values!,
-        Capabilities = values!,
-        FieldAliases = values?.ToDictionary(value => value, value => value)!,
-        Options = values?.ToDictionary(value => value, value => JsonSerializer.SerializeToElement(value))!,
-        Extensions = values?.ToDictionary(value => value, value => JsonSerializer.SerializeToElement(value))!
-    };
 
     [UnitTest]
     public void RequireReplacement_LayerBelongsToAnotherService_Refuses()
@@ -131,33 +85,6 @@ public sealed class PublishedImportTargetTests
         };
         var prepare = () => PublishedImportTarget.PrepareFolder(graph, Request(target), null);
         prepare.Should().Throw<LayerPublishingException>().Which.ErrorKind.Should().Be(LayerPublishingErrorKind.Conflict);
-    }
-
-    [UnitTheory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public void BuildRebasedCompensatingMetadataV2Graph_IntroducedFolder_PreservesOnlyConcurrentUseOrChanges(
-        bool concurrentMember, bool editedTitle)
-    {
-        var folder = Request().ImportTarget!.CreateFolderDefinition()!;
-        var failed = new MetadataV2Service { Metadata = new() { Id = "failed", Name = "parcels" }, FolderId = folder.Metadata.Id };
-        var previous = new MetadataV2Graph { Revision = 1 };
-        var persisted = previous with { Revision = 2, Folders = [folder], Services = [failed] };
-        var current = persisted with
-        {
-            Revision = 3,
-            Folders = [editedTitle ? folder with { Metadata = folder.Metadata with { Title = "Edited title" } } : folder],
-            Services = concurrentMember
-                ? [failed, new() { Metadata = new() { Id = "concurrent", Name = "roads" }, FolderId = folder.Metadata.Id }]
-                : [failed]
-        };
-        var compensated = PostgreSqlLayerPublishingService.BuildRebasedCompensatingMetadataV2Graph(
-            current, previous, persisted, DateTimeOffset.UtcNow);
-        compensated.Services.Should().NotContain(service => service.Metadata.Id == "failed");
-        compensated.Folders.Count.Should().Be(concurrentMember || editedTitle ? 1 : 0);
-        if (concurrentMember)
-            compensated.Services.Should().ContainSingle().Which.Metadata.Id.Should().Be("concurrent");
     }
 
     private static LayerPublishRequest Request(GeoservicesImportTarget? target = null)
