@@ -369,6 +369,7 @@ internal static class GmlFormatReader
                 && await reader.ReadAsync())
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                EnsureXmlDepth(reader);
             }
 
             return (null, $"the {localName} geometry could not be read: {ex.Message}");
@@ -380,6 +381,12 @@ internal static class GmlFormatReader
         int collectionDepth,
         CancellationToken cancellationToken)
     {
+        // A self-closing geometry element has no end tag; reading on would take the next feature's coordinates.
+        if (context.Reader.IsEmptyElement && IsGeometryElement(context.Reader.LocalName))
+        {
+            throw new UnreadableGeometryException($"the {context.Reader.LocalName} element is empty");
+        }
+
         return context.Reader.LocalName switch
         {
             "Point" => await ParsePointAsync(context.Reader, context.Factory, context.InheritedSrs, cancellationToken),
@@ -403,6 +410,11 @@ internal static class GmlFormatReader
         GmlCoordinateQuery query,
         CancellationToken cancellationToken)
     {
+        if (reader.IsEmptyElement)
+        {
+            return null;
+        }
+
         var elementLocalName = reader.LocalName;
         var depth = reader.Depth;
         var srs = ResolveElementSrs(reader, query.InheritedSrs);
@@ -437,22 +449,18 @@ internal static class GmlFormatReader
         GmlSrs inheritedSrs,
         CancellationToken cancellationToken)
     {
-        var payload = await ReadGeometryCoordinatesAsync(reader, new GmlCoordinateQuery(inheritedSrs, "pos"), cancellationToken);
-        if (payload is null)
-        {
-            return null;
-        }
-
-        var coordinate = ParsePos(payload.Value.Text, payload.Value.Dimension)
+        var payload = await ReadGeometryCoordinatesAsync(reader, new GmlCoordinateQuery(inheritedSrs, "pos"), cancellationToken)
+            ?? throw new UnreadableGeometryException("the Point has no position");
+        var coordinate = ParsePos(payload.Text, payload.Dimension)
             ?? throw new UnreadableGeometryException("the position is not a list of numbers");
 
-        if (payload.Value.ElementSrs.SwapAxes)
+        if (payload.ElementSrs.SwapAxes)
         {
             SwapXy(coordinate);
         }
 
         var point = factory.CreatePoint(coordinate);
-        if (payload.Value.ElementSrs.Srid is { } srid)
+        if (payload.ElementSrs.Srid is { } srid)
         {
             point.SRID = srid;
         }
@@ -847,10 +855,12 @@ internal static class GmlFormatReader
     }
 
     private static bool IsCollectionGeometryMember(XmlReader reader)
-        => IsGmlNamespace(reader.NamespaceURI) ||
-           reader.LocalName is "Point" or "LineString" or "Curve" or "Polygon" or "Surface"
-               or "MultiPoint" or "MultiLineString" or "MultiCurve" or "MultiPolygon" or "MultiSurface"
-               or "LinearRing";
+        => IsGmlNamespace(reader.NamespaceURI) || IsGeometryElement(reader.LocalName);
+
+    private static bool IsGeometryElement(string localName)
+        => localName is "Point" or "LineString" or "Curve" or "Polygon" or "Surface"
+            or "MultiPoint" or "MultiLineString" or "MultiCurve" or "MultiPolygon" or "MultiSurface"
+            or "LinearRing";
 
     private static GeometryCollection? BuildGeometryCollection(
         GeometryFactory factory,

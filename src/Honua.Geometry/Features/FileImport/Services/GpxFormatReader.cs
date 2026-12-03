@@ -53,25 +53,33 @@ internal static class GpxFormatReader
 
             if (reader.NodeType == XmlNodeType.Element)
             {
-                IFeature? feature = null;
-                switch (reader.LocalName)
-                {
-                    case "wpt":
-                        feature = await ParseWaypointAsync(reader, geometryFactory, cancellationToken);
-                        break;
-                    case "trk":
-                        feature = await ParseTrackAsync(reader, geometryFactory, cancellationToken);
-                        break;
-                    case "rte":
-                        feature = await ParseRouteAsync(reader, geometryFactory, cancellationToken);
-                        break;
-                }
-
+                var feature = await ReadFeatureAsync(reader, geometryFactory, cancellationToken);
                 if (feature != null)
                 {
                     yield return UnreadableSourceFeature.AtIndex(feature, featureIndex++);
                 }
             }
+        }
+    }
+
+    private static async Task<IFeature?> ReadFeatureAsync(
+        XmlReader reader,
+        GeometryFactory factory,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return reader.LocalName switch
+            {
+                "wpt" => await ParseWaypointAsync(reader, factory, cancellationToken),
+                "trk" => await ParseTrackAsync(reader, factory, cancellationToken),
+                "rte" => await ParseRouteAsync(reader, factory, cancellationToken),
+                _ => null
+            };
+        }
+        catch (UnreadableGeometryException ex)
+        {
+            return UnreadableSourceFeature.Unplaced(ex.Message);
         }
     }
 
@@ -200,7 +208,7 @@ internal static class GpxFormatReader
                     {
                         AddSegment();
                     }
-                    else if (string.Equals(subtree.LocalName, pointElement, StringComparison.Ordinal))
+                    else if (subtree.NamespaceURI == gpxNamespace && string.Equals(subtree.LocalName, pointElement, StringComparison.Ordinal))
                     {
                         if (ReadLatLon(subtree) is not { } position)
                         {
@@ -287,7 +295,7 @@ internal static class GpxFormatReader
             if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var elevation) ||
                 !double.IsFinite(elevation))
             {
-                throw new InvalidDataException("GPX point elevation must be a finite number.");
+                throw new UnreadableGeometryException("a point elevation is not a number");
             }
 
             coordinate.Z = elevation;

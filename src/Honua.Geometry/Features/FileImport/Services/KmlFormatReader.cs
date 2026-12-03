@@ -257,7 +257,7 @@ internal static partial class KmlFormatReader
 
     private static async Task<NtsGeometry?> ParsePointAsync(KmlParseContext context)
     {
-        var reader = context.Reader;
+        var reader = ElementWithContent(context);
         while (await reader.ReadAsync())
         {
             context.CancellationToken.ThrowIfCancellationRequested();
@@ -275,12 +275,13 @@ internal static partial class KmlFormatReader
                     : throw new UnreadableGeometryException("the Point has no coordinates");
             }
         }
-        return null;
+
+        throw new UnreadableGeometryException("the Point has no coordinates");
     }
 
     private static async Task<NtsGeometry?> ParseLineStringAsync(KmlParseContext context)
     {
-        var reader = context.Reader;
+        var reader = ElementWithContent(context);
         while (await reader.ReadAsync())
         {
             context.CancellationToken.ThrowIfCancellationRequested();
@@ -298,7 +299,8 @@ internal static partial class KmlFormatReader
                     : throw new UnreadableGeometryException("the LineString has fewer than 2 coordinates");
             }
         }
-        return null;
+
+        throw new UnreadableGeometryException("the LineString has no coordinates");
     }
 
     private static async Task<NtsGeometry?> ParseMultiGeometryAsync(KmlParseContext context, int depth)
@@ -309,7 +311,7 @@ internal static partial class KmlFormatReader
                 $"KML MultiGeometry nesting depth exceeds the maximum of {MaxMultiGeometryDepth}.");
         }
 
-        var reader = context.Reader;
+        var reader = ElementWithContent(context);
         var geometries = new List<NtsGeometry>();
 
         while (await reader.ReadAsync())
@@ -343,7 +345,7 @@ internal static partial class KmlFormatReader
 
     private static async Task<NtsGeometry?> ParsePolygonAsync(KmlParseContext context)
     {
-        var reader = context.Reader;
+        var reader = ElementWithContent(context);
         LinearRing? outerRing = null;
         var innerRings = new List<LinearRing>();
 
@@ -376,15 +378,19 @@ internal static partial class KmlFormatReader
             }
         }
 
-        if (outerRing != null)
-            return context.Factory.CreatePolygon(outerRing, innerRings.ToArray());
-
-        return null;
+        return outerRing != null
+            ? context.Factory.CreatePolygon(outerRing, innerRings.ToArray())
+            : throw new UnreadableGeometryException("the Polygon has no outer boundary");
     }
 
     private static async Task<LinearRing?> ParseBoundaryAsync(KmlParseContext context, string boundaryName)
     {
         var reader = context.Reader;
+        if (reader.IsEmptyElement)
+        {
+            return null;
+        }
+
         while (await reader.ReadAsync())
         {
             context.CancellationToken.ThrowIfCancellationRequested();
@@ -404,6 +410,12 @@ internal static partial class KmlFormatReader
         }
         return null;
     }
+
+    // A self-closing geometry element has no end tag; reading on would take the next placemark's coordinates.
+    private static XmlReader ElementWithContent(KmlParseContext context)
+        => context.Reader.IsEmptyElement
+            ? throw new UnreadableGeometryException($"the {context.Reader.LocalName} element is empty")
+            : context.Reader;
 
     private static Task<string> ReadBoundedCoordinateTextAsync(
         XmlReader reader,

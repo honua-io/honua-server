@@ -90,6 +90,60 @@ public sealed class UnreadableCoordinateReaderTests
         features[1].Geometry.Should().BeOfType<Point>();
     }
 
+    [UnitTest]
+    public async Task GpxReadStreamingAsync_ForeignNamespacePointName_IsIgnored()
+    {
+        var features = await ReadAsync(GpxFormatReader.ReadStreamingAsync, GpxHead
+            + """<trk><name>ext</name><extensions><x:trkpt xmlns:x="urn:example"/></extensions>"""
+            + """<trkseg><trkpt lat="21.3" lon="-157.8"/><trkpt lat="21.4" lon="-157.9"/></trkseg></trk></gpx>""");
+
+        features.Should().ContainSingle().Which.Geometry.Should().BeOfType<LineString>();
+    }
+
+    [UnitTest]
+    public async Task GpxReadStreamingAsync_BadTrackElevation_ReportsTheTrackAndReadsTheNext()
+    {
+        var features = await ReadAsync(GpxFormatReader.ReadStreamingAsync, GpxHead
+            + """<trk><name>ele</name><trkseg><trkpt lat="21.3" lon="-157.8"><ele>high</ele></trkpt></trkseg></trk>"""
+            + """<wpt lat="21.3" lon="-157.8"><name>after</name></wpt></gpx>""");
+
+        features.Should().HaveCount(2);
+        features[0].Should().BeOfType<UnreadableSourceFeature>().Which.Reason.Should().Contain("elevation");
+        features[1].Attributes["name"].Should().Be("after");
+    }
+
+    [UnitTest]
+    public async Task KmlReadStreamingAsync_SelfClosingPoint_IsUnreadableAndTheNextPlacemarkKeepsItsGeometry()
+    {
+        var features = await ReadAsync(KmlFormatReader.ReadStreamingAsync, KmlHead
+            + "<Placemark><name>empty</name><Point/></Placemark>"
+            + "<Placemark><name>next</name><Point><coordinates>-157.8,21.3</coordinates></Point></Placemark>"
+            + "</Document></kml>");
+
+        AssertFirstUnreadableAndSecondNamed(features, "next");
+    }
+
+    [UnitTest]
+    public async Task GmlReadStreamingAsync_SelfClosingPoint_IsUnreadableAndTheNextFeatureKeepsItsGeometry()
+    {
+        var features = await ReadAsync(GmlFormatReader.ReadStreamingAsync, GmlHead
+            + """<gml:featureMember><ogr:places fid="1"><ogr:name>A</ogr:name><ogr:geometryProperty>"""
+            + "<gml:Point/></ogr:geometryProperty></ogr:places></gml:featureMember>"
+            + """<gml:featureMember><ogr:places fid="2"><ogr:name>B</ogr:name><ogr:geometryProperty>"""
+            + "<gml:Point><gml:pos>-157.8 21.3</gml:pos></gml:Point></ogr:geometryProperty></ogr:places></gml:featureMember>"
+            + "</ogr:FeatureCollection>");
+
+        AssertFirstUnreadableAndSecondNamed(features, "B");
+    }
+
+    private static void AssertFirstUnreadableAndSecondNamed(List<IFeature> features, string secondName)
+    {
+        features.Should().HaveCount(2);
+        features[0].Should().BeOfType<UnreadableSourceFeature>();
+        features[1].Attributes["name"].Should().Be(secondName);
+        features[1].Geometry.Should().BeOfType<Point>();
+    }
+
     private static async Task<List<IFeature>> ReadAsync(
         Func<Stream, CancellationToken, IAsyncEnumerable<IFeature>> reader,
         string document)
