@@ -75,7 +75,7 @@ public sealed partial class LayerPublishingIntegrationTests
         _layerId = layer.StorageLayerId;
         try
         {
-            await SetConnectionActiveAsync(isActive: false);
+            await PutConnectionAsync(new { isActive = false });
 
             (await ListConnectionStatesAsync(string.Empty)).Should().Contain(_connectionId, false);
             (await ListConnectionStatesAsync("?isActive=false")).Should().ContainKey(_connectionId);
@@ -88,7 +88,7 @@ public sealed partial class LayerPublishingIntegrationTests
         }
         finally
         {
-            await SetConnectionActiveAsync(isActive: true);
+            await PutConnectionAsync(new { isActive = true });
         }
     }
 
@@ -159,10 +159,9 @@ public sealed partial class LayerPublishingIntegrationTests
             schemaConfiguration: services.GetRequiredService<Honua.Db.Postgres.Features.Infrastructure.PostgresSchemaConfiguration>());
     }
 
-    private async Task SetConnectionActiveAsync(bool isActive)
+    private async Task PutConnectionAsync(object update)
     {
-        using var response = await _client.PutAsJsonAsync(
-            $"/api/v1/admin/connections/{_connectionId}", new { isActive });
+        using var response = await _client.PutAsJsonAsync($"/api/v1/admin/connections/{_connectionId}", update);
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
     }
 

@@ -298,22 +298,55 @@ internal static partial class SecureConnectionEndpoints
         }
     }
 
-    private readonly record struct ActiveFilter(bool IsValid, bool? IsActive)
+    private enum ConnectionStateFilter
     {
-        public bool Matches(DataConnection connection) => IsActive is null || connection.IsActive == IsActive;
+        All,
+        Active,
+        Inactive,
+        Invalid
     }
 
-    private static ActiveFilter ReadActiveFilter(IQueryCollection query)
+    private static ConnectionStateFilter ReadStateFilter(IQueryCollection query)
     {
         if (!query.TryGetValue("isActive", out var raw) || string.IsNullOrWhiteSpace(raw))
         {
-            return new ActiveFilter(true, null);
+            return ConnectionStateFilter.All;
         }
 
-        return bool.TryParse(raw.ToString(), out var parsed)
-            ? new ActiveFilter(true, parsed)
-            : new ActiveFilter(false, null);
+        if (!bool.TryParse(raw.ToString(), out var isActive))
+        {
+            return ConnectionStateFilter.Invalid;
+        }
+
+        return isActive ? ConnectionStateFilter.Active : ConnectionStateFilter.Inactive;
     }
+
+    private static bool MatchesState(DataConnection connection, ConnectionStateFilter filter) => filter switch
+    {
+        ConnectionStateFilter.Active => connection.IsActive,
+        ConnectionStateFilter.Inactive => !connection.IsActive,
+        _ => true
+    };
+
+    private static SecureConnectionSummary ToSummary(DataConnection connection) => new()
+    {
+        ConnectionId = connection.ConnectionId,
+        Name = connection.Name,
+        Description = connection.Description,
+        Host = connection.Host,
+        Port = connection.Port,
+        DatabaseName = connection.DatabaseName,
+        Username = connection.Username,
+        Provider = connection.NormalizedProvider,
+        SslRequired = connection.SslRequired,
+        SslMode = connection.SslMode.ToString(),
+        StorageType = GetStorageClass(connection),
+        IsActive = connection.IsActive,
+        HealthStatus = connection.HealthStatus.ToString(),
+        LastHealthCheck = connection.LastHealthCheck,
+        CreatedAt = connection.CreatedAt,
+        CreatedBy = connection.CreatedBy
+    };
 
     private static async Task<Results<Ok<ApiResponse<IReadOnlyList<SecureConnectionSummary>>>, ProblemHttpResult>>
         HandleGetConnections(
@@ -321,8 +354,8 @@ internal static partial class SecureConnectionEndpoints
             HttpContext context,
             [FromServices] ILogger<SecureConnectionEndpointsLog> logger)
     {
-        var activeFilter = ReadActiveFilter(context.Request.Query);
-        if (!activeFilter.IsValid)
+        var stateFilter = ReadStateFilter(context.Request.Query);
+        if (stateFilter == ConnectionStateFilter.Invalid)
         {
             return TypedResults.Problem(
                 title: "Invalid connection filter",
@@ -333,28 +366,10 @@ internal static partial class SecureConnectionEndpoints
         try
         {
             await Services.ManagedImportConnection.EnsureAsync(context.RequestServices, context.RequestAborted);
-            var connections = (await registry.GetAllConnectionsAsync().ConfigureAwait(false))
-                .Where(activeFilter.Matches);
-
-            var summaries = connections.Select(c => new SecureConnectionSummary
-            {
-                ConnectionId = c.ConnectionId,
-                Name = c.Name,
-                Description = c.Description,
-                Host = c.Host,
-                Port = c.Port,
-                DatabaseName = c.DatabaseName,
-                Username = c.Username,
-                Provider = c.NormalizedProvider,
-                SslRequired = c.SslRequired,
-                SslMode = c.SslMode.ToString(),
-                StorageType = GetStorageClass(c),
-                IsActive = c.IsActive,
-                HealthStatus = c.HealthStatus.ToString(),
-                LastHealthCheck = c.LastHealthCheck,
-                CreatedAt = c.CreatedAt,
-                CreatedBy = c.CreatedBy
-            }).ToList();
+            var summaries = (await registry.GetAllConnectionsAsync().ConfigureAwait(false))
+                .Where(connection => MatchesState(connection, stateFilter))
+                .Select(ToSummary)
+                .ToList();
 
             SecureConnectionLog.ConnectionsRetrieved(logger, summaries.Count);
 
