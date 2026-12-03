@@ -25,12 +25,13 @@ public sealed class PgRoutingOdCostMatrixDistanceTests(PgRoutingFixture network)
     [RoutingTest(RoutingTestEnv)]
     public async Task SolveOdCostMatrix_DistinctVertices_ReportsTheNetworkDistanceOfTheLeastCostPath()
     {
+        using var capacityLimiter = new RoutingSolveCapacityLimiter();
         var provider = new PgRoutingProvider(
             new FixtureDatabaseSessionFactory(new FixtureDatabaseConnectionProvider(network.DataSource, network.ConnectionString)),
             NullLogger<PgRoutingProvider>.Instance,
             new ProfiledNetworkDatasetResolver(),
             Options.Create(new RoutingConfiguration()),
-            new RoutingSolveCapacityLimiter());
+            capacityLimiter);
 
         var result = await provider.SolveOdCostMatrixAsync(
             new OdCostMatrixSolveRequest([new RoutePoint(0, 0)], [new RoutePoint(0.02, 0.02), new RoutePoint(0.01, 0)]),
