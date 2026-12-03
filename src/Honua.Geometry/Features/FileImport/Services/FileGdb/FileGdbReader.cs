@@ -142,11 +142,17 @@ internal static class FileGdbReader
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                var feature = ConvertRowToFeature(row, tableReader.Fields, geomFieldIndex, geomReader);
-                if (feature != null)
+                Feature feature;
+                try
                 {
-                    yield return feature;
+                    feature = ConvertRowToFeature(row, tableReader.Fields, geomFieldIndex, geomReader);
                 }
+                catch (NotSupportedException ex)
+                {
+                    throw new InvalidDataException(BuildUnsupportedGeometryMessage(layer.Name, ex.Message), ex);
+                }
+
+                yield return feature;
 
                 if (++recordIndex % 256 == 0)
                 {
@@ -161,6 +167,9 @@ internal static class FileGdbReader
         var layerNames = string.Join(", ", layers.Select(layer => layer.Name));
         return $"File Geodatabase contains multiple feature classes ({layerNames}). Import requires a single feature class; preview AvailableLayers lists the source layers to export or split before import.";
     }
+
+    internal static string BuildUnsupportedGeometryMessage(string layerName, string geometryDescription)
+        => $"File Geodatabase feature class '{layerName}' contains {geometryDescription}, which cannot be imported without altering it. Densify curves or convert multipatches to simple features before import.";
 
     internal static FileGdbLayerInfo[] DiscoverLayers(string gdbPath)
     {
@@ -312,7 +321,7 @@ internal static class FileGdbReader
         }
     }
 
-    private static Feature? ConvertRowToFeature(
+    private static Feature ConvertRowToFeature(
         Dictionary<string, object?> row,
         IReadOnlyList<GdbField> fields,
         int geomFieldIndex,
