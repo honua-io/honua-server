@@ -282,10 +282,20 @@ internal sealed class PostgreSqlTableDiscoveryService(
         }
     }
 
-    internal async Task<TableInfo?> DiscoverPostGisTableAsync(
+    internal Task<TableInfo?> DiscoverPostGisTableAsync(
         NpgsqlConnection connection, string schema, string table,
         CancellationToken cancellationToken, NpgsqlTransaction? transaction = null)
+        => DiscoverPostGisTableAsync(
+            connection,
+            new PostGisTableLookup { Schema = schema, Table = table, Transaction = transaction },
+            cancellationToken);
+
+    internal async Task<TableInfo?> DiscoverPostGisTableAsync(
+        NpgsqlConnection connection, PostGisTableLookup lookup, CancellationToken cancellationToken)
     {
+        var schema = lookup.Schema;
+        var table = lookup.Table;
+        var transaction = lookup.Transaction;
         if (!CommittedSinkSchemaGate.Allows(_schemaConfiguration, _schemaContext?.CurrentSchema, schema))
         {
             return null;
@@ -293,34 +303,43 @@ internal sealed class PostgreSqlTableDiscoveryService(
         var discoverySchemas = CommittedSinkSchemaGate.DiscoverySchemas(
             _schemaConfiguration, _schemaContext?.CurrentSchema, schema);
         const string sql = """
-            SELECT
-                f_table_schema as schema,
-                f_table_name as table_name,
-                f_geometry_column as geometry_column,
-                type as geometry_type,
-                srid
-            FROM geometry_columns
-            WHERE f_table_schema = @schema
-              AND lower(f_table_name) = lower(@table)
-              AND f_table_schema <> ALL(@metadataSchemas)
-              AND f_table_name NOT LIKE '\_\_honua\_wfs\_stage\_%' ESCAPE '\'
-              AND f_table_schema = ANY(@discoverySchemas)
+            SELECT candidate.schema, candidate.table_name, candidate.geometry_column,
+                   candidate.geometry_type, candidate.srid
+            FROM (
+                SELECT
+                    f_table_schema as schema,
+                    f_table_name as table_name,
+                    f_geometry_column as geometry_column,
+                    type as geometry_type,
+                    srid
+                FROM geometry_columns
+                WHERE f_table_schema = @schema
+                  AND lower(f_table_name) = lower(@table)
+                  AND f_table_schema <> ALL(@metadataSchemas)
+                  AND f_table_name NOT LIKE '\_\_honua\_wfs\_stage\_%' ESCAPE '\'
+                  AND f_table_schema = ANY(@discoverySchemas)
 
-            UNION ALL
+                UNION ALL
 
-            SELECT
-                f_table_schema as schema,
-                f_table_name as table_name,
-                f_geography_column as geometry_column,
-                type as geometry_type,
-                srid
-            FROM geography_columns
-            WHERE f_table_schema = @schema
-              AND lower(f_table_name) = lower(@table)
-              AND f_table_schema <> ALL(@metadataSchemas)
-              AND f_table_name NOT LIKE '\_\_honua\_wfs\_stage\_%' ESCAPE '\'
-              AND f_table_schema = ANY(@discoverySchemas)
-
+                SELECT
+                    f_table_schema as schema,
+                    f_table_name as table_name,
+                    f_geography_column as geometry_column,
+                    type as geometry_type,
+                    srid
+                FROM geography_columns
+                WHERE f_table_schema = @schema
+                  AND lower(f_table_name) = lower(@table)
+                  AND f_table_schema <> ALL(@metadataSchemas)
+                  AND f_table_name NOT LIKE '\_\_honua\_wfs\_stage\_%' ESCAPE '\'
+                  AND f_table_schema = ANY(@discoverySchemas)
+            ) candidate
+            LEFT JOIN pg_attribute attribute
+              ON attribute.attrelid = to_regclass(format('%I.%I', candidate.schema, candidate.table_name))
+             AND attribute.attname = candidate.geometry_column
+            WHERE @geometryColumn::text IS NULL
+               OR lower(candidate.geometry_column) = lower(@geometryColumn::text)
+            ORDER BY attribute.attnum NULLS LAST, candidate.geometry_column
             LIMIT 1
             """;
 
@@ -334,6 +353,8 @@ internal sealed class PostgreSqlTableDiscoveryService(
         {
             _ = command.Parameters.AddWithValue("schema", schema);
             _ = command.Parameters.AddWithValue("table", table);
+            command.Parameters.Add("geometryColumn", NpgsqlDbType.Text).Value =
+                string.IsNullOrWhiteSpace(lookup.GeometryColumn) ? DBNull.Value : lookup.GeometryColumn.Trim();
             command.Parameters.Add("discoverySchemas", NpgsqlDbType.Array | NpgsqlDbType.Text).Value = discoverySchemas.ToArray();
             command.Parameters.Add("metadataSchemas", NpgsqlDbType.Array | NpgsqlDbType.Text).Value = _schemaConfiguration.MetadataSchemas.ToArray();
 
