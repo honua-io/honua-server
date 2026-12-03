@@ -19,6 +19,7 @@ using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
 using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Features.Admin;
 
@@ -426,6 +427,71 @@ public sealed class PMTilesPublishEndpointTests(PMTilesPublishEndpointTests.Tile
         {
             var latest = _fixture.GetCurrentV2GraphSnapshot();
             SetGraph(initial.Graph with { Revision = latest.Graph.Revision });
+        }
+    }
+
+    [IntegrationTheory]
+    [Endpoint("GET /api/v1/tiles/pmtiles/{*artifactId}")]
+    [Endpoint("HEAD /api/v1/tiles/pmtiles/{*artifactId}")]
+    [InlineData(ReadRestriction.RowFilter)]
+    [InlineData(ReadRestriction.FieldMask)]
+    public async Task PMTilesProxy_CallerReadPolicyRestrictsLayer_RefusesArchiveBytes(ReadRestriction restriction)
+    {
+        var artifactId = await PublishArchiveAsync();
+        var url = $"/api/v1/tiles/pmtiles/{artifactId}";
+        var resource = PMTilesProxySourceResolver.ResolveForPublish(
+            _fixture.GetCurrentV2GraphSnapshot(), WebAppFixture.TestServiceId, WebAppFixture.TestLayerId)!.Resource;
+
+        await using (await CallerReadPolicy.RestrictAsync(_fixture.Services, resource.Metadata.Name, restriction))
+        {
+            foreach (var request in ArtifactHttpAssertions.RestrictedReadRequests(url, rangeEnd: 6))
+            {
+                using var sent = request;
+                using var response = await _client.SendAsync(sent);
+                response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+                response.Headers.ETag.Should().BeNull();
+                response.Content.Headers.ContentRange.Should().BeNull();
+                (await response.Content.ReadAsByteArrayAsync()).Take(7).SequenceEqual("PMTiles"u8.ToArray())
+                    .Should().BeFalse("a refused proxy response must not return archive bytes");
+            }
+        }
+
+        using var unrestrictedRequest = new HttpRequestMessage(HttpMethod.Get, url);
+        unrestrictedRequest.Headers.Range = new RangeHeaderValue(0, 6);
+        using var unrestricted = await _client.SendAsync(unrestrictedRequest);
+        unrestricted.StatusCode.Should().Be(HttpStatusCode.PartialContent);
+        (await unrestricted.Content.ReadAsByteArrayAsync()).Should().Equal("PMTiles"u8.ToArray());
+    }
+
+    [IntegrationTheory]
+    [Endpoint("POST /api/v1/admin/tile-operations/jobs")]
+    [InlineData(ReadRestriction.RowFilter, PMTilesUrlStrategy.PublicUrl)]
+    [InlineData(ReadRestriction.FieldMask, PMTilesUrlStrategy.PublicUrl)]
+    [InlineData(ReadRestriction.FieldMask, PMTilesUrlStrategy.SignedUrl)]
+    public async Task PublishArchive_ServerBypassingUrlForRestrictedLayer_FailsWithReason(
+        ReadRestriction restriction, PMTilesUrlStrategy strategy)
+    {
+        var publish = _fixture.Services.GetRequiredService<IOptions<CloudStorageOptions>>().Value.PMTilesPublish;
+        var configured = publish with { };
+        var resource = PMTilesProxySourceResolver.ResolveForPublish(
+            _fixture.GetCurrentV2GraphSnapshot(), WebAppFixture.TestServiceId, WebAppFixture.TestLayerId)!.Resource;
+        publish.UrlStrategy = strategy;
+        publish.PublicBucketBaseUrl = "https://cdn.example.test/tiles";
+        try
+        {
+            await using (await CallerReadPolicy.RestrictAsync(_fixture.Services, resource.Metadata.Name, restriction))
+            {
+                var (status, json) = await WaitForJobCompletionAsync(await StartPublishJobAsync());
+                using var result = json;
+                status.Should().Be(OperationStatus.Failed);
+                GetPropertyCaseInsensitive(result!.RootElement, "errorMessage").GetString()
+                    .Should().Contain("bypass the server").And.Contain("RangeProxy");
+            }
+        }
+        finally
+        {
+            publish.UrlStrategy = configured.UrlStrategy;
+            publish.PublicBucketBaseUrl = configured.PublicBucketBaseUrl;
         }
     }
 

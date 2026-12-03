@@ -105,7 +105,9 @@ How clients reach the artifact is set by `FileStorage:PMTilesPublish:UrlStrategy
 - `PublicUrl` — `{PublicBucketBaseUrl}/{objectKey}` for publicly readable buckets; never expires.
 - `RangeProxy` — server-relative `/api/v1/tiles/pmtiles/{artifactId}`; range reads proxy through Honua, no storage credentials reach the browser.
 
-The range proxy checks every read against the access policy of the layer the archive was published from, so an archive whose layer is restricted, retired or rebound is not served. An archive you place in the bucket yourself (for example a basemap extract) has no source layer. To serve it, upload it at the publish `KeyPrefix` with content type `application/vnd.pmtiles` and object metadata `operation=publish`, and set `FileStorage:PMTilesPublish:AllowAnonymousUnboundArchives` to `true`. The proxy then serves it to any caller. The default is `false`, and such archives return `404`.
+`SignedUrl` and `PublicUrl` hand out a URL that bypasses the server, so no read policy applies to it. Publish refuses both for a layer named by any row-level security or field-mask policy. Publish such a layer with `RangeProxy`.
+
+The range proxy checks every read against the access policy of the layer the archive was published from, so an archive whose layer is restricted, retired or rebound is not served. An archive is built once for every reader, so a caller whose current read policy filters rows or masks fields of the layer gets `403` before any redirect, conditional response or byte range. An archive you place in the bucket yourself (for example a basemap extract) has no source layer. To serve it, upload it at the publish `KeyPrefix` with content type `application/vnd.pmtiles` and object metadata `operation=publish`, and set `FileStorage:PMTilesPublish:AllowAnonymousUnboundArchives` to `true`. The proxy then serves it to any caller. The default is `false`, and such archives return `404`.
 
 For `SignedUrl`/`PublicUrl`, the bucket CORS policy must allow `GET`/`HEAD` with the `Range` request header and expose `Accept-Ranges`, `Content-Range`, `Content-Length`, `ETag`, and `Last-Modified`.
 

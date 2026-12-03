@@ -16,6 +16,7 @@ using Honua.Core.Features.Security;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Tiles;
 using Honua.Core.Features.Tiles.PMTiles;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Progress;
 using Honua.Server.Features.Protocols.Tiles.PMTilesProxy;
@@ -612,14 +613,19 @@ internal sealed partial class TileOperationExecutionCore
             publishSnapshot,
             request.ServiceId,
             layerId);
-        if (!PMTilesProxySourceResolver.SameSource(generationSource, publishSource))
+        var sourceRefusal = !PMTilesProxySourceResolver.SameSource(generationSource, publishSource)
+            ? "Publish could not bind the same routable source that generated the archive, so the object was not uploaded."
+            : publishOptions.UrlStrategy == PMTilesUrlStrategy.RangeProxy
+                ? null
+                : await ServerBypassRefusalAsync(publishSource, serviceProvider, cancellationToken).ConfigureAwait(false);
+        if (sourceRefusal is not null)
         {
             return current with
             {
                 ArchiveSizeBytes = build.ArchiveSize,
                 Status = OperationStatus.Failed,
                 CompletedAt = DateTimeOffset.UtcNow,
-                ErrorMessage = "Publish could not bind the same routable source that generated the archive, so the object was not uploaded.",
+                ErrorMessage = sourceRefusal,
                 CurrentPhase = "Failed"
             };
         }
@@ -998,6 +1004,19 @@ internal sealed partial class TileOperationExecutionCore
             CloudStorageProvider.Local => options.LocalStorage?.BasePath ?? string.Empty,
             _ => string.Empty
         };
+    }
+
+    // Public and signed URLs bypass the server, so no caller's read policy can apply to them.
+    private static async Task<string?> ServerBypassRefusalAsync(
+        PMTilesPublishedSource? source,
+        IServiceProvider serviceProvider,
+        CancellationToken cancellationToken)
+    {
+        return source is not null && await ImmutableArchiveReadPolicy.AnyPolicyTargetsLayerAsync(
+                serviceProvider, source.Resource.Metadata.Name, cancellationToken).ConfigureAwait(false)
+            ? "This layer has a row filter or field mask policy, and PublicUrl and SignedUrl archives bypass the server, " +
+              "so the policy cannot apply to them. Publish it with the RangeProxy strategy, which applies each caller's read policy."
+            : null;
     }
 
     private static async Task<(string AccessUrl, DateTimeOffset? ExpiresAt)> ResolvePublishAccessUrlAsync(

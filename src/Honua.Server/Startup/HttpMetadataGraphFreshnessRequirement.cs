@@ -6,9 +6,9 @@ using Honua.Infrastructure.Authentication;
 
 namespace Honua.Server.Startup;
 
-// A read request outside the admin API may use a recently checked snapshot: GET, HEAD, OPTIONS, and a
-// POST to a route marked ReadOnlyRequestMetadata (queries and searches). Every other request, and any
-// scope with no request or no matched endpoint, checks the current revision first.
+// A read request outside the admin API may use the generation this task last polled: GET, HEAD, OPTIONS,
+// and a POST to a route marked ReadOnlyRequestMetadata (queries and searches). Every other request, and
+// any scope with no request or no matched endpoint, reads the current generation first.
 internal sealed class HttpMetadataGraphFreshnessRequirement(IHttpContextAccessor httpContextAccessor)
     : IMetadataGraphFreshnessRequirement
 {

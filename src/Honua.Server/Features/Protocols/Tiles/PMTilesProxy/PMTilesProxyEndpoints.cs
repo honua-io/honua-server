@@ -90,9 +90,11 @@ internal static partial class PMTilesProxyEndpoints
                 AuthorizationOperation.Export,
                 source.Service,
                 cancellationToken).ConfigureAwait(false);
-            if (accessError is not null)
+            var refusal = accessError ?? await ImmutableArchiveReadPolicy.RequireUnrestrictedReadAsync(
+                context, source.Resource, cancellationToken).ConfigureAwait(false);
+            if (refusal is not null)
             {
-                return accessError;
+                return refusal;
             }
         }
 

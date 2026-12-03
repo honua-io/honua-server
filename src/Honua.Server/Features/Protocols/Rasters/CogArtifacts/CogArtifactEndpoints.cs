@@ -98,9 +98,11 @@ internal static class CogArtifactEndpoints
 
         var accessError = await AccessPolicyHelpers.RequireResourceAccessAsync(
             context, target.Source.Resource, AuthorizationOperation.Export, target.Source.Service, cancellationToken).ConfigureAwait(false);
-        if (accessError is not null)
+        var refusal = accessError ?? await ImmutableArchiveReadPolicy.RequireUnrestrictedReadAsync(
+            context, target.Source.Resource, cancellationToken).ConfigureAwait(false);
+        if (refusal is not null)
         {
-            return accessError;
+            return refusal;
         }
 
         return await ArtifactHttpResponse.ServeAsync(
