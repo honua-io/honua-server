@@ -249,7 +249,12 @@ internal static partial class ImportEndpoints
     private static async Task HandlePreviewFile(HttpContext context)
     {
         CancellationToken cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
-        IFormCollection form = await context.Request.ReadFormAsync(cancellationToken);
+        IFormCollection? form = await TryReadPreviewFormAsync(context, cancellationToken);
+        if (form == null)
+        {
+            return;
+        }
+
         IFormFile? file = GetFormFile(form, "file", "File");
 
         if (file == null || file.Length == 0)

@@ -841,7 +841,15 @@ internal static partial class AttachmentEndpoints
     {
         if (context.Request.HasFormContentType)
         {
-            return await context.Request.ReadFormAsync(context.RequestAborted);
+            try
+            {
+                return await context.Request.ReadFormAsync(context.RequestAborted);
+            }
+            catch (Exception ex) when (MultipartBodyFailure.IsMalformedBody(ex))
+            {
+                await StandardErrorHelpers.CreateBadRequest(context, MultipartBodyFailure.MessageFor(ex)).ExecuteAsync(context);
+                return null;
+            }
         }
 
         var receivedContentType = string.IsNullOrWhiteSpace(context.Request.ContentType)

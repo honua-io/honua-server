@@ -465,6 +465,11 @@ internal static partial class RasterImportEndpoints
             MultipartParsingHelpers.TryDeleteFile(stagedFilePath);
             return RasterImportParseResult.Failure(InvalidRasterImportRequestMessage, StatusCodes.Status400BadRequest);
         }
+        catch (IOException ex)
+        {
+            MultipartParsingHelpers.TryDeleteFile(stagedFilePath);
+            return RasterImportParseResult.Failure(MultipartBodyFailure.MessageFor(ex), MultipartBodyFailure.StatusCodeFor(ex));
+        }
         catch
         {
             MultipartParsingHelpers.TryDeleteFile(stagedFilePath);
