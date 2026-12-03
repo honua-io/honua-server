@@ -151,6 +151,7 @@ internal static class GmlFormatReader
         // explicit per-geometry srsName get the right default CRS and axis order.
         var collectionSrs = GmlSrs.None;
         var collectionSrsResolved = false;
+        var featureIndex = 0;
 
         while (await reader.ReadAsync())
         {
@@ -183,7 +184,7 @@ internal static class GmlFormatReader
             {
                 await foreach (var feature in ReadFeatureMemberAsync(reader, geometryFactory, collectionSrs, cancellationToken))
                 {
-                    yield return feature;
+                    yield return UnreadableSourceFeature.AtIndex(feature, featureIndex++);
                 }
             }
         }
@@ -246,6 +247,7 @@ internal static class GmlFormatReader
         var featureDepth = reader.Depth;
         var attributes = new AttributesTable();
         NtsGeometry? geometry = null;
+        string? unreadableReason = null;
 
         while (await reader.ReadAsync())
         {
@@ -270,10 +272,11 @@ internal static class GmlFormatReader
             // GML geometry elements are in the GML namespace
             if (IsGmlNamespace(childNs))
             {
-                var geom = await TryParseGeometryAsync(new GmlGeometryContext(reader, factory, inheritedSrs), 0, cancellationToken);
-                if (geom != null)
+                var parsed = await TryReadFeatureGeometryAsync(new GmlGeometryContext(reader, factory, inheritedSrs), cancellationToken);
+                unreadableReason ??= parsed.UnreadableReason;
+                if (parsed.Geometry != null || parsed.UnreadableReason != null)
                 {
-                    geometry = geom;
+                    geometry = parsed.Geometry ?? geometry;
                     continue;
                 }
             }
@@ -318,11 +321,9 @@ internal static class GmlFormatReader
 
                 if (reader.NodeType == XmlNodeType.Element && IsGmlNamespace(reader.NamespaceURI))
                 {
-                    var geom = await TryParseGeometryAsync(new GmlGeometryContext(reader, factory, inheritedSrs), 0, cancellationToken);
-                    if (geom != null)
-                    {
-                        propertyGeom = geom;
-                    }
+                    var parsed = await TryReadFeatureGeometryAsync(new GmlGeometryContext(reader, factory, inheritedSrs), cancellationToken);
+                    unreadableReason ??= parsed.UnreadableReason;
+                    propertyGeom = parsed.Geometry ?? propertyGeom;
                 }
             }
 
@@ -336,6 +337,11 @@ internal static class GmlFormatReader
             }
         }
 
+        if (unreadableReason != null)
+        {
+            return UnreadableSourceFeature.Unplaced(unreadableReason);
+        }
+
         if (geometry == null && attributes.Count == 0)
         {
             return null;
@@ -344,11 +350,43 @@ internal static class GmlFormatReader
         return new Feature(geometry, attributes);
     }
 
+    // A geometry element whose coordinates cannot be read is skipped to its end tag so the rest of the
+    // feature is still read, and the feature is then reported as unreadable.
+    private static async Task<(NtsGeometry? Geometry, string? UnreadableReason)> TryReadFeatureGeometryAsync(
+        GmlGeometryContext context,
+        CancellationToken cancellationToken)
+    {
+        var reader = context.Reader;
+        var (localName, depth) = (reader.LocalName, reader.Depth);
+        try
+        {
+            return (await TryParseGeometryAsync(context, 0, cancellationToken), null);
+        }
+        catch (UnreadableGeometryException ex)
+        {
+            while (!(reader.NodeType == XmlNodeType.EndElement && reader.Depth == depth && reader.LocalName == localName)
+                && !(reader.Depth == depth && reader.IsEmptyElement)
+                && await reader.ReadAsync())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                EnsureXmlDepth(reader);
+            }
+
+            return (null, $"the {localName} geometry could not be read: {ex.Message}");
+        }
+    }
+
     private static async Task<NtsGeometry?> TryParseGeometryAsync(
         GmlGeometryContext context,
         int collectionDepth,
         CancellationToken cancellationToken)
     {
+        // A self-closing geometry element has no end tag; reading on would take the next feature's coordinates.
+        if (context.Reader.IsEmptyElement && IsGeometryElement(context.Reader.LocalName))
+        {
+            throw new UnreadableGeometryException($"the {context.Reader.LocalName} element is empty");
+        }
+
         return context.Reader.LocalName switch
         {
             "Point" => await ParsePointAsync(context.Reader, context.Factory, context.InheritedSrs, cancellationToken),
@@ -372,6 +410,11 @@ internal static class GmlFormatReader
         GmlCoordinateQuery query,
         CancellationToken cancellationToken)
     {
+        if (reader.IsEmptyElement)
+        {
+            return null;
+        }
+
         var elementLocalName = reader.LocalName;
         var depth = reader.Depth;
         var srs = ResolveElementSrs(reader, query.InheritedSrs);
@@ -406,19 +449,18 @@ internal static class GmlFormatReader
         GmlSrs inheritedSrs,
         CancellationToken cancellationToken)
     {
-        var payload = await ReadGeometryCoordinatesAsync(reader, new GmlCoordinateQuery(inheritedSrs, "pos"), cancellationToken);
-        if (payload is null || ParsePos(payload.Value.Text, payload.Value.Dimension) is not { } coordinate)
-        {
-            return null;
-        }
+        var payload = await ReadGeometryCoordinatesAsync(reader, new GmlCoordinateQuery(inheritedSrs, "pos"), cancellationToken)
+            ?? throw new UnreadableGeometryException("the Point has no position");
+        var coordinate = ParsePos(payload.Text, payload.Dimension)
+            ?? throw new UnreadableGeometryException("the position is not a list of numbers");
 
-        if (payload.Value.ElementSrs.SwapAxes)
+        if (payload.ElementSrs.SwapAxes)
         {
             SwapXy(coordinate);
         }
 
         var point = factory.CreatePoint(coordinate);
-        if (payload.Value.ElementSrs.Srid is { } srid)
+        if (payload.ElementSrs.Srid is { } srid)
         {
             point.SRID = srid;
         }
@@ -439,7 +481,7 @@ internal static class GmlFormatReader
         var coordinates = ParsePosList(payload.Value.Text, payload.Value.Dimension);
         if (coordinates.Length < 2)
         {
-            return null;
+            throw new UnreadableGeometryException("the line has fewer than 2 positions");
         }
 
         if (payload.Value.ElementSrs.SwapAxes)
@@ -471,7 +513,7 @@ internal static class GmlFormatReader
         var coordinates = ParsePosList(payload.Value.Text, payload.Value.Dimension);
         if (coordinates.Length < 3)
         {
-            return null;
+            throw new UnreadableGeometryException("a ring has fewer than 3 positions");
         }
 
         if (payload.Value.ElementSrs.SwapAxes)
@@ -813,10 +855,12 @@ internal static class GmlFormatReader
     }
 
     private static bool IsCollectionGeometryMember(XmlReader reader)
-        => IsGmlNamespace(reader.NamespaceURI) ||
-           reader.LocalName is "Point" or "LineString" or "Curve" or "Polygon" or "Surface"
-               or "MultiPoint" or "MultiLineString" or "MultiCurve" or "MultiPolygon" or "MultiSurface"
-               or "LinearRing";
+        => IsGmlNamespace(reader.NamespaceURI) || IsGeometryElement(reader.LocalName);
+
+    private static bool IsGeometryElement(string localName)
+        => localName is "Point" or "LineString" or "Curve" or "Polygon" or "Surface"
+            or "MultiPoint" or "MultiLineString" or "MultiCurve" or "MultiPolygon" or "MultiSurface"
+            or "LinearRing";
 
     private static GeometryCollection? BuildGeometryCollection(
         GeometryFactory factory,
@@ -843,6 +887,11 @@ internal static class GmlFormatReader
 
     private static Coordinate? ParsePos(string posText, int? srsDimension = null)
     {
+        if (posText.Contains(','))
+        {
+            return ParseGml2Coordinates(posText.Trim()) is [var tuple] ? tuple : null;
+        }
+
         var parts = posText.Trim().Split(_coordinateSeparators, StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length < 2)
         {
@@ -903,9 +952,8 @@ internal static class GmlFormatReader
         BoundedXmlCoordinateTextReader.EnsureVertexCount(tuples.Length, FormatLabel);
 
         return tuples
-            .Select(ParseGml2CoordinateTuple)
-            .Where(coordinate => coordinate != null)
-            .Select(coordinate => coordinate!)
+            .Select(tuple => ParseGml2CoordinateTuple(tuple)
+                ?? throw new UnreadableGeometryException("a coordinates tuple is not an x,y[,z] number list"))
             .ToArray();
     }
 
@@ -932,6 +980,11 @@ internal static class GmlFormatReader
         return new Coordinate(x, y);
     }
 
+    private static double ParseOrdinate(string text)
+        => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+            ? value
+            : throw new UnreadableGeometryException("the posList holds a value that is not a number");
+
     private static Coordinate[] ParseGml3PosList(string text, int? srsDimension = null)
     {
         BoundedXmlCoordinateTextReader.EnsureCoordinateLength(text, FormatLabel);
@@ -945,26 +998,16 @@ internal static class GmlFormatReader
 
         var stride = is3D ? 3 : 2;
         BoundedXmlCoordinateTextReader.EnsureVertexCount(parts.Length / stride, FormatLabel);
-        var coords = new List<Coordinate>(parts.Length / stride);
-        for (var i = 0; i + stride - 1 < parts.Length; i += stride)
+        if (parts.Length % stride != 0)
         {
-            if (!double.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out var x) ||
-                !double.TryParse(parts[i + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out var y))
-            {
-                continue;
-            }
+            throw new UnreadableGeometryException($"the posList has {parts.Length} values, not a whole number of {stride}-value positions");
+        }
 
-            if (is3D)
-            {
-                if (double.TryParse(parts[i + 2], NumberStyles.Float, CultureInfo.InvariantCulture, out var z))
-                {
-                    coords.Add(new CoordinateZ(x, y, z));
-                }
-            }
-            else
-            {
-                coords.Add(new Coordinate(x, y));
-            }
+        var coords = new List<Coordinate>(parts.Length / stride);
+        for (var i = 0; i < parts.Length; i += stride)
+        {
+            var ordinates = parts.AsSpan(i, stride).ToArray().Select(ParseOrdinate).ToArray();
+            coords.Add(is3D ? new CoordinateZ(ordinates[0], ordinates[1], ordinates[2]) : new Coordinate(ordinates[0], ordinates[1]));
         }
 
         return coords.ToArray();
