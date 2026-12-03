@@ -31,21 +31,18 @@ public sealed class PinnedDnsConnector(
     public static SocketsHttpHandler CreatePinnedDnsHttpMessageHandler(PinnedDnsHandlerOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        var resolver = options.HostAddressResolver ?? SystemHostAddressResolver;
-        var connector = new PinnedDnsConnector(resolver, options.Messages);
-        if (options.AllowUnsafeLocalUrls is null)
+        var connector = new PinnedDnsConnector(options.HostAddressResolver ?? SystemHostAddressResolver, options.Messages);
+        if (options.AllowUnsafeLocalUrls is not { } allowUnsafeLocalUrls)
         {
             return connector.CreateHandler(options.MaxConnectionsPerServer);
         }
 
-        return new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            UseProxy = false,
-            MaxConnectionsPerServer = options.MaxConnectionsPerServer,
-            ConnectCallback = (context, cancellationToken) =>
-                connector.ConnectWithPolicyAsync(context, options.AllowUnsafeLocalUrls, cancellationToken),
-        };
+        return CreateRedirectFreeHandler(
+            options.MaxConnectionsPerServer,
+            (context, cancellationToken) => connector.ConnectThroughAsync(
+                context,
+                allowUnsafeLocalUrls() ? connector.ResolveAnyAsync : connector.ResolveAllowedAsync,
+                cancellationToken));
     }
 
     public static async Task<IPAddress[]?> TryResolveAllowedAddressesAsync(
@@ -78,14 +75,19 @@ public sealed class PinnedDnsConnector(
             : addresses;
     }
 
-    // Redirects are never followed, so a 3xx cannot send the request or its credentials to another host.
     public SocketsHttpHandler CreateHandler(int maxConnectionsPerServer)
+        => CreateRedirectFreeHandler(maxConnectionsPerServer, ConnectAsync);
+
+    // Redirects are never followed, so a 3xx cannot send the request or its credentials to another host.
+    private static SocketsHttpHandler CreateRedirectFreeHandler(
+        int maxConnectionsPerServer,
+        Func<SocketsHttpConnectionContext, CancellationToken, ValueTask<Stream>> connect)
         => new()
         {
             AllowAutoRedirect = false,
             UseProxy = false,
             MaxConnectionsPerServer = maxConnectionsPerServer,
-            ConnectCallback = ConnectAsync,
+            ConnectCallback = connect,
         };
 
     // Disables redirects and proxy inheritance without pinning DNS, for operator-configured endpoints
@@ -97,32 +99,23 @@ public sealed class PinnedDnsConnector(
             UseProxy = false,
         };
 
-    public async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(context);
-        var addresses = await TryResolveAllowedAddressesAsync(context.DnsEndPoint.Host, hostAddressResolver, cancellationToken)
-                .ConfigureAwait(false)
-            ?? throw new HttpRequestException(messages.DisallowedAddress);
+    public ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
+        => ConnectThroughAsync(context, ResolveAllowedAsync, cancellationToken);
 
-        return await ConnectToFirstReachableAsync(addresses, context.DnsEndPoint.Port, cancellationToken)
-            .ConfigureAwait(false);
-    }
+    private Task<IPAddress[]?> ResolveAllowedAsync(string host, CancellationToken cancellationToken)
+        => TryResolveAllowedAddressesAsync(host, hostAddressResolver, cancellationToken);
 
-    private async ValueTask<Stream> ConnectWithPolicyAsync(
+    private Task<IPAddress[]?> ResolveAnyAsync(string host, CancellationToken cancellationToken)
+        => TryResolveAnyAddressesAsync(host, hostAddressResolver, cancellationToken);
+
+    private async ValueTask<Stream> ConnectThroughAsync(
         SocketsHttpConnectionContext context,
-        Func<bool> allowUnsafeLocalUrls,
+        Func<string, CancellationToken, Task<IPAddress[]?>> resolveAddresses,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
-        var addresses = allowUnsafeLocalUrls()
-            ? await TryResolveAnyAddressesAsync(context.DnsEndPoint.Host, hostAddressResolver, cancellationToken)
-                .ConfigureAwait(false)
-            : await TryResolveAllowedAddressesAsync(context.DnsEndPoint.Host, hostAddressResolver, cancellationToken)
-                .ConfigureAwait(false);
-        if (addresses is null)
-        {
-            throw new HttpRequestException(messages.DisallowedAddress);
-        }
+        var addresses = await resolveAddresses(context.DnsEndPoint.Host, cancellationToken).ConfigureAwait(false)
+            ?? throw new HttpRequestException(messages.DisallowedAddress);
 
         return await ConnectToFirstReachableAsync(addresses, context.DnsEndPoint.Port, cancellationToken)
             .ConfigureAwait(false);

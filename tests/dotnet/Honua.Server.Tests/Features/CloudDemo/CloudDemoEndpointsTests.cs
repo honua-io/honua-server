@@ -11,7 +11,9 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.TestKit.Helpers;
 
@@ -213,6 +215,14 @@ public sealed class CloudDemoHardeningTests
     {
         await using var fixture = new WebAppFixture();
         await fixture.InitializeAsync();
+
+        var mappedRoutes = fixture.Services.GetServices<EndpointDataSource>()
+            .SelectMany(source => source.Endpoints)
+            .OfType<RouteEndpoint>()
+            .Select(endpoint => endpoint.RoutePattern.RawText)
+            .ToList();
+        mappedRoutes.Should().NotContain("/api/v1/cloud-demo/reset");
+        mappedRoutes.Should().NotContain("/api/v1/realtime/incidents/sse");
 
         using var client = fixture.CreateAdminClient();
         using var resetContent = new ByteArrayContent([]);
