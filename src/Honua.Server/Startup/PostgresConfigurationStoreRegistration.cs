@@ -24,6 +24,8 @@ internal static class PostgresConfigurationStoreRegistration
             provider.GetRequiredService<JobStoreDatabase>(),
             provider.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(),
             provider.GetService<ILogger<PostgresConfigurationDocuments>>()));
+        services.AddOptions<ConfigurationGenerationOptions>()
+            .BindConfiguration(ConfigurationGenerationOptions.SectionName);
         services.AddHttpContextAccessor();
         services.TryAddScoped<RequestConfigurationGeneration>();
         services.TryAddScoped<IConfigurationGenerationSource>(provider => HasDatabase(provider)
@@ -36,6 +38,9 @@ internal static class PostgresConfigurationStoreRegistration
         services.TryAddSingleton<PostgresClientCertificateTrustStore>();
         services.TryAddSingleton<OidcRuntimeProviderRegistry>();
         services.TryAddSingleton<ConfigurationRuntimeRefresh>();
+        services.TryAddSingleton<IConfigurationGenerationRefresher>(provider => HasDatabase(provider)
+            ? provider.GetRequiredService<ConfigurationRuntimeRefresh>() : null!);
+        services.AddHostedService<ConfigurationGenerationPollingService>();
         services.RemoveAll<IOidcProviderStore>();
         services.AddSingleton<IOidcProviderStore>(provider => HasDatabase(provider)
             ? provider.GetRequiredService<PostgresOidcProviderStore>()

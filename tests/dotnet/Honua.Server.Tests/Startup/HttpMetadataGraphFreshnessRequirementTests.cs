@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
-using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Caching;
 using Honua.Server.Startup;
 using Honua.TestKit;
@@ -13,8 +12,8 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Startup;
 
-// A read-only POST (query, search) shares the GET snapshot schedule instead of probing the catalog
-// revision on every request; writes and admin requests still read the current revision.
+// A read-only POST (query, search) uses the polled configuration generation like a GET; writes and admin
+// requests read the current generation from the database.
 public sealed class HttpMetadataGraphFreshnessRequirementTests
 {
     private static readonly EndpointMetadataCollection ReadOnlyEndpointMetadata = new(ReadOnlyRequestMetadata.Instance);
@@ -58,14 +57,6 @@ public sealed class HttpMetadataGraphFreshnessRequirementTests
         => Requirement(Request(HttpMethods.Post, "/api/admin/services/query", ReadOnlyEndpointMetadata))
             .RequireCurrentRevision.Should().BeTrue();
 
-    // Read-only POST queries share one catalog revision probe per revalidation interval on each node.
-    [UnitTest]
-    public async Task HundredPostQueries_WithinOneInterval_ProbeTheCatalogOnce()
-    {
-        (await ProbesFor(EndpointMetadataCollection.Empty)).Should().Be(100, "an unmarked POST still reads the current revision");
-        (await ProbesFor(ReadOnlyEndpointMetadata)).Should().Be(1);
-    }
-
     [UnitTest]
     public void RouteTable_MarksQueryAndSearchPostsOnly()
     {
@@ -88,32 +79,6 @@ public sealed class HttpMetadataGraphFreshnessRequirementTests
             endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.SequenceEqual(new[] { HttpMethods.Post }),
             "the marker only relaxes POST");
         markedPatterns.Should().NotContain(pattern => pattern.Contains("admin", StringComparison.OrdinalIgnoreCase));
-    }
-
-    private static async Task<int> ProbesFor(EndpointMetadataCollection metadata)
-    {
-        var counting = new CountingRevisionProbe();
-        var schedule = new MetadataV2GraphRevisionProbeSchedule(TimeProvider.System);
-        for (var i = 0; i < 100; i++)
-        {
-            var requirement = Requirement(Request(HttpMethods.Post, "/rest/services/parcels/FeatureServer/0/query", metadata));
-            var probe = new IntervalMetadataV2GraphRevisionProbe(counting, schedule,
-                new MetadataV2GraphRevalidation(TimeSpan.FromSeconds(2), requirement.RequireCurrentRevision));
-            await probe.GetCurrentEtagAsync();
-        }
-
-        return counting.Calls;
-    }
-
-    private sealed class CountingRevisionProbe : IMetadataV2GraphRevisionProbe
-    {
-        public int Calls { get; private set; }
-
-        public ValueTask<string?> GetCurrentEtagAsync(CancellationToken cancellationToken = default)
-        {
-            Calls++;
-            return ValueTask.FromResult<string?>("etag-1");
-        }
     }
 
     private static HttpMetadataGraphFreshnessRequirement Requirement(HttpContext? context)

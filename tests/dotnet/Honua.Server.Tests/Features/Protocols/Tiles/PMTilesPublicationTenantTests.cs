@@ -4,10 +4,12 @@
 using System.Collections.Immutable;
 using System.Reflection;
 using FluentAssertions;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Validation;
 using Honua.Server.Features.Protocols.Tiles.PMTilesProxy;
 using Honua.TestKit.Attributes;
@@ -45,7 +47,11 @@ public sealed class PMTilesPublicationTenantTests
         var tenant = Substitute.For<ITenantContext>();
         tenant.TenantId.Returns(tenantId);
         using var services = new ServiceCollection().AddLogging().AddValidationServices()
-            .AddSingleton(tenant).BuildServiceProvider();
+            .AddSingleton(tenant)
+            .AddSingleton(Substitute.For<IFilterExpressionService>())
+            .AddSingleton(Substitute.For<IRowLevelSecurityFilterSource>())
+            .AddSingleton(Substitute.For<IFieldMaskSource>())
+            .BuildServiceProvider();
         var context = new DefaultHttpContext { RequestServices = services };
         context.Request.Method = httpMethod;
         context.Response.Body = new MemoryStream();

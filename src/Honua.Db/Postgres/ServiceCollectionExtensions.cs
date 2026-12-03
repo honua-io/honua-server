@@ -374,7 +374,6 @@ internal static partial class ServiceCollectionExtensions
         // reuse one materialized snapshot instead of re-reading the full catalog document on every
         // MCP tool call / REST/OGC metadata resolution. (mcp A2 hot-path caching.)
         services.AddMetadataV2GraphSnapshotCache();
-        AddMetadataV2RevisionListener(services, configuration, metadataEnvironment);
 
         services.AddScoped<IMetadataV2GraphStore>(serviceProvider =>
             new Features.Metadata.PostgresMetadataV2GraphStore(
@@ -385,6 +384,7 @@ internal static partial class ServiceCollectionExtensions
                 serviceProvider.GetRequiredService<IMetadataV2GraphCacheInvalidator>())
             {
                 ActorProvider = serviceProvider.GetService<IMetadataActorProvider>(),
+                GenerationRefresher = serviceProvider.GetService<IConfigurationGenerationRefresher>(),
             });
 
         // A host that replaces or decorates IMetadataV2GraphStore has no activation journal: the watch
@@ -397,25 +397,13 @@ internal static partial class ServiceCollectionExtensions
         // The read surface is the cached path; the write surface (IMetadataV2GraphStore) stays the
         // raw store so read-modify-write publish paths always load a fresh persisted snapshot.
         // Cache-miss loads are shared across callers and outlive a cancelled initiator, so they
-        // resolve the store from their own scope instead of the initiating request's. Another node's
-        // publish is seen by comparing the snapshot's ETag with the current-pointer row: at most once
-        // per interval per node for reads, and always for work that requires the current revision.
-        services.TryAddSingleton(static serviceProvider => new MetadataV2GraphRevisionProbeSchedule(
-            serviceProvider.GetService<TimeProvider>() ?? TimeProvider.System));
+        // resolve the store from their own scope instead of the initiating request's. The snapshot is
+        // keyed by the configuration generation, which each task polls, so another task's change is
+        // seen without reading the catalog on every request.
         services.AddScoped<IMetadataV2GraphProvider>(serviceProvider =>
         {
             var store = serviceProvider.GetRequiredService<IMetadataV2GraphStore>();
             var cache = serviceProvider.GetRequiredService<MetadataV2GraphSnapshotCache>();
-            var revisionProbe = store is IMetadataV2GraphRevisionProbe databaseProbe
-                ? new IntervalMetadataV2GraphRevisionProbe(
-                    databaseProbe,
-                    serviceProvider.GetRequiredService<MetadataV2GraphRevisionProbeSchedule>(),
-                    new MetadataV2GraphRevalidation(
-                        TimeSpan.FromSeconds(
-                            (serviceProvider.GetService<IOptions<CacheOptions>>()?.Value ?? new CacheOptions())
-                            .MetadataGraphRevalidationSeconds),
-                        serviceProvider.GetService<IMetadataGraphFreshnessRequirement>()?.RequireCurrentRevision ?? true))
-                : null;
             return new CachingMetadataV2GraphProvider(
                 store,
                 cache,
@@ -424,7 +412,6 @@ internal static partial class ServiceCollectionExtensions
                     Environment = metadataEnvironment,
                     LoadScopeFactory = serviceProvider.GetRequiredService<IServiceScopeFactory>(),
                     ResolveLoader = static loadScope => loadScope.GetRequiredService<IMetadataV2GraphStore>(),
-                    RevisionProbe = revisionProbe,
                     GenerationSource = serviceProvider.GetService<IConfigurationGenerationSource>()
                 });
         });
@@ -1153,29 +1140,6 @@ internal static partial class ServiceCollectionExtensions
         }
 
         return new NpgsqlConnection(connectionString);
-    }
-
-    private static void AddMetadataV2RevisionListener(
-        IServiceCollection services,
-        IConfiguration configuration,
-        string metadataEnvironment)
-    {
-        if (Honua.Core.Features.ControlPlane.Abstractions.ControlPlaneEventHandlerHost.IsEventHandler(configuration)
-            || Honua.Core.Features.ControlPlane.Abstractions.ControlPlaneEventHandlerHost.IsLambda(configuration))
-        {
-            return;
-        }
-
-        var listenerSchema = string.IsNullOrWhiteSpace(configuration["Database:Schema"])
-            ? PostgresSchemaConfiguration.DefaultMetadataSchema
-            : configuration["Database:Schema"]!.Trim();
-        services.AddHostedService(serviceProvider => new Features.Metadata.PostgresMetadataV2RevisionListenerService(
-            new Features.Metadata.PostgresMetadataV2RevisionListenerBinding(
-                serviceProvider.GetRequiredService<MetadataV2GraphSnapshotCache>(),
-                new Features.Metadata.MetadataV2RevisionScope(listenerSchema, metadataEnvironment),
-                new Features.Metadata.PostgresMetadataV2RevisionListenerOptions()),
-            serviceProvider.GetRequiredService<IServiceScopeFactory>(),
-            serviceProvider.GetRequiredService<ILogger<Features.Metadata.PostgresMetadataV2RevisionListener>>()));
     }
 
     private static void AddAttachmentUploadServices(

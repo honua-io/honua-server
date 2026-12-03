@@ -10,6 +10,7 @@ using FluentAssertions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Security.Domain;
 using Honua.TestKit;
@@ -90,6 +91,36 @@ public sealed class CogArtifactEndpointTests : IAsyncLifetime
         await ArtifactHttpAssertions.AssertIgnoredRangePreservesBudgetAsync(
             _client, url, _fixture.GetOptionalService<ICloudFileStorage>()!,
             descriptor.GetProperty("artifactId").GetString()!);
+    }
+
+    [IntegrationTheory]
+    [Endpoint("GET /api/v1/rasters/cog/{*artifactId}")]
+    [Endpoint("HEAD /api/v1/rasters/cog/{*artifactId}")]
+    [InlineData(ReadRestriction.RowFilter)]
+    [InlineData(ReadRestriction.FieldMask)]
+    public async Task CogProxy_CallerReadPolicyRestrictsLayer_RefusesArtifactBytes(ReadRestriction restriction)
+    {
+        var url = (await PublishAsync()).GetProperty("url").GetString()!;
+        var snapshot = _fixture.GetCurrentV2GraphSnapshot();
+        var resource = snapshot.ResolveResource(CogPublicationBinding.Resolve(snapshot, WebAppFixture.TestLayerId)!)!;
+
+        await using (await CallerReadPolicy.RestrictAsync(_fixture.Services, resource.Metadata.Name, restriction))
+        {
+            foreach (var request in ArtifactHttpAssertions.RestrictedReadRequests(url, rangeEnd: 15))
+            {
+                using var sent = request;
+                using var response = await _client.SendAsync(sent);
+                response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+                response.Content.Headers.ContentRange.Should().BeNull();
+                (await response.Content.ReadAsByteArrayAsync()).Should().NotContainInOrder(CogBytes.Take(16));
+            }
+        }
+
+        using var unrestrictedRequest = new HttpRequestMessage(HttpMethod.Get, url);
+        unrestrictedRequest.Headers.Range = new RangeHeaderValue(0, 15);
+        using var unrestricted = await _client.SendAsync(unrestrictedRequest);
+        unrestricted.StatusCode.Should().Be(HttpStatusCode.PartialContent);
+        (await unrestricted.Content.ReadAsByteArrayAsync()).Should().Equal(CogBytes.Take(16));
     }
 
     [IntegrationTest]
