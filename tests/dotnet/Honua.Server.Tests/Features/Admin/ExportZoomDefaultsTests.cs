@@ -10,6 +10,7 @@ namespace Honua.Server.Tests.Features.Admin;
 public sealed class ExportZoomDefaultsTests
 {
     private static readonly double[] MauiParcels = [-156.70, 20.57, -155.97, 21.03];
+    private static readonly double[] World = [-180, -85, 180, 85];
 
     [UnitTest]
     public void Choose_CountyExtent_ReturnsARangeThatOverviewsTheLayerAndFitsMaxTiles()
@@ -26,14 +27,28 @@ public sealed class ExportZoomDefaultsTests
     }
 
     [UnitTest]
-    public void Choose_WorldExtent_StartsAtZoomZeroAndNeverReturnsASingleLevel()
+    public void Choose_WorldExtent_OverviewsAtZoomOneAndFillsTheBudget()
     {
-        double[] world = [-180, -85, 180, 85];
-
-        var range = ExportZoomDefaults.Choose(new ExportZoomInputs { Bounds = world, MaxTiles = 1, Zooms = new ExportZoomBounds(0, 24) });
+        var range = ExportZoomDefaults.Choose(new ExportZoomInputs { Bounds = World, MaxTiles = 500, Zooms = new ExportZoomBounds(0, 24) });
 
         range.MinZoom.Should().Be(1, "zoom 1 still shows the whole world in four tiles");
-        range.MaxZoom.Should().Be(2);
+        range.MaxZoom.Should().Be(4, "zooms 1 to 4 hold 340 tiles and zoom 5 would pass 500");
+    }
+
+    [UnitTest]
+    public void Choose_BudgetHoldsOnlyOneOverviewLevel_StepsUpAZoomToKeepTwoLevels()
+    {
+        var range = ExportZoomDefaults.Choose(new ExportZoomInputs { Bounds = World, MaxTiles = 5, Zooms = new ExportZoomBounds(0, 24) });
+
+        range.Should().Be(new ExportZoomRange(0, 1), "zooms 0 and 1 hold five tiles");
+    }
+
+    [UnitTest]
+    public void Choose_BudgetSmallerThanTwoLevels_StaysWithinTheBudget()
+    {
+        var range = ExportZoomDefaults.Choose(new ExportZoomInputs { Bounds = World, MaxTiles = 1, Zooms = new ExportZoomBounds(0, 24) });
+
+        range.Should().Be(new ExportZoomRange(0, 0), "a range past the tile budget would fail the export");
     }
 
     [UnitTest]

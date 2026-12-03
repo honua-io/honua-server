@@ -16,7 +16,8 @@ internal sealed record ExportZoomInputs
 
 // An Export request may omit its zooms. The range then comes from the captured extent: the lowest
 // zoom shows the whole layer in at most four tiles, and the highest is the deepest level whose
-// pyramid still fits maxTiles, up to zoom 14, past which vector-tile clients overzoom.
+// pyramid still fits maxTiles, up to zoom 14, past which vector-tile clients overzoom. When only one
+// level fits, the range steps up a level so it keeps two, unless the budget cannot hold even that.
 internal static class ExportZoomDefaults
 {
     internal const int DetailCeiling = 14;
@@ -25,26 +26,21 @@ internal static class ExportZoomDefaults
     public static ExportZoomRange Choose(ExportZoomInputs inputs)
     {
         var highest = Math.Max(inputs.Zooms.Lowest, Math.Min(inputs.Zooms.Highest, DetailCeiling));
+        var overviewTiles = Math.Min(OverviewTiles, inputs.MaxTiles);
         var minZoom = inputs.Zooms.Lowest;
-        while (minZoom < highest && TileCount(inputs.Bounds, minZoom + 1) <= OverviewTiles)
+        while (minZoom < highest && TileCount(inputs.Bounds, minZoom + 1) <= overviewTiles)
         {
             minZoom++;
         }
 
-        var maxZoom = minZoom;
-        var pyramidTiles = TileCount(inputs.Bounds, minZoom);
-        while (maxZoom < highest)
+        var maxZoom = DeepestFittingZoom(inputs, minZoom, highest);
+        if (maxZoom == minZoom && minZoom > inputs.Zooms.Lowest
+            && TileCount(inputs.Bounds, minZoom - 1) + TileCount(inputs.Bounds, minZoom) <= inputs.MaxTiles)
         {
-            pyramidTiles += TileCount(inputs.Bounds, maxZoom + 1);
-            if (pyramidTiles > inputs.MaxTiles)
-            {
-                break;
-            }
-
-            maxZoom++;
+            minZoom--;
         }
 
-        return new ExportZoomRange(minZoom, Math.Max(maxZoom, Math.Min(minZoom + 1, highest)));
+        return new ExportZoomRange(minZoom, maxZoom);
     }
 
     public static (int? MinZoom, int? MaxZoom) Complete(int? minZoom, int? maxZoom, ExportZoomInputs inputs)
@@ -60,12 +56,23 @@ internal static class ExportZoomDefaults
     }
 
     internal static long TileCount(double[] bounds, int zoom)
+        => TileOperationExecutionCore.TileSpanAt(bounds, zoom).Count;
+
+    private static int DeepestFittingZoom(ExportZoomInputs inputs, int minZoom, int highest)
     {
-        var n = 1 << zoom;
-        var columns = TileOperationExecutionCore.LonToTileX(Math.Max(bounds[0], bounds[2]), zoom, n)
-            - TileOperationExecutionCore.LonToTileX(Math.Min(bounds[0], bounds[2]), zoom, n) + 1L;
-        var rows = TileOperationExecutionCore.LatToTileY(Math.Min(bounds[1], bounds[3]), zoom, n)
-            - TileOperationExecutionCore.LatToTileY(Math.Max(bounds[1], bounds[3]), zoom, n) + 1L;
-        return columns * rows;
+        var maxZoom = minZoom;
+        var pyramidTiles = TileCount(inputs.Bounds, minZoom);
+        while (maxZoom < highest)
+        {
+            pyramidTiles += TileCount(inputs.Bounds, maxZoom + 1);
+            if (pyramidTiles > inputs.MaxTiles)
+            {
+                break;
+            }
+
+            maxZoom++;
+        }
+
+        return maxZoom;
     }
 }

@@ -1055,28 +1055,18 @@ internal sealed partial class TileOperationExecutionCore
             ? request.Bbox
             : [-180d, -SpatialConstants.WebMercatorMaxLatitude, 180d, SpatialConstants.WebMercatorMaxLatitude];
 
-        var minLon = Math.Min(bbox[0], bbox[2]);
-        var maxLon = Math.Max(bbox[0], bbox[2]);
-        var minLat = Math.Min(bbox[1], bbox[3]);
-        var maxLat = Math.Max(bbox[1], bbox[3]);
-
         var result = new List<TileCoordinate>(Math.Min(maxTiles, 1024));
         for (var z = minZoom; z <= maxZoom; z++)
         {
-            var n = 1 << z;
-            var xMin = LonToTileX(minLon, z, n);
-            var xMax = LonToTileX(maxLon, z, n);
-            var yMin = LatToTileY(maxLat, z, n);
-            var yMax = LatToTileY(minLat, z, n);
-
-            for (var x = xMin; x <= xMax; x++)
+            var span = TileSpanAt(bbox, z);
+            for (var x = span.XMin; x <= span.XMax; x++)
             {
-                for (var y = yMin; y <= yMax; y++)
+                for (var y = span.YMin; y <= span.YMax; y++)
                 {
                     result.Add(new TileCoordinate(z, x, y));
                     if (result.Count >= maxTiles)
                     {
-                        var hasRemaining = y < yMax || x < xMax || z < maxZoom;
+                        var hasRemaining = y < span.YMax || x < span.XMax || z < maxZoom;
                         return new TileCoordinateSelection(result, hasRemaining, maxTiles);
                     }
                 }
@@ -1190,20 +1180,35 @@ internal sealed partial class TileOperationExecutionCore
     private int EffectiveMaxTiles(TileOperationStartRequest request)
         => Math.Clamp(request.MaxTiles ?? 500, 1, _maxTilesCeiling);
 
-    internal static int LonToTileX(double lon, int z, int n)
+    internal static TileSpan TileSpanAt(double[] bbox, int z)
+    {
+        var n = 1 << z;
+        return new TileSpan(
+            XMin: LonToTileX(Math.Min(bbox[0], bbox[2]), z, n),
+            XMax: LonToTileX(Math.Max(bbox[0], bbox[2]), z, n),
+            YMin: LatToTileY(Math.Max(bbox[1], bbox[3]), z, n),
+            YMax: LatToTileY(Math.Min(bbox[1], bbox[3]), z, n));
+    }
+
+    private static int LonToTileX(double lon, int z, int n)
     {
         var clampedLon = Math.Clamp(lon, -180d, 180d);
         var x = (int)Math.Floor((clampedLon + 180d) / 360d * n);
         return Math.Clamp(x, 0, n - 1);
     }
 
-    internal static int LatToTileY(double lat, int z, int n)
+    private static int LatToTileY(double lat, int z, int n)
     {
         var clampedLat = Math.Clamp(lat, -SpatialConstants.WebMercatorMaxLatitude, SpatialConstants.WebMercatorMaxLatitude);
         var latRad = clampedLat * Math.PI / 180d;
         var y = (int)Math.Floor(
             (1d - Math.Log(Math.Tan(latRad) + (1d / Math.Cos(latRad))) / Math.PI) / 2d * n);
         return Math.Clamp(y, 0, n - 1);
+    }
+
+    internal readonly record struct TileSpan(int XMin, int XMax, int YMin, int YMax)
+    {
+        public long Count => (XMax - XMin + 1L) * (YMax - YMin + 1L);
     }
 
     private readonly record struct TileCoordinate(int Z, int X, int Y);

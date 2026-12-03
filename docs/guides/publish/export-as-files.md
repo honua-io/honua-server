@@ -43,7 +43,7 @@ When omitted, Honua selects safe defaults:
 
 - `exportId`: derived from the Layer's name as a lowercase slug (`3-64` letters, digits, or hyphens). An `exportId` stays bound to the Layer it first exported.
 - `identityField`: the Layer's declared unique text key, or its object ID formatted as text, linking each tile feature to its GeoParquet row.
-- `minZoom`, `maxZoom`, `maxTiles`: requested zooms are clamped to the server's tile ceiling. An omitted zoom is chosen from the captured extent: `minZoom` is the deepest level that shows the whole layer in at most four tiles, and `maxZoom` is the deepest level (up to 14, past which clients overzoom) whose tile pyramid still fits `maxTiles`. If no tile holds any feature, the Export fails and nothing is published; set a higher `maxZoom`.
+- `minZoom`, `maxZoom`, `maxTiles`: requested zooms are clamped to the server's tile ceiling. An omitted zoom is chosen from the captured extent: `minZoom` is the deepest level that shows the whole layer in at most four tiles, and `maxZoom` is the deepest level (up to 14, past which clients overzoom) whose tile pyramid still fits `maxTiles`. When only one level fits, `minZoom` steps up a level so the archive keeps two, unless `maxTiles` cannot hold even that. If no tile holds any feature, the Export fails and nothing is published; set a higher `maxZoom`.
 
 To set explicit values (for example `exportId: "maui-county-parcels"` and `identityField: "tmk_txt"`):
 
