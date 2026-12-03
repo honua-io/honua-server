@@ -330,7 +330,7 @@ internal static partial class ImportEndpoints
             return;
         }
 
-        CancellationToken cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
+        CancellationToken cancellationToken = context.RequestAborted;
         if (!await AuthorizeImportMutationAsync(context, cancellationToken).ConfigureAwait(false))
         {
             return;
@@ -358,7 +358,7 @@ internal static partial class ImportEndpoints
         {
             await ExecuteStagedImportAsync(context, parseResult.Request!, cancellationToken);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (IsCancelledOrTimedOut(context))
         {
             throw;
         }
@@ -485,7 +485,7 @@ internal static partial class ImportEndpoints
             return;
         }
 
-        CancellationToken cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
+        CancellationToken cancellationToken = context.RequestAborted;
         if (!await AuthorizeImportMutationAsync(context, cancellationToken).ConfigureAwait(false))
         {
             return;
@@ -594,7 +594,7 @@ internal static partial class ImportEndpoints
         {
             await ExecuteStagedImportAsync(context, executionRequest, cancellationToken);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (IsCancelledOrTimedOut(context))
         {
             throw;
         }
@@ -649,6 +649,7 @@ internal static partial class ImportEndpoints
         CancellationToken cancellationToken)
     {
         var cloudStorage = context.RequestServices.GetService<ICloudFileStorage>();
+        var inlineImportToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
         var deleteLocalFile = true;
         var deleteCloudFile = false;
         string? cloudFileId = null;
@@ -667,7 +668,11 @@ internal static partial class ImportEndpoints
             uploadId = request.UploadId;
             IFileImportService importService = context.RequestServices.GetRequiredService<IFileImportService>();
             var limits = importService.Limits;
-            var shouldQueueBackground = request.ForceBackground || request.File.SizeBytes > limits.BackgroundJobThresholdBytes;
+            // A slow transfer can spend the request budget before the import starts; such a file
+            // is queued too, so a retry over the same link does not time out the same way.
+            var shouldQueueBackground = request.ForceBackground
+                || request.File.SizeBytes > limits.BackgroundJobThresholdBytes
+                || inlineImportToken.IsCancellationRequested;
 
             // Decide before staging anything whether this host can run a background
             // import at all. A Lambda host without a durable runner (and any host without a job
@@ -785,7 +790,7 @@ internal static partial class ImportEndpoints
                 return;
             }
 
-            ImportResult importResult = await importService.ImportFileAsync(importRequest, cancellationToken);
+            ImportResult importResult = await importService.ImportFileAsync(importRequest, inlineImportToken);
             importResult = importResult with
             {
                 SourceKind = importRequest.SourceKind,
@@ -820,7 +825,7 @@ internal static partial class ImportEndpoints
                     : StatusCodes.Status200OK);
             await syncResult.ExecuteAsync(context);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (inlineImportToken.IsCancellationRequested)
         {
             if (cloudStorage != null && !string.IsNullOrEmpty(uploadId))
             {

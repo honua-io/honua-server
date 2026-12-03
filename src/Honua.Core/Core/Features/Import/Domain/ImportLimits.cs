@@ -12,7 +12,8 @@ public sealed record ImportLimits
 
     public long MaxMemoryBytes { get; init; } = FileSizeConstants.OneHundredMB;
 
-    public long BackgroundJobThresholdBytes { get; init; } = FileSizeConstants.OneHundredMB;
+    // Larger uploads run as a durable background job so the import never races the request timeout.
+    public long BackgroundJobThresholdBytes { get; init; } = FileSizeConstants.TenMB;
 
     // An object above this limit is refused before any byte is read.
     public long MaxObjectStoreImportBytes { get; init; } = 50 * FileSizeConstants.OneGB;
