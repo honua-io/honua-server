@@ -11,6 +11,5 @@ public sealed record MetadataV2GraphCacheConfiguration
     public required string Environment { get; init; }
     public required IServiceScopeFactory LoadScopeFactory { get; init; }
     public required Func<IServiceProvider, IMetadataV2GraphProvider> ResolveLoader { get; init; }
-    public IMetadataV2GraphRevisionProbe? RevisionProbe { get; init; }
     public IConfigurationGenerationSource? GenerationSource { get; init; }
 }

@@ -19,14 +19,19 @@ using Honua.TestKit;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using System.Text.RegularExpressions;
 using Npgsql;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
 // The control-plane state tables beside the job substrate, in a schema of their own. Each store
 // factory returns a new instance over the same tables, which is what a second node is.
-internal sealed class ControlPlaneStateHarness : IAsyncDisposable
+internal sealed partial class ControlPlaneStateHarness : IAsyncDisposable
 {
+    // The base catalog migration names the feature table without a schema; the harness owns one.
+    [GeneratedRegex(@"(?<![\w.""])features\b")]
+    private static partial Regex UnqualifiedFeaturesTable();
+
     private static readonly string[] _migrationResourceNames =
     [
         "Honua.Server.Migrations.031_CreateMetadataV2Snapshot.sql",
@@ -53,6 +58,12 @@ internal sealed class ControlPlaneStateHarness : IAsyncDisposable
         "Honua.Server.Migrations.065_CreateRlsPolicies.sql",
         "Honua.Server.Migrations.068_CreateFieldMaskPolicies.sql",
         "Honua.Server.Migrations.216_AdvanceConfigurationGenerationOnSceneAndPolicyChanges.sql"
+    ];
+
+    private static readonly string[] _layerAndServiceMigrationResourceNames =
+    [
+        "Honua.Server.Migrations.001_CreateHonuaSchema.sql",
+        "Honua.Server.Migrations.244_AdvanceConfigurationGenerationOnLayerAndServiceChanges.sql"
     ];
 
     private readonly IDatabaseFixture _fixture;
@@ -118,6 +129,19 @@ internal sealed class ControlPlaneStateHarness : IAsyncDisposable
                 .Replace("CREATE SCHEMA IF NOT EXISTS honua;", string.Empty, StringComparison.Ordinal)
                 .Replace("honua.", $"\"{_jobs.Schema}\".", StringComparison.Ordinal)
                 .Replace("$HonuaSchema$", $"\"{_jobs.Schema}\"", StringComparison.Ordinal));
+        }
+    }
+
+    public async Task InstallLayerAndServiceTablesAsync()
+    {
+        foreach (var migration in _layerAndServiceMigrationResourceNames)
+        {
+            var sql = ReadMigration(migration)
+                .Replace("CREATE SCHEMA IF NOT EXISTS honua;", string.Empty, StringComparison.Ordinal)
+                .Replace("CREATE SCHEMA IF NOT EXISTS honua_data;", string.Empty, StringComparison.Ordinal)
+                .Replace("honua.", $"\"{_jobs.Schema}\".", StringComparison.Ordinal)
+                .Replace("$HonuaSchema$", $"\"{_jobs.Schema}\"", StringComparison.Ordinal);
+            await ExecuteAsync(UnqualifiedFeaturesTable().Replace(sql, $"\"{_jobs.Schema}\".features"));
         }
     }
 

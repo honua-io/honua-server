@@ -134,7 +134,7 @@ internal sealed partial class StreamingFileImportService
                     Request = request,
                     CsvDiagnostics = csvGeometryDiagnostics,
                     WktDiagnostics = wktGeometryDiagnostics,
-                    ShapefilePath = shapefileScratch?.ShpPath,
+                    Shapefile = shapefileScratch,
                     FileGdbPath = fileGdbScratch?.GdbPath,
                 }, cancellationToken);
                 await foreach (var feature in featureStream.WithCancellation(cancellationToken))
@@ -344,6 +344,11 @@ internal sealed partial class StreamingFileImportService
                 {
                     completionWarningsBuilder.Add(string.Format(
                         null, _csvUnparseableGeometryWarningFormat, csvGeometryDiagnostics.UnparseableGeometryRows));
+                }
+
+                if (csvGeometryDiagnostics is { FallbackEncodingName: { } fallbackEncoding })
+                {
+                    completionWarningsBuilder.Add(string.Format(null, _csvFallbackEncodingWarningFormat, fallbackEncoding));
                 }
 
                 if (wktGeometryDiagnostics is { UnparseableRecords: > 0 })

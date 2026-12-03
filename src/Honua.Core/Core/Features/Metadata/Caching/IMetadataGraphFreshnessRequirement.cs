@@ -3,9 +3,9 @@
 
 namespace Honua.Core.Features.Metadata.Caching;
 
-// Whether the work in the current scope must see the catalog revision committed before it started
-// (a write, an admin operation, a background job) or may use a snapshot this node checked recently
-// (a read). A scope with no registered answer requires the current revision.
+// Whether the work in the current scope must see the configuration committed before it started
+// (a write, an admin operation, a background job) or may use the generation this task last polled
+// (a read). A scope with no registered answer requires the current generation.
 public interface IMetadataGraphFreshnessRequirement
 {
     bool RequireCurrentRevision { get; }
