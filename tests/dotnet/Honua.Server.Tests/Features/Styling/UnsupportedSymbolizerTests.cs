@@ -5,6 +5,7 @@ using System.Text.Json;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Styling.Domain;
 using Honua.Server.Features.Styling;
+using Honua.TestKit.Attributes;
 
 namespace Honua.Server.Tests.Features.Styling;
 
@@ -410,6 +411,26 @@ public class UnsupportedSymbolizerTests
         var result = GeoServicesToMapLibreConverter.Convert(doc.RootElement, layer);
 
         Assert.DoesNotContain(result.Unsupported, info => info.Code == StyleErrorCodes.PictureMarkerPartial);
+    }
+
+    [UnitTest]
+    public void Convert_SimplePictureMarker_WarnsThatServerMapsDrawADefaultMarker()
+    {
+        var layer = new StyleLayerDescriptor(1, "points", MetadataV2GeometryType.Point);
+        const string drawingInfoJson = """
+        {
+          "renderer": {
+            "type": "simple",
+            "symbol": { "type": "esriPMS", "url": "https://example.com/pin.png", "width": 16, "height": 16 }
+          }
+        }
+        """;
+
+        using var doc = JsonDocument.Parse(drawingInfoJson);
+        var result = GeoServicesToMapLibreConverter.Convert(doc.RootElement, layer);
+
+        var entry = Assert.Single(result.Unsupported, info => info.Code == StyleErrorCodes.PictureMarkerServerFallback);
+        Assert.Equal("esriPMS", entry.SymbolizerType);
     }
 
     [Fact]

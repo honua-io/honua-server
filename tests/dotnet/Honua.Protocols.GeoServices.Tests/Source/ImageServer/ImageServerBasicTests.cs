@@ -152,7 +152,8 @@ public class ImageServerBasicTests : IClassFixture<WebAppFixture>
             var json = JsonDocument.Parse(content);
 
             // Verify export image response structure
-            json.RootElement.TryGetProperty("href", out _).Should().BeTrue();
+            json.RootElement.TryGetProperty("href", out var href).Should().BeTrue();
+            href.GetString().Should().StartWith("http", "Esri clients download href as given");
             json.RootElement.TryGetProperty("width", out _).Should().BeTrue();
             json.RootElement.TryGetProperty("height", out _).Should().BeTrue();
             json.RootElement.TryGetProperty("extent", out _).Should().BeTrue();

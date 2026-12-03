@@ -8,7 +8,6 @@ namespace Honua.Server.Features.Styling.Sld;
 
 internal static class SldToMapLibreConverter
 {
-    private const double WebMercatorScaleReference = 559_082_264.028d;
     private const int MaxZoom = 24;
     private const int MinZoom = 0;
     private const int MaxSanitizedIdentifierLength = 64;
@@ -152,7 +151,9 @@ internal static class SldToMapLibreConverter
             RuleId = sanitized != null ? $"{sanitized}-{ruleIndex}" : $"rule{ruleIndex}",
             RuleName = rule.Name,
             Filter = filter,
-            MinZoom = ScaleToZoom(rule.MaxScaleDenominator),
+            // A rule that already draws at the smallest zoom has no lower bound; a minzoom clamped to 0
+            // would hide it from world-scale maps whose zoom falls below 0.
+            MinZoom = ScaleToZoom(rule.MaxScaleDenominator) is double minZoom and > MinZoom ? minZoom : null,
             MaxZoom = ScaleToZoom(rule.MinScaleDenominator)
         };
     }
@@ -203,6 +204,9 @@ internal static class SldToMapLibreConverter
         {
             ["icon-image"] = new MapLibreExpression(point.ExternalGraphic!.OnlineResourceHref ?? string.Empty)
         };
+        slot.Context.Warn(
+            "ExternalGraphic",
+            "Server-rendered maps draw a default marker in place of an external graphic; MapLibre clients need the graphic in their sprite.");
 
         if (point.Size != null)
         {
@@ -234,7 +238,7 @@ internal static class SldToMapLibreConverter
         var iconName = $"{SldSharedConstants.WellKnownMarkPrefix}{wellKnownName.ToLowerInvariant()}";
         slot.Context.Warn(
             "Mark.WellKnownName",
-            $"WellKnownName '{wellKnownName}' was mapped to symbol icon-image '{iconName}'; supply that sprite in the client style to render the mark.");
+            $"WellKnownName '{wellKnownName}' was mapped to symbol icon-image '{iconName}'. Server-rendered maps draw the mark; MapLibre clients need that sprite in their style.");
         var layout = new Dictionary<string, MapLibreExpression>
         {
             ["icon-image"] = new MapLibreExpression(iconName)
@@ -539,12 +543,12 @@ internal static class SldToMapLibreConverter
 
     private static double? ScaleToZoom(double? scaleDenominator)
     {
-        if (!scaleDenominator.HasValue || scaleDenominator.Value <= 0)
+        if (scaleDenominator is not { } denominator
+            || RenderZoom.FromScaleDenominator(denominator).Level is not { } zoom)
         {
             return null;
         }
 
-        var zoom = Math.Log2(WebMercatorScaleReference / scaleDenominator.Value);
         return Math.Round(Math.Clamp(zoom, MinZoom, MaxZoom), 2, MidpointRounding.AwayFromZero);
     }
 

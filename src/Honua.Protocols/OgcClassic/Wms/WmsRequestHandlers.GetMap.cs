@@ -238,7 +238,7 @@ internal static partial class WmsRequestHandlers
         var styleSources = new RasterStyleSources(
             context.RequestServices.GetRequiredService<ILayerStyleCatalog>(),
             context.RequestServices.GetService<IGeoServicesStyleConverter>());
-        var maxFeatures = MaxFeaturesPerLayer;
+        var maxFeatures = service.Settings?.MaxFeaturesPerLayer ?? MaxFeaturesPerLayer;
         var totalFeatureCount = 0;
 
         var canvas = surface.Canvas;
@@ -311,6 +311,7 @@ internal static partial class WmsRequestHandlers
                 continue;
             }
 
+            var stableOrderField = layer.Resource.FindPrimaryIdField();
             var featureQuery = CreateRasterFeatureQuery(
                 stylePlan,
                 spatialFilter,
@@ -318,40 +319,32 @@ internal static partial class WmsRequestHandlers
                 requestSrid,
                 maxFeatures,
                 layerFilters?[i],
-                layerTemporalFilters?[i]);
+                layerTemporalFilters?[i],
+                stableOrderField?.Name,
+                stableOrderField?.Type);
 
             var layerReader = await ResolveLayerReaderAsync(
                 context,
                 layer,
                 featureReader,
                 cancellationToken).ConfigureAwait(false);
-            // The point fast path draws in device pixels, so a dpi-scaled canvas takes the general path.
-            var renderedPointCount = requestedDpi.HasValue ? -1 : await TryRenderRasterPointFastPathAsync(
-                canvas,
-                layerReader,
-                layer.StorageLayerId,
-                geometryType,
-                stylePlan,
-                featureQuery,
-                requestedExtent,
-                imageWidth,
-                imageHeight,
-                transformFn,
+            totalFeatureCount += await DrawAllLayerFeaturesAsync(
+                new RasterLayerDraw
+                {
+                    Canvas = canvas,
+                    Reader = layerReader,
+                    LayerId = layer.StorageLayerId,
+                    GeometryType = geometryType,
+                    StylePlan = stylePlan,
+                    Query = featureQuery,
+                    Extent = requestedExtent,
+                    ImageWidth = imageWidth,
+                    ImageHeight = imageHeight,
+                    Transform = transformFn,
+                    Zoom = renderZoom,
+                    DrawsInDevicePixels = !requestedDpi.HasValue
+                },
                 cancellationToken).ConfigureAwait(false);
-            if (renderedPointCount >= 0)
-            {
-                totalFeatureCount += renderedPointCount;
-                continue;
-            }
-
-            var features = await QueryRasterFeaturesAsync(layerReader, layer.StorageLayerId, featureQuery, cancellationToken);
-            if (features.Length == 0)
-            {
-                continue;
-            }
-
-            totalFeatureCount += features.Length;
-            RenderLayerToCanvas(canvas, features, stylePlan.StyleLayers, transformFn, geometryType, renderZoom);
         }
 
         var imageBytes = SkiaMapRenderer.EncodeSurface(surface, imageFormat);

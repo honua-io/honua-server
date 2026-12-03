@@ -806,6 +806,21 @@ internal static class NAServerParameterTranslation
     private static string? GetValue(IReadOnlyDictionary<string, string> parameters, string key)
         => parameters.TryGetValue(key, out var value) ? value : null;
 
+    public static NAServerLengthUnit ParseDirectionsLengthUnits(IReadOnlyDictionary<string, string> parameters)
+    {
+        var value = GetValue(parameters, "directionsLengthUnits");
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return NAServerLengthUnit.DefaultDirections;
+        }
+
+        return NAServerLengthUnit.Supported.FirstOrDefault(
+                unit => unit.EsriName.Equals(value.Trim(), StringComparison.OrdinalIgnoreCase))
+            ?? throw new NAServerParameterException(
+                $"'directionsLengthUnits' value '{value}' is not supported. Use one of: "
+                + string.Join(", ", NAServerLengthUnit.Supported.Select(static unit => unit.EsriName)) + ".");
+    }
+
     internal static int ParseOutSr(IReadOnlyDictionary<string, string> parameters)
         => ParseSpatialReference(parameters, "outSR") ?? DefaultSrid;
 

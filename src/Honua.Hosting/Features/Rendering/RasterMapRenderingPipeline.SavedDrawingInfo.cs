@@ -99,7 +99,7 @@ internal static partial class RasterMapRenderingPipeline
         {
             var conversion = styleConverter.Convert(drawingInfo, key.StorageLayerId, key.LayerName, key.GeometryType);
             var plan = BuildRasterStylePlanFromJson(conversion.MapLibreStyleJson);
-            return new CachedSavedStyle(key, plan.StyleLayers.Length > 0
+            return new CachedSavedStyle(key, StyleTranslator.HasDrawableLayer(plan.StyleLayers)
                 ? new ConvertedSavedStyle(conversion.MapLibreStyleJson, plan)
                 : null);
         }
