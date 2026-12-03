@@ -272,7 +272,7 @@ internal sealed class ImageServerCatalogFilterEvaluator
     }
 }
 
-internal sealed class ImageServerCatalogFilterException : Exception
+internal class ImageServerCatalogFilterException : Exception
 {
     public ImageServerCatalogFilterException(string message)
         : base(message)
@@ -284,3 +284,10 @@ internal sealed class ImageServerCatalogFilterException : Exception
     {
     }
 }
+
+// A where, orderByFields or returnIdsOnly query is finished in memory over a bounded scan; when the
+// catalog holds more candidate rows than the scan reads, the answer would be partial, so it is refused.
+internal sealed class ImageServerCatalogScanLimitException(int scanLimit)
+    : ImageServerCatalogFilterException(
+        $"The query matches more than {scanLimit} catalog items before where, orderByFields or returnIdsOnly " +
+        "can be applied. Narrow it with geometry, time or objectIds.");

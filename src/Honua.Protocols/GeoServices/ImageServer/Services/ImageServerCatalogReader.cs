@@ -96,6 +96,8 @@ internal sealed class ImageServerCatalogQuery
 
     public int Limit { get; init; }
 
+    public int MaxScanLimit { get; init; } = ImageServerCatalogReader.DefaultMaxInMemoryScanLimit;
+
     public DateTimeOffset? Time { get; init; }
 
     public DateTimeOffset? TimeStart { get; init; }
@@ -129,6 +131,8 @@ internal sealed class ImageServerCatalogReader : IImageServerCatalogReader
 {
     internal const double CellSizeRangeFactor = 10;
 
+    internal const int DefaultMaxInMemoryScanLimit = 10_000;
+
     private readonly IRasterStore _rasterStore;
     private readonly ImageServerCatalogFilterEvaluator _filterEvaluator;
     private readonly ICoordinateTransformService? _transformService;
@@ -160,14 +164,21 @@ internal sealed class ImageServerCatalogReader : IImageServerCatalogReader
         // neutral contract, so when either is present we finish those steps in memory over the
         // (already spatially bounded) provider result — a declared bounded fallback for those shapes.
         ImageServerCatalogSecurity.Validate(query, query.EnforcedMaskedFields);
+        var maxScanLimit = query.MaxScanLimit > 0 ? query.MaxScanLimit : DefaultMaxInMemoryScanLimit;
         var hasWhere = !string.IsNullOrWhiteSpace(query.Where);
         var hasCustomOrder = query.OrderBy is { Count: > 0 };
         var pushPaging = !hasWhere && !hasCustomOrder && !query.ReturnIdsOnly;
 
         // returnCountOnly / returnExtentOnly do not consume the row page, so on the pushdown path we
         // ask the provider for a single row plus the aggregate metadata rather than a full page.
+        // The in-memory path (where, orderByFields, returnIdsOnly) reads at most MaxScanLimit rows and
+        // refuses the query when the catalog holds more, rather than answering from a partial scan.
         var metadataOnly = pushPaging && (query.ReturnCountOnly || query.ReturnExtentOnly);
-        int? pushLimit = metadataOnly ? 1 : (pushPaging ? query.Limit : null);
+        var pushLimit = metadataOnly
+            ? 1
+            : pushPaging
+                ? (query.Limit > 0 ? Math.Min(query.Limit, maxScanLimit) : maxScanLimit)
+                : maxScanLimit;
 
         RasterCatalogSpatialPredicate? predicate = null;
         if (query.SpatialFilter is { } spatialFilter)
@@ -191,12 +202,17 @@ internal sealed class ImageServerCatalogReader : IImageServerCatalogReader
             TimeStart = query.TimeStart,
             Offset = pushPaging ? Math.Max(0, query.Offset) : 0,
             Limit = pushLimit,
-            IncludeTotalCount = pushPaging,
+            IncludeTotalCount = true,
             IncludeAggregateExtent = pushPaging,
         };
 
         var page = await _rasterStore.QueryCatalogAsync(layerId, neutralQuery, cancellationToken)
             .ConfigureAwait(false);
+
+        if (!pushPaging && page.TotalCount > page.Rasters.Count)
+        {
+            throw new ImageServerCatalogScanLimitException(maxScanLimit);
+        }
 
         if (page.Rasters.Count == 0 && !pushPaging)
         {
