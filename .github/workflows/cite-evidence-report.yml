@@ -39,10 +39,6 @@ on:
         required: false
         type: string
 
-concurrency:
-  group: cite-evidence-report-${{ github.ref }}
-  cancel-in-progress: false
-
 permissions:
   contents: read
   packages: read
