@@ -298,16 +298,43 @@ internal static partial class SecureConnectionEndpoints
         }
     }
 
+    private readonly record struct ActiveFilter(bool IsValid, bool? IsActive)
+    {
+        public bool Matches(DataConnection connection) => IsActive is null || connection.IsActive == IsActive;
+    }
+
+    private static ActiveFilter ReadActiveFilter(IQueryCollection query)
+    {
+        if (!query.TryGetValue("isActive", out var raw) || string.IsNullOrWhiteSpace(raw))
+        {
+            return new ActiveFilter(true, null);
+        }
+
+        return bool.TryParse(raw.ToString(), out var parsed)
+            ? new ActiveFilter(true, parsed)
+            : new ActiveFilter(false, null);
+    }
+
     private static async Task<Results<Ok<ApiResponse<IReadOnlyList<SecureConnectionSummary>>>, ProblemHttpResult>>
         HandleGetConnections(
             [FromServices] ISecureConnectionRegistry registry,
             HttpContext context,
             [FromServices] ILogger<SecureConnectionEndpointsLog> logger)
     {
+        var activeFilter = ReadActiveFilter(context.Request.Query);
+        if (!activeFilter.IsValid)
+        {
+            return TypedResults.Problem(
+                title: "Invalid connection filter",
+                detail: "isActive must be true or false.",
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+
         try
         {
             await Services.ManagedImportConnection.EnsureAsync(context.RequestServices, context.RequestAborted);
-            var connections = await registry.GetActiveConnectionsAsync(context.RequestAborted);
+            var connections = (await registry.GetAllConnectionsAsync().ConfigureAwait(false))
+                .Where(activeFilter.Matches);
 
             var summaries = connections.Select(c => new SecureConnectionSummary
             {
