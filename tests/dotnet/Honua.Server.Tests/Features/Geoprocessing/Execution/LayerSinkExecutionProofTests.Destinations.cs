@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
@@ -116,6 +117,47 @@ public sealed partial class LayerSinkExecutionProofTests
             WHERE table_schema = '{_schema}' AND table_name = 'sink_created' AND udt_name <> 'geometry'
             """, connection);
         (await command.ExecuteScalarAsync()).Should().Be("area:double precision,id:bigint,name:text,pop:bigint");
+    }
+
+    [IntegrationTest]
+    public async Task HonuaLayerSink_UpsertWithNullKey_ReplacesTheRowWhoseKeyIsNull()
+    {
+        var first = await Run("upsert", "null-key-first", """
+            {"type":"FeatureCollection","features":[
+            {"type":"Feature","geometry":{"type":"Point","coordinates":[1,1]},"properties":{"key":null,"value":1}}]}
+            """);
+        var second = await Run("upsert", "null-key-second", """
+            {"type":"FeatureCollection","features":[
+            {"type":"Feature","geometry":{"type":"Point","coordinates":[2,2]},"properties":{"key":null,"value":2}}]}
+            """);
+
+        first.Result.Status.Should().Be(ExecutionJobStatus.Succeeded, first.Result.ErrorMessage);
+        second.Result.Status.Should().Be(ExecutionJobStatus.Succeeded, second.Result.ErrorMessage);
+        var nullKeyed = (await Read())
+            .Where(f => Attributes(f).GetProperty("key").ValueKind == JsonValueKind.Null)
+            .ToList();
+        nullKeyed.Count.Should().Be(1, "the second null-keyed feature replaces the first");
+        Attributes(nullKeyed[0]).GetProperty("value").GetInt32().Should().Be(2);
+    }
+
+    [IntegrationTest]
+    public async Task HonuaLayerSink_NewDestinationWithIdField_KeepsTheSourceIds()
+    {
+        var result = await RunStep(new Dictionary<string, string>
+        {
+            ["schema"] = _schema,
+            ["layer"] = "sink_source_ids",
+            ["targetSrid"] = "4326",
+            ["batchId"] = "source-ids",
+            ["input"] = InlineFeatures("""
+                {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"id":42,"name":"x"}}
+                """),
+        });
+
+        result.Result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.Result.ErrorMessage);
+        await using var connection = await _fixture.Postgres.DataSource.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand($"""SELECT id FROM "{_schema}".sink_source_ids""", connection);
+        (await command.ExecuteScalarAsync()).Should().Be(42L);
     }
 
     private Dictionary<string, string> ParcelStep(string table, string batch, string feature) => new()

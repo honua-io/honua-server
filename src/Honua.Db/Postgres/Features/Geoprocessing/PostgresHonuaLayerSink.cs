@@ -227,7 +227,7 @@ internal sealed partial class PostgresHonuaLayerSink(NpgsqlDataSource dataSource
     }
 
     // Incoming key values are cast to the key columns' types the same way the insert casts them,
-    // so a key matches by value in its column type rather than by its text.
+    // so a key matches by value in its column type rather than by its text, and a null key matches a null key.
     private static string BuildKeyedDeleteSql(LayerSinkTable table, IReadOnlyList<string> keyFields)
     {
         var matches = keyFields.Select(field => KeyMatch(table, field));
@@ -244,11 +244,11 @@ internal sealed partial class PostgresHonuaLayerSink(NpgsqlDataSource dataSource
         var column = SqlIdentifier.QuoteIdentifier(field);
         if (table.FindField(field) is not null)
         {
-            return $"existing.{column} = fields.{column}";
+            return $"existing.{column} IS NOT DISTINCT FROM fields.{column}";
         }
 
         return table.AttributesContainer is { } container
-            ? $"existing.{SqlIdentifier.QuoteIdentifier(container.Name)}->>{LayerSinkSql.Literal(field)} = incoming.attributes->>{LayerSinkSql.Literal(field)}"
+            ? $"existing.{SqlIdentifier.QuoteIdentifier(container.Name)}->>{LayerSinkSql.Literal(field)} IS NOT DISTINCT FROM incoming.attributes->>{LayerSinkSql.Literal(field)}"
             : throw new HonuaLayerSinkRejectedException($"key field '{field}' has no matching column in the destination.");
     }
 

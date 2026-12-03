@@ -17,6 +17,8 @@ internal sealed record LayerSinkLoad(HonuaLayerSinkRequest Request, IReadOnlyLis
 internal static class LayerSinkTableCreation
 {
     private const string DefaultGeometryColumn = "geom";
+    private const string DefaultKeyColumn = "id";
+    private const string SourceIdFallbackKeyColumn = "honua_id";
     private const int MaxIdentifierBytes = 63;
 
     public static async Task CreateAsync(NpgsqlTransaction transaction, LayerSinkLoad load, CancellationToken cancellationToken)
@@ -25,8 +27,10 @@ internal static class LayerSinkTableCreation
         var srid = request.TargetSrid
             ?? throw new HonuaLayerSinkRejectedException("'targetSrid' is required to create a new destination layer.");
         var geometryColumn = request.GeometryColumn ?? DefaultGeometryColumn;
+        var fields = InferFieldTypes(rows, geometryColumn);
+        var keyColumn = GeneratedKeyColumn(fields);
         var columns = new StringBuilder();
-        foreach (var (name, type) in InferFieldTypes(rows, geometryColumn))
+        foreach (var (name, type) in fields)
         {
             columns.Append(CultureInfo.InvariantCulture, $",\n    {SqlIdentifier.QuoteIdentifier(name)} {type}");
         }
@@ -35,7 +39,7 @@ internal static class LayerSinkTableCreation
         var sql = $"""
             CREATE SCHEMA IF NOT EXISTS {schema};
             CREATE TABLE {schema}.{SqlIdentifier.QuoteIdentifier(request.Table)} (
-                id BIGSERIAL PRIMARY KEY,
+                {SqlIdentifier.QuoteIdentifier(keyColumn)} BIGSERIAL PRIMARY KEY,
                 {SqlIdentifier.QuoteIdentifier(geometryColumn)} geometry(Geometry, {srid.ToString(CultureInfo.InvariantCulture)}){columns}
             );
             """;
@@ -57,7 +61,6 @@ internal static class LayerSinkTableCreation
         }
 
         kinds.Remove(LayerSinkSql.ReservedBatchField);
-        kinds.Remove("id");
         if (kinds.ContainsKey(geometryColumn)
             || kinds.GetValueOrDefault(LayerSinkTable.AttributesContainerName) == FieldKind.Document
             || kinds.Keys.Any(name => Encoding.UTF8.GetByteCount(name) > MaxIdentifierBytes))
@@ -68,6 +71,20 @@ internal static class LayerSinkTableCreation
         }
 
         return kinds.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => (pair.Key, ColumnType(pair.Value))).ToList();
+    }
+
+    // Source ids are kept as a field; the generated key then takes another name.
+    private static string GeneratedKeyColumn(List<(string Name, string Type)> fields)
+    {
+        if (!fields.Exists(field => field.Name == DefaultKeyColumn))
+        {
+            return DefaultKeyColumn;
+        }
+
+        return fields.Exists(field => field.Name == SourceIdFallbackKeyColumn)
+            ? throw new HonuaLayerSinkRejectedException(
+                $"fields '{DefaultKeyColumn}' and '{SourceIdFallbackKeyColumn}' leave no name for the destination's generated key.")
+            : SourceIdFallbackKeyColumn;
     }
 
     private enum FieldKind
