@@ -32,25 +32,61 @@ internal sealed class RecordingMetadataHistoryStore(
     {
         var before = await inner.GetCurrentAsync(cancellationToken);
         var saved = await inner.SaveAsync(graph, expectedEtag, cancellationToken);
+        var actor = actorProvider.GetCurrentActor() ?? "system:metadata-publisher";
         foreach (var resource in saved.Graph.Resources)
         {
             var previous = before.Graph.Resources.FirstOrDefault(r => r.Metadata.Id == resource.Metadata.Id);
-            if (previous is not null && previous.Metadata.Title != resource.Metadata.Title)
-            {
-                _entries.Enqueue(new MetadataFieldHistoryEntry
-                {
-                    Id = _entries.Count + 1,
-                    Revision = saved.Graph.Revision,
-                    ItemKind = "resources",
-                    ItemId = resource.Metadata.Id,
-                    FieldPath = ["title"],
-                    OldValue = JsonSerializer.SerializeToElement(previous.Metadata.Title),
-                    NewValue = JsonSerializer.SerializeToElement(resource.Metadata.Title),
-                    Actor = actorProvider.GetCurrentActor() ?? "system:metadata-publisher",
-                });
-            }
+            if (previous is not null)
+                RecordDiffs("resources", resource.Metadata.Id, saved.Graph.Revision, previous.Metadata, resource.Metadata, actor);
+        }
+        foreach (var service in saved.Graph.Services)
+        {
+            var previous = before.Graph.Services.FirstOrDefault(s => s.Metadata.Id == service.Metadata.Id);
+            if (previous is not null)
+                RecordDiffs("services", service.Metadata.Id, saved.Graph.Revision, previous.Metadata, service.Metadata, actor);
         }
         return saved;
+    }
+
+    private void RecordDiffs(
+        string itemKind,
+        string itemId,
+        long revision,
+        MetadataV2ObjectMetadata previous,
+        MetadataV2ObjectMetadata current,
+        string actor)
+    {
+        RecordField(itemKind, itemId, revision, ["title"], previous.Title, current.Title, actor);
+        RecordField(itemKind, itemId, revision, ["license"], previous.License, current.License, actor);
+        RecordField(itemKind, itemId, revision, ["attribution"], previous.Attribution, current.Attribution, actor);
+        RecordField(itemKind, itemId, revision, ["publisher"], previous.Publisher, current.Publisher, actor);
+        RecordField(itemKind, itemId, revision, ["fees"], previous.Fees, current.Fees, actor);
+        RecordField(itemKind, itemId, revision, ["accessConstraints"], previous.AccessConstraints, current.AccessConstraints, actor);
+        RecordField(itemKind, itemId, revision, ["contactPoint", "email"], previous.ContactPoint?.Email, current.ContactPoint?.Email, actor);
+    }
+
+    private void RecordField(
+        string itemKind,
+        string itemId,
+        long revision,
+        string[] fieldPath,
+        string? oldValue,
+        string? newValue,
+        string actor)
+    {
+        if (oldValue == newValue)
+            return;
+        _entries.Enqueue(new MetadataFieldHistoryEntry
+        {
+            Id = _entries.Count + 1,
+            Revision = revision,
+            ItemKind = itemKind,
+            ItemId = itemId,
+            FieldPath = fieldPath,
+            OldValue = JsonSerializer.SerializeToElement(oldValue),
+            NewValue = JsonSerializer.SerializeToElement(newValue),
+            Actor = actor,
+        });
     }
 
     public Task<MetadataFieldHistoryPage> ListAsync(MetadataFieldHistoryQuery query, CancellationToken cancellationToken = default)
