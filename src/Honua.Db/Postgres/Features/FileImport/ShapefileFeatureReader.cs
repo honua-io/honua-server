@@ -10,8 +10,8 @@ using NetTopologySuite.IO.Esri.Shapefiles.Readers;
 
 namespace Honua.Db.Postgres.Features.FileImport;
 
-// Reads a shapefile only after its structure is validated. Rings are kept as written so invalid polygons reach
-// the repair step instead of being emptied, and a record that cannot be read becomes a reported row failure.
+// Reads a shapefile only after its structure is validated. Invalid polygons are rebuilt from the record's rings
+// instead of being emptied, and a record that cannot be read becomes a reported row failure.
 internal static class ShapefileFeatureReader
 {
     public static async IAsyncEnumerable<IFeature> ReadAsync(
@@ -19,7 +19,7 @@ internal static class ShapefileFeatureReader
         Encoding encoding,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var structure = ShapefileStructure.Validate(shpPath);
+        var structure = ShapefileStructure.Validate(shpPath, encoding);
         var options = new ShapefileReaderOptions
         {
             GeometryBuilderMode = GeometryBuilderMode.IgnoreInvalidShapes,
@@ -59,7 +59,7 @@ internal static class ShapefileFeatureReader
             return new UnreadableSourceFeature(recordIndex, "the shape's coordinates could not be read");
         }
 
-        return ShapefilePolygons.Normalize(feature);
+        return ShapefilePolygons.Normalize(feature, () => source.Structure.ReadRings(recordIndex));
     }
 
     private static (bool Deleted, IFeature Feature)? ReadRecord(ShapefileReader reader, int recordIndex)

@@ -34,6 +34,16 @@ public sealed class ShapefileRecordReadingTests
 
     [UnitTest]
     [Operation(Operations.Import)]
+    public async Task ReadShapefile_RingWrittenOpen_IsClosedAndKept()
+    {
+        var features = await ReadAsync(Polygons(_square[..^1]));
+
+        var repaired = features.Should().ContainSingle().Which.Should().BeOfType<RepairedSourceGeometryFeature>().Subject;
+        repaired.Geometry!.Area.Should().BeApproximately(100, 1e-9);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
     public async Task ReadShapefile_SecondShellWrittenCounterClockwise_KeepsBothShells()
     {
         var shell = new (double X, double Y)[] { (0, 0), (0, 1), (1, 1), (1, 0), (0, 0) };

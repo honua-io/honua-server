@@ -10,11 +10,12 @@ namespace Honua.Db.Postgres.Features.FileImport;
 
 // Shapefile polygons are read with their rings as written. The shapefile library classifies shells and holes
 // by ring orientation, so a self-intersecting ring or a ring written the wrong way round gives an invalid
-// polygon. Such a polygon is rebuilt with the even-odd rule: each ring is repaired on its own and the ring
-// areas are combined by symmetric difference, so a hole cuts the shell it lies in whatever its orientation.
+// polygon. Such a polygon is rebuilt from the record's own rings with the even-odd rule: each ring is repaired
+// on its own and the ring areas are combined by symmetric difference, so a hole cuts the shell it lies in
+// whatever its orientation.
 internal static class ShapefilePolygons
 {
-    public static IFeature Normalize(IFeature feature)
+    public static IFeature Normalize(IFeature feature, Func<IReadOnlyList<Coordinate[]>> sourceRings)
     {
         if (feature.Geometry is not (Polygon or MultiPolygon) || feature.Geometry.IsEmpty)
         {
@@ -27,20 +28,21 @@ internal static class ShapefilePolygons
             return feature;
         }
 
-        return RebuildByEvenOdd(feature.Geometry) is { IsEmpty: false } rebuilt
+        var rings = sourceRings() is { Count: > 0 } recordRings ? recordRings : Rings(feature.Geometry);
+        return RebuildByEvenOdd(rings, feature.Geometry) is { IsEmpty: false } rebuilt
             ? new RepairedSourceGeometryFeature(rebuilt, feature.Attributes)
             : feature;
     }
 
-    private static NtsGeometry? RebuildByEvenOdd(NtsGeometry geometry)
+    private static NtsGeometry? RebuildByEvenOdd(IReadOnlyList<Coordinate[]> rings, NtsGeometry geometry)
     {
         var factory = geometry.Factory;
         NtsGeometry combined = factory.CreatePolygon();
         try
         {
-            foreach (var ring in Rings(geometry))
+            foreach (var ring in rings.Where(ring => ring.Length >= 4))
             {
-                combined = combined.SymmetricDifference(GeometryFixer.Fix(factory.CreatePolygon(ring.CoordinateSequence)));
+                combined = combined.SymmetricDifference(GeometryFixer.Fix(factory.CreatePolygon(ring)));
             }
         }
         catch (TopologyException)
@@ -52,17 +54,17 @@ internal static class ShapefilePolygons
         return combined.IsValid ? combined : null;
     }
 
-    private static IEnumerable<LineString> Rings(NtsGeometry geometry)
+    private static List<Coordinate[]> Rings(NtsGeometry geometry)
     {
+        var rings = new List<Coordinate[]>();
         for (var index = 0; index < geometry.NumGeometries; index++)
         {
             var polygon = (Polygon)geometry.GetGeometryN(index);
-            yield return polygon.ExteriorRing;
-            foreach (var hole in polygon.InteriorRings)
-            {
-                yield return hole;
-            }
+            rings.Add(polygon.ExteriorRing.Coordinates);
+            rings.AddRange(polygon.InteriorRings.Select(hole => hole.Coordinates));
         }
+
+        return rings;
     }
 
     private static NtsGeometry OrientShellsCounterClockwise(NtsGeometry geometry)
