@@ -15,8 +15,9 @@ internal static class FlatGeobufStructure
     private const int MagicLength = 8;
     private const int SizePrefixLength = 4;
     private const int PreambleLength = MagicLength + SizePrefixLength;
+    private const int CancellationCheckInterval = 4096;
 
-    public static void Validate(Stream stream)
+    public static void Validate(Stream stream, CancellationToken cancellationToken)
     {
         var start = stream.Position;
         var header = ReadHeader(stream, start);
@@ -27,7 +28,7 @@ internal static class FlatGeobufStructure
             throw new InvalidDataException("The FlatGeobuf file is incomplete: it ends inside its spatial index.");
         }
 
-        var present = CountFeatures(stream, indexStart + indexSize);
+        var present = CountFeatures(stream, indexStart + indexSize, cancellationToken);
         if (header.FeatureCount > 0 && present != header.FeatureCount)
         {
             throw new InvalidDataException(
@@ -80,13 +81,18 @@ internal static class FlatGeobufStructure
             : throw new InvalidDataException("The FlatGeobuf header is damaged: its spatial index node size is invalid.");
     }
 
-    private static ulong CountFeatures(Stream stream, long featuresStart)
+    private static ulong CountFeatures(Stream stream, long featuresStart, CancellationToken cancellationToken)
     {
         Span<byte> prefix = stackalloc byte[SizePrefixLength];
         var position = featuresStart;
         ulong count = 0;
         while (position < stream.Length)
         {
+            if (count % CancellationCheckInterval == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
             stream.Position = position;
             var remaining = stream.Length - position - SizePrefixLength;
             if (remaining < 0 || stream.ReadAtLeast(prefix, SizePrefixLength, throwOnEndOfStream: false) < SizePrefixLength

@@ -39,7 +39,7 @@ internal static class FlatGeobufFormatReader
 
         try
         {
-            FlatGeobufStructure.Validate(readable);
+            FlatGeobufStructure.Validate(readable, cancellationToken);
 
             // Deserialize is lazy — features are materialized one at a time.
             // Passing null rect means no spatial filter: forward-only sequential scan.
