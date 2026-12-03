@@ -26,6 +26,8 @@ public class MvtTileErrorHandlingTests : IClassFixture<WebAppFixture>
     }
 
     [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
     public async Task GetTile_InvalidZoomBelowMinimum_ReturnsGeoServicesErrorFormat()
     {
         // Act - Request tile with zoom below minimum (0)
@@ -47,6 +49,8 @@ public class MvtTileErrorHandlingTests : IClassFixture<WebAppFixture>
     }
 
     [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
     public async Task GetTile_InvalidZoomAboveMaximum_ReturnsGeoServicesErrorFormat()
     {
         // Act - Request tile with zoom above maximum (typically 22)
@@ -68,6 +72,8 @@ public class MvtTileErrorHandlingTests : IClassFixture<WebAppFixture>
     }
 
     [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
     public async Task GetTile_InvalidTileCoordinatesNegativeX_ReturnsGeoServicesErrorFormat()
     {
         // Act - Request tile with negative X coordinate
@@ -89,6 +95,8 @@ public class MvtTileErrorHandlingTests : IClassFixture<WebAppFixture>
     }
 
     [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
     public async Task GetTile_InvalidTileCoordinatesNegativeY_ReturnsGeoServicesErrorFormat()
     {
         // Act - Request tile with negative Y coordinate
@@ -109,6 +117,8 @@ public class MvtTileErrorHandlingTests : IClassFixture<WebAppFixture>
     }
 
     [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
     public async Task GetTile_InvalidTileCoordinatesXOutOfRange_ReturnsGeoServicesErrorFormat()
     {
         // Act - Request tile with X coordinate out of range for zoom level
@@ -130,6 +140,8 @@ public class MvtTileErrorHandlingTests : IClassFixture<WebAppFixture>
     }
 
     [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
     public async Task GetTile_NonExistentLayer_ReturnsRealNotFoundWithProblemJson()
     {
         // Act
@@ -151,6 +163,8 @@ public class MvtTileErrorHandlingTests : IClassFixture<WebAppFixture>
     }
 
     [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
     public async Task GetTile_ErrorResponseIncludesCorrelationId_ForTraceability()
     {
         // Act
@@ -167,6 +181,8 @@ public class MvtTileErrorHandlingTests : IClassFixture<WebAppFixture>
     }
 
     [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
     public async Task GetTile_ErrorResponseFormat_DivergesFromGeoServicesRestByDesign()
     {
         // The /tiles surface is a real HTTP-status protocol, not an
@@ -190,6 +206,8 @@ public class MvtTileErrorHandlingTests : IClassFixture<WebAppFixture>
     }
 
     [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
     public async Task GetTile_AnonymousOnAuthRequiredLayer_ReturnsRealUnauthorizedWithProblemJson()
     {
         // The ProblemJson opt-in must also govern
@@ -214,6 +232,8 @@ public class MvtTileErrorHandlingTests : IClassFixture<WebAppFixture>
     }
 
     [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
     public async Task GetTile_AuthenticatedWithoutRequiredRole_ReturnsRealForbiddenWithProblemJson()
     {
         // A role-denied (but authenticated) request

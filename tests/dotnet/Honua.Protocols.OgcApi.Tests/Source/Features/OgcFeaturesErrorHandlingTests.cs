@@ -249,6 +249,8 @@ public class OgcFeaturesErrorHandlingTests : IClassFixture<OgcFeaturesErrorHandl
     }
 
     [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}")]
     public async Task OgcFeaturesErrors_UseProblemDetails_WhileFeatureServerUsesGeoServices()
     {
         // Act - Get error from OGC API Features endpoint
@@ -278,6 +280,8 @@ public class OgcFeaturesErrorHandlingTests : IClassFixture<OgcFeaturesErrorHandl
     }
 
     [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}")]
     public async Task OgcFeaturesErrors_IncludeCorrelationId_ForRequestTracing()
     {
         // Act
@@ -293,6 +297,8 @@ public class OgcFeaturesErrorHandlingTests : IClassFixture<OgcFeaturesErrorHandl
     }
 
     [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
     public async Task OgcFeaturesErrors_NoSensitiveInformationExposed_InErrorMessages()
     {
         // Act - Trigger an internal server error scenario if possible
