@@ -406,12 +406,15 @@ internal static partial class ImportEndpoints
         }
 
         CancellationToken cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
-        var request = await JsonSerializer.DeserializeAsync(
-            context.Request.Body,
-            ImportJsonContext.Default.PreviewUrlImportRequest,
-            cancellationToken);
+        var body = await ImportRequestFields.ReadJsonAsync(context, ImportJsonContext.Default.PreviewUrlImportRequest, cancellationToken);
+        if (body.Error is not null)
+        {
+            await AdminResponseWriter.WriteErrorAsync(context, body.Error, StatusCodes.Status400BadRequest);
+            return;
+        }
 
-        if (request == null || string.IsNullOrWhiteSpace(request.SourceUrl))
+        var request = body.Value!;
+        if (string.IsNullOrWhiteSpace(request.SourceUrl))
         {
             await AdminResponseWriter.WriteErrorAsync(context, "SourceUrl is required", StatusCodes.Status400BadRequest);
             return;
@@ -489,16 +492,14 @@ internal static partial class ImportEndpoints
             return;
         }
 
-        var request = await JsonSerializer.DeserializeAsync(
-            context.Request.Body,
-            ImportJsonContext.Default.ImportUrlImportRequest,
-            cancellationToken);
-
-        if (request == null)
+        var body = await ImportRequestFields.ReadJsonAsync(context, ImportJsonContext.Default.ImportUrlImportRequest, cancellationToken);
+        if (body.Error is not null)
         {
-            await AdminResponseWriter.WriteErrorAsync(context, "Request body is required", StatusCodes.Status400BadRequest);
+            await AdminResponseWriter.WriteErrorAsync(context, body.Error, StatusCodes.Status400BadRequest);
             return;
         }
+
+        var request = body.Value!;
 
         if (string.IsNullOrWhiteSpace(request.SourceUrl))
         {
@@ -1087,6 +1088,12 @@ internal static partial class ImportEndpoints
             if (stagedFile == null)
             {
                 return MultipartImportParseResult.Failure("File is required", StatusCodes.Status400BadRequest);
+            }
+
+            if (ImportRequestFields.FindMultipartProblem(fields) is { } fieldProblem)
+            {
+                MultipartParsingHelpers.TryDeleteFile(stagedFile.LocalFilePath);
+                return MultipartImportParseResult.Failure(fieldProblem, StatusCodes.Status400BadRequest);
             }
 
             if (!fields.TryGetValue("TableName", out var tableName) || string.IsNullOrWhiteSpace(tableName))
