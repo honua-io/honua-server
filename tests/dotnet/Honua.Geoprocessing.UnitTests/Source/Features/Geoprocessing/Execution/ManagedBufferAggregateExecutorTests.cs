@@ -192,6 +192,38 @@ public sealed class ManagedBufferAggregateExecutorTests
         ReadFeatures(uri!).Should().HaveCount(1);
     }
 
+    [UnitTest]
+    public async Task MetersOnStatePlaneFeetSourceCrs_BuffersInSurveyFeet()
+    {
+        var executor = new ManagedBufferAggregateExecutor(Options());
+        var (status, uri) = await RunAsync(
+            executor,
+            ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", BuildUri(Feature(Point(6_000_000, 2_000_000)))),
+            ("distance", "100"),
+            ("unit", "meters"),
+            ("sourceCrs", "EPSG:2227"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        ReadFeatures(uri!).Should().ContainSingle().Subject.Geometry.EnvelopeInternal.Width
+            .Should().BeApproximately(2 * 100 * 3937d / 1200d, 1e-6);
+    }
+
+    [UnitTest]
+    public async Task GeodesicOnProjectedSourceCrs_IsRejected()
+    {
+        var executor = new ManagedBufferAggregateExecutor(Options());
+        var (status, _) = await RunAsync(
+            executor,
+            ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", BuildUri(Feature(Point(6_000_000, 2_000_000)))),
+            ("distance", "100"),
+            ("geodesic", "true"),
+            ("sourceCrs", "EPSG:2227"));
+
+        status.Should().Be(ExecutionJobStatus.Failed);
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------

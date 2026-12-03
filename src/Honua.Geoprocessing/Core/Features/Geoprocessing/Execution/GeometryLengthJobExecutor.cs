@@ -13,13 +13,16 @@ internal sealed partial class GeometryLengthJobExecutor : IProcessExecutor
 
     private readonly IOptionsMonitor<GeoprocessingExecutorOptions> _options;
     private readonly ILogger<GeometryLengthJobExecutor> _logger;
+    private readonly CrsMeasurementFrame _measurementFrame;
 
     public GeometryLengthJobExecutor(
         IOptionsMonitor<GeoprocessingExecutorOptions> options,
-        ILogger<GeometryLengthJobExecutor> logger)
+        ILogger<GeometryLengthJobExecutor> logger,
+        CrsMeasurementFrame? measurementFrame = null)
     {
         _options = options;
         _logger = logger;
+        _measurementFrame = measurementFrame ?? new CrsMeasurementFrame();
     }
 
     public IReadOnlySet<string> ProcessIds { get; } =
@@ -66,21 +69,13 @@ internal sealed partial class GeometryLengthJobExecutor : IProcessExecutor
         cancellationToken.ThrowIfCancellationRequested();
         await context.ReportProgressAsync(50, "Computing length", cancellationToken).ConfigureAwait(false);
 
-        double length;
+        MeasureOutcome measured;
         try
         {
-            if (inputs.IsGeodesic && GeodesicGeometryOperations.IsGeographicSrid(inputs.Srid))
-            {
-                length = GeodesicGeometryOperations.ComputeGeodesicLengthMeters(geometry) / inputs.MetersPerUnit;
-            }
-            else if (inputs.IsGeodesic)
-            {
-                length = geometry.Length / inputs.MetersPerUnit;
-            }
-            else
-            {
-                length = geometry.Length;
-            }
+            measured = await _measurementFrame.MeasureAsync(
+                    new MeasureRequest { Geometry = geometry, Inputs = inputs, Measure = GeometryMeasure.Length },
+                    cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -88,6 +83,13 @@ internal sealed partial class GeometryLengthJobExecutor : IProcessExecutor
             return JobExecutionResult.Failed($"Length computation failed: {ex.GetType().Name}.");
         }
 
+        if (measured.Error is not null)
+        {
+            Log.InvalidInputs(_logger, job.OperationId, measured.Error);
+            return JobExecutionResult.InvalidInput($"Invalid length inputs: {measured.Error}.");
+        }
+
+        var length = measured.Value;
         if (double.IsNaN(length) || double.IsInfinity(length))
         {
             return JobExecutionResult.Failed(
@@ -102,7 +104,7 @@ internal sealed partial class GeometryLengthJobExecutor : IProcessExecutor
             ProcessId = HandledProcessId,
             Measure = "length",
             Value = length,
-            Unit = inputs.IsGeodesic ? inputs.Unit : "input-crs-units",
+            Unit = measured.Unit,
             InputSrid = inputs.Srid,
             InputGeometryType = geometry.GeometryType,
         });

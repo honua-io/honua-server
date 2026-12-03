@@ -63,9 +63,9 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             [
                 Param("wkb", "Input Geometry", "Geometry to buffer as base64-encoded WKB.", ProcessParameterValueType.Wkb, required: true),
                 Param("srid", "Spatial Reference", "SRID of the input geometry.", ProcessParameterValueType.Srid, required: true),
-                Param("distance", "Buffer Distance", "Buffer distance in the input geometry's coordinate units (planar) or in the requested linear unit when geodesic=true. Must be a finite number greater than zero.", ProcessParameterValueType.FloatingPoint, required: true),
-                Param("geodesic", "Geodesic", "Use geodesic buffering on geographic coordinates instead of planar CRS-unit buffering.", ProcessParameterValueType.Flag, defaultValue: "false"),
-                Param("unit", "Distance Unit", "Optional linear unit for geodesic buffering (meters, kilometers, feet, yards, miles, nautical-miles).", ProcessParameterValueType.Text),
+                Param("distance", "Buffer Distance", "Buffer distance in the requested linear unit (default meters), converted to the CRS's own linear unit for planar buffering. A planar buffer on a geographic CRS uses degrees. Must be a finite number greater than zero.", ProcessParameterValueType.FloatingPoint, required: true),
+                Param("geodesic", "Geodesic", "Buffer on the WGS84 ellipsoid when true, for any input CRS; projected input is transformed to WGS84 for the buffer and the result is returned in the input CRS.", ProcessParameterValueType.Flag, defaultValue: "false"),
+                Param("unit", "Distance Unit", "Linear unit of the distance (meters, kilometers, feet, yards, miles, nautical-miles). Defaults to meters.", ProcessParameterValueType.Text),
             ],
             OutputArtifactKinds = [ArtifactKind.FeatureLayer]
         },
@@ -176,8 +176,8 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             [
                 Param("wkb", "Input Geometry", "Polygon geometry as base64-encoded WKB.", ProcessParameterValueType.Wkb, required: true),
                 Param("srid", "Spatial Reference", "SRID of the input geometry.", ProcessParameterValueType.Srid, required: true),
-                Param("geodesic", "Geodesic", "Compute geodesic area on the WGS84 ellipsoid when true.", ProcessParameterValueType.Flag, defaultValue: "false"),
-                Param("unit", "Area Unit", "Optional output area unit for geodesic calculations (square-meters, square-kilometers, hectares, acres, square-feet, square-miles).", ProcessParameterValueType.Text),
+                Param("geodesic", "Geodesic", "Compute area on the WGS84 ellipsoid when true, for any input CRS. When false, area is planar in the input CRS.", ProcessParameterValueType.Flag, defaultValue: "false"),
+                Param("unit", "Area Unit", "Output area unit (square-meters, square-kilometers, hectares, acres, square-feet, square-miles). Defaults to square-meters. Planar area on a geographic CRS is reported in square degrees (input-crs-units-squared).", ProcessParameterValueType.Text),
             ],
             OutputArtifactKinds = [ArtifactKind.Scalar]
         },
@@ -191,8 +191,8 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             [
                 Param("wkb", "Input Geometry", "Line geometry as base64-encoded WKB.", ProcessParameterValueType.Wkb, required: true),
                 Param("srid", "Spatial Reference", "SRID of the input geometry.", ProcessParameterValueType.Srid, required: true),
-                Param("geodesic", "Geodesic", "Compute geodesic length on the WGS84 ellipsoid when true.", ProcessParameterValueType.Flag, defaultValue: "false"),
-                Param("unit", "Length Unit", "Optional output linear unit for geodesic calculations (meters, kilometers, feet, yards, miles, nautical-miles).", ProcessParameterValueType.Text),
+                Param("geodesic", "Geodesic", "Compute length on the WGS84 ellipsoid when true, for any input CRS. When false, length is planar in the input CRS.", ProcessParameterValueType.Flag, defaultValue: "false"),
+                Param("unit", "Length Unit", "Output linear unit (meters, kilometers, feet, yards, miles, nautical-miles). Defaults to meters. Planar length on a geographic CRS is reported in degrees (input-crs-units).", ProcessParameterValueType.Text),
             ],
             OutputArtifactKinds = [ArtifactKind.Scalar]
         },
@@ -332,17 +332,17 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         {
             ProcessId = "analytics.buffer-aggregate-managed",
             Title = "Buffer Aggregate (Managed)",
-            Description = "Job-executable, managed (NetTopologySuite) buffer-and-dissolve over an inline FeatureCollection. Distinct from analytics.buffer-aggregate, which runs only synchronously through the layer-scoped PostGIS SpatialAnalytics protocol and is NOT job-dispatchable; this id is the workflow/codemod-reachable counterpart. Buffers every input feature by 'distance' in the supplied unit, then optionally dissolves the result into one feature per groupByFields group via CascadedPolygonUnion. Each emitted feature carries a COUNT attribute. Distance is normalised to CRS units after applying the unit factor (meters/kilometers/feet/miles) — geodesic conversion is not performed.",
+            Description = "Job-executable, managed (NetTopologySuite) buffer-and-dissolve over an inline FeatureCollection. Distinct from analytics.buffer-aggregate, which runs only synchronously through the layer-scoped PostGIS SpatialAnalytics protocol and is NOT job-dispatchable; this id is the workflow/codemod-reachable counterpart. Buffers every input feature by 'distance' in the supplied unit, then optionally dissolves the result into one feature per groupByFields group via CascadedPolygonUnion. Each emitted feature carries a COUNT attribute. Distance is converted to meters with the unit factor (meters/kilometers/feet/miles), then to the linear unit of 'sourceCrs' when it is a projected CRS; a geographic 'sourceCrs' (or geodesic=true) buffers on the WGS84 ellipsoid.",
             Category = "analytics",
             Parameters =
             [
                 Param("input", "Input Features", "Input FeatureCollection as a data:application/geo+json;base64 data URI.", ProcessParameterValueType.Text, required: true, acceptsGeoJsonDataUri: true),
-                Param("distance", "Distance", "Buffer distance in the supplied unit. Must be a finite non-negative number. The unit factor converts the value to meters, which are then applied as planar CRS units to the supplied geometries — only meaningful when those geometries are in a metric projected CRS.", ProcessParameterValueType.FloatingPoint, required: true),
-                Param("unit", "Unit", "Distance unit. Allowed values: meters (default), kilometers, feet, miles. The chosen unit is converted to meters and applied as planar CRS units; geographic (degree) inputs are unsupported (a meters-as-degrees buffer is meaningless) — project to a metric CRS first. No geodesic conversion is performed.", ProcessParameterValueType.Text, defaultValue: "meters",
+                Param("distance", "Distance", "Buffer distance in the supplied unit. Must be a finite non-negative number. Without 'sourceCrs' the value in meters is applied as planar CRS units, which is only meaningful for a metric projected CRS; declare 'sourceCrs' for feet or geographic input.", ProcessParameterValueType.FloatingPoint, required: true),
+                Param("unit", "Unit", "Distance unit. Allowed values: meters (default), kilometers, feet, miles.", ProcessParameterValueType.Text, defaultValue: "meters",
                     allowedValues: ProcessValueDomains.BufferAggregateUnit),
                 Param("dissolve", "Dissolve", "Dissolve buffered geometries per group (true) or emit one buffered feature per input (false). Defaults to true.", ProcessParameterValueType.Flag, defaultValue: "true"),
                 Param("groupByFields", "Group By Fields", "Comma-separated attribute names used to group dissolved buffers; one feature is emitted per group. When empty, all inputs dissolve into a single feature.", ProcessParameterValueType.Text),
-                Param("sourceCrs", "Source CRS", "Optional EPSG code / identifier (e.g. EPSG:3857) declaring the CRS of the input geometries. When supplied and geographic (e.g. 4326), a non-zero linear buffer is rejected because a meters-as-degrees buffer is meaningless — reproject to a projected/metric CRS first.", ProcessParameterValueType.Text),
+                Param("sourceCrs", "Source CRS", "Optional EPSG code / identifier (e.g. EPSG:2227) declaring the CRS of the input geometries. A projected CRS converts the distance to its linear unit (feet for State Plane feet zones); a geographic CRS (e.g. 4326) buffers geodesically in meters. geodesic=true with a projected sourceCrs is rejected.", ProcessParameterValueType.Text),
             ],
             OutputArtifactKinds = [ArtifactKind.FeatureLayer]
         },
