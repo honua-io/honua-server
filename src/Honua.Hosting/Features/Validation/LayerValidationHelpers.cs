@@ -1179,7 +1179,7 @@ internal static partial class LayerValidationHelpers
         }
 
         // Declared capabilities bound single-entity writes here exactly as they bound the
-        // OGC API Features surface above (SEC-5). Callers that pass no operation (for example
+        // OGC API Features surface above. Callers that pass no operation (for example
         // the geoprocessing sink) keep the coarse any-write behaviour.
         var capabilityError = ValidateDeclaredEditCapability(context, validation, operation);
         if (capabilityError != null)

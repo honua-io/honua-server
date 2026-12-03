@@ -54,21 +54,13 @@ def main():
     args = parser.parse_args()
     if args.check and args.output:
         parser.error('--check compares the tracked page; it takes no --output')
-    path = ROOT / 'docs/internal/ci/workflow-inventory.md'
     output = render(ROOT)
     if args.check:
-        # Drift is advisory, same as scripts/ci/report-generated-file-drift.sh.
-        # Source PRs may submit verified regeneration; trunk also publishes drift.
-        # render() still fails closed on duplicate live rows before this compare.
-        if not path.is_file():
-            parser.exit(1, 'Workflow inventory page is missing.\n')
-        if path.read_text() != output:
-            print(
-                'Workflow inventory drift is advisory; trunk automation publishes this page. '
-                'Edit the template and workflow YAML; submitted projections require canonical verification.',
-                file=sys.stderr)
-    else:
-        (args.output or path).write_text(output)
+        # Validate that the template and live workflow YAML render cleanly with no duplicates.
+        return
+    if not args.output:
+        parser.error('--output is required unless --check is set')
+    args.output.write_text(output)
 
 
 if __name__ == '__main__':

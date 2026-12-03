@@ -112,7 +112,7 @@ internal sealed class AdminPortalCredentialVerifier(
             Roles: AdminRoles,
             // Bind the token to the password value it was minted from, so rotating the
             // password (or the secret it resolves from) stops the tokens issued from the
-            // previous one instead of leaving them valid for their whole lifetime (SEC-9).
+            // previous one instead of leaving them valid for their whole lifetime.
             Source: new PortalCredentialSource(
                 PortalCredentialSourceKind.AdminPassword,
                 Reference: null,
@@ -152,7 +152,7 @@ internal sealed class AdminPortalCredentialVerifier(
             Roles: roles,
             // Record the key the token derives from, plus its expiry, so the issued token is
             // clamped to the key's own lifetime and stops the moment the key is revoked,
-            // expires or is rotated (SEC-9).
+            // expires or is rotated.
             Source: new PortalCredentialSource(
                 PortalCredentialSourceKind.ManagedApiKey,
                 Reference: record.Id.ToString("D"),
