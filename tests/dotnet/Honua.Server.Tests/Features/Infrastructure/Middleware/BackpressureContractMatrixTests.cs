@@ -413,6 +413,13 @@ public sealed class BackpressureContractMatrixTests
                 throw new InvalidOperationException($"Unknown route family {route.Name}.");
         }
 
+        if (pressure.Kind == BackpressureKind.Throttled)
+        {
+            var explanation = route.Name == "gRPC" ? response.Headers.GetValues("grpc-message").Single() : body;
+            explanation.Should().Contain("RateLimiting:General:GlobalRequestsPerMinute",
+                "a refused request names the limit it hit and the setting that controls it");
+        }
+
         body.Should().NotContain("\"error\":\"rate_limit_exceeded\"");
     }
 

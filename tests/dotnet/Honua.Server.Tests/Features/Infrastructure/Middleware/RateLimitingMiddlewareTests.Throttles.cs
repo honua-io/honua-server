@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.RateLimiting.Abstractions;
 using Honua.Infrastructure.RateLimiting;
@@ -102,6 +103,71 @@ public sealed partial class RateLimitingMiddlewareTests
 
         statuses[^1].Should().Be(StatusCodes.Status429TooManyRequests);
         otherAddress.Should().Equal(StatusCodes.Status200OK);
+    }
+
+    [UnitTest]
+    public async Task InvokeAsync_ThrottleRejection_NamesTheThrottleAndItsSettingWithRetryAfter()
+    {
+        var middleware = CreateThrottlingMiddleware(new RateLimitThrottleOptions { PasswordSignInPerMinute = 1 });
+        await middleware.InvokeAsync(
+            WithEndpoint(CreateContext("198.51.100.178"), new RateLimitAttribute(EndpointThrottle.PasswordSignIn)));
+
+        var refused = WithEndpoint(CreateContext("198.51.100.178"), new RateLimitAttribute(EndpointThrottle.PasswordSignIn));
+        await middleware.InvokeAsync(refused);
+
+        refused.Response.StatusCode.Should().Be(StatusCodes.Status429TooManyRequests);
+        refused.Response.Headers.RetryAfter.ToString().Should().NotBeEmpty();
+        refused.Response.Body.Position = 0;
+        using var problem = await JsonDocument.ParseAsync(refused.Response.Body);
+        problem.RootElement.GetProperty("detail").GetString().Should()
+            .Contain("password sign in throttle").And.Contain("RateLimiting:Throttles:PasswordSignInPerMinute");
+    }
+
+    [UnitTest]
+    public async Task InvokeAsync_SignInThrottle_CountsEveryIdentityAtOneAddressTogether()
+    {
+        var middleware = CreateThrottlingMiddleware(new RateLimitThrottleOptions { PasswordSignInPerMinute = 2 });
+
+        var statuses = new List<int>();
+        foreach (var subject in new[] { "alice", "bob", "carol" })
+        {
+            var context = WithEndpoint(
+                CreateContext("198.51.100.181", subject: subject), new RateLimitAttribute(EndpointThrottle.PasswordSignIn));
+            await middleware.InvokeAsync(context);
+            statuses.Add(context.Response.StatusCode);
+        }
+
+        statuses.Should().Equal(StatusCodes.Status200OK, StatusCodes.Status200OK, StatusCodes.Status429TooManyRequests);
+    }
+
+    [UnitTest]
+    public async Task InvokeAsync_BearerIssuanceThrottle_CountsEachSignedInUserSeparately()
+    {
+        var middleware = CreateThrottlingMiddleware(new RateLimitThrottleOptions { BearerIssuancePerMinute = 1 });
+
+        var statuses = new List<int>();
+        foreach (var subject in new[] { "alice", "bob" })
+        {
+            var context = WithEndpoint(
+                CreateContext("198.51.100.182", subject: subject), new RateLimitAttribute(EndpointThrottle.BearerIssuance));
+            await middleware.InvokeAsync(context);
+            statuses.Add(context.Response.StatusCode);
+        }
+
+        statuses.Should().AllBeEquivalentTo(StatusCodes.Status200OK);
+    }
+
+    [UnitTest]
+    public async Task InvokeAsync_InvalidCredentialBranch_DoesNotSpendTheGeneralBudget()
+    {
+        var middleware = CreateIsolatedLimiter(
+            new RateLimitingOptions { Enabled = true, GlobalRequestsPerMinute = 1 },
+            new RateLimitThrottleOptions { InvalidCredentialPerMinute = 10 },
+            EndpointThrottle.InvalidCredential);
+
+        var statuses = await InvokeRepeatedlyAsync(middleware, 3, () => CreateContext("198.51.100.183"));
+
+        statuses.Should().AllBeEquivalentTo(StatusCodes.Status200OK);
     }
 
     [UnitTheory]

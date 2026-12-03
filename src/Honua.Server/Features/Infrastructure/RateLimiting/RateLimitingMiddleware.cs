@@ -373,11 +373,13 @@ internal sealed partial class RateLimitingMiddleware
         // RFC 9110 Retry-After: advise clients how long to wait (in whole seconds, never
         // negative) before retrying. Mirrors the X-RateLimit-Reset window boundary.
         var retryAfterSeconds = Math.Max(0, (int)Math.Ceiling((result.WindowReset - _timeProvider.GetUtcNow()).TotalSeconds));
-        await BackpressureResponseWriter.WriteAsync(
-            context,
-            BackpressureKind.Throttled,
-            retryAfterSeconds,
-            context.RequestAborted).ConfigureAwait(false);
+        var rejection = new BackpressureResponse
+        {
+            Kind = BackpressureKind.Throttled,
+            RetryAfterSeconds = retryAfterSeconds,
+            Detail = result.Label.DescribeRejection(retryAfterSeconds),
+        };
+        await BackpressureResponseWriter.WriteAsync(context, rejection, context.RequestAborted).ConfigureAwait(false);
     }
 
     private static void RecordRateLimitRejection(string keyFamily, string policy)

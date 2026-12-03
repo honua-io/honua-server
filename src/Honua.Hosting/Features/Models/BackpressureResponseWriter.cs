@@ -16,31 +16,39 @@ internal static class BackpressureResponseWriter
     private static readonly byte[] SsePrefix = "event: message\ndata: "u8.ToArray();
     private static readonly byte[] SseSuffix = "\n\n"u8.ToArray();
 
-    internal static async Task WriteAsync(
+    internal static Task WriteAsync(
         HttpContext context,
         BackpressureKind kind,
         int? retryAfterSeconds,
         CancellationToken cancellationToken = default)
+        => WriteAsync(context, new BackpressureResponse { Kind = kind, RetryAfterSeconds = retryAfterSeconds }, cancellationToken);
+
+    internal static async Task WriteAsync(
+        HttpContext context,
+        BackpressureResponse response,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(response);
 
+        var (kind, retryAfterSeconds) = (response.Kind, response.RetryAfterSeconds);
         AddTransportHeaders(context, retryAfterSeconds);
 
         if (IsMcpPost(context))
         {
-            await WriteMcpAsync(context, kind, retryAfterSeconds, cancellationToken).ConfigureAwait(false);
+            await WriteMcpAsync(context, response, cancellationToken).ConfigureAwait(false);
             return;
         }
 
         if (IsGrpc(context))
         {
-            WriteGrpc(context, kind, retryAfterSeconds);
+            WriteGrpc(context, response);
             return;
         }
 
         var error = kind == BackpressureKind.Throttled
-            ? StandardErrorResponse.TooManyRequests("Too many requests. Please try again later.", retryAfterSeconds)
-            : StandardErrorResponse.ServiceUnavailable("The service is temporarily unavailable. Please try again later.", retryAfterSeconds);
+            ? StandardErrorResponse.TooManyRequests(response.Detail ?? "Too many requests. Please try again later.", retryAfterSeconds)
+            : StandardErrorResponse.ServiceUnavailable(response.Detail ?? "The service is temporarily unavailable. Please try again later.", retryAfterSeconds);
         var machineCode = GetMachineCode(kind);
         var options = new ErrorResponseFormatterOptions
         {
@@ -58,10 +66,10 @@ internal static class BackpressureResponseWriter
 
     private static async Task WriteMcpAsync(
         HttpContext context,
-        BackpressureKind kind,
-        int? retryAfterSeconds,
+        BackpressureResponse response,
         CancellationToken cancellationToken)
     {
+        var frame = new McpErrorFrame(response, context.TraceIdentifier);
         var request = await InspectMcpRequestAsync(context.Request, cancellationToken).ConfigureAwait(false);
         context.Response.StatusCode = StatusCodes.Status200OK;
         var eventStream = AcceptsEventStream(context);
@@ -70,6 +78,7 @@ internal static class BackpressureResponseWriter
             ? (IBufferWriter<byte>)buffered!
             : context.Response.BodyWriter;
 
+        context.Response.ContentType = "application/json";
         if (eventStream)
         {
             context.Response.ContentType = EventStreamMimeType;
@@ -83,19 +92,14 @@ internal static class BackpressureResponseWriter
             writer.WriteStartArray();
             foreach (var id in request.Ids.Count == 0 ? new JsonElement?[] { null } : request.Ids)
             {
-                WriteMcpError(writer, id, kind, retryAfterSeconds, context.TraceIdentifier);
+                WriteMcpError(writer, id, frame);
             }
 
             writer.WriteEndArray();
         }
         else
         {
-            WriteMcpError(
-                writer,
-                request.Ids.Count == 0 ? null : request.Ids[0],
-                kind,
-                retryAfterSeconds,
-                context.TraceIdentifier);
+            WriteMcpError(writer, request.Ids.Count == 0 ? null : request.Ids[0], frame);
         }
 
         await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
@@ -108,13 +112,9 @@ internal static class BackpressureResponseWriter
         }
     }
 
-    private static void WriteMcpError(
-        Utf8JsonWriter writer,
-        JsonElement? id,
-        BackpressureKind kind,
-        int? retryAfterSeconds,
-        string correlationId)
+    private static void WriteMcpError(Utf8JsonWriter writer, JsonElement? id, McpErrorFrame frame)
     {
+        var (kind, retryAfterSeconds) = (frame.Response.Kind, frame.Response.RetryAfterSeconds);
         writer.WriteStartObject();
         writer.WriteString("jsonrpc", "2.0");
         writer.WritePropertyName("id");
@@ -131,9 +131,9 @@ internal static class BackpressureResponseWriter
         writer.WriteNumber("code", JsonRpcServerError);
         writer.WriteString(
             "message",
-            kind == BackpressureKind.Throttled
+            frame.Response.Detail ?? (kind == BackpressureKind.Throttled
                 ? "Request rate limit exceeded. Retry after the advised delay."
-                : "The service is temporarily unavailable. Retry after the advised delay.");
+                : "The service is temporarily unavailable. Retry after the advised delay."));
         writer.WriteStartObject("data");
         writer.WriteString("code", kind == BackpressureKind.Throttled ? "resource_exhausted" : "unavailable");
         writer.WriteBoolean("retryable", true);
@@ -142,21 +142,22 @@ internal static class BackpressureResponseWriter
             writer.WriteNumber("retryAfterSeconds", retryAfterSeconds.Value);
         }
 
-        writer.WriteString("correlationId", correlationId);
+        writer.WriteString("correlationId", frame.CorrelationId);
         writer.WriteEndObject();
         writer.WriteEndObject();
         writer.WriteEndObject();
     }
 
-    private static void WriteGrpc(HttpContext context, BackpressureKind kind, int? retryAfterSeconds)
+    private static void WriteGrpc(HttpContext context, BackpressureResponse response)
     {
+        var (kind, retryAfterSeconds) = (response.Kind, response.RetryAfterSeconds);
         context.Response.StatusCode = StatusCodes.Status200OK;
         context.Response.ContentType = "application/grpc";
         context.Response.ContentLength = 0;
         context.Response.Headers["grpc-status"] = kind == BackpressureKind.Throttled ? "8" : "14";
-        context.Response.Headers["grpc-message"] = kind == BackpressureKind.Throttled
+        context.Response.Headers["grpc-message"] = response.Detail ?? (kind == BackpressureKind.Throttled
             ? "Request rate limit exceeded"
-            : "Service temporarily unavailable";
+            : "Service temporarily unavailable");
         context.Response.Headers[BackpressureMetadata.ErrorCodeKey] = GetMachineCode(kind);
         context.Response.Headers[BackpressureMetadata.RetryableKey] = "true";
         context.Response.Headers[BackpressureMetadata.CorrelationIdKey] = context.TraceIdentifier;
@@ -406,6 +407,18 @@ internal static class BackpressureResponseWriter
             || context.Request.Path.StartsWithSegments("/geospatial.v1", StringComparison.OrdinalIgnoreCase);
 
     private sealed record McpRequestInspection(bool IsBatch, IReadOnlyList<JsonElement?> Ids);
+
+    private sealed record McpErrorFrame(BackpressureResponse Response, string CorrelationId);
+}
+
+// Detail, when set, replaces the generic message so the caller learns which limit refused it.
+internal sealed record BackpressureResponse
+{
+    public required BackpressureKind Kind { get; init; }
+
+    public int? RetryAfterSeconds { get; init; }
+
+    public string? Detail { get; init; }
 }
 
 internal enum BackpressureKind
