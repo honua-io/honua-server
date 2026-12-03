@@ -15,4 +15,4 @@ Folder names must be unreserved ASCII identifiers beginning with a letter. Names
 
 Administrators manage Folders through the [Admin API](../../reference/admin-api/overview.md): list and create at `/api/v1/admin/folders`, update or delete at `/api/v1/admin/folders/{id}`, and move a Service at `/api/v1/admin/services/{serviceName}/folder`. A move specifies `folderId`; `null` selects the root. Nonempty Folders cannot be deleted.
 
-A Folder is organizational. [Permissions](permissions.md) still come from Service and Layer policies. The [canonical graph decision](../../internal/contributor/adr/0040-metadata-v2-canonical-graph.md) describes the model and path reservations.
+A Folder is organizational. [Permissions](permissions.md) still come from Service and Layer policies.

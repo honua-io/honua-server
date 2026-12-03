@@ -5,11 +5,11 @@ description: "/v1/grounding/spec/ turns natural-language edit requests into vali
 ---
 # Spec Grounding v1.0
 
-`/v1/grounding/spec/*` turns natural-language edit requests into validated canonical-spec mutations and deterministic per-section summaries for the [Honua spec grammar v1.0](../spec-grammar/spec-grammar-v1.0.md). The surface is the spec-workspace counterpart to the workflow-focused [`GROUNDING.md`](../../internal/developer/GROUNDING.md) pipeline — it operates on the structured `SpecDocument` model rather than on ranked catalog candidates, and it never returns a spec that would fail `ISpecValidator`.
+`/v1/grounding/spec/*` turns natural-language edit requests into validated canonical-spec mutations and deterministic per-section summaries for the [Honua spec grammar v1.0](../spec-grammar/spec-grammar-v1.0.md). The surface is the spec-workspace counterpart to the workflow-focused grounding pipeline — it operates on the structured `SpecDocument` model rather than on ranked catalog candidates, and it never returns a spec that would fail `ISpecValidator`.
 
 - **Implementation**: `src/Honua.Ai/Features/Grounding/Spec/*`
 - **Endpoint registration**: `EndpointRegistry` (`/v1/grounding/spec/mutate`, `/v1/grounding/spec/summarize`)
-- **Related ADRs**: [ADR-0027 deterministic intent / clarification workflow](../../internal/contributor/adr/0027-deterministic-intent-clarification-workflow.md), [ADR-0028 no AI data editing](../../internal/contributor/adr/0028-ai-data-editing-not-allowed.md)
+- **Invariants**: deterministic intent/clarification workflow; AI workflows never mutate source feature data.
 
 ## Endpoints
 

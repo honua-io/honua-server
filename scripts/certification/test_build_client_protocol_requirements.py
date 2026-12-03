@@ -155,10 +155,10 @@ class ProducerBindingTests(unittest.TestCase):
                    for pair in EXPECTED_PAIRS["expected_pairs"] if not pair.get("nightly_only")),
             sorted(self.pairs))
 
-    def test_every_contracted_pair_has_a_committed_baseline_version(self):
-        unbaselined = [key for key, value in self.pairs.items()
-                       if value["envelopeClientVersion"] is None]
-        self.assertEqual([], unbaselined)
+    def test_no_committed_baseline_envelopes_exist(self):
+        baselined = [key for key, value in self.pairs.items()
+                     if value["baseline"] is not None]
+        self.assertEqual([], baselined)
 
     def test_stored_producer_binding_matches_a_fresh_classification(self):
         for row in MIRROR["requirements"]:

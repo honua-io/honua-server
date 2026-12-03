@@ -21,7 +21,7 @@ docker compose ps
 
 The bootstrap writes random database credentials to a private `.env` file and preserves them on restart. Keep that file with the persistent volumes; editing a saved password does not rotate the database's existing credentials. Ports bind to loopback by default.
 
-The Compose stack includes development-only admin credentials, connection encryption settings, and browser origins. Follow the [source quickstart](../../internal/developer/source-quickstart.md) to publish a sample layer and display a map.
+The Compose stack includes development-only admin credentials, connection encryption settings, and browser origins. Follow the [quickstart](../../get-started/quickstart.md) to publish a sample layer and query it.
 
 ## Verify and iterate
 
@@ -34,7 +34,7 @@ docker compose logs --tail 100 honua
 docker compose stop
 ```
 
-For .NET hot reload against local PostGIS, follow the [contributor setup guide](../../internal/contributor/development/getting-started.md).
+For .NET hot reload against local PostGIS, run `dotnet watch` against `src/Honua.Server/Honua.Server.csproj`.
 
 ## Troubleshoot
 

@@ -31,7 +31,7 @@ Honua is configured entirely through environment variables (or the equivalent `a
 | `Observability__OpsFindings__Autonomy__DefaultWindowSeconds` | `3600` | Reservation budget window in seconds. |
 | `Observability__OpsFindings__Autonomy__DefaultMaxBlastRadius` | `10` | Maximum affected items allowed for an automatic fix. Larger changes require approval. |
 
-The unattended allow-list is currently empty because no shipped actuator has proven automatic compensation. Dead-letter redrive requires human approval; unattended remediation still needs release-gate proof. A finding must also recommend a catalogued tier-1 action; unknown actions and unsafe effects fail closed. See [the autonomy policy](../../internal/contributor/adr/0062-graduated-ops-autonomy-policy.md).
+The unattended allow-list is currently empty because no shipped actuator has proven automatic compensation. Dead-letter redrive requires human approval; unattended remediation still needs release-gate proof. A finding must also recommend a catalogued tier-1 action; unknown actions and unsafe effects fail closed.
 
 ## Database and providers
 

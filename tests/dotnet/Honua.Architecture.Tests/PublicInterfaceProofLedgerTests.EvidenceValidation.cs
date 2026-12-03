@@ -85,7 +85,7 @@ public sealed partial class PublicInterfaceProofLedgerTests
             proofClass: "contract-governance",
             executionLane: "ci:test-all",
             status: "implemented",
-            "docs/internal/contributor/public-interface-quality-model.md");
+            "docs/README.md");
         var surface = MakeSurface("phantom-contract", proof);
 
         var failures = ProofEvidenceValidator.Validate(surface, proof, repoRoot);
@@ -125,7 +125,7 @@ public sealed partial class PublicInterfaceProofLedgerTests
             proofClass: "contract-governance",
             executionLane: "docs+review",
             status: "implemented",
-            "docs/internal/contributor/public-interface-quality-model.md");
+            "docs/README.md");
         var surface = MakeSurface("docs-only-surface", manualProof);
 
         var failures = ProofEvidenceValidator.Validate(surface, manualProof, repoRoot);
@@ -162,7 +162,7 @@ public sealed partial class PublicInterfaceProofLedgerTests
             proofClass: "contract-governance",
             executionLane: "docs+review",
             status: "implemented",
-            "docs/internal/contributor/public-interface-quality-model.md");
+            "docs/README.md");
         var gatedSibling = MakeProof(
             proofClass: "route-coverage",
             executionLane: "ci:test-all+architecture",
