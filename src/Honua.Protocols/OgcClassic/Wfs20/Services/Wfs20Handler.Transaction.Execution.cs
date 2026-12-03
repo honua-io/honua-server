@@ -7,6 +7,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Protocols.Ogc.Classic.Wfs20.Models;
+using Honua.Infrastructure.Validation;
 using Honua.Protocols.Ogc.Common;
 using Honua.ServiceDefaults;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
@@ -38,13 +39,13 @@ internal sealed partial class Wfs20Handler
         return result;
     }
 
-    private async Task<(FeatureEditResult Result, (OgcProtocolEditGate.Target Target, FeatureEditBatch Batch, FeatureEditResult Result)? DeferredAfterHook)> ExecutePreparedEditCoreAsync(
+    private async Task<(FeatureEditResult Result, (ProtocolEditGate.Target Target, FeatureEditBatch Batch, FeatureEditResult Result)? DeferredAfterHook)> ExecutePreparedEditCoreAsync(
         HttpContext context,
         WfsPreparedEditRequest request,
         CancellationToken cancellationToken)
     {
         var editBatch = await BuildValidatedEditBatchAsync(request, cancellationToken).ConfigureAwait(false);
-        var gateTarget = new OgcProtocolEditGate.Target(context, request.Resource)
+        var gateTarget = new ProtocolEditGate.Target(context, request.Resource)
         {
             LayerId = request.LayerId,
             Reader = _featureReader,
@@ -54,7 +55,7 @@ internal sealed partial class Wfs20Handler
             AlwaysLoadUpdateSnapshots = false,
             FailWholeBatchOnRejection = request.RollbackOnFailure,
         };
-        var gate = await OgcProtocolEditGate.PrepareAsync(gateTarget, editBatch, cancellationToken)
+        var gate = await ProtocolEditGate.PrepareAsync(gateTarget, editBatch, cancellationToken)
             .ConfigureAwait(false);
         if (gate.Ended is { } ended)
         {
@@ -67,7 +68,7 @@ internal sealed partial class Wfs20Handler
         {
             if (!result.WasRolledBack)
             {
-                await OgcProtocolEditGate.RunAfterAsync(gateTarget, gate.Batch, result).ConfigureAwait(false);
+                await ProtocolEditGate.RunAfterAsync(gateTarget, gate.Batch, result).ConfigureAwait(false);
             }
 
             return (result, null);
@@ -104,7 +105,7 @@ internal sealed partial class Wfs20Handler
 
     private async Task<FeatureEditResult> WriteGatedEditBatchAsync(
         HttpContext context,
-        (WfsPreparedEditRequest Request, OgcProtocolEditGate.PreparedGate Gate) input,
+        (WfsPreparedEditRequest Request, ProtocolEditGate.PreparedGate Gate) input,
         CancellationToken cancellationToken)
     {
         var (request, gate) = input;
@@ -137,7 +138,7 @@ internal sealed partial class Wfs20Handler
 
     private static async Task<FeatureEditResult> FinalizeMultiLayerTransactionAsync(
         IFeatureWriterTransaction writerTransaction,
-        (FeatureEditResult AggregatedResult, List<(OgcProtocolEditGate.Target Target, FeatureEditBatch Batch, FeatureEditResult Result)> PendingAfterHooks) state,
+        (FeatureEditResult AggregatedResult, List<(ProtocolEditGate.Target Target, FeatureEditBatch Batch, FeatureEditResult Result)> PendingAfterHooks) state,
         CancellationToken cancellationToken)
     {
         var (aggregatedResult, pendingAfterHooks) = state;
@@ -155,7 +156,7 @@ internal sealed partial class Wfs20Handler
         {
             foreach (var (target, batch, result) in pendingAfterHooks)
             {
-                await OgcProtocolEditGate.RunAfterAsync(target, batch, result).ConfigureAwait(false);
+                await ProtocolEditGate.RunAfterAsync(target, batch, result).ConfigureAwait(false);
             }
 
             return aggregatedResult;

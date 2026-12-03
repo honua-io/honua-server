@@ -552,22 +552,29 @@ internal sealed partial class ODataBatchHandler
                     }
                 }
 
-                var principal = ServiceDataEditorAuthorization.ResolveEditPrincipal(context);
-                var prepared = await OwnerEditPolicyFieldAccess.PrepareBatchAsync(
-                    layer.Reader,
-                    layer.StorageLayerId,
-                    layer.Resource.OwnerEditPolicy,
+                var storedRows = layerDeletes is { Count: > 0 }
+                    ? layerDeletes.ToDictionary(static item => item.objectId, static item => item.existingFeature)
+                    : null;
+                var gate = await ODataFeatureEditGate.PrepareAsync(
+                    new ODataFeatureEditGate.Target(layer.StorageLayerId, layer.Resource, layer.Reader)
+                    {
+                        PublicLayerId = layer.PublicLayerId,
+                        UpdatesAreCumulative = true,
+                        HttpContext = context,
+                        StoredRows = storedRows
+                    },
                     batch,
-                    principal,
                     cancellationToken).ConfigureAwait(false);
-                if (!prepared.IsAllowed)
+                if (!gate.IsAllowed)
                 {
-                    var reason = prepared.DenialReason ?? "Edit not permitted.";
+                    var statusCode = gate.ErrorStatusCode;
+                    var errorCode = statusCode == StatusCodes.Status403Forbidden ? "Forbidden" : "BadRequest";
+                    var reason = gate.ErrorMessage;
                     if (layerCreates is not null)
                     {
                         foreach (var item in layerCreates)
                         {
-                            responses.Add(CreateErrorResponse(item.requestId, StatusCodes.Status403Forbidden, "Forbidden", reason));
+                            responses.Add(CreateErrorResponse(item.requestId, statusCode, errorCode, reason));
                         }
                     }
 
@@ -575,7 +582,7 @@ internal sealed partial class ODataBatchHandler
                     {
                         foreach (var item in layerUpdates)
                         {
-                            responses.Add(CreateErrorResponse(item.requestId, StatusCodes.Status403Forbidden, "Forbidden", reason));
+                            responses.Add(CreateErrorResponse(item.requestId, statusCode, errorCode, reason));
                         }
                     }
 
@@ -583,7 +590,7 @@ internal sealed partial class ODataBatchHandler
                     {
                         foreach (var item in layerDeletes)
                         {
-                            responses.Add(CreateErrorResponse(item.requestId, StatusCodes.Status403Forbidden, "Forbidden", reason));
+                            responses.Add(CreateErrorResponse(item.requestId, statusCode, errorCode, reason));
                         }
                     }
 
@@ -604,7 +611,7 @@ internal sealed partial class ODataBatchHandler
                     return responses.ToImmutableArray();
                 }
 
-                batch = prepared.Batch;
+                batch = gate.Batch;
                 var atomicOutboxScopeData = await _mutationEventService.ResolveOutboxScopeAsync(
                     context,
                     layerId,
@@ -616,6 +623,10 @@ internal sealed partial class ODataBatchHandler
                     cancellationToken: cancellationToken).ConfigureAwait(false);
                 using var atomicOutboxScope = Honua.Core.Features.Infrastructure.Events.Outbox.FeatureMutationOutboxScope.BeginIfNotNull(atomicOutboxScopeData);
                 var result = await _featureWriter.ApplyEditsAsync(layer.StorageLayerId, batch, cancellationToken);
+                if (!result.WasRolledBack)
+                {
+                    await ODataFeatureEditGate.RunAfterAsync(gate, result).ConfigureAwait(false);
+                }
 
                 if (layerCreates != null)
                 {

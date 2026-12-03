@@ -276,7 +276,7 @@ public sealed partial class ODataCrudOwnerEditPolicyTests
                     features.Add(Feature.Create(
                         id,
                         null,
-                        ImmutableDictionary.CreateRange(new Dictionary<string, object?> { ["owner"] = "alice" })));
+                        ImmutableDictionary.CreateRange(new Dictionary<string, object?> { ["owner"] = "alice", ["name"] = "visible" })));
                 }
             }
 

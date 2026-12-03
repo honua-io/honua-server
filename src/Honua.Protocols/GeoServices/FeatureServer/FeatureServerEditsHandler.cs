@@ -547,7 +547,52 @@ internal sealed partial class FeatureServerEditsHandler(
         internal bool GuardUpdateSnapshot { get; init; }
     }
 
-    private async Task<EditOperationContext> ProcessEditOperationsAsync(
+    private readonly record struct DeleteRuleTarget(int StorageLayerId, Feature Resolved, VersionContext? Version);
+
+    // Delete-triggered attribute rules judge the full stored row through the shared edit gate, and the
+    // write is guarded on that same row so a concurrent edit cannot turn an approved delete invalid.
+    // A named-version delete is judged on the row resolved in that version; version writes carry no
+    // row-state guard, as for updates.
+    private async Task<(string? Violation, FeatureEditPrecondition? Guard)> CheckDeleteRulesAsync(
+        MetadataV2Object resource,
+        DeleteRuleTarget target,
+        CancellationToken cancellationToken)
+    {
+        if (resource.AttributeRules.Count == 0)
+        {
+            return (null, null);
+        }
+
+        var isDefaultVersion = target.Version is not { IsDefault: false };
+        var stored = isDefaultVersion
+            ? await _featureReader.GetAsync(target.StorageLayerId, target.Resolved.Id, cancellationToken).ConfigureAwait(false)
+            : target.Resolved;
+        if (stored is not { } row)
+        {
+            return (null, null);
+        }
+
+        var storedRows = new Dictionary<long, Feature> { [row.Id] = FeatureEditGate.ValidationSnapshot(row) };
+        var check = new FeatureEditCheck(
+            resource,
+            new FeatureEditHookScope(resource.Metadata.Name ?? "geoservices", target.StorageLayerId),
+            FeatureEditBatch.Create(deletes: [row.Id]))
+        {
+            EffectiveAttributes = editRow => FeatureEditGate.EffectiveAttributes(editRow, storedRows),
+            UnsupportedExpressions = new UnsupportedExpressionLogger(_logger)
+        };
+        var rejections = FeatureEditGate.ApplyAttributeRules(check).Rejections;
+        if (rejections.Count > 0)
+        {
+            return (rejections[0].Message, null);
+        }
+
+        return (null, isDefaultVersion
+            ? new FeatureEditPrecondition { ObjectId = row.Id, ExpectedStateToken = FeatureStateToken.FromReadSnapshot(row) }
+            : null);
+    }
+
+    internal async Task<EditOperationContext> ProcessEditOperationsAsync(
         ApplyEditsRequest request, EditTarget target, CancellationToken cancellationToken)
     {
         var resource = target.Resource;
@@ -950,6 +995,19 @@ internal sealed partial class FeatureServerEditsHandler(
             }
 
             var internalObjectId = existingFeature.Value.Id;
+            var (ruleViolation, ruleGuard) = await CheckDeleteRulesAsync(
+                resource, new DeleteRuleTarget(storageLayerId, existingFeature.Value, versionContext), cancellationToken).ConfigureAwait(false);
+            if (ruleViolation is not null)
+            {
+                context.HasValidationErrors = true;
+                context.DeleteResults![i] = CreateFailureResult(
+                    code: GeoServicesEditErrorCodes.ValidationFailed,
+                    description: SanitizeEditErrorMessage(ruleViolation, "Attribute rule violation."),
+                    objectId: objectId,
+                    globalId: slotGlobalIds[i]);
+                continue;
+            }
+
             if (!TryCaptureOwnerGuard(context, resource, ownerSnapshots, internalObjectId))
             {
                 context.HasValidationErrors = true;
@@ -961,6 +1019,11 @@ internal sealed partial class FeatureServerEditsHandler(
                 continue;
             }
             context.InternalObjectIdsByPublicObjectId[objectId] = internalObjectId;
+            if (ruleGuard is { } guard)
+            {
+                context.DeleteRulePreconditions[internalObjectId] = guard;
+            }
+
             context.DeleteIds.Add(internalObjectId);
             context.DeleteResponseObjectIds.Add(objectId);
             context.DeleteResponseGlobalIds.Add(slotGlobalIds[i]
@@ -1044,6 +1107,8 @@ internal sealed partial class FeatureServerEditsHandler(
                     .ToImmutableArray()
             };
         }
+
+        editBatch = WithDeleteRuleGuards(editBatch, context.DeleteRulePreconditions);
 
         // Thread the resolved branch version onto the canonical edit batch. A null/DEFAULT context
         // leaves the byte-identical non-versioned write path unchanged (ADR-0051).
@@ -1528,6 +1593,7 @@ internal sealed partial class FeatureServerEditsHandler(
         public List<Feature> UpdateWriteFeatures { get; } = new();
         public bool GuardUpdateSnapshot { get; set; }
         public Dictionary<long, FeatureEditPrecondition> UpdateSnapshotPreconditions { get; } = new();
+        public Dictionary<long, FeatureEditPrecondition> DeleteRulePreconditions { get; } = new();
         public List<int> UpdateIndexes { get; } = new();
         public List<long> UpdateObjectIds { get; } = new();
         public List<string?> UpdateGlobalIds { get; } = new();
@@ -1855,28 +1921,32 @@ internal sealed partial class FeatureServerEditsHandler(
             attributes[objectIdFieldName] = currentObjectId;
         }
 
-        // Esri attribute rules fire on the shared edit path after attribute validation
-        // and merge: calculation rules populate their target field, constraint/validation
-        // rules reject violating edits. Expressions outside the supported safe subset are
-        // routed out of scope (skipped with a logged warning) by the engine, keeping full
-        // Arcade parity a non-goal of this path. Throwing ArgumentException lets the
-        // surrounding per-feature try/catch convert a violation into a clean edit failure
-        // result rather than a 500.
-        var ruleResult = AttributeRuleEngine.Apply(
+        // Route attribute rules through the shared FeatureEditGate so calculation,
+        // constraint, validation, and calculated-field schema checks match OGC, WFS, gRPC, and OData.
+        var ruleCandidate = Feature.Create(objectId, geometry, attributes.ToImmutable());
+        var ruleBatch = editEvent == AttributeRuleEditEvent.Insert
+            ? FeatureEditBatch.Create(creates: [ruleCandidate])
+            : FeatureEditBatch.Create(updates: [ruleCandidate]);
+        var rulePreparation = FeatureEditGate.ApplyAttributeRules(new FeatureEditCheck(
             resource,
-            attributes,
-            editEvent,
-            new UnsupportedExpressionLogger(_logger));
-        if (!ruleResult.IsValid)
+            new FeatureEditHookScope(resource.Metadata.Name ?? "geoservices", 0),
+            ruleBatch)
         {
-            var message = ruleResult.Violations[0].Message;
-            throw new ArgumentException(SanitizeEditErrorMessage(message, "Attribute rule violation."));
+            UnsupportedExpressions = new UnsupportedExpressionLogger(_logger)
+        });
+        if (rulePreparation.Rejections.Count > 0)
+        {
+            throw new ArgumentException(
+                SanitizeEditErrorMessage(rulePreparation.Rejections[0].Message, "Attribute rule violation."));
         }
 
-        if (!ReferenceEquals(ruleResult.Attributes, (IReadOnlyDictionary<string, object?>)attributes))
+        var ruledFeature = editEvent == AttributeRuleEditEvent.Insert
+            ? rulePreparation.Batch.Creates[0]
+            : rulePreparation.Batch.Updates[0];
+        if (!ReferenceEquals(ruledFeature.Attributes, ruleCandidate.Attributes))
         {
             attributes = ImmutableDictionary.CreateBuilder<string, object?>(StringComparer.OrdinalIgnoreCase);
-            foreach (var (key, value) in ruleResult.Attributes)
+            foreach (var (key, value) in ruledFeature.Attributes)
             {
                 attributes[key] = value;
             }
@@ -1935,17 +2005,19 @@ internal sealed partial class FeatureServerEditsHandler(
             useGlobalIds,
             existingFeature?.Attributes);
 
-        // Contingent-value enforcement: the effective merged attribute row (existing
-        // values + this edit) must satisfy the resource's restrictive contingent-value groups.
-        // An invalid cross-field combination is rejected per-feature naming the offending group.
-        var contingentResult = ContingentValueValidator.Validate(resource, attributes);
-        if (!contingentResult.IsValid)
+        // Contingent-value enforcement via the shared FeatureEditGate: the effective merged
+        // attribute row (existing values + this edit) must satisfy the resource's restrictive
+        // contingent-value groups.
+        var edited = Feature.Create(objectId, geometry, attributes.ToImmutable());
+        var contingentBatch = editEvent == AttributeRuleEditEvent.Insert
+            ? FeatureEditBatch.Create(creates: [edited])
+            : FeatureEditBatch.Create(updates: [edited]);
+        var contingentRejections = FeatureEditGate.ValidateContingentValues(resource, contingentBatch);
+        if (contingentRejections.Count > 0)
         {
             throw new ArgumentException(
-                SanitizeEditErrorMessage(contingentResult.Violations[0].Message, "Invalid attribute combination."));
+                SanitizeEditErrorMessage(contingentRejections[0].Message, "Invalid attribute combination."));
         }
-
-        var edited = Feature.Create(objectId, geometry, attributes.ToImmutable());
         var isPartialUpdate = existingFeature is not null && !feature.ReplaceAttributes;
         edited = MarkPartialGeoServicesUpdate(edited, isPartialUpdate);
         if (!edited.PreserveOmittedMaskedAttributes &&
@@ -2019,6 +2091,23 @@ internal sealed partial class FeatureServerEditsHandler(
             ExplicitAttributeRemovals = removals.ToImmutable(),
             PreserveOmittedGeometry = !requestHasGeometry
         };
+    }
+
+    private static FeatureEditBatch WithDeleteRuleGuards(
+        FeatureEditBatch batch,
+        Dictionary<long, FeatureEditPrecondition> deleteRuleGuards)
+    {
+        if (deleteRuleGuards.Count == 0 || batch.Deletes.IsDefaultOrEmpty)
+        {
+            return batch;
+        }
+
+        var existing = batch.Preconditions.IsDefault ? [] : batch.Preconditions;
+        var guarded = existing.Select(static precondition => precondition.ObjectId).ToHashSet();
+        var added = batch.Deletes
+            .Where(id => !guarded.Contains(id) && deleteRuleGuards.ContainsKey(id))
+            .Select(id => deleteRuleGuards[id]);
+        return batch with { Preconditions = [.. existing, .. added] };
     }
 
     internal static async Task<FeatureEditPrecondition?> TryCreateGuardedUpdatePreconditionAsync(

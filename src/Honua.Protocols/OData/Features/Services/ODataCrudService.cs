@@ -641,25 +641,29 @@ internal sealed partial class ODataCrudService
 
         var optimizedRequest = _editProcessor.OptimizeEdit(conversion.EditRequest.Value, resource);
         var editBatch = _editProcessor.ToFeatureEditBatch(optimizedRequest, resource);
-        var principal = ServiceDataEditorAuthorization.ResolveEditPrincipal(_httpContextAccessor?.HttpContext);
-        var prepared = await OwnerEditPolicyFieldAccess.PrepareBatchAsync(
-            reader,
-            storageLayerId,
-            resource.OwnerEditPolicy,
+        var gate = await ODataFeatureEditGate.PrepareAsync(
+            new ODataFeatureEditGate.Target(storageLayerId, resource, reader)
+            {
+                PublicLayerId = storageLayerId,
+                HttpContext = _httpContextAccessor?.HttpContext
+            },
             editBatch,
-            principal,
             cancellationToken).ConfigureAwait(false);
-        if (!prepared.IsAllowed)
+        if (!gate.IsAllowed)
         {
             return UnifiedEditResult.Failure(
-                prepared.DenialReason ?? "Edit not permitted.",
-                StatusCodes.Status403Forbidden);
+                gate.ErrorMessage,
+                gate.ErrorStatusCode);
         }
 
-        editBatch = prepared.Batch;
+        editBatch = gate.Batch;
         // Storage handle is still int-keyed at the IFeatureWriter boundary.
         var editResult = await _featureWriter.ApplyEditsAsync(storageLayerId, editBatch, cancellationToken)
             .ConfigureAwait(false);
+        if (!editResult.WasRolledBack)
+        {
+            await ODataFeatureEditGate.RunAfterAsync(gate, editResult).ConfigureAwait(false);
+        }
 
         return UnifiedEditResult.Success(
             editResult,

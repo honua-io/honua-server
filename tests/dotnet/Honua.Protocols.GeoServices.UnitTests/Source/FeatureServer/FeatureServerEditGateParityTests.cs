@@ -1,0 +1,265 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Collections.Immutable;
+using System.Text.Json;
+using FluentAssertions;
+using Honua.Core.Features.Collaboration.FeatureLocks;
+using Honua.Core.Features.Edit;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Geometry.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Validation.Abstractions;
+using Honua.Core.Queries.Filters;
+using Honua.Infrastructure.Events;
+using Honua.Infrastructure.Validation;
+using Honua.Plugins.Abstractions;
+using Honua.Protocols.GeoServices.FeatureServer;
+using Honua.Protocols.GeoServices.FeatureServer.Models;
+using Honua.Protocols.GeoServices.FeatureServer.Services;
+using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+
+namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
+
+public sealed class FeatureServerEditGateParityTests
+{
+    [UnitTest]
+    public async Task ProcessEditOperations_Add_AppliesCalculationRuleAndValidatesContingentValuesThroughFeatureEditGate()
+    {
+        var resource = GovernedResource(
+            attributeRules:
+            [
+                new MetadataV2AttributeRule
+                {
+                    Name = "calc-size",
+                    Type = MetadataV2AttributeRuleType.Calculation,
+                    FieldName = "size",
+                    ScriptExpression = "'S'",
+                    TriggeringEvents = ["insert"],
+                    IsEnabled = true
+                }
+            ],
+            contingentGroups: [RedSmallOnlyContingentGroup()]);
+        var handler = CreateHandler(Substitute.For<IFeatureReader>(), Substitute.For<IFilterExpressionService>());
+
+        var context = await handler.ProcessEditOperationsAsync(
+            new ApplyEditsRequest
+            {
+                Adds =
+                [
+                    new GeoServicesFeature
+                    {
+                        Attributes = new Dictionary<string, object?>
+                        {
+                            ["name"] = "valid-after-calc",
+                            ["color"] = "red"
+                        }
+                    }
+                ]
+            },
+            new FeatureServerEditsHandler.EditTarget { Resource = resource, StorageLayerId = 7 },
+            CancellationToken.None);
+
+        context.HasValidationErrors.Should().BeFalse();
+        context.CreateFeatures.Should().ContainSingle().Which.Attributes["size"].Should().Be("S");
+    }
+
+    [UnitTest]
+    public async Task ProcessEditOperations_Add_RejectsContingentValueViolationThroughFeatureEditGate()
+    {
+        var resource = GovernedResource(contingentGroups: [RedSmallOnlyContingentGroup()]);
+        var handler = CreateHandler(Substitute.For<IFeatureReader>(), Substitute.For<IFilterExpressionService>());
+
+        var context = await handler.ProcessEditOperationsAsync(
+            new ApplyEditsRequest
+            {
+                Adds =
+                [
+                    new GeoServicesFeature
+                    {
+                        Attributes = new Dictionary<string, object?>
+                        {
+                            ["name"] = "bad-combo",
+                            ["color"] = "red",
+                            ["size"] = "L"
+                        }
+                    }
+                ]
+            },
+            new FeatureServerEditsHandler.EditTarget { Resource = resource, StorageLayerId = 7 },
+            CancellationToken.None);
+
+        context.HasValidationErrors.Should().BeTrue();
+        context.CreateFeatures.Should().BeEmpty();
+        context.AddResults![0]!.Error!.Code.Should().Be(GeoServicesEditErrorCodes.ValidationFailed);
+        context.AddResults[0]!.Error!.Description.Should().Contain("colorSize");
+    }
+
+    [UnitTest]
+    public async Task ProcessEditOperations_Delete_RejectsDeleteConstraintRuleThroughFeatureEditGate()
+    {
+        var resource = GovernedResource(attributeRules:
+        [
+            new MetadataV2AttributeRule
+            {
+                Name = "protect-locked",
+                Type = MetadataV2AttributeRuleType.Constraint,
+                ScriptExpression = "$feature.name != 'locked'",
+                ErrorMessage = "Locked features cannot be deleted.",
+                TriggeringEvents = ["delete"],
+                IsEnabled = true
+            }
+        ]);
+        var stored = Feature.Create(
+            11,
+            null,
+            ImmutableDictionary<string, object?>.Empty.Add("objectid", 11L).Add("name", "locked"));
+        var reader = StoredRowReader(stored);
+        var handler = CreateHandler(reader, ObjectIdFilters());
+
+        var context = await handler.ProcessEditOperationsAsync(
+            new ApplyEditsRequest { Deletes = [11L] },
+            new FeatureServerEditsHandler.EditTarget { Resource = resource, StorageLayerId = 7 },
+            CancellationToken.None);
+
+        context.HasValidationErrors.Should().BeTrue();
+        context.DeleteIds.Should().BeEmpty();
+        context.DeleteResults![0]!.Error!.Code.Should().Be(GeoServicesEditErrorCodes.ValidationFailed);
+        context.DeleteResults[0]!.Error!.Description.Should().Contain("Locked features cannot be deleted.");
+    }
+
+    [UnitTest]
+    public async Task ProcessEditOperations_DeleteAllowedByRule_GuardsTheWriteOnTheValidatedRow()
+    {
+        var resource = GovernedResource(attributeRules: [ProtectLockedRule()]);
+        var stored = Feature.Create(
+            11,
+            null,
+            ImmutableDictionary<string, object?>.Empty.Add("objectid", 11L).Add("name", "open"));
+        var handler = CreateHandler(StoredRowReader(stored), ObjectIdFilters());
+
+        var context = await handler.ProcessEditOperationsAsync(
+            new ApplyEditsRequest { Deletes = [11L] },
+            new FeatureServerEditsHandler.EditTarget { Resource = resource, StorageLayerId = 7 },
+            CancellationToken.None);
+
+        context.HasValidationErrors.Should().BeFalse();
+        context.DeleteIds.Should().Equal(11L);
+        context.DeleteRulePreconditions[11].ExpectedStateToken.Should().Be(FeatureStateToken.FromReadSnapshot(stored));
+    }
+
+    [UnitTest]
+    public async Task ProcessEditOperations_NamedVersionDelete_JudgesTheRowResolvedInThatVersion()
+    {
+        var resource = GovernedResource(attributeRules: [ProtectLockedRule()]);
+        var versionRow = Feature.Create(
+            11,
+            null,
+            ImmutableDictionary<string, object?>.Empty.Add("objectid", 11L).Add("name", "locked"));
+        var reader = StoredRowReader(versionRow);
+        var handler = CreateHandler(reader, ObjectIdFilters());
+
+        var context = await handler.ProcessEditOperationsAsync(
+            new ApplyEditsRequest { Deletes = [11L] },
+            new FeatureServerEditsHandler.EditTarget
+            {
+                Resource = resource,
+                StorageLayerId = 7,
+                VersionContext = new VersionContext { VersionId = Guid.NewGuid(), VersionName = "editor.branch" }
+            },
+            CancellationToken.None);
+
+        context.DeleteIds.Should().BeEmpty();
+        context.DeleteResults![0]!.Error!.Description.Should().Contain("Locked features cannot be deleted.");
+        await reader.DidNotReceiveWithAnyArgs().GetAsync(default, default, default);
+    }
+
+    private static MetadataV2AttributeRule ProtectLockedRule()
+        => new()
+        {
+            Name = "protect-locked",
+            Type = MetadataV2AttributeRuleType.Constraint,
+            ScriptExpression = "$feature.name != 'locked'",
+            ErrorMessage = "Locked features cannot be deleted.",
+            TriggeringEvents = ["delete"],
+            IsEnabled = true
+        };
+
+    private static IFeatureReader StoredRowReader(Feature stored)
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<Feature>.Create(1, [stored]));
+        reader.GetAsync(Arg.Any<int>(), stored.Id, Arg.Any<CancellationToken>())
+            .Returns(stored);
+        return reader;
+    }
+
+    private static IFilterExpressionService ObjectIdFilters()
+    {
+        var filters = Substitute.For<IFilterExpressionService>();
+        filters.Translate(Arg.Any<FilterExpression?>(), Arg.Any<MetadataV2Object>())
+            .Returns(FilterTranslationResult.Success(null, new SqlFragment("objectid = @p", new object?[] { 11L })));
+        return filters;
+    }
+
+    private static MetadataV2Object GovernedResource(
+        IReadOnlyList<MetadataV2AttributeRule>? attributeRules = null,
+        IReadOnlyList<MetadataV2ContingentValueGroup>? contingentGroups = null)
+        => new()
+        {
+            Metadata = new MetadataV2ObjectMetadata { Name = "parcels" },
+            SchemaFields =
+            [
+                new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, SemanticRoles = ["id.primary"] },
+                new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Editable = true },
+                new MetadataV2Field { Name = "color", Type = MetadataV2FieldType.String, Editable = true },
+                new MetadataV2Field { Name = "size", Type = MetadataV2FieldType.String, Editable = true }
+            ],
+            AttributeRules = attributeRules ?? [],
+            ContingentValueGroups = contingentGroups ?? []
+        };
+
+    private static MetadataV2ContingentValueGroup RedSmallOnlyContingentGroup()
+        => new()
+        {
+            Name = "colorSize",
+            Restrictive = true,
+            Fields = ["color", "size"],
+            ContingentValues =
+            [
+                new MetadataV2ContingentValue
+                {
+                    Id = 1,
+                    Values = new Dictionary<string, MetadataV2ContingentFieldValue>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["color"] = new() { Type = "code", Code = JsonElement.Parse("\"red\"") },
+                        ["size"] = new() { Type = "code", Code = JsonElement.Parse("\"S\"") }
+                    }
+                }
+            ]
+        };
+
+    private static FeatureServerEditsHandler CreateHandler(IFeatureReader reader, IFilterExpressionService filters)
+        => new(
+            new FeatureServerEditsDependencies(
+                Substitute.For<IResourceValidator>(),
+                Substitute.For<IFeatureWriter>(),
+                reader,
+                Substitute.For<IFeatureServerGeometryServices>(),
+                Substitute.For<IEditParameterAdapter<GeoServicesEditRequest>>(),
+                Substitute.For<IEditProcessor>(),
+                new FeatureMutationValidator(Substitute.For<IGeometryValidator>()),
+                filters,
+                Substitute.For<IHttpContextAccessor>(),
+                new FeatureMutationEventService(Substitute.For<IFeatureChangeEventPublisher>()),
+                Substitute.For<IPluginEditPipeline>(),
+                Substitute.For<IApplyEditsIdempotencyStore>(),
+                Substitute.For<IFeatureEditGuard>(),
+                Substitute.For<IFeatureLockService>()),
+            NullLogger<FeatureServerEditsHandler>.Instance);
+}
