@@ -130,6 +130,14 @@ Operations__Policy__Rules__0__ApprovalLane=publish-review
 
 To run a pure fail-closed policy instead, set `Operations__Policy__BuiltInProductionRules=false` and allow each caller with your own rules. The startup check that `Enabled` is `true` and `DefaultDecision` is not `Allow` applies either way.
 
+### Approval
+
+A proposal needs one yes from a person signed in to Console with a live browser session (password or OIDC) and the approval permission. That person may be the one who requested the change, including through an agent acting for them. Agents, API keys, bearer tokens and other non-interactive callers can never approve, their own proposals included. Each approval records who approved and whether they also requested the change.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `Operations__Approval__AllowSelfApproval` | `true` | Set `false` to require two people: the requester's own approval is then refused with a message asking for another approver. An empty value counts as unset; any other value than `true` or `false` refuses self-approval. |
+
 ## Licensing
 
 | Variable | Default | Purpose |

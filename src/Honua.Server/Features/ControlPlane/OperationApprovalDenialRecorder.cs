@@ -11,6 +11,7 @@ namespace Honua.ControlPlane;
 internal enum OperationApprovalDenialReason
 {
     HumanSessionRequired,
+    SecondApproverRequired,
     EvidenceInvalid,
     CurrentAuthority
 }
@@ -43,6 +44,7 @@ internal static class OperationApprovalDenialRecorder
         var reasonCode = reason switch
         {
             OperationApprovalDenialReason.HumanSessionRequired => "human_session_required",
+            OperationApprovalDenialReason.SecondApproverRequired => "second_approver_required",
             OperationApprovalDenialReason.EvidenceInvalid => "evidence_invalid",
             OperationApprovalDenialReason.CurrentAuthority => "current_authority",
             _ => throw new ArgumentOutOfRangeException(nameof(denial), reason, "Unknown approval denial reason.")
