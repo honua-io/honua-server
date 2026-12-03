@@ -463,6 +463,71 @@ public sealed class PMTilesPublishEndpointTests(PMTilesPublishEndpointTests.Tile
         (await unrestricted.Content.ReadAsByteArrayAsync()).Should().Equal("PMTiles"u8.ToArray());
     }
 
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/tile-operations/jobs")]
+    [Endpoint("GET /api/v1/tiles/pmtiles/{*artifactId}")]
+    public async Task PublishArchive_DefaultStrategy_ServesThroughRangeProxy()
+    {
+        var (status, json) = await WaitForJobCompletionAsync(await StartPublishJobAsync());
+        using var result = json;
+        status.Should().Be(OperationStatus.Completed);
+        var descriptor = GetPropertyCaseInsensitive(result!.RootElement, "publishedArtifact");
+        var artifactId = GetPropertyCaseInsensitive(descriptor, "artifactId").GetString();
+        GetPropertyCaseInsensitive(descriptor, "urlStrategy").GetString().Should().Be(nameof(PMTilesUrlStrategy.RangeProxy));
+        GetPropertyCaseInsensitive(descriptor, "accessUrl").GetString().Should().Be($"/api/v1/tiles/pmtiles/{artifactId}");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/tiles/pmtiles/{*artifactId}")]
+    public async Task PMTilesProxy_LayerWithHiddenField_ServesArchiveBuiltWithoutIt()
+    {
+        var initial = _fixture.GetCurrentV2GraphSnapshot();
+        var name = initial.Index.ResourcesByStorageLayerId[WebAppFixture.TestLayerId].SchemaFields.Single(field => field.Name == "name");
+        try
+        {
+            _fixture.UpdateV2ResourceSchemaField(WebAppFixture.TestLayerId, name with { Hidden = true });
+            var artifactId = await PublishArchiveAsync();
+            (await RangeStatusAsync(artifactId)).Should().Be(HttpStatusCode.PartialContent);
+        }
+        finally
+        {
+            RestoreGraph(initial);
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/tile-operations/jobs")]
+    [Endpoint("GET /api/v1/tiles/pmtiles/{*artifactId}")]
+    public async Task PMTilesProxy_PermanentFilterChangedAfterPublish_RefusesUntilRepublished()
+    {
+        var initial = _fixture.GetCurrentV2GraphSnapshot();
+        try
+        {
+            var artifactId = await PublishArchiveAsync();
+            _fixture.UpdateV2ResourceMetadata(WebAppFixture.TestLayerId,
+                permanentFilter: new MetadataV2PermanentFilter { Expression = "name <> 'archive-read-scope-test'" });
+            (await RangeStatusAsync(artifactId)).Should().Be(HttpStatusCode.Forbidden);
+
+            var republished = await PublishArchiveAsync();
+            (await RangeStatusAsync(republished)).Should().Be(HttpStatusCode.PartialContent);
+        }
+        finally
+        {
+            RestoreGraph(initial);
+        }
+    }
+
+    private async Task<HttpStatusCode> RangeStatusAsync(string artifactId)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/v1/tiles/pmtiles/{artifactId}");
+        request.Headers.Range = new RangeHeaderValue(0, 6);
+        using var response = await _client.SendAsync(request);
+        return response.StatusCode;
+    }
+
+    private void RestoreGraph(MetadataV2GraphSnapshot initial)
+        => SetGraph(initial.Graph with { Revision = _fixture.GetCurrentV2GraphSnapshot().Graph.Revision });
+
     [IntegrationTheory]
     [Endpoint("POST /api/v1/admin/tile-operations/jobs")]
     [InlineData(ReadRestriction.RowFilter, PMTilesUrlStrategy.PublicUrl)]
