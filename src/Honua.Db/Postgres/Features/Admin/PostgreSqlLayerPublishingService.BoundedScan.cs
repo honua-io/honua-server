@@ -49,6 +49,51 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .ConfigureAwait(false);
     }
 
+    private sealed record SourceRowInspection
+    {
+        public required NpgsqlConnection Connection { get; init; }
+
+        public required PostGisTableLookup Source { get; init; }
+
+        public required TableInfo TableInfo { get; init; }
+
+        public required TablePublishValidationRequest Request { get; init; }
+
+        public required List<TablePublishValidationCheck> Checks { get; init; }
+    }
+
+    private async Task<GeometryHealth?> InspectSpatialRowsAsync(
+        SourceRowInspection inspection,
+        CancellationToken cancellationToken)
+    {
+        var estimatedRows = inspection.TableInfo.EstimatedRows;
+        var health = await InspectGeometryHealthAsync(inspection.Connection, inspection.Source, cancellationToken)
+            .ConfigureAwait(false);
+        AddSampledScanCheck(health?.FeatureCount, estimatedRows, inspection.Checks);
+        if (health is { } sampled)
+        {
+            health = sampled with { FeatureCount = ReportedRowCount(sampled.FeatureCount, estimatedRows)!.Value };
+        }
+
+        var request = inspection.Request;
+        AddGeometryHealthChecks(health, inspection.Checks, request.AllowEmptyTable);
+        SelectGeometryFamily(health, inspection.Checks, request.ManagedStore ? null : MixedGeometryFamily(request.GeometryType));
+        return health;
+    }
+
+    private async Task<long?> InspectNonSpatialRowsAsync(
+        SourceRowInspection inspection,
+        CancellationToken cancellationToken)
+    {
+        var estimatedRows = inspection.TableInfo.EstimatedRows;
+        var sampledRows = await CountSampledRowsAsync(inspection.Connection, inspection.Source, cancellationToken)
+            .ConfigureAwait(false);
+        AddSampledScanCheck(sampledRows, estimatedRows, inspection.Checks);
+        var rowCount = ReportedRowCount(sampledRows, estimatedRows);
+        AddNonSpatialRowCountCheck(rowCount, inspection.Request, inspection.Checks);
+        return rowCount;
+    }
+
     private static string GeometryHealthSql(string sourceTable, string sourceGeometry) => $"""
         WITH source AS (
             SELECT {sourceGeometry}::geometry AS geom
@@ -154,7 +199,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     private static void AddNonSpatialRowCountCheck(
         long? rowCount,
-        bool allowEmptyTable,
+        TablePublishValidationRequest request,
         List<TablePublishValidationCheck> checks)
     {
         if (rowCount is null)
@@ -163,7 +208,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return;
         }
 
-        checks.Add(rowCount == 0 && !allowEmptyTable
+        checks.Add(rowCount == 0 && !request.AllowEmptyTable
             ? Error("feature-count", "Source table is empty.")
             : Pass("feature-count", $"Source table contains {rowCount.Value.ToString(CultureInfo.InvariantCulture)} row(s)."));
     }

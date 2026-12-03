@@ -871,46 +871,32 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         var serviceSrid = await ResolveExistingServiceSridAsync(connection, serviceName, cancellationToken)
             .ConfigureAwait(false);
 
+        var inspection = new SourceRowInspection
+        {
+            Connection = connection,
+            Source = new PostGisTableLookup { Schema = schema, Table = table, GeometryColumn = geometryColumn },
+            TableInfo = tableInfo,
+            Request = request,
+            Checks = checks
+        };
         GeometryHealth? geometryHealth = null;
         long? nonSpatialRowCount = null;
         if (!string.IsNullOrWhiteSpace(geometryColumn) &&
             geometryColumn!.Equals(tableInfo.GeometryColumn, StringComparison.OrdinalIgnoreCase))
         {
-            geometryHealth = await InspectGeometryHealthAsync(
-                    connection,
-                    new PostGisTableLookup { Schema = schema, Table = table, GeometryColumn = geometryColumn },
-                    cancellationToken)
-                .ConfigureAwait(false);
-            AddSampledScanCheck(geometryHealth?.FeatureCount, tableInfo.EstimatedRows, checks);
-            if (geometryHealth is { } sampledHealth)
-            {
-                geometryHealth = sampledHealth with
-                {
-                    FeatureCount = ReportedRowCount(sampledHealth.FeatureCount, tableInfo.EstimatedRows)!.Value
-                };
-            }
-
-            AddGeometryHealthChecks(geometryHealth, checks, request.AllowEmptyTable);
-            SelectGeometryFamily(geometryHealth, checks, request.ManagedStore ? null : MixedGeometryFamily(request.GeometryType));
+            geometryHealth = await InspectSpatialRowsAsync(inspection, cancellationToken).ConfigureAwait(false);
         }
         else if (string.IsNullOrWhiteSpace(geometryColumn))
         {
-            var sampledRows = await CountSampledRowsAsync(connection, new PostGisTableLookup { Schema = schema, Table = table }, cancellationToken)
-                .ConfigureAwait(false);
-            AddSampledScanCheck(sampledRows, tableInfo.EstimatedRows, checks);
-            nonSpatialRowCount = ReportedRowCount(sampledRows, tableInfo.EstimatedRows);
-            AddNonSpatialRowCountCheck(nonSpatialRowCount, request.AllowEmptyTable, checks);
+            nonSpatialRowCount = await InspectNonSpatialRowsAsync(inspection, cancellationToken).ConfigureAwait(false);
         }
 
-        int? sourceSrid = null;
-        int? targetSrid = null;
-        if (!string.IsNullOrWhiteSpace(geometryColumn))
-        {
-            sourceSrid = ResolveSourceSridForValidation(
-                new SourceSridEvidence(tableInfo.Srid, request.TargetSrid, geometryHealth),
-                checks);
-            targetSrid = ResolveTargetSridForValidation(sourceSrid, serviceSrid, request.TargetSrid, checks);
-        }
+        var sourceSrid = string.IsNullOrWhiteSpace(geometryColumn)
+            ? null
+            : ResolveSourceSridForValidation(new SourceSridEvidence(tableInfo.Srid, request.TargetSrid, geometryHealth), checks);
+        var targetSrid = string.IsNullOrWhiteSpace(geometryColumn)
+            ? null
+            : ResolveTargetSridForValidation(sourceSrid, serviceSrid, request.TargetSrid, checks);
 
         // A managed-store publication is an independent copy of the source rows, so an existing
         // layer over the same table is not a conflict.

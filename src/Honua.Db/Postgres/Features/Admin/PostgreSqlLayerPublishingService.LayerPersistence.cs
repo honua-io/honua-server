@@ -222,25 +222,15 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 $"Table '{schema}.{table}' was not found.");
         }
 
-        var sourceTable = $"{SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(table)}";
-        var aboveThreshold = (long)_asyncPublishRowThreshold + 1;
         try
         {
             await using var connection = new NpgsqlConnection(connectionString);
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-            var counted = await RunBoundedSourceScanAsync(
+            return await CountRowsBelowThresholdOrEstimateAsync(
                     connection,
-                    transaction => CountRowsUpToAsync(
-                        new BoundedRowCount(transaction, sourceTable, aboveThreshold), cancellationToken),
+                    $"{SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(table)}",
                     cancellationToken)
                 .ConfigureAwait(false);
-            if (counted is { } rows && rows < aboveThreshold)
-            {
-                return rows;
-            }
-
-            var estimate = await EstimateRowsAsync(connection, sourceTable, cancellationToken).ConfigureAwait(false);
-            return Math.Max(aboveThreshold, estimate);
         }
         catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UndefinedTable)
         {
@@ -252,6 +242,29 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     private readonly int _asyncPublishRowThreshold =
         (publishingOptions ?? new LayerPublishingOptions()).GetValidatedAsyncPublishRowThreshold();
+
+    // Counting stops one row past the async threshold; a bigger or slower source reports the
+    // planner estimate instead, which is enough to route the publish to the background job.
+    private async Task<long> CountRowsBelowThresholdOrEstimateAsync(
+        NpgsqlConnection connection,
+        string sourceTable,
+        CancellationToken cancellationToken)
+    {
+        var aboveThreshold = (long)_asyncPublishRowThreshold + 1;
+        var counted = await RunBoundedSourceScanAsync(
+                connection,
+                transaction => CountRowsUpToAsync(
+                    new BoundedRowCount(transaction, sourceTable, aboveThreshold), cancellationToken),
+                cancellationToken)
+            .ConfigureAwait(false);
+        if (counted is { } rows && rows < aboveThreshold)
+        {
+            return rows;
+        }
+
+        var estimate = await EstimateRowsAsync(connection, sourceTable, cancellationToken).ConfigureAwait(false);
+        return Math.Max(aboveThreshold, estimate);
+    }
 
     private readonly record struct BoundedRowCount(NpgsqlTransaction Transaction, string SourceTable, long Limit);
 
