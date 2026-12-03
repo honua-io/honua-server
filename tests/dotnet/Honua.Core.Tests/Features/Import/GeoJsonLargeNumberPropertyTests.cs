@@ -28,6 +28,22 @@ public sealed class GeoJsonLargeNumberPropertyTests
     }
 
     [UnitTest]
+    public async Task ReadFeaturesAsync_NumbersBeyondDecimalOrDoubleRange_KeepTheirExactText()
+    {
+        var values = await ReadPropertyAsync("123456789012345678901234567890", "1e-400", "1e400", "0.1234567890123456789012345678901");
+
+        values.Should().Equal("123456789012345678901234567890", "1e-400", "1e400", "0.1234567890123456789012345678901");
+    }
+
+    [UnitTest]
+    public async Task ReadFeaturesAsync_ExponentAndTrailingZeroForms_StayNumbers()
+    {
+        var values = await ReadPropertyAsync("2.5e-5", "1E+21", "1.0", "-0.0");
+
+        values.Should().Equal(2.5e-5, 1e21, 1.0, -0.0);
+    }
+
+    [UnitTest]
     public async Task ReadFeaturesAsync_DecimalsThatFitADouble_StayNumbers()
     {
         var values = await ReadPropertyAsync("1.50", "3.141592653589793", "-0.25");

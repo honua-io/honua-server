@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Buffers;
-using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
@@ -976,24 +975,12 @@ internal sealed partial class StreamingGeoJsonReader
         return coordinates;
     }
 
-    // A number that does not survive a double, such as a 20-digit ID or a 19-digit decimal, keeps its exact
-    // text, so two distinct values never become equal.
+    // A number that does not survive a double, such as a 20-digit ID, a 19-digit decimal or a value beyond the
+    // double range, keeps its exact text, so two distinct values never become equal.
     private static object GetNonIntegerNumber(JsonElement element)
     {
-        var number = element.GetDouble();
         var text = element.GetRawText();
-        return !double.IsFinite(number) || RoundTripsThroughDouble(text, number) ? number : text;
-    }
-
-    private static bool RoundTripsThroughDouble(string text, double number)
-    {
-        if (!decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var exact))
-        {
-            return true;
-        }
-
-        return decimal.TryParse(number.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out var stored)
-            && stored == exact;
+        return element.TryGetDouble(out var number) && ExactNumberText.SurvivesDouble(text, number) ? number : text;
     }
 
     private static object? GetPropertyValue(JsonElement element)
