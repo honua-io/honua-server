@@ -1183,10 +1183,8 @@ internal static partial class ImportEndpoints
             return RemoteImportDownloadResult.Failure("SourceUrl is invalid.", StatusCodes.Status400BadRequest);
         }
 
-        var httpClientFactory = context.RequestServices.GetRequiredService<IHttpClientFactory>();
         using var requestMessage = new HttpRequestMessage(HttpMethod.Get, sourceUri);
-        var httpClient = httpClientFactory.CreateClient("import-source");
-        var sent = await RemoteImportSourceFailure.SendAsync(httpClient, requestMessage, cancellationToken);
+        var sent = await RemoteImportSourceFailure.SendAsync(context, requestMessage, cancellationToken);
         if (sent.Failure is not null)
         {
             return sent.Failure;
@@ -1241,7 +1239,7 @@ internal static partial class ImportEndpoints
                 "Invalid remote import source.",
                 StatusCodes.Status400BadRequest);
         }
-        catch (Exception ex) when (RemoteImportSourceFailure.Classify(ex, cancellationToken) is { } sourceFailure)
+        catch (Exception ex) when (RemoteImportSourceFailure.Classify(ex, context.RequestAborted) is { } sourceFailure)
         {
             return sourceFailure;
         }
