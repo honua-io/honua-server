@@ -109,6 +109,22 @@ public sealed class KmlFormatReaderMalformedXmlTests
         features.Should().ContainSingle().Which.Attributes["name"].Should().Be("Smith & Sons <east>");
     }
 
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public async Task ReadStreamingAsync_WhitespaceBetweenInlineElements_IsKept()
+    {
+        const string kml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+            <Placemark><name>City</name><description><b>New</b> <i>York</i></description><Point><coordinates>-74.0,40.7</coordinates></Point></Placemark>
+            </Document></kml>
+            """;
+
+        var features = await ReadAllAsync(kml);
+
+        features.Should().ContainSingle().Which.Attributes["description"].Should().Be("<b>New</b> <i>York</i>");
+    }
+
     private static async Task<List<IFeature>> ReadAllAsync(string kml)
     {
         await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(kml));

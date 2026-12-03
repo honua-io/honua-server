@@ -34,7 +34,10 @@ internal static class KmlFormatReader
         Stream stream,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        using var reader = XmlReader.Create(stream, BoundedXmlCoordinateTextReader.CreateReaderSettings());
+        // Whitespace between inline elements in a name or description is part of the text.
+        var settings = BoundedXmlCoordinateTextReader.CreateReaderSettings();
+        settings.IgnoreWhitespace = false;
+        using var reader = XmlReader.Create(stream, settings);
         var context = new KmlParseContext(reader, new GeometryFactory(new PrecisionModel(), 4326), cancellationToken);
 
         while (await ReadDocumentNodeAsync(reader))
