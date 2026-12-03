@@ -55,41 +55,31 @@ public class Wfs20StandardsComplianceIntegrationTests
                      "ImplementsQuery",
                      "ImplementsAdHocQuery",
                      "ImplementsResourceId",
+                     "ImplementsMinStandardFilter",
                      "ImplementsStandardFilter",
+                     "ImplementsMinimumXPath",
                      "ImplementsMinSpatialFilter",
                      "ImplementsSpatialFilter",
                      "ImplementsMinTemporalFilter",
-                     "ImplementsTemporalInstant",
-                     "ImplementsTemporalPeriod"
+                     "ImplementsSorting"
                  })
         {
             constraintValues[required].Should().Be("TRUE");
         }
 
-        foreach (var supported in new[]
-                 {
-                     "ImplementsExtendedOperators"
-                 })
-        {
-            constraintValues[supported].Should().Be("TRUE");
-        }
-
         foreach (var unsupported in new[]
                  {
-                     "ImplementsFunctions",
-                     "ImplementsArithmeticOperators",
-                     "ImplementsCQL2Text",
-                     "ImplementsCQL2JSON",
-                     "ImplementsCQL2SpatialOperators",
-                     "ImplementsCQL2TemporalOperators",
-                     "ImplementsCQL2Functions",
-                     "ImplementsTemporalFilter"
+                     "ImplementsSchemaElementFunc",
+                     "ImplementsTemporalFilter",
+                     "ImplementsVersionNav",
+                     "ImplementsExtendedOperators",
+                     "ImplementsFunctions"
                  })
         {
             constraintValues[unsupported].Should().Be("FALSE");
         }
 
-        constraintValues["ImplementsCQL2ArrayOperators"].Should().Be("FALSE");
+        constraintValues.Count.Should().Be(15);
     }
 
     [Fact]

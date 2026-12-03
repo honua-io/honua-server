@@ -31,8 +31,8 @@ public class Wfs20EnhancedFilterCapabilitiesTests
             .ToDictionary(c => c.Name, c => c.DefaultValue);
         constraints["ImplementsMinTemporalFilter"].Should().Be("TRUE");
         constraints["ImplementsTemporalFilter"].Should().Be("FALSE");
-        constraints["ImplementsTemporalInstant"].Should().Be("TRUE");
-        constraints["ImplementsTemporalPeriod"].Should().Be("TRUE");
+        constraints.Should().NotContainKey("ImplementsTemporalInstant");
+        constraints.Should().NotContainKey("ImplementsTemporalPeriod");
     }
 
     [Fact]
@@ -137,38 +137,30 @@ public class Wfs20EnhancedFilterCapabilitiesTests
 
         var constraintNames = constraints.Select(c => c.Name).ToList();
 
-        // Core OGC Filter Encoding 2.0 conformance classes
-        constraintNames.Should().Contain("ImplementsQuery");
-        constraintNames.Should().Contain("ImplementsAdHocQuery");
-        constraintNames.Should().Contain("ImplementsResourceId");
-        constraintNames.Should().Contain("ImplementsStandardFilter");
-        constraintNames.Should().Contain("ImplementsSpatialFilter");
-        constraintNames.Should().Contain("ImplementsTemporalFilter");
-        constraintNames.Should().Contain("ImplementsFunctions");
-
-        // Enhanced capabilities
-        constraintNames.Should().Contain("ImplementsBBOX");
-        constraintNames.Should().Contain("ImplementsDistanceBuffer");
-        constraintNames.Should().Contain("ImplementsTemporalInstant");
-        constraintNames.Should().Contain("ImplementsTemporalPeriod");
-        constraintNames.Should().Contain("ImplementsArithmeticOperators");
-        constraintNames.Should().Contain("ImplementsLogicalOperators");
-        constraintNames.Should().Contain("ImplementsComparisonOperators");
+        // Exact 15 OGC Filter Encoding 2.0 Table 13 conformance classes
+        constraintNames.Should().BeEquivalentTo(
+        [
+            "ImplementsQuery",
+            "ImplementsAdHocQuery",
+            "ImplementsResourceId",
+            "ImplementsMinStandardFilter",
+            "ImplementsStandardFilter",
+            "ImplementsMinimumXPath",
+            "ImplementsSchemaElementFunc",
+            "ImplementsMinSpatialFilter",
+            "ImplementsSpatialFilter",
+            "ImplementsMinTemporalFilter",
+            "ImplementsTemporalFilter",
+            "ImplementsVersionNav",
+            "ImplementsSorting",
+            "ImplementsExtendedOperators",
+            "ImplementsFunctions"
+        ]);
 
         constraints.Should().Contain(c => c.Name == "ImplementsFunctions" && c.DefaultValue == "FALSE");
         constraints.Should().Contain(c => c.Name == "ImplementsMinTemporalFilter" && c.DefaultValue == "TRUE");
         constraints.Should().Contain(c => c.Name == "ImplementsTemporalFilter" && c.DefaultValue == "FALSE");
-        constraints.Should().Contain(c => c.Name == "ImplementsTemporalInstant" && c.DefaultValue == "TRUE");
-        constraints.Should().Contain(c => c.Name == "ImplementsTemporalPeriod" && c.DefaultValue == "TRUE");
-        constraints.Should().Contain(c => c.Name == "ImplementsArithmeticOperators" && c.DefaultValue == "FALSE");
-        constraints.Should().Contain(c => c.Name == "ImplementsExtendedOperators" && c.DefaultValue == "TRUE");
-        constraints.Should().Contain(c => c.Name == "ImplementsCQL2Text" && c.DefaultValue == "FALSE");
-        constraints.Should().Contain(c => c.Name == "ImplementsCQL2JSON" && c.DefaultValue == "FALSE");
-        constraints.Should().Contain(c => c.Name == "ImplementsCQL2BasicCQL" && c.DefaultValue == "FALSE");
-        constraints.Should().Contain(c => c.Name == "ImplementsCQL2SpatialOperators" && c.DefaultValue == "FALSE");
-        constraints.Should().Contain(c => c.Name == "ImplementsCQL2TemporalOperators" && c.DefaultValue == "FALSE");
-        constraints.Should().Contain(c => c.Name == "ImplementsCQL2ArrayOperators" && c.DefaultValue == "FALSE");
-        constraints.Should().Contain(c => c.Name == "ImplementsCQL2Functions" && c.DefaultValue == "FALSE");
+        constraints.Should().Contain(c => c.Name == "ImplementsExtendedOperators" && c.DefaultValue == "FALSE");
     }
 
     [Fact]

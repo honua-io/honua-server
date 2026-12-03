@@ -24,8 +24,8 @@ public class Wfs20CapabilitiesXmlValidationTests
         xml.Should().NotContain("name=\"AnyInteracts\"");
         xml.Should().MatchRegex(@"name=""ImplementsMinTemporalFilter""[^>]*>[\s\S]*?TRUE[\s\S]*?</");
         xml.Should().MatchRegex(@"name=""ImplementsTemporalFilter""[^>]*>[\s\S]*?FALSE[\s\S]*?</");
-        xml.Should().MatchRegex(@"name=""ImplementsTemporalInstant""[^>]*>[\s\S]*?TRUE[\s\S]*?</");
-        xml.Should().MatchRegex(@"name=""ImplementsTemporalPeriod""[^>]*>[\s\S]*?TRUE[\s\S]*?</");
+        xml.Should().NotContain("name=\"ImplementsTemporalInstant\"");
+        xml.Should().NotContain("name=\"ImplementsTemporalPeriod\"");
     }
 
     [Fact]
@@ -37,12 +37,12 @@ public class Wfs20CapabilitiesXmlValidationTests
         xml.Should().NotContain("name=\"ST_Area\"");
         xml.Should().NotContain("name=\"UPPER\"");
         xml.Should().MatchRegex(@"name=""ImplementsFunctions""[^>]*>[\s\S]*?FALSE[\s\S]*?</");
-        xml.Should().MatchRegex(@"name=""ImplementsArithmeticOperators""[^>]*>[\s\S]*?FALSE[\s\S]*?</");
-        xml.Should().MatchRegex(@"name=""ImplementsExtendedOperators""[^>]*>[\s\S]*?TRUE[\s\S]*?</");
-        xml.Should().MatchRegex(@"name=""ImplementsCQL2Text""[^>]*>[\s\S]*?FALSE[\s\S]*?</");
-        xml.Should().MatchRegex(@"name=""ImplementsCQL2JSON""[^>]*>[\s\S]*?FALSE[\s\S]*?</");
-        xml.Should().MatchRegex(@"name=""ImplementsCQL2ArrayOperators""[^>]*>[\s\S]*?FALSE[\s\S]*?</");
-        xml.Should().MatchRegex(@"name=""ImplementsCQL2Functions""[^>]*>[\s\S]*?FALSE[\s\S]*?</");
+        xml.Should().MatchRegex(@"name=""ImplementsExtendedOperators""[^>]*>[\s\S]*?FALSE[\s\S]*?</");
+        xml.Should().NotContain("name=\"ImplementsArithmeticOperators\"");
+        xml.Should().NotContain("name=\"ImplementsCQL2Text\"");
+        xml.Should().NotContain("name=\"ImplementsCQL2JSON\"");
+        xml.Should().NotContain("name=\"ImplementsCQL2ArrayOperators\"");
+        xml.Should().NotContain("name=\"ImplementsCQL2Functions\"");
     }
 
     [Fact]

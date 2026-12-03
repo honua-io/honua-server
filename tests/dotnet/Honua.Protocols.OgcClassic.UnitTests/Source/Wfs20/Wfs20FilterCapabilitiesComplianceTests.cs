@@ -23,8 +23,8 @@ public class Wfs20FilterCapabilitiesComplianceTests
             .Should().BeEquivalentTo("After", "Before", "During", "TEquals");
         constraintDict["ImplementsMinTemporalFilter"].Should().Be("TRUE");
         constraintDict["ImplementsTemporalFilter"].Should().Be("FALSE");
-        constraintDict["ImplementsTemporalInstant"].Should().Be("TRUE");
-        constraintDict["ImplementsTemporalPeriod"].Should().Be("TRUE");
+        constraintDict.Should().NotContainKey("ImplementsTemporalInstant");
+        constraintDict.Should().NotContainKey("ImplementsTemporalPeriod");
     }
 
     [Fact]
@@ -36,17 +36,26 @@ public class Wfs20FilterCapabilitiesComplianceTests
 
         filterCapabilities.Functions.Should().BeNull();
         constraintDict["ImplementsFunctions"].Should().Be("FALSE");
-        constraintDict["ImplementsArithmeticOperators"].Should().Be("FALSE");
-        constraintDict["ImplementsExtendedOperators"].Should().Be("TRUE");
-        constraintDict["ImplementsCQL2Text"].Should().Be("FALSE");
-        constraintDict["ImplementsCQL2JSON"].Should().Be("FALSE");
-        constraintDict["ImplementsCQL2BasicCQL"].Should().Be("FALSE");
-        constraintDict["ImplementsCQL2AdvancedComparison"].Should().Be("FALSE");
-        constraintDict["ImplementsCQL2BasicSpatial"].Should().Be("FALSE");
-        constraintDict["ImplementsCQL2SpatialOperators"].Should().Be("FALSE");
-        constraintDict["ImplementsCQL2TemporalOperators"].Should().Be("FALSE");
-        constraintDict["ImplementsCQL2ArrayOperators"].Should().Be("FALSE");
-        constraintDict["ImplementsCQL2Functions"].Should().Be("FALSE");
+        constraintDict["ImplementsExtendedOperators"].Should().Be("FALSE");
+        constraintDict.Keys.Should().NotContain(
+        [
+            "ImplementsBBOX",
+            "ImplementsDistanceBuffer",
+            "ImplementsTemporalInstant",
+            "ImplementsTemporalPeriod",
+            "ImplementsArithmeticOperators",
+            "ImplementsLogicalOperators",
+            "ImplementsComparisonOperators",
+            "ImplementsCQL2Text",
+            "ImplementsCQL2JSON",
+            "ImplementsCQL2BasicCQL",
+            "ImplementsCQL2AdvancedComparison",
+            "ImplementsCQL2BasicSpatial",
+            "ImplementsCQL2SpatialOperators",
+            "ImplementsCQL2TemporalOperators",
+            "ImplementsCQL2ArrayOperators",
+            "ImplementsCQL2Functions"
+        ]);
     }
 
     [Fact]

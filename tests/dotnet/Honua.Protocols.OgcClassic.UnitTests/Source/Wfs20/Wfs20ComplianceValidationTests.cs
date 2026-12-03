@@ -24,13 +24,27 @@ public class Wfs20ComplianceValidationTests
         constraintValues["ImplementsSpatialFilter"].Should().Be("TRUE");
         constraintValues["ImplementsMinTemporalFilter"].Should().Be("TRUE");
         constraintValues["ImplementsTemporalFilter"].Should().Be("FALSE");
-        constraintValues["ImplementsTemporalInstant"].Should().Be("TRUE");
-        constraintValues["ImplementsTemporalPeriod"].Should().Be("TRUE");
+        constraintValues["ImplementsExtendedOperators"].Should().Be("FALSE");
         constraintValues["ImplementsFunctions"].Should().Be("FALSE");
-        constraintValues["ImplementsCQL2Text"].Should().Be("FALSE");
-        constraintValues["ImplementsCQL2JSON"].Should().Be("FALSE");
-        constraintValues["ImplementsCQL2ArrayOperators"].Should().Be("FALSE");
-        constraintValues["ImplementsCQL2Functions"].Should().Be("FALSE");
+        constraintValues.Keys.Should().NotContain(
+        [
+            "ImplementsBBOX",
+            "ImplementsDistanceBuffer",
+            "ImplementsTemporalInstant",
+            "ImplementsTemporalPeriod",
+            "ImplementsArithmeticOperators",
+            "ImplementsLogicalOperators",
+            "ImplementsComparisonOperators",
+            "ImplementsCQL2Text",
+            "ImplementsCQL2JSON",
+            "ImplementsCQL2BasicCQL",
+            "ImplementsCQL2AdvancedComparison",
+            "ImplementsCQL2BasicSpatial",
+            "ImplementsCQL2SpatialOperators",
+            "ImplementsCQL2TemporalOperators",
+            "ImplementsCQL2ArrayOperators",
+            "ImplementsCQL2Functions"
+        ]);
     }
 
     [Fact]
