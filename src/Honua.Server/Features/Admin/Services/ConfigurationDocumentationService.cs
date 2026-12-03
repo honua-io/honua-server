@@ -286,7 +286,7 @@ public sealed class ConfigurationDocumentationService
                 BuildPropertyWithCurrent("Limits:Query:MaxOffset", "Limits__Query__MaxOffset", "integer",
                     "Maximum pagination offset", code.MaxOffset, opts.MaxOffset, "Range: 0-1000000"),
                 BuildPropertyWithCurrent("Limits:Query:MaxBboxAreaSqKm", "Limits__Query__MaxBboxAreaSqKm", "number",
-                    "Maximum bounding box area in square km", code.MaxBboxAreaSqKm, opts.MaxBboxAreaSqKm),
+                    "Maximum ground area of a query geometry's envelope in square km; 0 turns the check off", code.MaxBboxAreaSqKm, opts.MaxBboxAreaSqKm, "Range: 0-1000000000"),
                 BuildPropertyWithCurrent("Limits:Query:QueryTimeout", "Limits__Query__QueryTimeout", "timespan",
                     "Query timeout (HH:MM:SS format)", code.QueryTimeout, opts.QueryTimeout, "Range: 00:00:05-00:02:00")
             ]
