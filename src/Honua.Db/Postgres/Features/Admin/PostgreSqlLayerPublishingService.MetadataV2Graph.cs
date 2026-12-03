@@ -1642,6 +1642,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 static value => new MetadataV2Field { Domain = value }),
             Hidden = RestoreMutationValue(current.Hidden, previous.Hidden, persisted.Hidden),
             SqlType = RestoreMutationValue(current.SqlType, previous.SqlType, persisted.SqlType),
+            SourceColumn = RestoreMutationValue(current.SourceColumn, previous.SourceColumn, persisted.SourceColumn),
             Extensions = RestoreJsonMapMutation(
                 current.Extensions,
                 previous.Extensions,
@@ -3482,8 +3483,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return null;
         }
 
-        var field = fields.FirstOrDefault(candidate =>
-            candidate.Name.Equals(requested.Trim(), StringComparison.OrdinalIgnoreCase));
+        var field = fields.FirstOrDefault(candidate => candidate.Publishes(requested.Trim()));
         if (field?.Type is not (MetadataV2FieldType.Date or MetadataV2FieldType.DateTime or MetadataV2FieldType.TimestampOffset))
         {
             throw new LayerPublishingException(LayerPublishingErrorKind.Validation,
@@ -3502,7 +3502,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
 
         var globalId = string.IsNullOrWhiteSpace(request.GlobalIdField) ? null : fields.FirstOrDefault(field =>
-            field.Name.Equals(request.GlobalIdField, StringComparison.OrdinalIgnoreCase));
+            field.Publishes(request.GlobalIdField));
         if (!string.IsNullOrWhiteSpace(request.GlobalIdField) && globalId?.Type != MetadataV2FieldType.Uuid)
         {
             throw new LayerPublishingException(LayerPublishingErrorKind.Validation,
@@ -3793,11 +3793,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             Name = field.Name,
             Type = MapMetadataV2FieldType(field.Type),
-            Title = field.Name,
+            Title = field.SourceColumn ?? field.Name,
             Description = field.Description,
             Nullable = field.Nullable,
             SemanticRoles = semanticRoles.ToArray(),
-            Alias = field.Name,
+            Alias = field.SourceColumn ?? field.Name,
+            SourceColumn = field.SourceColumn,
             Editable = field.Type != MetadataV2FieldType.Geometry,
             Length = field.MaxLength,
             // Carry the captured Esri coded-value/range domain into the canonical

@@ -24,6 +24,39 @@ public static class SqlIdentifier
         => HasUnicodeIdentifierShape(identifier)
             && Encoding.UTF8.GetByteCount(identifier!) <= MaxIdentifierUtf8Bytes;
 
+    // Any name PostgreSQL stores as a column: QuoteIdentifier escapes embedded quotes, so only
+    // control characters (NUL cannot be sent at all) and truncation are refused.
+    public static bool IsQuotableIdentifier(string? identifier)
+        => !string.IsNullOrEmpty(identifier)
+            && !identifier.Any(char.IsControl)
+            && Encoding.UTF8.GetByteCount(identifier) <= MaxIdentifierUtf8Bytes;
+
+    // Maps a column name such as "Zip Code", "2020_pop" or "pop-density" onto the identifier
+    // shape protocols can express: every other character becomes '_', and a name that cannot
+    // start an identifier gains a leading '_'.
+    public static string ToUnicodeIdentifier(string name)
+    {
+        var builder = new StringBuilder(name.Length + 1);
+        foreach (var rune in name.EnumerateRunes())
+        {
+            if (builder.Length == 0 && !IsIdentifierStart(rune))
+            {
+                builder.Append('_');
+            }
+
+            if (IsIdentifierPart(rune))
+            {
+                builder.Append(rune.ToString());
+            }
+            else
+            {
+                builder.Append('_');
+            }
+        }
+
+        return builder.Length == 0 ? "_" : builder.ToString();
+    }
+
     // The character rules of IsUnicodeIdentifier without the byte limit, for names that
     // are bound as JSON keys rather than emitted as identifiers.
     public static bool HasUnicodeIdentifierShape(string? identifier)

@@ -83,10 +83,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         var exactLayerDateTimeFields = await ReadExactLayerDateTimeFieldsAsync(connectionString, layerId, cancellationToken)
             .ConfigureAwait(false);
-        var fields = WithExactFieldTypes(
-            BuildLayerFields(selectedColumns, primaryKeyColumn, geometryColumn, request.FieldDomains),
-            selectedColumns,
-            PublishFieldTypePolicy.ForRewrite(request, exactLayerDateTimeFields, primaryKeyColumn.Name));
+        var fields = WithExpressibleFieldNames(
+            WithExactFieldTypes(
+                BuildLayerFields(selectedColumns, primaryKeyColumn, geometryColumn, request.FieldDomains),
+                selectedColumns,
+                PublishFieldTypePolicy.ForRewrite(request, exactLayerDateTimeFields, primaryKeyColumn.Name)),
+            primaryKeyColumn.Name);
         var schemaFields = fields
             .Select(field => MapLayerFieldToMetadataV2(field, primaryKeyColumn.Name, geometryColumn))
             .ToArray();
@@ -155,7 +157,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 field.Length,
                 field.Nullable,
                 field.Description,
-                Domain: field.Domain))
+                Domain: field.Domain) { SourceColumn = field.SourceColumn })
             .ToList();
 
         var display = resource.Display;

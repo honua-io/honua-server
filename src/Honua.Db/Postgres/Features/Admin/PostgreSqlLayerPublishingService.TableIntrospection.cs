@@ -10,8 +10,10 @@
 // pg_index live in one place and don't intermix with the publish-state mutations.
 
 using System.Globalization;
+using System.Text;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Queries.Filters;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Admin;
@@ -350,6 +352,64 @@ internal sealed partial class PostgreSqlLayerPublishingService
         => PublishFieldTypePolicy.MapPostgresType(dataType);
 
     // Re-types the attribute fields the policy publishes exactly; every other field is unchanged.
+    // Source columns keep their physical names; a field whose column name no protocol can
+    // express (a space, hyphen, dot or leading digit) publishes under a unique identifier and
+    // records the column it reads.
+    private static List<LayerFieldInsert> WithExpressibleFieldNames(
+        List<LayerFieldInsert> fields, string primaryKeyColumn)
+    {
+        var taken = fields.Select(static field => field.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return fields.Select(field => SqlIdentifier.IsUnicodeIdentifier(field.Name)
+                || field.Type is MetadataV2FieldType.Geometry
+                || field.Name.Equals(primaryKeyColumn, StringComparison.OrdinalIgnoreCase)
+                ? field
+                : field with { Name = ClaimFieldName(SqlIdentifier.ToUnicodeIdentifier(field.Name), taken), SourceColumn = field.Name })
+            .ToList();
+    }
+
+    private static string ClaimFieldName(string candidate, HashSet<string> taken)
+    {
+        var name = FitIdentifierBytes(candidate, string.Empty);
+        for (var suffix = 2; !taken.Add(name); suffix++)
+        {
+            name = FitIdentifierBytes(candidate, "_" + suffix.ToString(CultureInfo.InvariantCulture));
+        }
+
+        return name;
+    }
+
+    // A published name is also a result-column alias, so it keeps PostgreSQL's 63-byte limit.
+    private static string FitIdentifierBytes(string candidate, string suffix)
+    {
+        const int maxIdentifierBytes = 63;
+        var budget = maxIdentifierBytes - Encoding.UTF8.GetByteCount(suffix);
+        var builder = new StringBuilder(candidate.Length + suffix.Length);
+        foreach (var rune in candidate.EnumerateRunes())
+        {
+            budget -= rune.Utf8SequenceLength;
+            if (budget < 0)
+            {
+                break;
+            }
+
+            builder.Append(rune.ToString());
+        }
+
+        return builder.Append(suffix).ToString();
+    }
+
+    private static string[] SmallintFieldNames(List<ColumnInfo> columns, List<LayerFieldInsert> fields)
+    {
+        var smallintColumns = columns
+            .Where(static column => column.DataType.Equals("smallint", StringComparison.OrdinalIgnoreCase))
+            .Select(static column => column.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return fields
+            .Where(field => smallintColumns.Contains(field.SourceColumn ?? field.Name))
+            .Select(static field => field.Name)
+            .ToArray();
+    }
+
     private static List<LayerFieldInsert> WithExactFieldTypes(
         List<LayerFieldInsert> fields, List<ColumnInfo> columns, PublishFieldTypePolicy typePolicy)
     {

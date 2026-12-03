@@ -1,0 +1,82 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Net;
+using System.Text.Json;
+using FluentAssertions;
+using Honua.Server.Features.Admin.Models;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
+
+namespace Honua.Server.Tests.Admin;
+
+public sealed partial class LayerPublishingIntegrationTests
+{
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Operation(Operations.Query)]
+    [Protocol(TestProtocols.Admin, TestProtocols.FeatureServer, TestProtocols.OgcApiFeatures)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task PublishSourceTable_ColumnNamesThatAreNotIdentifiers_AreReadFilteredAndSorted()
+    {
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
+            ALTER TABLE public.{_tableName}
+                ADD COLUMN "Zip Code" TEXT,
+                ADD COLUMN "2020_pop" INTEGER,
+                ADD COLUMN "pop-density" DOUBLE PRECISION;
+            UPDATE public.{_tableName} SET "Zip Code" = '96813', "2020_pop" = 500, "pop-density" = 1.5;
+            INSERT INTO public.{_tableName} (name, population, geom, "Zip Code", "2020_pop", "pop-density")
+            VALUES ('Second', 2, ST_SetSRID(ST_Point(2, 2), 4326), '96815', 900, 3.25),
+                   ('Third', 3, ST_SetSRID(ST_Point(3, 3), 4326), '96701', 700, 2.5);
+            """);
+        var layer = await PublishLayerAsync(new PublishLayerRequest
+        {
+            Schema = _schema,
+            Table = _tableName,
+            LayerName = "Census columns",
+            ServiceName = _serviceName,
+            GeometryColumn = "geom",
+            GeometryType = "Point",
+            Srid = 4326,
+            PrimaryKey = "id",
+            Enabled = true
+        });
+        TrackPublishedLayer(layer);
+
+        using var metadata = await GetJsonAsync($"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}?f=json");
+        var aliases = metadata.RootElement.GetProperty("fields").EnumerateArray()
+            .ToDictionary(field => field.GetProperty("name").GetString()!, field => field.GetProperty("alias").GetString());
+        aliases.Should().Contain("Zip_Code", "Zip Code").And.Contain("_2020_pop", "2020_pop").And.Contain("pop_density", "pop-density");
+
+        using var query = await GetJsonAsync($"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}/query?f=json"
+            + "&where=Zip_Code%20IN%20('96813','96815')&outFields=Zip_Code,_2020_pop,pop_density&orderByFields=_2020_pop%20DESC");
+        var rows = query.RootElement.GetProperty("features").EnumerateArray()
+            .Select(feature => feature.GetProperty("attributes"))
+            .Select(attributes => (attributes.GetProperty("Zip_Code").GetString(),
+                attributes.GetProperty("_2020_pop").GetInt32(), attributes.GetProperty("pop_density").GetDouble()))
+            .ToArray();
+        rows.Should().Equal(("96815", 900, 3.25), ("96813", 500, 1.5));
+
+        using var items = await GetJsonAsync($"/ogc/features/collections/{layer.StorageLayerId}/items?f=json"
+            + "&filter-lang=cql2-text&filter=pop_density%20%3E%202&sortby=-_2020_pop");
+        var properties = items.RootElement.GetProperty("features").EnumerateArray()
+            .Select(feature => feature.GetProperty("properties"))
+            .Select(values => (values.GetProperty("Zip_Code").GetString(),
+                values.GetProperty("_2020_pop").GetInt32(), values.GetProperty("pop_density").GetDouble()))
+            .ToArray();
+        properties.Should().Equal(("96815", 900, 3.25), ("96701", 700, 2.5));
+    }
+
+    private async Task<JsonDocument> GetJsonAsync(string path)
+    {
+        using var response = await _client.GetAsync(path);
+        var payload = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
+        var document = JsonDocument.Parse(payload);
+        document.RootElement.TryGetProperty("error", out _).Should().BeFalse(payload);
+        return document;
+    }
+}
