@@ -18,6 +18,34 @@ public sealed partial class LayerPublishingIntegrationTests
 {
     [IntegrationTest]
     [Operation(Operations.Update)]
+    [Protocol(TestProtocols.OgcApiFeatures)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items/{featureId}")]
+    [Endpoint("PUT /ogc/features/collections/{collectionId}/items/{featureId}")]
+    public async Task ReplaceFeature_OnEditableCopyWithCustomPrimaryKey_AcceptsTheReadBackFeature()
+    {
+        var item = await PublishEditableCopyAndReadFirstItemAsync();
+        var itemUrl = $"/ogc/features/collections/{_layerId}/items/{item["id"]}";
+
+        item["properties"]!["name"] = "Replaced with echo";
+        (await PutGeoJsonAsync(itemUrl, item)).Should().Be(HttpStatusCode.OK);
+
+        var withoutKey = item.DeepClone();
+        withoutKey["properties"]!.AsObject().Remove("id");
+        withoutKey["properties"]!["name"] = "Replaced without key";
+        (await PutGeoJsonAsync(itemUrl, withoutKey)).Should().Be(HttpStatusCode.OK);
+
+        var changedSource = item.DeepClone();
+        changedSource["properties"]!["honua_source_id"] = -1;
+        (await PutGeoJsonAsync(itemUrl, changedSource)).Should().Be(HttpStatusCode.BadRequest);
+
+        using var readback = JsonDocument.Parse(await _client.GetStringAsync(itemUrl));
+        readback.RootElement.GetProperty("properties").GetProperty("name").GetString().Should().Be("Replaced without key");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Update)]
     [Protocol(TestProtocols.FeatureServer, TestProtocols.ODataV4)]
     [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
@@ -75,5 +103,12 @@ public sealed partial class LayerPublishingIntegrationTests
         var item = JsonNode.Parse(items.RootElement.GetProperty("features")[0].GetRawText())!;
         item.AsObject().Remove("links");
         return item;
+    }
+
+    private async Task<HttpStatusCode> PutGeoJsonAsync(string url, JsonNode feature)
+    {
+        using var body = new StringContent(feature.ToJsonString(), Encoding.UTF8, "application/geo+json");
+        using var response = await _client.PutAsync(url, body);
+        return response.StatusCode;
     }
 }

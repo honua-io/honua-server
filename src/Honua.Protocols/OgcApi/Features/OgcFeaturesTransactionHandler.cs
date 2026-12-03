@@ -503,7 +503,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                     context,
                     $"Payload public feature ID '{payloadPublicId}' does not match route feature ID '{featureId}'.");
             }
-            requestFeature = EnsureFeaturePublicId(requestFeature, resource, expectedFeatureId);
+            requestFeature = PrepareReplacement(requestFeature, resource, existing);
 
             var buildResult = await OgcFeatureMutationHelpers.TryBuildFeatureAsync(
                 context.Request,
@@ -1387,7 +1387,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         {
             operation = operation with
             {
-                Feature = EnsureFeaturePublicId(operation.Feature, resource, expectedFeatureId)
+                Feature = PrepareReplacement(operation.Feature, resource, resolvedFeature.Feature)
             };
         }
         else
@@ -1460,6 +1460,18 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         }
 
         return true;
+    }
+
+    // The caller has matched any submitted id to the addressed row. The replacement keeps that row's
+    // public id, and read-only values that only echo the stored row are not treated as changes.
+    private static GeoJsonFeature PrepareReplacement(GeoJsonFeature feature, MetadataV2Object resource, Feature stored)
+    {
+        var withPublicId = EnsureFeaturePublicId(feature, resource, OgcFeatureIdentifierResolver.FormatPublicId(stored, resource));
+        return withPublicId with
+        {
+            Id = null,
+            Properties = UpdateEchoes.Omit(resource, withPublicId.Properties, stored.Attributes),
+        };
     }
 
     private static GeoJsonFeature EnsureFeaturePublicId(
