@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Globalization;
 using System.IO.Compression;
 using System.Text;
 using FluentAssertions;
@@ -108,6 +109,21 @@ public sealed class StoredTemporalExportTests
             new DateTime(2026, 11, 3), new DateTime(2026, 11, 4), new DateTime(2025, 11, 3));
         archive.Warnings.Should().ContainSingle(warning =>
             warning.Contains("'seen'") && warning.Contains("2 rows") && warning.Contains("time of day"));
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task Exports_EpochOutsideTheCalendarRange_KeepTheRowInsteadOfFailing()
+    {
+        var fields = new[] { new ExportField("seen", ExportFieldType.DateTime, true) };
+        var outOfRange = Row(1, ("seen", long.MaxValue));
+
+        var archive = await ShapefileArchive.WriteAsync(fields, outOfRange);
+        await using var csv = new MemoryStream();
+        await CsvExportWriter.WriteAsync(csv, ToAsyncEnumerable(outOfRange), fields, CancellationToken.None);
+
+        archive.Rows.Should().ContainSingle().Which["seen"].Should().BeNull();
+        Encoding.UTF8.GetString(csv.ToArray()).Should().Contain(long.MaxValue.ToString(CultureInfo.InvariantCulture));
     }
 
     [UnitTest]
