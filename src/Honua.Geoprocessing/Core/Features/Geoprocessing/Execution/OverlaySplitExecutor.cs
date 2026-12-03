@@ -69,8 +69,8 @@ internal sealed class OverlaySplitExecutor(
                     continue;
                 }
 
-                var clipped = geometry.Intersection(zoneGeometry);
-                if (clipped is null || clipped.IsEmpty)
+                var clipped = OverlayExecutorSupport.OverlayIntersection(geometry, zoneGeometry);
+                if (clipped is null)
                 {
                     continue;
                 }
