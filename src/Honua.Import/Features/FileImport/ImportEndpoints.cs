@@ -7,6 +7,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
@@ -128,6 +129,7 @@ internal static partial class ImportEndpoints
         _ = AdminHttpOperationBinding.ApplyOperationMetadata(
             group.MapMethods(upload.RoutePattern, upload.Methods, HandleImportFile), upload.Definition)
             .WithSummary("Import geospatial file to PostgreSQL using streamed multipart ingest")
+            .WithMetadata(StreamedUploadEndpointMetadata.Instance)
             .DisableAntiforgery();
         _ = group.MapMethods(upload.RoutePattern, NonPostMethods, HandlePostMethodNotAllowed)
             .WithName("ImportFileV1MethodNotAllowed")

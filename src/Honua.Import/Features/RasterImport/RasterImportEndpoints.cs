@@ -51,6 +51,7 @@ internal static partial class RasterImportEndpoints
         _ = v1Group.MapPost("/", HandleImportRaster)
             .WithName("ImportRasterV1")
             .WithSummary("Import a raster file (GeoTIFF, PNG world-file, JPEG world-file) into PostGIS")
+            .WithMetadata(StreamedUploadEndpointMetadata.Instance)
             .DisableAntiforgery();
 
         _ = v1Group.MapGet("/formats", HandleGetRasterFormats)

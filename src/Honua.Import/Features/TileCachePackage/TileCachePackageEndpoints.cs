@@ -31,6 +31,7 @@ internal static class TileCachePackageEndpoints
         _ = importGroup.MapPost("/", HandleImport)
             .WithName("ImportTileCachePackage")
             .WithSummary("Import an Esri tile/vector-tile cache package (.tpk/.tpkx/.vtpk) into Honua's tile catalog and bind it to a served tileset")
+            .WithMetadata(StreamedUploadEndpointMetadata.Instance)
             .DisableAntiforgery();
 
         // Serving binding. Each request binds the cache to the layer it was written for and
