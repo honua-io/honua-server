@@ -646,6 +646,11 @@ internal sealed partial class StreamingFileImportService
                 + "Explode multipart features or simplify the geometry before importing.");
         }
 
+        if (feature is RepairedSourceGeometryFeature)
+        {
+            repairTally.Repaired++;
+        }
+
         return new WkbGateResult(wkb, false);
     }
 
