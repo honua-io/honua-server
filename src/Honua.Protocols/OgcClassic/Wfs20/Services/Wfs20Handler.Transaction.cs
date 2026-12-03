@@ -860,7 +860,7 @@ internal sealed partial class Wfs20Handler
         // row here so a property-only WFS-T update cannot clear omitted fields or geometry.
         // Only the submitted changes are checked against the update contract (read-only
         // fields); untouched stored values are carried through unchanged.
-        var sanitizedChanges = EditorTrackingBatch.OmitClientValues(resource, changes.Attributes);
+        var sanitizedChanges = UpdateEchoes.Omit(resource, changes.Attributes, existing.Attributes);
         var changesResult = _mutationValidator.ValidateAttributes(
             resource,
             sanitizedChanges,

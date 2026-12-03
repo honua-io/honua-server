@@ -871,10 +871,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                     $"Invalid geometry: {geometryValidation.ErrorMessage}");
             }
 
-            var trackingFields = EditorTrackingFields.Names(resource.Editing).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var fieldsByName = resource.SchemaFields.ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
-            var properties = patchRequest.Properties?.Where(property => !trackingFields.Contains(property.Key))
-                .ToImmutableDictionary(
+            var properties = (patchRequest.Properties is { } submittedProperties
+                    ? UpdateEchoes.Omit(resource, submittedProperties, existing.Attributes)
+                    : null)
+                ?.ToImmutableDictionary(
                     property => property.Key,
                     property => MergePropertyValueWithExisting(existing.Attributes, fieldsByName, property.Key, property.Value),
                     StringComparer.OrdinalIgnoreCase);

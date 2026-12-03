@@ -354,10 +354,11 @@ internal sealed partial class ODataCrudService
             var mergedAttributes = replace
                 ? new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, object?>(existingFeatureValue.Attributes, StringComparer.OrdinalIgnoreCase);
-            if (payload.Attributes.Count > 0)
+            var submittedAttributes = UpdateEchoes.Omit(resource, payload.Attributes, existingFeatureValue.Attributes);
+            if (submittedAttributes.Count > 0)
             {
                 var attributesResult = resource.ValidateAttributesV2(
-                    payload.Attributes,
+                    submittedAttributes,
                     ValidationExtensions.AttributeValidationMode.Strict,
                     isUpdate: true);
                 if (!attributesResult.IsValid)
