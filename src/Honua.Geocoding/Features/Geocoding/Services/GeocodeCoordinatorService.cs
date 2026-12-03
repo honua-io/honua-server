@@ -684,7 +684,9 @@ internal sealed class GeocodeCoordinatorService : IGeocodeCoordinatorService
         }
 
         var providers = new List<IGeocodeProvider>();
-        var defaultProvider = _providerRegistry.GetProvider(_configuration.DefaultProvider);
+        var defaultProvider = string.IsNullOrWhiteSpace(_configuration.DefaultProvider)
+            ? null
+            : _providerRegistry.GetProvider(_configuration.DefaultProvider);
         if (defaultProvider is not null)
         {
             providers.Add(defaultProvider);

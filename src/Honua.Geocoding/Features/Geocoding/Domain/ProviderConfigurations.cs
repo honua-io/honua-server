@@ -5,11 +5,6 @@ namespace Honua.Geocoding.Features.Geocoding.Domain;
 
 public sealed record NominatimProviderConfiguration : GeocodeProviderConfiguration
 {
-    public NominatimProviderConfiguration()
-    {
-        Enabled = true;
-    }
-
     public string BaseUrl { get; set; } = "https://nominatim.openstreetmap.org";
 
     public string UserAgent { get; set; } = "Honua/1.0 (+https://honua.io)";
