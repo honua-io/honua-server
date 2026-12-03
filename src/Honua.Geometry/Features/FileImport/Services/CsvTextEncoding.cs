@@ -6,18 +6,11 @@ using Honua.Core.Features.Import.Domain;
 
 namespace Honua.Core.Features.FileImport.Services;
 
-internal sealed record CsvEncodingChoice(Encoding Encoding)
-{
-    public string? FallbackEncodingName { get; init; }
-}
-
 // A byte order mark decides; otherwise the caller's encoding option; otherwise UTF-8 when every byte
 // is valid UTF-8, else Windows-1252, the code page Excel on Windows saves CSV in, reported as a warning.
 // Decoding is strict, so invalid bytes fail the import instead of becoming U+FFFD.
 internal static class CsvTextEncoding
 {
-    private const int ScanBufferBytes = 64 * 1024;
-    private const string FallbackEncodingName = "windows-1252";
 
     private static readonly (byte[] Mark, int CodePage)[] _byteOrderMarks =
     [
@@ -28,14 +21,14 @@ internal static class CsvTextEncoding
         ([0xFE, 0xFF], 1201)
     ];
 
-    internal static async Task<CsvEncodingChoice> ResolveAsync(
+    internal static async Task<ImportTextEncodingChoice> ResolveAsync(
         Stream stream,
         string? requestedEncoding,
         CancellationToken cancellationToken)
     {
         if (!stream.CanSeek)
         {
-            return new CsvEncodingChoice(Strict(requestedEncoding is null ? ImportTextEncodings.Utf8 : Requested(requestedEncoding)));
+            return new ImportTextEncodingChoice(Strict(requestedEncoding is null ? ImportTextEncodings.Utf8 : Requested(requestedEncoding)));
         }
 
         var start = stream.Position;
@@ -43,18 +36,17 @@ internal static class CsvTextEncoding
         {
             if (await ReadByteOrderMarkAsync(stream, cancellationToken).ConfigureAwait(false) is { } marked)
             {
-                return new CsvEncodingChoice(Strict(marked));
+                return new ImportTextEncodingChoice(Strict(marked));
             }
 
             if (requestedEncoding is not null)
             {
-                return new CsvEncodingChoice(Strict(Requested(requestedEncoding)));
+                return new ImportTextEncodingChoice(Strict(Requested(requestedEncoding)));
             }
 
             stream.Position = start;
-            return await IsUtf8Async(stream, cancellationToken).ConfigureAwait(false)
-                ? new CsvEncodingChoice(Strict(ImportTextEncodings.Utf8))
-                : new CsvEncodingChoice(Strict(ImportTextEncodings.Windows1252)) { FallbackEncodingName = FallbackEncodingName };
+            var detected = await ImportTextEncodings.DetectUtf8OrWindows1252Async(stream, cancellationToken).ConfigureAwait(false);
+            return detected with { Encoding = Strict(detected.Encoding) };
         }
         finally
         {
@@ -87,28 +79,5 @@ internal static class CsvTextEncoding
         }
 
         return null;
-    }
-
-    private static async Task<bool> IsUtf8Async(Stream stream, CancellationToken cancellationToken)
-    {
-        var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-        var decoder = utf8.GetDecoder();
-        var buffer = new byte[ScanBufferBytes];
-        var chars = new char[utf8.GetMaxCharCount(ScanBufferBytes)];
-        try
-        {
-            int read;
-            while ((read = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
-            {
-                decoder.GetChars(buffer, 0, read, chars, 0, flush: false);
-            }
-
-            decoder.GetChars([], 0, 0, chars, 0, flush: true);
-            return true;
-        }
-        catch (DecoderFallbackException)
-        {
-            return false;
-        }
     }
 }

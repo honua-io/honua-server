@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers.Binary;
 using System.Collections.Frozen;
 using System.Text;
 
@@ -8,10 +9,11 @@ namespace Honua.Core.Features.FileImport.Services;
 
 // The .cpg file names the DBF text encoding; without one, the DBF language driver byte does. A declared
 // encoding this server cannot read fails the import, because decoding with another one corrupts the text.
-// Null means nothing is declared and the shapefile reader keeps its UTF-8 default.
+// With nothing declared, the DBF records are read as UTF-8 when valid, otherwise as Windows-1252, reported to the caller.
 internal static class ShapefileTextEncoding
 {
     private const int LanguageDriverOffset = 29;
+    private const int HeaderLengthOffset = 8;
     private const int MaxQuotedCpgLength = 40;
     private const int MaxCpgBytes = 256;
     private const byte NoLanguageDriver = 0x00;
@@ -30,7 +32,15 @@ internal static class ShapefileTextEncoding
         [0xCC] = 1257
     }.ToFrozenDictionary();
 
-    internal static Encoding? Resolve(string shapefilePath)
+    internal static async Task<ImportTextEncodingChoice> ResolveAsync(string shapefilePath, CancellationToken cancellationToken)
+    {
+        var dbfPath = Path.ChangeExtension(shapefilePath, ".dbf");
+        return Declared(shapefilePath) is { } declared
+            ? new ImportTextEncodingChoice(declared)
+            : await DetectFromRecordsAsync(dbfPath, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static Encoding? Declared(string shapefilePath)
     {
         var cpgPath = Path.ChangeExtension(shapefilePath, ".cpg");
         var declaredName = File.Exists(cpgPath) ? ReadDeclaredName(cpgPath) : string.Empty;
@@ -60,13 +70,35 @@ internal static class ShapefileTextEncoding
                     + "Add a .cpg file naming the text encoding, for example UTF-8 or 1252.");
     }
 
-    // A .cpg holds one encoding name; only its start is read, and a longer file is quoted back truncated.
+    // A .cpg holds one encoding name, sometimes saved with a UTF-8 byte order mark; only its start is
+    // read, and a longer file is quoted back truncated.
     private static string ReadDeclaredName(string cpgPath)
     {
         using var cpg = File.OpenRead(cpgPath);
         var head = new byte[MaxCpgBytes];
         var length = cpg.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
-        return Encoding.ASCII.GetString(head, 0, length).Trim();
+        var text = head.AsSpan(0, length);
+        if (text.StartsWith(Encoding.UTF8.Preamble))
+        {
+            text = text[Encoding.UTF8.Preamble.Length..];
+        }
+
+        return Encoding.ASCII.GetString(text).Trim();
+    }
+
+    private static async Task<ImportTextEncodingChoice> DetectFromRecordsAsync(string dbfPath, CancellationToken cancellationToken)
+    {
+        await using var dbf = File.OpenRead(dbfPath);
+        var header = new byte[HeaderLengthOffset + sizeof(ushort)];
+        var length = await dbf.ReadAtLeastAsync(header, header.Length, throwOnEndOfStream: false, cancellationToken)
+            .ConfigureAwait(false);
+        if (length < header.Length)
+        {
+            return new ImportTextEncodingChoice(ImportTextEncodings.Utf8);
+        }
+
+        dbf.Position = Math.Min(BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(HeaderLengthOffset)), dbf.Length);
+        return await ImportTextEncodings.DetectUtf8OrWindows1252Async(dbf, cancellationToken).ConfigureAwait(false);
     }
 
     private static byte ReadLanguageDriverId(string dbfPath)

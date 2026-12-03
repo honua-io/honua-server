@@ -134,7 +134,7 @@ internal sealed partial class StreamingFileImportService
                     Request = request,
                     CsvDiagnostics = csvGeometryDiagnostics,
                     WktDiagnostics = wktGeometryDiagnostics,
-                    ShapefilePath = shapefileScratch?.ShpPath,
+                    Shapefile = shapefileScratch,
                     FileGdbPath = fileGdbScratch?.GdbPath,
                 }, cancellationToken);
                 await foreach (var feature in featureStream.WithCancellation(cancellationToken))

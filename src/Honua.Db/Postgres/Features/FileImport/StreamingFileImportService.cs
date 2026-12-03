@@ -64,6 +64,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
         CompositeFormat.Parse("{0} row(s) had a geometry value that could not be read as longitude/latitude numbers or as WKT, EWKT, or WKB; each raw value was preserved as an attribute and the row was imported without geometry.");
     private static readonly CompositeFormat _csvFallbackEncodingWarningFormat =
         CompositeFormat.Parse("The CSV text was not valid UTF-8 and no encoding was given, so it was read as {0}. If characters look wrong, import it again with the encoding option set to the encoding the file was saved in.");
+    private static readonly CompositeFormat _shapefileFallbackEncodingWarningFormat =
+        CompositeFormat.Parse("The shapefile declares no text encoding and its text was not valid UTF-8, so it was read as {0}. If characters look wrong, add a .cpg file naming the encoding the shapefile was saved in and import it again.");
     private static readonly CompositeFormat _wktUnparseableGeometryWarningFormat =
         CompositeFormat.Parse("{0} record(s) could not be parsed as WKT, EWKT, or WKB and were skipped.");
     private static readonly CompositeFormat _csvGeocodeFailureWarningFormat =
@@ -354,6 +356,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 shapefileScratch = await PrepareShapefileScratchAsync(
                     new ShapefileArchiveSource(fileStream, request.FileName) { SourceLayer = request.SourceLayer }, cancellationToken);
                 detectedSrid = await _crsDetectionService.DetectFromShapefilePrjAsync(shapefileScratch.ShpPath, cancellationToken);
+                warnings = shapefileScratch.AddEncodingWarning(warnings);
             }
             else if (format.Value == SupportedFileFormat.Kml && IsKmzFileName(request.FileName))
             {

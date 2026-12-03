@@ -19,7 +19,15 @@ namespace Honua.Db.Postgres.Features.FileImport;
 
 internal sealed partial class StreamingFileImportService
 {
-    private sealed record ShapefileScratch(string DirectoryPath, string ShpPath);
+    private sealed record ShapefileScratch(string DirectoryPath, string ShpPath)
+    {
+        public required ImportTextEncodingChoice TextEncoding { get; init; }
+
+        public string[] AddEncodingWarning(string[] warnings)
+            => TextEncoding.FallbackEncodingName is { } fallback
+                ? [.. warnings, string.Format(null, _shapefileFallbackEncodingWarningFormat, fallback)]
+                : warnings;
+    }
 
     private sealed record ShapefileArchiveSource(Stream Stream, string FileName)
     {

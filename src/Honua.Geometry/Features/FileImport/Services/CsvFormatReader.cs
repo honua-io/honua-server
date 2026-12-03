@@ -920,7 +920,7 @@ internal sealed class CsvGeometryDiagnostics
     // Set when the text was not valid UTF-8, had no byte order mark and no encoding option, and was read in this encoding.
     public string? FallbackEncodingName { get; private set; }
 
-    public void RecordEncoding(CsvEncodingChoice choice) => FallbackEncodingName = choice.FallbackEncodingName;
+    public void RecordEncoding(ImportTextEncodingChoice choice) => FallbackEncodingName = choice.FallbackEncodingName;
 
     public int GeocodeFailureCount { get; private set; }
 

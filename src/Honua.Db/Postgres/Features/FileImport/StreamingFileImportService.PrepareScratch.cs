@@ -95,7 +95,10 @@ internal sealed partial class StreamingFileImportService
             }
 
             succeeded = true;
-            return new ShapefileScratch(scratchDir, shpPath);
+            return new ShapefileScratch(scratchDir, shpPath)
+            {
+                TextEncoding = await ShapefileTextEncoding.ResolveAsync(shpPath, cancellationToken)
+            };
         }
         finally
         {

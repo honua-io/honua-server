@@ -3,6 +3,7 @@
 
 using System.IO.Compression;
 using System.Text;
+using Honua.Core.Features.FileImport.Abstractions;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
@@ -19,6 +20,7 @@ public sealed class ShapefileTextEncodingPreviewTests
     private const int LanguageDriverOffset = 29;
     private static readonly byte[] _penaWindows1252 = [0x50, 0x65, 0xF1, 0x61];
     private static readonly byte[] _tokyoShiftJis = [0x93, 0x8C, 0x8B, 0x9E];
+    private static readonly byte[] _penaUtf8 = [0x50, 0x65, 0xC3, 0xB1, 0x61];
 
     [UnitTheory]
     [Operation(Operations.Import)]
@@ -48,6 +50,41 @@ public sealed class ShapefileTextEncodingPreviewTests
         var name = await PreviewNameAsync(fixture);
 
         name.Should().Be("東京");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public async Task PreviewFileAsync_CpgSavedWithByteOrderMark_ReadsTheDeclaredEncoding()
+    {
+        var fixture = new ShapefileFixture("places", _penaUtf8) { Cpg = "\uFEFFUTF-8\r\n" };
+
+        var name = await PreviewNameAsync(fixture);
+
+        name.Should().Be("Peña");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public async Task PreviewFileAsync_UndeclaredValidUtf8_ReadsUtf8WithoutWarning()
+    {
+        await using var zip = await ShapefileFixture.ZipAsync(new ShapefileFixture("places", _penaUtf8));
+
+        var preview = await PreviewImportServiceFactory.Create().PreviewFileAsync(zip, "places.zip");
+
+        NameOf(preview).Should().Be("Peña");
+        preview.Warnings.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public async Task PreviewFileAsync_UndeclaredInvalidUtf8_FallsBackToWindows1252AndWarns()
+    {
+        await using var zip = await ShapefileFixture.ZipAsync(new ShapefileFixture("places", _penaWindows1252));
+
+        var preview = await PreviewImportServiceFactory.Create().PreviewFileAsync(zip, "places.zip");
+
+        NameOf(preview).Should().Be("Peña");
+        preview.Warnings.Should().ContainSingle().Which.Should().Contain("windows-1252").And.Contain(".cpg");
     }
 
     [UnitTest]
@@ -90,6 +127,11 @@ public sealed class ShapefileTextEncodingPreviewTests
     {
         await using var zip = await ShapefileFixture.ZipAsync(fixture);
         var preview = await PreviewImportServiceFactory.Create().PreviewFileAsync(zip, "places.zip");
+        return NameOf(preview);
+    }
+
+    private static string? NameOf(FilePreview preview)
+    {
         var key = preview.SampleProperties.Keys.Single(k => k.Equals("NAME", StringComparison.OrdinalIgnoreCase));
         return preview.SampleProperties[key]?.ToString();
     }
@@ -130,7 +172,7 @@ public sealed class ShapefileTextEncodingPreviewTests
                 File.Delete(Path.Join(directory, BaseName + ".cpg"));
                 if (Cpg is not null)
                 {
-                    await File.WriteAllTextAsync(Path.Join(directory, BaseName + ".cpg"), Cpg, Encoding.ASCII);
+                    await File.WriteAllTextAsync(Path.Join(directory, BaseName + ".cpg"), Cpg, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
                 }
 
                 var files = new List<(string, byte[])>();

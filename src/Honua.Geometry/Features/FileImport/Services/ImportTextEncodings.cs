@@ -6,6 +6,11 @@ using System.Text;
 
 namespace Honua.Core.Features.FileImport.Services;
 
+internal sealed record ImportTextEncodingChoice(Encoding Encoding)
+{
+    public string? FallbackEncodingName { get; init; }
+}
+
 // Every import host reaches the Windows and East Asian code pages through this class, so the code-pages
 // provider is registered once, before the first lookup, whichever host runs the import. The provider
 // ships in the shared framework and is referenced statically, so trimming and Native AOT keep its tables.
@@ -14,6 +19,8 @@ internal static class ImportTextEncodings
     private const int Utf8CodePage = 65001;
     private const int Windows1252CodePage = 1252;
     private const int IsoLatinCodePageBase = 28590;
+    private const int ScanBufferBytes = 64 * 1024;
+    private const string Windows1252Name = "windows-1252";
 
     static ImportTextEncodings() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
@@ -61,6 +68,38 @@ internal static class ImportTextEncodings
     // The decoder fails on bytes that are not valid in the encoding instead of storing U+FFFD.
     internal static Encoding Strict(Encoding encoding, string invalidTextMessage)
         => Encoding.GetEncoding(encoding.CodePage, EncoderFallback.ExceptionFallback, new RejectingDecoderFallback(invalidTextMessage));
+
+    // Text that declares no encoding is UTF-8 when every byte is valid UTF-8; otherwise it is read as
+    // Windows-1252, the code page Windows tools save in, and the choice is reported to the caller.
+    internal static async Task<ImportTextEncodingChoice> DetectUtf8OrWindows1252Async(
+        Stream stream,
+        CancellationToken cancellationToken)
+        => await IsUtf8Async(stream, cancellationToken).ConfigureAwait(false)
+            ? new ImportTextEncodingChoice(Utf8)
+            : new ImportTextEncodingChoice(Windows1252) { FallbackEncodingName = Windows1252Name };
+
+    private static async Task<bool> IsUtf8Async(Stream stream, CancellationToken cancellationToken)
+    {
+        var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+        var decoder = utf8.GetDecoder();
+        var buffer = new byte[ScanBufferBytes];
+        var chars = new char[utf8.GetMaxCharCount(ScanBufferBytes)];
+        try
+        {
+            int read;
+            while ((read = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+            {
+                decoder.GetChars(buffer, 0, read, chars, 0, flush: false);
+            }
+
+            decoder.GetChars([], 0, 0, chars, 0, flush: true);
+            return true;
+        }
+        catch (DecoderFallbackException)
+        {
+            return false;
+        }
+    }
 
     private static int? CodePageNumber(string name)
     {

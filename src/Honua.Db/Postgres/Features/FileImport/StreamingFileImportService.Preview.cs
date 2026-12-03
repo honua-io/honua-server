@@ -77,6 +77,7 @@ internal sealed partial class StreamingFileImportService
                 shapefileScratch = await PrepareShapefileScratchAsync(new ShapefileArchiveSource(fileStream, fileName), cancellationToken);
                 detectedSrid = await _crsDetectionService.DetectFromShapefilePrjAsync(shapefileScratch.ShpPath, cancellationToken);
                 coordinateSystem = GetShapefileCoordinateSystem(shapefileScratch.ShpPath, detectedSrid);
+                warnings = shapefileScratch.AddEncodingWarning(warnings);
             }
             else if (format.Value == SupportedFileFormat.Kml && IsKmzFileName(fileName))
             {
@@ -187,7 +188,7 @@ internal sealed partial class StreamingFileImportService
                 SupportedFileFormat.Gml => GmlFormatReader.ReadStreamingAsync(fileStream, cancellationToken),
                 SupportedFileFormat.Csv => CsvFormatReader.ReadStreamingAsync(fileStream, cancellationToken),
                 SupportedFileFormat.FlatGeobuf => FlatGeobufFormatReader.ReadStreamingAsync(fileStream, cancellationToken),
-                SupportedFileFormat.Shapefile => ReadShapefileStreamingAsync(shapefileScratch!.ShpPath, cancellationToken),
+                SupportedFileFormat.Shapefile => ReadShapefileStreamingAsync(shapefileScratch!, cancellationToken),
                 SupportedFileFormat.GeoPackage => ReadGeoPackageLayerAsync(
                     geoPackageScratch!.FilePath,
                     previewGeoPackageLayer ?? throw new InvalidOperationException("GeoPackage preview layer was not prepared."),
