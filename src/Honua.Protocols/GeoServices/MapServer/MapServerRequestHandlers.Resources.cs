@@ -74,7 +74,7 @@ internal static partial class MapServerEndpoints
 
             var layerResponses = new List<MapServerLayerResponse>();
             var tableResponses = new List<MapServerLayerResponse>();
-            var readableLayerIds = ReadableResourceIds(visibleLayers);
+            var readableLayerIds = ReadableLayerIds(visibleLayers);
             foreach (var layer in visibleLayers)
             {
                 var schemaResource = await ResolveCallerLayerSchemaAsync(
@@ -92,6 +92,7 @@ internal static partial class MapServerEndpoints
                     maxRecordCount,
                     mapExtent,
                     drawingInfo);
+                response.Relationships = MapServerRelationships(schemaResource, readableLayerIds);
 
                 if (HasMapServerGeometry(layer.Resource))
                 {

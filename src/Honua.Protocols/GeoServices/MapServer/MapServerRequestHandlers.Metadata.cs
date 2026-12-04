@@ -226,6 +226,7 @@ internal static partial class MapServerEndpoints
                 mapExtent,
                 drawingInfo,
                 timeInfo: timeInfo);
+            response.Relationships = MapServerRelationships(schemaResource, readableLayerIds);
 
             stopwatch.Stop();
             scope.SetSuccess(1);

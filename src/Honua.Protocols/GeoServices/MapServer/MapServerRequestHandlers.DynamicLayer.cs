@@ -158,6 +158,7 @@ internal static partial class MapServerEndpoints
                 parsedDynamicLayer.Name,
                 parsedDynamicLayer.DefinitionExpression,
                 joinedFields);
+            response.Relationships = MapServerRelationships(schemaResource, readableLayerIds);
 
             stopwatch.Stop();
             scope.SetSuccess(1);
