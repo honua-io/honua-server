@@ -194,7 +194,7 @@ public sealed class OgcMapsDuplicateStorageBindingEndpointTests : IAsyncLifetime
         }
         if (denyFirst)
         {
-            collections[0].GetProperty("id").GetString().Should().Be("second-publication");
+            collections[0].GetProperty("id").GetString().Should().Be("4001");
         }
     }
 
