@@ -55,7 +55,7 @@ internal static class LayerFieldDomainRules
         return domain with
         {
             CodedValues = domain.CodedValues
-                .Select(value => value with { Code = AsNumber(value.Code) })
+                .Select(value => value with { Code = AsNumber(field.Type, value.Code) })
                 .ToArray()
         };
     }
@@ -116,7 +116,7 @@ internal static class LayerFieldDomainRules
             return $"Range domain for field '{field.Name}' must have a minimum and a maximum that are each a {DescribeNumber(field.Type)}.";
         }
 
-        return IsGreater(bounds[0], bounds[1])
+        return IsGreater(field.Type, bounds[0], bounds[1])
             ? $"Range domain for field '{field.Name}' must have a minimum no greater than its maximum."
             : null;
     }
@@ -154,13 +154,16 @@ internal static class LayerFieldDomainRules
     private static string DescribeNumber(MetadataV2FieldType type)
         => IsIntegral(type) ? "whole number" : "number";
 
-    private static bool IsGreater(JsonElement left, JsonElement right)
-        => ReadDecimal(left) is { } leftDecimal && ReadDecimal(right) is { } rightDecimal
-            ? leftDecimal > rightDecimal
+    private static bool IsExact(MetadataV2FieldType type)
+        => IsIntegral(type) || type == MetadataV2FieldType.Decimal;
+
+    private static bool IsGreater(MetadataV2FieldType type, JsonElement left, JsonElement right)
+        => IsExact(type)
+            ? ReadDecimal(left) > ReadDecimal(right)
             : ReadDouble(left) > ReadDouble(right);
 
     private static string CodeKey(MetadataV2Field field, JsonElement code)
-        => IsNumeric(field.Type) ? NumberText(code) ?? code.GetRawText() : code.GetRawText();
+        => IsNumeric(field.Type) ? NumberText(field.Type, code) ?? code.GetRawText() : code.GetRawText();
 
     private static string? ReadText(JsonElement value) => value.ValueKind switch
     {
@@ -178,14 +181,14 @@ internal static class LayerFieldDomainRules
             ? number
             : null;
 
-    private static string? NumberText(JsonElement value)
-        => ReadDecimal(value) is { } number
-            ? number.ToString("G29", CultureInfo.InvariantCulture)
+    private static string? NumberText(MetadataV2FieldType type, JsonElement value)
+        => IsExact(type)
+            ? ReadDecimal(value)?.ToString("G29", CultureInfo.InvariantCulture)
             : ReadDouble(value)?.ToString("R", CultureInfo.InvariantCulture);
 
-    private static JsonElement AsNumber(JsonElement value)
+    private static JsonElement AsNumber(MetadataV2FieldType type, JsonElement value)
     {
-        if (value.ValueKind != JsonValueKind.String || NumberText(value) is not { } number)
+        if (value.ValueKind != JsonValueKind.String || NumberText(type, value) is not { } number)
         {
             return value;
         }

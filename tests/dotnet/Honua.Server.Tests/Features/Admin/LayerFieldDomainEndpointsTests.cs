@@ -21,7 +21,9 @@ public sealed class LayerFieldDomainEndpointsTests : IAsyncLifetime
     private readonly WebAppFixture _fixture = new();
     private HttpClient _admin = null!;
 
-    private static string FieldsRoute => $"/api/v1/admin/metadata/layers/{LayerId}/fields";
+    private static string FieldsRoute => FieldsRouteFor(LayerId);
+
+    private static string FieldsRouteFor(int layerId) => $"/api/v1/admin/metadata/layers/{layerId}/fields";
 
     public async Task InitializeAsync()
     {
@@ -32,6 +34,8 @@ public sealed class LayerFieldDomainEndpointsTests : IAsyncLifetime
     public async Task DisposeAsync()
     {
         using var reset = await PutFieldAsync("""{"name":"related_id","alias":"Foreign key to origin layer","hidden":false}""");
+        using var resetRating = await PutFieldAsync(
+            WebAppFixture.TestLayerId, """{"name":"rating","alias":"City rating","hidden":false}""");
         _admin.Dispose();
         await _fixture.DisposeAsync();
     }
@@ -105,17 +109,38 @@ public sealed class LayerFieldDomainEndpointsTests : IAsyncLifetime
             .Should().AllBeEquivalentTo(JsonValueKind.Number);
     }
 
-    private async Task<HttpResponseMessage> PutFieldAsync(string fields)
+    [IntegrationTest]
+    [Operation(Operations.Metadata)]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/fields")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}")]
+    public async Task UpdateLayerFields_TinyCodeOnDoubleField_KeepsItsValue()
     {
-        using var content = new StringContent($$"""{"fields":[{{fields}}]}""", Encoding.UTF8, "application/json");
-        return await _admin.PutAsync(FieldsRoute, content);
+        using var response = await PutFieldAsync(
+            WebAppFixture.TestLayerId,
+            """{"name":"rating","domain":{"name":"tiny","type":"codedValue","codedValues":[{"code":"1e-30","name":"Tiny"},{"code":0,"name":"Zero"}]}}""");
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+
+        var domain = await ReadServedDomainAsync(WebAppFixture.TestLayerId, "rating");
+        domain.GetProperty("codedValues").EnumerateArray()
+            .Select(value => value.GetProperty("code").GetDouble())
+            .Should().Equal(1e-30, 0);
     }
 
-    private async Task<JsonElement> ReadServedDomainAsync(string fieldName)
+    private Task<HttpResponseMessage> PutFieldAsync(string fields) => PutFieldAsync(LayerId, fields);
+
+    private async Task<HttpResponseMessage> PutFieldAsync(int layerId, string fields)
+    {
+        using var content = new StringContent($$"""{"fields":[{{fields}}]}""", Encoding.UTF8, "application/json");
+        return await _admin.PutAsync(FieldsRouteFor(layerId), content);
+    }
+
+    private Task<JsonElement> ReadServedDomainAsync(string fieldName) => ReadServedDomainAsync(LayerId, fieldName);
+
+    private async Task<JsonElement> ReadServedDomainAsync(int layerId, string fieldName)
     {
         using var anonymous = _fixture.CreateClient();
         var payload = await anonymous.GetStringAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{LayerId}?f=json");
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{layerId}?f=json");
         using var document = JsonDocument.Parse(payload);
         return document.RootElement.GetProperty("fields").EnumerateArray()
             .Single(field => field.GetProperty("name").GetString() == fieldName)
