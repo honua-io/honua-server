@@ -257,7 +257,8 @@ internal static class FlatGeobufFeatureWriter
             JsonValueKind.True => true,
             JsonValueKind.False => false,
             JsonValueKind.Number => element.GetRawText(),
-            _ => throw new InvalidDataException("A scalar FlatGeobuf property contains a structured value.")
+            // An array or object in a scalar column is written as its JSON text.
+            _ => element.GetRawText()
         }
         : value;
 
@@ -296,8 +297,10 @@ internal static class FlatGeobufFeatureWriter
                     : new DateTimeOffset(date.ToUniversalTime())),
                 long milliseconds => FormatFlatGeobufInstant(DateTimeOffset.FromUnixTimeMilliseconds(milliseconds)),
                 double milliseconds => FormatFlatGeobufInstant(DateTimeOffset.UnixEpoch.AddMilliseconds(milliseconds)),
-                _ => FormatFlatGeobufInstant(DateTimeOffset.Parse(
-                    ScalarText(value), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal))
+                // A date outside the .NET range (infinity, year 10000, BC) keeps the database's text.
+                _ => DateTimeOffset.TryParse(ScalarText(value), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var instant)
+                    ? FormatFlatGeobufInstant(instant)
+                    : ScalarText(value)
             };
         }
         return value switch

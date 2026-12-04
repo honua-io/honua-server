@@ -37,14 +37,16 @@ internal static class ImportAddedColumns
         return names;
     }
 
+    // Runs in the transaction that adds the columns, so a column is never left behind without its mark.
     public static async Task MarkIfPublishedAsync(
-        NpgsqlConnection connection, AppendedTable? appended, CancellationToken cancellationToken)
+        NpgsqlTransaction transaction, AppendedTable? appended, CancellationToken cancellationToken)
     {
         if (appended is null)
         {
             return;
         }
 
+        var connection = transaction.Connection!;
         var added = (await ReadColumnNamesAsync(connection, appended.Table, cancellationToken).ConfigureAwait(false))
             .Except(appended.ColumnsBefore, StringComparer.Ordinal)
             .ToArray();
@@ -53,19 +55,18 @@ internal static class ImportAddedColumns
             return;
         }
 
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var layers = await PublishedImportLayers.ReadAsync(transaction, appended.Table, cancellationToken).ConfigureAwait(false);
-        if (layers.Any(static layer => layer.Binding == PublishedImportLayers.Binding.Table))
+        if (!layers.Any(static layer => layer.Binding == PublishedImportLayers.Binding.Table))
         {
-            var table = $"{SqlIdentifier.QuoteIdentifier(appended.Table.Schema)}.{SqlIdentifier.QuoteIdentifier(appended.Table.Name)}";
-            foreach (var column in added)
-            {
-                await using var mark = new NpgsqlCommand(
-                    $"COMMENT ON COLUMN {table}.{SqlIdentifier.QuoteIdentifier(column)} IS '{Marker}'", connection, transaction);
-                await mark.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-            }
+            return;
         }
 
-        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+        var table = $"{SqlIdentifier.QuoteIdentifier(appended.Table.Schema)}.{SqlIdentifier.QuoteIdentifier(appended.Table.Name)}";
+        foreach (var column in added)
+        {
+            await using var mark = new NpgsqlCommand(
+                $"COMMENT ON COLUMN {table}.{SqlIdentifier.QuoteIdentifier(column)} IS '{Marker}'", connection, transaction);
+            await mark.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
     }
 }
