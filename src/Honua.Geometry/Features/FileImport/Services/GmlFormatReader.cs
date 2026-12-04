@@ -1039,41 +1039,28 @@ internal static class GmlFormatReader
 
         var trimmed = srsName.Trim();
 
-        // OGC CRS84 (WGS 84 in long/lat order): urn:ogc:def:crs:OGC:1.3:CRS84, CRS:84,
-        // http://www.opengis.net/def/crs/OGC/1.3/CRS84. Treated as EPSG:4326 — the ordinates are
-        // already long/lat (the axis order this reader reads as-written), so no swap is implied.
-        // This check must precede the generic trailing-integer parse below, otherwise "CRS:84"
-        // would be mis-read as SRID 84.
+        // OGC CRS84 (urn:ogc:def:crs:OGC:1.3:CRS84, CRS:84, .../def/crs/OGC/1.3/CRS84) is WGS 84 in long/lat order,
+        // the order this reader reads as written. It precedes the trailing-code parse, which would read "CRS:84" as 84.
         if (trimmed.EndsWith("CRS84", StringComparison.OrdinalIgnoreCase)
             || trimmed.EndsWith("CRS:84", StringComparison.OrdinalIgnoreCase))
         {
             return 4326;
         }
 
-        // "EPSG:4326"
-        var colonIdx = trimmed.LastIndexOf(':');
-        if (colonIdx >= 0 && int.TryParse(trimmed.AsSpan(colonIdx + 1), out var srid) && srid > 0)
-        {
-            return srid;
-        }
+        // "EPSG:4326", "http://www.opengis.net/gml/srs/epsg.xml#4326", "http://www.opengis.net/def/crs/EPSG/0/4326"
+        return PositiveCodeAfter(trimmed, ':')
+            ?? PositiveCodeAfter(trimmed, '#')
+            ?? (trimmed.Contains("/def/crs/EPSG/", StringComparison.OrdinalIgnoreCase) ? PositiveCodeAfter(trimmed, '/') : null);
+    }
 
-        // "http://www.opengis.net/gml/srs/epsg.xml#4326"
-        var hashIdx = trimmed.LastIndexOf('#');
-        if (hashIdx >= 0 && int.TryParse(trimmed.AsSpan(hashIdx + 1), out var sridHash) && sridHash > 0)
-        {
-            return sridHash;
-        }
-
-        // "http://www.opengis.net/def/crs/EPSG/0/4326"
-        var slashIdx = trimmed.LastIndexOf('/');
-        if (trimmed.Contains("/def/crs/EPSG/", StringComparison.OrdinalIgnoreCase)
-            && int.TryParse(trimmed.AsSpan(slashIdx + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var sridPath)
-            && sridPath > 0)
-        {
-            return sridPath;
-        }
-
-        return null;
+    private static int? PositiveCodeAfter(string srsName, char separator)
+    {
+        var separatorIndex = srsName.LastIndexOf(separator);
+        return separatorIndex >= 0
+            && int.TryParse(srsName.AsSpan(separatorIndex + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out var code)
+            && code > 0
+                ? code
+                : null;
     }
 
     private static bool IsGmlNamespace(string? ns)
