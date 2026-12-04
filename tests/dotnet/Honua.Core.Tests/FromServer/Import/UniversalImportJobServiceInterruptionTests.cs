@@ -15,11 +15,15 @@ namespace Honua.Server.Tests.Import;
 [Protocol(TestProtocols.TestQuality)]
 public sealed class UniversalImportJobServiceInterruptionTests
 {
-    private readonly ComparingInMemoryProgressStore _progress = new();
     private readonly SteppingTimeProvider _clock = new();
     private readonly InMemoryLeaseStore _leases;
+    private readonly ComparingInMemoryProgressStore _progress;
 
-    public UniversalImportJobServiceInterruptionTests() => _leases = new InMemoryLeaseStore(_clock);
+    public UniversalImportJobServiceInterruptionTests()
+    {
+        _leases = new InMemoryLeaseStore(_clock);
+        _progress = new ComparingInMemoryProgressStore { Leases = _leases };
+    }
 
     [UnitTest]
     [Operation(Operations.Import)]
@@ -77,6 +81,66 @@ public sealed class UniversalImportJobServiceInterruptionTests
 
     [UnitTest]
     [Operation(Operations.Import)]
+    public async Task PausedServer_AfterAPeerFailedTheJobAndReleasedTheLease_StopsAndLeavesThePeersReceipt()
+    {
+        using var paused = CreateServer();
+        using var peer = CreateServer();
+        var jobId = await QueueBlockedImportAsync(paused, ImportLoadMode.Append);
+        await TakeOverAfterPauseAsync(paused, peer);
+
+        await paused.RenewLeasesAsync(CancellationToken.None);
+
+        await paused.WhenRunningJobsEndAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        await ShouldKeepThePeersReceiptAsync(jobId);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public async Task PausedServer_ProgressReportedAfterTheTakeover_DoesNotChangeThePeersReceipt()
+    {
+        var importService = new BlockingFileImportService();
+        using var paused = CreateServer(importService);
+        using var peer = CreateServer();
+        var jobId = await QueueBlockedImportAsync(paused, ImportLoadMode.Append);
+        await TakeOverAfterPauseAsync(paused, peer);
+
+        importService.Continue(async (_, progress, cancellationToken) =>
+        {
+            progress!.Report(ImportProgress.CreateInitial(jobId, "parcels", SupportedFileFormat.GeoJson) with { FeaturesProcessed = 7 });
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            throw new InvalidOperationException("An infinite delay returned.");
+        });
+
+        await paused.WhenRunningJobsEndAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        await ShouldKeepThePeersReceiptAsync(jobId);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public async Task PausedServer_ReplaceReachingItsCommitAfterTheTakeover_RollsBackAndLeavesThePeersReceipt()
+    {
+        var importService = new BlockingFileImportService();
+        using var paused = CreateServer(importService);
+        using var peer = CreateServer();
+        var jobId = await QueueBlockedImportAsync(paused, ImportLoadMode.Replace);
+        await TakeOverAfterPauseAsync(paused, peer);
+        var committed = false;
+
+        importService.Continue(async (request, _, cancellationToken) =>
+        {
+            var scope = new ImportCommitScope { Transaction = new object(), Schema = "public", PhysicalTable = "parcels", FeatureCount = 1 };
+            await (request.CommitParticipant?.Invoke(scope, cancellationToken) ?? ValueTask.CompletedTask);
+            committed = true;
+            return ImportResult.CreateSuccess("parcels", SupportedFileFormat.GeoJson, featureCount: 1);
+        });
+
+        await paused.WhenRunningJobsEndAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        committed.Should().BeFalse("the swap must roll back once another server reported the job");
+        (await ShouldKeepThePeersReceiptAsync(jobId)).ErrorMessage.Should().Contain("no data was changed");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
     public async Task FailAbandonedJobs_JobLeftByAStoppedServer_IsFailedOnceAndItsStagingDiscarded()
     {
         var importService = new BlockingFileImportService();
@@ -108,6 +172,21 @@ public sealed class UniversalImportJobServiceInterruptionTests
     private UniversalImportJobService CreateServer(BlockingFileImportService? importService = null)
         => UniversalImportJobServiceTests.CreateService(
             importService ?? new BlockingFileImportService(), _progress, new InProcessImportJobLeases(_leases));
+
+    private async Task TakeOverAfterPauseAsync(UniversalImportJobService paused, UniversalImportJobService peer)
+    {
+        _clock.Advance(paused.Leases!.Duration * 2);
+        (await peer.FailAbandonedJobsAsync(CancellationToken.None)).Should().Be(1);
+    }
+
+    private async Task<ImportProgress> ShouldKeepThePeersReceiptAsync(string jobId)
+    {
+        var progress = (await _progress.GetProgressAsync<ImportProgress>(jobId))!;
+        progress.Status.Should().Be(ImportStatus.Failed);
+        progress.ErrorCode.Should().Be(UniversalImportJobService.InterruptedErrorCode);
+        progress.FeaturesProcessed.Should().NotBe(7, "a progress report after the takeover is refused");
+        return progress;
+    }
 
     private static async Task<string> QueueBlockedImportAsync(UniversalImportJobService server, ImportLoadMode mode)
     {
@@ -142,9 +221,15 @@ public sealed class UniversalImportJobServiceInterruptionTests
         public void Advance(TimeSpan by) => _now += by;
     }
 
+    private delegate Task<ImportResult> ImportStep(ImportRequest request, IProgress<ImportProgress>? progress, CancellationToken cancellationToken);
+
     private sealed class BlockingFileImportService : IFileImportService, IInterruptedImportCleanup
     {
+        private readonly TaskCompletionSource<ImportStep> _next = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public List<string> Discarded { get; } = [];
+
+        public void Continue(ImportStep step) => _next.TrySetResult(step);
 
         public ImportLimits Limits { get; } = new();
 
@@ -164,8 +249,8 @@ public sealed class UniversalImportJobServiceInterruptionTests
         public async Task<ImportResult> ImportFileAsync(
             ImportRequest request, IProgress<ImportProgress>? progress, CancellationToken cancellationToken = default)
         {
-            await Task.Delay(Timeout.Infinite, cancellationToken);
-            throw new InvalidOperationException("An infinite delay returned.");
+            var step = await _next.Task.WaitAsync(cancellationToken);
+            return await step(request, progress, cancellationToken);
         }
 
         public Task<FilePreview> PreviewFileAsync(Stream fileStream, string fileName, CancellationToken cancellationToken = default)

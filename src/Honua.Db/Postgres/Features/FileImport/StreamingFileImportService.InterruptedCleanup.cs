@@ -25,7 +25,7 @@ internal sealed partial class StreamingFileImportService : IInterruptedImportCle
         var schema = ResolveTargetSchema(interruptedJob.TargetSchema);
         var table = await ResolvePhysicalTableNameAsync(session.Connection, schema, interruptedJob.TableName, cancellationToken);
         await using var targetLock = await ImportedDatasetSpatialMetadata.TryAcquireSessionLockAsync(
-            session.Connection, schema, table, cancellationToken);
+            session.Connection, (schema, table), cancellationToken);
         if (targetLock is not null)
         {
             await DropStagingTableAsync(session.Connection, schema, table, cancellationToken);

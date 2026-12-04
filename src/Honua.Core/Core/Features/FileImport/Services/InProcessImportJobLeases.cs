@@ -8,11 +8,13 @@ namespace Honua.Core.Features.FileImport.Services;
 
 // The in-process runner holds one shared lease per job it runs. A job whose lease another server
 // can take was left behind by a server that stopped; a job whose lease is held belongs to a live one.
+// Each claim carries its own owner token, so a lease that lapsed and was taken and released by a peer
+// is never mistaken for the original claim: a lapsed claim is lost for good and is never re-acquired.
 internal sealed class InProcessImportJobLeases(ILeaseStore store)
 {
     private const string KeyPrefix = "import-job:";
 
-    private readonly ConcurrentDictionary<string, byte> _held = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, LeaseClaim> _held = new(StringComparer.Ordinal);
 
     public string OwnerId { get; } = Guid.NewGuid().ToString("N");
 
@@ -22,25 +24,43 @@ internal sealed class InProcessImportJobLeases(ILeaseStore store)
 
     public async Task<bool> TryClaimAsync(string jobId, CancellationToken cancellationToken)
     {
-        if (!await store.TryAcquireAsync(Claim(jobId), Duration, cancellationToken).ConfigureAwait(false))
+        var claim = new LeaseClaim(KeyPrefix + jobId, $"{OwnerId}:{Guid.NewGuid():N}");
+        if (!await store.TryAcquireAsync(claim, Duration, cancellationToken).ConfigureAwait(false))
         {
             return false;
         }
 
-        _held[jobId] = 0;
+        _held[jobId] = claim;
         return true;
     }
 
-    // Returns the jobs whose lease lapsed and was taken by another server.
+    public LeaseClaim? ClaimFor(string jobId) => _held.TryGetValue(jobId, out var claim) ? claim : null;
+
+    // Extends the job's claim; a claim that has lapsed is dropped and reported lost.
+    public async Task<bool> ConfirmAsync(string jobId, CancellationToken cancellationToken)
+    {
+        if (!_held.TryGetValue(jobId, out var claim))
+        {
+            return false;
+        }
+
+        if (await store.RenewAsync(claim, Duration, cancellationToken).ConfigureAwait(false))
+        {
+            return true;
+        }
+
+        _held.TryRemove(new KeyValuePair<string, LeaseClaim>(jobId, claim));
+        return false;
+    }
+
+    // Returns the jobs whose claim lapsed.
     public async Task<IReadOnlyList<string>> RenewAsync(CancellationToken cancellationToken)
     {
         var lost = new List<string>();
         foreach (var jobId in _held.Keys)
         {
-            if (!await store.RenewAsync(Claim(jobId), Duration, cancellationToken).ConfigureAwait(false)
-                && !await store.TryAcquireAsync(Claim(jobId), Duration, cancellationToken).ConfigureAwait(false))
+            if (!await ConfirmAsync(jobId, cancellationToken).ConfigureAwait(false))
             {
-                _held.TryRemove(jobId, out _);
                 lost.Add(jobId);
             }
         }
@@ -50,11 +70,9 @@ internal sealed class InProcessImportJobLeases(ILeaseStore store)
 
     public async Task ReleaseAsync(string jobId)
     {
-        if (_held.TryRemove(jobId, out _))
+        if (_held.TryRemove(jobId, out var claim))
         {
-            await store.ReleaseAsync(Claim(jobId), CancellationToken.None).ConfigureAwait(false);
+            await store.ReleaseAsync(claim, CancellationToken.None).ConfigureAwait(false);
         }
     }
-
-    private LeaseClaim Claim(string jobId) => new(KeyPrefix + jobId, OwnerId);
 }

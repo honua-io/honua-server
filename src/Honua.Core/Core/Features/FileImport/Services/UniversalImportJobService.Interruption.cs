@@ -91,7 +91,7 @@ internal sealed partial class UniversalImportJobService
 
     private async Task<bool> FailAbandonedJobAsync(ImportProgress job, CancellationToken cancellationToken)
     {
-        var write = new OperationProgressWrite(job.JobId, AsInterrupted(job), ProgressRetention);
+        var write = new OperationProgressWrite(job.JobId, AsInterrupted(job), ProgressRetention) { LeaseFence = Leases?.ClaimFor(job.JobId) };
         var outcome = await _progressStore.TrySetProgressAsync(write, ((IOperationProgress)job).Status, cancellationToken).ConfigureAwait(false);
         if (outcome.Outcome != ProgressCompareAndSetOutcome.Updated)
         {
@@ -117,12 +117,81 @@ internal sealed partial class UniversalImportJobService
 
         foreach (var jobId in await leases.RenewAsync(cancellationToken).ConfigureAwait(false))
         {
-            _leaseLost[jobId] = 0;
-            if (_cancellationTokens.TryGetValue(jobId, out var cts))
+            await StopLostJobAsync(jobId).ConfigureAwait(false);
+        }
+    }
+
+    private async Task StopLostJobAsync(string jobId)
+    {
+        _leaseLost[jobId] = 0;
+        if (_cancellationTokens.TryGetValue(jobId, out var cts))
+        {
+            try
             {
                 await cts.CancelAsync().ConfigureAwait(false);
             }
+            catch (ObjectDisposedException)
+            {
+                // The job finished between the lookup and the cancel.
+            }
         }
+    }
+
+    // Every write of a running job is conditional in the store: the stored status must be the one this job
+    // last saw and, with leases, this server must still hold the job's claim. A refusal means another server
+    // has reported the job, so this one stops it and writes nothing further.
+    private async Task<bool> TryWriteOwnedProgressAsync(ImportProgress next, OperationStatus expected)
+    {
+        var claim = Leases?.ClaimFor(next.JobId);
+        if (Leases is not null && claim is null)
+        {
+            return false;
+        }
+
+        var write = new OperationProgressWrite(next.JobId, next, ProgressRetention) { LeaseFence = claim };
+        var outcome = await _progressStore.TrySetProgressAsync(write, expected, CancellationToken.None).ConfigureAwait(false);
+        if (outcome.Outcome is ProgressCompareAndSetOutcome.LeaseLost or ProgressCompareAndSetOutcome.StatusMismatch)
+        {
+            await StopLostJobAsync(next.JobId).ConfigureAwait(false);
+        }
+
+        return outcome.Outcome == ProgressCompareAndSetOutcome.Updated;
+    }
+
+    private Task<bool> TryAdvanceProgressAsync(ImportProgress next, ImportProgress current)
+        => current.Status is ImportStatus.Completed or ImportStatus.Failed or ImportStatus.Cancelled
+            ? Task.FromResult(false)
+            : TryWriteOwnedProgressAsync(next, ((IOperationProgress)current).Status);
+
+    private Task<bool> WriteReportedProgressAsync(ImportProgress progress)
+        => TryWriteOwnedProgressAsync(progress, OperationStatus.Processing);
+
+    // A replace or create commits only after this server confirms, inside the swap transaction, that it still
+    // holds the job's lease; a job a peer already reported interrupted rolls back and never swaps in its table.
+    private ImportRequest FenceCommit(ImportRequest request, string jobId)
+    {
+        if (Leases is not { } leases || request.EffectiveLoadMode is not (ImportLoadMode.Replace or ImportLoadMode.CreateOnly))
+        {
+            return request;
+        }
+
+        var participant = request.CommitParticipant;
+        return request with
+        {
+            CommitParticipant = async (scope, cancellationToken) =>
+            {
+                if (!await leases.ConfirmAsync(jobId, cancellationToken).ConfigureAwait(false))
+                {
+                    await StopLostJobAsync(jobId).ConfigureAwait(false);
+                    throw new OperationCanceledException("This server no longer holds the import job's lease.");
+                }
+
+                if (participant is not null)
+                {
+                    await participant(scope, cancellationToken).ConfigureAwait(false);
+                }
+            },
+        };
     }
 
     // The lease is taken before the receipt exists, so no peer can sweep a job it sees before this server tracks it.

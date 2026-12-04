@@ -64,6 +64,9 @@ public sealed class ComparingInMemoryProgressStore : IUniversalProgressStore
 {
     private readonly ConcurrentDictionary<string, IOperationProgress> _entries = new(StringComparer.Ordinal);
 
+    // Checks lease-fenced writes against these leases, as the durable store does.
+    public InMemoryLeaseStore? Leases { get; init; }
+
     public Task<ProgressCompareAndSetResult> TryReplaceProgressAsync(OperationProgressWrite write, IOperationProgress? expectedProgress, CancellationToken cancellationToken = default)
     {
         while (true)
@@ -110,6 +113,11 @@ public sealed class ComparingInMemoryProgressStore : IUniversalProgressStore
             if (!_entries.TryGetValue(write.OperationId, out var current))
             {
                 return Task.FromResult(ProgressCompareAndSetResult.NotFound);
+            }
+
+            if (write.LeaseFence is { } claim && Leases?.Holds(claim) == false)
+            {
+                return Task.FromResult(ProgressCompareAndSetResult.LeaseLost);
             }
 
             if (current.Status != expectedStatus)
