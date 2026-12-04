@@ -97,14 +97,12 @@ public sealed partial class LayerPublishingIntegrationTests
         using var table = new StringContent(tableName);
         using var targetSrid = new StringContent("4326");
         using var sourceSrid = new StringContent("4326");
-        using var loadMode = new StringContent("Replace");
         using var overwrite = new StringContent("true");
         using var upload = new MultipartFormDataContent();
         upload.Add(file, "File", "vintage.csv");
         upload.Add(table, "TableName");
         upload.Add(targetSrid, "TargetSrid");
         upload.Add(sourceSrid, "SourceSrid");
-        upload.Add(loadMode, "LoadMode");
         upload.Add(overwrite, "OverwriteExisting");
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", upload);
         return (response.StatusCode, await response.Content.ReadAsStringAsync());

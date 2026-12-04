@@ -13,9 +13,27 @@ namespace Honua.Db.Postgres.Features.FileImport;
 // type; otherwise the replacement is refused before the swap and the live table stays as it was.
 internal static class ReplaceImportPublishedFieldGuard
 {
-    internal sealed record ReplacementTables(string MetadataSchema, string Schema, string Table, string StagingTable);
+    internal sealed record ReplacementTables
+    {
+        public required string MetadataSchema { get; init; }
 
-    private sealed record PublishedField(string LayerName, string FieldName, string FieldType, string? StagingType);
+        public required string Schema { get; init; }
+
+        public required string Table { get; init; }
+
+        public required string StagingTable { get; init; }
+    }
+
+    private sealed record PublishedField
+    {
+        public required string LayerName { get; init; }
+
+        public required string FieldName { get; init; }
+
+        public required string FieldType { get; init; }
+
+        public string? StagingType { get; init; }
+    }
 
     public static async Task ThrowIfPublishedFieldsBreakAsync(
         NpgsqlTransaction transaction,
@@ -72,11 +90,13 @@ internal static class ReplaceImportPublishedFieldGuard
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            fields.Add(new PublishedField(
-                reader.GetString(0),
-                reader.GetString(1),
-                reader.GetString(2),
-                reader.IsDBNull(3) ? null : reader.GetString(3)));
+            fields.Add(new PublishedField
+            {
+                LayerName = reader.GetString(0),
+                FieldName = reader.GetString(1),
+                FieldType = reader.GetString(2),
+                StagingType = reader.IsDBNull(3) ? null : reader.GetString(3)
+            });
         }
 
         return fields;
