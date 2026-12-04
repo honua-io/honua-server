@@ -15,10 +15,11 @@ internal sealed partial class StreamingFileImportService
     private const int GeoPackageMaxVdbeOps = 100_000;
     private const string DamagedGeoPackageMessage = "The GeoPackage is damaged or incomplete: its SQLite database could not be read.";
 
-    // Corrupt pages, a truncated file, an unreadable header and GeoPackage tables missing required columns
-    // all surface as these primary SQLite codes.
+    // Corrupt pages, an unreadable header and GeoPackage tables missing required columns surface as these
+    // primary SQLite codes; a truncated file reads short. Other I/O errors are the host's, not the file's.
     private static bool IsDamagedGeoPackage(SqliteException exception)
-        => (exception.SqliteErrorCode & 0xff) is raw.SQLITE_CORRUPT or raw.SQLITE_NOTADB or raw.SQLITE_FORMAT or raw.SQLITE_IOERR or raw.SQLITE_ERROR;
+        => (exception.SqliteErrorCode & 0xff) is raw.SQLITE_CORRUPT or raw.SQLITE_NOTADB or raw.SQLITE_FORMAT or raw.SQLITE_ERROR
+            || exception.SqliteExtendedErrorCode == raw.SQLITE_IOERR_SHORT_READ;
 
     private static async Task<SqliteConnection> OpenGeoPackageReadOnlyAsync(
         string filePath,
