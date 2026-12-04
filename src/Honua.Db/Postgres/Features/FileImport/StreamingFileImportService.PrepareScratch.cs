@@ -68,7 +68,7 @@ internal sealed partial class StreamingFileImportService
                 zipStream = File.OpenRead(zipPath);
             }
 
-            using var archive = new ZipArchive(zipStream, ZipArchiveMode.Read, leaveOpen);
+            using var archive = OpenUploadedZip(zipStream);
             EnsureArchiveEntryCount(archive, _limits.MaxArchiveEntries);
             var entries = ShapefileArchiveDatasets.Select(archive, source.SourceLayer);
             var extractionBudget = CreateArchiveExtractionBudget();
@@ -152,6 +152,10 @@ internal sealed partial class StreamingFileImportService
                 Options = FileOptions.Asynchronous | FileOptions.SequentialScan
             });
             await stream.CopyToAsync(outputStream, cancellationToken);
+            if (outputStream.Length == 0)
+            {
+                throw new InvalidDataException(EmptyUploadMessage);
+            }
 
             return new GeoPackageScratch(scratchDir, filePath);
         }
@@ -196,7 +200,7 @@ internal sealed partial class StreamingFileImportService
                 zipStream = File.OpenRead(zipPath);
             }
 
-            using var archive = new ZipArchive(zipStream, ZipArchiveMode.Read, leaveOpen);
+            using var archive = OpenUploadedZip(zipStream);
             EnsureArchiveEntryCount(archive, _limits.MaxArchiveEntries);
             var kmlEntry = SelectKmzKmlEntry(archive)
                 ?? throw new InvalidDataException("KMZ does not contain a .kml file.");
@@ -320,7 +324,7 @@ internal sealed partial class StreamingFileImportService
                 zipStream = File.OpenRead(zipPath);
             }
 
-            using var archive = new ZipArchive(zipStream, ZipArchiveMode.Read, leaveOpen);
+            using var archive = OpenUploadedZip(zipStream);
             EnsureArchiveEntryCount(archive, _limits.MaxArchiveEntries);
             var extractionBudget = CreateArchiveExtractionBudget();
 
@@ -392,6 +396,32 @@ internal sealed partial class StreamingFileImportService
         }
     }
 
+    // Callers own the stream and dispose it themselves, so the archive never closes it.
+    private static ZipArchive OpenUploadedZip(Stream zipStream)
+    {
+        if (zipStream.Length == 0)
+        {
+            throw new InvalidDataException(EmptyUploadMessage);
+        }
+
+        ZipArchive? archive = null;
+        try
+        {
+            archive = new ZipArchive(zipStream, ZipArchiveMode.Read, leaveOpen: true);
+            // The central directory is only fully read when the entries are first listed.
+            _ = archive.Entries.Count;
+            return archive;
+        }
+        catch (InvalidDataException ex)
+        {
+            archive?.Dispose();
+            throw new InvalidDataException(
+                "The file is not a valid zip archive, or it is incomplete. Create the zip again and upload it again.", ex);
+        }
+    }
+
+    private const string EmptyUploadMessage = "The uploaded file is empty.";
+
     private static ZipArchiveEntry? SelectKmzKmlEntry(ZipArchive archive)
     {
         ZipArchiveEntry? firstMatch = null;
@@ -448,7 +478,10 @@ internal sealed partial class StreamingFileImportService
             maxTotalBytes = maxEntryBytes;
         }
 
-        return new ArchiveExtractionBudget(maxTotalBytes, maxEntryBytes, maxCompressionRatio);
+        return new ArchiveExtractionBudget(maxTotalBytes, maxEntryBytes, maxCompressionRatio)
+        {
+            RatioCheckedEntryBytes = Math.Max(0, _limits.MinArchiveRatioCheckedBytes)
+        };
     }
 
     internal static string CombineScratchComponentPath(string scratchDir, string componentName)
@@ -511,8 +544,7 @@ internal sealed partial class StreamingFileImportService
                 throw new InvalidDataException($"Archive entry '{entry.FullName}' has invalid compressed size.");
             }
 
-            var compressionRatio = (double)entry.Length / entry.CompressedLength;
-            if (compressionRatio > extractionBudget.MaxCompressionRatio)
+            if (extractionBudget.ExceedsCompressionRatio(entry.Length, entry.CompressedLength))
             {
                 throw new InvalidDataException(
                     $"Archive entry '{entry.FullName}' exceeds maximum compression ratio ({extractionBudget.MaxCompressionRatio:N0}).");
@@ -577,7 +609,7 @@ internal sealed partial class StreamingFileImportService
             throw new InvalidDataException($"Archive entry '{request.EntryName}' has invalid compressed size.");
         }
 
-        if (entryExtractedBytes > budget.MaxCompressionRatio * request.CompressedLength)
+        if (budget.ExceedsCompressionRatio(entryExtractedBytes, request.CompressedLength))
         {
             throw new InvalidDataException(
                 $"Archive entry '{request.EntryName}' exceeds maximum compression ratio ({budget.MaxCompressionRatio:N0}).");

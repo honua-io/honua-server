@@ -13,9 +13,9 @@
       },
       "Geospatial.Grpc": {
         "type": "Direct",
-        "requested": "[1.6.0, )",
-        "resolved": "1.6.0",
-        "contentHash": "4QweEKJ8G5nKYvlItSnC8TYHs1ziPvSFFAAOdxFFJDoK4+QXBhmjXMQhstDTzbfIs9GaFDJSBWZ5n5Wtey/T+w==",
+        "requested": "[1.7.0, )",
+        "resolved": "1.7.0",
+        "contentHash": "t8OLcPjyOi94+548b2yDTgPwmK2DK5MP5DQorll5bzxv8ZMpPp9LBuUsi2s3H1pUw8i41bYyZWIuWuPA68wPQQ==",
         "dependencies": {
           "Google.Protobuf": "3.36.2",
           "Grpc.Core.Api": "2.85.0"
@@ -917,7 +917,7 @@
       "honua.geoprocessing": {
         "type": "Project",
         "dependencies": {
-          "Geospatial.Grpc": "[1.6.0, )",
+          "Geospatial.Grpc": "[1.7.0, )",
           "Honua.Core": "[2026.1.1, )",
           "Honua.Core.Abstractions": "[2026.1.1, )",
           "Honua.Geometry": "[2026.1.1, )",
@@ -1114,7 +1114,7 @@
       "honua.scene": {
         "type": "Project",
         "dependencies": {
-          "Geospatial.Grpc": "[1.6.0, )",
+          "Geospatial.Grpc": "[1.7.0, )",
           "Google.Protobuf": "[3.36.2, )",
           "Grpc.AspNetCore": "[2.80.0, )",
           "Grpc.Core.Api": "[2.85.0, )",

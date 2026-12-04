@@ -207,5 +207,10 @@ internal sealed partial class StreamingFileImportService
         public long MaxEntryBytes { get; }
         public double MaxCompressionRatio { get; }
         public long TotalExtractedBytes { get; set; }
+
+        public long RatioCheckedEntryBytes { get; init; }
+
+        public bool ExceedsCompressionRatio(long uncompressedBytes, long compressedBytes)
+            => uncompressedBytes > RatioCheckedEntryBytes && uncompressedBytes > MaxCompressionRatio * compressedBytes;
     }
 }

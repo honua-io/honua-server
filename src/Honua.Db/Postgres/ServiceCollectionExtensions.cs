@@ -758,6 +758,9 @@ internal static partial class ServiceCollectionExtensions
                     MaxArchiveCompressionRatio = ParsePositiveDoubleOrDefault(
                         section["MaxArchiveCompressionRatio"],
                         limits.MaxArchiveCompressionRatio),
+                    MinArchiveRatioCheckedBytes = ParsePositiveLongOrDefault(
+                        section["MinArchiveRatioCheckedBytes"],
+                        limits.MinArchiveRatioCheckedBytes),
                     MaxArchiveEntries = ParsePositiveIntOrDefault(section["MaxArchiveEntries"], limits.MaxArchiveEntries),
                     MaxConcurrentBackgroundJobs = ParsePositiveIntOrDefault(
                         section["MaxConcurrentBackgroundJobs"],

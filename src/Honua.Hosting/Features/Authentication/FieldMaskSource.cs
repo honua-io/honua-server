@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Security.Claims;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
@@ -88,7 +89,20 @@ internal sealed partial class FieldMaskSource : IFieldMaskSource
             maskedFields = await CollectAllLayerMaskedFieldsAsync(serviceNames, layerName, cancellationToken).ConfigureAwait(false);
         }
 
+        RefuseObjectIdMask(resource, maskedFields);
         return maskedFields.Count == 0 ? ImmutableArray<string>.Empty : maskedFields.ToImmutableArray();
+    }
+
+    // Saving such a policy is refused, so one can only predate that rule. Masking the identifier would
+    // still have to name it in every layer description, so the layer is refused until the policy is fixed.
+    private void RefuseObjectIdMask(MetadataV2Object resource, HashSet<string> maskedFields)
+    {
+        var objectIdField = MetadataV2ObjectIdField.ResolveName(resource);
+        if (maskedFields.Contains(objectIdField))
+        {
+            FieldMaskLog.ObjectIdMasked(_logger, resource.Metadata.Name, objectIdField);
+            throw new ResourceAccessDeniedException();
+        }
     }
 
     private bool IsFullAdmin(ClaimsPrincipal principal)
@@ -176,6 +190,10 @@ internal sealed partial class FieldMaskSource : IFieldMaskSource
         [LoggerMessage(EventId = 4570, Level = LogLevel.Warning,
             Message = "Field-mask service-name resolution failed for layer '{Layer}'; policy resolution was refused")]
         public static partial void ServiceResolutionFailed(ILogger logger, string layer, Exception exception);
+
+        [LoggerMessage(EventId = 4574, Level = LogLevel.Error,
+            Message = "A field-mask policy masks '{Field}', the object ID field of layer '{Layer}'. Reads of the layer are refused for affected callers until the policy is deleted")]
+        public static partial void ObjectIdMasked(ILogger logger, string layer, string field);
     }
 
     // A job with no submitter snapshot refuses the read rather than returning every attribute unmasked.

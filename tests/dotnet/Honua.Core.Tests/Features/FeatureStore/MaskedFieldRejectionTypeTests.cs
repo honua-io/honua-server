@@ -11,6 +11,7 @@ namespace Honua.Core.Tests.Features.FeatureStore;
 
 // Protocol boundaries map a hidden-field rejection to a caller error by its type, so every
 // rejection path must raise the typed exception rather than a bare ArgumentException.
+// Its message is the one a missing field gets, so the rejection does not confirm the field exists.
 public sealed class MaskedFieldRejectionTypeTests
 {
     private static readonly ImmutableArray<string> Masked = ImmutableArray.Create("secret");
@@ -32,7 +33,8 @@ public sealed class MaskedFieldRejectionTypeTests
 
         var act = () => FeatureQuerySecurity.Validate(query);
 
-        act.Should().ThrowExactly<MaskedFieldReferenceException>().WithMessage("*secret*masked*");
+        act.Should().ThrowExactly<MaskedFieldReferenceException>()
+            .WithMessage(UnknownFilterFieldException.ForProperty("secret").Message);
     }
 
     [Trait("Tier", "Fast")]
