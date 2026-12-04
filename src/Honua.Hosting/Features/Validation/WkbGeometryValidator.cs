@@ -168,72 +168,18 @@ internal sealed partial class WkbGeometryValidator : IGeometryValidator
         }
     }
 
+    // Edits are never repaired: a geometry PostGIS finds invalid is refused with its reason and location, so the
+    // client learns what to fix and nothing is stored in a shape the client did not send. Accept skips the check.
     public async Task<GeometryValidationResult> ValidateCompleteAsync(byte[] wkb, CancellationToken cancellationToken = default)
     {
-        // Layer 2: WKB validation
         var wkbResult = ValidateWkb(wkb);
-        if (!wkbResult.IsValid)
+        if (!wkbResult.IsValid || _options.Mode == ValidationMode.Accept)
         {
             return wkbResult;
         }
 
-        // Accept mode - skip topology validation
-        if (_options.Mode == ValidationMode.Accept)
-        {
-            return wkbResult;
-        }
-
-        // Layer 3: Topology validation
-        var topologyResult = await ValidateTopologyAsync(wkb, cancellationToken);
-
-        if (topologyResult.IsValid)
-        {
-            return new GeometryValidationResult
-            {
-                IsValid = true,
-                Stats = wkbResult.Stats
-            };
-        }
-
-        // Strict mode - reject invalid geometry
-        if (_options.Mode == ValidationMode.Strict)
-        {
-            return topologyResult;
-        }
-
-        // Repair mode - attempt to fix
-        var repairResult = await RepairAsync(wkb, cancellationToken);
-
-        if (!repairResult.Success)
-        {
-            return GeometryValidationResult.Failure(
-                ValidationErrorCode.RepairFailed,
-                repairResult.ErrorMessage ?? "Geometry repair failed");
-        }
-
-        // Validate repaired geometry passes topology check
-        if (repairResult.RepairedWkb != null)
-        {
-            var repairedTopology = await ValidateTopologyAsync(repairResult.RepairedWkb, cancellationToken);
-            if (!repairedTopology.IsValid)
-            {
-                return GeometryValidationResult.Failure(
-                    ValidationErrorCode.RepairFailed,
-                    "Repaired geometry still invalid: " + string.Join(", ", repairedTopology.Errors.Select(e => e.Message)));
-            }
-        }
-
-        // Return success with repaired geometry
-        var warnings = new List<ValidationIssue>();
-        foreach (var repair in repairResult.RepairsApplied)
-        {
-            warnings.Add(new ValidationIssue(ValidationErrorCode.None, repair));
-        }
-
-        return GeometryValidationResult.SuccessWithRepair(repairResult.RepairedWkb!, warnings) with
-        {
-            GeometryTypeChanged = repairResult.GeometryTypeChanged
-        };
+        var topologyResult = await ValidateTopologyAsync(wkb, cancellationToken).ConfigureAwait(false);
+        return topologyResult.IsValid ? wkbResult : topologyResult;
     }
 
     #region Logging
