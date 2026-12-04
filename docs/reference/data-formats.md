@@ -157,7 +157,7 @@ A stored text value can hold characters that a format has no way to write. Every
 
 ## Statistics over numbers that are not finite
 
-FeatureServer `outStatistics` (with or without `groupByFieldsForStatistics`), OGC API Features `aggregate` and OData `$apply` compute statistics on Float, Double and Decimal fields in double precision. NaN and infinite values are left out, the same way NULL is: `count` does not count them, and a group that holds only such values reports a count of 0 and null for the other statistics. Very large `numeric` values are reported as doubles, so they do not overflow.
+FeatureServer `outStatistics` (with or without `groupByFieldsForStatistics`), OGC API Features `aggregate` and OData `$apply` leave NaN and infinite values in Float, Double and Decimal fields out of statistics, the same way they leave out NULL: `count` does not count them, and a group that holds only such values reports a count of 0 and null for the other statistics. FeatureServer and OGC API Features compute these statistics as exact numerics in the database and report each result as a double, so a sum carries no binary rounding and very large `numeric` values do not overflow. OData `$apply` computes them in double precision.
 
 ## Related pages
 

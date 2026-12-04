@@ -46,24 +46,36 @@ public sealed partial class LayerPublishingIntegrationTests
             .Should().Be(1);
     }
 
+    public static TheoryData<StatisticsCase> NonFiniteStatisticsCases()
+    {
+        var cases = new TheoryData<StatisticsCase>();
+        foreach (var storageMode in new[] { "source", "managed" })
+        {
+            cases.Add(new StatisticsCase("reading", storageMode, new(2, 4.0, 1.5, 2.5)));
+            cases.Add(new StatisticsCase("amount", storageMode, new(3, 1e40, 2.0, 1e40)));
+            cases.Add(new StatisticsCase("price", storageMode, new(2, 0.3, 0.1, 0.2)));
+        }
+
+        return cases;
+    }
+
     [IntegrationTheory]
     [Operation(Operations.Query)]
     [Protocol(TestProtocols.FeatureServer)]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
-    [InlineData("reading", 2, 4.0, 1.5, 2.5)]
-    [InlineData("amount", 3, 1e40, 2.0, 1e40)]
-    public async Task Statistics_NaNOrHugeNumeric_ReturnDefinedFiguresWithNaNLeftOut(
-        string field, long count, double sum, double min, double max)
+    [MemberData(nameof(NonFiniteStatisticsCases))]
+    public async Task Statistics_NaNOrHugeOrExactNumeric_ReturnDefinedFiguresWithNaNLeftOut(StatisticsCase statisticsCase)
     {
-        await PublishStatisticsLayerAsync();
+        await PublishStatisticsLayerAsync(statisticsCase.StorageMode);
 
-        var figures = await ReadFeatureServerStatisticsAsync(field, groupBy: null);
+        var figures = await ReadFeatureServerStatisticsAsync(statisticsCase.Field, groupBy: null);
 
         var row = figures.Should().ContainSingle().Subject;
-        row.GetProperty("n").GetInt64().Should().Be(count);
-        row.GetProperty("total").GetDouble().Should().BeApproximately(sum, Math.Abs(sum) * 1e-9);
-        row.GetProperty("low").GetDouble().Should().BeApproximately(min, Math.Abs(min) * 1e-9);
-        row.GetProperty("high").GetDouble().Should().BeApproximately(max, Math.Abs(max) * 1e-9);
+        var expected = statisticsCase.Expected;
+        row.GetProperty("n").GetInt64().Should().Be(expected.Count);
+        row.GetProperty("total").GetDouble().Should().Be(expected.Sum);
+        row.GetProperty("low").GetDouble().Should().Be(expected.Min);
+        row.GetProperty("high").GetDouble().Should().Be(expected.Max);
     }
 
     [IntegrationTest]
@@ -98,9 +110,8 @@ public sealed partial class LayerPublishingIntegrationTests
             }}
             """;
 
-        using var response = await _client.PostAsync(
-            $"/ogc/features/collections/{_layerId}/aggregate",
-            new StringContent(request, Encoding.UTF8, "application/json"));
+        using var content = new StringContent(request, Encoding.UTF8, "application/json");
+        using var response = await _client.PostAsync($"/ogc/features/collections/{_layerId}/aggregate", content);
         var payload = await response.Content.ReadAsStringAsync();
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
@@ -187,16 +198,18 @@ public sealed partial class LayerPublishingIntegrationTests
         AssertXmlCarriesReplacedName(XDocument.Parse(KmlText(bytes)));
     }
 
-    private async Task PublishStatisticsLayerAsync()
+    private async Task PublishStatisticsLayerAsync(string storageMode = "source")
     {
+        await UseServerFeatureStoreConnectionAsync();
         await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
-            ALTER TABLE public.{_tableName} ADD COLUMN reading double precision, ADD COLUMN amount numeric;
-            UPDATE public.{_tableName} SET reading = 1.5, amount = 2;
-            INSERT INTO public.{_tableName} (name, population, geom, reading, amount) VALUES
-              ('Second', 200, ST_SetSRID(ST_Point(2, 2), 4326), 'NaN', 1e40),
-              ('Third', 300, ST_SetSRID(ST_Point(3, 3), 4326), 2.5, 3);
+            ALTER TABLE public.{_tableName}
+              ADD COLUMN reading double precision, ADD COLUMN amount numeric, ADD COLUMN price numeric(38,10);
+            UPDATE public.{_tableName} SET reading = 1.5, amount = 2, price = 0.1;
+            INSERT INTO public.{_tableName} (name, population, geom, reading, amount, price) VALUES
+              ('Second', 200, ST_SetSRID(ST_Point(2, 2), 4326), 'NaN', 1e40, 'NaN'),
+              ('Third', 300, ST_SetSRID(ST_Point(3, 3), 4326), 2.5, 3, 0.2);
             """);
-        await PublishDirtyLayerAsync(["id", "name", "population", "reading", "amount"]);
+        await PublishDirtyLayerAsync(["id", "name", "population", "reading", "amount", "price"], storageMode: storageMode);
     }
 
     private async Task PublishControlCharacterLayerAsync()
@@ -267,4 +280,8 @@ public sealed partial class LayerPublishingIntegrationTests
         using var reader = new StreamReader(entry.Open(), Encoding.UTF8);
         return reader.ReadToEnd();
     }
+
+    public sealed record StatisticsCase(string Field, string StorageMode, StatisticsFigures Expected);
+
+    public sealed record StatisticsFigures(long Count, double Sum, double Min, double Max);
 }

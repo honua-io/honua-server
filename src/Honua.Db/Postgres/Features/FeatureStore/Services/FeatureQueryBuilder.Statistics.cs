@@ -132,16 +132,16 @@ internal sealed partial class FeatureQueryBuilder
         string fieldExpr,
         MetadataV2FieldType? fieldType = null)
     {
-        var finiteDouble = IsFractionalFieldType(fieldType) ? BuildFiniteDoubleExpression(fieldExpr) : null;
-        var numericExpr = finiteDouble ?? $"({fieldExpr})::numeric";
+        var finiteValue = IsFractionalFieldType(fieldType) ? BuildFiniteNumericExpression(fieldExpr) : null;
+        var numericExpr = finiteValue ?? $"({fieldExpr})::numeric";
         var orderedExpr = IsNumericFieldType(fieldType)
             ? numericExpr
             : IsTemporalFieldType(fieldType)
                 ? BuildEpochAwareTemporalExpression(fieldExpr, fieldType!.Value)
                 : fieldExpr;
-        return statisticType switch
+        var aggregate = statisticType switch
         {
-            StatisticType.Count => $"COUNT({finiteDouble ?? fieldExpr})",
+            StatisticType.Count => $"COUNT({finiteValue ?? fieldExpr})",
             StatisticType.Sum => $"SUM({numericExpr})",
             StatisticType.Min => $"MIN({orderedExpr})",
             StatisticType.Max => $"MAX({orderedExpr})",
@@ -150,15 +150,23 @@ internal sealed partial class FeatureQueryBuilder
             StatisticType.Var => $"VAR_SAMP({numericExpr})",
             _ => throw new ArgumentOutOfRangeException(nameof(statisticType), statisticType, "Unsupported statistic type")
         };
+        return AsStatisticsResult(aggregate, statisticType, fieldType);
     }
 
-    // Statistics over fractional fields are computed in double precision, the type every statistics
-    // response carries, and leave NaN and infinite values out the way they leave out NULL.
-    internal static string BuildFiniteDoubleExpression(string valueExpression)
+    // Fractional values are aggregated as numeric, which holds every value a double or a numeric
+    // column can and has its own NaN and infinities: those are left out the way NULL is, and the
+    // sum carries no binary rounding.
+    internal static string BuildFiniteNumericExpression(string valueExpression)
     {
-        var value = $"({valueExpression})::double precision";
+        var value = $"({valueExpression})::numeric";
         return $"CASE WHEN {value} IN ('NaN', 'Infinity', '-Infinity') THEN NULL ELSE {value} END";
     }
+
+    // Statistics responses carry doubles; a fractional aggregate is converted once, after aggregation.
+    internal static string AsStatisticsResult(string aggregate, StatisticType statisticType, MetadataV2FieldType? fieldType)
+        => IsFractionalFieldType(fieldType) && statisticType != StatisticType.Count
+            ? $"({aggregate})::double precision"
+            : aggregate;
 
     internal static bool IsFractionalFieldType(MetadataV2FieldType? fieldType)
         => fieldType is MetadataV2FieldType.Float or MetadataV2FieldType.Double or MetadataV2FieldType.Decimal;

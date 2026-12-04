@@ -418,8 +418,8 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
             Honua.Core.Features.Metadata.Domain.V2.MetadataV2FieldType.Double);
 
         expression.Should().Be(
-            "AVG(CASE WHEN (NULLIF((\"longitude\")::text, ''))::double precision IN ('NaN', 'Infinity', '-Infinity') " +
-            "THEN NULL ELSE (NULLIF((\"longitude\")::text, ''))::double precision END)");
+            "(AVG(CASE WHEN (NULLIF((\"longitude\")::text, ''))::numeric IN ('NaN', 'Infinity', '-Infinity') " +
+            "THEN NULL ELSE (NULLIF((\"longitude\")::text, ''))::numeric END))::double precision");
     }
 
     [global::Xunit.Trait("Tier", "Fast")]
