@@ -112,7 +112,7 @@ public sealed class FeatureServerAppendTests
         var (adds, updates) = FeatureServerEndpoints.PartitionAppendFeatures(
             [existing, missing],
             matches,
-            "code",
+            new AppendMatchField("code"),
             "objectid");
 
         adds.Should().ContainSingle();
@@ -120,6 +120,33 @@ public sealed class FeatureServerAppendTests
         updates.Should().ContainSingle();
         updates[0].Attributes["objectid"].Should().Be(15L);
         updates[0].Attributes["name"].Should().Be("kept");
+    }
+
+    [UnitTest]
+    public void CreateAppendResponse_FailedAddsAndUpdates_ReportEachFeatureAtItsBatchPosition()
+    {
+        var partition = new AppendPartition([], [])
+        {
+            AddPositions = [0, 2],
+            UpdatePositions = [1],
+        };
+        var edits = new ApplyEditsResponse
+        {
+            AddResults =
+            [
+                new EditResult { ObjectId = 7, Success = true },
+                new EditResult { Success = false, Error = new EditError { Code = 1000, Description = "Geometry is required." } },
+            ],
+            UpdateResults = [new EditResult { ObjectId = 15, Success = false, Error = new EditError { Code = 1019, Description = "Update refused." } }],
+        };
+
+        var response = FeatureServerEndpoints.CreateAppendResponse(edits, partition);
+
+        response.NumFeaturesAppended.Should().Be(1);
+        response.NumFeaturesFailed.Should().Be(2);
+        response.Errors!.Select(error => (error.Index, error.ObjectId, error.Description)).Should().Equal(
+            (1, 15L, "Update refused."),
+            (2, (long?)null, "Geometry is required."));
     }
 
     [UnitTest]
@@ -174,7 +201,27 @@ public sealed class FeatureServerAppendTests
             CancellationToken.None);
 
         error.Should().NotBeNullOrWhiteSpace();
-        error.Should().Contain("more than one");
+        error.Should().Contain("more than one").And.Contain("'a'");
+    }
+
+    [UnitTest]
+    public async Task LoadAppendUpsertMatches_KeyRepeatedInTheBatch_IsRefusedNamingTheKey()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        var incoming = new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["code"] = "NEW" } };
+
+        var (matches, error) = await FeatureServerEndpoints.LoadAppendUpsertMatchesAsync(
+            reader,
+            Substitute.For<IFilterExpressionService>(),
+            MatchResource(),
+            4,
+            [incoming, incoming],
+            "code",
+            CancellationToken.None);
+
+        matches.Should().BeNull();
+        error.Should().Contain("'NEW'").And.Contain("more than once");
+        await reader.DidNotReceiveWithAnyArgs().QueryAsync(default, default!, default);
     }
 
     [UnitTest]
@@ -213,9 +260,8 @@ public sealed class FeatureServerAppendTests
         var (adds, updates) = FeatureServerEndpoints.PartitionAppendFeatures(
             [incomingFeature],
             matches!,
-            "observed",
-            "gid",
-            MetadataV2FieldType.DateTime);
+            new AppendMatchField("observed", MetadataV2FieldType.DateTime),
+            "gid");
 
         adds.Should().BeEmpty();
         updates.Should().ContainSingle();
@@ -252,9 +298,8 @@ public sealed class FeatureServerAppendTests
         var (_, updates) = FeatureServerEndpoints.PartitionAppendFeatures(
             [incomingFeature],
             matches!,
-            "observed",
-            "gid",
-            MetadataV2FieldType.Date);
+            new AppendMatchField("observed", MetadataV2FieldType.Date),
+            "gid");
 
         updates.Should().ContainSingle();
         updates[0].Attributes["gid"].Should().Be(15L);
@@ -337,7 +382,7 @@ public sealed class FeatureServerAppendTests
             reader, AcceptingFilter(resource), resource, 4, [incomingFeature], "observed", CancellationToken.None);
 
         error.Should().BeNull();
-        return FeatureServerEndpoints.PartitionAppendFeatures([incomingFeature], matches!, "observed", "gid", fieldType).Updates;
+        return FeatureServerEndpoints.PartitionAppendFeatures([incomingFeature], matches!, new AppendMatchField("observed", fieldType), "gid").Updates;
     }
 
     [UnitTest]
