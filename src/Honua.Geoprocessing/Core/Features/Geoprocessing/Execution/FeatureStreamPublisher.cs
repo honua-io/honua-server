@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Text;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using NetTopologySuite.Features;
@@ -26,9 +27,14 @@ internal static class FeatureStreamPublisher
         ArgumentNullException.ThrowIfNull(outputRootDirectory);
         ArgumentOutOfRangeException.ThrowIfNegative(inlineThresholdBytes);
         inlineThresholdBytes = Math.Min(inlineThresholdBytes, FeatureStreamArtifact.DefaultInlineThresholdBytes);
-        if (executionContext is ManagedFeatureStreamContext managed)
+        var managed = executionContext as ManagedFeatureStreamContext;
+        var stagingUnavailable = managed is { Store: null } or { Options.Enabled: false };
+        if (managed is not null)
         {
-            inlineThresholdBytes = Math.Min(inlineThresholdBytes, managed.Options.MaxInlineArtifactBytes);
+            // Without staging the output stays inline up to the operator's inline ceiling instead of failing at 1 MiB.
+            inlineThresholdBytes = stagingUnavailable
+                ? managed.Options.MaxInlineArtifactBytes
+                : Math.Min(inlineThresholdBytes, managed.Options.MaxInlineArtifactBytes);
         }
 
         var buffer = new List<(IFeature Feature, string Line)>();
@@ -66,9 +72,9 @@ internal static class FeatureStreamPublisher
                         continue;
                     }
 
-                    if (executionContext is ManagedFeatureStreamContext { Store: null } or ManagedFeatureStreamContext { Options.Enabled: false })
+                    if (stagingUnavailable)
                     {
-                        throw new TransformInputException("Large managed outputs require shared persistent output staging.");
+                        throw StagingRequired(inlineThresholdBytes);
                     }
 
                     spillPath = FeatureStreamArtifact.AllocateSpillPath(outputRootDirectory, operationId, processId);
@@ -122,4 +128,11 @@ internal static class FeatureStreamPublisher
             }
         }
     }
+
+    private static TransformInputException StagingRequired(long inlineCeilingBytes)
+        => new(
+            string.Create(CultureInfo.InvariantCulture,
+                $"The output is larger than the {inlineCeilingBytes / (1024.0 * 1024.0):0.##} MiB that can be returned without output staging. ") +
+            "Enable shared output staging (Geoprocessing__OutputStaging__Enabled=true with " +
+            "Geoprocessing__OutputStaging__Provider=object-storage) to produce larger outputs.");
 }

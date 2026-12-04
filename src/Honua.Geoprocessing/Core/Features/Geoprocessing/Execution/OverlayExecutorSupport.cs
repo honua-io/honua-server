@@ -40,6 +40,34 @@ internal static class OverlayExecutorSupport
         return features;
     }
 
+    // A second layer read from another CRS (a layer stream in its storage CRS, inline GeoJSON in
+    // WGS 84) is moved into the input's SRID before any geometry is compared or combined.
+    public static void AlignToInputSrid(FeatureCollection layer, FeatureCollection input)
+    {
+        var inputSrid = input.Select(feature => feature.Geometry?.SRID ?? 0).FirstOrDefault(srid => srid > 0);
+        if (inputSrid == 0)
+        {
+            return;
+        }
+
+        foreach (var feature in layer)
+        {
+            if (feature.Geometry is not { SRID: > 0 } geometry || geometry.SRID == inputSrid)
+            {
+                continue;
+            }
+
+            if (!ManagedReprojectFastPath.IsManagedFastPath(geometry.SRID, inputSrid))
+            {
+                throw new TransformInputException(
+                    $"the second layer is in SRID {geometry.SRID} and the input in SRID {inputSrid}, a pair this step cannot " +
+                    "transform in process; reproject one layer to the other's SRID first.");
+            }
+
+            feature.Geometry = ManagedGeometryReprojection.Reproject(geometry, geometry.SRID, inputSrid);
+        }
+    }
+
     public static NtsGeometry? UnionGeometry(FeatureCollection features)
     {
         var geometries = features
