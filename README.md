@@ -43,7 +43,7 @@ The bootstrap generates per-install datastore passwords in a private `.env` file
 ```bash
 # Generate these once and keep them: every later start needs the same values.
 HONUA_DB_PASSWORD="$(openssl rand -hex 24)"
-HONUA_ADMIN_PASSWORD="Admin1!$(openssl rand -hex 12)"
+HONUA_ADMIN_PASSWORD='Admin1!'"$(openssl rand -hex 12)"
 HONUA_MASTER_KEY="$(openssl rand -base64 48)"
 HONUA_KEYRING_SECRET="$(openssl rand -base64 48)"
 docker network create honua
@@ -183,7 +183,7 @@ All settings are environment variables. Copy [`.env.example`](.env.example) for 
 ```bash
 ConnectionStrings__DefaultConnection="Host=postgres;Database=honua;Username=postgres;Password=$(openssl rand -hex 24)"
 # 16+ characters with upper case, lower case, a digit and a symbol outside Development.
-HONUA_ADMIN_PASSWORD="Admin1!$(openssl rand -hex 12)"
+HONUA_ADMIN_PASSWORD='Admin1!'"$(openssl rand -hex 12)"
 # Encrypts stored data-connection credentials (>=32 chars). Required outside
 # Development — startup fails without it; in dev, registering a data
 # connection fails until it is set.
