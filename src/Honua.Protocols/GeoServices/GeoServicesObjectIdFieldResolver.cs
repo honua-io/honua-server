@@ -34,6 +34,14 @@ internal static class GeoServicesObjectIdFieldResolver
         return surrogate ?? FindNumericV2Field(resource, "id") ?? FindNumericV2Field(resource, "fid");
     }
 
+    // Edited rows live in the managed feature store, whose key is the declared integer primary id.
+    // Only another object id field is an attribute that has to be matched beside that key.
+    public static MetadataV2Field? ResolveObjectIdAttributeBesideKey(MetadataV2Object resource)
+        => ResolveObjectIdField(resource) is { } field
+           && !field.Name.Equals(resource.FindDeclaredIntegerPrimaryIdField()?.Name, StringComparison.OrdinalIgnoreCase)
+            ? field
+            : null;
+
     private static MetadataV2Field? FindNumericV2Field(MetadataV2Object resource, string fieldName)
         => resource.SchemaFields.FirstOrDefault(field =>
             field.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase) &&

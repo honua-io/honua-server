@@ -1743,7 +1743,7 @@ internal sealed partial class FeatureServerEditsHandler(
 
     // A declared objectid may be a source attribute with a separate storage key.
     private static bool ShouldUseInternalObjectIdFastPath(MetadataV2Object resource)
-        => GeoServicesObjectIdFieldResolver.ResolveObjectIdField(resource) is null;
+        => GeoServicesObjectIdFieldResolver.ResolveObjectIdAttributeBesideKey(resource) is null;
 
     private static bool HasConfirmedStorageObjectId(
         MetadataV2Object resource, MetadataV2StorageBinding? storageBinding)

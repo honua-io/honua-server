@@ -324,20 +324,18 @@ internal sealed partial class FeatureQueryBuilder
         // raw fast paths honor masking just like the materialized-Feature paths.
         var maskedFields = ResolveMaskedFields(query);
 
-        // The public-id attribute name is bound as a parameter on both sides of this
-        // expression (the `-> $n` promotion and the `- $n` key removal), so it is a
-        // jsonb key, not an identifier — gating it on IsValidFieldName silently
-        // un-promoted a prefixed public-id field instead of projecting it.
+        // The public id of a managed-store row is its objectid. A value under the public-id name
+        // in the attribute document is never served. The name is bound as a jsonb key, not an
+        // identifier, so a prefixed public-id field is removed as well.
         if (!string.IsNullOrWhiteSpace(query.PublicIdAttributeName) &&
             IsValidJsonAttributeKey(query.PublicIdAttributeName))
         {
             var fieldParamIndex = paramIndex++;
             parameters.Add(query.PublicIdAttributeName);
-            var fieldParam = $"${fieldParamIndex}";
             var attributesExpr = ApplyMaskRemoval(
-                $"({DatabaseSchema.AttributesColumn} - {fieldParam})", maskedFields, ref paramIndex, parameters);
+                $"({DatabaseSchema.AttributesColumn} - ${fieldParamIndex})", maskedFields, ref paramIndex, parameters);
             return (
-                $"{DatabaseSchema.AttributesColumn} -> {fieldParam}",
+                $"to_jsonb({DatabaseSchema.ObjectIdColumn})",
                 $"{attributesExpr}::text");
         }
 

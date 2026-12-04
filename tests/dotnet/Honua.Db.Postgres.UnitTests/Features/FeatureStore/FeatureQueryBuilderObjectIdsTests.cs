@@ -55,7 +55,7 @@ public sealed class FeatureQueryBuilderObjectIdsTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void BuildObjectIdsQuery_PublicIdProjection_RequiresExplicitOptIn(bool returnPublicIds)
+    public void BuildObjectIdsQuery_WithAPublicIdName_ReturnsTheStoreKey(bool returnPublicIds)
     {
         var pool = new DefaultObjectPoolProvider().Create(new FeatureStoreStringBuilderPooledObjectPolicy());
         var queryBuilder = new FeatureQueryBuilder(pool, new GeometryProcessor());
@@ -65,16 +65,8 @@ public sealed class FeatureQueryBuilderObjectIdsTests
             ReturnPublicObjectIds = returnPublicIds
         });
 
-        if (returnPublicIds)
-        {
-            result.Sql.Should().Contain("SELECT COALESCE((attributes ->> $2)::bigint, objectid) FROM");
-            result.WhereParameters.Should().ContainSingle().Which.Should().Be("source_id");
-        }
-        else
-        {
-            result.Sql.Should().Contain("SELECT objectid FROM");
-            result.WhereParameters.Should().BeEmpty();
-        }
+        result.Sql.Should().Contain("SELECT objectid FROM");
+        result.WhereParameters.Should().BeEmpty();
     }
 
     [Fact]

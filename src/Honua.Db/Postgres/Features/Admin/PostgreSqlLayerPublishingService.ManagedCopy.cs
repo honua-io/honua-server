@@ -81,14 +81,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
         int srid,
         CancellationToken cancellationToken)
     {
-        // Preserve the source identity separately, then make the public primary-ID
-        // attribute agree with the managed writer's physical objectid. This is a new
-        // publication; attachments and relationships must use this explicit mapping.
+        // Keep the source key as the source identity. The public primary id is the store's
+        // physical objectid, which every reader projects, so the attribute document holds no copy.
         var featuresTable = $"{SqlIdentifier.QuoteIdentifier(managedSchema)}.\"features\"";
         var sql = $$"""
             UPDATE {{featuresTable}}
-            SET attributes = COALESCE(attributes, '{}'::jsonb)
-                || jsonb_build_object(@sourceIdentity::text, attributes->@primaryKey::text, @primaryKey::text, objectid)
+            SET attributes = (COALESCE(attributes, '{}'::jsonb) - @primaryKey::text)
+                || jsonb_build_object(@sourceIdentity::text, attributes->@primaryKey::text)
             WHERE layer_id = @layerId;
 
             UPDATE {{LayersTable}}

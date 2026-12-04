@@ -26,7 +26,7 @@ public sealed class FeatureQueryBuilderEncodedFormatTests
     }
 
     [Fact]
-    public void BuildSelectRawGeoJsonQuery_WithPublicIdAttribute_ProjectsIdAndStrippedAttributes()
+    public void BuildSelectRawGeoJsonQuery_WithPublicIdAttribute_ProjectsTheStoreKeyAndStripsTheAttribute()
     {
         var queryBuilder = CreateQueryBuilder();
         var query = new FeatureQuery
@@ -36,14 +36,14 @@ public sealed class FeatureQueryBuilderEncodedFormatTests
 
         var result = queryBuilder.BuildSelectRawGeoJsonQuery(layerId: 1, query: query);
 
-        result.Sql.Should().Contain("attributes -> $2 AS public_id");
+        result.Sql.Should().Contain("to_jsonb(objectid) AS public_id");
         result.Sql.Should().Contain("(attributes - $2)::text AS attributes");
         result.Sql.Should().Contain("ST_AsGeoJSON(");
         result.WhereParameters.Should().Equal("id");
     }
 
     [Fact]
-    public void BuildSelectGeoServicesPointQuery_WithPublicIdAttribute_ProjectsIdAndStrippedAttributes()
+    public void BuildSelectGeoServicesPointQuery_WithPublicIdAttribute_ProjectsTheStoreKeyAndStripsTheAttribute()
     {
         var queryBuilder = CreateQueryBuilder();
         var query = new FeatureQuery
@@ -53,7 +53,7 @@ public sealed class FeatureQueryBuilderEncodedFormatTests
 
         var result = queryBuilder.BuildSelectGeoServicesPointQuery(layerId: 1, query: query);
 
-        result.Sql.Should().Contain("attributes -> $2 AS public_id");
+        result.Sql.Should().Contain("to_jsonb(objectid) AS public_id");
         result.Sql.Should().Contain("(attributes - $2)::text AS attributes");
         result.Sql.Should().Contain("CASE WHEN GeometryType(geometry) = 'POINT' THEN ST_X(geometry) ELSE NULL END AS x");
         result.Sql.Should().Contain("CASE WHEN GeometryType(geometry) = 'POINT' THEN ST_Y(geometry) ELSE NULL END AS y");

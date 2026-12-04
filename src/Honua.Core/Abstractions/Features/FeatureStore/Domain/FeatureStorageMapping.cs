@@ -110,6 +110,9 @@ public sealed record FeatureStorageMapping(
         return mapping;
     }
 
+    // Rows keep their attributes in one JSONB document beside the physical key, as in the managed store.
+    public bool StoresAttributesAsDocument => !string.IsNullOrWhiteSpace(AttributesColumn);
+
     public IReadOnlyList<string> Validate()
     {
         var errors = new List<string>();

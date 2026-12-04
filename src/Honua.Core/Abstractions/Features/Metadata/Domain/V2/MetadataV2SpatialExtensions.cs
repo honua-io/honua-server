@@ -94,6 +94,13 @@ public static class MetadataV2SpatialExtensions
         }
         return null;
     }
+
+    // Only a declared primary id counts: legacy metadata without roles may name a source attribute id or objectid.
+    public static MetadataV2Field? FindDeclaredIntegerPrimaryIdField(this MetadataV2Object resource)
+        => resource.FindPrimaryIdField() is { Type: MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger } field
+           && field.SemanticRoles.Contains("id.primary", StringComparer.OrdinalIgnoreCase)
+            ? field
+            : null;
 }
 
 public readonly record struct MetadataV2TemporalFields(string? StartTimeField, string? EndTimeField, string? TrackIdField);
