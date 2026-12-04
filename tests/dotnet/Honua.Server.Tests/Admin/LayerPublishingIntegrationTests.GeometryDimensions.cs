@@ -14,33 +14,34 @@ public sealed partial class LayerPublishingIntegrationTests
 {
     private const double StoredElevation = 42;
 
-    [IntegrationTheory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [IntegrationTest]
     [Protocol(TestProtocols.Admin, TestProtocols.FeatureServer)]
     [Operation(Operations.Create)]
     [Operation(Operations.Query)]
     [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}")]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
-    public async Task PublishLayer_ZColumnWithoutDimensionFlags_AdvertisesZAndServesIt(bool untypedColumn)
+    public async Task PublishLayer_TypedZColumnWithoutDimensionFlags_AdvertisesZAndServesIt()
     {
-        await ConvertSeedTableToElevatedPointsAsync(untypedColumn ? "geometry" : "geometry(PointZ,4326)");
-        if (untypedColumn)
-        {
-            await _fixture.Postgres.ExecuteDdlUnderLockAsync(
-                $"ALTER TABLE public.{_tableName} ADD CONSTRAINT enforce_srid_geom CHECK (ST_SRID(geom) = 4326)");
-        }
+        await ConvertSeedTableToElevatedPointsAsync("geometry(PointZ,4326)");
 
+        await AssertPublishedLayerAdvertisesZAsync();
+    }
 
-        TrackPublishedLayer(await PublishLayerAsync(ElevatedLayerRequest(editable: false)));
+    [IntegrationTest]
+    [Protocol(TestProtocols.Admin, TestProtocols.FeatureServer)]
+    [Operation(Operations.Create)]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    public async Task PublishLayer_UntypedZColumnWithoutDimensionFlags_AdvertisesZAndServesIt()
+    {
+        await ConvertSeedTableToElevatedPointsAsync("geometry");
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync(
+            $"ALTER TABLE public.{_tableName} ADD CONSTRAINT enforce_srid_geom CHECK (ST_SRID(geom) = 4326)");
 
-        var layer = await ReadLayerDocumentAsync();
-        layer.GetProperty("hasZ").GetBoolean().Should().BeTrue();
-        (await ReadFirstElevationAsync()).Should().Be(StoredElevation);
-        _fixture.GetCurrentV2GraphSnapshot().Graph.Resources
-            .Single(resource => resource.Metadata.Name == $"Elevated {_serviceName}")
-            .Display!.HasZ.Should().BeTrue();
+        await AssertPublishedLayerAdvertisesZAsync();
     }
 
     [IntegrationTest]
@@ -55,14 +56,14 @@ public sealed partial class LayerPublishingIntegrationTests
     public async Task ApplyEdits_GeoServicesClientOnZLayer_KeepsStoredZAndRefusesTwoDimensionalUpdate()
     {
         await ConvertSeedTableToElevatedPointsAsync("geometry(PointZ,4326)");
-        TrackPublishedLayer(await PublishLayerAsync(ElevatedLayerRequest(editable: true)));
+        TrackPublishedLayer(await PublishLayerAsync(ElevatedLayerRequest(ElevatedLayerStorage.EditableCopy)));
 
         // A GeoServices client asks for z only when the layer says it has z.
         var layer = await ReadLayerDocumentAsync();
         var clientAsksForZ = layer.TryGetProperty("hasZ", out var hasZ) && hasZ.GetBoolean();
         layer.TryGetProperty("enableZDefaults", out _).Should().BeFalse(
             "the server refuses z-less geometry instead of inventing an elevation");
-        var feature = await QueryFirstFeatureAsync(clientAsksForZ);
+        var feature = clientAsksForZ ? await QueryFirstFeatureWithZAsync() : await QueryFirstFeatureAsync();
         var objectId = feature.GetProperty("attributes").GetProperty("id").GetInt64();
         var geometry = feature.GetProperty("geometry");
 
@@ -76,7 +77,19 @@ public sealed partial class LayerPublishingIntegrationTests
         (await ReadManagedElevationAsync(objectId)).Should().Be(StoredElevation);
     }
 
-    private PublishLayerRequest ElevatedLayerRequest(bool editable) => new()
+    private async Task AssertPublishedLayerAdvertisesZAsync()
+    {
+        TrackPublishedLayer(await PublishLayerAsync(ElevatedLayerRequest()));
+
+        var layer = await ReadLayerDocumentAsync();
+        layer.GetProperty("hasZ").GetBoolean().Should().BeTrue();
+        (await QueryFirstFeatureWithZAsync()).GetProperty("geometry").GetProperty("z").GetDouble().Should().Be(StoredElevation);
+        _fixture.GetCurrentV2GraphSnapshot().Graph.Resources
+            .Single(resource => resource.Metadata.Name == $"Elevated {_serviceName}")
+            .Display!.HasZ.Should().BeTrue();
+    }
+
+    private PublishLayerRequest ElevatedLayerRequest(ElevatedLayerStorage storage = ElevatedLayerStorage.SourceTable) => new()
     {
         Schema = _schema,
         Table = _tableName,
@@ -86,7 +99,7 @@ public sealed partial class LayerPublishingIntegrationTests
         Srid = 4326,
         PrimaryKey = "id",
         Fields = _idNamePopulationFields,
-        CreateEditableCopy = editable
+        CreateEditableCopy = storage == ElevatedLayerStorage.EditableCopy
     };
 
     private async Task ConvertSeedTableToElevatedPointsAsync(string columnType)
@@ -103,17 +116,18 @@ public sealed partial class LayerPublishingIntegrationTests
         return document.RootElement.Clone();
     }
 
-    private async Task<JsonElement> QueryFirstFeatureAsync(bool returnZ)
+    private Task<JsonElement> QueryFirstFeatureAsync() => QueryFirstFeatureAsync(string.Empty);
+
+    private Task<JsonElement> QueryFirstFeatureWithZAsync() => QueryFirstFeatureAsync("&returnZ=true");
+
+    private async Task<JsonElement> QueryFirstFeatureAsync(string extraParameters)
     {
         var payload = await _client.GetStringAsync(
             $"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}/query?f=json&where=1%3D1&outFields=*"
-            + $"&returnGeometry=true&returnZ={(returnZ ? "true" : "false")}");
+            + $"&returnGeometry=true{extraParameters}");
         using var document = JsonDocument.Parse(payload);
         return document.RootElement.GetProperty("features")[0].Clone();
     }
-
-    private async Task<double> ReadFirstElevationAsync()
-        => (await QueryFirstFeatureAsync(returnZ: true)).GetProperty("geometry").GetProperty("z").GetDouble();
 
     private async Task<JsonElement> ApplyGeometryUpdateAsync(long objectId, string geometry)
     {
@@ -141,5 +155,11 @@ public sealed partial class LayerPublishingIntegrationTests
         command.Parameters.AddWithValue("layerId", _layerId!.Value);
         command.Parameters.AddWithValue("objectId", objectId);
         return await command.ExecuteScalarAsync() is double z ? z : null;
+    }
+
+    private enum ElevatedLayerStorage
+    {
+        SourceTable,
+        EditableCopy,
     }
 }

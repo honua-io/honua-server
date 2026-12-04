@@ -11,7 +11,16 @@ internal sealed partial class PostgreSqlLayerPublishingService
 {
     private const int DimensionSampleRows = 1000;
 
-    private sealed record SourceGeometryColumn(NpgsqlConnection Connection, string Schema, string Table, string? Column);
+    private sealed record SourceGeometryColumn
+    {
+        public required NpgsqlConnection Connection { get; init; }
+
+        public required string Schema { get; init; }
+
+        public required string Table { get; init; }
+
+        public string? Column { get; init; }
+    }
 
     // A layer has z or m exactly when its geometry column does: the column's type modifier when it
     // declares one, otherwise the stored geometries. Only a column with neither keeps the request's flags.
