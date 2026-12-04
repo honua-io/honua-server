@@ -8,9 +8,16 @@ set -eu
 publish_log=$1
 allow_list=$2
 
+if [ ! -s "$publish_log" ]; then
+    echo "Native AOT publish: no publish log at $publish_log to check." >&2
+    exit 1
+fi
+
+allowed=$(mktemp)
+trap 'rm -f "$allowed"' EXIT
+grep -v -e '^#' -e '^[[:space:]]*$' "$allow_list" | sort -u > "$allowed" || true
 reported=$(sed -n "s/.*IL\(2104\|3053\): Assembly '\([^']*\)'.*/\2/p" "$publish_log" | sort -u)
-allowed=$(grep -v -e '^#' -e '^[[:space:]]*$' "$allow_list" | sort -u)
-unlisted=$(printf '%s\n' "$reported" | grep -v -x -F -e "$allowed" | grep -v '^$' || true)
+unlisted=$(printf '%s\n' "$reported" | grep . | comm -23 - "$allowed" || true)
 
 if [ -n "$unlisted" ]; then
     echo "Native AOT publish: these packages report trim or AOT warnings and are not on $allow_list:" >&2
