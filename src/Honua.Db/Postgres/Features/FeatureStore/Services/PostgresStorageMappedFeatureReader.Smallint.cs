@@ -222,10 +222,18 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         {
             // Initialization owns every partial resource until it returns the session.
             // Failures, including cancellation before the verdict, release the full lease.
-            await session.DisposeAsync().ConfigureAwait(false);
-            if (exception is PostgresException postgres)
+            try
             {
-                await ThrowIfSchemaDriftAsync(postgres).ConfigureAwait(false);
+                await session.DisposeQueryAsync().ConfigureAwait(false);
+                if (exception is PostgresException postgres)
+                {
+                    var probe = new SchemaDriftProbe(session.Connection.Connection, session.Connection.Transaction);
+                    await ThrowIfSchemaDriftAsync(postgres, probe, cancellationToken).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                await session.DisposeAsync().ConfigureAwait(false);
             }
 
             throw;

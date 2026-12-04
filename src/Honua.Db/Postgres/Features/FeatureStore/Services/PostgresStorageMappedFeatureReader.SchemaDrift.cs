@@ -25,9 +25,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private static bool IsPossibleSchemaDrift(PostgresException exception)
         => _schemaDriftSqlStates.Contains(exception.SqlState);
 
-    private async Task ThrowIfSchemaDriftAsync(PostgresException exception)
+    // The failed read's own connection, so the check never waits for a second connection slot.
+    private sealed record SchemaDriftProbe(NpgsqlConnection Connection, NpgsqlTransaction? Transaction);
+
+    private async Task ThrowIfSchemaDriftAsync(PostgresException exception, SchemaDriftProbe probe, CancellationToken cancellationToken)
     {
-        if (IsPossibleSchemaDrift(exception) && await DescribeSchemaDriftAsync(exception).ConfigureAwait(false) is { } drift)
+        if (IsPossibleSchemaDrift(exception)
+            && await DescribeSchemaDriftAsync(exception, probe, cancellationToken).ConfigureAwait(false) is { } drift)
         {
             throw drift;
         }
@@ -40,13 +44,20 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                          AND attnum > 0 AND NOT attisdropped)
         """;
 
-    private async Task<SourceSchemaDriftException?> DescribeSchemaDriftAsync(PostgresException exception)
+    // A failed statement aborts an open transaction, so the catalogs can be read only outside one.
+    private async Task<SourceSchemaDriftException?> DescribeSchemaDriftAsync(
+        PostgresException exception, SchemaDriftProbe probe, CancellationToken cancellationToken)
     {
+        if (probe.Transaction is not null || System.Transactions.Transaction.Current is not null)
+        {
+            return null;
+        }
+
         try
         {
-            await using var lease = await OpenConnectionAsync(CancellationToken.None).ConfigureAwait(false);
-            var (sourceExists, geometryExists) = await ReadSourceShapeAsync(lease.Connection).ConfigureAwait(false);
-            string[] drifted = sourceExists ? await DriftedColumnsAsync(lease.Connection, geometryExists).ConfigureAwait(false) : [];
+            var (sourceExists, geometryExists) = await ReadSourceShapeAsync(probe.Connection, cancellationToken).ConfigureAwait(false);
+            var attributes = sourceExists ? await DriftedAttributesAsync(probe.Connection, cancellationToken).ConfigureAwait(false) : [];
+            string[] drifted = geometryExists || !sourceExists ? attributes : [.. attributes, _mapping.GeometryColumn!];
             if (sourceExists && drifted.Length == 0)
             {
                 return null;
@@ -54,7 +65,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
             var layerName = _resource.Metadata.Title ?? _resource.Metadata.Name;
             LogSourceSchemaDrift(_logger, layerName, sourceExists ? string.Join(", ", drifted) : "the whole table");
-            var hidden = await _readSecurity.ResolveMaskedFieldsAsync(_resource, CancellationToken.None).ConfigureAwait(false);
+            var hidden = await _readSecurity.ResolveMaskedFieldsAsync(_resource, cancellationToken).ConfigureAwait(false);
             var visible = drifted.Except(hidden, StringComparer.OrdinalIgnoreCase).ToArray();
             return SourceSchemaDriftException.ForColumns(
                 new SourceSchemaDrift(layerName, visible) { SourceMissing = !sourceExists }, exception);
@@ -65,28 +76,29 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         }
     }
 
-    private async Task<(bool SourceExists, bool GeometryExists)> ReadSourceShapeAsync(NpgsqlConnection connection)
+    private async Task<(bool SourceExists, bool GeometryExists)> ReadSourceShapeAsync(
+        NpgsqlConnection connection, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(SourceShapeSql, connection);
         command.Parameters.AddWithValue("relation", _qualifiedTableName);
         command.Parameters.AddWithValue("geometry", _mapping.GeometryColumn ?? string.Empty);
-        await using var reader = await command.ExecuteReaderAsync(CancellationToken.None).ConfigureAwait(false);
-        await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
         return (reader.GetBoolean(0), string.IsNullOrWhiteSpace(_mapping.GeometryColumn) || reader.GetBoolean(1));
     }
 
-    private async Task<string[]> DriftedColumnsAsync(NpgsqlConnection connection, bool geometryExists)
+    private async Task<string[]> DriftedAttributesAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
     {
         await using var command = SourceRelationColumns.CreateCommand(
             connection, new SourceRelationName(_mapping.SchemaName ?? "public", _mapping.TableName), transaction: null);
-        var current = (await SourceRelationColumns.ReadAsync(command, CancellationToken.None).ConfigureAwait(false))
+        var current = (await SourceRelationColumns.ReadAsync(command, cancellationToken).ConfigureAwait(false))
             .ToDictionary(column => column.Name, column => column.DataType, StringComparer.Ordinal);
-        var attributes = _resource.SchemaFields
+        return _resource.SchemaFields
             .Where(field => field.Type != MetadataV2FieldType.Geometry)
             .Where(field => !current.TryGetValue(field.Name, out var dataType)
                 || TypeFamily(PublishFieldTypePolicy.MapPostgresType(dataType)) != TypeFamily(field.Type))
-            .Select(field => field.Name);
-        return geometryExists ? attributes.ToArray() : [.. attributes, _mapping.GeometryColumn!];
+            .Select(field => field.Name)
+            .ToArray();
     }
 
     [LoggerMessage(

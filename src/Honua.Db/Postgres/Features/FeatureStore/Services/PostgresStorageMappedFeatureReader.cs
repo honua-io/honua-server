@@ -1952,7 +1952,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         }
         catch (PostgresException exception) when (IsPossibleSchemaDrift(exception))
         {
-            await ThrowIfSchemaDriftAsync(exception).ConfigureAwait(false);
+            await ThrowIfSchemaDriftAsync(exception, new SchemaDriftProbe(request.Connection, request.Transaction), cancellationToken)
+                .ConfigureAwait(false);
             throw;
         }
     }
@@ -1967,7 +1968,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         }
         catch (PostgresException exception) when (IsPossibleSchemaDrift(exception))
         {
-            await ThrowIfSchemaDriftAsync(exception).ConfigureAwait(false);
+            await ThrowIfSchemaDriftAsync(exception, new SchemaDriftProbe(request.Connection, request.Transaction), cancellationToken)
+                .ConfigureAwait(false);
             throw;
         }
     }

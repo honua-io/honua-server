@@ -91,7 +91,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         }
         catch (PostgresException exception) when (IsPossibleSchemaDrift(exception))
         {
-            await ThrowIfSchemaDriftAsync(exception).ConfigureAwait(false);
+            await ThrowIfSchemaDriftAsync(exception, new SchemaDriftProbe(batch.Connection!, batch.Transaction), cancellationToken)
+                .ConfigureAwait(false);
             throw;
         }
     }
