@@ -32,11 +32,11 @@ public sealed class SourceSchemaDriftException : Exception
         var message = drift switch
         {
             { SourceMissing: true } =>
-                $"Layer '{drift.LayerName}' cannot be read: its source table no longer exists. An administrator must restore the table or republish the layer.",
+                $"Layer '{drift.LayerName}' cannot be read: its source table no longer exists. An administrator must restore the table or delete the layer.",
             { Columns.Count: 0 } =>
-                $"Layer '{drift.LayerName}' cannot be read: its source table no longer matches the published columns. An administrator must restore the source or republish the layer.",
+                $"Layer '{drift.LayerName}' cannot be read: its source table no longer matches the published columns. An administrator must restore the source or refresh the layer.",
             _ =>
-                $"Layer '{drift.LayerName}' cannot be read: its source table no longer has the published {Describe(drift.Columns)}, or its type changed. An administrator must restore the column or republish the layer.",
+                $"Layer '{drift.LayerName}' cannot be read: its source table no longer has the published {Describe(drift.Columns)}, or its type changed. An administrator must restore the column or refresh the layer.",
         };
         return new SourceSchemaDriftException(message, innerException) { LayerName = drift.LayerName, Columns = drift.Columns };
     }

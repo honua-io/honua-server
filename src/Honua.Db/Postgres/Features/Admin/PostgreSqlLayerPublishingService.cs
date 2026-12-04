@@ -514,10 +514,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                     var existingLayerId = await FindExistingLayerAsync(connection, transaction, schema, effectiveTable, cancellationToken);
                     if (existingLayerId.HasValue)
                     {
-                        throw new LayerPublishingException(
-                            LayerPublishingErrorKind.Conflict,
-                            $"Layer already exists for table '{schema}.{effectiveTable}'.",
-                            existingLayerId);
+                        throw LayerPublishingException.ForPublishedSourceTable($"{schema}.{effectiveTable}", existingLayerId);
                     }
                 }
 

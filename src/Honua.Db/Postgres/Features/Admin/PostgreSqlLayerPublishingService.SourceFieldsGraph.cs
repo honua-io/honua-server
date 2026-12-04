@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Admin;
@@ -60,6 +61,19 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 new MetadataV2GraphChange(graph, updated, snapshot.Etag), sharedMetadataTransaction, cancellationToken)
             .ConfigureAwait(false);
         return mutation.PendingCommitSnapshot;
+    }
+
+    // The catalog rows written in the transaction and the graph change commit together; no change commits the rows alone.
+    private async Task CommitLayerFieldsChangeAsync(
+        NpgsqlTransaction transaction, LayerFieldsChange? change, CancellationToken cancellationToken)
+    {
+        var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
+            .ConfigureAwait(false);
+        var snapshot = change is null ? null : await RetryMetadataGraphConflictAsync(
+                () => SyncLayerFieldsIntoV2GraphAsync(change, sharedMetadataTransaction, cancellationToken))
+            .ConfigureAwait(false);
+        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+        await NotifyMetadataTransactionCommittedAsync(snapshot, cancellationToken).ConfigureAwait(false);
     }
 
     internal static Dictionary<string, int> SelectChangedResources(

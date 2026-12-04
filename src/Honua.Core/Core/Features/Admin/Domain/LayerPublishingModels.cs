@@ -339,4 +339,14 @@ public sealed class LayerPublishingException : Exception
         ErrorKind = errorKind;
         LayerId = layerId;
     }
+
+    // One source table backs one layer, so publishing it again points the caller at the layer that already reads it.
+    public static LayerPublishingException ForPublishedSourceTable(string qualifiedTable, int? existingLayerId)
+        => new(
+            LayerPublishingErrorKind.Conflict,
+            existingLayerId is { } layerId
+                ? $"Layer {layerId} already publishes '{qualifiedTable}'. Refresh it to pick up source changes "
+                    + $"(POST /api/v1/admin/connections/{{id}}/layers/{layerId}/features/refresh) or delete it to publish again."
+                : $"Layer already exists for table '{qualifiedTable}'.",
+            existingLayerId);
 }
