@@ -35,6 +35,16 @@ internal static class ProblemDetailsHelpers
     public static ProblemDetailsResponse CreateAdminProblemDetails(HttpContext context, int statusCode, string title, string detail)
         => CreateProblemDetails(AdminType, statusCode, title, detail, BuildInstance(context), context);
 
+    public static IResult ToResult(ProblemDetailsResponse problem)
+    {
+        ArgumentNullException.ThrowIfNull(problem);
+        return Results.Json(
+            problem,
+            ProblemJsonContext.Default.ProblemDetailsResponse,
+            statusCode: problem.Status,
+            contentType: ContentType);
+    }
+
     public static IResult CreateAdminProblem(int statusCode, string title, string detail, string? instance = null)
         => CreateProblem(AdminType, statusCode, title, detail, instance);
 

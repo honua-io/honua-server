@@ -376,6 +376,24 @@ internal static partial class FeatureServerEndpoints
         return false;
     }
 
+    // GeoServices clients send a boolean as true/false or 1/0, as JSON or as text; all spell the same key.
+    private static string? NormalizeBooleanMatchKey(object value)
+    {
+        var text = value is JsonElement element ? element.ValueKind switch
+        {
+            JsonValueKind.True => "true",
+            JsonValueKind.False => "false",
+            JsonValueKind.String => element.GetString(),
+            _ => element.GetRawText(),
+        } : Convert.ToString(value, CultureInfo.InvariantCulture);
+        return text?.Trim().ToLowerInvariant() switch
+        {
+            "true" or "1" => "true",
+            "false" or "0" => "false",
+            _ => text,
+        };
+    }
+
     private static string? NormalizeAppendMatchKey(object? value, MetadataV2FieldType fieldType)
     {
         if (value is null)
@@ -386,6 +404,11 @@ internal static partial class FeatureServerEndpoints
         if (fieldType == MetadataV2FieldType.Decimal)
         {
             return NormalizeDecimalMatchKey(value);
+        }
+
+        if (fieldType == MetadataV2FieldType.Boolean)
+        {
+            return NormalizeBooleanMatchKey(value);
         }
 
         if (fieldType is MetadataV2FieldType.DateTime or MetadataV2FieldType.Date or MetadataV2FieldType.TimestampOffset)

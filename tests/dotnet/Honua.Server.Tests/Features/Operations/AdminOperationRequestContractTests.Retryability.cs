@@ -20,6 +20,7 @@ public sealed partial class AdminOperationRequestContractTests
     [InlineData(HttpStatusCode.ServiceUnavailable, "true", 5)]
     [InlineData(HttpStatusCode.TooManyRequests, "true", 15)]
     [InlineData(HttpStatusCode.ServiceUnavailable, "false", null)]
+    [InlineData(HttpStatusCode.UnprocessableEntity, "false", null)]
     public async Task ConnectImportExecutor_RetryableHeaders_PropagateToHandleAndCallerResponse(
         HttpStatusCode statusCode,
         string retryable,
