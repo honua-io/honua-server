@@ -54,7 +54,6 @@ public sealed class GrpcEditAttributeRoundTripTests : IDisposable
         ["time as interval"] = new("clock", new TimeSpan(5, 6, 7), "05:06:07"),
         ["uuid"] = new("uid", Guid.Parse("7d9f4c1e-2b3a-4c5d-8e9f-0a1b2c3d4e5f"), "7d9f4c1e-2b3a-4c5d-8e9f-0a1b2c3d4e5f"),
         ["bytes"] = new("blob", new byte[] { 0, 1, 255 }, new byte[] { 0, 1, 255 }),
-        ["json string"] = new("doc", JsonDocumentText("\"plain\""), "plain"),
     };
 
     public static TheoryData<string> CaseNames() => [.. Cases.Keys];
@@ -79,6 +78,80 @@ public sealed class GrpcEditAttributeRoundTripTests : IDisposable
     }
 
     private static JsonElement JsonDocumentText(string json) => JsonElement.Parse(json);
+
+    public static TheoryData<string> JsonTexts() =>
+        ["{\"a\":1,\"b\":[true,null]}", "[1,\"x\"]", "\"plain\"", "\"[]\"", "1.10", "12345678901234567890.5", "false", "null"];
+
+    [UnitTheory]
+    [MemberData(nameof(JsonTexts))]
+    [Endpoint(Endpoint)]
+    public async Task ApplyEdits_JsonValueAsReadOverGrpc_IsWrittenBackUnchanged(string json)
+    {
+        var read = GrpcConversionHelpers.ToProtoFeature(
+            Feature.Create(StoredId, null, ImmutableDictionary<string, object?>.Empty.Add("doc", JsonDocumentText(json))),
+            includeGeometry: false,
+            fields: TypedResource().SchemaFields);
+        read.Attributes["doc"].JsonValue.Should().Be(json);
+        var update = new Proto.Feature { Id = StoredId, Attributes = { ["doc"] = read.Attributes["doc"] } };
+
+        var response = await Harness().Service.ApplyEdits(Atomic(updates: [update]), Context());
+
+        response.UpdateResults.Should().ContainSingle().Which.Success.Should().BeTrue();
+        var written = _written.Should().ContainSingle().Which.Updates.Should().ContainSingle().Which.Attributes["doc"];
+        JsonSerializer.Serialize(written).Should().Be(json);
+    }
+
+    [UnitTest]
+    public void ToProtoFeature_JsonFieldHeldAsObjects_IsReadAsOneJsonValue()
+    {
+        var stored = new Dictionary<string, object?>
+        {
+            ["a"] = 1L,
+            ["b"] = new object?[] { true, null, 1.5, "x" },
+            ["at"] = new DateTime(2026, 12, 4, 0, 0, 0, DateTimeKind.Utc),
+            ["raw"] = new byte[] { 1, 2 },
+        };
+
+        var read = GrpcConversionHelpers.ToProtoFeature(
+            Feature.Create(StoredId, null, ImmutableDictionary<string, object?>.Empty.Add("doc", stored)),
+            includeGeometry: false,
+            fields: TypedResource().SchemaFields);
+
+        read.Attributes["doc"].JsonValue.Should().Be("{\"a\":1,\"b\":[true,null,1.5,\"x\"],\"at\":\"2026-12-04T00:00:00Z\",\"raw\":\"AQI=\"}");
+    }
+
+    [UnitTest]
+    [Endpoint(Endpoint)]
+    public async Task ApplyEdits_JsonValueThatIsNotOneJsonValue_FailsOnlyItsRow()
+    {
+        var invalid = Add("doc", new Proto.AttributeValue { JsonValue = "{\"a\":1} 2" });
+
+        var response = await Harness().Service.ApplyEdits(PerRow(adds: [Valid("first"), invalid]), Context());
+
+        response.AddResults.Select(static result => result.Success).Should().Equal(true, false);
+        response.AddResults[1].Error.Message.Should().Contain("'doc'");
+    }
+
+    [UnitTest]
+    [Endpoint(Endpoint)]
+    public async Task ApplyEdits_JsonValueForANonJsonField_IsRefusedBeforeWrites()
+    {
+        var exception = await CallAsync(Atomic(adds: [Add("label", new Proto.AttributeValue { JsonValue = "\"text\"" })]));
+
+        exception!.StatusCode.Should().Be(StatusCode.FailedPrecondition);
+        exception.Status.Detail.Should().Contain("'label'");
+        _written.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    [Endpoint(Endpoint)]
+    public async Task ApplyEdits_StringValueForAJsonField_IsStillStoredAsAJsonString()
+    {
+        var response = await Harness().Service.ApplyEdits(Atomic(adds: [Add("doc", new Proto.AttributeValue { StringValue = "plain" })]), Context());
+
+        response.AddResults.Should().ContainSingle().Which.Success.Should().BeTrue();
+        JsonSerializer.Serialize(_written.Should().ContainSingle().Which.Creates.Single().Attributes["doc"]).Should().Be("\"plain\"");
+    }
 
     [UnitTheory]
     [InlineData("at")]
