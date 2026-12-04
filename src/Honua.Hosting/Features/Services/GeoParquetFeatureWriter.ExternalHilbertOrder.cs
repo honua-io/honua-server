@@ -34,7 +34,7 @@ public static partial class GeoParquetFeatureWriter
                 if (EstimateFeatureBytes(feature, encoding.Resource.SchemaFields.Count + 6)
                     > Math.Min(encoding.Limits.MaxEstimatedBatchBytes, encoding.Limits.MaxEstimatedInputBytes))
                 {
-                    throw new GeoParquetLimitExceededException();
+                    throw new GeoParquetLimitExceededException(RowLimitBreach(encoding.Limits));
                 }
                 var envelope = EnvelopeFor(feature);
                 if (HasFiniteEnvelope(envelope))

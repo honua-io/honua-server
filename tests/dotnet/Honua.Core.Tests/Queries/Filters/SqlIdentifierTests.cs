@@ -53,4 +53,33 @@ public sealed class SqlIdentifierTests
         Assert.False(SqlIdentifier.IsUnicodeIdentifier(new string('名', 22)));
         Assert.True(SqlIdentifier.HasUnicodeIdentifierShape(new string('名', 22)));
     }
+
+    [UnitTheory]
+    [InlineData("Zip Code")]
+    [InlineData("2020_pop")]
+    [InlineData("pop-density")]
+    [InlineData("Pop.2020")]
+    [InlineData("x\"; DROP TABLE parcels; --")]
+    public void IsQuotableIdentifier_AcceptsAnyStoredColumnName(string identifier)
+        => Assert.True(SqlIdentifier.IsQuotableIdentifier(identifier));
+
+    [UnitTheory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("field\n")]
+    [InlineData("nul\0")]
+    public void IsQuotableIdentifier_RejectsEmptyAndControlCharacters(string? identifier)
+        => Assert.False(SqlIdentifier.IsQuotableIdentifier(identifier));
+
+    [UnitTheory]
+    [InlineData("Zip Code", "Zip_Code")]
+    [InlineData("2020_pop", "_2020_pop")]
+    [InlineData("pop-density", "pop_density")]
+    [InlineData("Pop.2020", "Pop_2020")]
+    [InlineData("名 前", "名_前")]
+    public void ToUnicodeIdentifier_MapsColumnNamesOntoIdentifiers(string column, string expected)
+    {
+        Assert.Equal(expected, SqlIdentifier.ToUnicodeIdentifier(column));
+        Assert.True(SqlIdentifier.HasUnicodeIdentifierShape(expected));
+    }
 }

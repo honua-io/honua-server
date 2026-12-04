@@ -155,12 +155,10 @@ internal sealed partial class OperationHumanApprovalAuthority(
             || capability.ExpiresAt > human.ExpiresAt
             || (target.ExpiresAt is { } targetExpiry && capability.ExpiresAt > targetExpiry))
             throw new HumanApprovalRequiredException();
-        var approverIsRequester = IsSameActor(target.RequestedBy, human.ActorId);
-        if (approverIsRequester && !IsSelfApprovalAllowed()) throw new SecondApproverRequiredException();
         return new VerifiedHumanDecision
         {
             ActorId = human.ActorId,
-            ApproverIsRequester = approverIsRequester,
+            ApproverIsRequester = ResolveApproverIsRequester(target.RequestedBy, human.ActorId),
             SessionReference = human.SessionReference,
             Channel = human.Channel,
             CapabilityReference = Hash(Encoding.UTF8.GetBytes(capability.Nonce)),
@@ -187,6 +185,17 @@ internal sealed partial class OperationHumanApprovalAuthority(
             }, cancellationToken).ConfigureAwait(false);
             throw;
         }
+    }
+
+    private bool ResolveApproverIsRequester(string? requestedBy, string approverActorId)
+    {
+        var approverIsRequester = IsSameActor(requestedBy, approverActorId);
+        if (approverIsRequester && !IsSelfApprovalAllowed())
+        {
+            throw new SecondApproverRequiredException();
+        }
+
+        return approverIsRequester;
     }
 
     // The rule is one human yes, so a person may approve what they requested; two-person control is an operator opt-in.
