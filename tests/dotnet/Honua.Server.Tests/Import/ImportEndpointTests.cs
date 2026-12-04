@@ -528,7 +528,7 @@ public class ImportEndpointTests : IAsyncLifetime
         fileContent.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data")
         {
             Name = "file",
-            FileName = "test.txt"
+            FileName = "test.mif"
         };
         content.Add(fileContent);
 
