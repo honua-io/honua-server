@@ -110,6 +110,8 @@ internal sealed partial class StreamingFileImportService
                 var repairTally = new GeometryRepairTally();
                 var unreadableFeatures = new UnreadableSourceFeatures(_limits);
                 var startTime = DateTimeOffset.UtcNow;
+                var sourceRows = 0;
+                var batchSourceRows = new List<int>(_limits.BatchSize);
 
                 // Stream features based on format
                 if (format == SupportedFileFormat.Shapefile && shapefileScratch == null)
@@ -162,6 +164,7 @@ internal sealed partial class StreamingFileImportService
                     }
 
                     ObserveHiddenSourceProperties(feature, hiddenSourceWarnings, format);
+                    batchSourceRows.Add(++sourceRows + unreadableFeatures.Count);
                     batch.Add(feature);
                     ObserveTypedColumns(typedColumnInference, feature);
 
@@ -182,13 +185,16 @@ internal sealed partial class StreamingFileImportService
                             RepairTally = repairTally,
                             DirectGuard = directGuard,
                             FirstFeature = totalImported + totalFailed + 1,
-                            RequestedDatumSelection = requestedDatumSelection
+                            RequestedDatumSelection = requestedDatumSelection,
+                            RowRecorder = request.RowRecorder,
+                            SourceRows = batchSourceRows
                         }, cancellationToken);
 
                         totalImported += imported;
                         totalFailed += failed;
                         batchesCommitted++;
                         batch.Clear();
+                        batchSourceRows.Clear();
 
                         // Report progress
                         progress?.Report(new ImportProgress
@@ -236,7 +242,9 @@ internal sealed partial class StreamingFileImportService
                         RepairTally = repairTally,
                         DirectGuard = directGuard,
                         FirstFeature = totalImported + totalFailed + 1,
-                        RequestedDatumSelection = requestedDatumSelection
+                        RequestedDatumSelection = requestedDatumSelection,
+                        RowRecorder = request.RowRecorder,
+                        SourceRows = batchSourceRows
                     }, cancellationToken);
 
                     totalImported += imported;
@@ -254,6 +262,7 @@ internal sealed partial class StreamingFileImportService
                 // the staging dataset is complete enough to replace an existing target.
                 totalFailed += wktGeometryDiagnostics?.UnparseableRecords ?? 0;
                 totalFailed += unreadableFeatures.Count;
+                ReportReaderRows(request, sourceRows, unreadableFeatures.Count + (wktGeometryDiagnostics?.UnparseableRecords ?? 0));
 
                 if (loadMode == ImportLoadMode.CreateOnly && csvGeometryDiagnostics is not null)
                 {

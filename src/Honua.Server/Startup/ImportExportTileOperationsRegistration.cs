@@ -13,6 +13,7 @@ using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Server.Features.Admin.TileOperations;
+using Honua.Server.Features.Import.Reports;
 using Honua.Io.Export;
 using Honua.Import;
 using Honua.Migration;
@@ -40,6 +41,7 @@ internal static class ImportExportTileOperationsRegistration
             sp.GetService<Npgsql.NpgsqlDataSource>() is not null
                 ? sp.GetRequiredService<Honua.Server.Features.Infrastructure.Progress.PostgresUniversalProgressStore>()
                 : new UniversalProgressStore());
+        services.AddImportReports();
         services.AddHostedService<ImportRecoveryCompositionCheck>();
 
         services.Configure<FileUploadOptions>(

@@ -83,6 +83,12 @@ public static partial class EndpointRegistry
         new("DELETE", "/api/v1/admin/import/limits"),
         new("PATCH", "/api/v1/admin/import/limits"),
         new("POST", "/api/v1/admin/import/scan"),
+        new("GET", "/api/v1/admin/import/reports"),
+        new("GET", "/api/v1/admin/import/reports/{reportId}"),
+        new("GET", "/api/v1/admin/import/reports/{reportId}/rows"),
+        new("GET", "/api/v1/admin/import/reports/{reportId}/rejected-rows"),
+        new("POST", "/api/v1/admin/import/reports/{reportId}/acknowledge"),
+        new("GET", "/api/v1/admin/import/attention"),
 
         // v1 admin ArcGIS migration evidence endpoints
         new("GET", "/api/v1/admin/import/geoservices-rest/migrations"),

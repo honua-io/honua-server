@@ -16,6 +16,7 @@ using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Geometries;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Import.Reports;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.Migration.Services;
@@ -45,6 +46,8 @@ internal sealed partial class StreamingFileImportService
         public DirectImportGuard? DirectGuard { get; init; }
         public long FirstFeature { get; init; } = 1;
         public DatumTransformationSelection? RequestedDatumSelection { get; init; }
+        public ImportReportRecorder? RowRecorder { get; init; }
+        public List<int> SourceRows { get; init; } = [];
     }
 
     private sealed record ImportBatchWriteRequest
@@ -59,6 +62,9 @@ internal sealed partial class StreamingFileImportService
         public ImportLoadMode LoadMode { get; init; }
         public required IReadOnlyList<string> KeyColumns { get; init; }
         public string? DatumPipeline { get; init; }
+        public ImportReportRecorder? RowRecorder { get; init; }
+        public List<int> SourceRows { get; init; } = [];
+        public HashSet<int> UnwrittenRows { get; } = [];
     }
 
     private string? ResolveBatchDatumPipeline(ImportBatchRequest batch)
@@ -112,7 +118,9 @@ internal sealed partial class StreamingFileImportService
             TargetSrid = batch.TargetSrid,
             LoadMode = batch.LoadMode,
             KeyColumns = batch.KeyColumns,
-            DatumPipeline = datumPipeline
+            DatumPipeline = datumPipeline,
+            RowRecorder = batch.RowRecorder,
+            SourceRows = batch.SourceRows
         };
         var useSavepoints = transaction is not null && _limits.ContinueOnError;
         try
@@ -163,6 +171,7 @@ internal sealed partial class StreamingFileImportService
             throw;
         }
 
+        await RecordGateOutcomesAsync(writeBatch, cancellationToken);
         activity?.SetTag("import.imported_count", imported);
         activity?.SetTag("import.failed_count", failed);
 
@@ -408,6 +417,7 @@ internal sealed partial class StreamingFileImportService
                 }
                 ImportLog.FeatureInsertFailed(_logger, ex, batch.TableName);
                 failed++;
+                await RecordWriteFailureAsync(batch, row, ex);
                 if (!_limits.ContinueOnError)
                 {
                     throw;
@@ -453,10 +463,11 @@ internal sealed partial class StreamingFileImportService
     {
         if (feature.Geometry == null)
         {
-            return new WkbGateResult(null, false);
+            return new WkbGateResult(null, null);
         }
 
         var geometry = feature.Geometry;
+        GateIssue? repairIssue = null;
 
         // Hard memory guard: reject oversized geometries on vertex/ring count BEFORE
         // materializing coordinate arrays or writing WKB. A single island-scale multipolygon can
@@ -470,7 +481,7 @@ internal sealed partial class StreamingFileImportService
             if (_limits.SkipInvalidGeometry)
             {
                 ImportLog.GeometryTooLargeSkipped(_logger, sizeResult.Message ?? "Geometry exceeds import size limit.");
-                return WkbGateResult.Skip(repairTally);
+                return WkbGateResult.Skip(repairTally, TooLarge(sizeResult.Message));
             }
 
             throw new ImportGeometryTooLargeException(sizeResult.Message ?? "Geometry exceeds import size limit.");
@@ -485,7 +496,7 @@ internal sealed partial class StreamingFileImportService
         {
             if (_limits.SkipInvalidGeometry)
             {
-                return WkbGateResult.Skip(repairTally);
+                return WkbGateResult.Skip(repairTally, GateIssue.Rejected(ImportRowCategories.InvalidGeometry, validationError));
             }
 
             throw new InvalidOperationException($"Geometry validation failed: {validationError}");
@@ -516,7 +527,8 @@ internal sealed partial class StreamingFileImportService
                     if (_limits.SkipInvalidGeometry)
                     {
                         ImportLog.GeometryInvalidSkipped(_logger);
-                        return WkbGateResult.Skip(repairTally);
+                        return WkbGateResult.Skip(repairTally, GateIssue.Rejected(
+                            ImportRowCategories.InvalidGeometry, GateReasons.InvalidTopology));
                     }
 
                     throw new InvalidOperationException(
@@ -534,7 +546,7 @@ internal sealed partial class StreamingFileImportService
                     if (_limits.SkipInvalidGeometry)
                     {
                         ImportLog.GeometryRepairFailedSkipped(_logger, ex);
-                        return WkbGateResult.Skip(repairTally);
+                        return WkbGateResult.Skip(repairTally, Unrepairable);
                     }
 
                     throw new InvalidOperationException("Geometry repair failed.", ex);
@@ -545,7 +557,7 @@ internal sealed partial class StreamingFileImportService
                     if (_limits.SkipInvalidGeometry)
                     {
                         ImportLog.GeometryRepairEmptySkipped(_logger);
-                        return WkbGateResult.Skip(repairTally);
+                        return WkbGateResult.Skip(repairTally, Unrepairable);
                     }
 
                     throw new InvalidOperationException("Geometry repair produced an empty geometry.");
@@ -559,7 +571,7 @@ internal sealed partial class StreamingFileImportService
                     if (_limits.SkipInvalidGeometry)
                     {
                         ImportLog.GeometryInvalidSkipped(_logger);
-                        return WkbGateResult.Skip(repairTally);
+                        return WkbGateResult.Skip(repairTally, Unrepairable);
                     }
 
                     throw new InvalidOperationException(
@@ -576,12 +588,13 @@ internal sealed partial class StreamingFileImportService
 
                 geometry = repaired;
                 repairTally.Repaired++;
+                repairIssue = GateIssue.Repaired;
             }
         }
 
         if (FitToTargetRange(geometry, repairTally, ImportTargetRange.For(feature, targetSrid)) is not { } inRange)
         {
-            return new WkbGateResult(null, true);
+            return new WkbGateResult(null, OutsideTargetRange);
         }
 
         // Fitting can split a shape at the antimeridian and add clipping vertices, so the size guard runs again.
@@ -620,7 +633,7 @@ internal sealed partial class StreamingFileImportService
                 ImportLog.GeometryTooLargeSkipped(
                     _logger,
                     $"Geometry WKB size ({wkb.Length:N0} bytes) exceeds maximum allowed ({_limits.MaxWkbSize:N0} bytes).");
-                return WkbGateResult.Skip(repairTally);
+                return WkbGateResult.Skip(repairTally, TooLarge(null));
             }
 
             throw new ImportGeometryTooLargeException(
@@ -631,9 +644,10 @@ internal sealed partial class StreamingFileImportService
         if (feature is RepairedSourceGeometryFeature)
         {
             repairTally.Repaired++;
+            repairIssue = GateIssue.Repaired;
         }
 
-        return new WkbGateResult(wkb, false);
+        return new WkbGateResult(wkb, repairIssue);
     }
 
     // A skip when a geometry derived from the source breaks the vertex or ring limit and rows may be skipped; throws otherwise.
@@ -655,7 +669,7 @@ internal sealed partial class StreamingFileImportService
         }
 
         ImportLog.GeometryTooLargeSkipped(_logger, message);
-        return WkbGateResult.Skip(repairTally);
+        return WkbGateResult.Skip(repairTally, TooLarge(message));
     }
 
     // The geometry fitted to the target projection's range; null when nothing of it can be represented and the row is skipped.
@@ -694,12 +708,21 @@ internal sealed partial class StreamingFileImportService
         return new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: hasZ, emitM: hasM);
     }
 
-    private readonly record struct WkbGateResult(byte[]? Wkb, bool Skipped)
+    private static readonly GateIssue Unrepairable = GateIssue.Rejected(ImportRowCategories.InvalidGeometry, GateReasons.Unrepairable);
+
+    private static readonly GateIssue OutsideTargetRange = GateIssue.Rejected(ImportRowCategories.CoordinateOutOfRange, GateReasons.OutsideTargetRange);
+
+    private static GateIssue TooLarge(string? sizeMessage)
+        => GateIssue.Rejected(ImportRowCategories.GeometryTooLarge, sizeMessage ?? GateReasons.TooLarge);
+
+    private readonly record struct WkbGateResult(byte[]? Wkb, GateIssue? Issue)
     {
-        public static WkbGateResult Skip(GeometryRepairTally repairTally)
+        public bool Skipped => Issue?.Action == ImportRowActions.Rejected;
+
+        public static WkbGateResult Skip(GeometryRepairTally repairTally, GateIssue issue)
         {
             repairTally.SkippedInvalid++;
-            return new WkbGateResult(null, true);
+            return new WkbGateResult(null, issue);
         }
     }
 }
