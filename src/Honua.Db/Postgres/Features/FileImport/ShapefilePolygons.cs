@@ -1,22 +1,26 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.FileImport.Services;
 using NetTopologySuite.Algorithm;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Geometries.Utilities;
+using NetTopologySuite.Index.Strtree;
 using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 
 namespace Honua.Db.Postgres.Features.FileImport;
 
 // A shapefile marks a ring's role only by its orientation: clockwise rings are shells, counter-clockwise rings
 // are holes, in any order. Polygons are assembled from the record's own rings: each hole goes to the smallest
-// shell that covers it, a hole crossing a shell stays with that shell, and a counter-clockwise ring outside every
+// shell that covers it, a hole whose interior overlaps a shell stays with that shell, and a counter-clockwise ring outside every
 // shell is a shell written the wrong way round. The library's own reading is kept when valid, since a misassigned
 // hole always leaves it invalid. A valid assembly is stored as read; anything else is repaired by
 // the geometry fixer, the same structure rule the rest of file import uses, and reported as repaired.
 internal static class ShapefilePolygons
 {
+    private const string InteriorsOverlap = "T********";
+
     public static IFeature Normalize(IFeature feature, Func<IReadOnlyList<Coordinate[]>> sourceRings)
     {
         if (feature.Geometry is not (Polygon or MultiPolygon) || feature.Geometry.IsEmpty)
@@ -34,6 +38,11 @@ internal static class ShapefilePolygons
         var (assembled, asWritten) = rings.Count > 0
             ? Assemble(rings, feature.Geometry)
             : (feature.Geometry, false);
+        if (assembled.IsEmpty)
+        {
+            return UnreadableSourceFeature.Unplaced("every ring of the shape has fewer than 4 points");
+        }
+
         if (asWritten && assembled.IsValid)
         {
             feature.Geometry = assembled;
@@ -77,20 +86,25 @@ internal static class ShapefilePolygons
             }
         }
 
-        AssignHoles(shells, holes);
+        asWritten &= AssignHoles(shells, holes);
         var polygons = shells.Select(shell => shell.ToPolygon()).ToArray();
         NtsGeometry assembled = factory.CreateMultiPolygon(polygons);
         assembled.SRID = read.SRID;
         return (assembled, asWritten);
     }
 
-    private static void AssignHoles(List<ShellRing> shells, List<LinearRing> holes)
+    // Returns whether every counter-clockwise ring found a shell, so no ring had to change its role.
+    private static bool AssignHoles(List<ShellRing> shells, List<LinearRing> holes)
     {
+        var index = new STRtree<ShellRing>();
+        shells.ForEach(shell => index.Insert(shell.Area.EnvelopeInternal, shell));
         var outsideEveryShell = new List<LinearRing>();
         foreach (var hole in holes)
         {
-            var owner = SmallestShell(shells, shell => shell.Area.Covers(hole))
-                ?? SmallestShell(shells, shell => shell.Area.Intersects(hole));
+            var candidates = index.Query(hole.EnvelopeInternal);
+            var holeArea = hole.Factory.CreatePolygon(hole);
+            var owner = SmallestShell(candidates, shell => shell.Area.Covers(hole))
+                ?? SmallestShell(candidates, shell => shell.Area.Relate(holeArea, InteriorsOverlap));
             if (owner is null)
             {
                 outsideEveryShell.Add(hole);
@@ -102,9 +116,10 @@ internal static class ShapefilePolygons
         }
 
         shells.AddRange(outsideEveryShell.Select(ring => new ShellRing(ring)));
+        return outsideEveryShell.Count == 0;
     }
 
-    private static ShellRing? SmallestShell(List<ShellRing> shells, Func<ShellRing, bool> holds)
+    private static ShellRing? SmallestShell(IEnumerable<ShellRing> shells, Func<ShellRing, bool> holds)
         => shells.Where(holds).MinBy(shell => shell.Area.Area);
 
     private static NtsGeometry ShellsCounterClockwise(NtsGeometry geometry)

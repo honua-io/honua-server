@@ -53,6 +53,34 @@ public sealed class ShapefileRingRoleTests
 
     [UnitTest]
     [Operation(Operations.Import)]
+    public async Task ReadShapefile_CounterClockwiseRingTouchingAShellFromOutside_IsKeptAsItsOwnPart()
+    {
+        var shapefile = new ShapefileTestFiles { ShapeType = 5 };
+        shapefile.Shapes.Add(ShapefileTestFiles.PolygonRecord([Shell(0, 0, 10), Hole(10, 10, 5)]));
+        shapefile.Rows.Add(["corner"]);
+
+        var feature = (await shapefile.ReadFeaturesAsync()).Should().ContainSingle().Subject;
+
+        feature.Should().BeOfType<RepairedSourceGeometryFeature>();
+        feature.Geometry!.IsValid.Should().BeTrue();
+        feature.Geometry.Area.Should().BeApproximately(125, 1e-9);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public async Task ReadShapefile_EveryRingShorterThanFourPoints_IsAnUnreadableRowWithAReason()
+    {
+        var shapefile = new ShapefileTestFiles { ShapeType = 5 };
+        shapefile.Shapes.Add(ShapefileTestFiles.PolygonRecord([(0, 0), (0, 10), (0, 0)]));
+        shapefile.Rows.Add(["sliver"]);
+
+        var feature = (await shapefile.ReadFeaturesAsync()).Should().ContainSingle().Subject;
+
+        feature.Should().BeOfType<UnreadableSourceFeature>().Which.Reason.Should().Contain("fewer than 4 points");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
     public async Task ReadShapefile_LakeWithIslandInEveryRingOrder_MatchesTheGeoJsonReading()
     {
         const string lakeWithIsland = """
