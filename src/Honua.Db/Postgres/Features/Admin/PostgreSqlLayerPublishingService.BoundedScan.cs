@@ -60,6 +60,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
         public required TablePublishValidationRequest Request { get; init; }
 
         public required List<TablePublishValidationCheck> Checks { get; init; }
+
+        public string? PrimaryKeyName { get; init; }
     }
 
     private async Task AddSourceKeyCheckAsync(
@@ -115,6 +117,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var request = inspection.Request;
         var family = request.ManagedStore ? null : MixedGeometryFamily(request.GeometryType);
         AddGeometryHealthChecks(health, inspection.Checks, request.AllowEmptyTable);
+        await AddInvalidGeometryCheckAsync(inspection, health, cancellationToken).ConfigureAwait(false);
         SelectGeometryFamily(health, inspection.Checks, family);
         AddUnsampledFamilyFilter(inspection, sampledRows, family);
         return health;
