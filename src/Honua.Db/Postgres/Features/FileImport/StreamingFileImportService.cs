@@ -848,15 +848,6 @@ internal sealed partial class StreamingFileImportService : IFileImportService
         }
     }
 
-    private static string? PostgresFailureCode(Npgsql.PostgresException exception) => exception.SqlState switch
-    {
-        _ when ImportTargetDependencies.IsFailure(exception) => ImportTargetDependencies.Code,
-        "HN409" => ImportTableOwnershipException.Code,
-        "2200H" => ImportValidationErrorCodes.IdLimitReached,
-        "23505" => ImportValidationErrorCodes.DuplicateKey,
-        _ => null,
-    };
-
     private static string DescribePostgresError(string? sqlState) => sqlState switch
     {
         "42P01" => "a required staging table was not available",
