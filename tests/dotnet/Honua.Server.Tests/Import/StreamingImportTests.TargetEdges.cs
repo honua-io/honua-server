@@ -2,11 +2,13 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
-using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Import;
 
@@ -53,20 +55,35 @@ public partial class StreamingImportTests
     public async Task CancelImportJob_AfterTheJobFinished_AnswersConflictWithItsFinalStatus()
     {
         var logical = $"cancel_done_{Guid.NewGuid():N}"[..24];
-        using var upload = PointsUpload(logical, ["a"]);
-        upload.Add(new StringContent("true"), "ForceBackground");
-        using var accepted = await _client.PostAsync("/api/v1/admin/import/upload", upload);
+        using var upload = PointsUpload(logical, ["a"], ("ForceBackground", "true"));
+        var jobId = await QueueBackgroundImportAsync(_client, upload);
+        try
+        {
+            (await WaitForImportStatusAsync(_client, jobId, IsFinished)).Status.Should().Be(ImportStatus.Completed);
+
+            using var cancel = await _client.PostAsync($"/api/v1/admin/import/jobs/{jobId}/cancel", content: null);
+
+            var body = await cancel.Content.ReadAsStringAsync();
+            cancel.StatusCode.Should().Be(HttpStatusCode.Conflict, body);
+            body.Should().Contain(nameof(ImportStatus.Completed));
+        }
+        finally
+        {
+            await ForgetImportJobAsync(_fixture, jobId);
+        }
+    }
+
+    private static async Task<string> QueueBackgroundImportAsync(HttpClient client, MultipartFormDataContent upload)
+    {
+        using var accepted = await client.PostAsync("/api/v1/admin/import/upload", upload);
         var acceptedBody = await accepted.Content.ReadAsStringAsync();
         accepted.StatusCode.Should().Be(HttpStatusCode.Accepted, acceptedBody);
-        var jobId = JsonDocument.Parse(acceptedBody).RootElement.GetProperty("jobId").GetString()!;
-        (await WaitForImportStatusAsync(_client, jobId, IsFinished)).Status.Should().Be(ImportStatus.Completed);
-
-        using var cancel = await _client.PostAsync($"/api/v1/admin/import/jobs/{jobId}/cancel", content: null);
-
-        var body = await cancel.Content.ReadAsStringAsync();
-        cancel.StatusCode.Should().Be(HttpStatusCode.Conflict, body);
-        body.Should().Contain(nameof(ImportStatus.Completed));
+        return JsonElement.Parse(acceptedBody).GetProperty("jobId").GetString()!;
     }
+
+    // The job record outlives the test in the shared job store; other tests list every job there.
+    private static Task ForgetImportJobAsync(WebAppFixture host, string jobId)
+        => host.Services.GetRequiredService<IUniversalProgressStore>().DeleteProgressAsync(jobId);
 
     private async Task<ImportResult> UploadPointsAsync(string logicalTable, IReadOnlyList<string> names)
     {
@@ -75,16 +92,14 @@ public partial class StreamingImportTests
         return DeserializeImportResult(await response.Content.ReadAsStringAsync());
     }
 
-    private static MultipartFormDataContent PointsUpload(string logicalTable, IReadOnlyList<string> names)
+    private static MultipartFormDataContent PointsUpload(string logicalTable, IReadOnlyList<string> names, params (string Name, string Value)[] extraFields)
     {
         var features = string.Join(",", names.Select((name, index) =>
             $$$"""{"type":"Feature","geometry":{"type":"Point","coordinates":[{{{-157 - index}}},21]},"properties":{"name":"{{{name}}}"}}"""));
-        return new MultipartFormDataContent
-        {
-            { new StringContent($$"""{"type":"FeatureCollection","features":[{{features}}]}""", Encoding.UTF8, "application/json"), "File", "points.geojson" },
-            { new StringContent(logicalTable), "TableName" },
-            { new StringContent("4326"), "TargetSrid" },
-        };
+        return UploadRequestTestHost.Form(
+            "points.geojson",
+            $$"""{"type":"FeatureCollection","features":[{{features}}]}""",
+            [("TableName", logicalTable), ("TargetSrid", "4326"), .. extraFields]);
     }
 
     private static bool IsFinished(ImportStatus status)
