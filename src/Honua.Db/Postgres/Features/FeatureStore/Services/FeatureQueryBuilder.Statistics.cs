@@ -132,15 +132,16 @@ internal sealed partial class FeatureQueryBuilder
         string fieldExpr,
         MetadataV2FieldType? fieldType = null)
     {
-        var numericExpr = $"({fieldExpr})::numeric";
+        var finiteDouble = IsFractionalFieldType(fieldType) ? BuildFiniteDoubleExpression(fieldExpr) : null;
+        var numericExpr = finiteDouble ?? $"({fieldExpr})::numeric";
         var orderedExpr = IsNumericFieldType(fieldType)
             ? numericExpr
             : IsTemporalFieldType(fieldType)
                 ? BuildEpochAwareTemporalExpression(fieldExpr, fieldType!.Value)
                 : fieldExpr;
-        var aggregate = statisticType switch
+        return statisticType switch
         {
-            StatisticType.Count => $"COUNT({fieldExpr})",
+            StatisticType.Count => $"COUNT({finiteDouble ?? fieldExpr})",
             StatisticType.Sum => $"SUM({numericExpr})",
             StatisticType.Min => $"MIN({orderedExpr})",
             StatisticType.Max => $"MAX({orderedExpr})",
@@ -149,11 +150,18 @@ internal sealed partial class FeatureQueryBuilder
             StatisticType.Var => $"VAR_SAMP({numericExpr})",
             _ => throw new ArgumentOutOfRangeException(nameof(statisticType), statisticType, "Unsupported statistic type")
         };
-        // Statistics responses carry doubles; gRPC, the lossless exact-value surface, has no aggregates.
-        return fieldType == MetadataV2FieldType.Decimal && statisticType != StatisticType.Count
-            ? $"({aggregate})::double precision"
-            : aggregate;
     }
+
+    // Statistics over fractional fields are computed in double precision, the type every statistics
+    // response carries, and leave NaN and infinite values out the way they leave out NULL.
+    internal static string BuildFiniteDoubleExpression(string valueExpression)
+    {
+        var value = $"({valueExpression})::double precision";
+        return $"CASE WHEN {value} IN ('NaN', 'Infinity', '-Infinity') THEN NULL ELSE {value} END";
+    }
+
+    internal static bool IsFractionalFieldType(MetadataV2FieldType? fieldType)
+        => fieldType is MetadataV2FieldType.Float or MetadataV2FieldType.Double or MetadataV2FieldType.Decimal;
 
     private static bool IsNumericFieldType(MetadataV2FieldType? fieldType)
     {

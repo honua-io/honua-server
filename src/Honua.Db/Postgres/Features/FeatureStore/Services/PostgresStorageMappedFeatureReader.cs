@@ -1065,7 +1065,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         string fieldExpression,
         MetadataV2FieldType fieldType)
     {
-        var numericExpression = BuildNullableNumericExpression(fieldExpression);
+        var numericExpression = FeatureQueryBuilder.IsFractionalFieldType(fieldType)
+            ? FeatureQueryBuilder.BuildFiniteDoubleExpression($"NULLIF(({fieldExpression})::text, '')")
+            : BuildNullableNumericExpression(fieldExpression);
         var orderedExpression = IsNumericFieldType(fieldType)
             ? numericExpression
             : IsTemporalFieldType(fieldType)
