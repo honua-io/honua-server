@@ -20,7 +20,8 @@ namespace Honua.Server.Tests.Features.Alerts;
 [Protocol(ProtocolNames.Infrastructure)]
 [Operation(Operations.ContractTesting)]
 [Collection("Database.Alerts")]
-public sealed class AlertEvaluationAtomicityTests(DatabaseFixtureAdapter database)
+public sealed class AlertEvaluationAtomicityTests(PrivateDatabaseFixtureAdapter database)
+    : IClassFixture<PrivateDatabaseFixtureAdapter>
 {
     [IntegrationTest]
     public async Task CommitEvaluationAsync_FailureAtEveryBoundary_ReplayCommitsOneTransition()

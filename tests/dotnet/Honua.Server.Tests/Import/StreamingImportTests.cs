@@ -172,15 +172,18 @@ public partial class StreamingImportTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/import/jobs")]
-    public async Task GetActiveJobs_WithNoJobs_ReturnsEmptyList()
+    public async Task GetActiveJobs_OnTheSharedHost_ReturnsAJobListWithIdentities()
     {
-        // Act
         using var response = await _client.GetAsync("/api/v1/admin/import/jobs");
 
-        // Assert
         response.BeSuccessful();
         var content = await response.Content.ReadAsStringAsync();
-        content.Should().Contain("\"jobs\":[]");
+        using var document = JsonDocument.Parse(content);
+        var jobs = document.RootElement.GetProperty("jobs");
+        jobs.ValueKind.Should().Be(JsonValueKind.Array, content);
+        // Other classes on the shared host may have imports in flight, so the list need not be empty.
+        jobs.EnumerateArray().Where(job => string.IsNullOrEmpty(job.GetProperty("jobId").GetString()))
+            .Should().BeEmpty(content);
     }
 
     [IntegrationTest]

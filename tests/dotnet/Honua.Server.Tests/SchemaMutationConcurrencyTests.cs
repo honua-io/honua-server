@@ -16,7 +16,7 @@ public sealed class SchemaMutationConcurrencyTests : IAsyncLifetime
 {
     private readonly PostgresFixture _postgres = new();
 
-    public async Task InitializeAsync() => await _postgres.InitializeAsync();
+    public async Task InitializeAsync() => await _postgres.InitializePrivateDatabaseAsync(nameof(SchemaMutationConcurrencyTests));
 
     public async Task DisposeAsync() => await _postgres.DisposeAsync();
 
@@ -50,5 +50,37 @@ public sealed class SchemaMutationConcurrencyTests : IAsyncLifetime
         var act = async () => await Task.WhenAll(tasks);
         await act.Should().NotThrowAsync<PostgresException>(
             "all schema create/migrate/drop DDL must serialize on the shared advisory lock rather than deadlocking (40P01)");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task EmbeddedMigrations_ReplayedInOneDatabase_SucceedEveryTime()
+    {
+        var migrationsAssembly = Assembly.GetAssembly(typeof(Program))!;
+
+        foreach (var attempt in new[] { 1, 2 })
+        {
+            var result = await _postgres.RunEmbeddedMigrationsUnderLockAsync(
+                $"replay_{attempt}", _postgres.ConnectionString, migrationsAssembly);
+            result.Successful.Should().BeTrue(result.Error?.ToString());
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task EmbeddedMigrations_AgainstTheSharedDatabase_AreRefused()
+    {
+        var shared = new PostgresFixture();
+        await shared.InitializeAsync();
+        try
+        {
+            var act = () => shared.RunEmbeddedMigrationsUnderLockAsync(
+                "shared_replay", shared.ConnectionString, Assembly.GetAssembly(typeof(Program))!);
+            await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*private database*");
+        }
+        finally
+        {
+            await shared.DisposeAsync();
+        }
     }
 }
