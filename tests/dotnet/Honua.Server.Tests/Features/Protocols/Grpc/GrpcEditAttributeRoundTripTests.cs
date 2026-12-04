@@ -114,7 +114,7 @@ public sealed class GrpcEditAttributeRoundTripTests : IDisposable
     [Endpoint(Endpoint)]
     public async Task ApplyEdits_InvalidRowWithoutRollback_FailsOnlyThatRowAndNamesTheField()
     {
-        var request = PerRow(Valid("first"), Invalid(), Valid("last"));
+        var request = PerRow(adds: [Valid("first"), Invalid(), Valid("last")]);
 
         var response = await Harness().Service.ApplyEdits(request, Context());
 
@@ -139,6 +139,34 @@ public sealed class GrpcEditAttributeRoundTripTests : IDisposable
         _written.Should().BeEmpty();
     }
 
+    [UnitTest]
+    [Endpoint(Endpoint)]
+    public async Task ApplyEdits_InvalidUpdateSharingAValidUpdatesTarget_FailsOnlyItsOwnRow()
+    {
+        var valid = new Proto.Feature { Id = StoredId, Attributes = { ["label"] = new Proto.AttributeValue { StringValue = "kept" } } };
+        var invalid = new Proto.Feature { Id = StoredId, Attributes = { ["i32"] = new Proto.AttributeValue { StringValue = "x" } } };
+
+        var response = await Harness().Service.ApplyEdits(PerRow(updates: [valid, invalid]), Context());
+
+        response.UpdateResults.Select(static result => result.Success).Should().Equal(true, false);
+        response.UpdateResults[1].Error.Message.Should().Contain("'i32'");
+        _written.Should().ContainSingle().Which.Updates.Should().ContainSingle()
+            .Which.Attributes["label"].Should().Be("kept");
+    }
+
+    [UnitTest]
+    [Endpoint(Endpoint)]
+    public async Task ApplyEdits_OutOfRangeDatetimeWithoutRollback_FailsOnlyThatRow()
+    {
+        var outOfRange = Add("at", new Proto.AttributeValue { DatetimeValue = long.MaxValue });
+
+        var response = await Harness().Service.ApplyEdits(PerRow(adds: [Valid("first"), outOfRange]), Context());
+
+        response.AddResults.Select(static result => result.Success).Should().Equal(true, false);
+        response.AddResults[1].Error.Message.Should().Contain("'at'");
+        _written.Should().ContainSingle().Which.Creates.Should().ContainSingle();
+    }
+
     private static Proto.Feature Valid(string label)
         => Add("label", new Proto.AttributeValue { StringValue = label });
 
@@ -150,16 +178,16 @@ public sealed class GrpcEditAttributeRoundTripTests : IDisposable
 
     private static Proto.ApplyEditsRequest Atomic(Proto.Feature[]? adds = null, Proto.Feature[]? updates = null)
     {
-        var request = new Proto.ApplyEditsRequest { ServiceId = "test", LayerId = 0, RollbackOnFailure = true };
-        request.Adds.AddRange(adds ?? []);
-        request.Updates.AddRange(updates ?? []);
+        var request = PerRow(adds, updates);
+        request.RollbackOnFailure = true;
         return request;
     }
 
-    private static Proto.ApplyEditsRequest PerRow(params Proto.Feature[] adds)
+    private static Proto.ApplyEditsRequest PerRow(Proto.Feature[]? adds = null, Proto.Feature[]? updates = null)
     {
-        var request = Atomic(adds);
-        request.RollbackOnFailure = false;
+        var request = new Proto.ApplyEditsRequest { ServiceId = "test", LayerId = 0 };
+        request.Adds.AddRange(adds ?? []);
+        request.Updates.AddRange(updates ?? []);
         return request;
     }
 

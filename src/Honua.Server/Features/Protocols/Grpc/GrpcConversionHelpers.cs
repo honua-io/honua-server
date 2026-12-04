@@ -474,7 +474,10 @@ internal static partial class GrpcConversionHelpers
             Proto.AttributeValue.ValueOneofCase.DoubleValue => value.DoubleValue,
             Proto.AttributeValue.ValueOneofCase.FloatValue => value.FloatValue,
             Proto.AttributeValue.ValueOneofCase.BoolValue => value.BoolValue,
-            Proto.AttributeValue.ValueOneofCase.DatetimeValue => GrpcTypedValues.FromEpochMilliseconds(value.DatetimeValue),
+            Proto.AttributeValue.ValueOneofCase.DatetimeValue
+                => ExactAttributeValues.ToUtcInstant(value.DatetimeValue) is { } instant
+                    ? instant
+                    : new UnrepresentableInstant(value.DatetimeValue),
             Proto.AttributeValue.ValueOneofCase.BytesValue => value.BytesValue.ToByteArray(),
             // Validated, then stored as canonical text like every other edit protocol does: the
             // managed writer serializes attributes without DateOnly/TimeOnly converters.

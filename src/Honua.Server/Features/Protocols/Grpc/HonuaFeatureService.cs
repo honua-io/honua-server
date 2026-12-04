@@ -535,10 +535,11 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
 
     // A row hidden by row-level security is rejected rather than edited, because the edit statement has no row-level predicate.
     private async Task<VisibleEditTargets> EnsureEditTargetsVisibleAsync(
-        int storageLayerId,
+        PreparedGrpcEdit edit,
         FeatureEditBatch editBatch,
         CancellationToken cancellationToken)
     {
+        var storageLayerId = edit.Call.Layer.StorageLayerId;
         if (editBatch.Updates.IsDefaultOrEmpty && editBatch.Deletes.IsDefaultOrEmpty)
         {
             return new VisibleEditTargets(editBatch, new Dictionary<long, Feature>());
@@ -549,18 +550,13 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         var targets = new HashSet<long>();
         if (!editBatch.Updates.IsDefaultOrEmpty)
         {
-            foreach (var update in editBatch.Updates)
-            {
-                targets.Add(update.Id);
-            }
+            var invalidUpdates = edit.InvalidUpdates;
+            targets.UnionWith(editBatch.Updates.Where((_, index) => !invalidUpdates.Contains(index)).Select(static update => update.Id));
         }
 
         if (!editBatch.Deletes.IsDefaultOrEmpty)
         {
-            foreach (var objectId in editBatch.Deletes)
-            {
-                targets.Add(objectId);
-            }
+            targets.UnionWith(editBatch.Deletes);
         }
 
         var storedById = new Dictionary<long, Feature>(targets.Count);

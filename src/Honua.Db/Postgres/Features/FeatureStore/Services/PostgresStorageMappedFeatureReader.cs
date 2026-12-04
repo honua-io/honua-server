@@ -1075,13 +1075,15 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         string fieldExpression,
         MetadataV2FieldType fieldType)
     {
-        var numericExpression = BuildNullableNumericExpression(fieldExpression);
+        var numericExpression = FeatureQueryBuilder.IsFractionalFieldType(fieldType)
+            ? FeatureQueryBuilder.BuildFiniteNumericExpression($"NULLIF(({fieldExpression})::text, '')")
+            : BuildNullableNumericExpression(fieldExpression);
         var orderedExpression = IsNumericFieldType(fieldType)
             ? numericExpression
             : IsTemporalFieldType(fieldType)
                 ? FeatureQueryBuilder.BuildEpochAwareTemporalExpression(fieldExpression, fieldType)
                 : fieldExpression;
-        return statisticType switch
+        var aggregate = statisticType switch
         {
             StatisticType.Count => IsNumericFieldType(fieldType)
                 ? $"COUNT({numericExpression})"
@@ -1094,6 +1096,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             StatisticType.Var => $"VAR_SAMP({numericExpression})",
             _ => throw new ArgumentOutOfRangeException(nameof(statisticType), statisticType, "Unsupported statistic type")
         };
+        return FeatureQueryBuilder.AsStatisticsResult(aggregate, statisticType, fieldType);
     }
 
     private static string BuildNullableNumericExpression(string fieldExpression)

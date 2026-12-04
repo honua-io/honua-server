@@ -13,6 +13,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Shared.Services;
 using Honua.Core.Features.Tiles;
 using Honua.Protocols.GeoServices.ImageServer.Services;
 using Honua.Infrastructure.Helpers;
@@ -1149,13 +1150,7 @@ internal sealed class ImageServerWmtsHandler(
         => string.Equals(value, advertisedLayerIdentifier, StringComparison.OrdinalIgnoreCase) ||
            string.Equals(value, layerId.ToString(CultureInfo.InvariantCulture), StringComparison.OrdinalIgnoreCase);
 
-    private static string EscapeXml(string value)
-        => value
-            .Replace("&", "&amp;", StringComparison.Ordinal)
-            .Replace("\"", "&quot;", StringComparison.Ordinal)
-            .Replace("'", "&apos;", StringComparison.Ordinal)
-            .Replace("<", "&lt;", StringComparison.Ordinal)
-            .Replace(">", "&gt;", StringComparison.Ordinal);
+    private static string EscapeXml(string value) => OutputText.EscapeXml(value);
 
     private static string FormatScaleDenominator(double value)
         => value.ToString("0.###############", CultureInfo.InvariantCulture);

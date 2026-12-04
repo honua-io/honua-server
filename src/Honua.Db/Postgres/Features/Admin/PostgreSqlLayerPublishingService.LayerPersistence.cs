@@ -217,9 +217,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
         table = table.Trim();
         if (!CommittedSinkSchemaGate.Allows(_schemaConfiguration, _schemaContext?.CurrentSchema, schema))
         {
-            // The publish answers 404 for a schema outside this tenant; answer the same here.
-            throw new LayerPublishingException(LayerPublishingErrorKind.NotFound,
-                $"Table '{schema}.{table}' was not found.");
+            throw new LayerPublishingException(LayerPublishingErrorKind.Validation,
+                CommittedSinkSchemaGate.RefusalMessage(_schemaConfiguration, schema, table));
         }
 
         try
