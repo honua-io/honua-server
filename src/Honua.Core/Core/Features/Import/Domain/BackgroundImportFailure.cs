@@ -14,7 +14,7 @@ public sealed record BackgroundImportFailure(string? Code, string Message)
 
     private static readonly FrozenSet<string> CodesWithSafeMessages = FrozenSet.Create(
         StringComparer.Ordinal,
-        ImportValidationErrorCodes.IdLimitReached,
+        ImportFailureCodes.TargetIdsExhausted,
         ImportValidationErrorCodes.DuplicateKey,
         ImportValidationErrorCodes.TargetSchemaNotOperational);
 

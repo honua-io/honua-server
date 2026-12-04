@@ -65,7 +65,7 @@ public partial class StreamingImportTests
             var progress = await WaitForImportStatusAsync(_client, jobId, IsFinished);
 
             progress.Status.Should().Be(ImportStatus.Failed);
-            progress.ErrorCode.Should().Be(ImportValidationErrorCodes.IdLimitReached);
+            progress.ErrorCode.Should().Be(ImportFailureCodes.TargetIdsExhausted);
             progress.ErrorMessage.Should().Contain("2147483647");
         }
         finally
