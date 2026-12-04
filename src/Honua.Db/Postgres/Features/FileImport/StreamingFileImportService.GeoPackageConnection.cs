@@ -32,8 +32,13 @@ internal sealed partial class StreamingFileImportService
             ConfigureGeoPackageConnection(connection, raw.SQLITE_DBCONFIG_ENABLE_VIEW, 0);
             ConfigureGeoPackageConnection(connection, raw.SQLITE_DBCONFIG_ENABLE_TRIGGER, 0);
             ConfigureGeoPackageLimits(connection);
-            await EnableGeoPackageQueryOnlyAsync(connection, cancellationToken);
+            await EnableQueryOnlyAndReadGeoPackageHeaderAsync(connection, cancellationToken);
             return connection;
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == raw.SQLITE_NOTADB)
+        {
+            await connection.DisposeAsync();
+            throw new InvalidDataException("The file is not a GeoPackage: it is not an SQLite database.", ex);
         }
         catch
         {
@@ -68,12 +73,12 @@ internal sealed partial class StreamingFileImportService
         }
     }
 
-    private static async Task EnableGeoPackageQueryOnlyAsync(
+    private static async Task EnableQueryOnlyAndReadGeoPackageHeaderAsync(
         SqliteConnection connection,
         CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
-        command.CommandText = "PRAGMA query_only = ON";
+        command.CommandText = "PRAGMA query_only = ON; PRAGMA main.schema_version;";
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 

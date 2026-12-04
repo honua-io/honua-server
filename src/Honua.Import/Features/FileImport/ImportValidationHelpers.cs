@@ -20,15 +20,7 @@ namespace Honua.Import.FileImport;
 internal static class ImportValidationHelpers
 {
     public static bool IsValidTableName(string tableName)
-    {
-        if (string.IsNullOrWhiteSpace(tableName) || tableName.Length > 63)
-        {
-            return false;
-        }
-
-        return tableName.All(c => char.IsLetterOrDigit(c) || c == '_') &&
-               char.IsLetter(tableName[0]);
-    }
+        => ImportTableNameRule.FindViolation(tableName) is null;
 
     public static bool IsValidSchemaName(string schemaName)
     {
