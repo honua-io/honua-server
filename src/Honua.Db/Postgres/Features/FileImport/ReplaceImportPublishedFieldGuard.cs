@@ -9,21 +9,11 @@ using Npgsql;
 namespace Honua.Db.Postgres.Features.FileImport;
 
 // A replace import rebuilds the table from the new file alone. Layers already published from that
-// table keep serving their declared fields, so every one of them must still exist with a compatible
-// type; otherwise the replacement is refused before the swap and the live table stays as it was.
+// table, directly or through its geometry-family views, keep serving their declared fields, so every one
+// of them must still exist with a compatible type; ImportPublishedGeometryGuard refuses the replacement
+// before the swap otherwise.
 internal static class ReplaceImportPublishedFieldGuard
 {
-    internal sealed record ReplacementTables
-    {
-        public required string MetadataSchema { get; init; }
-
-        public required string Schema { get; init; }
-
-        public required string Table { get; init; }
-
-        public required string StagingTable { get; init; }
-    }
-
     private sealed record PublishedField
     {
         public required string LayerName { get; init; }
@@ -35,27 +25,14 @@ internal static class ReplaceImportPublishedFieldGuard
         public string? StagingType { get; init; }
     }
 
-    public static async Task ThrowIfPublishedFieldsBreakAsync(
+    public static async Task<IEnumerable<string>> DescribeBrokenFieldsAsync(
         NpgsqlTransaction transaction,
-        ReplacementTables tables,
+        ImportPublishedGeometryGuard.StagedGeometry staged,
         CancellationToken cancellationToken)
-    {
-        var broken = (await ReadPublishedFieldsAsync(transaction, tables, cancellationToken).ConfigureAwait(false))
+        => (await ReadPublishedFieldsAsync(transaction, staged, cancellationToken).ConfigureAwait(false))
             .Where(field => field.StagingType is null || !SameValueFamily(field))
-            .ToArray();
-        if (broken.Length == 0)
-        {
-            return;
-        }
-
-        var problems = broken
             .GroupBy(field => field.LayerName, StringComparer.Ordinal)
             .Select(layer => $"layer '{layer.Key}': {string.Join(", ", layer.Select(Describe))}");
-        throw new InvalidDataException(
-            "The replacement file would break published layers, so the existing table was kept. "
-            + string.Join("; ", problems)
-            + ". Include these columns with compatible values, or remove the fields from the layers first.");
-    }
 
     private static string Describe(PublishedField field)
         => field.StagingType is null
@@ -64,11 +41,11 @@ internal static class ReplaceImportPublishedFieldGuard
 
     private static async Task<List<PublishedField>> ReadPublishedFieldsAsync(
         NpgsqlTransaction transaction,
-        ReplacementTables tables,
+        ImportPublishedGeometryGuard.StagedGeometry staged,
         CancellationToken cancellationToken)
     {
-        var layers = SchemaSearchPath.QualifyTable("layers", tables.MetadataSchema);
-        var layerFields = SchemaSearchPath.QualifyTable("layer_fields", tables.MetadataSchema);
+        var layers = SchemaSearchPath.QualifyTable("layers", staged.Live.MetadataSchema);
+        var layerFields = SchemaSearchPath.QualifyTable("layer_fields", staged.Live.MetadataSchema);
         var sql = $"""
             SELECT layer.layer_name, field.field_name, field.field_type, staged.data_type
             FROM {layers} layer
@@ -78,14 +55,15 @@ internal static class ReplaceImportPublishedFieldGuard
                AND staged.table_name = @stagingTable
                AND staged.column_name = field.field_name
             WHERE layer.table_schema = @schema
-              AND layer.table_name = @table
+              AND layer.table_name = ANY(@tables)
+              AND COALESCE(layer.storage_options ->> 'managedStore', 'false') <> 'true'
               AND field.field_type NOT IN ('Geometry', 'Geography')
             ORDER BY layer.layer_name, field.field_order;
             """;
         await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
-        command.Parameters.AddWithValue("@schema", tables.Schema);
-        command.Parameters.AddWithValue("@table", tables.Table);
-        command.Parameters.AddWithValue("@stagingTable", tables.StagingTable);
+        command.Parameters.AddWithValue("@schema", staged.Live.Schema);
+        command.Parameters.AddWithValue("@tables", PublishedImportLayers.BoundTables(staged.Live.Name));
+        command.Parameters.AddWithValue("@stagingTable", staged.StagingTable);
         var fields = new List<PublishedField>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))

@@ -324,16 +324,6 @@ internal sealed partial class StreamingFileImportService
             }
             else
             {
-                await ReplaceImportPublishedFieldGuard.ThrowIfPublishedFieldsBreakAsync(
-                    transaction,
-                    new ReplaceImportPublishedFieldGuard.ReplacementTables
-                    {
-                        MetadataSchema = _schemaConfiguration.MetadataSchema,
-                        Schema = schemaName,
-                        Table = tableName,
-                        StagingTable = promotion.StagingTable
-                    },
-                    cancellationToken);
                 await ImportPublishedGeometryGuard.ThrowIfContractChangesAsync(
                     transaction, ReplacementContract(promotion, previousType), cancellationToken);
                 familyViews = await SwapIntoTargetAsync(transaction, promotion, cancellationToken);

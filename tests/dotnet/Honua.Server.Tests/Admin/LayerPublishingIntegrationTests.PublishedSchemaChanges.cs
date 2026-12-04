@@ -79,6 +79,42 @@ public sealed partial class LayerPublishingIntegrationTests
     [IntegrationTest]
     [Protocol(TestProtocols.FeatureServer)]
     [Operation(Operations.Import)]
+    [Endpoint("POST /api/v1/admin/import/upload")]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    public async Task ReplaceImport_DroppingFieldOfLayerPublishedFromGeometryFamily_IsRefused()
+    {
+        const string pointsAndLines = """
+            {"type":"FeatureCollection","features":[
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[-157.8,21.3]},"properties":{"name":"stop"}},
+              {"type":"Feature","geometry":{"type":"LineString","coordinates":[[-157.8,21.3],[-157.7,21.4]]},"properties":{"name":"route"}}]}
+            """;
+        var imported = await ImportIntoSecureConnectionAsync(pointsAndLines, "mixed.geojson");
+        TrackPublishedLayer(await PublishLayerAsync(new PublishLayerRequest
+        {
+            Schema = imported.Schema,
+            Table = imported.PhysicalTableName,
+            LayerName = "Stops",
+            GeometryColumn = "geometry",
+            GeometryType = "Point",
+            PrimaryKey = "id",
+            Fields = ["id", "name"],
+            ServiceName = _serviceName,
+            Enabled = true
+        }));
+
+        var replaced = await UploadImportAsync(new ImportUpload(
+            imported.TableName, pointsAndLines.Replace("\"name\"", "\"label\"", StringComparison.Ordinal), "next.geojson")
+        {
+            Replace = true
+        });
+
+        replaced.Success.Should().BeFalse();
+        replaced.ErrorMessage.Should().Contain("layer 'Stops'").And.Contain("field 'name' is missing");
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.FeatureServer)]
+    [Operation(Operations.Import)]
     [Operation(Operations.Query)]
     [Operation(Operations.GetMetadata)]
     [Endpoint("POST /api/v1/admin/import/upload")]
