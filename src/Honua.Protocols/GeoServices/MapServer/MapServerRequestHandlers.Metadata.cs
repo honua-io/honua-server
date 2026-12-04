@@ -41,7 +41,11 @@ internal static partial class MapServerEndpoints
         int StorageLayerId,
         string Name,
         MetadataV2Layer Publication,
-        MetadataV2Object Resource);
+        MetadataV2Object Resource)
+    {
+        public MetadataV2ServiceLayerTriple ToServiceLayer(MetadataV2Service service, MetadataV2GraphSnapshot snapshot)
+            => new(service, Publication, Resource) { StorageLayerId = StorageLayerId, Snapshot = snapshot };
+    }
 
     private static async Task<IResult> HandleGetServiceMetadata(HttpContext context)
     {
@@ -89,20 +93,14 @@ internal static partial class MapServerEndpoints
             }
 
             var limitsOptions = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value;
-            var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
-            var logger = context.RequestServices.GetRequiredService<ILoggerFactory>()
-                .CreateLogger("Honua.Server.MapServerEndpoints");
             // A layer's time extent over a hidden or masked field is left out of the service extent.
             var timeInfos = await RequestFanOut.SelectAsync(visibleLayers, async (layer, layerCancellation) =>
                 GeoServicesWithheldFields.WithoutWithheldTimeFields(
                     await GeoServicesWithheldFields.HideMaskedFieldsAsync(context, layer.Resource, layerCancellation)
                         .ConfigureAwait(false),
                     await BuildTimeInfoSafeAsync(
-                        layer.Resource,
-                        layer.Publication,
-                        snapshot,
-                        featureReader,
-                        logger,
+                        context,
+                        layer.ToServiceLayer(service, snapshot),
                         layerCancellation).ConfigureAwait(false)), cancellationToken).ConfigureAwait(false);
             var transformService = context.RequestServices.GetRequiredService<ICoordinateTransformService>();
             var serviceExtent = await ResolveCachedServiceExtentAsync(
@@ -199,15 +197,9 @@ internal static partial class MapServerEndpoints
             var schemaResource = await GeoServicesWithheldFields.HideMaskedFieldsAsync(
                 context, resource, cancellationToken).ConfigureAwait(false);
             var drawingInfo = ResolveVisibleMapServerDrawingInfo(resource, schemaResource, snapshot);
-            var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
-            var logger = context.RequestServices.GetRequiredService<ILoggerFactory>()
-                .CreateLogger("Honua.Server.MapServerEndpoints");
             var timeInfo = GeoServicesWithheldFields.WithoutWithheldTimeFields(schemaResource, await BuildTimeInfoSafeAsync(
-                resource,
-                publication,
-                snapshot,
-                featureReader,
-                logger,
+                context,
+                new MetadataV2ServiceLayerTriple(service, publication, resource) { Snapshot = snapshot },
                 cancellationToken).ConfigureAwait(false));
 
             var mapExtent = await ResolveCachedExtentAsync(
@@ -549,21 +541,14 @@ internal static partial class MapServerEndpoints
     }
 
     private static async Task<FeatureServerTimeInfo?> BuildTimeInfoSafeAsync(
-        MetadataV2Object resource,
-        MetadataV2Layer publication,
-        MetadataV2GraphSnapshot snapshot,
-        IFeatureReader featureReader,
-        ILogger logger,
+        HttpContext context,
+        MetadataV2ServiceLayerTriple layer,
         CancellationToken cancellationToken)
     {
         try
         {
-            return await FeatureServerEndpoints.BuildTimeInfoV2Async(
-                resource,
-                publication,
-                snapshot,
-                featureReader,
-                cancellationToken).ConfigureAwait(false);
+            return await FeatureServerEndpoints.BuildTimeInfoV2Async(layer, context.RequestServices, cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -572,9 +557,9 @@ internal static partial class MapServerEndpoints
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             MapServerLog.TemporalExtentSkipped(
-                logger,
-                publication.LayerIndex ?? -1,
-                resource.Metadata.Name ?? string.Empty,
+                context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Honua.Server.MapServerEndpoints"),
+                layer.Publication.LayerIndex ?? -1,
+                layer.Resource.Metadata.Name ?? string.Empty,
                 ex);
             return null;
         }

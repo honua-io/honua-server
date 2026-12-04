@@ -11,6 +11,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
@@ -255,7 +256,7 @@ internal static partial class MapServerEndpoints
                     var displayField = ResolveDisplayField(resource, objectIdField);
                     var hiddenFields = resource.HiddenSchemaFieldNames();
 
-                    var featureReader = await ResolveLayerReaderAsync(context, renderLayer.Source, cancellationToken);
+                    var featureReader = await LayerFeatureReaders.ResolveAsync(context.RequestServices, renderLayer.Source, cancellationToken);
 
                     writer.WriteStartElement("Folder");
                     writer.WriteElementString("name", renderLayer.Name);
