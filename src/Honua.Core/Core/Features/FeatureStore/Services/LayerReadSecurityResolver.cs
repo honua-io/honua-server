@@ -124,11 +124,6 @@ public sealed class LayerReadSecurityResolver
             : await ResolveMaskedFieldsAsync(resource, cancellationToken).ConfigureAwait(false);
     }
 
-    public Task<ImmutableArray<string>> ResolveMaskedFieldsAsync(
-        MetadataV2Object resource,
-        CancellationToken cancellationToken)
-        => ResolveQueryMaskedFieldsAsync(resource, publicIdAttributeName: null, cancellationToken);
-
     public async Task<SqlFragment?> ResolveEnforcedSqlFilterAsync(
         int layerId,
         CancellationToken cancellationToken)
@@ -203,6 +198,11 @@ public sealed class LayerReadSecurityResolver
            && _rlsFilterSource is ICombinedReadSecuritySource combined
            && _fieldMaskSource is not null
            && combined.CanResolveWith(_fieldMaskSource);
+
+    private Task<ImmutableArray<string>> ResolveMaskedFieldsAsync(
+        MetadataV2Object resource,
+        CancellationToken cancellationToken)
+        => ResolveQueryMaskedFieldsAsync(resource, publicIdAttributeName: null, cancellationToken);
 
     private async Task<ImmutableArray<string>> ResolveQueryMaskedFieldsAsync(
         MetadataV2Object resource,

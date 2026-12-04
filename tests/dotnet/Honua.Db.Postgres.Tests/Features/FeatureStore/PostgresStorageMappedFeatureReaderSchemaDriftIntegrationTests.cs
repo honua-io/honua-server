@@ -65,6 +65,24 @@ public sealed class PostgresStorageMappedFeatureReaderSchemaDriftIntegrationTest
         drift.Message.Should().Contain("tenant").And.NotContain("secret");
     }
 
+    [IntegrationTest]
+    public async Task Query_MasksReadThroughTheSameConnectionSlots_NamesTheDriftWithoutWaitingForASecondSlot()
+    {
+        _masks.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(call => ReadMasksThroughProviderAsync(call.Arg<CancellationToken>()));
+        var read = () => CreateReader().QueryAsync(1, new FeatureQuery { Limit = 10 });
+
+        var drift = (await read.Should().ThrowAsync<SourceSchemaDriftException>()).Which;
+        drift.Message.Should().Contain("tenant").And.NotContain("secret");
+    }
+
+    // A stored field-mask policy is read on a connection from the same gated provider the read leases from.
+    private async Task<ImmutableArray<string>> ReadMasksThroughProviderAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = await _provider.OpenConnectionAsync(cancellationToken);
+        return ["secret"];
+    }
+
     private async Task<DbConnection> OpenOnlySlotAsync(CancellationToken cancellationToken)
     {
         if (!await _onlySlot.WaitAsync(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false))

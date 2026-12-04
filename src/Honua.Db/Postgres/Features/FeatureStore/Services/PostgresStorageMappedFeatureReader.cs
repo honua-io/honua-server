@@ -925,7 +925,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                 $"Permanent filter enforcement is unavailable for source-backed resource '{_resource.Metadata.Id}'.");
         }
 
-        return await _readSecurity.ApplyAsync(_resource, query, cancellationToken).ConfigureAwait(false);
+        return RememberDriftHiddenFields(
+            await _readSecurity.ApplyAsync(_resource, query, cancellationToken).ConfigureAwait(false));
     }
 
     // OGC API Features `datetime` (and any temporal query) lands here as a
