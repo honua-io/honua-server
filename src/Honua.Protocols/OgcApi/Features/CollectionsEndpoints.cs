@@ -205,7 +205,13 @@ internal static class CollectionsEndpoints
                 }
             }
 
-            var visiblePublications = publicationsByResource.Values.ToList();
+            var visiblePublications = new List<(MetadataV2Layer Publication, MetadataV2Service Service, MetadataV2Object Resource)>();
+            foreach (var (visiblePublication, visibleService, visibleResource) in publicationsByResource.Values)
+            {
+                visiblePublications.Add((visiblePublication, visibleService, await CallerVisibleSchema.HideMaskedFieldsAsync(
+                    context, visibleResource, cancellationToken).ConfigureAwait(false)));
+            }
+
             var result = await CollectionsCacheHelper.FormatCollectionsResponseAsync(
                 context,
                 outputFormat,
@@ -314,7 +320,8 @@ internal static class CollectionsEndpoints
                 return validation.ErrorResult!;
             }
 
-            var resource = validation.Resource!;
+            var resource = await CallerVisibleSchema.HideMaskedFieldsAsync(context, validation.Resource!, cancellationToken)
+                .ConfigureAwait(false);
             var publication = validation.Publication!;
             var service = validation.Service;
             var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
