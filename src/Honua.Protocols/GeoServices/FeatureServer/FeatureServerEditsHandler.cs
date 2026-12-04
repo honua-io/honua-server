@@ -1874,10 +1874,11 @@ internal sealed partial class FeatureServerEditsHandler(
                 .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.OrdinalIgnoreCase);
         }
 
-        // Drop client GlobalID, editor-tracking, and (on insert) other non-editable
-        // values before validation. Stamp replaces them after rules run.
+        // Drop client GlobalID, editor-tracking, unchanged read-only echoes and (on insert) other
+        // non-editable values before validation. Stamp replaces them after rules run.
         attributesToValidate = existingFeature is not null
-            ? ServerMaintainedEditFields.OmitClientUpdateValues(resource, attributesToValidate)
+            ? ServerMaintainedEditFields.OmitClientUpdateValues(
+                resource, UpdateEchoes.Omit(resource, attributesToValidate, existingFeature.Value.Attributes))
             : ServerMaintainedEditFields.OmitClientInsertValues(
                 resource,
                 attributesToValidate,

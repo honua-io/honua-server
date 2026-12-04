@@ -51,6 +51,7 @@ internal static partial class RasterImportEndpoints
         _ = v1Group.MapPost("/", HandleImportRaster)
             .WithName("ImportRasterV1")
             .WithSummary("Import a raster file (GeoTIFF, PNG world-file, JPEG world-file) into PostGIS")
+            .WithMetadata(StreamedUploadEndpointMetadata.Instance)
             .DisableAntiforgery();
 
         _ = v1Group.MapGet("/formats", HandleGetRasterFormats)
@@ -229,49 +230,14 @@ internal static partial class RasterImportEndpoints
         try
         {
             var request = parseResult.Request!;
-
-            // Track progress through universal progress store
-            var progressStore = context.RequestServices.GetService<IUniversalProgressStore>();
-            IProgress<RasterImportProgress>? progressReporter = null;
-            if (progressStore != null)
+            await ImportIdempotency.RunAsync(context, new ImportIdempotentCall
             {
-                var progressLogger = context.RequestServices.GetRequiredService<ILogger<RasterImportEndpointsLog>>();
-                var tenantId = context.RequestServices.GetService<ITenantContext>()?.TenantId;
-                progressReporter = new Progress<RasterImportProgress>(p => _ = ReportProgressAsync(p with { TenantId = tenantId }));
-
-                async Task ReportProgressAsync(RasterImportProgress p)
-                {
-                    try
-                    {
-                        await progressStore.SetProgressAsync(p.OperationId, p, TimeSpan.FromHours(1), CancellationToken.None);
-                    }
-                    // Intentionally generic: this is a fire-and-forget progress update; a failure to
-                    // persist progress must not fail or interrupt the underlying raster import.
-                    catch (Exception ex) when (ex is not OutOfMemoryException)
-                    {
-                        Log.ProgressUpdateFailed(progressLogger, p.OperationId, ex);
-                    }
-                }
-            }
-
-            var result = await importService.ImportAsync(request, progressReporter, cancellationToken);
-
-            if (result.Success)
-            {
-                var cacheInvalidator = context.RequestServices.GetService<OutputCacheInvalidationService>();
-                if (cacheInvalidator != null)
-                {
-                    await cacheInvalidator.InvalidateStorageLayerAsync(request.LayerId, cancellationToken);
-                }
-
-                var response = Results.Json(result, RasterImportJsonContext.Default.RasterImportResult);
-                await response.ExecuteAsync(context);
-            }
-            else
-            {
-                await AdminResponseWriter.WriteErrorAsync(
-                    context, result.ErrorMessage ?? "Raster import failed", StatusCodes.Status400BadRequest);
-            }
+                Operation = "raster",
+                ComputeFingerprint = () => ImportRequestFingerprint.ComputeAsync(
+                    new ImportFingerprintSource { FilePath = request.FilePath, Options = DescribeRasterOptions(request) },
+                    cancellationToken),
+                Execute = () => ImportParsedRasterAsync(context, request, cancellationToken),
+            }, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -305,6 +271,69 @@ internal static partial class RasterImportEndpoints
             MultipartParsingHelpers.TryDeleteFile(parseResult.Request?.FilePath);
         }
     }
+
+    private static async Task ImportParsedRasterAsync(HttpContext context, RasterImportRequest request, CancellationToken cancellationToken)
+    {
+        var importService = context.RequestServices.GetRequiredService<IRasterImportService>();
+        var result = await importService.ImportAsync(request, CreateProgressReporter(context), cancellationToken);
+        if (!result.Success)
+        {
+            await AdminResponseWriter.WriteErrorAsync(
+                context, result.ErrorMessage ?? "Raster import failed", StatusCodes.Status400BadRequest);
+            return;
+        }
+
+        var cacheInvalidator = context.RequestServices.GetService<OutputCacheInvalidationService>();
+        if (cacheInvalidator != null)
+        {
+            await cacheInvalidator.InvalidateStorageLayerAsync(request.LayerId, cancellationToken);
+        }
+
+        await Results.Json(result, RasterImportJsonContext.Default.RasterImportResult).ExecuteAsync(context);
+    }
+
+    // Progress goes to the universal progress store when one is registered.
+    private static Progress<RasterImportProgress>? CreateProgressReporter(HttpContext context)
+    {
+        var progressStore = context.RequestServices.GetService<IUniversalProgressStore>();
+        if (progressStore == null)
+        {
+            return null;
+        }
+
+        var progressLogger = context.RequestServices.GetRequiredService<ILogger<RasterImportEndpointsLog>>();
+        var tenantId = context.RequestServices.GetService<ITenantContext>()?.TenantId;
+        return new Progress<RasterImportProgress>(p => _ = ReportProgressAsync(p with { TenantId = tenantId }));
+
+        async Task ReportProgressAsync(RasterImportProgress p)
+        {
+            try
+            {
+                await progressStore.SetProgressAsync(p.OperationId, p, TimeSpan.FromHours(1), CancellationToken.None);
+            }
+            // Intentionally generic: this is a fire-and-forget progress update; a failure to
+            // persist progress must not fail or interrupt the underlying raster import.
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Log.ProgressUpdateFailed(progressLogger, p.OperationId, ex);
+            }
+        }
+    }
+
+    private static (string Name, string? Value)[] DescribeRasterOptions(RasterImportRequest request) =>
+    [
+        ("layerId", request.LayerId.ToString(CultureInfo.InvariantCulture)),
+        ("name", request.Name),
+        ("description", request.Description),
+        ("fileName", request.FileName),
+        ("format", request.Format.ToString()),
+        ("srid", request.Srid?.ToString(CultureInfo.InvariantCulture)),
+        ("worldFile", request.WorldFileContent),
+        ("prjFile", request.PrjFileContent),
+        ("acquisitionDate", request.AcquisitionDate?.ToString("O", CultureInfo.InvariantCulture)),
+        ("tileZoomLevels", string.Join(',', request.TileZoomLevels)),
+        ("overviewFactors", string.Join(',', request.OverviewFactors)),
+    ];
 
     // =============================================================================
     // Multipart parsing

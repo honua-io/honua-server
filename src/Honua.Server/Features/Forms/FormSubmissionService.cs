@@ -230,7 +230,7 @@ internal sealed class FormSubmissionService
             }
 
             var optimized = _editProcessor.OptimizeEdit(editRequest, targetMetadata.Resource);
-            var batch = _editProcessor.ToFeatureEditBatch(optimized, targetMetadata.Resource);
+            var batch = InsertGlobalIds.Stamp(targetMetadata.Resource, _editProcessor.ToFeatureEditBatch(optimized, targetMetadata.Resource));
             var ownerPrepared = await OwnerEditPolicyFieldAccess.PrepareBatchAsync(
                 _featureReader,
                 storageLayerId,

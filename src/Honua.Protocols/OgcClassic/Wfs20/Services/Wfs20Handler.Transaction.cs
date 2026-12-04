@@ -856,9 +856,9 @@ internal sealed partial class Wfs20Handler
         // The shared feature writer currently replaces both geometry and attributes; it
         // does not carry EditUpdateMode through to the provider. Materialize the merged
         // row here so a property-only WFS-T update cannot clear omitted fields or geometry.
-        // As with OGC API Features and OData PATCH, only the submitted changes are
-        // validated; untouched stored values are carried through unchanged.
-        var sanitizedChanges = EditorTrackingBatch.OmitClientValues(resource, changes.Attributes);
+        // Only the submitted changes are checked against the update contract (read-only
+        // fields); untouched stored values are carried through unchanged.
+        var sanitizedChanges = UpdateEchoes.Omit(resource, changes.Attributes, existing.Attributes);
         var validatedChanges = RequireValidAttributes(_mutationValidator.ValidateAttributes(
             resource,
             sanitizedChanges,

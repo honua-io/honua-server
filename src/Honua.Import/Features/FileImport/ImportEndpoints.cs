@@ -7,6 +7,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
@@ -106,6 +107,7 @@ internal static partial class ImportEndpoints
         _ = AdminHttpOperationBinding.ApplyOperationMetadata(
             group.MapMethods(preview.RoutePattern, preview.Methods, HandlePreviewFile), preview.Definition)
             .WithSummary("Preview geospatial file contents")
+            .WithMetadata(StreamedUploadEndpointMetadata.Instance)
             .DisableAntiforgery();
         _ = group.MapMethods(preview.RoutePattern, NonPostMethods, HandlePostMethodNotAllowed)
             .WithName("PreviewFileV1MethodNotAllowed")
@@ -128,6 +130,7 @@ internal static partial class ImportEndpoints
         _ = AdminHttpOperationBinding.ApplyOperationMetadata(
             group.MapMethods(upload.RoutePattern, upload.Methods, HandleImportFile), upload.Definition)
             .WithSummary("Import geospatial file to PostgreSQL using streamed multipart ingest")
+            .WithMetadata(StreamedUploadEndpointMetadata.Instance)
             .DisableAntiforgery();
         _ = group.MapMethods(upload.RoutePattern, NonPostMethods, HandlePostMethodNotAllowed)
             .WithName("ImportFileV1MethodNotAllowed")
@@ -144,7 +147,7 @@ internal static partial class ImportEndpoints
 
         var uploadObject = BindImportOperation(definitions, "admin.import.upload-object");
         _ = AdminHttpOperationBinding.ApplyOperationMetadata(
-            group.MapMethods(uploadObject.RoutePattern, uploadObject.Methods, HandleImportFileFromObjectStore), uploadObject.Definition)
+            group.MapMethods(uploadObject.RoutePattern, uploadObject.Methods, HandleIdempotentImportFileFromObjectStore), uploadObject.Definition)
             .WithSummary("Import geospatial data from an allow-listed s3 object using the host identity");
         _ = group.MapMethods(uploadObject.RoutePattern, NonPostMethods, HandlePostMethodNotAllowed)
             .WithName("ImportFileFromObjectStoreV1MethodNotAllowed")
@@ -356,7 +359,7 @@ internal static partial class ImportEndpoints
 
         try
         {
-            await ExecuteStagedImportAsync(context, parseResult.Request!, cancellationToken);
+            await ExecuteIdempotentStagedImportAsync(context, parseResult.Request!, cancellationToken);
         }
         catch (OperationCanceledException) when (IsCancelledOrTimedOut(context))
         {
@@ -408,12 +411,15 @@ internal static partial class ImportEndpoints
         }
 
         CancellationToken cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
-        var request = await JsonSerializer.DeserializeAsync(
-            context.Request.Body,
-            ImportJsonContext.Default.PreviewUrlImportRequest,
-            cancellationToken);
+        var body = await ImportRequestFields.ReadJsonAsync(context, ImportJsonContext.Default.PreviewUrlImportRequest, cancellationToken);
+        if (body.Error is not null)
+        {
+            await AdminResponseWriter.WriteErrorAsync(context, body.Error, StatusCodes.Status400BadRequest);
+            return;
+        }
 
-        if (request == null || string.IsNullOrWhiteSpace(request.SourceUrl))
+        var request = body.Value!;
+        if (string.IsNullOrWhiteSpace(request.SourceUrl))
         {
             await AdminResponseWriter.WriteErrorAsync(context, "SourceUrl is required", StatusCodes.Status400BadRequest);
             return;
@@ -491,16 +497,14 @@ internal static partial class ImportEndpoints
             return;
         }
 
-        var request = await JsonSerializer.DeserializeAsync(
-            context.Request.Body,
-            ImportJsonContext.Default.ImportUrlImportRequest,
-            cancellationToken);
-
-        if (request == null)
+        var body = await ImportRequestFields.ReadJsonAsync(context, ImportJsonContext.Default.ImportUrlImportRequest, cancellationToken);
+        if (body.Error is not null)
         {
-            await AdminResponseWriter.WriteErrorAsync(context, "Request body is required", StatusCodes.Status400BadRequest);
+            await AdminResponseWriter.WriteErrorAsync(context, body.Error, StatusCodes.Status400BadRequest);
             return;
         }
+
+        var request = body.Value!;
 
         if (string.IsNullOrWhiteSpace(request.SourceUrl))
         {
@@ -1081,9 +1085,11 @@ internal static partial class ImportEndpoints
                 if (MultipartParsingHelpers.HasFormDataContentDisposition(contentDisposition))
                 {
                     var fieldName = HeaderUtilities.RemoveQuotes(contentDisposition.Name).Value;
-                    if (!string.IsNullOrWhiteSpace(fieldName))
+                    if (!string.IsNullOrWhiteSpace(fieldName)
+                        && !fields.TryAdd(fieldName, await MultipartParsingHelpers.ReadFormFieldStringAsync(section, cancellationToken)))
                     {
-                        fields[fieldName] = await MultipartParsingHelpers.ReadFormFieldStringAsync(section, cancellationToken);
+                        MultipartParsingHelpers.TryDeleteFile(stagedFile?.LocalFilePath);
+                        return MultipartImportParseResult.Failure(ImportRequestFields.RepeatedFieldMessage(fieldName), StatusCodes.Status400BadRequest);
                     }
                 }
             }
@@ -1091,6 +1097,12 @@ internal static partial class ImportEndpoints
             if (stagedFile == null)
             {
                 return MultipartImportParseResult.Failure("File is required", StatusCodes.Status400BadRequest);
+            }
+
+            if (ImportRequestFields.FindMultipartProblem(fields) is { } fieldProblem)
+            {
+                MultipartParsingHelpers.TryDeleteFile(stagedFile.LocalFilePath);
+                return MultipartImportParseResult.Failure(fieldProblem, StatusCodes.Status400BadRequest);
             }
 
             if (!fields.TryGetValue("TableName", out var tableName) || string.IsNullOrWhiteSpace(tableName))
@@ -1182,11 +1194,14 @@ internal static partial class ImportEndpoints
             return RemoteImportDownloadResult.Failure("SourceUrl is invalid.", StatusCodes.Status400BadRequest);
         }
 
-        var httpClientFactory = context.RequestServices.GetRequiredService<IHttpClientFactory>();
         using var requestMessage = new HttpRequestMessage(HttpMethod.Get, sourceUri);
-        var httpClient = httpClientFactory.CreateClient("import-source");
-        using var response = await httpClient
-            .SendAsync(requestMessage, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        var sent = await RemoteImportSourceFailure.SendAsync(context, requestMessage, cancellationToken);
+        if (sent.Failure is not null)
+        {
+            return sent.Failure;
+        }
+
+        using var response = sent.Response!;
 
         // If the server responds with a redirect, reject it rather than following
         // to an unvalidated destination (SSRF defense).
@@ -1238,6 +1253,10 @@ internal static partial class ImportEndpoints
             return RemoteImportDownloadResult.Failure(
                 "Invalid remote import source.",
                 StatusCodes.Status400BadRequest);
+        }
+        catch (Exception ex) when (RemoteImportSourceFailure.Classify(ex, context.RequestAborted) is { } sourceFailure)
+        {
+            return sourceFailure;
         }
     }
 
