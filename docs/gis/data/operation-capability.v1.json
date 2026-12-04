@@ -7,11 +7,11 @@
     "capabilities": "docs/gis/data/feature-catalog.json"
   },
   "summary": {
-    "operationCount": 555,
+    "operationCount": 561,
     "unresolvedCount": 0,
     "capabilityCount": 25,
     "perSpec": {
-      "admin-api": 457,
+      "admin-api": 463,
       "ogc-api-coverages": 8,
       "ogc-api-features": 20,
       "ogc-api-maps": 10,
@@ -30,7 +30,7 @@
       "geocoding.forward": 4,
       "identity.mtls-client-certificate": 13,
       "identity.oidc": 8,
-      "import.file": 27,
+      "import.file": 33,
       "import.geoserver": 5,
       "import.geoservices": 10,
       "process.ogc-api-processes": 10,
@@ -1432,6 +1432,16 @@
     {
       "spec": "admin-api",
       "method": "GET",
+      "path": "/api/v1/admin/import/attention",
+      "operationId": "listImportsNeedingAttention",
+      "capability": "import.file",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "get-api-v1-admin-import-attention"
+    },
+    {
+      "spec": "admin-api",
+      "method": "GET",
       "path": "/api/v1/admin/import/formats",
       "operationId": "getImportFormats",
       "capability": "import.file",
@@ -1758,6 +1768,56 @@
       "family": "Admin API",
       "maturity": "implemented",
       "catalogEntryId": "patch-api-v1-admin-import-raster-rasterid"
+    },
+    {
+      "spec": "admin-api",
+      "method": "GET",
+      "path": "/api/v1/admin/import/reports",
+      "operationId": "listImportReports",
+      "capability": "import.file",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "get-api-v1-admin-import-reports"
+    },
+    {
+      "spec": "admin-api",
+      "method": "GET",
+      "path": "/api/v1/admin/import/reports/{reportId}",
+      "operationId": "getImportReport",
+      "capability": "import.file",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "get-api-v1-admin-import-reports-reportid"
+    },
+    {
+      "spec": "admin-api",
+      "method": "POST",
+      "path": "/api/v1/admin/import/reports/{reportId}/acknowledge",
+      "operationId": "acknowledgeImportReport",
+      "capability": "import.file",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "post-api-v1-admin-import-reports-reportid-acknowledge"
+    },
+    {
+      "spec": "admin-api",
+      "method": "GET",
+      "path": "/api/v1/admin/import/reports/{reportId}/rejected-rows",
+      "operationId": "downloadImportRejectedRows",
+      "capability": "import.file",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "get-api-v1-admin-import-reports-reportid-rejected-rows"
+    },
+    {
+      "spec": "admin-api",
+      "method": "GET",
+      "path": "/api/v1/admin/import/reports/{reportId}/rows",
+      "operationId": "listImportReportRows",
+      "capability": "import.file",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "get-api-v1-admin-import-reports-reportid-rows"
     },
     {
       "spec": "admin-api",
