@@ -123,7 +123,8 @@ public sealed partial class ImportReportEndpointTests : IAsyncLifetime
     [Endpoint("GET /api/v1/admin/import/attention")]
     public async Task Attention_RefusedImport_ListedForTheRunnerUntilAcknowledged()
     {
-        var withoutCrs = new ImportReportUpload("no-crs.csv", ImportReportTestFiles.Csv(), NewTable()) { SourceSrid = null };
+        const string projectedCsv = "name,wkt\nalpha,\"POINT (500000 4000000)\"\n";
+        var withoutCrs = new ImportReportUpload("projected-no-crs.csv", projectedCsv, NewTable()) { SourceSrid = null };
         var report = await RunImportAsync(withoutCrs);
 
         report.GetProperty("outcome").GetString().Should().Be("failed", report.ToString());
