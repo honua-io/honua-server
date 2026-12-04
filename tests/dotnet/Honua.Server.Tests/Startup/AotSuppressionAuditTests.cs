@@ -53,8 +53,8 @@ public sealed class AotSuppressionAuditTests
 
         allowList.Should().BeEquivalentTo(
             [
-                "Asp.Versioning.Http", "Azure.Core", "Azure.Messaging.EventGrid", "Grpc.AspNetCore.Server.Reflection",
-                "Microsoft.IO.RecyclableMemoryStream", "Newtonsoft.Json", "Parquet", "Serilog",
+                "Asp.Versioning.Http", "Grpc.AspNetCore.Server.Reflection", "Microsoft.IO.RecyclableMemoryStream",
+                "Newtonsoft.Json", "Parquet", "Serilog",
             ],
             "a new package with trim warnings needs its run-time paths reviewed on the AOT image first");
         File.ReadAllText(RepositoryPaths.Resolve("docker", "Dockerfile.aot")).Should().Contain(

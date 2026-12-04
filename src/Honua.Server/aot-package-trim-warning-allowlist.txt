@@ -1,8 +1,6 @@
 # NuGet packages whose own code reports trim (IL2104) or AOT (IL3053) warnings in the Native AOT publish.
 # A package not listed here fails the publish; adding one also needs the AOT audit test updated.
 Asp.Versioning.Http
-Azure.Core
-Azure.Messaging.EventGrid
 Grpc.AspNetCore.Server.Reflection
 Microsoft.IO.RecyclableMemoryStream
 Newtonsoft.Json
