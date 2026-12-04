@@ -23,9 +23,10 @@ internal sealed partial class StreamingFileImportService
     private static string UnreadableSourceMessage(Exception exception)
         => exception is InvalidDataException invalid ? SanitizeInvalidDataMessage(invalid) : DamagedGeoPackageMessage;
 
-    // Corrupt pages, a truncated file and an unreadable header all surface as these primary SQLite codes.
+    // Corrupt pages, a truncated file, an unreadable header and GeoPackage tables missing required columns
+    // all surface as these primary SQLite codes.
     private static bool IsDamagedGeoPackage(SqliteException exception)
-        => (exception.SqliteErrorCode & 0xff) is raw.SQLITE_CORRUPT or raw.SQLITE_NOTADB or raw.SQLITE_FORMAT or raw.SQLITE_IOERR;
+        => (exception.SqliteErrorCode & 0xff) is raw.SQLITE_CORRUPT or raw.SQLITE_NOTADB or raw.SQLITE_FORMAT or raw.SQLITE_IOERR or raw.SQLITE_ERROR;
 
     private static async Task<SqliteConnection> OpenGeoPackageReadOnlyAsync(
         string filePath,
