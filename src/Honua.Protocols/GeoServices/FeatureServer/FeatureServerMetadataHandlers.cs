@@ -295,7 +295,7 @@ internal static partial class FeatureServerEndpoints
             }
 
             var schemaResource = await HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false);
-            var (metadataResource, accessibleRelatedIds) = await ResolveAuthorizedRelationshipsResourceAsync(
+            var metadataResource = await ResolveAuthorizedRelationshipsResourceAsync(
                 context,
                 new RelationshipAccessContext
                 {
@@ -319,7 +319,7 @@ internal static partial class FeatureServerEndpoints
                 OfflineSyncEnabled = CapabilityFlagOptions.IsExperimentalEnabled(
                     context.RequestServices.GetRequiredService<IConfiguration>(),
                     "sync.offline"),
-                AccessibleRelatedResourceIds = accessibleRelatedIds
+                VisibleRelationships = metadataResource.Relationships
             };
 
             var result = await MetadataDocumentByteCache.GetOrBuildJsonAsync(
@@ -462,15 +462,14 @@ internal static partial class FeatureServerEndpoints
             }
         };
 
-    private static async Task<(MetadataV2Object MetadataResource, IReadOnlyList<string> AccessibleRelatedIds)>
-        ResolveAuthorizedRelationshipsResourceAsync(
-            HttpContext context,
-            RelationshipAccessContext input,
-            CancellationToken cancellationToken)
+    private static async Task<MetadataV2Object> ResolveAuthorizedRelationshipsResourceAsync(
+        HttpContext context,
+        RelationshipAccessContext input,
+        CancellationToken cancellationToken)
     {
         if (input.SchemaResource.Relationships.Count == 0)
         {
-            return (input.SchemaResource, Array.Empty<string>());
+            return input.SchemaResource;
         }
 
         var allPairs = GetRoutableFeaturePublicationsV2(input.Service, input.Snapshot, context);
@@ -481,19 +480,11 @@ internal static partial class FeatureServerEndpoints
             .Select(pair => pair.Resource.Metadata.Id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        var filtered = new List<MetadataV2Relationship>(input.SchemaResource.Relationships.Count);
-        var relatedIds = new List<string>(input.SchemaResource.Relationships.Count);
-        foreach (var relationship in input.SchemaResource.Relationships)
+        return input.SchemaResource with
         {
-            if (accessibleResources.Contains(relationship.RelatedResourceId))
-            {
-                filtered.Add(relationship);
-                relatedIds.Add(relationship.RelatedResourceId);
-            }
-        }
-
-        relatedIds.Sort(StringComparer.OrdinalIgnoreCase);
-        return (input.SchemaResource with { Relationships = filtered }, relatedIds);
+            Relationships = [.. input.SchemaResource.Relationships
+                .Where(relationship => accessibleResources.Contains(relationship.RelatedResourceId))]
+        };
     }
 
     // Field names the caller's masks withhold are left out of schema listings, as hidden fields are.
