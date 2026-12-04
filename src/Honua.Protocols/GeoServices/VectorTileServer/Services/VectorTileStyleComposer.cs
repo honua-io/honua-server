@@ -174,39 +174,19 @@ internal static class VectorTileStyleComposer
     }
 
     private static JsonArray BuildDefaultLayers(string sourceId, MetadataV2GeometryType geometryType)
-    {
-        var layers = new JsonArray();
-
-        switch (geometryType)
+        => geometryType switch
         {
-            case MetadataV2GeometryType.Point:
-            case MetadataV2GeometryType.MultiPoint:
-                layers.Add(CircleLayer(sourceId));
-                break;
+            MetadataV2GeometryType.Point or MetadataV2GeometryType.MultiPoint
+                => new JsonArray(CircleLayer(sourceId)),
+            MetadataV2GeometryType.LineString or MetadataV2GeometryType.MultiLineString
+                => new JsonArray(LineLayer(sourceId)),
+            MetadataV2GeometryType.Polygon or MetadataV2GeometryType.MultiPolygon
+                => new JsonArray(FillLayer(sourceId), FillOutlineLayer(sourceId)),
+            // Unknown / mixed / non-geometric: emit a superset so any geometry renders.
+            _ => new JsonArray(FillLayer(sourceId), LineLayer(sourceId), CircleLayer(sourceId)),
+        };
 
-            case MetadataV2GeometryType.LineString:
-            case MetadataV2GeometryType.MultiLineString:
-                layers.Add(LineLayer(sourceId));
-                break;
-
-            case MetadataV2GeometryType.Polygon:
-            case MetadataV2GeometryType.MultiPolygon:
-                layers.Add(FillLayer(sourceId));
-                layers.Add(FillOutlineLayer(sourceId));
-                break;
-
-            default:
-                // Unknown / mixed / non-geometric: emit a superset so any geometry renders.
-                layers.Add(FillLayer(sourceId));
-                layers.Add(LineLayer(sourceId));
-                layers.Add(CircleLayer(sourceId));
-                break;
-        }
-
-        return layers;
-    }
-
-    private static JsonNode CircleLayer(string sourceId) => new JsonObject
+    private static JsonObject CircleLayer(string sourceId) => new()
     {
         ["id"] = $"{sourceId}-circle",
         ["type"] = "circle",
@@ -222,7 +202,7 @@ internal static class VectorTileStyleComposer
         }
     };
 
-    private static JsonNode LineLayer(string sourceId) => new JsonObject
+    private static JsonObject LineLayer(string sourceId) => new()
     {
         ["id"] = $"{sourceId}-line",
         ["type"] = "line",
@@ -236,7 +216,7 @@ internal static class VectorTileStyleComposer
         }
     };
 
-    private static JsonNode FillLayer(string sourceId) => new JsonObject
+    private static JsonObject FillLayer(string sourceId) => new()
     {
         ["id"] = $"{sourceId}-fill",
         ["type"] = "fill",
@@ -249,7 +229,7 @@ internal static class VectorTileStyleComposer
         }
     };
 
-    private static JsonNode FillOutlineLayer(string sourceId) => new JsonObject
+    private static JsonObject FillOutlineLayer(string sourceId) => new()
     {
         ["id"] = $"{sourceId}-fill-outline",
         ["type"] = "line",
