@@ -16,13 +16,18 @@ internal sealed partial class InProcessImportJobRecoveryService(
     IServiceProvider services,
     ILogger<InProcessImportJobRecoveryService> logger) : BackgroundService
 {
-    private UniversalImportJobService? Jobs => services.GetService<IUniversalProgressStore>() is null
-        ? null
-        : services.GetRequiredService<UniversalImportJobService>();
+    // Resolved when the host starts: by the time it stops, its service provider may already be disposed.
+    private UniversalImportJobService? _jobs;
+
+    public override Task StartAsync(CancellationToken cancellationToken)
+    {
+        _jobs = services.GetService<IUniversalProgressStore>() is null ? null : services.GetRequiredService<UniversalImportJobService>();
+        return base.StartAsync(cancellationToken);
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (Jobs is not { Leases: { } leases } jobs || services.GetService<IBackgroundImportRunnerInfo>() is { IsDurable: true })
+        if (_jobs is not { Leases: { } leases } jobs || services.GetService<IBackgroundImportRunnerInfo>() is { IsDurable: true })
         {
             return;
         }
@@ -50,7 +55,7 @@ internal sealed partial class InProcessImportJobRecoveryService(
 
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
-        if (Jobs is { } jobs)
+        if (_jobs is { } jobs)
         {
             await jobs.InterruptRunningJobsAsync(cancellationToken).ConfigureAwait(false);
         }
