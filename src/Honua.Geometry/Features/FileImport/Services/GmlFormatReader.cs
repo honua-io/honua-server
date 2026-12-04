@@ -302,10 +302,11 @@ internal static class GmlFormatReader
 
             // Try to read property value — may be a geometry or a text value
             var propertyLocalName = childLocal;
+            var attributeName = AttributeNameOf(reader);
             var propertyDepth = reader.Depth;
             if (reader.IsEmptyElement)
             {
-                AddAttribute(attributes, propertyLocalName, string.Empty);
+                AddAttribute(attributes, attributeName, IsNil(reader) ? null : string.Empty);
                 continue;
             }
 
@@ -345,7 +346,7 @@ internal static class GmlFormatReader
             }
             else if (propertyTextBuilder != null)
             {
-                AddAttribute(attributes, propertyLocalName, propertyTextBuilder.ToString());
+                AddAttribute(attributes, attributeName, propertyTextBuilder.ToString());
             }
         }
 
@@ -1078,17 +1079,26 @@ internal static class GmlFormatReader
     private static bool IsGmlNamespace(string? ns)
         => ns is GmlNs3 or GmlNs32;
 
-    private static void AddAttribute(AttributesTable attributes, string name, object? value)
+    // Generic property elements (<app:property name="population">) name the attribute themselves; element names
+    // are XML-encoded field names (_x0020_ for a space).
+    private static string AttributeNameOf(XmlReader reader)
+        => reader.LocalName == "property" && reader.GetAttribute("name") is { Length: > 0 } named
+            ? named
+            : XmlConvert.DecodeName(reader.LocalName);
+
+    private static bool IsNil(XmlReader reader)
+        => reader.GetAttribute("nil", "http://www.w3.org/2001/XMLSchema-instance")?.Trim() is "true" or "1";
+
+    // A repeated property keeps every value, as a list, instead of the last one silently replacing the others.
+    private static void AddAttribute(AttributesTable attributes, string name, string? value)
     {
         if (!attributes.Exists(name))
         {
             attributes.Add(name, value);
+            return;
         }
-        else
-        {
-            attributes.DeleteAttribute(name);
-            attributes.Add(name, value);
-        }
+
+        attributes[name] = attributes[name] is string?[] earlier ? [.. earlier, value] : new[] { attributes[name] as string, value };
     }
 
     private static XmlReaderSettings BuildXmlReaderSettings()
