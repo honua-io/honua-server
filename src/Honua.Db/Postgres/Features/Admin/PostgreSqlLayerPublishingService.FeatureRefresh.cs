@@ -128,7 +128,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return null;
         }
 
-        var sourceColumns = await ReadSourceColumnsAsync(metadata.LayerId, cancellationToken).ConfigureAwait(false);
+        var sourceColumns = await ReadSourceColumnsAsync(
+            new RefreshedSource(connectionId, [new(metadata.LayerId, metadata.Schema, metadata.Table)]), cancellationToken).ConfigureAwait(false);
         var snapshotAttributes = SelectMaterializedAttributes(
             tableInfo,
             metadata.FieldNames
@@ -179,10 +180,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
     }
 
     private async Task<IReadOnlyDictionary<string, string>> ReadSourceColumnsAsync(
-        int layerId, CancellationToken cancellationToken)
+        RefreshedSource source, CancellationToken cancellationToken)
     {
         var (graph, _) = await LoadCurrentOrEmptyGraphAsync(null, cancellationToken).ConfigureAwait(false);
-        return (FindPublishedResource(graph, layerId)?.SchemaFields ?? [])
+        return (FindRefreshedResource(graph, source)?.SchemaFields ?? [])
             .Where(static field => field.SourceColumn is not null)
             .ToDictionary(static field => field.Name, static field => field.SourceColumn!, StringComparer.OrdinalIgnoreCase);
     }

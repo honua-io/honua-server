@@ -111,6 +111,24 @@ public sealed class NamedQueryGrantDrawingTests(NamedQueryGrantDrawingFixture fi
             .And.NotBe("application/vnd.mapbox-vector-tile");
     }
 
+    [IntegrationTheory]
+    [Protocol(TestProtocols.FeatureServer, TestProtocols.MapServer)]
+    [Operation(Operations.GetMetadata)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/{layerId}")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/layers")]
+    [InlineData($"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/0?f=json")]
+    [InlineData($"{Map}/0?f=json")]
+    [InlineData($"{Map}/layers?f=json")]
+    public async Task LayerMetadata_ListsNoRelationshipToALayerTheCallerCannotRead(string url)
+    {
+        using var response = await fixture.CreateReaderClient().GetAsync(url);
+        var body = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        body.Should().Contain(NamedQueryGrantDrawingFixture.GrantedLayer).And.NotContain("relatedTableId");
+    }
+
     private async Task<SKBitmap> GetImageAsync(string url)
     {
         using var response = await fixture.CreateReaderClient().GetAsync(url);
@@ -132,6 +150,7 @@ public sealed class NamedQueryGrantDrawingFixture : IAsyncLifetime
     public const string MaskedValue = "withheld-drawing-note";
     public const string ReadableName = "readable-row";
     public const string FilteredName = "filtered-row";
+    public const string GrantedLayer = "Test Layer";
     private const string ReaderRole = "named-layer-reader";
     private const string ReadableCategory = "open";
 
@@ -166,14 +185,14 @@ public sealed class NamedQueryGrantDrawingFixture : IAsyncLifetime
         await scope.ServiceProvider.GetRequiredService<IRoleStore>().CreateRoleAsync(new RoleDefinition
         {
             Name = ReaderRole,
-            Permissions = [new PermissionGrant { Service = WebAppFixture.TestServiceId, Layer = "Test Layer", Operation = "query" }],
+            Permissions = [new PermissionGrant { Service = WebAppFixture.TestServiceId, Layer = GrantedLayer, Operation = "query" }],
         });
         await scope.ServiceProvider.GetRequiredService<IRlsPolicyStore>().CreatePolicyAsync(new RlsPolicy
         {
             PolicyId = Guid.NewGuid(),
             Role = ReaderRole,
             Service = "*",
-            Layer = "Test Layer",
+            Layer = GrantedLayer,
             Attribute = "category",
             ClaimType = "category",
         });
@@ -182,7 +201,7 @@ public sealed class NamedQueryGrantDrawingFixture : IAsyncLifetime
             PolicyId = Guid.NewGuid(),
             Role = ReaderRole,
             Service = "*",
-            Layer = "Test Layer",
+            Layer = GrantedLayer,
             Attribute = MaskedField,
         });
         await InsertAsync(-122.75, $$"""{"name":"{{ReadableName}}","category":"{{ReadableCategory}}","notes":"{{MaskedValue}}"}""");

@@ -389,8 +389,9 @@ internal static class GeoPackageExportWriter
             ExportFieldType.Boolean when value is bool b => b ? 1 : 0,
             // An exact decimal arrives as canonical text; REAL columns store the double.
             ExportFieldType.Double when value is string text && ExactAttributeValues.ToFiniteDouble(text) is { } number => number,
-            ExportFieldType.DateTime => FormatDateTime(value),
-            ExportFieldType.Date => FormatDate(value),
+            // A date outside the range a GeoPackage date can carry (infinity, year 10000, BC) keeps the database's text.
+            ExportFieldType.DateTime => FormatDateTime(value) ?? OutputText.ForText(Convert.ToString(value, CultureInfo.InvariantCulture)!),
+            ExportFieldType.Date => FormatDate(value) ?? OutputText.ForText(Convert.ToString(value, CultureInfo.InvariantCulture)!),
             ExportFieldType.Time when value is TimeSpan ts => ts.ToString(@"hh\:mm\:ss", CultureInfo.InvariantCulture),
             _ when value is string text => OutputText.ForText(text),
             _ => value
@@ -410,9 +411,9 @@ internal static class GeoPackageExportWriter
     private static object? DecodeBinary(JsonElement element) =>
         element.TryGetBytesFromBase64(out var bytes) ? bytes : element.GetString();
 
-    private static string FormatDate(object value)
+    private static string? FormatDate(object value)
     {
-        var date = value switch
+        DateOnly? date = value switch
         {
             DateOnly day => day,
             DateTime timestamp => DateOnly.FromDateTime(timestamp),
@@ -420,14 +421,14 @@ internal static class GeoPackageExportWriter
             _ when IsEpochValue(value) => DateOnly.FromDateTime(EpochToUtc(value)),
             string text when DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal, out var timestamp) => DateOnly.FromDateTime(timestamp.DateTime),
-            _ => throw new InvalidDataException("GeoPackage DATE values must contain a valid date.")
+            _ => null
         };
-        return date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        return date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
     }
 
-    private static string FormatDateTime(object value)
+    private static string? FormatDateTime(object value)
     {
-        var utc = value switch
+        DateTime? utc = value switch
         {
             DateTimeOffset dto => dto.UtcDateTime,
             _ when IsEpochValue(value) => EpochToUtc(value),
@@ -436,11 +437,11 @@ internal static class GeoPackageExportWriter
                 : dt.ToUniversalTime(),
             string text when DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal, out var parsed) => parsed.UtcDateTime,
-            _ => throw new InvalidDataException("GeoPackage DATETIME values must contain a valid timestamp.")
+            _ => null
         };
 
         // DateTime's UTC round-trip format emits Z and retains fractional precision.
-        return utc.ToString("O", CultureInfo.InvariantCulture);
+        return utc?.ToString("O", CultureInfo.InvariantCulture);
     }
 
     private static bool IsEpochValue(object value) => value is

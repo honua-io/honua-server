@@ -5,6 +5,7 @@ using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
+using NpgsqlTypes;
 
 namespace Honua.Db.Postgres.Features.FileImport;
 
@@ -15,10 +16,23 @@ internal static class ImportAppendColumnFit
 {
     internal sealed record AppendTables(string Schema, string LiveTable, string StagingTable);
 
+    // Rows an upsert writes straight into the live table, as the property documents it stores.
+    internal sealed record DirectRows(string Schema, string LiveTable, IReadOnlyList<string> Properties)
+    {
+        public long FirstFeature { get; init; } = 1;
+    }
+
     private sealed record AppendScope(NpgsqlTransaction Transaction, AppendTables Tables)
     {
+        public DirectRows? Direct { get; init; }
+
         public NpgsqlCommand Command(string sql) => new(sql, Transaction.Connection, Transaction);
     }
+
+    private const string DirectRowsSource = """
+        (SELECT batch_row.properties, batch_row.ordinal + @firstFeature - 1 AS id
+         FROM unnest(@rows::jsonb[]) WITH ORDINALITY AS batch_row(properties, ordinal)) AS staged
+        """;
 
     private const int ExampleCount = 3;
     private const int ExampleLength = 40;
@@ -56,6 +70,22 @@ internal static class ImportAppendColumnFit
         return plan.Warnings;
     }
 
+    // Upsert writes batch by batch without a staging table, so a batch that does not fit is refused
+    // before it is written; it never widens a column.
+    public static async Task ThrowIfDirectRowsDoNotFitAsync(
+        NpgsqlTransaction transaction,
+        DirectRows rows,
+        CancellationToken cancellationToken)
+    {
+        var scope = new AppendScope(transaction, new AppendTables(rows.Schema, rows.LiveTable, string.Empty)) { Direct = rows };
+        var columns = await ReadLiveTypedColumnsAsync(scope, cancellationToken).ConfigureAwait(false);
+        if (columns.Count > 0)
+        {
+            AppendColumnFitPlan.From(await ReadStagedFitsAsync(scope, columns, cancellationToken).ConfigureAwait(false))
+                .ThrowIfDirectWriteRefused();
+        }
+    }
+
     private static async Task<Dictionary<string, string>> ReadLiveTypedColumnsAsync(
         AppendScope scope, CancellationToken cancellationToken)
     {
@@ -77,7 +107,12 @@ internal static class ImportAppendColumnFit
         Dictionary<string, string> columns,
         CancellationToken cancellationToken)
     {
-        await using var command = scope.Command(StagedFitSql(scope.Tables));
+        await using var command = scope.Command(StagedFitSql(scope));
+        if (scope.Direct is { } direct)
+        {
+            command.Parameters.AddWithValue("@rows", NpgsqlDbType.Array | NpgsqlDbType.Text, direct.Properties.ToArray());
+            command.Parameters.AddWithValue("@firstFeature", direct.FirstFeature);
+        }
         command.Parameters.AddWithValue("@names", columns.Keys.ToArray());
         command.Parameters.AddWithValue("@types", columns.Values.ToArray());
         command.Parameters.AddWithValue("@markers", ImportTypedColumnInference.MissingValueMarkers
@@ -125,7 +160,7 @@ internal static class ImportAppendColumnFit
 
     // A cell fits when its typed value is not empty. Blank text and missing-value markers that do
     // not fit are empty by intent; only markers are counted, since a blank cell was already empty.
-    private static string StagedFitSql(AppendTables tables) => $"""
+    private static string StagedFitSql(AppendScope scope) => $"""
         WITH typed AS (
             SELECT * FROM unnest(@names::text[], @types::text[]) AS typed(name, pg_type)
         ),
@@ -133,7 +168,7 @@ internal static class ImportAppendColumnFit
             SELECT typed.name, typed.pg_type, staged.id, staged.properties, cell.value AS cell,
                    {CellFitsSql} AS fits,
                    CASE WHEN jsonb_typeof(cell.value) = 'string' THEN btrim(cell.value #>> ARRAY[]::text[], E' \t\r\n') END AS text_value
-            FROM {Qualified(tables.Schema, tables.StagingTable)} AS staged
+            FROM {(scope.Direct is null ? $"{Qualified(scope.Tables.Schema, scope.Tables.StagingTable)} AS staged" : DirectRowsSource)}
             CROSS JOIN LATERAL jsonb_each(staged.properties) AS cell(key, value)
             INNER JOIN typed ON typed.name = cell.key
             WHERE jsonb_typeof(cell.value) <> 'null'

@@ -231,6 +231,7 @@ internal sealed class ExportJobExecutor(
             $"The export exceeds the GeoParquet limit Limits:GeoParquet:{breach.Setting} " +
             $"({breach.Bytes.ToString(CultureInfo.InvariantCulture)} bytes). Narrow the export or raise the limit.",
         GeoParquetLimitExceededException => GeoParquetLimitExceededException.ClientMessage,
+        ShapefileExportRefusedException refused => refused.Message,
         _ => ExportFailureMessage
     };
 
