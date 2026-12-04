@@ -172,7 +172,7 @@ public class RasterImportEndpointTests : IAsyncLifetime
         using var response = await _client.PostAsync("/api/v1/admin/import/raster", content);
 
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
         var body = await response.Content.ReadAsStringAsync();
         body.Should().Contain("Import failed.");
         body.Should().NotContain("TIFF header");
@@ -217,7 +217,7 @@ public class RasterImportEndpointTests : IAsyncLifetime
         using var response = await _client.PostAsync("/api/v1/admin/import/raster", content);
 
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
         var body = await response.Content.ReadAsStringAsync();
         body.Should().Contain("require a world file");
     }
@@ -245,7 +245,7 @@ public class RasterImportEndpointTests : IAsyncLifetime
         using var response = await _client.PostAsync("/api/v1/admin/import/raster", content);
 
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
         var body = await response.Content.ReadAsStringAsync();
         body.Should().Contain("require a world file");
     }

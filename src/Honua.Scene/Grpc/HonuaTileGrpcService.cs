@@ -47,7 +47,7 @@ internal sealed partial class HonuaTileGrpcService : Proto.TileService.TileServi
         // the FileInfo guard rejects tiles that the gRPC layer would reject
         // anyway, rather than reading up to ~512 MiB (2x 256 MiB) into managed
         // memory only to get ResourceExhausted at send time.
-        var configuredSendSize = configuration?.GetValue<int?>("Grpc:MaxSendMessageSize")
+        var configuredSendSize = (configuration is null ? null : configuration.GetValue<int?>("Grpc:MaxSendMessageSize"))
             ?? DefaultGrpcSendMessageSize;
         _maxTileContentBytes = Math.Min(AbsoluteMaxTileContentBytes, configuredSendSize);
     }
