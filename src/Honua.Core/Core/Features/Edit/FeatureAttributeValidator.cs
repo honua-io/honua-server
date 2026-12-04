@@ -125,7 +125,7 @@ public static partial class FeatureAttributeValidator
             }
 
             return field.Domain is not null
-                ? ValidateAgainstDomain(field, value, _index)
+                ? ValidateDomainValue(field, value, _index)
                 : null;
         }
 
