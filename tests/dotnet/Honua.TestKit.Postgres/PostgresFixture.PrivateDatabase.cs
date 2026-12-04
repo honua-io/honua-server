@@ -36,6 +36,11 @@ public sealed partial class PostgresFixture
     // shared database. A private database gives them the same bootstrap without that reach.
     public async Task InitializePrivateDatabaseAsync(string ownerName)
     {
+        if (_privateDatabaseName is not null)
+        {
+            return;
+        }
+
         await InitializeAsync().ConfigureAwait(false);
         var connectionString = await CreateIsolatedDatabaseAsync(ownerName).ConfigureAwait(false);
         var databaseName = new NpgsqlConnectionStringBuilder(connectionString).Database!;

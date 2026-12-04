@@ -26,13 +26,17 @@ public sealed partial class DatabaseMigrationTests
 
         await using var connection = new Npgsql.NpgsqlConnection(_connectionString);
         await connection.OpenAsync();
-        await using var count = new Npgsql.NpgsqlCommand(
-            "SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%\\_configuration\\_generation'", connection);
-        ((long)(await count.ExecuteScalarAsync())!).Should().BeGreaterThan(0);
-        await using var duplicates = new Npgsql.NpgsqlCommand(
-            "SELECT count(*) FROM (SELECT tgrelid, tgname FROM pg_trigger GROUP BY 1, 2 HAVING count(*) > 1) duplicated",
+        await using var triggers = new Npgsql.NpgsqlCommand(
+            """
+            SELECT count(*) FROM pg_trigger trigger_row
+            JOIN pg_class table_row ON table_row.oid = trigger_row.tgrelid
+            JOIN pg_namespace schema_row ON schema_row.oid = table_row.relnamespace
+            WHERE schema_row.nspname = 'honua'
+              AND trigger_row.tgname = table_row.relname || '_configuration_generation'
+              AND table_row.relname IN ('services', 'layers', 'service_layers', 'layer_fields')
+            """,
             connection);
-        ((long)(await duplicates.ExecuteScalarAsync())!).Should().Be(0);
+        ((long)(await triggers.ExecuteScalarAsync())!).Should().Be(4);
     }
 
     private Task<DatabaseMigrationResult[]> RunTwoTasksTogetherAsync()

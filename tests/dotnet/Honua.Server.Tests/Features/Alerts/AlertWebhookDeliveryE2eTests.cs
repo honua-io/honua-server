@@ -246,9 +246,9 @@ public sealed class AlertWebhookDeliveryE2eTests(PrivateDatabaseFixtureAdapter d
     {
         await using var receiver = await WebhookReceiver.StartAsync();
         var web = new WebAppFixture().UseDatabaseOf(database.Postgres);
-        await web.InitializeAsync();
         try
         {
+            await web.InitializeAsync();
             using var admin = web.CreateAdminClient();
             await using var harness = await CreateHarnessAsync(receiver.Url, maxAttempts: 3, receiver.Certificate);
 
