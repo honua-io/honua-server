@@ -460,7 +460,7 @@ class StoreProfileWorkflowTests(unittest.TestCase):
         self.assertIn('Category=CandidateCertification', run_step['run'])
         prove_step = next(step for step in job['steps'] if step.get('name') == 'Prove all candidate certification tests executed')
         self.assertIn('scripts/ci/assert-trx-executed.py', prove_step['run'])
-        self.assertIn('--min-passed 4', prove_step['run'])
+        self.assertIn('--min-passed 5', prove_step['run'])
         self.assertIn('--max-skipped 0', prove_step['run'])
 
     def test_cite_evidence_report_runs_on_schedule_outside_quiet_window_and_on_release_tags(self):

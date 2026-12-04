@@ -93,4 +93,8 @@
     </None>
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="..\Honua.Server.Tests\TestData\GeoParquet\independent-v1.0.parquet" Link="TestData\independent-v1.0.parquet" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

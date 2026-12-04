@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Buffers;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.Alerts.Domain;
@@ -29,6 +30,7 @@ internal static class AlertCloudEventEncoder
             writer.WriteString("datacontenttype", "application/json");
             writer.WriteString("honuaseverity", alertEvent.Severity.ToString().ToLowerInvariant());
             writer.WriteString("honuaruleid", alertEvent.RuleId.ToString(CultureInfo.InvariantCulture));
+            WriteTraceContext(writer, Activity.Current);
             writer.WritePropertyName("data");
             writer.WriteRawValue(alertEvent.PayloadJson);
             writer.WriteEndObject();
@@ -36,5 +38,20 @@ internal static class AlertCloudEventEncoder
         }
 
         return buffer.WrittenMemory;
+    }
+
+    // CloudEvents distributed-tracing extension, as the Azure SDK's CloudEvent sender adds it.
+    private static void WriteTraceContext(Utf8JsonWriter writer, Activity? activity)
+    {
+        if (activity is not { IdFormat: ActivityIdFormat.W3C, Id: { } traceParent })
+        {
+            return;
+        }
+
+        writer.WriteString("traceparent", traceParent);
+        if (!string.IsNullOrEmpty(activity.TraceStateString))
+        {
+            writer.WriteString("tracestate", activity.TraceStateString);
+        }
     }
 }

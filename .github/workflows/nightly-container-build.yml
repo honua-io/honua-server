@@ -1610,7 +1610,7 @@ jobs:
           python3 scripts/ci/assert-trx-executed.py \
             --label "Candidate AOT image certification" \
             --trx artifacts/test-results/candidate-aot-certification.trx \
-            --min-passed 4 \
+            --min-passed 5 \
             --max-skipped 0
 
       - name: Upload candidate certification receipts

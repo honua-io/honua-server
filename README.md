@@ -38,15 +38,31 @@ Open <http://localhost:8080/healthz/ready> in a browser and wait for `Ready`.
 
 The bootstrap generates per-install datastore passwords in a private `.env` file; retain it with your volumes. All published ports default to loopback. The default `docker-compose.yml` builds the server image from source on first run, so expect the first `up` to take a few minutes; for an instant start use the pre-built image below. PostGIS and Honua Server start automatically; migrations run on first boot. HTTP/1 REST and gRPC-Web are at `http://localhost:8080`, native h2c gRPC at `http://localhost:8081`. Use the [package quickstart](docs/get-started/quickstart.md) for an isolated install, import, publish, and verified SDK query. To add Console and its embedded Studio editor, run `docker compose --profile console up -d` and open <http://localhost:5174>. Compose defaults to the release-manifest Console image pinned by digest; `HONUA_CONSOLE_IMAGE` can select another compatible image. See [local development](docs/guides/deploy/local-development.md) for operator sign-in and callback configuration.
 
-**Pre-built image** (bring your own PostGIS):
+**Pre-built image** (PostGIS in a second container):
 
 ```bash
-docker run -p 8080:8080 -p 8081:8081 \
-  -e ConnectionStrings__DefaultConnection="Host=host.docker.internal;Database=honua;Username=postgres;Password=postgres" \
-  -e HONUA_ADMIN_PASSWORD="change-me" \
-  -e Security__ConnectionEncryption__MasterKey="change-me-random-string-32-plus-characters" \
+# Generate these once and keep them: every later start needs the same values.
+HONUA_DB_PASSWORD="$(openssl rand -hex 24)"
+HONUA_ADMIN_PASSWORD='Admin1!'"$(openssl rand -hex 12)"
+HONUA_MASTER_KEY="$(openssl rand -base64 48)"
+HONUA_KEYRING_SECRET="$(openssl rand -base64 48)"
+docker network create honua
+docker run -d --name honua-postgis --network honua \
+  -e POSTGRES_PASSWORD="$HONUA_DB_PASSWORD" -e POSTGRES_DB=honua \
+  postgis/postgis:18-3.6
+until docker exec honua-postgis pg_isready -h 127.0.0.1 -U postgres -d honua >/dev/null; do sleep 1; done
+docker run --name honua-server --network honua \
+  -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 \
+  -e ConnectionStrings__DefaultConnection="Host=honua-postgis;Database=honua;Username=postgres;Password=$HONUA_DB_PASSWORD" \
+  -e HONUA_ADMIN_PASSWORD="$HONUA_ADMIN_PASSWORD" \
+  -e Security__ConnectionEncryption__MasterKey="$HONUA_MASTER_KEY" \
+  -e Operations__SecretChannel__KeyRingSecret="$HONUA_KEYRING_SECRET" \
   honuaio/honua-server:nightly
 ```
+
+Outside Development the server refuses example passwords, an admin password shorter than 16 characters or without upper case, lower case, a digit and a symbol, and a missing key ring. To use a PostGIS server you already run, drop `docker network create`, the PostGIS `docker run`, the `pg_isready` wait and `--network honua`, and point `Host=` at it; for a database on the Docker host itself, use `Host=host.docker.internal` and add `--add-host=host.docker.internal:host-gateway` on Linux.
+
+Keep the key-ring secret and pass the same value on every start: the server stores its key ring in the database wrapped with this secret and refuses to start if the secret changes, and the secret cannot be rotated. For production, mount a key-ring certificate instead (`Operations__SecretChannel__KeyRingCertificatePath`); see [cloud deployments](docs/guides/deploy/cloud-deployments.md).
 
 `:nightly` and `:trunk` are moving evaluation tags. Pin the registry image digest for a repeatable installation and record its source revision; a dated tag or a successful historical test run does not establish release qualification. Consult the published release manifest and notes for a supported combination when one becomes available.
 
@@ -165,13 +181,20 @@ All settings are environment variables. Copy [`.env.example`](.env.example) for 
 **Required (PostgreSQL provider — default):**
 
 ```bash
-ConnectionStrings__DefaultConnection="Host=postgres;Database=honua;Username=postgres;Password=postgres"
-HONUA_ADMIN_PASSWORD="change-me"
+ConnectionStrings__DefaultConnection="Host=postgres;Database=honua;Username=postgres;Password=$(openssl rand -hex 24)"
+# 16+ characters with upper case, lower case, a digit and a symbol outside Development.
+HONUA_ADMIN_PASSWORD='Admin1!'"$(openssl rand -hex 12)"
 # Encrypts stored data-connection credentials (>=32 chars). Required outside
 # Development — startup fails without it; in dev, registering a data
 # connection fails until it is set.
-Security__ConnectionEncryption__MasterKey="change-me-random-string-32-plus-characters"
+Security__ConnectionEncryption__MasterKey="$(openssl rand -base64 48)"
+# Wraps the operation key ring stored in the database. Required outside
+# Development unless a key-ring certificate is mounted; keep the value, the
+# server refuses to start if it changes.
+Operations__SecretChannel__KeyRingSecret="$(openssl rand -base64 48)"
 ```
+
+Generate each value once and keep it; the database password must match the one PostgreSQL was created with, and example values are refused outside Development.
 
 **Common options:**
 
