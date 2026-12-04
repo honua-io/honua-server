@@ -667,6 +667,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         var outputSrid = query.OutputSrid ?? _advertisedSrid;
         if (outputSrid != _storageSrid)
         {
+            if (GeographicSridClassifier.IsGeographicSrid(_storageSrid) && !SpatialReferenceExtensions.IsWebMercatorSrid(outputSrid))
+            {
+                geometryExpression = FiniteGeometrySql.NullIfOutsideGeographicRange(geometryExpression);
+            }
+
             geometryExpression = DatumTransformSql.BuildTransformExpression(
                 geometryExpression, outputSrid, query.OutputDatumTransformation, _storageSrid);
         }
