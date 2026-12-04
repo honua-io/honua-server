@@ -29,6 +29,24 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         byObjectIdAttribute.Should().Equal(1L);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    public async Task QueryObjectIdsAsync_PublicIdNamedLikeTheDocumentColumn_FiltersSortsAndReturnsTheRowKeys()
+    {
+        var reader = await CreateDocumentKeyReaderAsync("attributes", "objectid");
+        var query = new FeatureQuery
+        {
+            PublicIdAttributeName = "attributes",
+            ReturnPublicObjectIds = true,
+            SqlFilter = new SqlFragment("NULLIF(\"attributes\" ->> 'attributes', '')::bigint >= @p0", [1L]),
+            OrderBy = [new OrderByClause("attributes", false)],
+        };
+
+        var publicIds = await reader.QueryObjectIdsAsync(1, query);
+
+        publicIds.Should().Equal(2L, 1L);
+    }
+
     private async Task<long[]> QueryIdsAsync(PostgresStorageMappedFeatureReader reader, string predicate, long value)
     {
         var page = await reader.QueryPageAsync(1, new FeatureQuery { SqlFilter = new SqlFragment(predicate, [value]) });

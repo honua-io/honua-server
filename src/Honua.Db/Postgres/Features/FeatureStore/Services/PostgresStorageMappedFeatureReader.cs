@@ -1609,7 +1609,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         // `"attributes"` token. That is the storage column itself, not a schema
         // field, so resolve it back to the quoted identifier verbatim.
         if (!string.IsNullOrWhiteSpace(_mapping.AttributesColumn) &&
-            fieldName.Equals(_mapping.AttributesColumn, StringComparison.OrdinalIgnoreCase))
+            fieldName.Equals(_mapping.AttributesColumn, StringComparison.OrdinalIgnoreCase) &&
+            !fieldName.Equals(_primaryIdFieldName, StringComparison.OrdinalIgnoreCase))
         {
             return ValidateAndQuoteIdentifier(_mapping.AttributesColumn!);
         }
