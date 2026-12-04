@@ -236,18 +236,19 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
         }
     }
 
-    public async Task<IReadOnlyList<DataConnection>> GetActiveConnectionsAsync(CancellationToken cancellationToken = default)
-    {
-        const string sql = """
-            SELECT connection_id, name, description, host, port, database_name, username,
-                   provider_name, ssl_required, ssl_mode, connection_string_encrypted, encryption_key_version,
-                   secret_ref, secret_type, created_at, updated_at, created_by, is_active,
-                   last_health_check, health_status
-            FROM honua.data_connections
-            WHERE is_active = true
-            ORDER BY name
-            """;
+    private const string ConnectionListSql = """
+        SELECT connection_id, name, description, host, port, database_name, username,
+               provider_name, ssl_required, ssl_mode, connection_string_encrypted, encryption_key_version,
+               secret_ref, secret_type, created_at, updated_at, created_by, is_active,
+               last_health_check, health_status
+        FROM honua.data_connections
+        """;
 
+    public Task<IReadOnlyList<DataConnection>> GetActiveConnectionsAsync(CancellationToken cancellationToken = default)
+        => ReadConnectionsAsync(ConnectionListSql + " WHERE is_active = true ORDER BY name", cancellationToken);
+
+    private async Task<IReadOnlyList<DataConnection>> ReadConnectionsAsync(string sql, CancellationToken cancellationToken)
+    {
         try
         {
             await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken);
@@ -621,9 +622,7 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
     }
 
     public async Task<IEnumerable<DataConnection>> GetAllConnectionsAsync()
-    {
-        return await GetActiveConnectionsAsync();
-    }
+        => await ReadConnectionsAsync(ConnectionListSql + " ORDER BY name", CancellationToken.None).ConfigureAwait(false);
 
     public async Task<bool> RemoveConnectionAsync(string connectionId)
     {

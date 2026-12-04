@@ -24,6 +24,7 @@ internal sealed class DataManagementAppendExecutor(
         var opts = _options.CurrentValue;
         var appendLayer = await OverlayExecutorSupport.ReadLayerAsync(
             inputs, "append", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
+        OverlayExecutorSupport.AlignToInputSrid(appendLayer, source);
         var fieldMap = ReadFieldMap(inputs);
 
         var targetFields = ResolveTargetFields(source, appendLayer);

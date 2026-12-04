@@ -34,7 +34,8 @@ internal static class ExportReadEndpoints
             return unauthorized;
         }
         var target = await reader.ResolveCurrentAsync(exportId, cancellationToken).ConfigureAwait(false);
-        var error = await RequireAccessAsync(context, target, cancellationToken).ConfigureAwait(false);
+        var error = await RequireAccessAsync(context, target, cancellationToken).ConfigureAwait(false) ??
+            await ImmutableArchiveReadPolicy.RequireReadScopeAsync(context, target!.Archive, cancellationToken).ConfigureAwait(false);
         return error ?? Results.Redirect(
             $"{context.Request.PathBase}/api/v1/exports/{exportId}/{target!.Descriptor.Version}/{ExportCollectionDocument.FileName}",
             permanent: false, preserveMethod: true);
@@ -60,6 +61,13 @@ internal static class ExportReadEndpoints
         {
             return Results.NotFound();
         }
+        // Each version carries the read scope it was captured with.
+        var scopeRefusal = await ImmutableArchiveReadPolicy.RequireReadScopeAsync(
+            context, target.Archive, cancellationToken).ConfigureAwait(false);
+        if (scopeRefusal is not null)
+        {
+            return scopeRefusal;
+        }
         var metadata = await reader.GetFileAsync(target, fileName, cancellationToken).ConfigureAwait(false);
         return metadata is null ? Results.NotFound() :
             await ArtifactHttpResponse.ServeAsync(context, metadata, byteReader, cancellationToken).ConfigureAwait(false);
@@ -84,9 +92,7 @@ internal static class ExportReadEndpoints
         {
             return Results.NotFound();
         }
-        var accessError = await AccessPolicyHelpers.RequireResourceAccessAsync(
+        return await AccessPolicyHelpers.RequireResourceAccessAsync(
             context, target.Source.Resource, AuthorizationOperation.Export, target.Source.Service, cancellationToken).ConfigureAwait(false);
-        return accessError ?? await ImmutableArchiveReadPolicy.RequireUnrestrictedReadAsync(
-            context, target.Source.Resource, cancellationToken).ConfigureAwait(false);
     }
 }

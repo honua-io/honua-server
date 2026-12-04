@@ -1159,7 +1159,15 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
         catch (InvalidOperationException exception) when (exception is not ServiceUnavailableException)
         {
             await OperationApprovalDenialRecorder.RecordAsync(_scopeFactory,
-                new() { Proposal = proposal, Actor = approval.ApprovedBy, Reason = OperationApprovalDenialReason.HumanSessionRequired, Decision = OperationApprovalDecision.Approve },
+                new()
+                {
+                    Proposal = proposal,
+                    Actor = approval.ApprovedBy,
+                    Reason = exception is SecondApproverRequiredException
+                        ? OperationApprovalDenialReason.SecondApproverRequired
+                        : OperationApprovalDenialReason.HumanSessionRequired,
+                    Decision = OperationApprovalDecision.Approve,
+                },
                 cancellationToken).ConfigureAwait(false);
             throw;
         }

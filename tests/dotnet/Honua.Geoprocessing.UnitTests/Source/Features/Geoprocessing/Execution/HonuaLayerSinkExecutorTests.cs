@@ -144,6 +144,7 @@ public sealed class HonuaLayerSinkExecutorTests
         sink.Rows.Should().HaveCount(2);
         // Every row's attributes JSON carries the reserved batch-id key for rollback.
         sink.Rows!.Should().OnlyContain(r => r.AttributesJson.Contains("__pipeline_batch_id"));
+        sink.Rows!.Should().OnlyContain(r => r.SourceSrid == 4326, "inline GeoJSON is WGS 84 and is transformed by the sink");
 
         var descriptor = DecodeDescriptor(uri!);
         descriptor.GetProperty("loadMode").GetString().Should().Be("Append");

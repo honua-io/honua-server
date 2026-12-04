@@ -136,17 +136,31 @@ public sealed class DurableFeatureStreamTests : IDisposable
     }
 
     [UnitTest]
-    public async Task ManagedSpill_WithoutSharedStorage_FailsAndPublishesNothing()
+    public async Task ManagedOutput_WithoutSharedStorage_StaysInlineBelowTheInlineCeiling()
     {
-        var options = ExecutorOptions(_producerRoot);
-        var source = new GeoJsonSourceExecutor(options);
-        var dispatcher = new GeoprocessingDispatchJobExecutor([source], NullLogger<GeoprocessingDispatchJobExecutor>.Instance);
         var context = Substitute.For<IJobExecutionContext>();
-        var result = await dispatcher.ExecuteAsync(SourceJob(), context, CancellationToken.None);
+        var result = await RunWithoutSharedStorage(SourceJob(), context);
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+        await context.Received(1).PublishArtifactAsync(
+            Arg.Is<string>(uri => uri.StartsWith("data:", StringComparison.Ordinal)), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    public async Task ManagedOutput_WithoutSharedStorage_AboveTheInlineCeiling_FailsNamingTheSetting()
+    {
+        var context = Substitute.For<IJobExecutionContext>();
+        var result = await RunWithoutSharedStorage(SourceJob(new string('x', 5 * 1024 * 1024)), context);
         result.Status.Should().Be(ExecutionJobStatus.Failed);
-        result.ErrorMessage.Should().Contain("shared persistent output staging");
+        result.ErrorMessage.Should().Contain("Geoprocessing__OutputStaging__Enabled");
         await context.DidNotReceive().PublishArtifactAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         Directory.Exists(_producerRoot).Should().BeFalse();
+    }
+
+    private Task<JobExecutionResult> RunWithoutSharedStorage(ExecutionJobRecord job, IJobExecutionContext context)
+    {
+        var source = new GeoJsonSourceExecutor(ExecutorOptions(_producerRoot));
+        var dispatcher = new GeoprocessingDispatchJobExecutor([source], NullLogger<GeoprocessingDispatchJobExecutor>.Instance);
+        return dispatcher.ExecuteAsync(job, context, CancellationToken.None);
     }
 
     [UnitTest]
@@ -297,9 +311,11 @@ public sealed class DurableFeatureStreamTests : IDisposable
     private Task<(JobExecutionResult Result, string Reference)> Produce()
         => Run(SourceJob(), new GeoJsonSourceExecutor(ExecutorOptions(_producerRoot)), NewStore());
 
-    private ExecutionJobRecord SourceJob() => Job("producer", "source.geojson", new Dictionary<string, string>
+    private ExecutionJobRecord SourceJob() => SourceJob(_payload);
+
+    private static ExecutionJobRecord SourceJob(string payload) => Job("producer", "source.geojson", new Dictionary<string, string>
     {
-        ["inline"] = "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"geometry\":{\"type\":\"Point\",\"coordinates\":[12,34]},\"properties\":{\"id\":\"one\",\"payload\":\"" + _payload + "\"}}]}",
+        ["inline"] = "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"geometry\":{\"type\":\"Point\",\"coordinates\":[12,34]},\"properties\":{\"id\":\"one\",\"payload\":\"" + payload + "\"}}]}",
     });
 
     private async Task<(JobExecutionResult Result, string Reference)> Run(ExecutionJobRecord job, IProcessExecutor executor, IGeoprocessingOutputObjectStore store)
