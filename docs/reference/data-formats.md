@@ -39,11 +39,12 @@ CSV preserves quoted empty strings (`""`) and whitespace-only attribute values. 
 | Limit | Default | Variable |
 | --- | --- | --- |
 | Preview | 10 MiB | `Limits__Imports__MaxPreviewSize` |
-| Synchronous import | 50 MiB | `Limits__Imports__MaxSyncImportSize` |
-| Any import (async job) | 500 MiB | `Limits__Imports__MaxImportSize` |
+| Upload or URL import run in the request | 10 MiB | `Import__Limits__BackgroundJobThresholdBytes` |
+| Any upload or URL import | 500 MiB | `Limits__Imports__MaxImportSize` |
+| GeoServices JSON and WKB files (parsed whole in memory) | 100 MiB | `Import__Limits__MaxMemoryBytes` |
 | Preview feature count | 100 | `Limits__Imports__MaxPreviewFeatures` |
 
-Files above the synchronous threshold run as background jobs (`/api/v1/admin/import/jobs`).
+Files above the in-request threshold return `202 Accepted` and run as background jobs (`/api/v1/admin/import/jobs`). A file above a size limit is refused with `413` naming the limit before any job is queued.
 
 ## Raster import formats
 

@@ -3,11 +3,8 @@
 
 using System.Globalization;
 using System.Runtime.CompilerServices;
-using Honua.Infrastructure.Rendering;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Features;
-using NetTopologySuite.Geometries;
-using NetTopologySuite.Geometries.Utilities;
 
 namespace Honua.Geoprocessing.Execution;
 
@@ -39,8 +36,6 @@ internal sealed class ReprojectTransformExecutor(
                 "WGS 84 (4326) ↔ Web Mercator. Datum-shift pairs require the native worker profile.");
         }
 
-        var passthrough = ManagedReprojectFastPath.IsPassthrough(fromSrid, toSrid);
-
         await foreach (var feature in source.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -52,38 +47,9 @@ internal sealed class ReprojectTransformExecutor(
                 continue;
             }
 
-            if (geometry.IsEmpty)
-            {
-                // Empty geometries carry no coordinates to transform, but they
-                // still move to the target CRS: stamp toSrid like the non-empty
-                // path instead of leaking the source srid downstream.
-                if (geometry.SRID == toSrid)
-                {
-                    yield return feature;
-                }
-                else
-                {
-                    var stampedEmpty = geometry.Copy();
-                    stampedEmpty.SRID = toSrid;
-                    yield return new Feature(stampedEmpty, feature.Attributes);
-                }
-
-                continue;
-            }
-
-            Geometry projected;
-            if (passthrough)
-            {
-                projected = geometry.Copy();
-            }
-            else
-            {
-                var editor = new GeometryEditor(geometry.Factory);
-                projected = editor.Edit(geometry, new SridCoordinateOperation(fromSrid, toSrid));
-            }
-
-            projected.SRID = toSrid;
-            yield return new Feature(projected, feature.Attributes);
+            yield return geometry.SRID == toSrid && geometry.IsEmpty
+                ? feature
+                : new Feature(ManagedGeometryReprojection.Reproject(geometry, fromSrid, toSrid), feature.Attributes);
         }
     }
 
@@ -99,30 +65,4 @@ internal sealed class ReprojectTransformExecutor(
         return srid;
     }
 
-    // Named distinctly from the NTS base type (GeometryEditor.CoordinateOperation) it
-    // overrides so the two are never ambiguous at a glance.
-    private sealed class SridCoordinateOperation(int fromSrid, int toSrid) : GeometryEditor.CoordinateOperation
-    {
-        public override Coordinate[] Edit(Coordinate[] coordinates, Geometry geometry)
-        {
-            ArgumentNullException.ThrowIfNull(coordinates);
-            var transformed = new Coordinate[coordinates.Length];
-            for (var i = 0; i < coordinates.Length; i++)
-            {
-                var original = coordinates[i];
-                var (x, y) = CoordinateTransformer.TransformPoint(original.X, original.Y, fromSrid, toSrid);
-
-                // Copy the source coordinate to preserve its runtime dimension
-                // (CoordinateZ / CoordinateM / CoordinateZM) and only overwrite the
-                // horizontal ordinates; rebuilding a bare Coordinate would silently
-                // drop Z/M through the transformed sequence.
-                var projected = original.Copy();
-                projected.X = x;
-                projected.Y = y;
-                transformed[i] = projected;
-            }
-
-            return transformed;
-        }
-    }
 }
