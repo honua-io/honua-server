@@ -20,6 +20,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
     // Edited layers with no legacy service link are refreshed under this empty service name.
     private const string UnlinkedLayers = "";
 
+    // Each metadata environment keeps its own progress and lock, because it writes its own graph.
+    private sealed record EditedExtentWindow(string Environment, long Horizon);
+
     private string ExtentRefreshCursorTable => SchemaSearchPath.QualifyTable("layer_extent_refresh_cursor", MetadataSchemaName);
 
     // VerifyAccess re-checks the caller against the graph the extents are written into; the edit pass
@@ -31,34 +34,37 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     public async Task<IReadOnlyList<LayerExtentRefreshResult>> RefreshEditedLayerExtentsAsync(
         string connectionString,
+        string metadataEnvironment,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+        ArgumentException.ThrowIfNullOrWhiteSpace(metadataEnvironment);
         // Unpooled and unmultiplexed: the session lock lives on one backend and ends with it.
         await using var passConnection = new NpgsqlConnection(PostgresSessionLockConnections.BuildUnpooledConnectionString(connectionString));
         await passConnection.OpenAsync(cancellationToken).ConfigureAwait(false);
-        if (!await TryClaimEditedExtentRefreshAsync(passConnection, cancellationToken).ConfigureAwait(false))
+        if (!await TryClaimEditedExtentRefreshAsync(passConnection, metadataEnvironment, cancellationToken).ConfigureAwait(false))
         {
             return [];
         }
 
         try
         {
-            var horizon = await FeatureChangePrefix.SettleAndReadHorizonAsync(passConnection, cancellationToken).ConfigureAwait(false);
+            var window = new EditedExtentWindow(metadataEnvironment,
+                await FeatureChangePrefix.SettleAndReadHorizonAsync(passConnection, cancellationToken).ConfigureAwait(false));
             var results = new List<LayerExtentRefreshResult>();
-            foreach (var editedService in await ReadEditedLayersByServiceAsync(passConnection, horizon, cancellationToken)
+            foreach (var editedService in await ReadEditedLayersByServiceAsync(passConnection, window, cancellationToken)
                          .ConfigureAwait(false))
             {
                 results.Add(await RefreshServiceInOwnTransactionAsync(passConnection, editedService, cancellationToken)
                     .ConfigureAwait(false));
             }
 
-            await AdvanceEditedExtentCursorAsync(passConnection, horizon, cancellationToken).ConfigureAwait(false);
+            await AdvanceEditedExtentCursorAsync(passConnection, window, cancellationToken).ConfigureAwait(false);
             return results;
         }
         finally
         {
-            await ReleaseEditedExtentRefreshAsync(passConnection).ConfigureAwait(false);
+            await ReleaseEditedExtentRefreshAsync(passConnection, metadataEnvironment).ConfigureAwait(false);
         }
     }
 
@@ -132,23 +138,27 @@ internal sealed partial class PostgreSqlLayerPublishingService
     }
 
     // One task refreshes at a time; a task that finds the lock taken leaves the same changes to the holder.
-    private static async Task<bool> TryClaimEditedExtentRefreshAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
+    private static async Task<bool> TryClaimEditedExtentRefreshAsync(
+        NpgsqlConnection connection, string metadataEnvironment, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand("SELECT pg_try_advisory_lock(hashtext(@key))", connection);
-        command.Parameters.AddWithValue("@key", EditedExtentRefreshLockKey);
+        command.Parameters.AddWithValue("@key", EditedExtentRefreshLockName(metadataEnvironment));
         return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
     }
 
-    private static async Task ReleaseEditedExtentRefreshAsync(NpgsqlConnection connection)
+    private static async Task ReleaseEditedExtentRefreshAsync(NpgsqlConnection connection, string metadataEnvironment)
     {
         await using var command = new NpgsqlCommand("SELECT pg_advisory_unlock(hashtext(@key))", connection);
-        command.Parameters.AddWithValue("@key", EditedExtentRefreshLockKey);
+        command.Parameters.AddWithValue("@key", EditedExtentRefreshLockName(metadataEnvironment));
         await command.ExecuteScalarAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
+    private static string EditedExtentRefreshLockName(string metadataEnvironment)
+        => $"{EditedExtentRefreshLockKey}:{metadataEnvironment}";
+
     private async Task<Dictionary<string, List<int>>> ReadEditedLayersByServiceAsync(
         NpgsqlConnection connection,
-        long horizon,
+        EditedExtentWindow window,
         CancellationToken cancellationToken)
     {
         var sql = $"""
@@ -156,12 +166,14 @@ internal sealed partial class PostgreSqlLayerPublishingService
             FROM honua.feature_changes change
             INNER JOIN {LayersTable} layer ON layer.layer_id = change.layer_id
             LEFT JOIN {ServiceLayersTable} link ON link.layer_id = change.layer_id
-            WHERE change.generation > (SELECT generation FROM {ExtentRefreshCursorTable})
+            WHERE change.generation > COALESCE(
+                    (SELECT generation FROM {ExtentRefreshCursorTable} WHERE environment = @environment), 0)
               AND change.generation <= @horizon
             ORDER BY 1, 2;
             """;
         await using var command = new NpgsqlCommand(sql, connection);
-        command.Parameters.AddWithValue("@horizon", horizon);
+        command.Parameters.AddWithValue("@horizon", window.Horizon);
+        command.Parameters.AddWithValue("@environment", window.Environment);
         command.Parameters.AddWithValue("@unlinked", UnlinkedLayers);
         var layersByService = new Dictionary<string, List<int>>(StringComparer.Ordinal);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -180,11 +192,16 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return layersByService;
     }
 
-    private async Task AdvanceEditedExtentCursorAsync(NpgsqlConnection connection, long horizon, CancellationToken cancellationToken)
+    private async Task AdvanceEditedExtentCursorAsync(
+        NpgsqlConnection connection, EditedExtentWindow window, CancellationToken cancellationToken)
     {
-        await using var command = new NpgsqlCommand(
-            $"UPDATE {ExtentRefreshCursorTable} SET generation = GREATEST(generation, @horizon)", connection);
-        command.Parameters.AddWithValue("@horizon", horizon);
+        await using var command = new NpgsqlCommand($"""
+            INSERT INTO {ExtentRefreshCursorTable} AS progress (environment, generation)
+            VALUES (@environment, @horizon)
+            ON CONFLICT (environment) DO UPDATE SET generation = GREATEST(progress.generation, EXCLUDED.generation);
+            """, connection);
+        command.Parameters.AddWithValue("@environment", window.Environment);
+        command.Parameters.AddWithValue("@horizon", window.Horizon);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 }

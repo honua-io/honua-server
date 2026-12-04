@@ -12,6 +12,7 @@ namespace Honua.Server.Features.Admin;
 // catalog row; one pass per interval recomputes each edited layer once, however many edits it had.
 internal sealed partial class EditedLayerExtentRefreshService(
     IServiceScopeFactory scopeFactory,
+    IConfiguration configuration,
     ILogger<EditedLayerExtentRefreshService> logger) : BackgroundService
 {
     internal static readonly TimeSpan PassInterval = TimeSpan.FromSeconds(10);
@@ -32,13 +33,15 @@ internal sealed partial class EditedLayerExtentRefreshService(
         }
     }
 
+    private string MetadataEnvironment => configuration["Metadata:Environment"] ?? configuration["Environment"] ?? "default";
+
     internal async Task RefreshOnceAsync(CancellationToken cancellationToken)
     {
         await using var scope = scopeFactory.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var connectionString = services.GetRequiredService<IDatabaseConnectionProvider>().GetConnectionString();
         var refreshed = await services.GetRequiredService<ILayerPublishingService>()
-            .RefreshEditedLayerExtentsAsync(connectionString, cancellationToken)
+            .RefreshEditedLayerExtentsAsync(connectionString, MetadataEnvironment, cancellationToken)
             .ConfigureAwait(false);
         foreach (var service in refreshed)
         {
