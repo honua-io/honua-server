@@ -73,7 +73,7 @@ conflicts with a rule, stop and ask.
   approves it in the Console inbox with a live interactive browser session (password or OIDC). The human requester may
   approve their own proposal. API keys and agent tokens cannot approve. Report the proposal id and who
   needs to act.
-- Never approve your own proposal. Don't create or borrow a second credential to approve it. Don't
+- As an agent, never approve a proposal, including one you filed. Don't create or borrow a credential to approve it. Don't
   change the operation policy or the approval settings to get past a refusal.
 - Never make the same change by another route: no edits to `compose.yaml` or image references, no
   `docker compose up` with a different image, and no SQL against Honua's own `honua` schema.

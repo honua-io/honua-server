@@ -212,6 +212,15 @@ internal static class AdminEndpoints
 
     private static IResult CreateTableDiscoveryProblem(HttpContext context, Exception exception)
     {
+        if (exception is DataConnectionInactiveException)
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(
+                context,
+                StatusCodes.Status503ServiceUnavailable,
+                "Data connection inactive",
+                DataConnectionInactiveException.ClientMessage);
+        }
+
         if (exception is ServiceUnavailableException)
         {
             return ProblemDetailsHelpers.CreateAdminProblem(

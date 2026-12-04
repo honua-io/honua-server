@@ -116,6 +116,13 @@ internal static partial class ExceptionMapper
                 null
             ),
 
+            Honua.Core.Features.Metadata.Domain.V2.MetadataV2GraphValidationException graphValidation => (
+                StatusCodes.Status400BadRequest,
+                "Metadata validation failed",
+                string.Join(" ", graphValidation.Errors),
+                graphValidation.Errors
+            ),
+
             ResourceNotFoundException => (
                 StatusCodes.Status404NotFound,
                 "Not Found",
@@ -127,6 +134,13 @@ internal static partial class ExceptionMapper
                 StatusCodes.Status409Conflict,
                 "Conflict",
                 "The request could not be completed due to a conflict with the current state.",
+                null
+            ),
+
+            DataConnectionInactiveException => (
+                StatusCodes.Status503ServiceUnavailable,
+                "Data connection inactive",
+                DataConnectionInactiveException.ClientMessage,
                 null
             ),
 
@@ -288,10 +302,12 @@ internal static partial class ExceptionMapper
     {
         return exception is InvalidPersistedExportProgressException
             || exception is ValidationException
+            || exception is Honua.Core.Features.Metadata.Domain.V2.MetadataV2GraphValidationException
             || exception is ResourceNotFoundException
             || exception is ResourceConflictException
             || exception is ServiceUnavailableException
-            || exception is SourceSchemaDriftException;
+            || exception is SourceSchemaDriftException
+            || exception is DataConnectionInactiveException;
     }
 
     private static bool IsAuthenticationInvalidOperation(InvalidOperationException ex)

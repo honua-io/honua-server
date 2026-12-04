@@ -40,13 +40,6 @@ internal static class GdbVarInt
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static long ReadVarInt(BinaryReader reader)
-    {
-        var unsigned = ReadVarUInt(reader);
-        return ZigzagDecode(unsigned);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ulong ReadVarUInt(ReadOnlySpan<byte> data, ref int offset)
     {
         ulong result = 0;
@@ -70,16 +63,23 @@ internal static class GdbVarInt
         throw new InvalidDataException("Unexpected end of data reading VarUInt.");
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    // Signed varints are sign-magnitude, not zigzag: the first byte carries a continuation bit,
+    // a sign bit (0x40) and six magnitude bits; later bytes carry seven magnitude bits each.
     public static long ReadVarInt(ReadOnlySpan<byte> data, ref int offset)
     {
-        var unsigned = ReadVarUInt(data, ref offset);
-        return ZigzagDecode(unsigned);
-    }
+        if (offset >= data.Length)
+        {
+            throw new InvalidDataException("Unexpected end of data reading VarInt.");
+        }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static long ZigzagDecode(ulong value)
-    {
-        return (long)(value >> 1) ^ -((long)(value & 1));
+        var first = data[offset++];
+        var negative = (first & 0x40) != 0;
+        var magnitude = (long)(first & 0x3F);
+        if ((first & 0x80) != 0)
+        {
+            magnitude |= (long)ReadVarUInt(data, ref offset) << 6;
+        }
+
+        return negative ? -magnitude : magnitude;
     }
 }
