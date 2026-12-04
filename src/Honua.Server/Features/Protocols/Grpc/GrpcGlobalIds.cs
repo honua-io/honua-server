@@ -47,8 +47,8 @@ internal static partial class GrpcGlobalIds
     }
 
     // With use_global_ids every update names one global ID and no integer update ID or deletes
-    // appear; otherwise delete_global_ids is empty. No global ID may repeat across adds, or
-    // across updates and deletes.
+    // appear; otherwise delete_global_ids is empty. No global ID may repeat across adds. Repeats
+    // across updates and deletes are refused among the rows that pass validation.
     public static void EnsureSelectorMode(Proto.ApplyEditsRequest request)
     {
         ParseDistinctSelectors(
@@ -74,9 +74,10 @@ internal static partial class GrpcGlobalIds
             throw new ArgumentException("With use_global_ids every update supplies Feature.global_id and no Feature.id.");
         }
 
-        ParseDistinctSelectors(
-            request.Updates.Select(static update => update.GlobalId).Concat(request.DeleteGlobalIds),
-            "update and delete global IDs");
+        foreach (var selector in request.Updates.Select(static update => update.GlobalId).Concat(request.DeleteGlobalIds))
+        {
+            ParseSelector(selector, "update and delete global IDs");
+        }
     }
 
     // The layer's declared global-ID field, or null when it declares none.
@@ -130,13 +131,15 @@ internal static partial class GrpcGlobalIds
 
     private static void EnsureDistinct(ImmutableArray<string> ids, string fieldName)
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var id in ids)
+        if (FirstRepeat(ids) is { } repeated)
         {
-            if (!seen.Add(id))
-            {
-                throw new ArgumentException($"{fieldName} repeats global ID {id}.");
-            }
+            throw new ArgumentException($"{fieldName} repeats global ID {repeated}.");
         }
+    }
+
+    public static string? FirstRepeat(IEnumerable<string> ids)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        return ids.FirstOrDefault(id => !seen.Add(id));
     }
 }
