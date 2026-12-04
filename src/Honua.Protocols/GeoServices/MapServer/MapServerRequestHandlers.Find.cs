@@ -40,8 +40,11 @@ internal static partial class MapServerEndpoints
         int PublicLayerId,
         int StorageLayerId,
         string Name,
-        MetadataV2Object Resource,
-        string? DefinitionExpression);
+        MetadataV2ServiceLayerTriple Source,
+        string? DefinitionExpression)
+    {
+        public MetadataV2Object Resource => Source.Resource;
+    }
 
     private static async Task<IResult> HandleFind(HttpContext context)
     {
@@ -182,7 +185,6 @@ internal static partial class MapServerEndpoints
             MapServerLog.FindRequested(logger, serviceId, searchText);
             var stopwatch = Stopwatch.StartNew();
 
-            var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
             var geometryConverter = context.RequestServices.GetRequiredService<IGeometryConverter>();
             var filterExpressionService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
             var fieldMaskSource = context.RequestServices.GetService<IFieldMaskSource>();
@@ -266,6 +268,7 @@ internal static partial class MapServerEndpoints
                 ImmutableArray<OrderByClause> stableOrderBy =
                     [new OrderByClause(stableOrderField?.Name ?? objectIdField, ascending: true, stableOrderField?.Type)];
 
+                var featureReader = await ResolveLayerReaderAsync(context, layer.Source, cancellationToken);
                 while (results.Count < maxFindResults)
                 {
                     var featureQuery = new FeatureQuery
@@ -417,7 +420,7 @@ internal static partial class MapServerEndpoints
                 string.IsNullOrWhiteSpace(layerName)
                     ? publicLayerId.ToString(CultureInfo.InvariantCulture)
                     : layerName,
-                resource,
+                ToLayerSource(service, snapshot, (publication, resource, storageLayerId)),
                 null));
         }
 
