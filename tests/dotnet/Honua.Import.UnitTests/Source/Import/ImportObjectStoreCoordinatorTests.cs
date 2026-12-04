@@ -106,6 +106,18 @@ public sealed class ImportObjectStoreCoordinatorTests
     }
 
     [UnitTest]
+    public async Task SourceThatFailsToClose_LeavesNoStagedObject()
+    {
+        var staged = StagedObjects();
+        var reader = new FakeReader { FailOnDispose = true };
+
+        var evaluate = () => Evaluate("parcels.geojson", HostFor(reader));
+
+        await evaluate.Should().ThrowAsync<IOException>();
+        StagedObjects().Should().BeEquivalentTo(staged);
+    }
+
+    [UnitTest]
     public async Task Archive_IsQueuedEvenWhenSmall()
     {
         var reader = new FakeReader { Head = Head(size: 4) };
@@ -315,6 +327,8 @@ public sealed class ImportObjectStoreCoordinatorTests
 
         public Func<string, Exception?>? OpenError { get; init; }
 
+        public bool FailOnDispose { get; init; }
+
         public Task<ImportObjectHead> HeadAsync(ImportObjectLocation location, CancellationToken cancellationToken)
         {
             Heads++;
@@ -336,7 +350,19 @@ public sealed class ImportObjectStoreCoordinatorTests
                 throw error;
             }
 
-            return Task.FromResult<Stream>(new MemoryStream(Body, writable: false));
+            return Task.FromResult<Stream>(FailOnDispose ? new FailingCloseStream(Body) : new MemoryStream(Body, writable: false));
+        }
+    }
+
+    private static string[] StagedObjects()
+        => Directory.GetFiles(Path.GetTempPath(), "honua-import-object-*");
+
+    private sealed class FailingCloseStream(byte[] body) : MemoryStream(body, writable: false)
+    {
+        public override async ValueTask DisposeAsync()
+        {
+            await base.DisposeAsync();
+            await Task.FromException(new IOException("The source connection closed with an error."));
         }
     }
 }

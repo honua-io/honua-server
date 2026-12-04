@@ -191,17 +191,14 @@ internal static partial class ImportObjectStoreCoordinator
         var tempPath = PrivateTempFile.NewPath("honua-import-object-", Path.GetExtension(fileName));
         try
         {
+            await using var source = stream;
             await using var file = PrivateTempFile.Create(tempPath, FileOptions.Asynchronous, bufferSize: 4096);
-            await stream.CopyToAsync(file, cancellationToken).ConfigureAwait(false);
+            await source.CopyToAsync(file, cancellationToken).ConfigureAwait(false);
         }
         catch
         {
             TryDelete(tempPath);
             throw;
-        }
-        finally
-        {
-            await stream.DisposeAsync().ConfigureAwait(false);
         }
 
         if (await ContentRefusalAsync(new StagedObject(tempPath, fileName, head), host.MaxScanBytes, cancellationToken)
