@@ -206,7 +206,7 @@ internal static class VectorTileStyleComposer
         return layers;
     }
 
-    private static JsonObject CircleLayer(string sourceId) => new()
+    private static JsonNode CircleLayer(string sourceId) => new JsonObject
     {
         ["id"] = $"{sourceId}-circle",
         ["type"] = "circle",
@@ -222,7 +222,7 @@ internal static class VectorTileStyleComposer
         }
     };
 
-    private static JsonObject LineLayer(string sourceId) => new()
+    private static JsonNode LineLayer(string sourceId) => new JsonObject
     {
         ["id"] = $"{sourceId}-line",
         ["type"] = "line",
@@ -236,7 +236,7 @@ internal static class VectorTileStyleComposer
         }
     };
 
-    private static JsonObject FillLayer(string sourceId) => new()
+    private static JsonNode FillLayer(string sourceId) => new JsonObject
     {
         ["id"] = $"{sourceId}-fill",
         ["type"] = "fill",
@@ -249,7 +249,7 @@ internal static class VectorTileStyleComposer
         }
     };
 
-    private static JsonObject FillOutlineLayer(string sourceId) => new()
+    private static JsonNode FillOutlineLayer(string sourceId) => new JsonObject
     {
         ["id"] = $"{sourceId}-fill-outline",
         ["type"] = "line",

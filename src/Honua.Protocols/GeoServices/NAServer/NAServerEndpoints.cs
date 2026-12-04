@@ -439,7 +439,8 @@ internal static class NAServerEndpoints
     {
         if (IsPrettyJson(context, parameters))
         {
-            return Results.Json(response, PrettyJsonOptions, contentType: JsonContentType);
+            var prettyTypeInfo = (System.Text.Json.Serialization.Metadata.JsonTypeInfo<T>)PrettyJsonOptions.GetTypeInfo(typeof(T));
+            return Results.Json(response, prettyTypeInfo, contentType: JsonContentType);
         }
 
         return Results.Json(response, typeInfo, contentType: JsonContentType);

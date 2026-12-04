@@ -216,8 +216,8 @@ public static class GeoServicesServerAdminEndpoints
         return extensions;
     }
 
-    private static JsonObject Extension(string typeName, string capabilities, JsonObject properties)
-        => new()
+    private static JsonNode Extension(string typeName, string capabilities, JsonObject properties)
+        => new JsonObject
         {
             ["typeName"] = typeName,
             ["capabilities"] = capabilities,

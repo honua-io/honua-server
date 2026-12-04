@@ -35,6 +35,12 @@ public sealed class AotSuppressionAuditTests
             code => code.StartsWith("IL2", StringComparison.OrdinalIgnoreCase)
                 || code.StartsWith("IL3", StringComparison.OrdinalIgnoreCase),
             "publish-root IL2xxx/IL3xxx AOT and trim warnings must never be blanket-suppressed");
+        var nonFatalTrimCodes = (GetPropertyValue(document, "WarningsNotAsErrors") ?? string.Empty)
+            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(code => code.StartsWith("IL", StringComparison.OrdinalIgnoreCase));
+        nonFatalTrimCodes.Should().Equal(
+            ["IL2104"],
+            "only the per-package summary of third-party trim warnings may stay non-fatal");
     }
 
     [Fact]

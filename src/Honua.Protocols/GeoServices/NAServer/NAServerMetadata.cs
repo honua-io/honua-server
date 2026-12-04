@@ -81,7 +81,7 @@ internal static class NAServerMetadata
                 // JsonValue.Create(string) writes the primitive directly; the generic
                 // Add<T> would route through the serializer, which the published
                 // (reflection-free) host cannot satisfy for System.String.
-                names.Add(JsonValue.Create(layer.Name));
+                names.Add((JsonNode?)JsonValue.Create(layer.Name));
             }
 
             document[layer.ServiceCollection] = names;
@@ -274,7 +274,7 @@ internal static class NAServerMetadata
         foreach (var name in capabilities.SupportedTravelModes)
         {
             var mode = BuildTravelMode(name, dataset);
-            features.Add(new JsonObject
+            features.Add((JsonNode)new JsonObject
             {
                 ["attributes"] = new JsonObject
                 {
@@ -709,10 +709,10 @@ internal static class NAServerMetadata
             Field("Name", "esriFieldTypeString"), Field("FromBreak", "esriFieldTypeDouble"), Field("ToBreak", "esriFieldTypeDouble"));
     }
 
-    private static JsonObject Parameter(
+    private static JsonNode Parameter(
         string name, string dataType, string displayName, string description,
         string direction, string parameterType, string? defaultValue)
-        => new()
+        => new JsonObject
         {
             ["name"] = name,
             ["dataType"] = dataType,

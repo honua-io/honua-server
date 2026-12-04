@@ -29,6 +29,9 @@
          stays green with InvariantGlobalization=false. -->
     <!-- IL2xxx/IL3xxx trim and AOT warnings are intentionally NOT suppressed in the publish root. -->
     <NoWarn>$(NoWarn);CS1591;CA1041;CA1000;CA1862;IDE0051;IDE0052;IDE0005;CA1844</NoWarn>
+    <!-- IL2104 is the one summary warning ILC raises per NuGet package whose own code is not trim-clean.
+         It stays visible in every publish log but does not fail it: that code is not ours to fix. -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);IL2104</WarningsNotAsErrors>
   </PropertyGroup>
 
   <!-- Build-profile defaults and compile constants for custom Docker images. -->

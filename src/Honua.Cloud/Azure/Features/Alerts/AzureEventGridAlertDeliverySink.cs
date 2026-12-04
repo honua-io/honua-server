@@ -50,7 +50,8 @@ internal sealed partial class AzureEventGridAlertDeliverySink : IAlertDeliverySi
             var cloudEvent = new CloudEvent(
                 source: $"/honua/alerts/rules/{alertEvent.RuleId}",
                 type: $"Honua.Alert.{alertEvent.TriggerType}",
-                jsonSerializableData: BinaryData.FromString(alertEvent.PayloadJson))
+                data: BinaryData.FromString(alertEvent.PayloadJson),
+                dataContentType: "application/json")
             {
                 Id = alertEvent.DedupeKey,
                 Time = alertEvent.OccurredAt,
