@@ -18,15 +18,15 @@ public sealed class ShapefileRingRoleTests
 {
     public static TheoryData<RingOrderCase> ValidRingOrders => new()
     {
-        new RingOrderCase("shell then hole", [Shell(0, 0, 10), Hole(3, 3, 4)], 1, 2, 84),
-        new RingOrderCase("hole then shell", [Hole(3, 3, 4), Shell(0, 0, 10)], 1, 2, 84),
-        new RingOrderCase("lake with island", [Shell(0, 0, 30), Hole(5, 5, 20), Shell(10, 10, 10)], 2, 3, 600),
-        new RingOrderCase("island with its own hole", [Shell(0, 0, 30), Hole(5, 5, 20), Shell(10, 10, 10), Hole(13, 13, 4)], 2, 4, 584),
-        new RingOrderCase("shells first, then the hole", [Shell(0, 0, 30), Shell(10, 10, 10), Hole(5, 5, 20)], 2, 3, 600),
-        new RingOrderCase("two parts, hole after both shells", [Shell(0, 0, 10), Shell(20, 0, 10), Hole(22, 2, 6)], 2, 3, 164),
-        new RingOrderCase("two parts, hole before its shell", [Shell(0, 0, 10), Hole(22, 2, 6), Shell(20, 0, 10)], 2, 3, 164),
-        new RingOrderCase("two parts, each hole after its shell", [Shell(0, 0, 10), Hole(2, 2, 6), Shell(20, 0, 10), Hole(22, 2, 6)], 2, 4, 128),
-        new RingOrderCase("two parts, shells first, holes reversed", [Shell(0, 0, 10), Shell(20, 0, 10), Hole(22, 2, 6), Hole(2, 2, 6)], 2, 4, 128),
+        new RingOrderCase("shell then hole", [Shell(0, 0, 10), Hole(3, 3, 4)], new ExpectedShape(1, 2, 84)),
+        new RingOrderCase("hole then shell", [Hole(3, 3, 4), Shell(0, 0, 10)], new ExpectedShape(1, 2, 84)),
+        new RingOrderCase("lake with island", [Shell(0, 0, 30), Hole(5, 5, 20), Shell(10, 10, 10)], new ExpectedShape(2, 3, 600)),
+        new RingOrderCase("island with its own hole", [Shell(0, 0, 30), Hole(5, 5, 20), Shell(10, 10, 10), Hole(13, 13, 4)], new ExpectedShape(2, 4, 584)),
+        new RingOrderCase("shells first, then the hole", [Shell(0, 0, 30), Shell(10, 10, 10), Hole(5, 5, 20)], new ExpectedShape(2, 3, 600)),
+        new RingOrderCase("two parts, hole after both shells", [Shell(0, 0, 10), Shell(20, 0, 10), Hole(22, 2, 6)], new ExpectedShape(2, 3, 164)),
+        new RingOrderCase("two parts, hole before its shell", [Shell(0, 0, 10), Hole(22, 2, 6), Shell(20, 0, 10)], new ExpectedShape(2, 3, 164)),
+        new RingOrderCase("two parts, each hole after its shell", [Shell(0, 0, 10), Hole(2, 2, 6), Shell(20, 0, 10), Hole(22, 2, 6)], new ExpectedShape(2, 4, 128)),
+        new RingOrderCase("two parts, shells first, holes reversed", [Shell(0, 0, 10), Shell(20, 0, 10), Hole(22, 2, 6), Hole(2, 2, 6)], new ExpectedShape(2, 4, 128)),
     };
 
     [UnitTheory]
@@ -34,7 +34,7 @@ public sealed class ShapefileRingRoleTests
     [MemberData(nameof(ValidRingOrders))]
     public async Task ReadShapefile_ValidPolygonInAnyRingOrder_KeepsEveryHoleAndIslandWithoutRepair(RingOrderCase ringCase)
     {
-        var (ringOrder, rings, polygons, ringCount, area) = ringCase;
+        var (ringOrder, rings, (polygons, ringCount, area)) = ringCase;
         var shapefile = new ShapefileTestFiles { ShapeType = 5 };
         shapefile.Shapes.Add(ShapefileTestFiles.PolygonRecord(rings));
         shapefile.Rows.Add([ringOrder]);
@@ -109,7 +109,9 @@ public sealed class ShapefileRingRoleTests
         }
     }
 
-    public sealed record RingOrderCase(string Name, (double X, double Y)[][] Rings, int Polygons, int RingCount, double Area)
+    public sealed record ExpectedShape(int Polygons, int RingCount, double Area);
+
+    public sealed record RingOrderCase(string Name, (double X, double Y)[][] Rings, ExpectedShape Expected)
     {
         public override string ToString() => Name;
     }
