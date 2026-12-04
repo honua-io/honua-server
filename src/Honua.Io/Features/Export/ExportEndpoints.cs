@@ -390,8 +390,7 @@ internal static partial class ExportEndpoints
         }
         catch (ShapefileExportRefusedException refused)
         {
-            ExportLog.ExportFailed(logger, serviceName, serviceLayerIndex, "shapefile", refused);
-            return RefuseShapefile(response, refused);
+            return RefuseShapefile(response, refused, logger);
         }
 
         ExportLog.ExportCompleted(logger, serviceName, serviceLayerIndex, "shapefile", result.WrittenCount,
@@ -401,8 +400,9 @@ internal static partial class ExportEndpoints
         return Results.Empty;
     }
 
-    private static IResult RefuseShapefile(HttpResponse response, ShapefileExportRefusedException refused)
+    private static IResult RefuseShapefile(HttpResponse response, ShapefileExportRefusedException refused, ILogger logger)
     {
+        ExportLog.ShapefileExportRefused(logger, refused.Message, refused);
         response.Headers.ContentDisposition = default;
         return ProblemDetailsHelpers.CreateAdminProblem(
             StatusCodes.Status400BadRequest,

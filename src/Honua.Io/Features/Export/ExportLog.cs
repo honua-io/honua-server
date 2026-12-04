@@ -41,6 +41,10 @@ internal static partial class ExportLog
     [LoggerMessage(7758, LogLevel.Warning,
         "Failed to clean up export scratch directory: {Path}")]
     public static partial void ScratchDirectoryCleanupFailed(ILogger logger, string path, Exception exception);
+
+    [LoggerMessage(7760, LogLevel.Warning,
+        "Shapefile export refused: {Reason}")]
+    public static partial void ShapefileExportRefused(ILogger logger, string reason, Exception exception);
 }
 
 internal sealed class ExportEndpointsLog;
