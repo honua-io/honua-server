@@ -29,6 +29,8 @@ internal sealed partial class HonuaFeatureService
         public EditGate? Gate { get; init; }
 
         public IReadOnlyList<FeatureEditHookRejection> InvalidRows { get; init; } = [];
+
+        public HashSet<int> InvalidUpdates => RejectedRows(InvalidRows, FeatureEditOperationKind.Update);
     }
 
     private async Task<PreparedGrpcEdit> PrepareGrpcEditAsync(EditCall call)
@@ -70,26 +72,20 @@ internal sealed partial class HonuaFeatureService
     private async Task<PreparedGrpcEdit> PrepareGrpcTargetsAsync(PreparedGrpcEdit edit, EditorTrackingStamp stamp)
     {
         var call = edit.Call;
-        var batch = await ResolveGlobalIdTargetsAsync(edit.GlobalIds, edit.Batch, call.Context.CancellationToken)
+        var batch = await ResolveGlobalIdTargetsAsync(edit, call.Context.CancellationToken)
             .ConfigureAwait(false);
         var requestBatch = batch;
         // RLS is enforced only on reads, so every update/delete target is pre-resolved through
         // the RLS-enforced reader and fails closed when hidden.
-        var visible = await EnsureEditTargetsVisibleAsync(call.Layer.StorageLayerId, batch, call.Context.CancellationToken)
+        var visible = await EnsureEditTargetsVisibleAsync(edit, batch, call.Context.CancellationToken)
             .ConfigureAwait(false);
+        ValidateUniqueUpdateTargets(visible.Batch, edit.InvalidUpdates);
         var rules = WithInvalidRows(ApplyEditRules(call, visible.Batch, visible.Stored), edit.InvalidRows);
         requestBatch = CalculatedEventBatch(requestBatch, rules.Batch);
         var globalIds = edit.GlobalIds with { ExistingGlobalIds = StoredGlobalIds(visible.Stored, edit.GlobalIds.Field) };
-        var owner = await OwnerEditPolicyFieldAccess.PrepareBatchAsync(
-            _featureReader, call.Layer.StorageLayerId, call.Layer.Resource.OwnerEditPolicy, rules.Batch,
-            ServiceDataEditorAuthorization.ResolveEditPrincipal(call.Context.GetHttpContext()), call.Context.CancellationToken)
-            .ConfigureAwait(false);
-        if (!owner.IsAllowed)
-        {
-            throw new RpcException(new Status(StatusCode.PermissionDenied, owner.DenialReason ?? "Edit not permitted."));
-        }
+        var owned = await ApplyOwnerPolicyAsync(edit, rules.Batch).ConfigureAwait(false);
         // Change events carry the stamped tracking values, as GeoServices events do.
-        var stamped = GrpcEditorTracking.Stamp(call.Layer.Resource, owner.Batch, stamp);
+        var stamped = GrpcEditorTracking.Stamp(call.Layer.Resource, owned, stamp);
         var gate = await CheckEditGateAsync(call, rules with { Batch = stamped }, visible.Stored).ConfigureAwait(false);
         return edit with
         {
@@ -98,6 +94,40 @@ internal sealed partial class HonuaFeatureService
             GlobalIds = globalIds,
             RequestBatch = GrpcEditorTracking.Stamp(call.Layer.Resource, requestBatch, stamp),
         };
+    }
+
+    // Rows rejected by validation are never written, so the owner check sees only the rows that are.
+    private async Task<FeatureEditBatch> ApplyOwnerPolicyAsync(PreparedGrpcEdit edit, FeatureEditBatch batch)
+    {
+        var call = edit.Call;
+        var owner = await OwnerEditPolicyFieldAccess.PrepareBatchAsync(
+            _featureReader, call.Layer.StorageLayerId, call.Layer.Resource.OwnerEditPolicy,
+            FeatureEditGate.WithoutRejected(batch, edit.InvalidRows),
+            ServiceDataEditorAuthorization.ResolveEditPrincipal(call.Context.GetHttpContext()), call.Context.CancellationToken)
+            .ConfigureAwait(false);
+        if (!owner.IsAllowed)
+        {
+            throw new RpcException(new Status(StatusCode.PermissionDenied, owner.DenialReason ?? "Edit not permitted."));
+        }
+
+        var invalid = edit.InvalidRows;
+        return owner.Batch with
+        {
+            Creates = WithRowsRestored(owner.Batch.Creates, batch.Creates, RejectedRows(invalid, FeatureEditOperationKind.Create)),
+            Updates = WithRowsRestored(owner.Batch.Updates, batch.Updates, RejectedRows(invalid, FeatureEditOperationKind.Update)),
+        };
+    }
+
+    private static ImmutableArray<Feature> WithRowsRestored(
+        ImmutableArray<Feature> kept, ImmutableArray<Feature> all, HashSet<int> restored)
+    {
+        if (restored.Count == 0)
+        {
+            return kept;
+        }
+
+        var next = 0;
+        return [.. all.Select((feature, index) => restored.Contains(index) ? feature : kept[next++])];
     }
 
     private async Task<FeatureEditPreparation> ValidateGrpcMutationsAsync(
@@ -204,6 +234,10 @@ internal sealed partial class HonuaFeatureService
                     .. rules.Rejections.Where(rule => !invalidRows.Any(row => row.Kind == rule.Kind && row.Index == rule.Index)),
                 ],
             };
+
+    // A rejected row is never written, so it neither needs a resolvable target nor claims one.
+    private static HashSet<int> RejectedRows(IEnumerable<FeatureEditHookRejection> rejections, FeatureEditOperationKind kind)
+        => [.. rejections.Where(row => row.Kind == kind).Select(static row => row.Index)];
 
     private static string BoundEditValidationMessage(string? message, string fallback)
     {

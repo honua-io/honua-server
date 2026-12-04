@@ -825,17 +825,25 @@ internal static partial class ServiceCollectionExtensions
 
         // Register universal import job service using unified progress store
         // This replaces the in-memory job service with one that uses centralized progress tracking
-        services.AddSingleton<IImportJobService>(serviceProvider =>
+        services.TryAddSingleton(serviceProvider =>
         {
             var scopeFactory = serviceProvider.GetRequiredService<IServiceScopeFactory>();
             var progressStore = serviceProvider.GetRequiredService<IUniversalProgressStore>();
             var performanceMonitor = serviceProvider.GetRequiredService<IPerformanceMonitor>();
             var logger = serviceProvider.GetRequiredService<ILogger<UniversalImportJobService>>();
+            var leaseStore = serviceProvider.GetService<Honua.Core.Features.Infrastructure.Coordination.ILeaseStore>();
             return new UniversalImportJobService(scopeFactory, progressStore, performanceMonitor, logger,
                 serviceProvider.GetService<Honua.Core.Features.Licensing.Abstractions.ILicenseOperationPolicy>(),
                 serviceProvider.GetRequiredService<Core.Features.Import.Domain.ImportLimits>(),
-                serviceProvider.GetService<Honua.Core.Features.Infrastructure.Abstractions.IInstanceIdentity>()?.InstanceId);
+                serviceProvider.GetService<Honua.Core.Features.Infrastructure.Abstractions.IInstanceIdentity>()?.InstanceId)
+            {
+                Leases = leaseStore is null ? null : new InProcessImportJobLeases(leaseStore),
+            };
         });
+        services.AddSingleton<IImportJobService>(static serviceProvider => serviceProvider.GetRequiredService<UniversalImportJobService>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, InProcessImportJobRecoveryService>());
+        services.TryAddScoped<IInterruptedImportCleanup>(static serviceProvider =>
+            (IInterruptedImportCleanup)serviceProvider.GetRequiredService<IFileImportService>());
 
         // Register ArcGIS REST client for Geoservices service imports with resilience
         services.AddResilientHttpClient<GeoServicesRestClient>(

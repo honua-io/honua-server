@@ -19443,7 +19443,7 @@
             "name": "layerId",
             "in": "query",
             "required": true,
-            "description": "Layer whose COG registrations should be returned.",
+            "description": "Storage layer id whose COG registrations should be returned.",
             "schema": {
               "type": "integer",
               "format": "int32"
@@ -28818,6 +28818,14 @@
             },
             "nullable": true,
             "description": "Capability tokens declared on the layer's feature publication. Set on publish responses; null on listings."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "description": "Changes the publication made that the caller should know about, such as a source column published under another name. Set on publish responses; null on listings."
           }
         }
       },
@@ -50186,7 +50194,7 @@
           "layerId": {
             "type": "integer",
             "format": "int32",
-            "description": "Published layer to associate the COG with. Must be positive."
+            "description": "Storage layer id of the published raster to associate the COG with. Must be positive. A service layer index is rejected with 400."
           },
           "name": {
             "type": "string",

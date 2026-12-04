@@ -224,6 +224,12 @@ jobs:
         if: matrix.test-group == 'architecture' && (env.REVIEW_FIRST_MODE != 'enforce' || github.event_name != 'pull_request' || github.run_attempt > 1)
         run: bash scripts/ci/validate-workflows.sh
 
+      # A new or renamed test class that no shard filter claims never runs in CI. The router
+      # validation only runs on CI-surface diffs, so every PR checks claims here (about 10 s).
+      - name: Require every server test class to be claimed by a shard
+        if: matrix.test-group == 'architecture' && (env.REVIEW_FIRST_MODE != 'enforce' || github.event_name != 'pull_request' || github.run_attempt > 1)
+        run: python3 scripts/ci/check-server-test-shard-coverage.py
+
       # Only the immutable base supplies executable classification policy.
       # A missing or failed classifier leaves the ordinary checks enabled.
       - name: Classify validated generated-only diff

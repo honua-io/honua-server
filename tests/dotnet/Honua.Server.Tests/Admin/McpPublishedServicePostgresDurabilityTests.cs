@@ -54,7 +54,7 @@ public sealed partial class McpPublishedServicePostgresDurabilityTests : IAsyncL
 
     public McpPublishedServicePostgresDurabilityTests()
     {
-        _fixture = new WebAppFixture().WithProductionJobSubstrate().WithTestLicense(HonuaEdition.Pro)
+        _fixture = new WebAppFixture().WithProductionJobSubstrate().WithTestLicense(HonuaEdition.Pro).UsePrivateDatabase()
             .ConfigureWebHost(builder =>
             {
                 // Human approval capabilities are audience-bound to the configured public origin.
