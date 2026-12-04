@@ -14,9 +14,9 @@ internal sealed partial class GeoprocessingExecutorOptionsValidator : IValidateO
 
 internal static class GeoprocessingDurationLimits
 {
-    public const string ResultRetentionMessage = "ResultRetention must be between 1 minute and 30 days";
-    public const string JobTimeoutMessage = "JobTimeout must be between 1 minute and 24 hours";
-    public const string TokenGraceMessage = "TokenGrace must be between 30 seconds and 1 hour";
+    public const string ResultRetentionMessage = "GeoprocessingExecutorOptions.ResultRetention must be between 1 minute and 30 days";
+    public const string JobTimeoutMessage = "CustomCodeOptions.JobTimeout must be between 1 minute and 24 hours";
+    public const string TokenGraceMessage = "CustomCodeOptions.TokenGrace must be between 30 seconds and 1 hour";
 
     public static bool HasValidResultRetention(GeoprocessingExecutorOptions options)
         => IsWithin(options.ResultRetention, TimeSpan.FromMinutes(1), TimeSpan.FromDays(30));

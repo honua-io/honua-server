@@ -14,9 +14,9 @@ namespace Honua.Geoprocessing.UnitTests.Features.Geoprocessing;
 public sealed class GeoprocessingOptionsValidatorsTests
 {
     [UnitTheory]
-    [InlineData("Geoprocessing:Executors:ResultRetention", "00:00:30", "ResultRetention must be between 1 minute and 30 days")]
-    [InlineData("Geoprocessing:CustomCode:JobTimeout", "1.00:00:01", "JobTimeout must be between 1 minute and 24 hours")]
-    [InlineData("Geoprocessing:CustomCode:TokenGrace", "00:00:10", "TokenGrace must be between 30 seconds and 1 hour")]
+    [InlineData("Geoprocessing:Executors:ResultRetention", "00:00:30", "GeoprocessingExecutorOptions.ResultRetention must be between 1 minute and 30 days")]
+    [InlineData("Geoprocessing:CustomCode:JobTimeout", "1.00:00:01", "CustomCodeOptions.JobTimeout must be between 1 minute and 24 hours")]
+    [InlineData("Geoprocessing:CustomCode:TokenGrace", "00:00:10", "CustomCodeOptions.TokenGrace must be between 30 seconds and 1 hour")]
     [InlineData("ExecutionAdmission:RateWindowSeconds", "0", "RateWindowSeconds must be between 1 and 3600")]
     public void AddGeoprocessing_OutOfRangeSetting_FailsOptionsValidation(string key, string value, string message)
     {
