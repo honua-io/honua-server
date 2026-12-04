@@ -562,13 +562,7 @@ internal static partial class ServiceCollectionExtensions
                 serviceProvider.GetRequiredService<ILogger<PostgresFieldProfilingService>>(),
                 configuration["Database:Schema"]));
 
-        // Register table discovery implementation
-        services.AddScoped<ITableDiscoveryService>(provider => new PostgreSqlTableDiscoveryService(
-            provider.GetRequiredService<ILogger<PostgreSqlTableDiscoveryService>>(),
-            new PostgreSqlTableDiscoveryOptions(
-                provider.GetService<ISchemaContext>(),
-                provider.GetRequiredService<PostgresSchemaConfiguration>(),
-                (connectionString, cancellationToken) => CreateTargetConnectionAsync(provider, connectionString, cancellationToken))));
+        AddTableDiscoveryServices(services, configuration);
 
         // Register layer publishing implementation
         // Snapshot copies of large imported tables need a longer, explicit budget than ordinary
@@ -1146,17 +1140,33 @@ internal static partial class ServiceCollectionExtensions
     private static async ValueTask<NpgsqlConnection> CreateTargetConnectionAsync(
         IServiceProvider provider, string connectionString, CancellationToken cancellationToken)
     {
-        // Migrate-only composition has no serving pool. Discovery and explicit migration targets retain their
-        // connection string; only the resolved serving configuration shares its managed budget.
+        return await SharesServingPoolAsync(provider, connectionString, cancellationToken).ConfigureAwait(false)
+            ? provider.GetRequiredService<NpgsqlDataSource>().CreateConnection()
+            : new NpgsqlConnection(connectionString);
+    }
+
+    // Migrate-only composition has no serving pool. Discovery and explicit migration targets retain their
+    // connection string; only the resolved serving configuration shares its managed budget.
+    private static async ValueTask<bool> SharesServingPoolAsync(
+        IServiceProvider provider, string connectionString, CancellationToken cancellationToken)
+    {
         var cache = provider.GetService<PostgresConnectionStringCache>();
-        if (cache is not null && string.Equals(connectionString,
-                await cache.ResolvedConnectionStringTask.WaitAsync(cancellationToken).ConfigureAwait(false),
-                StringComparison.Ordinal))
+        return cache is not null && string.Equals(connectionString,
+            await cache.ResolvedConnectionStringTask.WaitAsync(cancellationToken).ConfigureAwait(false),
+            StringComparison.Ordinal);
+    }
+
+    // On the serving pool the server's identity is read before discovery takes its own lease, so the
+    // server-owned check never waits for a second lease from the same pool.
+    private static async ValueTask<NpgsqlConnection> CreateDiscoveryConnectionAsync(
+        IServiceProvider provider, string connectionString, CancellationToken cancellationToken)
+    {
+        if (await SharesServingPoolAsync(provider, connectionString, cancellationToken).ConfigureAwait(false))
         {
-            return provider.GetRequiredService<NpgsqlDataSource>().CreateConnection();
+            await provider.GetRequiredService<ServerFeatureTable>().CaptureAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        return new NpgsqlConnection(connectionString);
+        return await CreateTargetConnectionAsync(provider, connectionString, cancellationToken).ConfigureAwait(false);
     }
 
     private static void AddAttachmentUploadServices(
@@ -1219,6 +1229,23 @@ internal static partial class ServiceCollectionExtensions
         int.TryParse(configuration["Styles:SaveLockWaitMilliseconds"], NumberStyles.None, CultureInfo.InvariantCulture, out var value) && value > 0
             ? value
             : 2000;
+
+    private static void AddTableDiscoveryServices(IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddScoped(serviceProvider => new ServerFeatureTable(
+            serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
+            configuration["Database:Schema"]));
+        services.AddScoped<IServerOwnedTableCheck>(serviceProvider => serviceProvider.GetRequiredService<ServerFeatureTable>());
+        services.AddScoped<ITableDiscoveryService>(provider => new PostgreSqlTableDiscoveryService(
+            provider.GetRequiredService<ILogger<PostgreSqlTableDiscoveryService>>(),
+            new PostgreSqlTableDiscoveryOptions(
+                provider.GetService<ISchemaContext>(),
+                provider.GetRequiredService<PostgresSchemaConfiguration>(),
+                (connectionString, cancellationToken) => CreateDiscoveryConnectionAsync(provider, connectionString, cancellationToken))
+            {
+                ServerFeatureTable = provider.GetRequiredService<ServerFeatureTable>()
+            }));
+    }
 
     private static void AddGeoServerImportService(IServiceCollection services)
     {

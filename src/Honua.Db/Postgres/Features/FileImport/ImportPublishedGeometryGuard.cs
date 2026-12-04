@@ -9,9 +9,9 @@ namespace Honua.Db.Postgres.Features.FileImport;
 
 // Staged rows are checked against the dataset's geometry contract before they reach the live table.
 // A dataset keeps its geometry kind across append and replace; a replace under published layers also
-// keeps their coordinate system, because the layers would otherwise describe the new coordinates with
-// the old one. Either change is refused with the difference and the layers named; nothing is written.
-// Direct writes are held to the kind and coordinate system the live table declares.
+// keeps their coordinate system and every field they serve, because the layers would otherwise describe
+// the new rows with the old contract. Any such change is refused with the difference and the layers
+// named; nothing is written. Direct writes are held to the kind and coordinate system the live table declares.
 internal static class ImportPublishedGeometryGuard
 {
     internal sealed record StagedGeometry(PublishedImportLayers.Table Live, string StagingTable)
@@ -34,12 +34,14 @@ internal static class ImportPublishedGeometryGuard
             problems.AddRange(GeometryKindProblem(stagedFamilies, liveType, layers));
         }
 
-        if (staged.ReplacementSrid is { } srid)
+        if (staged.ReplacementSrid is { } srid && layers.Count > 0)
         {
             problems.AddRange(layers
                 .Where(layer => layer.Srid != srid)
                 .Select(layer => string.Create(CultureInfo.InvariantCulture,
                     $"layer '{layer.Name}': coordinate system changes from EPSG:{layer.Srid} to EPSG:{srid}")));
+            problems.AddRange(await ReplaceImportPublishedFieldGuard.DescribeBrokenFieldsAsync(transaction, staged, cancellationToken)
+                .ConfigureAwait(false));
         }
 
         ThrowIfAny(problems, staged.ReplacementSrid is null ? "appended" : "replacement");
@@ -84,7 +86,7 @@ internal static class ImportPublishedGeometryGuard
             throw new InvalidDataException(
                 $"The {fileRole} file does not match the dataset, so the existing table was kept. "
                 + string.Join("; ", problems)
-                + ". Import a file with the same geometry kind and target coordinate system, or import it as a new dataset.");
+                + ". Import a file with the same geometry kind, target coordinate system and published fields, or import it as a new dataset.");
         }
     }
 

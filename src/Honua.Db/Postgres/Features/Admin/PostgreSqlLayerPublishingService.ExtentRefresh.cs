@@ -121,12 +121,17 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .ConfigureAwait(false);
 
         var sql = $"""
-            UPDATE {LayersTable}
-            SET extent = CASE
-                WHEN @extentMinX IS NULL THEN NULL
-                ELSE ST_MakeEnvelope(@extentMinX, @extentMinY, @extentMaxX, @extentMaxY, @extentSrid)
-            END
-            WHERE layer_id = @layerId;
+            WITH refreshed AS (
+                SELECT CASE
+                    WHEN @extentMinX IS NULL THEN NULL
+                    ELSE ST_MakeEnvelope(@extentMinX, @extentMinY, @extentMaxX, @extentMaxY, @extentSrid)
+                END AS extent
+            )
+            UPDATE {LayersTable} AS layer
+            SET extent = refreshed.extent
+            FROM refreshed
+            WHERE layer.layer_id = @layerId
+              AND layer.extent IS DISTINCT FROM refreshed.extent;
             """;
 
         await using var command = new NpgsqlCommand(sql, connection, transaction);
@@ -196,7 +201,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
             SET service_extent = computed_extent.extent,
                 updated_at = NOW()
             FROM computed_extent
-            WHERE service.service_name = @serviceName;
+            WHERE service.service_name = @serviceName
+              AND service.service_extent IS DISTINCT FROM computed_extent.extent;
             """;
 
         await using var command = new NpgsqlCommand(sql, connection, transaction);

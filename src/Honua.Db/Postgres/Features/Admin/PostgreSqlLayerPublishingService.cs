@@ -111,10 +111,12 @@ internal sealed partial class PostgreSqlLayerPublishingService(
     private readonly string? _configuredFeatureSchema =
         PostgresSchemaConfiguration.ResolveFeatureStoreSchema(metadataSchema);
 
-    // The server's own feature-store connections (the ones the managed feature writer uses),
-    // used to prove a managed-store publish reaches the table that writer writes.
-    private readonly Honua.Core.Features.Infrastructure.Abstractions.IAdoNetDatabaseConnectionProvider? _featureStoreConnections =
-        featureStoreConnections;
+    // Resolved through the server's own feature-store connections (the ones the managed feature
+    // writer uses): proves a managed-store publish reaches the table that writer writes, and keeps
+    // that table out of source publication.
+    private readonly ServerFeatureTable? _serverFeatureTable = featureStoreConnections is null
+        ? null
+        : new ServerFeatureTable(featureStoreConnections, metadataSchema);
 
     public Task<IReadOnlyList<PublishedLayerSummary>> ListPublishedLayersAsync(
         string connectionString,
@@ -366,6 +368,8 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         }
 
         var geometryType = string.IsNullOrWhiteSpace(geometryColumn) ? "None" : NormalizeGeometryType(geometryTypeRaw!);
+        var sourceGeometry = new SourceGeometryColumn { Connection = connection, Schema = schema, Table = table, Column = geometryColumn };
+        await ApplySourceDimensionsAsync(request, sourceGeometry, cancellationToken).ConfigureAwait(false);
 
         // A legacy client may request the single-part spelling for a source that
         // is physically constrained to its multi family. Publish the stored type.
@@ -499,6 +503,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 {
                     (effectiveTable, effectiveGeometryType) = await PrepareGeometryFamilyViewAsync(transaction, familyView, cancellationToken)
                         .ConfigureAwait(false);
+                    await ApplySourceDimensionsAsync(request, sourceGeometry with { Table = effectiveTable }, cancellationToken).ConfigureAwait(false);
                 }
 
                 await using var connectionLease = await AcquireConnectionPublishLeaseAsync(
