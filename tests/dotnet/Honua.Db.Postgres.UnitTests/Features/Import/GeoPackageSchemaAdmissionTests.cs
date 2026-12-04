@@ -6,6 +6,7 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Text;
 using Honua.Db.Postgres.Features.FileImport;
+using Honua.TestKit.Attributes;
 using Honua.TestKit.Infrastructure;
 using Microsoft.Data.Sqlite;
 using NetTopologySuite.Features;
@@ -86,6 +87,48 @@ public sealed class GeoPackageSchemaAdmissionTests
         {
             await GeoPackageTestFiles.DeleteAsync(filePath);
         }
+    }
+
+    [UnitTheory]
+    [InlineData("road-centerlines")]
+    [InlineData("Parcels 2026")]
+    [InlineData("2026_parcels")]
+    [InlineData("straßen")]
+    [InlineData("quote\"inside")]
+    public async Task ReadGeoPackage_LayerNameThatIsNotAPlainIdentifier_ReadsTheLayer(string layerName)
+    {
+        var filePath = Path.Join(Path.GetTempPath(), $"honua-gpkg-{Guid.NewGuid():N}.gpkg");
+        try
+        {
+            GeoPackageTestFiles.Create(filePath);
+            await RenameSampleLayerAsync(filePath, layerName);
+
+            var features = await ReadAllFeaturesAsync(filePath);
+
+            features.Should().ContainSingle().Which.Attributes["name"].Should().Be("Test Feature");
+        }
+        finally
+        {
+            await GeoPackageTestFiles.DeleteAsync(filePath);
+        }
+    }
+
+    private static async Task RenameSampleLayerAsync(string filePath, string layerName)
+    {
+        await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = filePath,
+            Pooling = false
+        }.ToString());
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            ALTER TABLE sample_layer RENAME TO "{layerName.Replace("\"", "\"\"", StringComparison.Ordinal)}";
+            UPDATE gpkg_contents SET table_name = $name, identifier = $name WHERE table_name = 'sample_layer';
+            UPDATE gpkg_geometry_columns SET table_name = $name WHERE table_name = 'sample_layer';
+            """;
+        command.Parameters.AddWithValue("$name", layerName);
+        await command.ExecuteNonQueryAsync();
     }
 
     [Theory]

@@ -33,10 +33,22 @@ internal sealed class GdbGeometryReader
     private const int ShptAreaZ = 19;
     private const int ShptAreaZM = 15;
     private const int ShptAreaM = 25;
-    private const int ShptGeneralPoint = 50;
-    private const int ShptGeneralMultipoint = 51;
-    private const int ShptGeneralPolyline = 52;
-    private const int ShptGeneralPolygon = 53;
+    private const int ShptMultiPatchM = 31;
+    private const int ShptMultiPatch = 32;
+    private const int ShptGeneralPolyline = 50;
+    private const int ShptGeneralPolygon = 51;
+    private const int ShptGeneralPoint = 52;
+    private const int ShptGeneralMultipoint = 53;
+    private const int ShptGeneralMultiPatch = 54;
+
+    // The low byte of the stored type code is the shape type; the high bits are modifier flags.
+    private const ulong ShapeTypeMask = 0xff;
+    private const ulong HasZFlag = 0x80000000;
+    private const ulong HasMFlag = 0x40000000;
+    private const ulong HasCurvesFlag = 0x20000000;
+
+    private const string MultiPatchGeometryName = "multipatch (3D surface) geometry";
+    private const string CurveGeometryName = "true-curve geometry (arc, Bezier or elliptic segments)";
 
     private readonly GeometryFactory _factory;
     private readonly GdbGeometryDef _geomDef;
@@ -62,11 +74,15 @@ internal sealed class GdbGeometryReader
         try
         {
             var offset = 0;
-            var geomType = (int)GdbVarInt.ReadVarUInt(blob, ref offset);
+            var typeCode = GdbVarInt.ReadVarUInt(blob, ref offset);
+            var geomType = (int)(typeCode & ShapeTypeMask);
+            RejectUnconvertibleGeometry(geomType, typeCode);
+            var hasZ = (typeCode & HasZFlag) != 0;
+            var hasM = (typeCode & HasMFlag) != 0;
 
             return geomType switch
             {
-                ShptNull or 0 => null,
+                ShptNull => null,
 
                 // Point types.
                 1 => ReadPoint(blob, ref offset, hasZ: false, hasM: false),
@@ -92,18 +108,33 @@ internal sealed class GdbGeometryReader
                 ShptMultipointM => ReadMultiPoint(blob, ref offset, hasZ: false, hasM: true),
                 ShptMultipointZM => ReadMultiPoint(blob, ref offset, hasZ: true, hasM: true),
 
-                // General types (have a flags byte indicating components).
-                ShptGeneralPoint => ReadGeneralPoint(blob, ref offset),
-                ShptGeneralMultipoint => ReadGeneralMultiPoint(blob, ref offset),
-                ShptGeneralPolyline => ReadGeneralMultiVertexGeometry(blob, ref offset, isPolygon: false),
-                ShptGeneralPolygon => ReadGeneralMultiVertexGeometry(blob, ref offset, isPolygon: true),
+                // General types carry Z and M in the type-code flags.
+                ShptGeneralPoint => ReadPoint(blob, ref offset, hasZ, hasM),
+                ShptGeneralMultipoint => ReadMultiPoint(blob, ref offset, hasZ, hasM),
+                ShptGeneralPolyline => ReadMultiVertexGeometry(blob, ref offset, isPolygon: false, hasZ, hasM),
+                ShptGeneralPolygon => ReadMultiVertexGeometry(blob, ref offset, isPolygon: true, hasZ, hasM),
 
-                _ => null, // Unsupported geometry type.
+                _ => throw new NotSupportedException($"geometry of unrecognised type code {geomType}"),
             };
         }
         catch (InvalidDataException)
         {
             return null; // Malformed geometry blob.
+        }
+    }
+
+    // Multipatch has no simple-feature equivalent, and curve geometries keep only segment
+    // endpoints in the vertex list, so reading either would store an empty or altered shape.
+    private static void RejectUnconvertibleGeometry(int geomType, ulong typeCode)
+    {
+        if (geomType is ShptMultiPatchM or ShptMultiPatch or ShptGeneralMultiPatch)
+        {
+            throw new NotSupportedException(MultiPatchGeometryName);
+        }
+
+        if ((typeCode & HasCurvesFlag) != 0)
+        {
+            throw new NotSupportedException(CurveGeometryName);
         }
     }
 
@@ -114,31 +145,28 @@ internal sealed class GdbGeometryReader
             return null;
         }
 
-        // Point coordinates are stored as unsigned varints (absolute values).
-        var xRaw = GdbVarInt.ReadVarUInt(blob, ref offset);
-        var yRaw = GdbVarInt.ReadVarUInt(blob, ref offset);
-
-        var x = (double)xRaw / _geomDef.XYScale + _geomDef.XOrigin;
-        var y = (double)yRaw / _geomDef.XYScale + _geomDef.YOrigin;
+        // Point ordinates are unsigned varints stored one above the scaled value.
+        var x = StoredPointOrdinate(GdbVarInt.ReadVarUInt(blob, ref offset)) / _geomDef.XYScale + _geomDef.XOrigin;
+        var y = StoredPointOrdinate(GdbVarInt.ReadVarUInt(blob, ref offset)) / _geomDef.XYScale + _geomDef.YOrigin;
 
         double? z = null;
         if (hasZ && offset < blob.Length)
         {
-            var zRaw = GdbVarInt.ReadVarUInt(blob, ref offset);
-            z = (double)zRaw / _geomDef.ZScale + _geomDef.ZOrigin;
+            z = StoredPointOrdinate(GdbVarInt.ReadVarUInt(blob, ref offset)) / _geomDef.ZScale + _geomDef.ZOrigin;
         }
 
         // Carry the M (measure) ordinate so XYM/XYZM points round-trip instead of
-        // being silently flattened. Point M values are unsigned varints.
+        // being silently flattened.
         double? m = null;
         if (hasM && offset < blob.Length)
         {
-            var mRaw = GdbVarInt.ReadVarUInt(blob, ref offset);
-            m = (double)mRaw / _geomDef.MScale + _geomDef.MOrigin;
+            m = StoredPointOrdinate(GdbVarInt.ReadVarUInt(blob, ref offset)) / _geomDef.MScale + _geomDef.MOrigin;
         }
 
         return _factory.CreatePoint(BuildCoordinate(x, y, z, m));
     }
+
+    private static double StoredPointOrdinate(ulong stored) => (double)stored - 1;
 
     private NtsGeometry? ReadMultiVertexGeometry(
         ReadOnlySpan<byte> blob,
@@ -425,51 +453,6 @@ internal sealed class GdbGeometryReader
         }
 
         return _factory.CreateMultiPoint(points);
-    }
-
-    private Point? ReadGeneralPoint(ReadOnlySpan<byte> blob, ref int offset)
-    {
-        if (offset >= blob.Length)
-        {
-            return null;
-        }
-
-        var flags = blob[offset++];
-        var hasZ = (flags & 0x80) != 0;
-        var hasM = (flags & 0x40) != 0;
-
-        return ReadPoint(blob, ref offset, hasZ, hasM);
-    }
-
-    private MultiPoint? ReadGeneralMultiPoint(ReadOnlySpan<byte> blob, ref int offset)
-    {
-        if (offset >= blob.Length)
-        {
-            return null;
-        }
-
-        var flags = blob[offset++];
-        var hasZ = (flags & 0x80) != 0;
-        var hasM = (flags & 0x40) != 0;
-
-        return ReadMultiPoint(blob, ref offset, hasZ, hasM);
-    }
-
-    private NtsGeometry? ReadGeneralMultiVertexGeometry(
-        ReadOnlySpan<byte> blob,
-        ref int offset,
-        bool isPolygon)
-    {
-        if (offset >= blob.Length)
-        {
-            return null;
-        }
-
-        var flags = blob[offset++];
-        var hasZ = (flags & 0x80) != 0;
-        var hasM = (flags & 0x40) != 0;
-
-        return ReadMultiVertexGeometry(blob, ref offset, isPolygon, hasZ, hasM);
     }
 
     private NtsGeometry BuildPolygon(Coordinate[] allCoords, int[] partPointCounts)

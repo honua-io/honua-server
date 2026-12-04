@@ -45,6 +45,7 @@ public sealed record OperationHumanApprovalEvidence
     public required string Channel { get; init; }
     public required string SessionReference { get; init; }
     public required string CapabilityReference { get; init; }
+    public bool ApproverIsRequester { get; init; }
     public required string PlanHash { get; init; }
     public required string InitiationDigest { get; init; }
     public required string BindingDigest { get; init; }
