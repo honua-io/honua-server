@@ -7,6 +7,7 @@ using System.Globalization;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
@@ -293,7 +294,6 @@ internal static partial class StaticMapEndpoints
             }
 
             // Query features and render
-            var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
             var styleCatalog = context.RequestServices.GetRequiredService<ILayerStyleCatalog>();
 
             var totalFeatureCount = 0;
@@ -367,7 +367,13 @@ internal static partial class StaticMapEndpoints
                 var style = await styleCatalog.GetLayerStyleAsync(layer.StorageLayerId, context.RequestAborted);
                 var styleLayers = StyleTranslator.ParseStyleLayers(style?.MapLibreStyleJson);
 
-                var source = new LayerFeatureSource { Reader = featureReader, LayerId = layer.StorageLayerId, Query = featureQuery };
+                var source = new LayerFeatureSource
+                {
+                    Reader = await LayerFeatureReaders.ResolveAsync(context.RequestServices, layer.Source, context.RequestAborted)
+                        .ConfigureAwait(false),
+                    LayerId = layer.StorageLayerId,
+                    Query = featureQuery
+                };
                 await foreach (var features in RasterMapRenderingPipeline.ReadDrawBatchesAsync(source, styleLayers, context.RequestAborted))
                 {
                     totalFeatureCount += features.Length;
@@ -719,11 +725,10 @@ internal static partial class StaticMapEndpoints
                 continue;
             }
 
-            yield return new StaticMapRenderLayer(
-                resource!,
-                publicLayerId.Value,
-                storageLayerId.Value,
-                geometryType);
+            yield return new StaticMapRenderLayer(resource!, publicLayerId.Value, storageLayerId.Value, geometryType)
+            {
+                Source = new(service, publication, resource!) { StorageLayerId = storageLayerId.Value, Snapshot = snapshot }
+            };
         }
     }
 
@@ -814,7 +819,10 @@ internal static partial class StaticMapEndpoints
         MetadataV2Object Resource,
         int PublicLayerId,
         int StorageLayerId,
-        MetadataV2GeometryType GeometryType);
+        MetadataV2GeometryType GeometryType)
+    {
+        public required MetadataV2ServiceLayerTriple Source { get; init; }
+    }
 
     private static void RenderMarkers(
         SKCanvas canvas,

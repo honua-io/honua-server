@@ -9,6 +9,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Licensing.Domain;
@@ -243,7 +244,14 @@ internal static class PrintingToolsRequestHandlers
                 ? new SKPaint { Color = SKColors.White.WithAlpha((byte)(opacity * 255)) }
                 : null;
             var restoreCount = opacityPaint is null ? canvas.Save() : canvas.SaveLayer(opacityPaint);
-            var source = new LayerFeatureSource { Reader = featureReader, LayerId = resolved.StorageLayerId, Query = featureQuery };
+            var source = new LayerFeatureSource
+            {
+                Reader = authorizationServices is null
+                    ? featureReader
+                    : await LayerFeatureReaders.ResolveAsync(authorizationServices, resolved.Source, cancellationToken).ConfigureAwait(false),
+                LayerId = resolved.StorageLayerId,
+                Query = featureQuery
+            };
             await foreach (var features in RasterMapRenderingPipeline.ReadDrawBatchesAsync(source, styleLayers, cancellationToken))
             {
                 renderer.RenderFeaturesOnCanvas(canvas, features, styleLayers, renderExtent, imageWidth, imageHeight, renderGeometryType, renderZoom);
@@ -380,7 +388,10 @@ internal static class PrintingToolsRequestHandlers
                     resource!,
                     storageLayerId.Value,
                     resource!.ReadGeometryType(),
-                    []);
+                    [])
+                {
+                    Snapshot = snapshot
+                };
             }
         }
     }
@@ -414,7 +425,13 @@ internal static class PrintingToolsRequestHandlers
         MetadataV2Object Resource,
         int StorageLayerId,
         MetadataV2GeometryType GeometryType,
-        MapLibreStyleLayer[] StyleLayers);
+        MapLibreStyleLayer[] StyleLayers)
+    {
+        public required MetadataV2GraphSnapshot Snapshot { get; init; }
+
+        public MetadataV2ServiceLayerTriple Source
+            => new(Service, Publication, Resource) { StorageLayerId = StorageLayerId, Snapshot = Snapshot };
+    }
 
     private static byte[] RenderPdf(
         PrintLayoutTemplate template,

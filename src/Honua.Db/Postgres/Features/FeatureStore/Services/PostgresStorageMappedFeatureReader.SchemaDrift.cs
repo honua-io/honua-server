@@ -2,7 +2,9 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Data.Common;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Db.Postgres.Features.Admin;
 using Microsoft.Extensions.Logging;
@@ -37,7 +39,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     }
 
     // Columns are named only when the caller's hidden fields are known, so an unsecured read names none.
-    private string[] CallerVisibleColumns(string[] drifted)
+    private string[] CallerVisibleColumns(IEnumerable<string> drifted)
         => _driftHiddenFields is { } masked
             ? [.. drifted.Except(masked.Concat(_resource.HiddenSchemaFieldNames()), StringComparer.OrdinalIgnoreCase)]
             : [];
@@ -45,12 +47,37 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     // The failed read's own connection, so the check never waits for a second connection slot.
     private sealed record SchemaDriftProbe(NpgsqlConnection Connection, NpgsqlTransaction? Transaction);
 
+    internal sealed record SourceChangeTarget(ILayerSourceChangeLog Log, int StorageLayerId);
+
+    internal SourceChangeTarget? SourceChanges { get; init; }
+
     private async Task ThrowIfSchemaDriftAsync(PostgresException exception, SchemaDriftProbe probe, CancellationToken cancellationToken)
     {
         if (IsPossibleSchemaDrift(exception)
-            && await DescribeSchemaDriftAsync(exception, probe, cancellationToken).ConfigureAwait(false) is { } drift)
+            && await DescribeSchemaDriftAsync(probe, cancellationToken).ConfigureAwait(false) is { } drift)
         {
-            throw drift;
+            await RecordSourceChangeAsync(drift, cancellationToken).ConfigureAwait(false);
+            throw SourceSchemaDriftException.ForColumns(drift with { Columns = CallerVisibleColumns(drift.Columns) }, exception);
+        }
+    }
+
+    // Administrators read the record, so it names every changed column, including those masked from the caller.
+    // Recording is best effort: the reader still reports the changed source when the record cannot be written.
+    private async Task RecordSourceChangeAsync(SourceSchemaDrift drift, CancellationToken cancellationToken)
+    {
+        if (SourceChanges is not { } target)
+        {
+            return;
+        }
+
+        try
+        {
+            var change = new LayerSourceChange(target.StorageLayerId, drift.Columns) { SourceMissing = drift.SourceMissing };
+            await target.Log.RecordAsync(change, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is DbException or InvalidOperationException or TimeoutException)
+        {
+            LogSourceChangeNotRecorded(_logger, LayerName, error);
         }
     }
 
@@ -62,8 +89,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         """;
 
     // A failed statement aborts an open transaction, so the catalogs can be read only outside one.
-    private async Task<SourceSchemaDriftException?> DescribeSchemaDriftAsync(
-        PostgresException exception, SchemaDriftProbe probe, CancellationToken cancellationToken)
+    private async Task<SourceSchemaDrift?> DescribeSchemaDriftAsync(SchemaDriftProbe probe, CancellationToken cancellationToken)
     {
         if (probe.Transaction is not null || System.Transactions.Transaction.Current is not null)
         {
@@ -80,16 +106,22 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                 return null;
             }
 
-            var layerName = _resource.Metadata.Title ?? _resource.Metadata.Name;
-            LogSourceSchemaDrift(_logger, layerName, sourceExists ? string.Join(", ", drifted) : "the whole table");
-            return SourceSchemaDriftException.ForColumns(
-                new SourceSchemaDrift(layerName, CallerVisibleColumns(drifted)) { SourceMissing = !sourceExists }, exception);
+            LogSourceSchemaDrift(_logger, LayerName, sourceExists ? string.Join(", ", drifted) : "the whole table");
+            return new SourceSchemaDrift(LayerName, drifted) { SourceMissing = !sourceExists };
         }
         catch (Exception check) when (check is NpgsqlException or InvalidOperationException or TimeoutException)
         {
             return null;
         }
     }
+
+    private string LayerName => _resource.Metadata.Title ?? _resource.Metadata.Name;
+
+    // A key column that gained rows without a value cannot identify them, so the read stops and names the key.
+    private long ReadKey(NpgsqlDataReader reader)
+        => reader.IsDBNull(0)
+            ? throw SourceSchemaDriftException.ForMissingKeys(LayerName, _mapping.PrimaryKeyColumn)
+            : reader.GetInt64(0);
 
     private async Task<(bool SourceExists, bool GeometryExists)> ReadSourceShapeAsync(
         NpgsqlConnection connection, CancellationToken cancellationToken)
@@ -111,7 +143,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         return _resource.SchemaFields
             .Where(field => field.Type != MetadataV2FieldType.Geometry)
             .Where(field => !current.TryGetValue(field.Name, out var dataType)
-                || TypeFamily(PublishFieldTypePolicy.MapPostgresType(dataType)) != TypeFamily(field.Type))
+                || PublishFieldTypePolicy.ChangesTypeFamily(field.Type, dataType))
             .Select(field => field.Name)
             .ToArray();
     }
@@ -120,14 +152,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         EventId = 7144,
         Level = LogLevel.Error,
         Message = "Layer '{LayerName}' cannot be read: its source table no longer matches the publication "
-            + "(changed or missing: {Columns}). Restore the source or republish the layer.")]
+            + "(changed or missing: {Columns}). Restore the source or refresh the layer.")]
     private static partial void LogSourceSchemaDrift(ILogger logger, string layerName, string columns);
 
-    private static MetadataV2FieldType TypeFamily(MetadataV2FieldType type) => type switch
-    {
-        MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger or MetadataV2FieldType.Float
-            or MetadataV2FieldType.Double or MetadataV2FieldType.Decimal => MetadataV2FieldType.Double,
-        MetadataV2FieldType.DateTime or MetadataV2FieldType.TimestampOffset => MetadataV2FieldType.DateTime,
-        _ => type,
-    };
+    [LoggerMessage(
+        EventId = 7145,
+        Level = LogLevel.Warning,
+        Message = "Layer '{LayerName}' has a changed source table, but the change could not be recorded for administrators.")]
+    private static partial void LogSourceChangeNotRecorded(ILogger logger, string layerName, Exception error);
 }
