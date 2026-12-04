@@ -16,8 +16,8 @@ namespace Honua.Server.Tests.Admin;
 public sealed partial class LayerPublishingIntegrationTests
 {
     [IntegrationTheory]
-    [InlineData(true)]
-    [InlineData(false)]
+    [InlineData(IdentityLayerStorage.EditableCopy)]
+    [InlineData(IdentityLayerStorage.ManagedStore)]
     [Operation(Operations.Create)]
     [Operation(Operations.Query)]
     [Operation(Operations.Update)]
@@ -33,9 +33,9 @@ public sealed partial class LayerPublishingIntegrationTests
     [Endpoint("POST /odata/Layers({layerId})/Features")]
     [Endpoint("GET /odata/Features({layerId})")]
     [Endpoint("POST /wfs")]
-    public async Task CreateFeature_OnEveryProtocol_IsAddressableByItsPublicId(bool editableCopy)
+    public async Task CreateFeature_OnEveryProtocol_IsAddressableByItsPublicId(IdentityLayerStorage storage)
     {
-        var copy = await PublishIdentityLayerAsync(editableCopy);
+        var copy = await PublishIdentityLayerAsync(storage);
         var created = new Dictionary<string, long>
         {
             ["fs-apply"] = await copy.AddThroughApplyEditsAsync("fs-apply", extraAttributes: null),
@@ -65,8 +65,8 @@ public sealed partial class LayerPublishingIntegrationTests
     }
 
     [IntegrationTheory]
-    [InlineData(true)]
-    [InlineData(false)]
+    [InlineData(IdentityLayerStorage.EditableCopy)]
+    [InlineData(IdentityLayerStorage.ManagedStore)]
     [Operation(Operations.Create)]
     [Operation(Operations.Update)]
     [Operation(Operations.Delete)]
@@ -78,9 +78,9 @@ public sealed partial class LayerPublishingIntegrationTests
     [Endpoint("POST /odata/Layers({layerId})/Features")]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
-    public async Task CreateFeature_WithAClientValueForTheKey_GetsAFreshKeyAndLeavesOtherFeaturesAlone(bool editableCopy)
+    public async Task CreateFeature_WithAClientValueForTheKey_GetsAFreshKeyAndLeavesOtherFeaturesAlone(IdentityLayerStorage storage)
     {
-        var copy = await PublishIdentityLayerAsync(editableCopy);
+        var copy = await PublishIdentityLayerAsync(storage);
         var seedId = (await copy.ReadIdsOnlyAsync()).Should().ContainSingle().Subject;
         var key = copy.IdField;
 
@@ -119,7 +119,7 @@ public sealed partial class LayerPublishingIntegrationTests
             ALTER TABLE public.{_tableName} ADD COLUMN objectid integer;
             UPDATE public.{_tableName} SET objectid = 100;
             """);
-        var copy = await PublishIdentityLayerAsync(editableCopy: true, extraField: "objectid");
+        var copy = await PublishIdentityLayerAsync(IdentityLayerStorage.EditableCopy, extraField: "objectid");
         copy.Warnings.Should().ContainSingle().Which.Should().Contain("objectid").And.Contain("source_objectid");
 
         using var metadata = JsonDocument.Parse(await _client.GetStringAsync($"{copy.FeatureServer}?f=json"));
@@ -147,14 +147,13 @@ public sealed partial class LayerPublishingIntegrationTests
     [Endpoint("GET /ogc/features/collections/{collectionId}/items/{featureId}")]
     [Endpoint("DELETE /ogc/features/collections/{collectionId}/items/{featureId}")]
     [Endpoint("GET /odata/Features({layerId})")]
-    public async Task EditableCopyFromBeforeTheKeyProjection_ServesEveryFeatureByItsStoreKey()
+    public async Task EditableCopyWithStaleKeyAttributes_ServesEveryFeatureByItsStoreKey()
     {
-        var copy = await PublishIdentityLayerAsync(editableCopy: true);
+        var copy = await PublishIdentityLayerAsync(IdentityLayerStorage.EditableCopy);
         var seedId = (await copy.ReadIdsOnlyAsync()).Should().ContainSingle().Subject;
         var later = await copy.AddThroughApplyEditsAsync("later", extraAttributes: null);
         var intruder = await copy.AddThroughApplyEditsAsync("intruder", extraAttributes: null);
-        // Copies made before the fix held the key as a second value in the attribute document:
-        // the copied rows carried it, rows created afterwards did not, and a client could store any value.
+        // An attribute document may hold its own value under the key name: the key itself, none, or another feature's key.
         await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
             UPDATE "{_fixture.CurrentSchema}".features
             SET attributes = attributes || jsonb_build_object('id', CASE objectid WHEN {intruder} THEN {seedId} ELSE objectid END)
@@ -175,8 +174,9 @@ public sealed partial class LayerPublishingIntegrationTests
             + ",\"geometry\":{\"type\":\"Point\",\"coordinates\":[3,3]},\"properties\":{" + keyProperty
             + "\"name\":\"" + name + "\"}}";
 
-    private async Task<IdentityLayerClient> PublishIdentityLayerAsync(bool editableCopy, string? extraField = null)
+    private async Task<IdentityLayerClient> PublishIdentityLayerAsync(IdentityLayerStorage storage, string? extraField = null)
     {
+        var editableCopy = storage == IdentityLayerStorage.EditableCopy;
         await UseServerFeatureStoreConnectionAsync();
         using var request = System.Net.Http.Json.JsonContent.Create(new PublishLayerRequest
         {

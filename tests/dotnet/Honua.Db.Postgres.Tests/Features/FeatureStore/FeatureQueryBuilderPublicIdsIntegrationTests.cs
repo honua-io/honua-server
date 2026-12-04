@@ -12,10 +12,10 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 public sealed class FeatureQueryBuilderPublicIdsIntegrationTests(PostgresFixture fixture)
 {
     [Theory]
-    [InlineData("{}")]
-    [InlineData("{\"id\":null}")]
-    [InlineData("{\"id\":901}")]
-    public async Task PublicObjectIds_AreTheStoreKeyWhateverTheAttributeDocumentHolds(string attributes)
+    [InlineData("{}", 41L)]
+    [InlineData("{\"id\":null}", 41L)]
+    [InlineData("{\"id\":901}", 901L)]
+    public async Task PublicObjectIds_MatchFeatureSerializationFallback(string attributes, long expectedId)
     {
         var schema = await fixture.CreateIsolatedSchemaAsync("PublicIds");
         try
@@ -50,7 +50,7 @@ public sealed class FeatureQueryBuilderPublicIdsIntegrationTests(PostgresFixture
 
             await using var reader = await command.ExecuteReaderAsync();
             (await reader.ReadAsync()).Should().BeTrue();
-            reader.GetInt64(0).Should().Be(41);
+            reader.GetInt64(0).Should().Be(expectedId);
             (await reader.ReadAsync()).Should().BeFalse();
         }
         finally

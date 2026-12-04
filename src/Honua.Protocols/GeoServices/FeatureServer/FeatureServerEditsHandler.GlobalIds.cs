@@ -80,6 +80,13 @@ internal sealed partial class FeatureServerEditsHandler
 
         try
         {
+            if (slotRequest.Context.ObjectIdsAreStorageKeys)
+            {
+                return await ResolveFeaturesByStorageKeysAsync(
+                    new StorageKeyLookup(slotRequest.StorageLayerId, slotRequest.SlotObjectIds, slotRequest.VersionContext),
+                    cancellationToken).ConfigureAwait(false);
+            }
+
             return await ResolveFeaturesByGeoServicesObjectIdsAsync(
                 slotRequest.Resource, slotRequest.StorageLayerId, slotRequest.SlotObjectIds, slotRequest.VersionContext, cancellationToken).ConfigureAwait(false);
         }
@@ -140,6 +147,13 @@ internal sealed partial class FeatureServerEditsHandler
 
         try
         {
+            if (slotRequest.Context.ObjectIdsAreStorageKeys)
+            {
+                return await ResolveFeaturesByStorageKeysAsync(
+                    new StorageKeyLookup(slotRequest.Target.StorageLayerId, slotRequest.SlotObjectIds, slotRequest.Target.VersionContext),
+                    cancellationToken).ConfigureAwait(false);
+            }
+
             return await ResolveFeaturesByGeoServicesObjectIdsAsync(
                 slotRequest.Target.Resource,
                 slotRequest.Target.StorageLayerId,

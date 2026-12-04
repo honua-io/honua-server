@@ -193,7 +193,7 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
                 for (var i = 0; i < attributeFields.Count; i++)
                 {
                     var fieldName = attributeFields[i].Name;
-                    if (IsObjectIdAlias(fieldName))
+                    if (IsObjectIdAlias(fieldName) || attributeFields[i].IsDeclaredIntegerPrimaryId())
                     {
                         // The shared features table stores the row identifier in
                         // the objectid column, NOT in the attributes JSONB bag.

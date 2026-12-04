@@ -20,7 +20,7 @@ internal static class GeoServicesFeatureObjectIdResolver
         long objectId,
         CancellationToken cancellationToken)
     {
-        var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdAttributeBesideKey(resource);
+        var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdField(resource);
         if (objectIdField is null)
         {
             return await featureReader.GetAsync(storageLayerId, objectId, cancellationToken).ConfigureAwait(false);
@@ -54,7 +54,7 @@ internal static class GeoServicesFeatureObjectIdResolver
             .SingleOrDefault();
     }
 
-    // An object id attribute beside the key is resolved with a query so attachment and edit callers do not treat it as the storage id.
+    // A custom object-id field is resolved with a query so attachment and edit callers do not treat the public id as the storage id.
     public static async Task<IReadOnlyDictionary<long, long>> ResolveStorageIdsAsync(
         IFeatureReader featureReader,
         IFilterExpressionService filterExpressionService,
@@ -69,7 +69,7 @@ internal static class GeoServicesFeatureObjectIdResolver
             return resolved;
         }
 
-        var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdAttributeBesideKey(resource);
+        var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdField(resource);
         if (objectIdField is null)
         {
             foreach (var objectId in objectIds.Distinct())
