@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Queries.Filters;
@@ -51,7 +52,7 @@ public sealed class MaskedFieldPredicateAstTests
 
         var act = () => FeatureQuerySecurity.Validate(query);
 
-        act.Should().Throw<ArgumentException>().WithMessage("*secret*masked*");
+        act.Should().Throw<ArgumentException>().WithMessage(UnknownFilterFieldException.ForProperty("secret").Message);
     }
 
     [Trait("Tier", "Fast")]
@@ -91,7 +92,7 @@ public sealed class MaskedFieldPredicateAstTests
 
         var act = () => FeatureQuerySecurity.Validate(query);
 
-        act.Should().Throw<ArgumentException>().WithMessage("*secret*masked*");
+        act.Should().Throw<ArgumentException>().WithMessage(UnknownFilterFieldException.ForProperty("secret").Message);
     }
 
     [Trait("Tier", "Fast")]
@@ -114,7 +115,7 @@ public sealed class MaskedFieldPredicateAstTests
 
         var act = () => FeatureQuerySecurity.ValidateFilterExpression(expression, ["secret"], "where");
 
-        act.Should().Throw<ArgumentException>().WithMessage("*secret*masked*");
+        act.Should().Throw<ArgumentException>().WithMessage(UnknownFilterFieldException.ForProperty("secret").Message);
     }
 
     [Trait("Tier", "Fast")]

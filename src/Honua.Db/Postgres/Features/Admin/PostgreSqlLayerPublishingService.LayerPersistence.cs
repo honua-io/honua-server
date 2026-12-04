@@ -226,6 +226,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             await using var connection = new NpgsqlConnection(connectionString);
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await RefuseServerFeatureTableAsync(connection, new PostGisTableLookup { Schema = schema, Table = table }, cancellationToken).ConfigureAwait(false);
             return await CountRowsBelowThresholdOrEstimateAsync(
                     connection,
                     $"{SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(table)}",

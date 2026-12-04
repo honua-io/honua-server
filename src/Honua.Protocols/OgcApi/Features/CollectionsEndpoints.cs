@@ -208,8 +208,11 @@ internal static class CollectionsEndpoints
             var visiblePublications = new List<(MetadataV2Layer Publication, MetadataV2Service Service, MetadataV2Object Resource)>();
             foreach (var (visiblePublication, visibleService, visibleResource) in publicationsByResource.Values)
             {
-                visiblePublications.Add((visiblePublication, visibleService, await CallerVisibleSchema.HideMaskedFieldsAsync(
-                    context, visibleResource, cancellationToken).ConfigureAwait(false)));
+                if (await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                        context, visibleResource, cancellationToken).ConfigureAwait(false) is { } callerResource)
+                {
+                    visiblePublications.Add((visiblePublication, visibleService, callerResource));
+                }
             }
 
             var result = await CollectionsCacheHelper.FormatCollectionsResponseAsync(

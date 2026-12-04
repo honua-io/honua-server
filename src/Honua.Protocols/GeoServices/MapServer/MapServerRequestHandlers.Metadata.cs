@@ -76,7 +76,7 @@ internal static partial class MapServerEndpoints
             var (service, snapshot, publishedLayers) = selection!;
             var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
 
-            var (visibleLayers, accessError) = await AccessPolicyHelpers.FilterAccessibleResourcesAsync(
+            var (accessibleLayers, accessError) = await AccessPolicyHelpers.FilterAccessibleResourcesAsync(
                 context,
                 publishedLayers,
                 static layer => layer.Resource,
@@ -88,6 +88,7 @@ internal static partial class MapServerEndpoints
                 return accessError;
             }
 
+            var visibleLayers = await WithoutRefusedLayersAsync(context, accessibleLayers, cancellationToken).ConfigureAwait(false);
             var limitsOptions = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value;
             var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
             var logger = context.RequestServices.GetRequiredService<ILoggerFactory>()
@@ -196,8 +197,10 @@ internal static partial class MapServerEndpoints
 
             var graphProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
             var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-            var schemaResource = await GeoServicesWithheldFields.HideMaskedFieldsAsync(
-                context, resource, cancellationToken).ConfigureAwait(false);
+            var readableLayerIds = await ResolveReadableLayerIdsAsync(
+                context, new(service, snapshot, ResolveMapServerMetadataLayers(snapshot, service, context)), cancellationToken).ConfigureAwait(false);
+            var schemaResource = await ResolveCallerLayerSchemaAsync(
+                context, new(resource, readableLayerIds), cancellationToken).ConfigureAwait(false);
             var drawingInfo = ResolveVisibleMapServerDrawingInfo(resource, schemaResource, snapshot);
             var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
             var logger = context.RequestServices.GetRequiredService<ILoggerFactory>()

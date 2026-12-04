@@ -29,10 +29,11 @@ internal static class ReadableMetadataCatalog
 
                 var decision = await AccessPolicyHelpers.EvaluateResourceAccessAsync(
                     context, resource!, service, AuthorizationOperation.Metadata, cancellationToken).ConfigureAwait(false);
-                if (decision.IsAllowed)
+                if (decision.IsAllowed
+                    && await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, resource!, cancellationToken)
+                        .ConfigureAwait(false) is { } callerResource)
                 {
-                    publications.Add(new ReadableMetadataPublication(service, publication,
-                        await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource!, cancellationToken).ConfigureAwait(false)));
+                    publications.Add(new ReadableMetadataPublication(service, publication, callerResource));
                 }
             }
         }

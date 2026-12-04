@@ -338,13 +338,17 @@ internal static class CollectionEndpoints
     private static async Task<StacV2Lookups.ResolvedStacPublication[]> WithCallerSchemasAsync(
         HttpContext context, StacV2Lookups.ResolvedStacPublication[] entries, CancellationToken cancellationToken)
     {
-        var callerEntries = new StacV2Lookups.ResolvedStacPublication[entries.Length];
-        for (var index = 0; index < entries.Length; index++)
+        var callerEntries = new List<StacV2Lookups.ResolvedStacPublication>(entries.Length);
+        foreach (var entry in entries)
         {
-            callerEntries[index] = await WithCallerSchemaAsync(context, entries[index], cancellationToken).ConfigureAwait(false);
+            if (await Honua.Infrastructure.Authentication.CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                    context, entry.Resource, cancellationToken).ConfigureAwait(false) is { } callerResource)
+            {
+                callerEntries.Add(entry with { Resource = callerResource });
+            }
         }
 
-        return callerEntries;
+        return [.. callerEntries];
     }
 
     private sealed class StacCollectionsBuildArgs

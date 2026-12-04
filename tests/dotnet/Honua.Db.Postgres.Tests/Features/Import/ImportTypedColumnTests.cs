@@ -764,7 +764,13 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
 
     private async Task<ImportedTable> ImportAsync(ImportSource source, int targetSrid)
     {
-        var (logicalName, fileName, bytes) = source;
+        var imported = await TryImportAsync(source with { TargetSrid = targetSrid });
+        imported.Result.Success.Should().BeTrue(imported.Result.ErrorMessage);
+        return imported;
+    }
+
+    private async Task<ImportedTable> TryImportAsync(ImportSource upload)
+    {
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(ImportTypedColumnTests));
         await InstallImportFunctionsAsync();
         var provider = new TestConnectionProvider(fixture.DataSource, schema);
@@ -776,21 +782,28 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
             NullLogger<StreamingFileImportService>.Instance,
             schemaConfiguration: ImportTestSchemaConfiguration.WithOperational(schema));
 
-        await using var stream = new MemoryStream(bytes);
+        await using var stream = new MemoryStream(upload.Bytes);
         var result = await service.ImportFileAsync(new ImportRequest
         {
             FileStream = stream,
-            FileName = fileName,
-            TableName = logicalName,
+            FileName = upload.FileName,
+            TableName = upload.LogicalName,
             TargetSchema = schema,
-            SourceSrid = 4326,
-            TargetSrid = targetSrid
+            SourceSrid = upload.SourceSrid,
+            TargetSrid = upload.TargetSrid ?? upload.SourceSrid,
+            CsvOptions = upload.CsvOptions
         });
-        result.Success.Should().BeTrue(result.ErrorMessage);
-        return new ImportedTable(schema, result.PhysicalTableName!, result);
+        return new ImportedTable(schema, result.PhysicalTableName ?? string.Empty, result);
     }
 
-    private sealed record ImportSource(string LogicalName, string FileName, byte[] Bytes);
+    private sealed record ImportSource(string LogicalName, string FileName, byte[] Bytes)
+    {
+        public int? SourceSrid { get; init; } = 4326;
+
+        public int? TargetSrid { get; init; }
+
+        public CsvImportOptions? CsvOptions { get; init; }
+    }
 
     private static async Task<ImportResult> ImportIntoAsync(
         StreamingFileImportService service,
@@ -938,6 +951,21 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
         {
             Directory.Delete(tempDir, recursive: true);
         }
+    }
+
+    private async Task<List<(double X, double Y)>> ReadPointsAsync(ImportedTable imported)
+    {
+        await using var connection = await fixture.DataSource.OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT ST_X(geometry), ST_Y(geometry) FROM \"{imported.Schema}\".\"{imported.Table}\" ORDER BY id";
+        await using var reader = await command.ExecuteReaderAsync();
+        var points = new List<(double X, double Y)>();
+        while (await reader.ReadAsync())
+        {
+            points.Add((Math.Round(reader.GetDouble(0), 9), Math.Round(reader.GetDouble(1), 9)));
+        }
+
+        return points;
     }
 
     private sealed record ImportedTable(string Schema, string Table, ImportResult Result);

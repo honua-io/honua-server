@@ -269,6 +269,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
 
     [Theory]
     [InlineData(null, 4326)]
+    [InlineData(4326, 4326)]
     [InlineData(3857, 3857)]
     public async Task QueryFlatGeobufAsync_StorageCrsDiffersFromAdvertisedCrs_LabelsActualCoordinates(
         int? outputSrid, int expectedSrid)
