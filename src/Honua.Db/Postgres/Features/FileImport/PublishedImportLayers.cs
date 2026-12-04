@@ -23,6 +23,10 @@ internal static class PublishedImportLayers
 
     private const int CatalogDefaultSrid = 4326;
 
+    // The imported table and its geometry-family views: every relation a layer can be published from.
+    public static string[] BoundTables(string table)
+        => [.. GeometryFamilyViews.Families.Select(family => GeometryFamilyViews.ViewName(table, family)).Prepend(table)];
+
     public static async Task<List<Layer>> ReadAsync(
         NpgsqlTransaction transaction, Table table, CancellationToken cancellationToken)
     {
@@ -47,10 +51,7 @@ internal static class PublishedImportLayers
             """, transaction.Connection, transaction);
         command.Parameters.AddWithValue("@schema", table.Schema);
         command.Parameters.AddWithValue("@table", table.Name);
-        command.Parameters.AddWithValue("@tables", GeometryFamilyViews.Families
-            .Select(family => GeometryFamilyViews.ViewName(table.Name, family))
-            .Prepend(table.Name)
-            .ToArray());
+        command.Parameters.AddWithValue("@tables", BoundTables(table.Name));
         command.Parameters.AddWithValue("@defaultSrid", CatalogDefaultSrid);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))

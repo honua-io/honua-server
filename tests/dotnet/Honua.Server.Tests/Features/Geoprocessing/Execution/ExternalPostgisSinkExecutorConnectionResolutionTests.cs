@@ -8,6 +8,7 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Geoprocessing;
 using Honua.Geoprocessing.Execution;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Features;
@@ -49,6 +50,32 @@ public sealed class ExternalPostgisSinkExecutorConnectionResolutionTests
         Assert.Contains("secure connection could not be resolved", result.ErrorMessage, StringComparison.Ordinal);
         Assert.DoesNotContain("secret store unreachable", result.ErrorMessage ?? string.Empty, StringComparison.Ordinal);
         Assert.Contains(logger.Entries, e => e.Exception is InvalidOperationException { Message: "secret store unreachable" });
+    }
+
+    [UnitTheory]
+    [Operation(Operations.ProcessExecution)]
+    [InlineData("honua")]
+    [InlineData("honua_raster")]
+    public async Task ExecuteAsync_ReservedTargetSchema_RefusesAsInvalidInput(string schema)
+    {
+        var executor = new ExternalPostgisSinkExecutor(Options(), Substitute.For<ISecureConnectionResolver>());
+
+        var result = await executor.ExecuteAsync(
+            TargetRecord(schema, "external_out"), Substitute.For<IJobExecutionContext>(), CancellationToken.None);
+
+        Assert.False(result.IsRetryable);
+        Assert.Contains("reserved", result.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    private static ExecutionJobRecord TargetRecord(string schema, string table)
+    {
+        var factory = new GeometryFactory(new PrecisionModel(), 4326);
+        return Record(
+            ("input", BuildInputUri(new Feature(factory.CreatePoint(new Coordinate(1, 2)), new AttributesTable()))),
+            ("connectionName", "external-target"),
+            ("schema", schema),
+            ("table", table),
+            ("targetSrid", "4326"));
     }
 
     private static IOptionsMonitor<GeoprocessingExecutorOptions> Options()

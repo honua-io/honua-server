@@ -867,6 +867,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var graph = snapshot.Graph;
         change.VerifyAccess?.Invoke(graph);
         var extentByResourceId = MapRefreshedExtentsToResources(graph, change);
+        RemoveUnchangedExtents(graph, extentByResourceId);
         if (extentByResourceId.Count == 0)
         {
             return null;
@@ -920,6 +921,23 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         return extentByResourceId;
     }
+
+    private static void RemoveUnchangedExtents(MetadataV2Graph graph, Dictionary<string, LayerExtentInsert?> extentByResourceId)
+    {
+        foreach (var resource in graph.Resources)
+        {
+            if (extentByResourceId.TryGetValue(resource.Metadata.Id, out var extent)
+                && SameBbox(resource.Spatial?.Bbox, ToBbox(extent)))
+            {
+                extentByResourceId.Remove(resource.Metadata.Id);
+            }
+        }
+    }
+
+    private static bool SameBbox(MetadataV2Bbox? stored, MetadataV2Bbox? refreshed)
+        => stored is null || refreshed is null
+            ? stored is null && refreshed is null
+            : (stored.West, stored.South, stored.East, stored.North).Equals((refreshed.West, refreshed.South, refreshed.East, refreshed.North));
 
     private static MetadataV2Graph WithRefreshedExtents(
         MetadataV2Graph graph,

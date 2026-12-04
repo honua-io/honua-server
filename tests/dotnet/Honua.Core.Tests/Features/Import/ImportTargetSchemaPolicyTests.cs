@@ -16,6 +16,7 @@ public sealed class ImportTargetSchemaPolicyTests
     [InlineData("honua")]
     [InlineData("HONUA")]
     [InlineData(" honua ")]
+    [InlineData("honua_raster")]
     [InlineData("pg_catalog")]
     [InlineData("pg_toast")]
     [InlineData("PG_temp_3")]
