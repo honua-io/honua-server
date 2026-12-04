@@ -441,7 +441,7 @@ public sealed partial class ComposeProposalExecutorTests
         var release = Digest('a');
         var prior = Digest('b');
         var client = new RecordingClient { Response = Ready(prior) };
-        using var host = new OperationHumanApprovalTestHost(options: new() { AllowSelfApproval = true });
+        using var host = new OperationHumanApprovalTestHost();
         var requester = await host.CreateHumanAsync("requester");
         var approver = await host.CreateHumanAsync("approver");
         var compose = ComposeServiceRequiringApproval(client, release, host);

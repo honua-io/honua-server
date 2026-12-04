@@ -47,6 +47,7 @@ internal sealed partial class OperationHumanApprovalAuthority
             Channel = verified.Channel,
             SessionReference = verified.SessionReference,
             CapabilityReference = verified.CapabilityReference,
+            ApproverIsRequester = verified.ApproverIsRequester,
             PlanHash = target.BindingDigest,
             ApprovedAt = verified.ApprovedAt,
         };
