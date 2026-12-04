@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -69,7 +70,15 @@ internal static class CallerVisibleSchema
             return false;
         }
 
-        var visibleRelated = await HideCallerMasksAsync(context, related, cancellationToken).ConfigureAwait(false);
-        return visibleRelated.IsHiddenSchemaField(relationship.DestinationField);
+        try
+        {
+            var visibleRelated = await HideCallerMasksAsync(context, related, cancellationToken).ConfigureAwait(false);
+            return visibleRelated.IsHiddenSchemaField(relationship.DestinationField);
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            // The related layer is refused to this caller, so the relationship is withheld rather than failing the origin layer.
+            return true;
+        }
     }
 }

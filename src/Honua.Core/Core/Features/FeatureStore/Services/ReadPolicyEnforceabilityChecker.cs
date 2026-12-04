@@ -116,7 +116,7 @@ public sealed class ReadPolicyEnforceabilityChecker
         return snapshot.Index.ResourcesById.Values
             .Where(resource => IsTargeted(snapshot, resource, target.Service, target.Layer))
             .FirstOrDefault(resource => string.Equals(
-                MetadataV2ObjectIdField.Resolve(resource)?.Name, target.Attribute, StringComparison.OrdinalIgnoreCase))
+                MetadataV2ObjectIdField.ResolveName(resource), target.Attribute, StringComparison.OrdinalIgnoreCase))
             ?.Metadata.Name;
     }
 

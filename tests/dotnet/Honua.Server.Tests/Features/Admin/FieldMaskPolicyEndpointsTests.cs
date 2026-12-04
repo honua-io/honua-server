@@ -7,6 +7,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Server.Features.Admin.Models;
 using Honua.TestKit;
 using Honua.Infrastructure.Authentication;
@@ -31,6 +32,7 @@ public sealed class FieldMaskPolicyEndpointsTests : IAsyncLifetime
     private const string RestrictedRole = "field-restricted";
     private const string ObjectIdField = "objectid";
     private const string LayerName = "Test Layer";
+    private const string RelatedLayerName = "Related Test Layer 1";
 
     private readonly WebAppFixture _fixture = new WebAppFixture()
         .ConfigureWebHost(builder =>
@@ -242,6 +244,30 @@ public sealed class FieldMaskPolicyEndpointsTests : IAsyncLifetime
         }
     }
 
+    [IntegrationTheory]
+    [Operation(Operations.GetMetadata)]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    [InlineData($"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/0?f=json")]
+    [InlineData($"/ogc/features/collections/0/items?f=json")]
+    public async Task StoredObjectIdMaskOnARelatedLayer_LeavesTheOriginLayerReadable(string request)
+    {
+        var policyId = await StorePolicyAsync(new FieldMaskTarget("*", RelatedLayerName, ObjectIdField));
+        try
+        {
+            using var response = await CreateRoleClient(RestrictedRole).GetAsync(request);
+            var body = await response.Content.ReadAsStringAsync();
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+            body.Should().NotContain("\"error\"");
+        }
+        finally
+        {
+            await DeleteStoredPolicyAsync(policyId);
+        }
+    }
+
     [IntegrationTest]
     [Operation(Operations.GetTileMetadata)]
     [Endpoint("GET /tiles/{layerId}/tile.json")]
@@ -270,11 +296,14 @@ public sealed class FieldMaskPolicyEndpointsTests : IAsyncLifetime
     }
 
     // Written straight to the store, as a policy saved before the endpoint refused it or by another replica would be.
-    private async Task<Guid> StorePolicyAsync(string attribute)
+    private Task<Guid> StorePolicyAsync(string attribute)
+        => StorePolicyAsync(new FieldMaskTarget("*", LayerName, attribute));
+
+    private async Task<Guid> StorePolicyAsync(FieldMaskTarget target)
     {
         await using var scope = _fixture.Services.CreateAsyncScope();
         var created = await scope.ServiceProvider.GetRequiredService<IFieldMaskPolicyStore>().CreatePolicyAsync(
-            new FieldMaskPolicy { Role = RestrictedRole, Service = "*", Layer = LayerName, Attribute = attribute });
+            new FieldMaskPolicy { Role = RestrictedRole, Service = target.Service, Layer = target.Layer, Attribute = target.Attribute });
         return created.PolicyId;
     }
 

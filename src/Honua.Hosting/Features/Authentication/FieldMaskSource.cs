@@ -97,9 +97,10 @@ internal sealed partial class FieldMaskSource : IFieldMaskSource
     // still have to name it in every layer description, so the layer is refused until the policy is fixed.
     private void RefuseObjectIdMask(MetadataV2Object resource, HashSet<string> maskedFields)
     {
-        if (MetadataV2ObjectIdField.Resolve(resource) is { } objectIdField && maskedFields.Contains(objectIdField.Name))
+        var objectIdField = MetadataV2ObjectIdField.ResolveName(resource);
+        if (maskedFields.Contains(objectIdField))
         {
-            FieldMaskLog.ObjectIdMasked(_logger, resource.Metadata.Name, objectIdField.Name);
+            FieldMaskLog.ObjectIdMasked(_logger, resource.Metadata.Name, objectIdField);
             throw new ResourceAccessDeniedException();
         }
     }
