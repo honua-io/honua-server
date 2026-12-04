@@ -127,8 +127,10 @@ internal static partial class MapServerEndpoints
             }
 
             var limitsOptions = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value;
+            var readableLayerIds = await ResolveReadableLayerIdsAsync(
+                context, new(service, snapshot, ResolveMapServerMetadataLayers(snapshot, service, context)), cancellationToken).ConfigureAwait(false);
             var schemaResource = await ResolveCallerLayerSchemaAsync(
-                context, new(service, sourceLayer.Resource, snapshot), cancellationToken).ConfigureAwait(false);
+                context, new(sourceLayer.Resource, readableLayerIds), cancellationToken).ConfigureAwait(false);
             var drawingInfo = ResolveDynamicLayerDrawingInfo(parsedDynamicLayer.DrawingInfoJson)
                 ?? ResolveVisibleMapServerDrawingInfo(sourceLayer.Resource, schemaResource, snapshot);
 

@@ -73,10 +73,11 @@ internal static partial class MapServerEndpoints
 
             var layerResponses = new List<MapServerLayerResponse>();
             var tableResponses = new List<MapServerLayerResponse>();
+            var readableLayerIds = ReadableResourceIds(visibleLayers);
             foreach (var layer in visibleLayers)
             {
                 var schemaResource = await ResolveCallerLayerSchemaAsync(
-                    context, new(service, layer.Resource, snapshot), cancellationToken).ConfigureAwait(false);
+                    context, new(layer.Resource, readableLayerIds), cancellationToken).ConfigureAwait(false);
                 var drawingInfo = ResolveVisibleMapServerDrawingInfo(layer.Resource, schemaResource, snapshot);
                 var mapExtent = await ResolveCachedExtentAsync(
                     service, [layer.Resource],
