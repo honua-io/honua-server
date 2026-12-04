@@ -105,7 +105,9 @@ public sealed partial class LayerPublishingIntegrationTests
         (await copy.ReadIdsOnlyAsync()).Should().HaveCount(created.Count).And.Contain(seedId);
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData("objectid")]
+    [InlineData("attributes")]
     [Operation(Operations.Create)]
     [Operation(Operations.Query)]
     [Protocol(TestProtocols.FeatureServer, TestProtocols.OgcApiFeatures)]
@@ -113,28 +115,29 @@ public sealed partial class LayerPublishingIntegrationTests
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}")]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items/{featureId}")]
-    public async Task PublishEditableCopy_WithASourceColumnNamedObjectId_KeepsItsValuesUnderAnotherName()
+    public async Task PublishEditableCopy_WithASourceColumnNamedLikeAStoreColumn_KeepsItsValuesUnderAnotherName(string column)
     {
+        var published = "source_" + column;
         await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
-            ALTER TABLE public.{_tableName} ADD COLUMN objectid integer;
-            UPDATE public.{_tableName} SET objectid = 100;
+            ALTER TABLE public.{_tableName} ADD COLUMN {column} integer;
+            UPDATE public.{_tableName} SET {column} = 100;
             """);
-        var copy = await PublishIdentityLayerAsync(IdentityLayerStorage.EditableCopy, extraField: "objectid");
-        copy.Warnings.Should().ContainSingle().Which.Should().Contain("objectid").And.Contain("source_objectid");
+        var copy = await PublishIdentityLayerAsync(IdentityLayerStorage.EditableCopy, extraField: column);
+        copy.Warnings.Should().ContainSingle().Which.Should().Contain(column).And.Contain(published);
 
         using var metadata = JsonDocument.Parse(await _client.GetStringAsync($"{copy.FeatureServer}?f=json"));
         var renamed = metadata.RootElement.GetProperty("fields").EnumerateArray()
-            .Single(field => field.GetProperty("name").GetString() == "source_objectid");
-        renamed.GetProperty("alias").GetString().Should().Be("objectid");
+            .Single(field => field.GetProperty("name").GetString() == published);
+        renamed.GetProperty("alias").GetString().Should().Be(column);
 
         using var byValue = JsonDocument.Parse(await _client.GetStringAsync(
-            $"{copy.FeatureServer}/query?f=json&where=source_objectid%3D100&outFields=*&returnGeometry=false"));
+            $"{copy.FeatureServer}/query?f=json&where={published}%3D100&outFields=*&returnGeometry=false"));
         var attributes = byValue.RootElement.GetProperty("features").EnumerateArray().Should().ContainSingle().Subject.GetProperty("attributes");
-        attributes.GetProperty("source_objectid").GetInt64().Should().Be(100);
-        var added = await copy.AddThroughApplyEditsAsync("added", ""","source_objectid":400""");
+        attributes.GetProperty(published).GetInt64().Should().Be(100);
+        var added = await copy.AddThroughApplyEditsAsync("added", ",\"" + published + "\":400");
         using var addedRow = JsonDocument.Parse(await _client.GetStringAsync(
             $"/ogc/features/collections/{copy.LayerId}/items/{added}?f=json"));
-        addedRow.RootElement.GetProperty("properties").GetProperty("source_objectid").GetInt64().Should().Be(400);
+        addedRow.RootElement.GetProperty("properties").GetProperty(published).GetInt64().Should().Be(400);
     }
 
     [IntegrationTest]

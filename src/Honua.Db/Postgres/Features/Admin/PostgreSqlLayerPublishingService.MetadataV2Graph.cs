@@ -1339,7 +1339,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             || (string.Equals(table, DatabaseSchema.FeaturesTable, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(schema, _metadataSchema, StringComparison.OrdinalIgnoreCase)))
         {
-            options["attributesColumn"] = StringOption("attributes");
+            options["attributesColumn"] = StringOption(DatabaseSchema.AttributesColumn);
             options["layerDiscriminatorColumn"] = StringOption(DatabaseSchema.LayerIdColumn);
         }
 

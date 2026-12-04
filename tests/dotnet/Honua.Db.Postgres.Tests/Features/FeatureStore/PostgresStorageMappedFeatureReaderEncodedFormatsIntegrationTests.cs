@@ -278,7 +278,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
             ALTER TABLE {_schema}.cities ALTER COLUMN geom TYPE geometry(Point, 3857)
                 USING ST_Transform(geom, 3857);
             """);
-        // The advertised resource remains WGS84; storage coordinates are Web Mercator.
+        // The advertised resource remains WGS84 and is the default output; storage coordinates are Web Mercator.
         var reader = CreateReader(storageSrid: 3857);
         var payload = await reader.QueryFlatGeobufAsync(1,
             new FeatureQuery { OutputSrid = outputSrid }, CancellationToken.None);
