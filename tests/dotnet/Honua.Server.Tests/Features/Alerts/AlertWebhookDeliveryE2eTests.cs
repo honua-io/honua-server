@@ -46,7 +46,8 @@ namespace Honua.Server.Tests.Features.Alerts;
 [Protocol(ProtocolNames.Infrastructure)]
 [Operation(Operations.ContractTesting)]
 [Collection("Database.Alerts")]
-public sealed class AlertWebhookDeliveryE2eTests(DatabaseFixtureAdapter database)
+public sealed class AlertWebhookDeliveryE2eTests(PrivateDatabaseFixtureAdapter database)
+    : IClassFixture<PrivateDatabaseFixtureAdapter>
 {
     private const long RuleId = 3665;
     private const int LayerId = 7;
@@ -244,10 +245,10 @@ public sealed class AlertWebhookDeliveryE2eTests(DatabaseFixtureAdapter database
     public async Task DeadLetters_RedriveInBatchesOfTwo_DeliverOnceAndLeaveControlRows()
     {
         await using var receiver = await WebhookReceiver.StartAsync();
-        var web = new WebAppFixture();
-        await web.InitializeAsync();
+        var web = new WebAppFixture().UseDatabaseOf(database.Postgres);
         try
         {
+            await web.InitializeAsync();
             using var admin = web.CreateAdminClient();
             await using var harness = await CreateHarnessAsync(receiver.Url, maxAttempts: 3, receiver.Certificate);
 

@@ -17,6 +17,7 @@ using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Migration;
 using Honua.Db.Postgres.Features.FileImport;
+using Honua.Db.Postgres.Features.Geometry;
 
 namespace Honua.Db.Postgres.Features.Migration;
 
@@ -289,8 +290,8 @@ internal sealed partial class GeoservicesImportService
         var geometry = $"ST_GeomFromText(@geom, {targetSrid})";
         return geometryType?.ToUpperInvariant() switch
         {
-            "ESRIGEOMETRYPOLYGON" => $"ST_Multi(ST_CollectionExtract(ST_MakeValid({geometry}), 3))",
-            "ESRIGEOMETRYPOLYLINE" => $"ST_Multi(ST_CollectionExtract(ST_MakeValid({geometry}), 2))",
+            "ESRIGEOMETRYPOLYGON" => $"ST_Multi(ST_CollectionExtract({GeometryRepairSql.RepairedWhenInvalid(geometry)}, 3))",
+            "ESRIGEOMETRYPOLYLINE" => $"ST_Multi(ST_CollectionExtract({GeometryRepairSql.RepairedWhenInvalid(geometry)}, 2))",
             _ => geometry
         };
     }

@@ -123,9 +123,6 @@ public sealed class ManagedCopyConnectionLeaseTests(PostgresFixture fixture)
     {
         var validateTarget = typeof(PostgreSqlLayerPublishingService).GetMethod(
             "ValidateManagedCopyTargetAsync", BindingFlags.Static | BindingFlags.NonPublic)!;
-        var fieldType = typeof(PostgreSqlLayerPublishingService).GetNestedType(
-            "LayerFieldInsert", BindingFlags.NonPublic)!;
-        var fields = Array.CreateInstance(fieldType, 0);
-        return (Task<string>)validateTarget.Invoke(null, [source, fields, target, CancellationToken.None])!;
+        return (Task<string>)validateTarget.Invoke(null, [source, target, CancellationToken.None])!;
     }
 }

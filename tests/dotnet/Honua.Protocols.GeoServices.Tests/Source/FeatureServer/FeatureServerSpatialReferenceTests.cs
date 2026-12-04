@@ -427,9 +427,8 @@ public sealed partial class FeatureServerSpatialReferenceTests : IAsyncLifetime
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
     public async Task ApplyEdits_CollinearPolygonOnPolygonLayer_IsRejectedNotStoredAsLine()
     {
-        // ST_MakeValid collapses a zero-area ring to a LINESTRING. The shared mutation
-        // validator re-checks the post-repair geometry type, so the polygon layer must not
-        // receive a line.
+        // A zero-area ring is invalid, and edits are refused rather than repaired, so the
+        // polygon layer never receives the line a repair would collapse it to.
         var request = new ApplyEditsRequest
         {
             Adds =
