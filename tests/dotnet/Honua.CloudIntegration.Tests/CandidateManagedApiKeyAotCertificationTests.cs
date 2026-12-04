@@ -29,9 +29,9 @@ public sealed class CandidateManagedApiKeyAotCertificationTests(ITestOutputHelpe
     {
         var reference = Environment.GetEnvironmentVariable(CandidateImageEnvVar);
         Skip.If(string.IsNullOrWhiteSpace(reference), $"Set {CandidateImageEnvVar} to certify managed API keys on a candidate image.");
-        Skip.IfNot((await CandidateDocker.RunAsync(["version", "--format", "{{.Server.Version}}"])).ExitCode == 0, "Docker is not available.");
+        Skip.IfNot((await Docker.RunAsync(["version", "--format", "{{.Server.Version}}"])).ExitCode == 0, "Docker is not available.");
 
-        var image = await CandidateDocker.ResolveImageAsync(reference!);
+        var image = await Docker.ResolveImageAsync(reference!);
         await using var server = await CandidateServer.StartAsync(image, output);
         using var replay = new Replay(server.BaseUrl, output);
         var startedAt = DateTimeOffset.UtcNow;

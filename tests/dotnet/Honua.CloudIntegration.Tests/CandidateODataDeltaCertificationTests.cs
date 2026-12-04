@@ -12,7 +12,6 @@ using Xunit;
 using Xunit.Abstractions;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
-using Docker = Honua.CloudIntegration.Tests.CandidateDocker;
 
 namespace Honua.CloudIntegration.Tests;
 

@@ -34,9 +34,9 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
     {
         var reference = Environment.GetEnvironmentVariable(CandidateImageEnvVar);
         Skip.If(string.IsNullOrWhiteSpace(reference), $"Set {CandidateImageEnvVar} to certify package coverage on a candidate image.");
-        Skip.IfNot((await CandidateDocker.RunAsync(["version", "--format", "{{.Server.Version}}"])).ExitCode == 0, "Docker is not available.");
+        Skip.IfNot((await Docker.RunAsync(["version", "--format", "{{.Server.Version}}"])).ExitCode == 0, "Docker is not available.");
 
-        var image = await CandidateDocker.ResolveImageAsync(reference!);
+        var image = await Docker.ResolveImageAsync(reference!);
         await using var server = await CandidateServer.StartAsync(image, output);
         using var api = new AdminApi(server.BaseUrl);
         var failures = new List<string>();
@@ -274,7 +274,7 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
         var deadline = DateTimeOffset.UtcNow + JobDeadline;
         while (DateTimeOffset.UtcNow < deadline)
         {
-            var (exitCode, stdout, stderr) = await CandidateDocker.RunAsync(
+            var (exitCode, stdout, stderr) = await Docker.RunAsync(
                 ["exec", server.DatabaseHost, "psql", "-U", "honua", "-d", "honua", "-tA", "-c", Query]);
             exitCode.Should().Be(0, stderr);
             if (!string.IsNullOrWhiteSpace(stdout))

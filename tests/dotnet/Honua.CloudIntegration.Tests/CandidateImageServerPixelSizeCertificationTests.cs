@@ -7,7 +7,6 @@ using System.Text.Json;
 using FluentAssertions;
 using Xunit;
 using Xunit.Abstractions;
-using Docker = Honua.CloudIntegration.Tests.CandidateDocker;
 using ImageIdentity = Honua.CloudIntegration.Tests.CandidateImageIdentity;
 
 namespace Honua.CloudIntegration.Tests;

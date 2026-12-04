@@ -67,10 +67,10 @@ internal sealed class CandidateServer : IAsyncDisposable
         var server = new CandidateServer(CandidateContainerNames.Create(), LoopbackTcpPort.GetFree());
         try
         {
-            await CandidateDocker.RunCheckedAsync(["network", "create", server._names.Network]);
-            await CandidateDocker.RunCheckedAsync(server.PostgresRunArguments());
+            await Docker.RunCheckedAsync(["network", "create", server._names.Network]);
+            await Docker.RunCheckedAsync(server.PostgresRunArguments());
             await WaitForPostgresAsync(server._names.Postgres);
-            await CandidateDocker.RunCheckedAsync(server.ServerRunArguments(image));
+            await Docker.RunCheckedAsync(server.ServerRunArguments(image));
             await server.WaitForReadyAsync();
             output.WriteLine($"Candidate {image.Reference} ({image.Id}, revision {image.Revision}) ready at {server.BaseUrl}.");
             return server;
@@ -85,7 +85,7 @@ internal sealed class CandidateServer : IAsyncDisposable
 
     public async Task RestartAsync()
     {
-        await CandidateDocker.RunCheckedAsync(["restart", _names.Server]);
+        await Docker.RunCheckedAsync(["restart", _names.Server]);
         await WaitForReadyAsync();
     }
 
@@ -103,8 +103,8 @@ internal sealed class CandidateServer : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await CandidateDocker.RunAsync(["rm", "-f", _names.Server, _names.Postgres]);
-        await CandidateDocker.RunAsync(["network", "rm", _names.Network]);
+        await Docker.RunAsync(["rm", "-f", _names.Server, _names.Postgres]);
+        await Docker.RunAsync(["network", "rm", _names.Network]);
     }
 
     // The settings every Production candidate needs to start and answer on loopback.
@@ -139,7 +139,7 @@ internal sealed class CandidateServer : IAsyncDisposable
     // A failed `docker logs` must fail the caller: an empty or error-only log would hide what it is searched for.
     private async Task<string> LogsAsync()
     {
-        var (exitCode, stdout, stderr) = await CandidateDocker.RunAsync(["logs", _names.Server]);
+        var (exitCode, stdout, stderr) = await Docker.RunAsync(["logs", _names.Server]);
         if (exitCode != 0)
         {
             throw new InvalidOperationException($"docker logs {_names.Server} failed (exit {exitCode.ToString(CultureInfo.InvariantCulture)}): {stderr.Trim()}");
@@ -179,12 +179,12 @@ internal sealed class CandidateServer : IAsyncDisposable
         while (DateTimeOffset.UtcNow < deadline)
         {
             // The image answers pg_isready during its init phase; wait for the final server too.
-            var (_, logs, logErrors) = await CandidateDocker.RunAsync(["logs", name]);
+            var (_, logs, logErrors) = await Docker.RunAsync(["logs", name]);
             var initialized = (logs + logErrors).Contains("PostgreSQL init process complete", StringComparison.Ordinal);
-            if (initialized && (await CandidateDocker.RunAsync(["exec", name, "pg_isready", "-h", "127.0.0.1", "-U", "honua", "-d", "honua"])).ExitCode == 0)
+            if (initialized && (await Docker.RunAsync(["exec", name, "pg_isready", "-h", "127.0.0.1", "-U", "honua", "-d", "honua"])).ExitCode == 0)
             {
                 // Schema floors need both extensions before the first boot migrates.
-                await CandidateDocker.RunCheckedAsync(
+                await Docker.RunCheckedAsync(
                 [
                     "exec", name, "psql", "-U", "honua", "-d", "honua", "-v", "ON_ERROR_STOP=1",
                     "-c", "CREATE EXTENSION IF NOT EXISTS postgis", "-c", "CREATE EXTENSION IF NOT EXISTS postgis_raster"
@@ -199,7 +199,7 @@ internal sealed class CandidateServer : IAsyncDisposable
     }
 }
 
-internal static class CandidateDocker
+internal static class Docker
 {
     private const string ImageFormat =
         "{{.Id}}|{{join .RepoDigests \",\"}}|{{index .Config.Labels \"org.opencontainers.image.revision\"}}|{{index .Config.Labels \"honua.runtime.compilation\"}}";
