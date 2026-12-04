@@ -54,7 +54,7 @@ services:
       # (GlobalRequestsPerMinute=1000 per tenant/identity/IP partition) would reject most of
       # the offered load as 429s and measure the throttle instead of the server. Production
       # posture is edge rate limiting (ADR-0004); the same reasoning as load-soak-nightly.
-      RateLimiting__Enabled: "false"
+      RateLimiting__General__Enabled: "false"
       # Production startup requires the canonical operation policy active and failing closed.
       # The soak topology has no approval operator, so deny is the honest default.
       Operations__Policy__Enabled: "true"

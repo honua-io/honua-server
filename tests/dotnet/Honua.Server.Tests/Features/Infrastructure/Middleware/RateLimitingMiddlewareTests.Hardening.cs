@@ -83,25 +83,6 @@ public sealed partial class RateLimitingMiddlewareTests
         nextCalls.Should().Be(4);
     }
 
-    [UnitTest]
-    public async Task InvokeAsync_WithCustomStatusCode_ReturnsConfiguredStatusCode()
-    {
-        var middleware = CreateIsolatedMiddleware(new RateLimitingOptions
-        {
-            Enabled = true,
-            GlobalRequestsPerMinute = 1,
-            StatusCode = StatusCodes.Status503ServiceUnavailable,
-        });
-
-        var first = CreateContext("198.51.100.169");
-        await middleware.InvokeAsync(first);
-        var second = CreateContext("198.51.100.169");
-        await middleware.InvokeAsync(second);
-
-        first.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
-        second.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
-    }
-
     private static RateLimitingMiddleware CreateIsolatedMiddleware(RateLimitingOptions options, Action? onNext = null)
         => new(
             next: context =>

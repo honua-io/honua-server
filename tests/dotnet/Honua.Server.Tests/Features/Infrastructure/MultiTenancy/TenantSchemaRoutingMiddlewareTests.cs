@@ -447,8 +447,8 @@ public class TenantSchemaRoutingMiddlewareTests
         {
             ["MultiTenancy:Enabled"] = "true",
             ["MultiTenancy:SchemaRouting:Enabled"] = routingEnabled ? "true" : "false",
-            ["RateLimiting:Enabled"] = rateLimitingEnabled ? "true" : "false",
-            ["RateLimiting:GlobalRequestsPerMinute"] = "1",
+            ["RateLimiting:General:Enabled"] = rateLimitingEnabled ? "true" : "false",
+            ["RateLimiting:General:GlobalRequestsPerMinute"] = "1",
         };
         if (routingSettings is not null)
         {

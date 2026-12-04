@@ -1101,8 +1101,8 @@ builder.Services.AddHonuaTenantLifecycle();
 builder.Services.AddCorsPolicies(builder.Configuration, builder.Environment);
 builder.Services.AddBrowserSessionSecurity();
 builder.Services.AddInputValidation(builder.Configuration);
-// App-level rate limiting services. Controlled via RateLimiting:Enabled (enabled by
-// appsettings.Security.json unless overridden by environment settings). Registers options
+// App-level rate limiting: general request limits (RateLimiting:General) and the authentication
+// and abuse throttles (RateLimiting:Throttles), configured independently. Registers options
 // validation, the policy store backing the admin surface, and the partitioned middleware.
 builder.Services.AddRateLimiting(builder.Configuration);
 
@@ -1611,7 +1611,7 @@ Honua.Infrastructure.Authentication.AgentPrincipal.UseAgentPrincipalMarking(app)
 app.UseWhen(ScopedJobAuthentication.HasFailure, invalidJobCapability =>
 {
     invalidJobCapability.UseHonuaAuditLog();
-    invalidJobCapability.UseRateLimiting();
+    invalidJobCapability.UseInvalidCredentialThrottle();
     invalidJobCapability.UseScopedJobAuthenticationRejection();
 });
 
@@ -1634,8 +1634,8 @@ if (mcpSurfaceEnabled)
 // rejection boundary below, allowing the shared audit layer to record their 401.
 app.UseHonuaAuditLog();
 
-// Invalid bearer validation attempts use the normal application rate limiter,
-// partitioned by source IP because there is no trusted actor/tenant. The branch
+// Invalid bearer validation attempts are throttled (RateLimiting:Throttles) even when general
+// request limiting is off, partitioned by source IP because there is no trusted actor/tenant. The branch
 // terminates before tenant context, schema routing, status checks, or endpoints.
 #if !HONUA_EXCLUDE_MCP
 if (mcpSurfaceEnabled)
@@ -1645,12 +1645,17 @@ if (mcpSurfaceEnabled)
             .HasAuthenticationFailure(context),
         static invalidBearer =>
         {
-            invalidBearer.UseRateLimiting();
+            invalidBearer.UseInvalidCredentialThrottle();
             Honua.Ai.Protocols.Mcp.McpBearerAuthenticationEndpointExtensions
                 .UseMcpBearerAuthenticationRejection(invalidBearer);
         });
 }
 #endif
+
+// Invalid Esri portal tokens are metered here, before tenant routing or status checks can end the
+// request; the GeoServices 498 is written later so the response keeps its protocol shape.
+app.UseWhen(PortalTokenAuthenticationExtensions.HasAuthenticationFailure,
+    static invalidPortalToken => invalidPortalToken.UseInvalidCredentialThrottle());
 
 // Runs after every credential type is hydrated and before tenant, rate-limit, and authorization work.
 app.UseMiddleware<AnonymousPressureAdmissionMiddleware>();
@@ -1688,8 +1693,8 @@ app.UseHonuaTenantStatusEnforcement();
 // evaluate it; revocations take effect on the next request across replicas.
 Honua.Server.Features.Portal.Sharing.PortalAudienceHydrationExtensions.UsePortalAudienceHydration(app);
 
-// Reject invalid Esri portal tokens only after the shared rate limiter has metered the
-// request, so repeated bad credentials cannot bypass the configured source-IP bucket.
+// Reject invalid Esri portal tokens only after the invalid-credential throttle has metered the
+// request, so repeated bad credentials cannot bypass the source-IP bucket.
 app.UsePortalTokenAuthenticationRejection();
 
 // Bind URL-import retries to the canonical durable operation before any download or queue write.
