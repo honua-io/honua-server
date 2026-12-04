@@ -7,6 +7,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
+using Honua.Core.Features.Validation.Abstractions;
 
 namespace Honua.Core.Features.FeatureStore.Services;
 
@@ -49,6 +50,26 @@ public sealed class FeatureProviderQueryRouter
         return providerBinding.Provider is IBindableFeatureDataProvider bindable
             ? bindable.CreateReaderForBinding(providerBinding)
             : providerBinding.Provider.Reader;
+    }
+
+    // Null when the layer lives in the server's own features table, which the default provider's store reads directly.
+    public async Task<IFeatureReader?> ResolveSourceReaderAsync(
+        MetadataV2ServiceLayerTriple layer,
+        FeatureProviderReadOperation operation,
+        CancellationToken cancellationToken = default)
+    {
+        var snapshot = layer.Snapshot
+            ?? throw new ArgumentException("The layer must carry the snapshot it was resolved from.", nameof(layer));
+        if (snapshot.ResolveStorageBinding(layer.Publication) is not { } binding
+            || FeatureStorageMapping.IsServerManagedTable(layer.Resource, binding))
+        {
+            return null;
+        }
+
+        var storageLayerId = layer.StorageLayerId
+            ?? throw new ArgumentException("The layer has no storage layer id.", nameof(layer));
+        return await ResolveReaderAsync(
+            snapshot, layer.Service, layer.Resource, layer.Publication, storageLayerId, operation, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<FeatureProviderBinding> ResolveBindingAsync(

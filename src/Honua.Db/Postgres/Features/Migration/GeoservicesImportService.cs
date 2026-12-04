@@ -124,10 +124,7 @@ internal sealed partial class GeoservicesImportService : IGeoservicesImportServi
         string schemaName,
         string tableName)
     {
-        await using var cmd = connection.CreateCommand();
-        cmd.CommandText = "SELECT pg_advisory_unlock(hashtextextended(@lockKey, 0))";
-        cmd.Parameters.AddWithValue("lockKey", BuildTargetImportLockKey(schemaName, tableName));
-        await cmd.ExecuteScalarAsync(CancellationToken.None);
+        await SessionAdvisoryLock.ReleaseAsync(connection, BuildTargetImportLockKey(schemaName, tableName));
     }
 
     private static string BuildTargetImportLockKey(string schemaName, string tableName)

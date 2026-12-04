@@ -36,7 +36,7 @@ namespace Honua.Server.Tests.Import;
 [Operation(Operations.Import)]
 public class ImportEndpointTests : IAsyncLifetime
 {
-    private readonly WebAppFixture _fixture = new();
+    private WebAppFixture _fixture = new();
     private HttpClient _client = null!;
 
     public async Task InitializeAsync()
@@ -46,6 +46,15 @@ public class ImportEndpointTests : IAsyncLifetime
     }
 
     public Task DisposeAsync() => _fixture.DisposeAsync();
+
+    // Publishing into the default operational schema creates layer and attachment tables in honua,
+    // which every other class on the shared database reads.
+    private async Task MoveToPrivateDatabaseAsync()
+    {
+        await _fixture.DisposeAsync();
+        _fixture = new WebAppFixture().UsePrivateDatabase();
+        await InitializeAsync();
+    }
 
     private static bool TryGetAllowValues(HttpResponseMessage response, out IEnumerable<string> values)
     {
@@ -589,6 +598,7 @@ public class ImportEndpointTests : IAsyncLifetime
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     public async Task ImportFile_DefaultOperationalSchema_CanDiscoverPublishAndQueryFeatureServer()
     {
+        await MoveToPrivateDatabaseAsync();
         var requestedTableName = $"schema_boundary_{Guid.NewGuid():N}"[..48];
         string? physicalTableName = null;
         var serviceName = $"schema_boundary_svc_{Guid.NewGuid():N}"[..48];
