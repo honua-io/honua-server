@@ -41,9 +41,9 @@ public sealed class LayerPublishRequest
 
     public string? GeometryType { get; init; }
 
-    public bool HasZ { get; init; }
+    public bool HasZ { get; set; }
 
-    public bool HasM { get; init; }
+    public bool HasM { get; set; }
 
     public int? Srid { get; init; }
 
