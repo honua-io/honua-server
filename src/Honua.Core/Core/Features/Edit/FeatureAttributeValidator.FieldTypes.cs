@@ -15,8 +15,7 @@ public static partial class FeatureAttributeValidator
             MetadataV2FieldType.Integer => ValidateInteger(field, value),
             MetadataV2FieldType.BigInteger => ReadInt64(value).HasValue
                 ? null : $"Field '{field.Name}' must be a 64-bit integer.",
-            MetadataV2FieldType.Double or MetadataV2FieldType.Float => ReadDouble(value).HasValue
-                ? null : $"Field '{field.Name}' must be a number.",
+            MetadataV2FieldType.Double or MetadataV2FieldType.Float => ValidateFiniteNumber(field, value),
             MetadataV2FieldType.Decimal or MetadataV2FieldType.TimestampOffset => ValidateExact(field, value),
             MetadataV2FieldType.Boolean => value is bool ||
                 (profile == AttributeValidationProfile.GeoServices && ReadNumericBoolean(value).HasValue)
@@ -40,6 +39,15 @@ public static partial class FeatureAttributeValidator
         return field.Length.HasValue && text.Length > field.Length.Value
             ? $"Field '{field.Name}' exceeds maximum length of {field.Length.Value}." : null;
     }
+
+    // Feature storage is JSON, which has no representation for INF or NaN.
+    private static string? ValidateFiniteNumber(MetadataV2Field field, object value)
+        => ReadDouble(value) switch
+        {
+            null => $"Field '{field.Name}' must be a number.",
+            var number when !double.IsFinite(number.Value) => $"Field '{field.Name}' must be a finite number.",
+            _ => null
+        };
 
     private static string? ValidateInteger(MetadataV2Field field, object value)
     {

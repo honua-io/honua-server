@@ -11,7 +11,12 @@ namespace Honua.Server.Features.Admin.TileOperations;
 
 internal sealed partial class TileOperationExecutionCore
 {
-    private sealed record TileSource(ITileProvider Provider, int StorageLayerId);
+    // Resource is the layer state the provider was resolved from, so the archive's hidden-field mask and
+    // recorded read scope describe the same layer the provider reads.
+    private sealed record TileSource(ITileProvider Provider, int StorageLayerId)
+    {
+        public MetadataV2Object? Resource { get; init; }
+    }
 
     private static async Task<IReadOnlyDictionary<int, TileSource>> ResolveTileSourcesAsync(
         TileOperationStartRequest request,
@@ -78,7 +83,7 @@ internal sealed partial class TileOperationExecutionCore
                 throw new NotSupportedException("The configured data provider does not support vector tile generation for this layer.");
             }
 
-            sources.Add(layerId, new TileSource(resolution.Provider, storageLayerId));
+            sources.Add(layerId, new TileSource(resolution.Provider, storageLayerId) { Resource = resource });
         }
 
         return sources;

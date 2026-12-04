@@ -254,7 +254,7 @@ internal static partial class MapServerEndpoints
                 context,
                 publishedLayers.Select(static layer => layer.Resource),
                 service,
-                AuthorizationOperation.Export,
+                AuthorizationOperation.Query,
                 cancellationToken).ConfigureAwait(false);
             var accessError = access.RequireAny(publishedLayers.Select(static layer => layer.Resource));
             if (accessError != null)
@@ -378,7 +378,7 @@ internal static partial class MapServerEndpoints
 
             var transform = SkiaMapRenderer.BuildTransform(renderExtent, imageWidth, imageHeight);
 
-            foreach (var renderLayer in renderLayers)
+            foreach (var renderLayer in MapServerPaintOrder.BottomFirst(renderLayers))
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
@@ -463,35 +463,22 @@ internal static partial class MapServerEndpoints
                     sqlFilter,
                     stableOrderField: stableOrderField?.Name ?? GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource),
                     stableOrderFieldType: stableOrderField?.Type);
-                var geometryType = resource.ReadGeometryType();
-
-                var renderedPointCount = await TryRenderAllRasterPointPagesAsync(
-                    canvas,
-                    featureReader,
-                    layer.StorageLayerId,
-                    geometryType,
-                    stylePlan,
-                    featureQuery,
-                    renderExtent,
-                    imageWidth,
-                    imageHeight,
-                    transform,
+                totalFeatureCount += await DrawAllLayerFeaturesAsync(
+                    new RasterLayerDraw
+                    {
+                        Canvas = canvas,
+                        Reader = featureReader,
+                        LayerId = layer.StorageLayerId,
+                        GeometryType = resource.ReadGeometryType(),
+                        StylePlan = stylePlan,
+                        Query = featureQuery,
+                        Extent = renderExtent,
+                        ImageWidth = imageWidth,
+                        ImageHeight = imageHeight,
+                        Transform = transform,
+                        Zoom = renderZoom
+                    },
                     cancellationToken).ConfigureAwait(false);
-                if (renderedPointCount >= 0)
-                {
-                    totalFeatureCount += renderedPointCount;
-                    continue;
-                }
-
-                await foreach (var features in QueryAllRasterFeaturePagesAsync(
-                                   featureReader,
-                                   layer.StorageLayerId,
-                                   featureQuery,
-                                   cancellationToken).ConfigureAwait(false))
-                {
-                    totalFeatureCount += features.Length;
-                    RenderLayerToCanvas(canvas, features, stylePlan.StyleLayers, transform, geometryType, renderZoom);
-                }
             }
 
             stopwatch.Stop();
@@ -575,7 +562,7 @@ internal static partial class MapServerEndpoints
 
             var response = new ExportImageResponse
             {
-                Href = imageUrl,
+                Href = BaseUrlResolver.ToAbsoluteUrl(context, imageUrl),
                 Width = imageWidth,
                 Height = imageHeight,
                 Extent = new GeoServicesExtent

@@ -148,6 +148,14 @@ internal static class GeoServicesToMapLibreConverter
         });
     }
 
+    private static void RecordPictureMarkerServerFallback(List<UnsupportedSymbolizerInfo> unsupported)
+        => unsupported.Add(new UnsupportedSymbolizerInfo
+        {
+            Code = StyleErrorCodes.PictureMarkerServerFallback,
+            SymbolizerType = "esriPMS",
+            Guidance = "Server-rendered maps (export, WMS, OGC API Maps and raster tiles) draw a default marker in place of a picture marker; clients that draw from the drawingInfo show the picture."
+        });
+
     private static string ConvertSimpleRenderer(
         JsonElement renderer,
         StyleLayerDescriptor layer,
@@ -170,6 +178,7 @@ internal static class GeoServicesToMapLibreConverter
             case GeometryType.MultiPoint:
                 if (TryGetPictureMarkerPayload(symbol, out var picturePayload))
                 {
+                    RecordPictureMarkerServerFallback(unsupported);
                     return StyleJsonUtilities.Serialize(BuildPictureMarkerStyle(layer, picturePayload));
                 }
 
@@ -372,7 +381,7 @@ internal static class GeoServicesToMapLibreConverter
         var stepExpr = new List<object?> { "step", new object?[] { "to-number", new object?[] { "get", fieldName } }, baseColor.ToRgbaString() };
         for (var i = 1; i < breaks.Count; i++)
         {
-            stepExpr.Add(breaks[i - 1].MaxValue);
+            stepExpr.Add(ClassBreakBoundary.ToStepStop(breaks[i - 1].MaxValue));
             stepExpr.Add(breaks[i].Color.ToRgbaString());
         }
 
@@ -712,6 +721,7 @@ internal static class GeoServicesToMapLibreConverter
         }
 
         RecordPictureMarkerPartialIfNeeded(allPayloads, unsupported);
+        RecordPictureMarkerServerFallback(unsupported);
 
         var images = new List<PictureMarkerImage>();
         var matchExpr = new List<object?> { "match", new object?[] { "to-string", new object?[] { "get", fieldName } } };
@@ -855,6 +865,7 @@ internal static class GeoServicesToMapLibreConverter
         }
 
         RecordPictureMarkerPartialIfNeeded(allPayloads, unsupported);
+        RecordPictureMarkerServerFallback(unsupported);
 
         var images = new List<PictureMarkerImage>();
         var index = 0;
@@ -869,7 +880,7 @@ internal static class GeoServicesToMapLibreConverter
         {
             var imageId = BuildPictureMarkerId(layer.Id, index++);
             images.Add(new PictureMarkerImage(imageId, stops[i].Payload));
-            stepExpr.Add(stops[i - 1].MaxValue);
+            stepExpr.Add(ClassBreakBoundary.ToStepStop(stops[i - 1].MaxValue));
             stepExpr.Add(imageId);
         }
 

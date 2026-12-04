@@ -27,6 +27,27 @@ public static partial class GeoParquetFeatureWriter
     private static long OutputByteCap(GeoParquetLimits limits)
         => limits.MaxArtifactBytes ?? limits.MaxResponseBytes;
 
+    // A stored artifact with no MaxArtifactBytes is bounded by the scratch ceiling, so that is the
+    // setting to raise whenever the artifact cap does not sit below it.
+    private static GeoParquetLimitBreach OutputLimitBreach(GeoParquetLimits limits)
+        => limits.MaxArtifactBytes switch
+        {
+            { } artifactBytes when artifactBytes >= limits.MaxScratchBytes => ScratchLimitBreach(limits),
+            { } artifactBytes => new(nameof(GeoParquetLimits.MaxArtifactBytes), artifactBytes),
+            null => new(nameof(GeoParquetLimits.MaxResponseBytes), limits.MaxResponseBytes)
+        };
+
+    private static GeoParquetLimitBreach RowLimitBreach(GeoParquetLimits limits)
+        => limits.MaxEstimatedBatchBytes <= limits.MaxEstimatedInputBytes
+            ? new(nameof(GeoParquetLimits.MaxEstimatedBatchBytes), limits.MaxEstimatedBatchBytes)
+            : InputLimitBreach(limits);
+
+    private static GeoParquetLimitBreach InputLimitBreach(GeoParquetLimits limits)
+        => new(nameof(GeoParquetLimits.MaxEstimatedInputBytes), limits.MaxEstimatedInputBytes);
+
+    private static GeoParquetLimitBreach ScratchLimitBreach(GeoParquetLimits limits)
+        => new(nameof(GeoParquetLimits.MaxScratchBytes), limits.MaxScratchBytes);
+
     internal static long EstimateFeatureBytes(Feature feature, int columnCount)
     {
         // Conservative admission estimate, not a process-RSS guarantee: allow space for
@@ -59,9 +80,14 @@ public static partial class GeoParquetFeatureWriter
         {
             var bytes = EstimateFeatureBytes(features[index], columnCount);
             totalBytes += bytes;
-            if (bytes > limits.MaxEstimatedBatchBytes || totalBytes > limits.MaxEstimatedInputBytes)
+            if (bytes > limits.MaxEstimatedBatchBytes)
             {
-                throw new GeoParquetLimitExceededException();
+                throw new GeoParquetLimitExceededException(RowLimitBreach(limits));
+            }
+
+            if (totalBytes > limits.MaxEstimatedInputBytes)
+            {
+                throw new GeoParquetLimitExceededException(InputLimitBreach(limits));
             }
 
             if (count > 0 && (count == limits.MaxRowsPerBatch || batchBytes + bytes > limits.MaxEstimatedBatchBytes))

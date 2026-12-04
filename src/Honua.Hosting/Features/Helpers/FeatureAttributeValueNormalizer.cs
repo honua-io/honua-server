@@ -9,11 +9,20 @@ internal static class FeatureAttributeValueNormalizer
 {
     // A value advertised as a string must be a JSON string, because ArcGIS Pro drops the whole cursor when that field arrives as an object or array.
     public static object? Normalize(object? value)
+        => NormalizeBoolean(value) switch
+        {
+            JsonElement element => NormalizeJsonElement(element),
+            JsonDocument document => NormalizeJsonElement(document.RootElement),
+            var scalar => scalar
+        };
+
+    // GeoServices declares a boolean field as esriFieldTypeSmallInteger, so every writer emits 1/0.
+    public static object? NormalizeBoolean(object? value)
         => value switch
         {
             bool b => b ? 1 : 0,
-            JsonElement element => NormalizeJsonElement(element),
-            JsonDocument document => NormalizeJsonElement(document.RootElement),
+            JsonElement { ValueKind: JsonValueKind.True } => 1,
+            JsonElement { ValueKind: JsonValueKind.False } => 0,
             _ => value
         };
 
