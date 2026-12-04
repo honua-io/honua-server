@@ -305,9 +305,7 @@ public static class FeatureQuerySecurity
     {
         if (masked.Contains(field))
         {
-            throw new MaskedFieldReferenceException(
-                $"Field '{field}' is masked and cannot be used by {surface}.",
-                nameof(field));
+            throw new MaskedFieldReferenceException(UnknownFilterFieldException.ForProperty(field).Message) { Surface = surface };
         }
     }
 
@@ -319,9 +317,7 @@ public static class FeatureQuerySecurity
                      FieldSortRegex(field).IsMatch(expression) ||
                      AttributeAccessorRegex(field).IsMatch(expression)))
         {
-            throw new MaskedFieldReferenceException(
-                $"Field '{field}' is masked and cannot be used by {surface}.",
-                nameof(expression));
+            throw new MaskedFieldReferenceException(UnknownFilterFieldException.ForProperty(field).Message) { Surface = surface };
         }
     }
 
