@@ -21,7 +21,7 @@ namespace Honua.Server.Tests.Features.FeatureStore;
 
 [Collection("Database")]
 [Protocol(TestProtocols.TestQuality)]
-public sealed class BranchVersioningOverlayReadScaleTests : IAsyncLifetime
+public sealed class BranchVersioningOverlayReadScaleTests : IClassFixture<PrivateDatabaseFixtureAdapter>, IAsyncLifetime
 {
     private const int PointsLayerId = 92001;
 
@@ -56,12 +56,12 @@ public sealed class BranchVersioningOverlayReadScaleTests : IAsyncLifetime
     private static readonly string[] _expectedVersionedInWindow =
         ["case1-insert-in", "case4", "case6-updated", "case7"];
 
-    private readonly DatabaseFixtureAdapter _fixture;
+    private readonly PrivateDatabaseFixtureAdapter _fixture;
     private readonly string _schema;
     private VersionContext _versionContext;
     private Guid _versionId;
 
-    public BranchVersioningOverlayReadScaleTests(DatabaseFixtureAdapter fixture)
+    public BranchVersioningOverlayReadScaleTests(PrivateDatabaseFixtureAdapter fixture)
     {
         _fixture = fixture;
         _schema = $"test_bvscale_{Guid.NewGuid():N}";

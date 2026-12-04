@@ -29,7 +29,7 @@ public sealed partial class LayerPublishingIntegrationTests
         private MetadataV2Graph _initialGraph = null!;
         private long _revision;
 
-        public WebAppFixture Host { get; } = new WebAppFixture().WithTestLicense(HonuaEdition.Pro);
+        public WebAppFixture Host { get; } = new WebAppFixture().WithTestLicense(HonuaEdition.Pro).UsePrivateDatabase();
         private int? MissingSridLayerId { get; set; }
 
         public PublishingFixture()

@@ -8,25 +8,26 @@ namespace Honua.Core.Features.Raster.CogParser;
 
 public static class CogPublicationBinding
 {
-    // Resolve by storage layer id first; fall back to layer index only when no storage binding matches.
-    // Within each pass prefer the single image publication, else the single publication of any type, failing closed on ambiguity.
-    public static MetadataV2Layer? Resolve(MetadataV2GraphSnapshot snapshot, int layerId)
+    // COG registrations are keyed by storage layer id. Prefer the single image publication of that
+    // storage layer, else its single publication of any type, failing closed on ambiguity.
+    public static MetadataV2Layer? Resolve(MetadataV2GraphSnapshot snapshot, int storageLayerId)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        if (snapshot.Index.RoutablePublicationsByStorageLayerId.TryGetValue(layerId, out var byStorage)
-            && !byStorage.IsEmpty)
-        {
-            return SelectPublication(byStorage);
-        }
-
-        return snapshot.Index.RoutablePublicationsByLayerIndex.TryGetValue(layerId, out var byIndex)
-            ? SelectPublication(byIndex)
+        return snapshot.Index.RoutablePublicationsByStorageLayerId.TryGetValue(storageLayerId, out var publications)
+            ? SelectPublication(publications)
             : null;
     }
 
-    public static MetadataV2Layer? Resolve(MetadataV2GraphSnapshot snapshot, int layerId, string? tenantId)
+    public static bool IsLayerIndexOnly(MetadataV2GraphSnapshot snapshot, int layerId)
     {
-        var match = Resolve(snapshot, layerId);
+        ArgumentNullException.ThrowIfNull(snapshot);
+        return !snapshot.Index.ResourcesByStorageLayerId.ContainsKey(layerId)
+            && snapshot.Index.RoutablePublicationsByLayerIndex.ContainsKey(layerId);
+    }
+
+    public static MetadataV2Layer? Resolve(MetadataV2GraphSnapshot snapshot, int storageLayerId, string? tenantId)
+    {
+        var match = Resolve(snapshot, storageLayerId);
         if (match is null)
         {
             return null;
