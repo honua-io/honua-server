@@ -33,10 +33,7 @@ internal static class ImportedDatasetSpatialMetadata
             {
                 return;
             }
-            await using var command = new NpgsqlCommand(
-                "SELECT pg_advisory_unlock(hashtextextended(@lock_key, 0))", connection);
-            command.Parameters.AddWithValue("lock_key", key);
-            await command.ExecuteNonQueryAsync(CancellationToken.None);
+            await SessionAdvisoryLock.ReleaseAsync(connection, key);
         }
     }
 

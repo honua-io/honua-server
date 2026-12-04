@@ -659,6 +659,10 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             {
                 throw LayerPublicationBaseChanged.Create();
             }
+            catch (PostgresException ex) when (AntipodalEdgeRefusal.Matches(ex))
+            {
+                throw AntipodalEdgeRefusal.Create();
+            }
             catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.SerializationFailure
                 && attempt < MetadataGraphConflictAttempts)
             {
