@@ -111,10 +111,12 @@ internal sealed partial class PostgreSqlLayerPublishingService(
     private readonly string? _configuredFeatureSchema =
         PostgresSchemaConfiguration.ResolveFeatureStoreSchema(metadataSchema);
 
-    // The server's own feature-store connections (the ones the managed feature writer uses),
-    // used to prove a managed-store publish reaches the table that writer writes.
-    private readonly Honua.Core.Features.Infrastructure.Abstractions.IAdoNetDatabaseConnectionProvider? _featureStoreConnections =
-        featureStoreConnections;
+    // Resolved through the server's own feature-store connections (the ones the managed feature
+    // writer uses): proves a managed-store publish reaches the table that writer writes, and keeps
+    // that table out of source publication.
+    private readonly ServerFeatureTable? _serverFeatureTable = featureStoreConnections is null
+        ? null
+        : new ServerFeatureTable(featureStoreConnections, metadataSchema);
 
     public Task<IReadOnlyList<PublishedLayerSummary>> ListPublishedLayersAsync(
         string connectionString,

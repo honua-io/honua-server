@@ -562,13 +562,7 @@ internal static partial class ServiceCollectionExtensions
                 serviceProvider.GetRequiredService<ILogger<PostgresFieldProfilingService>>(),
                 configuration["Database:Schema"]));
 
-        // Register table discovery implementation
-        services.AddScoped<ITableDiscoveryService>(provider => new PostgreSqlTableDiscoveryService(
-            provider.GetRequiredService<ILogger<PostgreSqlTableDiscoveryService>>(),
-            new PostgreSqlTableDiscoveryOptions(
-                provider.GetService<ISchemaContext>(),
-                provider.GetRequiredService<PostgresSchemaConfiguration>(),
-                (connectionString, cancellationToken) => CreateTargetConnectionAsync(provider, connectionString, cancellationToken))));
+        AddTableDiscoveryServices(services, configuration);
 
         // Register layer publishing implementation
         // Snapshot copies of large imported tables need a longer, explicit budget than ordinary
@@ -1208,6 +1202,23 @@ internal static partial class ServiceCollectionExtensions
         int.TryParse(configuration["Styles:SaveLockWaitMilliseconds"], NumberStyles.None, CultureInfo.InvariantCulture, out var value) && value > 0
             ? value
             : 2000;
+
+    private static void AddTableDiscoveryServices(IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddScoped(serviceProvider => new ServerFeatureTable(
+            serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
+            configuration["Database:Schema"]));
+        services.AddScoped<IServerOwnedTableCheck>(serviceProvider => serviceProvider.GetRequiredService<ServerFeatureTable>());
+        services.AddScoped<ITableDiscoveryService>(provider => new PostgreSqlTableDiscoveryService(
+            provider.GetRequiredService<ILogger<PostgreSqlTableDiscoveryService>>(),
+            new PostgreSqlTableDiscoveryOptions(
+                provider.GetService<ISchemaContext>(),
+                provider.GetRequiredService<PostgresSchemaConfiguration>(),
+                (connectionString, cancellationToken) => CreateTargetConnectionAsync(provider, connectionString, cancellationToken))
+            {
+                ServerFeatureTable = provider.GetRequiredService<ServerFeatureTable>()
+            }));
+    }
 
     private static void AddGeoServerImportService(IServiceCollection services)
     {
