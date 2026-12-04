@@ -89,9 +89,8 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
             + "Undeclared CRS requires sourceSrid. Omit targetSrid to keep the source CRS. "
             + "For address-only CSV, first use honua_geocode_addresses, or set addressColumn for server-side geocoding "
             + "(up to 100 rows; addressColumn requires the Enterprise edition and 'geocoding.batch'; Community and Pro must use coordinates or GeoJSON). "
-            + "An agent's call returns a proposalId (status AwaitingApproval): nothing is written until one person approves it in "
-            + "Console Approvals. Read honua://proposals/{proposalId} until Succeeded; its resourceIds carry the row count and "
-            + "connectionId/schema/table/geometryColumn/primaryKey for honua_publish_service. "
+            + "An agent's call files a proposal; nothing is written until one person approves it. Read honua://proposals/{proposalId} "
+            + "until Succeeded for the table. "
             + "Above 4 MB, import from a URL with honua_admin_import_upload_url.",
         InputSchema = McpToolSchemas.IngestDatasetArgumentSchema,
         OutputSchema = McpToolOutputSchemas.IngestDatasetOutputSchema,

@@ -62,21 +62,14 @@ internal sealed class PublishResultTool : IMcpApprovedReplayTool, IMcpInputRequi
         Title = "Publish result",
         Description =
             "Promote a completed analysis job's result artifact into a hosted, queryable/renderable layer. "
-            + "Chain: run honua_execute_plan → poll honua://jobs/{id} until terminal → call honua_publish_result "
-            + "with sourceId set to that job id → the returned serviceId + serviceLayerIndex chain straight into "
-            + "honua_query_features and honua_render_map. "
-            + "Supported artifact kinds are FeatureLayer and Table; Scalar, Raster, File, Report, Map, and AppBundle "
-            + "artifacts are not publishable and return a structured error. A result the job wrote to a table is "
-            + "published from that table. A result held in the job record (such as a built-in buffer or overlay) is "
-            + "first loaded into a new server-owned table in the producer's CRS; an agent's call for such a result "
-            + "returns a proposalId (status AwaitingApproval) and nothing is created until one person approves it in "
-            + "Console Approvals — read honua://proposals/{proposalId} until Succeeded, then use its resourceIds "
-            + "serviceName and serviceLayerIndex. The published layer requires sign-in, and a result computed from a "
-            + "layer that not every signed-in user may read is refused. "
-            + "Publishing routes through the same operator-approval gate as honua_publish_service: the result is a "
-            + "structured operation handle — Completed carries serviceId + serviceLayerIndex + serviceUri + metadataRevision; "
-            + "RequiresApproval carries the approval lane to wait on; Queued carries the durable job id; Denied "
-            + "carries the reason.",
+            + "Set sourceId to a terminal honua_execute_plan job's id; the returned serviceId + serviceLayerIndex feed honua_query_features and "
+            + "honua_render_map. Supported kinds are FeatureLayer and Table; other kinds return a structured error. "
+            + "A result held in the job record (such as a built-in buffer) is first loaded into a new "
+            + "server-owned table in the producer's CRS: an agent's call files a proposal, and nothing is created until one person "
+            + "approves it; read honua://proposals/{proposalId} until Succeeded for serviceName and serviceLayerIndex. "
+            + "The layer requires sign-in; a result from a layer not every signed-in user may read is "
+            + "refused. Otherwise the result is an operation handle: Completed carries serviceId, serviceLayerIndex, serviceUri "
+            + "and metadataRevision; RequiresApproval the approval lane; Queued the job id; Denied the reason.",
         InputSchema = McpToolSchemas.PublishResultArgumentSchema,
         OutputSchema = McpToolOutputSchemas.PublishResultOutputSchema,
         // Write tool: it mutates the catalog by creating a new published layer.

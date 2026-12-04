@@ -58,12 +58,10 @@ internal sealed class ExecutePlanTool : IMcpProposingTool
     {
         Name = ToolName,
         Title = "Execute plan",
-        Description = "Propose running a plan. The call validates the plan and returns a proposalId (status AwaitingApproval); "
-            + "nothing runs until one person approves it in Console Approvals. Read honua://proposals/{proposalId} until "
-            + "status is Succeeded: its executionOperationId is the jobId. Rejected, Expired or Failed means it did not run. "
-            + "Then poll honua_list_jobs, or read honua://jobs/{jobId} with resources/read, until it is terminal "
-            + "(Succeeded, Failed or Cancelled); read honua_get_job_results or honua://jobs/{jobId}/results, and "
-            + "publish a FeatureLayer result with honua_publish_result.",
+        Description = "Propose running a plan; nothing runs until one person approves it. Read honua://proposals/{proposalId} "
+            + "until Succeeded: executionOperationId is the jobId. Poll honua_list_jobs or honua://jobs/{jobId} (resources/read) "
+            + "until terminal (Succeeded, Failed or Cancelled), read honua_get_job_results or honua://jobs/{jobId}/results, "
+            + "and publish with honua_publish_result.",
         InputSchema = McpToolSchemas.ExecutePlanArgumentSchema,
         OutputSchema = McpToolOutputSchemas.ExecuteOutputSchema,
         // Write tool: it submits server-side work. Idempotent because it honors

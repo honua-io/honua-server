@@ -27,17 +27,11 @@ internal static class McpApprovalProposals
         "Rejected, Expired or Failed means it did not run and will not run; propose again if it is still needed.";
 
     public const string ProposalSchemaProperties = """
-        "requiresApproval": { "type": "boolean" },
-        "proposalId": { "type": "string", "description": "Approval proposal a person approves in Console Approvals." },
-        "proposalUri": { "type": "string", "description": "Read until resolved: honua://proposals/{proposalId}." },
-        "summary": { "type": "string", "description": "What runs once the proposal is approved." },
-        "approval": { "type": "string" },
-        "nextStep": { "type": "string" },
-        "policyRef": { "type": ["string", "null"] }
+        "proposalId": { "type": "string" }
         """;
 
     public const string ProposalSchemaBranch = """
-        { "required": ["status", "requiresApproval", "proposalId", "proposalUri", "nextStep"] }
+        { "required": ["proposalId"] }
         """;
 
     public static McpToolsCallResult Result(McpProposalReceipt receipt)

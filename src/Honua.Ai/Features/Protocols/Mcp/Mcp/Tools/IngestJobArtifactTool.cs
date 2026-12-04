@@ -53,10 +53,9 @@ internal sealed class IngestJobArtifactTool(ILogger<IngestJobArtifactTool> logge
         Description =
             "Import a completed job artifact by reference (kind server-job-artifact, plus targetId, jobId, resultPackageId, artifactId, referenceSha256). "
             + "The server reads the stored artifact. Bytes, URLs, paths, browser-file, and local-process-artifact are refused. "
-            + "honua_ingest_dataset is inline data; honua_publish_result publishes a job's FeatureLayer result directly. "
+            + "honua_ingest_dataset is inline data; honua_publish_result publishes FeatureLayer results directly. "
             + "targetSrid is the stored CRS. Set sourceSrid only when the producer CRS is unknown. Reuse intentId to recover one import. "
-            + "An agent's call returns a proposalId (status AwaitingApproval): nothing is imported until one person approves it "
-            + "in Console Approvals. Read honua://proposals/{proposalId} until Succeeded; its resourceIds name the table.",
+            + "An agent's call files a proposal; nothing is imported until one person approves it. Read honua://proposals/{proposalId} until Succeeded.",
         InputSchema = McpToolSchemas.IngestJobArtifactArgumentSchema,
         OutputSchema = McpToolOutputSchemas.IngestJobArtifactOutputSchema,
         Annotations = McpToolAnnotationSets.Write("Ingest job artifact", destructive: false, idempotent: true),

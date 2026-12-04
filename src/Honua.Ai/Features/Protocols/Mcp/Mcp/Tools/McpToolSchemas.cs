@@ -158,7 +158,7 @@ internal static class McpToolSchemas
             },
             "connectionId": {
               "type": "string",
-              "description": "Registered connection to the catalog database for a result held in the job record; needed only when more than one is registered."
+              "description": "When several are registered."
             },
             "targetKind": {
               "type": "string",
