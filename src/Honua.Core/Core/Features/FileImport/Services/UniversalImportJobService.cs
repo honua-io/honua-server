@@ -26,7 +26,7 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
     // as "Honua.Import.Jobs" in Honua.ServiceDefaults.Extensions._activitySourceNames.
     private static readonly ActivitySource ActivitySource = new("Honua.Import.Jobs", "1.0.0");
 
-    private const string SafeImportFailureMessage = "Import failed.";
+    private const string SafeImportFailureMessage = BackgroundImportFailure.GenericMessage;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IUniversalProgressStore _progressStore;
     private readonly IPerformanceMonitor _performanceMonitor;
@@ -336,10 +336,7 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
                 {
                     var clientErrorMessage = licenseStoppedCommittedImport
                         ? errorMessage
-                        : result.Success ? result.ErrorMessage
-                        : result.ErrorCode == ImportTableOwnershipException.Code
-                            ? ImportTableOwnershipException.CreateSafeMessage(result.TableName)
-                            : SafeImportFailureMessage;
+                        : result.Success ? result.ErrorMessage : BackgroundImportFailure.From(result).Message;
                     var finalProgress = currentProgress with
                     {
                         Status = licenseStoppedCommittedImport
@@ -433,12 +430,13 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
                 failedFeatures = currentProgress?.FailedFeatures;
                 if (currentProgress != null)
                 {
+                    var failure = BackgroundImportFailure.From(ex);
                     var failedProgress = currentProgress with
                     {
                         Status = ImportStatus.Failed,
                         CompletedAt = DateTimeOffset.UtcNow,
-                        ErrorCode = ex is ImportObjectStoreException storeFailure ? storeFailure.Code : null,
-                        ErrorMessage = licenseCancellation.IsCancellationRequested ? "license expired" : SafeImportFailureMessage
+                        ErrorCode = failure.Code,
+                        ErrorMessage = licenseCancellation.IsCancellationRequested ? "license expired" : failure.Message
                     };
                     await TryAdvanceProgressAsync(failedProgress, currentProgress).ConfigureAwait(false);
                 }

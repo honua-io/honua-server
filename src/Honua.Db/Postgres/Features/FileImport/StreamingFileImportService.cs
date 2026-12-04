@@ -781,8 +781,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 errorMessage,
                 stopwatch.Elapsed,
                 warnings,
-                errorCode: ImportTargetDependencies.IsFailure(ex) ? ImportTargetDependencies.Code
-                    : ex.SqlState == "HN409" ? ImportTableOwnershipException.Code : null);
+                errorCode: PostgresFailureCode(ex));
             return result;
         }
         // Intentionally broad: this is the top-level import job handler — any unexpected failure
@@ -844,6 +843,15 @@ internal sealed partial class StreamingFileImportService : IFileImportService
             }
         }
     }
+
+    private static string? PostgresFailureCode(Npgsql.PostgresException exception) => exception.SqlState switch
+    {
+        _ when ImportTargetDependencies.IsFailure(exception) => ImportTargetDependencies.Code,
+        "HN409" => ImportTableOwnershipException.Code,
+        "2200H" => ImportValidationErrorCodes.IdLimitReached,
+        "23505" => ImportValidationErrorCodes.DuplicateKey,
+        _ => null,
+    };
 
     private static string DescribePostgresError(string? sqlState) => sqlState switch
     {

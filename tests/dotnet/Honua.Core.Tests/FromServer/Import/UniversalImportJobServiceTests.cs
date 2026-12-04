@@ -19,7 +19,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Honua.Server.Tests.Import;
 
 [Protocol(TestProtocols.TestQuality)]
-public sealed class UniversalImportJobServiceTests
+public sealed partial class UniversalImportJobServiceTests
 {
     [UnitTest]
     [Operation(Operations.Import)]

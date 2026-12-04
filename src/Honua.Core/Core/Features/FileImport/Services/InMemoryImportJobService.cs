@@ -41,7 +41,6 @@ internal sealed partial class InMemoryImportJobService : IImportJobService, IDis
     // detach-from-caller idiom at the top of ProcessJobAsync below.
     private static readonly ActivitySource ActivitySource = new("Honua.Import.Jobs", "1.0.0");
 
-    private const string SafeImportFailureMessage = "Import failed.";
     private readonly IFileImportService _importService;
     private readonly IPerformanceMonitor _performanceMonitor;
     private readonly ILogger<InMemoryImportJobService> _logger;
@@ -208,10 +207,7 @@ internal sealed partial class InMemoryImportJobService : IImportJobService, IDis
                 featureCount = result.FeatureCount;
                 failedFeatures = state.Progress.FailedFeatures;
                 errorMessage = result.ErrorMessage;
-                var clientErrorMessage = result.Success ? result.ErrorMessage
-                    : result.ErrorCode == ImportTableOwnershipException.Code
-                        ? ImportTableOwnershipException.CreateSafeMessage(result.TableName)
-                        : SafeImportFailureMessage;
+                var clientErrorMessage = result.Success ? result.ErrorMessage : BackgroundImportFailure.From(result).Message;
 
                 state.Progress = state.Progress with
                 {
@@ -272,7 +268,8 @@ internal sealed partial class InMemoryImportJobService : IImportJobService, IDis
                 {
                     Status = ImportStatus.Failed,
                     CompletedAt = DateTimeOffset.UtcNow,
-                    ErrorMessage = SafeImportFailureMessage
+                    ErrorCode = BackgroundImportFailure.From(ex).Code,
+                    ErrorMessage = BackgroundImportFailure.From(ex).Message
                 };
                 ImportJobLog.JobFailed(_logger, jobId, state.TableName, state.Format, state.FileSize,
                     ex.Message, stopwatch.Elapsed.TotalMilliseconds);
