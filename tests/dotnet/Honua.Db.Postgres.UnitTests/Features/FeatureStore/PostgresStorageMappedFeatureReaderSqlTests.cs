@@ -410,14 +410,16 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public void BuildStatisticsAggregateExpression_WithNumericAggregate_CastsMappedSourceColumn()
+    public void BuildStatisticsAggregateExpression_WithNumericAggregate_LeavesOutNonFiniteValues()
     {
         var expression = PostgresStorageMappedFeatureReader.BuildStatisticsAggregateExpression(
             StatisticType.Avg,
             "\"longitude\"",
             Honua.Core.Features.Metadata.Domain.V2.MetadataV2FieldType.Double);
 
-        expression.Should().Be("AVG(NULLIF((\"longitude\")::text, '')::numeric)");
+        expression.Should().Be(
+            "(AVG(CASE WHEN (NULLIF((\"longitude\")::text, ''))::numeric IN ('NaN', 'Infinity', '-Infinity') " +
+            "THEN NULL ELSE (NULLIF((\"longitude\")::text, ''))::numeric END))::double precision");
     }
 
     [global::Xunit.Trait("Tier", "Fast")]

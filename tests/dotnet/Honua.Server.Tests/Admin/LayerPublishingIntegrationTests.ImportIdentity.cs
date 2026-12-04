@@ -153,7 +153,7 @@ public sealed partial class LayerPublishingIntegrationTests
             .Should().BeEquivalentTo("id", "properties", "created_at");
     }
 
-    private async Task ImportAndPublishAttributesAsync(string source, string[] fields, string fileName = "attributes.geojson")
+    private async Task<string> ImportAndPublishAttributesAsync(string source, string[] fields, string fileName = "attributes.geojson")
     {
         await InstallImportFunctionsAsync();
         await DeleteSecureConnectionAsync();
@@ -163,20 +163,9 @@ public sealed partial class LayerPublishingIntegrationTests
             SearchPath = $"{_fixture.CurrentSchema},public"
         };
         await CreateSecureConnectionAsync(connection.ConnectionString);
-        using var upload = new MultipartFormDataContent();
-        using var fileContent = new StringContent(source);
-        using var tableNameContent = new StringContent($"attributes_{Guid.NewGuid():N}");
-        using var targetSridContent = new StringContent("4326");
-        using var sourceSridContent = new StringContent("4326");
-        upload.Add(fileContent, "File", fileName);
-        upload.Add(tableNameContent, "TableName");
-        upload.Add(targetSridContent, "TargetSrid");
-        upload.Add(sourceSridContent, "SourceSrid");
-        using var response = await _client.PostAsync("/api/v1/admin/import/upload", upload);
-        var payload = await response.Content.ReadAsStringAsync();
-        response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
-        var imported = JsonSerializer.Deserialize<ImportResult>(payload, _jsonOptions)!;
-        imported.Success.Should().BeTrue(payload);
+        var tableName = $"attributes_{Guid.NewGuid():N}";
+        var imported = await UploadImportAsync(tableName, source, fileName);
+        imported.Success.Should().BeTrue(imported.ErrorMessage);
         imported.FeatureCount.Should().Be(2);
         _importedTableSchema = imported.Schema;
         _importedTableName = imported.PhysicalTableName;
@@ -191,5 +180,23 @@ public sealed partial class LayerPublishingIntegrationTests
             Enabled = true
         });
         TrackPublishedLayer(published);
+        return tableName;
+    }
+
+    private async Task<ImportResult> UploadImportAsync(string tableName, string source, string fileName)
+    {
+        using var upload = new MultipartFormDataContent();
+        using var fileContent = new StringContent(source);
+        using var tableNameContent = new StringContent(tableName);
+        using var targetSridContent = new StringContent("4326");
+        using var sourceSridContent = new StringContent("4326");
+        upload.Add(fileContent, "File", fileName);
+        upload.Add(tableNameContent, "TableName");
+        upload.Add(targetSridContent, "TargetSrid");
+        upload.Add(sourceSridContent, "SourceSrid");
+        using var response = await _client.PostAsync("/api/v1/admin/import/upload", upload);
+        var payload = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
+        return JsonSerializer.Deserialize<ImportResult>(payload, _jsonOptions)!;
     }
 }

@@ -95,8 +95,7 @@ internal sealed partial class StreamingFileImportService
             ? await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken)
             : null;
 
-        var previousRepaired = batch.RepairTally.Repaired;
-        var previousSkipped = batch.RepairTally.SkippedInvalid;
+        var tallyBefore = batch.RepairTally.Copy();
         // Lazy caches failures as well as WKB: SQL fast-path rollback must not repeat repair,
         // cutter mutations or tally increments when retrying the same bounded batch row.
         var geometryResults = batch.Features.Select(feature => new Lazy<WkbGateResult>(
@@ -168,8 +167,7 @@ internal sealed partial class StreamingFileImportService
             if (transaction != null)
             {
                 await transaction.RollbackAsync(CancellationToken.None);
-                batch.RepairTally.Repaired = previousRepaired;
-                batch.RepairTally.SkippedInvalid = previousSkipped;
+                batch.RepairTally.Restore(tallyBefore);
             }
             throw;
         }
@@ -576,24 +574,10 @@ internal sealed partial class StreamingFileImportService
 
                 repaired.SRID = geometry.SRID;
 
-                // Re-run the hard size guard on the repaired geometry BEFORE counting the repair:
-                // make-valid can add vertices/rings (e.g. splitting a self-intersection into
-                // multiple rings), so a repaired geometry could exceed MaxVertices/MaxRings even
-                // though the pre-repair input passed the same guard.
-                var repairedSizeResult = ImportGeometrySizeGuard.Check(
-                    repaired, _limits.MaxVertices, _limits.MaxRings);
-                if (!repairedSizeResult.IsWithinLimits)
+                // Make-valid can add vertices and rings, so the size guard runs again before the repair counts.
+                if (OverSizeLimit(repaired, repairTally, "Repaired") is { } repairedTooLarge)
                 {
-                    if (_limits.SkipInvalidGeometry)
-                    {
-                        ImportLog.GeometryTooLargeSkipped(
-                            _logger,
-                            repairedSizeResult.Message ?? "Repaired geometry exceeds import size limit.");
-                        return WkbGateResult.Skip(repairTally);
-                    }
-
-                    throw new ImportGeometryTooLargeException(
-                        repairedSizeResult.Message ?? "Repaired geometry exceeds import size limit.");
+                    return repairedTooLarge;
                 }
 
                 geometry = repaired;
@@ -601,6 +585,18 @@ internal sealed partial class StreamingFileImportService
             }
         }
 
+        if (FitToTargetRange(geometry, repairTally, ImportTargetRange.For(feature, targetSrid)) is not { } inRange)
+        {
+            return new WkbGateResult(null, true);
+        }
+
+        // Fitting can split a shape at the antimeridian and add clipping vertices, so the size guard runs again.
+        if (!ReferenceEquals(inRange, geometry) && OverSizeLimit(inRange, repairTally, "Fitted") is { } fittedTooLarge)
+        {
+            return fittedTooLarge;
+        }
+
+        geometry = inRange;
         var sourceGeometry = feature as IImportGeometrySource;
         var stored = sourceGeometry?.HasPlanarEdges == true
             ? geometry
@@ -611,19 +607,9 @@ internal sealed partial class StreamingFileImportService
             // so the insert does not ST_Transform the already-cut ordinates a second time.
             feature.Geometry = stored;
             geometry = stored;
-            var cutSizeResult = ImportGeometrySizeGuard.Check(geometry, _limits.MaxVertices, _limits.MaxRings);
-            if (!cutSizeResult.IsWithinLimits)
+            if (OverSizeLimit(geometry, repairTally, "Cut") is { } cutTooLarge)
             {
-                if (_limits.SkipInvalidGeometry)
-                {
-                    ImportLog.GeometryTooLargeSkipped(
-                        _logger,
-                        cutSizeResult.Message ?? "Cut geometry exceeds import size limit.");
-                    return WkbGateResult.Skip(repairTally);
-                }
-
-                throw new ImportGeometryTooLargeException(
-                    cutSizeResult.Message ?? "Cut geometry exceeds import size limit.");
+                return cutTooLarge;
             }
         }
 
@@ -656,6 +642,48 @@ internal sealed partial class StreamingFileImportService
         return new WkbGateResult(wkb, false);
     }
 
+    // A skip when a geometry derived from the source breaks the vertex or ring limit and rows may be skipped; throws otherwise.
+    private WkbGateResult? OverSizeLimit(
+        NetTopologySuite.Geometries.Geometry geometry,
+        GeometryRepairTally repairTally,
+        string derivedBy)
+    {
+        var sizeResult = ImportGeometrySizeGuard.Check(geometry, _limits.MaxVertices, _limits.MaxRings);
+        if (sizeResult.IsWithinLimits)
+        {
+            return null;
+        }
+
+        var message = sizeResult.Message ?? $"{derivedBy} geometry exceeds import size limit.";
+        if (!_limits.SkipInvalidGeometry)
+        {
+            throw new ImportGeometryTooLargeException(message);
+        }
+
+        ImportLog.GeometryTooLargeSkipped(_logger, message);
+        return WkbGateResult.Skip(repairTally);
+    }
+
+    // The geometry fitted to the target projection's range; null when nothing of it can be represented and the row is skipped.
+    private NetTopologySuite.Geometries.Geometry? FitToTargetRange(
+        NetTopologySuite.Geometries.Geometry geometry,
+        GeometryRepairTally repairTally,
+        ImportTargetRange targetRange)
+    {
+        if (repairTally.FitToTargetRange(geometry, targetRange) is { } inRange)
+        {
+            return inRange;
+        }
+
+        if (!_limits.SkipInvalidGeometry)
+        {
+            throw new InvalidOperationException("Geometry lies entirely outside the target projection's range.");
+        }
+
+        repairTally.CountOutsideTargetRange();
+        return null;
+    }
+
     private static WKBWriter SelectWkbWriter(
         NetTopologySuite.Geometries.Geometry geometry,
         WKBWriter plainWriter,
@@ -670,13 +698,6 @@ internal sealed partial class StreamingFileImportService
         }
 
         return new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: hasZ, emitM: hasM);
-    }
-
-    private sealed class GeometryRepairTally
-    {
-        public int Repaired { get; set; }
-
-        public int SkippedInvalid { get; set; }
     }
 
     private readonly record struct WkbGateResult(byte[]? Wkb, bool Skipped)

@@ -38,6 +38,26 @@ public sealed class ExactTypesExportTests
         row.ToDbfValue(amount, "1234.5").Should().Be(1234.5d);
     }
 
+    [UnitTheory]
+    [InlineData('\u0000')]
+    [InlineData('\uD800')]
+    public void Shapefile_TextWithNulOrUnpairedSurrogate_StoresTheReplacementCharacter(char unencodable)
+    {
+        var name = new ExportField("name", ExportFieldType.String, true);
+        var row = new ShapefileDbfRowWriter([name], new Dictionary<string, string> { ["name"] = "name" });
+
+        row.ToDbfValue(name, $"a{unencodable}b").Should().Be("a\uFFFDb");
+    }
+
+    [UnitTheory]
+    [InlineData('\u0000')]
+    [InlineData('\uD800')]
+    public void GeoPackage_TextWithNulOrUnpairedSurrogate_StoresTheReplacementCharacter(char unencodable)
+    {
+        Invoke(typeof(GeoPackageExportWriter), "NormalizeSqliteValue", $"a{unencodable}b", ExportFieldType.String)
+            .Should().Be("a\uFFFDb");
+    }
+
     private static object? Invoke(Type type, string method, params object?[] arguments)
         => type.GetMethod(method, BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, arguments);
 }
