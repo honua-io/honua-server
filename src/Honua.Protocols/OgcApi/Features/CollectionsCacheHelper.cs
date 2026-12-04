@@ -79,7 +79,8 @@ internal static class CollectionsCacheHelper
                     .Append(':').Append(service.Metadata.Id)
                     .Append(':').Append(service.Metadata.Generation.GetValueOrDefault())
                     .Append(':').Append(resource.Metadata.Id)
-                    .Append(':').Append(resource.Metadata.Generation.GetValueOrDefault());
+                    .Append(':').Append(resource.Metadata.Generation.GetValueOrDefault())
+                    .Append(':').Append(resource.HiddenSchemaFieldsKey());
             }
 
             return MetadataDocumentByteCache.HashKey(sb);
@@ -107,7 +108,8 @@ internal static class CollectionsCacheHelper
                 .Append(':').Append(entry.Service?.Metadata.Id ?? string.Empty)
                 .Append(':').Append(entry.Service?.Metadata.Generation.GetValueOrDefault() ?? 0)
                 .Append(':').Append(entry.Resource.Metadata.Id)
-                .Append(':').Append(entry.Resource.Metadata.Generation.GetValueOrDefault());
+                .Append(':').Append(entry.Resource.Metadata.Generation.GetValueOrDefault())
+                .Append(':').Append(entry.Resource.HiddenSchemaFieldsKey());
 
             return MetadataDocumentByteCache.HashKey(sb);
         }
