@@ -36,7 +36,8 @@ public sealed class AlertCloudEventEncoderTests
     [UnitTest]
     public void Encode_InsideAnActivity_CarriesItsW3CTraceContext()
     {
-        using var activity = new Activity("alert-delivery").SetIdFormat(ActivityIdFormat.W3C);
+        using var activity = new Activity("alert-delivery");
+        activity.SetIdFormat(ActivityIdFormat.W3C);
         activity.TraceStateString = "honua=alert";
         activity.Start();
 

@@ -77,14 +77,17 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
 
     private static async Task<(string Schema, string Table)> ImportGeoParquetAsync(AdminApi api)
     {
-        var fixture = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "TestData", "independent-v1.0.parquet"));
+        var fixture = await File.ReadAllBytesAsync(Path.Join(AppContext.BaseDirectory, "TestData", "independent-v1.0.parquet"));
         using var upload = new MultipartFormDataContent();
-        var file = new ByteArrayContent(fixture);
+        using var file = new ByteArrayContent(fixture);
+        using var tableName = new StringContent("aot_smoke_geoparquet");
+        using var targetSrid = new StringContent("4326");
+        using var overwrite = new StringContent("true");
         file.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         upload.Add(file, "File", "aot-smoke.parquet");
-        upload.Add(new StringContent("aot_smoke_geoparquet"), "TableName");
-        upload.Add(new StringContent("4326"), "TargetSrid");
-        upload.Add(new StringContent("true"), "OverwriteExisting");
+        upload.Add(tableName, "TableName");
+        upload.Add(targetSrid, "TargetSrid");
+        upload.Add(overwrite, "OverwriteExisting");
 
         var body = await api.ExpectAsync(HttpMethod.Post, "/api/v1/admin/import/upload", upload, HttpStatusCode.OK);
         var result = JsonNode.Parse(body)!;
@@ -161,7 +164,7 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
                 return;
             }
 
-            status.Should().NotBeOneOf(["failed", "dismissed"], body);
+            new[] { "failed", "dismissed" }.Should().NotContain(status, body);
             await Task.Delay(TimeSpan.FromSeconds(1));
         }
 
