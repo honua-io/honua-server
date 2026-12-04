@@ -119,7 +119,7 @@ public sealed class ProgramMiddlewareOrderTests
 
         var authenticateIndex = source.IndexOf(".UseMcpBearerAuthentication(app);", StringComparison.Ordinal);
         var auditIndex = source.IndexOf("app.UseHonuaAuditLog();", StringComparison.Ordinal);
-        var invalidRateLimitIndex = source.IndexOf("invalidBearer.UseRateLimiting();", StringComparison.Ordinal);
+        var invalidRateLimitIndex = source.IndexOf("invalidBearer.UseInvalidCredentialThrottle();", StringComparison.Ordinal);
         var rejectIndex = source.IndexOf(".UseMcpBearerAuthenticationRejection(invalidBearer);", StringComparison.Ordinal);
         var tenantIndex = source.IndexOf("app.UseHonuaTenantContext();", StringComparison.Ordinal);
         var schemaIndex = source.IndexOf("app.UseHonuaTenantSchemaRouting();", StringComparison.Ordinal);
