@@ -70,6 +70,21 @@ public sealed class EditProcessorCreateValidationTests
     }
 
     [UnitTest]
+    public void ValidateEdit_CreateOmittingARequiredGlobalId_IsValid()
+    {
+        var resource = CreateResourceWithRequiredField() with
+        {
+            SchemaFields = [.. CreateResourceWithRequiredField().SchemaFields,
+                new MetadataV2Field { Name = "gid", Type = MetadataV2FieldType.Uuid, Nullable = false, SemanticRoles = [] }],
+            Editing = new MetadataV2ObjectEditing { GlobalIdField = "gid" },
+        };
+        var attributes = ImmutableDictionary.Create<string, object?>(StringComparer.OrdinalIgnoreCase).Add("name", "site");
+        var request = UnifiedEditRequest.WithCreates(ImmutableArray.Create(EditFeature.ForCreate(geometry: null, attributes)));
+
+        CreateProcessor().ValidateEdit(request, resource).IsValid.Should().BeTrue("the GlobalID is stamped on insert");
+    }
+
+    [UnitTest]
     public void DescribeCreateAttributeRejection_NamesOnlyTheMissingField()
     {
         var resource = CreateResourceWithRequiredField();

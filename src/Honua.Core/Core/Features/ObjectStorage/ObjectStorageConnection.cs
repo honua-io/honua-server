@@ -109,6 +109,9 @@ public sealed record ObjectStorageBrowseRequest
 
     // Already checked to lie under the connection prefix.
     public required string Prefix { get; init; }
+
+    // The NextContinuationToken of the previous page of the same prefix.
+    public string? ContinuationToken { get; init; }
 }
 
 public sealed record ObjectStorageBrowseEntry
@@ -133,6 +136,8 @@ public sealed record ObjectStorageBrowseResult
     public IReadOnlyList<ObjectStorageBrowseEntry> Objects { get; init; } = [];
 
     public bool Truncated { get; init; }
+
+    public string? NextContinuationToken { get; init; }
 }
 
 public interface IObjectStoreConnector

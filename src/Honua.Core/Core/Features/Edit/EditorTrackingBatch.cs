@@ -71,7 +71,7 @@ public static class EditorTrackingBatch
             return feature with { Attributes = attributes.ToImmutable() };
         });
 
-    private static FeatureEditBatch Map(FeatureEditBatch batch, Func<Feature, bool, Feature> map)
+    internal static FeatureEditBatch Map(FeatureEditBatch batch, Func<Feature, bool, Feature> map)
         => batch with
         {
             Creates = batch.Creates.IsDefaultOrEmpty ? batch.Creates : [.. batch.Creates.Select(feature => map(feature, true))],
