@@ -111,16 +111,18 @@ public sealed partial class GrpcServiceEditsIntegrationTests : IAsyncLifetime
     [IntegrationTest]
     [Endpoint("POST /geospatial.v1.FeatureService/ApplyServiceEdits")]
     [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/ApplyServiceEdits")]
-    public async Task ApplyServiceEdits_InvalidSecondLayerAttributes_FailsBeforeWrites()
+    public async Task ApplyServiceEdits_InvalidSecondLayerAttributes_FailsThatRowAndRollsBackEveryLayer()
     {
         var before = await _fixture.CountStoredFeaturesAsync(0);
         var request = Request();
         request.Edits[1].Adds[0].Attributes["unknown_service_edit_field"] =
             new Proto.AttributeValue { StringValue = "invalid" };
 
-        var act = async () => await _client!.ApplyServiceEditsAsync(request, _headers);
+        var response = await _client!.ApplyServiceEditsAsync(request, _headers);
 
-        (await act.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
+        response.Results[1].Results.AddResults.Should().ContainSingle().Which.Error.Message
+            .Should().Contain("unknown_service_edit_field");
+        response.Error.Should().NotBeNull("rollback_on_failure undoes the first layer's add");
         (await _fixture.CountStoredFeaturesAsync(0)).Should().Be(before);
         (await _fixture.CountStoredFeaturesByNameAsync(1, "service edit")).Should().Be(0);
     }

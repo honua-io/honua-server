@@ -48,7 +48,7 @@ public sealed class AnonymousComputeBodyLimitTests
             NullLogger<LimitsEnforcementMiddleware>.Instance,
             Options.Create(limits));
         var context = Post("/api/v1/admin/import/upload", "multipart/form-data; boundary=x", limits.Imports.MaxImportSize);
-        context.SetEndpoint(new Endpoint(_ => Task.CompletedTask, EndpointMetadataCollection.Empty, "import"));
+        context.SetEndpoint(UploadEndpoint());
         var feature = TrackBodyLimit(context, null);
 
         await middleware.InvokeAsync(context);
@@ -57,8 +57,10 @@ public sealed class AnonymousComputeBodyLimitTests
         feature.MaxRequestBodySize.Should().Be(limits.Imports.MaxImportSize);
     }
 
-    [UnitTest]
-    public async Task Limits_MatchedUrlEncodedImport_UsesEditCeiling()
+    [UnitTheory]
+    [InlineData("application/x-www-form-urlencoded")]
+    [InlineData("Application/X-WWW-Form-UrlEncoded; charset=utf-8")]
+    public async Task Limits_MatchedUrlEncodedImport_UsesEditCeiling(string contentType)
     {
         var limits = new LimitsOptions();
         var called = false;
@@ -68,9 +70,49 @@ public sealed class AnonymousComputeBodyLimitTests
             Options.Create(limits));
         var context = Post(
             "/api/v1/admin/import/upload",
-            "application/x-www-form-urlencoded",
+            contentType,
             limits.Edits.MaxPayloadSize + 1);
-        context.SetEndpoint(new Endpoint(_ => Task.CompletedTask, EndpointMetadataCollection.Empty, "import"));
+        context.SetEndpoint(UploadEndpoint());
+
+        await middleware.InvokeAsync(context);
+
+        called.Should().BeFalse();
+        context.Response.StatusCode.Should().Be(StatusCodes.Status413PayloadTooLarge);
+    }
+
+    [UnitTheory]
+    [InlineData("application/octet-stream")]
+    [InlineData("multipart/form-data; boundary=x")]
+    [InlineData(null)]
+    public async Task Limits_TilePackageUploadRoute_UsesTilePackageCeilingWhateverTheContentType(string? contentType)
+    {
+        var limits = new LimitsOptions();
+        var called = false;
+        var middleware = new LimitsEnforcementMiddleware(
+            _ => { called = true; return Task.CompletedTask; },
+            NullLogger<LimitsEnforcementMiddleware>.Instance,
+            Options.Create(limits));
+        var context = Post("/api/v1/admin/import/tile-package", contentType!, limits.Edits.MaxPayloadSize + 1);
+        context.SetEndpoint(UploadEndpoint());
+        var feature = TrackBodyLimit(context, null);
+
+        await middleware.InvokeAsync(context);
+
+        called.Should().BeTrue();
+        feature.MaxRequestBodySize.Should().Be(limits.Imports.MaxTilePackageSize);
+    }
+
+    [UnitTest]
+    public async Task Limits_MultipartHeaderOnRouteWithoutUploadMetadata_UsesEditCeiling()
+    {
+        var limits = new LimitsOptions();
+        var called = false;
+        var middleware = new LimitsEnforcementMiddleware(
+            _ => { called = true; return Task.CompletedTask; },
+            NullLogger<LimitsEnforcementMiddleware>.Instance,
+            Options.Create(limits));
+        var context = Post("/api/v1/admin/import/upload-url", "multipart/form-data; boundary=x", limits.Edits.MaxPayloadSize + 1);
+        context.SetEndpoint(new Endpoint(_ => Task.CompletedTask, EndpointMetadataCollection.Empty, "import-url"));
 
         await middleware.InvokeAsync(context);
 
@@ -265,6 +307,9 @@ public sealed class AnonymousComputeBodyLimitTests
         context.RequestServices = new ServiceCollection().AddLogging().BuildServiceProvider();
         return context;
     }
+
+    private static Endpoint UploadEndpoint()
+        => new(_ => Task.CompletedTask, new EndpointMetadataCollection(StreamedUploadEndpointMetadata.Instance), "upload");
 
     private static MutableBodyLimitFeature TrackBodyLimit(HttpContext context, long? current)
     {

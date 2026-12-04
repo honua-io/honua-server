@@ -107,6 +107,15 @@ internal static partial class ExceptionMapper
                 validationEx.Details
             ),
 
+            // A source-backed layer's table differs from its published schema; the message names the layer and
+            // columns for the client, and only an administrator can fix it.
+            SourceSchemaDriftException driftEx => (
+                StatusCodes.Status502BadGateway,
+                "Layer Source Changed",
+                driftEx.Message,
+                null
+            ),
+
             Honua.Core.Features.Metadata.Domain.V2.MetadataV2GraphValidationException graphValidation => (
                 StatusCodes.Status400BadRequest,
                 "Metadata validation failed",
@@ -297,6 +306,7 @@ internal static partial class ExceptionMapper
             || exception is ResourceNotFoundException
             || exception is ResourceConflictException
             || exception is ServiceUnavailableException
+            || exception is SourceSchemaDriftException
             || exception is DataConnectionInactiveException;
     }
 

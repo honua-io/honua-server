@@ -87,9 +87,9 @@ internal sealed partial class StreamingFileImportService
     {
         if (layers.Count == 0)
             throw new InvalidDataException("GeoPackage does not contain any feature layers.");
-        // Names come from the uploaded file; list only the ones this importer can read, which are also bounded.
+        // Names come from the uploaded file; list only bounded, printable ones.
         var layerNames = string.Join(", ", layers.Take(MaxListedGeoPackageLayers).Select(layer =>
-                GeoPackageTableNameRegex().IsMatch(layer.TableName) ? layer.TableName : "[unsupported layer name]"))
+                IsListableGeoPackageLayerName(layer.TableName) ? layer.TableName : "[unlisted layer name]"))
             + (layers.Count > MaxListedGeoPackageLayers ? $" and {layers.Count - MaxListedGeoPackageLayers} more" : string.Empty);
         if (sourceLayer is { Length: > MaxGeoPackageLayerNameLength })
             throw new InvalidDataException($"sourceLayer must be at most {MaxGeoPackageLayerNameLength} characters. The GeoPackage's layers are: {layerNames}.");
@@ -111,11 +111,6 @@ internal sealed partial class StreamingFileImportService
         GeoPackageLayerInfo layer,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        if (!GeoPackageTableNameRegex().IsMatch(layer.TableName))
-        {
-            throw new InvalidOperationException("GeoPackage contains table name with unsupported characters.");
-        }
-
         await using var connection = await OpenGeoPackageReadOnlyAsync(filePath, cancellationToken);
 
         var ordinaryColumns = await RequireGeoPackageTableAsync(connection, layer.TableName, cancellationToken);

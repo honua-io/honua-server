@@ -78,8 +78,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
         @"SRID\s*=\s*(\d+)\s*;",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    [GeneratedRegex(@"^[a-zA-Z_][a-zA-Z0-9_]{0,128}$")]
-    private static partial Regex GeoPackageTableNameRegex();
+    private static bool IsListableGeoPackageLayerName(string name)
+        => name.Length <= MaxGeoPackageLayerNameLength && !name.Any(char.IsControl);
 
     public StreamingFileImportService(
         IAdoNetDatabaseConnectionProvider connectionProvider,
