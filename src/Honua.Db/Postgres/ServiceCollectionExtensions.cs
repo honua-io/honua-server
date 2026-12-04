@@ -1137,17 +1137,33 @@ internal static partial class ServiceCollectionExtensions
     private static async ValueTask<NpgsqlConnection> CreateTargetConnectionAsync(
         IServiceProvider provider, string connectionString, CancellationToken cancellationToken)
     {
-        // Migrate-only composition has no serving pool. Discovery and explicit migration targets retain their
-        // connection string; only the resolved serving configuration shares its managed budget.
+        return await SharesServingPoolAsync(provider, connectionString, cancellationToken).ConfigureAwait(false)
+            ? provider.GetRequiredService<NpgsqlDataSource>().CreateConnection()
+            : new NpgsqlConnection(connectionString);
+    }
+
+    // Migrate-only composition has no serving pool. Discovery and explicit migration targets retain their
+    // connection string; only the resolved serving configuration shares its managed budget.
+    private static async ValueTask<bool> SharesServingPoolAsync(
+        IServiceProvider provider, string connectionString, CancellationToken cancellationToken)
+    {
         var cache = provider.GetService<PostgresConnectionStringCache>();
-        if (cache is not null && string.Equals(connectionString,
-                await cache.ResolvedConnectionStringTask.WaitAsync(cancellationToken).ConfigureAwait(false),
-                StringComparison.Ordinal))
+        return cache is not null && string.Equals(connectionString,
+            await cache.ResolvedConnectionStringTask.WaitAsync(cancellationToken).ConfigureAwait(false),
+            StringComparison.Ordinal);
+    }
+
+    // On the serving pool the server's identity is read before discovery takes its own lease, so the
+    // server-owned check never waits for a second lease from the same pool.
+    private static async ValueTask<NpgsqlConnection> CreateDiscoveryConnectionAsync(
+        IServiceProvider provider, string connectionString, CancellationToken cancellationToken)
+    {
+        if (await SharesServingPoolAsync(provider, connectionString, cancellationToken).ConfigureAwait(false))
         {
-            return provider.GetRequiredService<NpgsqlDataSource>().CreateConnection();
+            await provider.GetRequiredService<ServerFeatureTable>().CaptureAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        return new NpgsqlConnection(connectionString);
+        return await CreateTargetConnectionAsync(provider, connectionString, cancellationToken).ConfigureAwait(false);
     }
 
     private static void AddAttachmentUploadServices(
@@ -1222,7 +1238,7 @@ internal static partial class ServiceCollectionExtensions
             new PostgreSqlTableDiscoveryOptions(
                 provider.GetService<ISchemaContext>(),
                 provider.GetRequiredService<PostgresSchemaConfiguration>(),
-                (connectionString, cancellationToken) => CreateTargetConnectionAsync(provider, connectionString, cancellationToken))
+                (connectionString, cancellationToken) => CreateDiscoveryConnectionAsync(provider, connectionString, cancellationToken))
             {
                 ServerFeatureTable = provider.GetRequiredService<ServerFeatureTable>()
             }));

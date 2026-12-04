@@ -37,17 +37,10 @@ internal sealed class ServerFeatureTable(IAdoNetDatabaseConnectionProvider serve
 
     internal string QualifiedName() => Qualify(_configuredSchema);
 
-    // One capture serves the whole scope, so a caller that already holds a connection from a
-    // shared pool needs at most one more lease, and none once the identity is known.
+    // One capture serves the whole scope, so a caller that captures before leasing from a shared
+    // pool never needs a second lease.
     internal async Task<ServerFeatureTableIdentity> CaptureAsync(CancellationToken cancellationToken)
-    {
-        if (_captured is { Value: not null })
-        {
-            return _captured;
-        }
-
-        return _captured = await ReadServerIdentityAsync(cancellationToken).ConfigureAwait(false);
-    }
+        => _captured ??= await ReadServerIdentityAsync(cancellationToken).ConfigureAwait(false);
 
     private async Task<ServerFeatureTableIdentity> ReadServerIdentityAsync(CancellationToken cancellationToken)
     {

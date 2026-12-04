@@ -8,6 +8,8 @@ using Honua.Db.Postgres.Features.Admin;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Infrastructure.Migrations;
 using Honua.TestKit;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -68,6 +70,30 @@ public sealed class PostgreSqlTableDiscoveryPoolTests(PostgresFixture fixture, I
 
     [Fact]
     public Task DiscoveryTable_WithExplicitDifferentTarget_PreservesTarget() => AssertDifferentTargetAsync(DiscoverTableAsync);
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    public Task DiscoveryList_WithServerFeaturesTableOnSingleConnectionPool_Succeeds()
+        => AssertSingleLeaseAsync(DiscoverListAsync);
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    public Task DiscoveryTable_WithServerFeaturesTableOnSingleConnectionPool_Succeeds()
+        => AssertSingleLeaseAsync(DiscoverTableAsync);
+
+    private async Task AssertSingleLeaseAsync(Func<PostgreSqlTableDiscoveryService, string, CancellationToken, Task> discover)
+    {
+        await using (var command = _source.CreateCommand("CREATE TABLE public.features (id integer PRIMARY KEY)"))
+        {
+            await command.ExecuteNonQueryAsync();
+        }
+
+        await using var scope = _services.CreateAsyncScope();
+        var service = (PostgreSqlTableDiscoveryService)scope.ServiceProvider.GetRequiredService<ITableDiscoveryService>();
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+
+        await discover(service, _configured, cancellation.Token);
+    }
 
     private async Task AssertConfiguredPoolAsync(Func<PostgreSqlTableDiscoveryService, string, CancellationToken, Task> discover)
     {
