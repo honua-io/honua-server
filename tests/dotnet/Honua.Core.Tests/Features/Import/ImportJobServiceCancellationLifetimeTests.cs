@@ -221,7 +221,16 @@ public sealed partial class ImportJobServiceCancellationLifetimeTests
             Task.FromResult<IReadOnlyList<string>>([]);
         public Task<IReadOnlyList<T>> GetActiveOperationsAsync<T>(OperationType operationType, CancellationToken cancellationToken = default) where T : class, IOperationProgress =>
             Task.FromResult<IReadOnlyList<T>>([]);
-        public Task<ProgressCompareAndSetResult> TrySetProgressAsync(OperationProgressWrite write, OperationStatus expectedStatus, CancellationToken cancellationToken = default) =>
-            Task.FromResult(ProgressCompareAndSetResult.NotFound);
+        public Task<ProgressCompareAndSetResult> TrySetProgressAsync(OperationProgressWrite write, OperationStatus expectedStatus, CancellationToken cancellationToken = default)
+        {
+            if (!_progress.TryGetValue(write.OperationId, out var current))
+            {
+                return Task.FromResult(ProgressCompareAndSetResult.NotFound);
+            }
+
+            return Task.FromResult(current.Status == expectedStatus && _progress.TryUpdate(write.OperationId, write.Progress, current)
+                ? ProgressCompareAndSetResult.Updated
+                : ProgressCompareAndSetResult.StatusMismatch(current));
+        }
     }
 }
