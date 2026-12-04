@@ -96,11 +96,19 @@ public sealed class UploadContentSignatureTests
         result.ErrorMessage.Should().Be(UploadContentSignature.MaliciousSignatureMessage);
     }
 
-    [UnitTest]
+    [UnitTheory]
     [SecurityTest]
-    public async Task ValidateFileAsync_Utf16TextWithByteOrderMark_AcceptsFile()
+    [InlineData("utf-16", true)]
+    [InlineData("utf-16BE", true)]
+    [InlineData("utf-16", false)]
+    [InlineData("utf-16BE", false)]
+    [InlineData("utf-32BE", true)]
+    [InlineData("utf-32", true)]
+    public async Task ValidateFileAsync_UnicodeText_AcceptsFile(string encodingName, bool withByteOrderMark)
     {
-        var content = Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes("name,lon,lat\nA,-157.8,21.3\n")).ToArray();
+        var encoding = Encoding.GetEncoding(encodingName);
+        var text = encoding.GetBytes("name,lon,lat\nA,-157.8,21.3\n");
+        var content = withByteOrderMark ? encoding.GetPreamble().Concat(text).ToArray() : text;
 
         var result = await ValidateAsync("data.csv", content);
 

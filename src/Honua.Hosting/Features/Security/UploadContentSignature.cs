@@ -20,8 +20,12 @@ internal static class UploadContentSignature
     private static readonly byte[] _elfSignature = [0x7F, (byte)'E', (byte)'L', (byte)'F'];
     private static readonly byte[] _dosSignature = [(byte)'M', (byte)'Z'];
     private static readonly byte[] _peSignature = [(byte)'P', (byte)'E', 0, 0];
-    private static readonly byte[] _utf16LittleEndianBom = [0xFF, 0xFE];
-    private static readonly byte[] _utf16BigEndianBom = [0xFE, 0xFF];
+    private static readonly byte[][] _unicodeByteOrderMarks =
+    [
+        [0xFF, 0xFE],
+        [0xFE, 0xFF],
+        [0x00, 0x00, 0xFE, 0xFF],
+    ];
 
     // A text data file may start with any of these (a CSV column named "Dim ension"), so they are
     // refused only for binary formats, which never start with them. "MZ" covers an executable whose
@@ -83,6 +87,32 @@ internal static class UploadContentSignature
         return false;
     }
 
+    // UTF-16 and UTF-32 text carries NULs, so text is content with a Unicode byte order mark, no
+    // NULs at all, or NULs only in alternate bytes as BOM-less UTF-16 has.
     private static bool IsText(ReadOnlySpan<byte> prefix)
-        => prefix.StartsWith(_utf16LittleEndianBom) || prefix.StartsWith(_utf16BigEndianBom) || !prefix.Contains((byte)0);
+    {
+        foreach (var byteOrderMark in _unicodeByteOrderMarks)
+        {
+            if (prefix.StartsWith(byteOrderMark))
+            {
+                return true;
+            }
+        }
+
+        var firstNul = prefix.IndexOf((byte)0);
+        return firstNul < 0 || HasNulsOnlyAtParity(prefix, firstNul % 2);
+    }
+
+    private static bool HasNulsOnlyAtParity(ReadOnlySpan<byte> prefix, int parity)
+    {
+        for (var index = 1 - parity; index < prefix.Length; index += 2)
+        {
+            if (prefix[index] == 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 }
