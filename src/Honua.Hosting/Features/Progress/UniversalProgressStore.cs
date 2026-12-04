@@ -110,9 +110,9 @@ internal sealed partial class UniversalProgressStore : IUniversalProgressStore
 
     private static void RejectExecutionFence(OperationProgressWrite write)
     {
-        if (write.ExecutionFence is not null)
+        if (write.ExecutionFence is not null || write.LeaseFence is not null)
         {
-            throw new NotSupportedException("Execution-fenced progress requires durable job storage.");
+            throw new NotSupportedException("Execution- and lease-fenced progress requires durable job storage.");
         }
     }
 }

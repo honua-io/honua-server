@@ -280,8 +280,8 @@ internal sealed partial class PostgreSqlLayerPublishingService(
 
         if (!CommittedSinkSchemaGate.Allows(_schemaConfiguration, _schemaContext?.CurrentSchema, schema))
         {
-            throw new LayerPublishingException(LayerPublishingErrorKind.NotFound,
-                $"Table '{schema}.{table}' was not found.");
+            throw new LayerPublishingException(LayerPublishingErrorKind.Validation,
+                CommittedSinkSchemaGate.RefusalMessage(_schemaConfiguration, schema, table));
         }
 
         var serviceName = NormalizeServiceName(request.ServiceName);
@@ -820,7 +820,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
 
         if (!CommittedSinkSchemaGate.Allows(_schemaConfiguration, _schemaContext?.CurrentSchema, schema))
         {
-            checks.Add(Error("source-table", $"Table '{schema}.{table}' was not found.", $"{schema}.{table}", null));
+            checks.Add(Error("source-table", CommittedSinkSchemaGate.RefusalMessage(_schemaConfiguration, schema, table), $"{schema}.{table}", null));
             return BuildValidationResult(request, serviceName, null, null, null, checks);
         }
 
