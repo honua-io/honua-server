@@ -68,6 +68,10 @@ internal static class GrpcTypedValues
         return new(MetadataV2FieldType.TimestampOffset, value);
     }
 
+    // Field types whose values travel in their own wire case rather than as plain scalars.
+    public static bool IsExactWireType(MetadataV2FieldType type)
+        => type is MetadataV2FieldType.Decimal or MetadataV2FieldType.TimestampOffset or MetadataV2FieldType.Json;
+
     public static IReadOnlyDictionary<string, MetadataV2FieldType>? BuildExactFieldTypeMap(
         IReadOnlyList<MetadataV2Field>? fields)
     {
@@ -80,7 +84,7 @@ internal static class GrpcTypedValues
         for (var i = 0; i < fields.Count; i++)
         {
             var field = fields[i];
-            if (field.Type is MetadataV2FieldType.Decimal or MetadataV2FieldType.TimestampOffset or MetadataV2FieldType.Json)
+            if (IsExactWireType(field.Type))
             {
                 map ??= new Dictionary<string, MetadataV2FieldType>(StringComparer.OrdinalIgnoreCase);
                 map.TryAdd(field.Name, field.Type);

@@ -104,14 +104,20 @@ public sealed class GrpcEditAttributeRoundTripTests : IDisposable
     [UnitTest]
     public void ToProtoFeature_JsonFieldHeldAsObjects_IsReadAsOneJsonValue()
     {
-        var stored = new Dictionary<string, object?> { ["a"] = 1L, ["b"] = new object?[] { true, null, 1.5, "x" } };
+        var stored = new Dictionary<string, object?>
+        {
+            ["a"] = 1L,
+            ["b"] = new object?[] { true, null, 1.5, "x" },
+            ["at"] = new DateTime(2026, 12, 4, 0, 0, 0, DateTimeKind.Utc),
+            ["raw"] = new byte[] { 1, 2 },
+        };
 
         var read = GrpcConversionHelpers.ToProtoFeature(
             Feature.Create(StoredId, null, ImmutableDictionary<string, object?>.Empty.Add("doc", stored)),
             includeGeometry: false,
             fields: TypedResource().SchemaFields);
 
-        read.Attributes["doc"].JsonValue.Should().Be("{\"a\":1,\"b\":[true,null,1.5,\"x\"]}");
+        read.Attributes["doc"].JsonValue.Should().Be("{\"a\":1,\"b\":[true,null,1.5,\"x\"],\"at\":\"2026-12-04T00:00:00Z\",\"raw\":\"AQI=\"}");
     }
 
     [UnitTest]

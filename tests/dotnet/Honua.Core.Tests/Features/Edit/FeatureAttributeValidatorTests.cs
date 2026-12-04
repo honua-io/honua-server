@@ -80,6 +80,20 @@ public sealed class FeatureAttributeValidatorTests
     }
 
     [UnitTest]
+    public void JsonField_JsonNullOnANonNullableField_IsRejectedAsNull()
+    {
+        var resource = Resource(MetadataV2FieldType.Json) with
+        {
+            SchemaFields = [new() { Name = "value", Type = MetadataV2FieldType.Json, Editable = true, Nullable = false }],
+        };
+
+        var result = FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["value"] = JsonElement.Parse("null") });
+
+        result.IsValid.Should().BeFalse();
+        result.ErrorMessage.Should().Be("Field 'value' cannot be null.");
+    }
+
+    [UnitTest]
     public void ReservedAttributes_AcceptOnlyTheExactReservedNames()
     {
         var resource = Resource(MetadataV2FieldType.String);
