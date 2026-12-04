@@ -54,7 +54,8 @@ internal sealed partial class EditedLayerExtentRefreshService(
         {
             await ServiceCatalogCacheEviction.EvictAsync(
                     services,
-                    new ServiceCatalogChange(service.ServiceName, service.Layers.Select(layer => layer.StorageLayerId)),
+                    new ServiceCatalogChange(
+                        service.ServiceExtentUpdated ? service.ServiceName : null, service.Layers.Select(layer => layer.StorageLayerId)),
                     cancellationToken)
                 .ConfigureAwait(false);
         }

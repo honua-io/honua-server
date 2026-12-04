@@ -17,6 +17,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
 {
     private const string EditedExtentRefreshLockKey = "honua.layer_extent_refresh";
 
+    // Edited layers with no legacy service link are refreshed under this empty service name.
+    private const string UnlinkedLayers = "";
+
     private string ExtentRefreshCursorTable => SchemaSearchPath.QualifyTable("layer_extent_refresh_cursor", MetadataSchemaName);
 
     // VerifyAccess re-checks the caller against the graph the extents are written into; the edit pass
@@ -96,7 +99,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             }
         }
 
-        await UpdateServiceExtentAsync(connection, transaction, refresh.ServiceName, cancellationToken).ConfigureAwait(false);
+        var serviceExtentUpdated = await UpdateLinkedServiceExtentAsync(transaction, refresh.ServiceName, cancellationToken).ConfigureAwait(false);
         var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
             .ConfigureAwait(false);
         var snapshot = await SyncRefreshedExtentsIntoV2GraphAsync(
@@ -109,10 +112,23 @@ internal sealed partial class PostgreSqlLayerPublishingService
             RefreshedLayerCount = layers.Count,
             LayersWithExtent = layersWithExtent,
             LayersWithoutExtent = layers.Count - layersWithExtent,
-            ServiceExtentUpdated = true,
+            ServiceExtentUpdated = serviceExtentUpdated,
             Layers = layers
         };
         return (result, snapshot);
+    }
+
+    // A layer with no legacy service link still serves its own extent; there is no service extent to update.
+    private async Task<bool> UpdateLinkedServiceExtentAsync(
+        NpgsqlTransaction transaction, string serviceName, CancellationToken cancellationToken)
+    {
+        if (serviceName == UnlinkedLayers)
+        {
+            return false;
+        }
+
+        await UpdateServiceExtentAsync(transaction.Connection!, transaction, serviceName, cancellationToken).ConfigureAwait(false);
+        return true;
     }
 
     // One task refreshes at a time; a task that finds the lock taken leaves the same changes to the holder.
@@ -136,15 +152,17 @@ internal sealed partial class PostgreSqlLayerPublishingService
         CancellationToken cancellationToken)
     {
         var sql = $"""
-            SELECT DISTINCT link.service_name, link.layer_id
+            SELECT DISTINCT COALESCE(link.service_name, @unlinked), change.layer_id
             FROM honua.feature_changes change
-            INNER JOIN {ServiceLayersTable} link ON link.layer_id = change.layer_id
+            INNER JOIN {LayersTable} layer ON layer.layer_id = change.layer_id
+            LEFT JOIN {ServiceLayersTable} link ON link.layer_id = change.layer_id
             WHERE change.generation > (SELECT generation FROM {ExtentRefreshCursorTable})
               AND change.generation <= @horizon
-            ORDER BY link.service_name, link.layer_id;
+            ORDER BY 1, 2;
             """;
         await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue("@horizon", horizon);
+        command.Parameters.AddWithValue("@unlinked", UnlinkedLayers);
         var layersByService = new Dictionary<string, List<int>>(StringComparer.Ordinal);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))

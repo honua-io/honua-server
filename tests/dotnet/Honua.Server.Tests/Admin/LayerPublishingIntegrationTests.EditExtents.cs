@@ -98,11 +98,36 @@ public sealed partial class LayerPublishingIntegrationTests
 
         await RunEditedExtentPassAsync();
 
-        var refreshed = _fixture.GetCurrentV2GraphSnapshot().Graph;
-        var binding = refreshed.StorageBindings.Single(candidate => candidate.StorageLayerId == _layerId);
-        var bbox = refreshed.Resources.Single(resource => resource.Metadata.Id == binding.ResourceId).Spatial!.Bbox!;
-        new ServedExtent("Catalog resource", [bbox.West, bbox.South, bbox.East, bbox.North]).Covers(10, 20)
-            .Should().BeTrue("the edit pass refreshes layers of every tenant");
+        CatalogResourceExtent().Covers(10, 20).Should().BeTrue("the edit pass refreshes layers of every tenant");
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.FeatureServer, TestProtocols.OgcApiFeatures)]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
+    public async Task ApplyEdits_OnLayerWithoutServiceLink_WidensItsCatalogExtent()
+    {
+        await PublishEditableCopyAsync();
+        await AddFeatureAsync("""{"attributes":{"name":"Far","population":1},"geometry":{"x":10,"y":20}}""");
+        await using (var connection = await _fixture.Postgres.GetConnectionAsync())
+        await using (var unlink = connection.CreateCommand())
+        {
+            unlink.CommandText = "DELETE FROM honua.service_layers WHERE layer_id = @layerId";
+            unlink.Parameters.AddWithValue("layerId", _layerId!.Value);
+            (await unlink.ExecuteNonQueryAsync()).Should().BePositive();
+        }
+
+        await RunEditedExtentPassAsync();
+
+        CatalogResourceExtent().Covers(10, 20).Should().BeTrue("a layer served without a service link still serves its extent");
+    }
+
+    private ServedExtent CatalogResourceExtent()
+    {
+        var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
+        var binding = graph.StorageBindings.Single(candidate => candidate.StorageLayerId == _layerId);
+        var bbox = graph.Resources.Single(resource => resource.Metadata.Id == binding.ResourceId).Spatial!.Bbox!;
+        return new ServedExtent("Catalog resource", [bbox.West, bbox.South, bbox.East, bbox.North]);
     }
 
     private async Task PublishEditableCopyAsync(string[]? fields = null)
