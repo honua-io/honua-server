@@ -10,7 +10,7 @@ namespace Honua.Core.Features.ObjectStorage;
 // The inline policy passed with every AssumeRole. The effective session is the intersection of the
 // customer role and this document, so a role broader than one bucket prefix is still read-only on it.
 // kms:Decrypt lets the session read objects encrypted with a customer managed key (SSE-KMS): only through
-// S3 in the bucket's region and only for this bucket's objects; the role must still be allowed the key.
+// S3 in the bucket's region and only for this bucket's objects; the role must also be allowed the key.
 public static class ObjectStorageSessionPolicy
 {
     public const int DurationSeconds = 900;
