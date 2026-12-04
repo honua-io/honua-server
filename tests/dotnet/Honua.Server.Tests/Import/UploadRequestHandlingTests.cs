@@ -83,7 +83,7 @@ public sealed class UploadRequestHandlingTests : IAsyncLifetime
         using var content = new ByteArrayContent(new byte[26 * 1024 * 1024]);
         content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
 
-        using var response = await new ImportClient(_fixture.Client).PostAsync(TilePackage + "?tilesetId=raw_ceiling&fileName=a.tpkx", content);
+        using var response = await new ImportClient(_fixture.Client).PostAsync(TilePackage + "?tilesetId=raw_ceiling&fileName=a.tpkx&dryRun=true", content);
 
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
