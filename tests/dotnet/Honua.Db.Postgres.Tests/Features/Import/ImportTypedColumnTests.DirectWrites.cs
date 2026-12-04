@@ -8,6 +8,45 @@ namespace Honua.Db.Postgres.Tests.Features.Import;
 
 public sealed partial class ImportTypedColumnTests
 {
+    private const string OnePolygonNamed = """
+        {"type":"FeatureCollection","features":[
+          {"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,0]]]},"properties":{"name":"poly"}}]}
+        """;
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    public async Task ImportFileAsync_AppendPolygonsIntoPointTableTheImporterDoesNotOwn_RefusesWithGeometryKindsNamed()
+    {
+        var target = await CreateAppendTargetAsync("direct_kind", "places.geojson", WholeNumberPopulation);
+        await ScalarAsync(target, "COMMENT ON TABLE {0} IS NULL");
+
+        var appended = await target.AppendAsync("poly.geojson", OnePolygonNamed);
+
+        appended.Success.Should().BeFalse();
+        appended.ErrorMessage.Should().Contain("the file holds polygons, but the dataset holds points")
+            .And.NotContain("SQL state");
+        (await ScalarAsync(target, "SELECT count(*)::text FROM {0}")).Should().Be("2");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    public async Task ImportFileAsync_AppendPolygonsIntoPointTypedTableTheImporterDoesNotOwn_RefusesWithGeometryKindsNamed()
+    {
+        var target = await CreateAppendTargetAsync("direct_typmod", "places.geojson", WholeNumberPopulation);
+        await ScalarAsync(target, """
+            COMMENT ON TABLE {0} IS NULL;
+            ALTER TABLE {0} DROP CONSTRAINT IF EXISTS honua_import_geometry_type;
+            ALTER TABLE {0} ALTER COLUMN geometry TYPE geometry(Point, 4326) USING geometry
+            """);
+
+        var appended = await target.AppendAsync("poly.geojson", OnePolygonNamed);
+
+        appended.Success.Should().BeFalse();
+        appended.ErrorMessage.Should().Contain("the file holds polygons, but the dataset holds points")
+            .And.NotContain("SQL state");
+        (await ScalarAsync(target, "SELECT count(*)::text FROM {0}")).Should().Be("2");
+    }
+
     [IntegrationTest]
     [Operation(Operations.Import)]
     public async Task ImportFileAsync_MarkingAnAppendedColumnFails_RollsBackTheColumnItWouldMark()

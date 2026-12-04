@@ -116,19 +116,9 @@ internal sealed partial class StreamingFileImportService
         var useSavepoints = transaction is not null && _limits.ContinueOnError;
         try
         {
-            string? previousType = null;
-            if (batch.DirectGuard is not null)
-            {
-                await ValidateDirectImportAsync(connection, transaction!, batch.SchemaName, batch.TableName,
-                    batch.TargetSrid, batch.DirectGuard, cancellationToken);
-                previousType = await ReadImportedGeometryTypeAsync(
-                    connection, transaction!, batch.SchemaName, batch.TableName, cancellationToken);
-                if (previousType is not null)
-                {
-                    await ClearImportedGeometryTypeAsync(
-                        connection, transaction!, batch.SchemaName, batch.TableName, cancellationToken);
-                }
-            }
+            var previousType = batch.DirectGuard is null
+                ? null
+                : await PrepareDirectWriteAsync(transaction!, batch, cancellationToken);
             if (useSavepoints)
             {
                 await transaction!.SaveAsync("import_batch_fast", cancellationToken);

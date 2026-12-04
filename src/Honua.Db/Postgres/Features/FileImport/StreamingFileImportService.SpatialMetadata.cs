@@ -4,6 +4,8 @@
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Db.Postgres.Features.Infrastructure;
+using NetTopologySuite.Features;
+using NetTopologySuite.Geometries;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FileImport;
@@ -174,6 +176,42 @@ internal sealed partial class StreamingFileImportService
             schema, table, "geometry", identity, cancellationToken);
         ImportedDatasetSpatialMetadata.ValidateAppend(facts, storageSrid, guard.CoordinateEpoch);
     }
+    // A direct write goes straight into the live table, so each batch is checked against it first: the
+    // recorded identity and coordinate system, and the declared geometry kind. Returns the import
+    // geometry constraint it lifted for the write.
+    private async Task<string?> PrepareDirectWriteAsync(
+        NpgsqlTransaction transaction, ImportBatchRequest batch, CancellationToken cancellationToken)
+    {
+        var connection = transaction.Connection!;
+        var (schema, table) = (batch.SchemaName, batch.TableName);
+        await ValidateDirectImportAsync(connection, transaction, schema, table, batch.TargetSrid, batch.DirectGuard!, cancellationToken);
+        await ImportPublishedGeometryGuard.ThrowIfDirectWriteDoesNotFitAsync(
+            transaction,
+            new(new(_schemaConfiguration.MetadataSchema, schema, table), GeometryFamilies(batch.Features), batch.TargetSrid),
+            cancellationToken);
+        var previousType = await ReadImportedGeometryTypeAsync(connection, transaction, schema, table, cancellationToken);
+        if (previousType is not null)
+        {
+            await ClearImportedGeometryTypeAsync(connection, transaction, schema, table, cancellationToken);
+        }
+
+        return previousType;
+    }
+
+    private static string[] GeometryFamilies(IEnumerable<IFeature> features)
+        => features
+            .Select(static feature => feature.Geometry switch
+            {
+                Point or MultiPoint => "POINT",
+                LineString or MultiLineString => "LINESTRING",
+                Polygon or MultiPolygon => "POLYGON",
+                GeometryCollection => "GEOMETRYCOLLECTION",
+                _ => null
+            })
+            .OfType<string>()
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
     private static async Task ValidatePromotionIdentityAsync(
         NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, string table,
         ImportedDatasetSpatialMetadata.Identity? expectedIdentity, CancellationToken cancellationToken)
