@@ -84,6 +84,15 @@ public sealed class FormatReaderSecurityLimitsTests
     }
 
     [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(new byte[] { 0x01, 0xAA }, 2, true)]
+    [InlineData(new byte[] { 0x01, 0x85 }, 1, true)]
+    [InlineData(new byte[] { 0x05, 0x01, 0x02 }, 0, true)]
+    [InlineData(new byte[] { 0x02, 0x01, 0x02 }, 0, false)]
+    public void GdbTableReader_PresentGeometryEndingBeforeItsBytes_IsCutShort(byte[] row, int geometryPosition, bool cutShort)
+        => GdbTableReader.GeometryCutShort(row, geometryPosition).Should().Be(cutShort);
+
+    [Trait("Tier", "Fast")]
     [Fact]
     public void GdbGeometryReader_NumPointsExceedingMaxVertices_IsUnreadableWithoutLargeAllocation()
     {

@@ -311,7 +311,7 @@ internal sealed class GdbTableReader : IDisposable
 
     private object? ReadFieldValue(GdbField field, ReadOnlySpan<byte> rowData, ref int pos)
     {
-        if (pos >= rowData.Length)
+        if (pos >= rowData.Length && field.FieldType != GdbFieldType.Geometry)
         {
             return null;
         }
@@ -355,7 +355,7 @@ internal sealed class GdbTableReader : IDisposable
                 pos += 8;
                 return ConvertFileGdbDateTime(days);
 
-            case GdbFieldType.Geometry when GeometryOverrunsRow(rowData, pos):
+            case GdbFieldType.Geometry when GeometryCutShort(rowData, pos):
                 pos = rowData.Length;
                 return GdbTruncatedGeometry.Instance;
 
@@ -417,9 +417,15 @@ internal sealed class GdbTableReader : IDisposable
         return new BoundedFieldRead<byte[]>(value, slice.NextPosition);
     }
 
-    // A geometry whose declared length runs past its row is a damaged shape, not an empty one.
-    private static bool GeometryOverrunsRow(ReadOnlySpan<byte> data, int pos)
+    // A present geometry whose length prefix or declared length runs past its row is a damaged shape,
+    // not an empty one.
+    internal static bool GeometryCutShort(ReadOnlySpan<byte> data, int pos)
     {
+        if (pos >= data.Length || data[pos..].IndexOfAnyExceptInRange((byte)0x80, (byte)0xFF) < 0)
+        {
+            return true;
+        }
+
         var cursor = pos;
         var declaredLength = GdbVarInt.ReadVarUInt(data, ref cursor);
         return declaredLength > (ulong)(data.Length - cursor);
