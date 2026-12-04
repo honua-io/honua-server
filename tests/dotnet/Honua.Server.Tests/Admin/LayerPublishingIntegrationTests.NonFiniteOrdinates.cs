@@ -64,7 +64,7 @@ public sealed partial class LayerPublishingIntegrationTests
     {
         var items = await GetStringOkAsync($"/ogc/features/collections/{_layerId}/items?f=json");
         items.Should().NotContain("NaN").And.NotContain("Infinity");
-        JsonDocument.Parse(items).RootElement.GetProperty("features").GetArrayLength().Should().Be(3);
+        JsonElement.Parse(items).GetProperty("features").GetArrayLength().Should().Be(3);
 
         await GetStringOkAsync($"/ogc/features/collections/{_layerId}/items?f=gml");
         await GetStringOkAsync($"/tiles/{_layerId}/0/0/0.mvt");
