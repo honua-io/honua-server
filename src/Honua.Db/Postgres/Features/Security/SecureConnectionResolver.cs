@@ -200,7 +200,7 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
         {
             _logInactiveConnectionAttempt(_logger, connection.Name, null);
 
-            throw new InvalidOperationException($"Connection '{connection.Name}' is inactive");
+            throw new DataConnectionInactiveException($"Connection '{connection.Name}' is inactive");
         }
 
         try

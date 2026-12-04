@@ -12,16 +12,33 @@ public enum HonuaLayerLoadMode
     Upsert,
 }
 
-public sealed record HonuaLayerSinkRow(byte[] WellKnownBinary, string AttributesJson);
+public sealed record HonuaLayerSinkRow(byte[] WellKnownBinary, int SourceSrid, string AttributesJson);
 
 public sealed record HonuaLayerSinkRequest(
     string Schema,
     string Table,
-    string GeometryColumn,
-    int TargetSrid,
+    string? GeometryColumn,
+    int? TargetSrid,
     HonuaLayerLoadMode LoadMode,
     string BatchId,
     IReadOnlyList<string> KeyFields);
+
+public sealed class HonuaLayerSinkRejectedException : Exception
+{
+    public HonuaLayerSinkRejectedException()
+    {
+    }
+
+    public HonuaLayerSinkRejectedException(string message)
+        : base(message)
+    {
+    }
+
+    public HonuaLayerSinkRejectedException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+}
 
 public sealed record HonuaLayerSinkOutcome(
     long FeaturesWritten,

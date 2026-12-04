@@ -283,7 +283,7 @@ internal static class LayerPublishingEndpoints
             if (!migrationResult.Successful)
             {
                 LayerPublishingLog.LayerPublishMigrationFailed(logger, migrationResult.ErrorMessage, migrationResult.Error);
-                return TypedResults.BadRequest(ApiResponse<object>.Failure("Database migration failed."));
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(LayerCatalogMigrationFailure.Describe(migrationResult)));
             }
 
             var tenantId = context.RequestServices
@@ -522,7 +522,7 @@ internal static class LayerPublishingEndpoints
                     logger,
                     migrationResult.ErrorMessage,
                     migrationResult.Error);
-                return TypedResults.BadRequest(ApiResponse<object>.Failure("Database migration failed."));
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(LayerCatalogMigrationFailure.Describe(migrationResult)));
             }
 
             var result = await publishingService.RefreshLayerExtentsAsync(
@@ -614,7 +614,7 @@ internal static class LayerPublishingEndpoints
                     logger,
                     migrationResult.ErrorMessage,
                     migrationResult.Error);
-                return TypedResults.BadRequest(ApiResponse<object>.Failure("Database migration failed."));
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(LayerCatalogMigrationFailure.Describe(migrationResult)));
             }
 
             var result = await publishingService.RefreshMaterializedFeaturesAsync(
@@ -694,7 +694,7 @@ internal static class LayerPublishingEndpoints
             if (!migrationResult.Successful)
             {
                 LayerPublishingLog.LayerEnableMigrationFailed(logger, migrationResult.ErrorMessage, migrationResult.Error);
-                return TypedResults.BadRequest(ApiResponse<object>.Failure("Database migration failed."));
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(LayerCatalogMigrationFailure.Describe(migrationResult)));
             }
 
             var result = await publishingService.SetLayerEnabledAsync(
@@ -782,7 +782,7 @@ internal static class LayerPublishingEndpoints
             if (!migrationResult.Successful)
             {
                 LayerPublishingLog.LayerBulkEnableMigrationFailed(logger, migrationResult.ErrorMessage, migrationResult.Error);
-                return TypedResults.BadRequest(ApiResponse<object>.Failure("Database migration failed."));
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(LayerCatalogMigrationFailure.Describe(migrationResult)));
             }
 
             var result = await publishingService.SetServiceLayersEnabledAsync(
