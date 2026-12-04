@@ -18,7 +18,7 @@ namespace Honua.Server.Tests.Import;
 [Collection("Database")]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Import)]
-public sealed class ImportUploadRejectionTests
+public sealed partial class ImportUploadRejectionTests
 {
     private const string UploadRoute = "/api/v1/admin/import/upload";
 

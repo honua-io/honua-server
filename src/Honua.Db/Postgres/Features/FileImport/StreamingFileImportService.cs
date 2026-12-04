@@ -749,12 +749,12 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 stopwatch.Elapsed, warnings, ImportValidationErrorCodes.TargetExists);
             return result;
         }
-        catch (InvalidDataException ex)
+        catch (Exception ex) when (IsUnreadableSource(ex))
         {
             // Preserve the specific message (e.g. "Row X in row group Y contains
             // invalid WKB geometry data") after stripping unsafe environment details.
             ImportLog.ImportFailedWithException(_logger, ex, jobId, request.TableName);
-            errorMessage = SanitizeInvalidDataMessage(ex);
+            errorMessage = UnreadableSourceMessage(ex);
             result = ImportResult.CreateFailure(
                 request.TableName,
                 format ?? SupportedFileFormat.GeoJson,
