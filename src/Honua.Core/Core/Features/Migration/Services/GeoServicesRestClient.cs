@@ -180,6 +180,9 @@ internal sealed partial class GeoServicesRestClient
             Id = layerResponse.Id,
             Name = layerResponse.Name ?? $"Layer {layerResponse.Id}",
             Description = layerResponse.Description,
+            DisplayField = layerResponse.AdditionalProperties is { } properties &&
+                properties.TryGetValue("displayField", out var displayField) && displayField.ValueKind == JsonValueKind.String
+                ? displayField.GetString() : null,
             GeometryType = layerResponse.GeometryType,
             HasZ = layerResponse.HasZ,
             HasM = layerResponse.HasM,

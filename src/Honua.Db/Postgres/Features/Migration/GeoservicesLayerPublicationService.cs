@@ -83,6 +83,7 @@ internal sealed partial class GeoservicesLayerPublicationService
             Table = request.TableName,
             LayerName = string.IsNullOrWhiteSpace(layerInfo.Name) ? request.TableName : layerInfo.Name,
             Description = layerInfo.Description,
+            DisplayField = ResolveImportedDisplayField(layerInfo, columnMap),
             GeometryColumn = string.IsNullOrEmpty(layerInfo.GeometryType) ? null : "geom",
             GeometryType = string.IsNullOrWhiteSpace(layerInfo.GeometryType)
                 ? null
@@ -254,6 +255,19 @@ internal sealed partial class GeoservicesLayerPublicationService
         {
             ErrorKind: LayerPublishingErrorKind.Conflict or LayerPublishingErrorKind.Validation or LayerPublishingErrorKind.NotFound
         } ? exception.Message : fallback;
+
+    private static string? ResolveImportedDisplayField(GeoservicesLayerInfo layerInfo, GeoservicesImportColumnMap columnMap)
+    {
+        var declared = layerInfo.DisplayField;
+        if (string.IsNullOrEmpty(declared))
+        {
+            return declared;
+        }
+
+        var field = layerInfo.Fields.FirstOrDefault(field =>
+            field.Name.Equals(declared, StringComparison.OrdinalIgnoreCase) && !GeoservicesImportService.IsGeometryField(field));
+        return field is null ? null : columnMap.MapReference(field.Name);
+    }
 
     private static string? ResolveImportedGlobalIdField(GeoservicesLayerInfo layerInfo, GeoservicesImportColumnMap columnMap)
     {

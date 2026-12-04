@@ -160,11 +160,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .ToList();
 
         var display = resource.Display;
-        if (display is not null || request.HasZ || request.HasM)
+        if (display is not null || request.DisplayField is not null || request.HasZ || request.HasM)
         {
             display ??= new MetadataV2ObjectDisplay();
-            var displayField = declared.Contains(display.DisplayField ?? string.Empty)
-                ? display.DisplayField
+            var preferred = request.DisplayField ?? display.DisplayField;
+            var displayField = preferred == string.Empty || (preferred is not null && declared.Contains(preferred))
+                ? preferred
                 : schemaFields.FirstOrDefault(field =>
                     field.Type is not MetadataV2FieldType.Geometry and not MetadataV2FieldType.Geography
                     && !string.Equals(field.Name, primaryKey, StringComparison.OrdinalIgnoreCase))?.Name;

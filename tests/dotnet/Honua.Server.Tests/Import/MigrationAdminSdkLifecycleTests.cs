@@ -222,7 +222,7 @@ public sealed class MigrationAdminSdkLifecycleTests : IClassFixture<MigrationAdm
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/geoservices/start")]
     [Endpoint("GET /api/v1/admin/import/geoservices/jobs/{jobId}")]
-    public async Task LayerImport_MirrorsDeclaredDimensions_OnPublicationAndReplacement()
+    public async Task LayerImport_MirrorsDeclaredDimensionsAndDisplayField_OnPublicationAndReplacement()
     {
         using var http = _host.Web.CreateAdminClient();
         var sdk = new HonuaAdminClient(http);
@@ -249,6 +249,7 @@ public sealed class MigrationAdminSdkLifecycleTests : IClassFixture<MigrationAdm
             using var service = JsonDocument.Parse(await http.GetStringAsync($"{path}?f=json"));
             var id = service.RootElement.GetProperty("layers").EnumerateArray().Single().GetProperty("id").GetInt32();
             using var layer = JsonDocument.Parse(await http.GetStringAsync($"{path}/{id}?f=json"));
+            layer.RootElement.GetProperty("displayField").GetString().Should().Be(replace ? "inspection_label" : "");
             layer.RootElement.GetProperty("hasZ").GetBoolean().Should().BeTrue();
             var declaresMeasure = layer.RootElement.TryGetProperty("hasM", out var measure);
             declaresMeasure.Should().Be(!replace);
@@ -615,6 +616,7 @@ public sealed class MigrationAdminSdkLifecycleTests : IClassFixture<MigrationAdm
             if (uri.AbsolutePath == WithoutMeasureFlagPath + "/0")
             {
                 answer.Remove("hasM");
+                answer["displayField"] = "inspection_label";
             }
             return (HttpStatusCode.OK, answer.ToJsonString());
         }
@@ -638,6 +640,7 @@ public sealed class MigrationAdminSdkLifecycleTests : IClassFixture<MigrationAdm
             ["geometryType"] = "esriGeometryPoint",
             ["hasZ"] = true,
             ["hasM"] = false,
+            ["displayField"] = "",
             ["capabilities"] = "Query",
             ["maxRecordCount"] = MaxRecordCount,
             ["objectIdField"] = "OBJECTID",
@@ -668,7 +671,8 @@ public sealed class MigrationAdminSdkLifecycleTests : IClassFixture<MigrationAdm
             Field("OBJECTID", "esriFieldTypeOID", nullable: false),
             Field("NAME", "esriFieldTypeString", nullable: false, length: 16),
             // Omitted nullable must retain the importer's permissive default through the published SDK.
-            Field("PRESSURE_PSI", "esriFieldTypeDouble", nullable: null));
+            Field("PRESSURE_PSI", "esriFieldTypeDouble", nullable: null),
+            Field("inspection_label", "esriFieldTypeString", nullable: true, length: 32));
 
         private static JsonArray InspectionFields() => new(
             Field("OBJECTID", "esriFieldTypeOID", nullable: false),
@@ -696,7 +700,8 @@ public sealed class MigrationAdminSdkLifecycleTests : IClassFixture<MigrationAdm
             {
                 ["OBJECTID"] = hydrant.ObjectId,
                 ["NAME"] = hydrant.Name,
-                ["PRESSURE_PSI"] = hydrant.PressurePsi
+                ["PRESSURE_PSI"] = hydrant.PressurePsi,
+                ["inspection_label"] = hydrant.Name
             },
             ["geometry"] = new JsonObject { ["x"] = hydrant.X, ["y"] = hydrant.Y, ["z"] = hydrant.Z }
         };

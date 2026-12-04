@@ -37,6 +37,9 @@ public sealed class LayerPublishRequest
 
     public string? Description { get; init; }
 
+    [JsonIgnore]
+    public string? DisplayField { get; init; }
+
     public string? GeometryColumn { get; init; }
 
     public string? GeometryType { get; init; }

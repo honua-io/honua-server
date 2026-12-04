@@ -3428,7 +3428,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             },
             Display = new MetadataV2ObjectDisplay
             {
-                DisplayField = fields
+                DisplayField = request.DisplayField ?? fields
                     .FirstOrDefault(field =>
                         field.Type != MetadataV2FieldType.Geometry &&
                         !string.Equals(field.Name, primaryKeyColumn, StringComparison.OrdinalIgnoreCase))

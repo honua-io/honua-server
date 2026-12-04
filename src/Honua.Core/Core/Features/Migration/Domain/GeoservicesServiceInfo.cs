@@ -42,6 +42,9 @@ public sealed record GeoservicesLayerInfo
 
     public string? Description { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? DisplayField { get; init; }
+
     public string? GeometryType { get; init; }
 
     public bool? HasZ { get; init; }
