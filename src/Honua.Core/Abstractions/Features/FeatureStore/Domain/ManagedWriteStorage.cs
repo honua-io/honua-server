@@ -6,8 +6,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 namespace Honua.Core.Features.FeatureStore.Domain;
 
 // Whether the managed feature writer can serve a publication's storage. A publication bound to a
-// source table reads that table, so a managed write would never be read back; such a publication is
-// neither writable nor advertised as editable.
+// source table must use a writer bound to that table.
 public static class ManagedWriteStorage
 {
     // Returned to callers on some surfaces, so it never names the table, which is internal.
@@ -39,7 +38,9 @@ public static class ManagedWriteStorage
         try
         {
             var mapping = FeatureStorageMapping.FromMetadata(resource, binding);
-            return mapping.SupportsManagedWrites ? null : mapping.QualifiedName;
+            return string.IsNullOrWhiteSpace(binding.ConnectionId) && mapping.SupportsManagedWrites
+                ? null
+                : mapping.QualifiedName;
         }
         catch (InvalidOperationException)
         {
@@ -63,4 +64,13 @@ public static class ManagedWriteStorage
             .ToArray();
         return publication with { Capabilities = readOnly.Length == 0 ? ["Query"] : readOnly };
     }
+}
+
+// Source writer availability belongs to the same metadata snapshot as the publication IDs.
+public sealed record PublicationEditAvailability(MetadataV2GraphSnapshot Snapshot, IReadOnlySet<string>? WritableSources = null)
+{
+    public MetadataV2Layer Project(MetadataV2Service service, MetadataV2Layer publication) =>
+        WritableSources?.Contains(publication.Metadata.Id) == true
+            ? publication
+            : ManagedWriteStorage.WithoutUnservableEdits(Snapshot, service, publication);
 }

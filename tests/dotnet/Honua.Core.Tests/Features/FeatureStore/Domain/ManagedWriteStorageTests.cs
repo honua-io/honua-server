@@ -41,6 +41,21 @@ public sealed class ManagedWriteStorageTests
     }
 
     [UnitTest]
+    [Operation(Operations.Create)]
+    public void SourceTableOf_ExternalConnectionWithoutSourceBackedOption_NamesTheSourceTable()
+    {
+        var node = JsonNode.Parse(Graph)!;
+        node["storageBindings"]![0]!["options"] = new JsonObject();
+        var snapshot = new MetadataV2GraphSnapshot(
+            JsonSerializer.Deserialize(node.ToJsonString(), MetadataV2JsonContext.Default.MetadataV2Graph)!,
+            "etag",
+            DateTimeOffset.UnixEpoch);
+
+        ManagedWriteStorage.SourceTableOf(snapshot, Publication(snapshot, "p-src"))
+            .Should().Be("honua_data.imported_points");
+    }
+
+    [UnitTest]
     [Operation(Operations.Metadata)]
     public void WithoutUnservableEdits_SourceBackedPublication_KeepsOnlyReadCapabilities()
     {
@@ -62,6 +77,19 @@ public sealed class ManagedWriteStorageTests
 
         ManagedWriteStorage.WithoutUnservableEdits(snapshot, snapshot.Graph.Services.Single(), publication)
             .Should().BeSameAs(publication);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public void WithoutUnservableEdits_OnlyPreservesEditCapabilitiesForTheBoundPublication()
+    {
+        var snapshot = Snapshot();
+        var publication = Publication(snapshot, "p-src");
+        var service = snapshot.Graph.Services.Single();
+        new PublicationEditAvailability(snapshot, new HashSet<string> { "p-src" }).Project(service, publication)
+            .Should().BeSameAs(publication);
+        new PublicationEditAvailability(snapshot, new HashSet<string> { "p-man" }).Project(service, publication)
+            .Capabilities.Should().Equal("Query");
     }
 
     private static MetadataV2Layer Publication(MetadataV2GraphSnapshot snapshot, string id)

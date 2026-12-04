@@ -92,8 +92,8 @@ internal static class InfrastructureCompositionRoot
             Honua.Core.Features.Shared.Models.IGeographicSridClassifier,
             Honua.Core.Features.Shared.Services.RegistryGeographicSridClassifier>();
 
-#if !HONUA_POSTGIS_ONLY
-        // Register the SQL Server spatial provider as an additional read-only feature backend.
+#if HONUA_INCLUDE_SQLSERVER
+        // Register the SQL Server spatial provider as an additional feature backend.
         // Metadata v2 publications whose connection resolves to provider 'sqlserver'/'mssql' are routed here
         // through the shared FeatureProviderQueryRouter. Disabled when SqlServer:Enabled is explicitly false.
         if (configuration.GetValue("SqlServer:Enabled", true))
@@ -101,6 +101,8 @@ internal static class InfrastructureCompositionRoot
             Honua.Db.SqlServer.ServiceCollectionExtensions.AddSqlServerFeatureProvider(services, configuration);
         }
 
+#endif
+#if !HONUA_POSTGIS_ONLY
         // Register the Amazon Redshift spatial provider as an additional read-only feature backend.
         // Metadata v2 publications whose connection resolves to provider 'redshift' are routed here through
         // the shared FeatureProviderQueryRouter. Disabled when Redshift:Enabled is explicitly false. Redshift

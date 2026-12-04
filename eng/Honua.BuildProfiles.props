@@ -5,6 +5,7 @@
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(HonuaStoreProfile)' == 'postgis'">
+    <HonuaIncludeSqlServer Condition="'$(HonuaIncludeSqlServer)' == ''">false</HonuaIncludeSqlServer>
     <HonuaIncludeOracle Condition="'$(HonuaIncludeOracle)' == ''">false</HonuaIncludeOracle>
     <HonuaIncludeSnowflake Condition="'$(HonuaIncludeSnowflake)' == ''">false</HonuaIncludeSnowflake>
     <!-- The default PostGIS-only image ships without the Kafka/NATS event-bus
@@ -33,10 +34,12 @@
     <HonuaIncludeOracle Condition="'$(HonuaIncludeOracle)' == ''">false</HonuaIncludeOracle>
     <HonuaIncludeSnowflake Condition="'$(HonuaSkipSnowflakeForAotVerification)' == 'true'">false</HonuaIncludeSnowflake>
     <HonuaIncludeSnowflake Condition="'$(HonuaIncludeSnowflake)' == ''">true</HonuaIncludeSnowflake>
+    <HonuaIncludeSqlServer Condition="'$(HonuaIncludeSqlServer)' == ''">true</HonuaIncludeSqlServer>
     <HonuaIncludeEventBrokers Condition="'$(HonuaIncludeEventBrokers)' == ''">true</HonuaIncludeEventBrokers>
   </PropertyGroup>
 
   <PropertyGroup>
+    <DefineConstants Condition="'$(HonuaIncludeSqlServer)' == 'true'">$(DefineConstants);HONUA_INCLUDE_SQLSERVER</DefineConstants>
     <DefineConstants Condition="'$(HonuaStoreProfile)' == 'postgis'">$(DefineConstants);HONUA_POSTGIS_ONLY</DefineConstants>
     <DefineConstants Condition="'$(HonuaIncludeAws)' != 'true'">$(DefineConstants);HONUA_EXCLUDE_AWS</DefineConstants>
     <DefineConstants Condition="'$(HonuaIncludeAzure)' != 'true'">$(DefineConstants);HONUA_EXCLUDE_AZURE</DefineConstants>
@@ -46,6 +49,7 @@
   </PropertyGroup>
 
   <Target Name="ValidateHonuaBuildProfile" BeforeTargets="PrepareForBuild;Restore">
+    <Error Condition="'$(HonuaIncludeSqlServer)' != 'true' and '$(HonuaIncludeSqlServer)' != 'false'" Text="HonuaIncludeSqlServer must be true or false." />
     <Error Condition="'$(HonuaStoreProfile)' == 'postgis' and ('$(HonuaIncludeOracle)' == 'true' or '$(HonuaIncludeSnowflake)' == 'true')"
            Text="Optional store flags require HonuaStoreProfile=full; they cannot be enabled with the postgis profile." />
     <Error Condition="'$(HonuaStoreProfile)' != 'full' and '$(HonuaStoreProfile)' != 'postgis'"

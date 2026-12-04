@@ -77,6 +77,11 @@ public static class ConfigurationServiceExtensions
         {
             client.Timeout = TimeSpan.FromSeconds(30);
             client.DefaultRequestHeaders.Add("User-Agent", "Honua-AwsSecretsManager/1.0");
+        })
+        .ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseProxy = false
         });
 
         services.AddHttpClient("AwsMetadata", client =>

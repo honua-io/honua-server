@@ -12,12 +12,15 @@ using Honua.Protocols.Ogc.Common;
 using Honua.ServiceDefaults;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 
+using Honua.Infrastructure.Validation;
+
 namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
 
 internal sealed partial class Wfs20Handler
 {
     internal sealed class WfsPreparedEditRequest
     {
+        public PublicationEditStore? EditStore { get; init; }
         public required int LayerId { get; init; }
         public required MetadataV2Object Resource { get; init; }
         public required ImmutableArray<Wfs20EditOperation> Operations { get; init; }
@@ -48,7 +51,7 @@ internal sealed partial class Wfs20Handler
         var gateTarget = new ProtocolEditGate.Target(context, request.Resource)
         {
             LayerId = request.LayerId,
-            Reader = _featureReader,
+            Reader = request.EditStore?.Reader ?? _featureReader,
             ServiceName = request.ServiceName,
             PublicLayerId = request.PublicLayerId,
             StoredRows = request.StoredRows,
@@ -119,7 +122,10 @@ internal sealed partial class Wfs20Handler
         var perOperationGeometryChanged = BuildPerOperationGeometryChanged(
             batchToWrite.Operations,
             effectiveGeometryChangedFlags);
-        var outboxScopeData = await _mutationEventService.ResolveOutboxScopeAsync(
+        var mutationEvents = request.EditStore is not null
+            ? _mutationEventService.ForWriter(request.EditStore.Writer)
+            : _mutationEventService;
+        var outboxScopeData = await mutationEvents.ResolveOutboxScopeAsync(
             context,
             request.LayerId,
             HonuaTelemetry.Protocols.Wfs20,
@@ -129,7 +135,7 @@ internal sealed partial class Wfs20Handler
             cancellationToken: cancellationToken).ConfigureAwait(false);
         using var outboxScope = Honua.Core.Features.Infrastructure.Events.Outbox.FeatureMutationOutboxScope.BeginIfNotNull(outboxScopeData);
         var written = request.WriterTransaction is null
-            ? await _featureWriter.ApplyEditsAsync(request.LayerId, batchToWrite, cancellationToken).ConfigureAwait(false)
+            ? await (request.EditStore?.Writer ?? _featureWriter).ApplyEditsAsync(request.LayerId, batchToWrite, cancellationToken).ConfigureAwait(false)
             : await request.WriterTransaction.ApplyEditsAsync(request.LayerId, batchToWrite, cancellationToken).ConfigureAwait(false);
         return gate.Rejections.Count == 0
             ? written

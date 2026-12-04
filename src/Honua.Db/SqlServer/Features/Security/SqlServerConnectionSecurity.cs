@@ -11,14 +11,26 @@ internal static class SqlServerConnectionSecurity
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
 
-        // codeql[cs/insecure-sql-connection]: every incoming string, including one that
-        // sets Encrypt=false, is re-parsed here and Encrypt is forced true before any
-        // SqlConnection is opened. CodeQL traces the pre-rewrite test value into this
-        // builder and does not model the object-initializer assignment.
-        var builder = new SqlConnectionStringBuilder(connectionString)
+        SqlConnectionStringBuilder builder;
+        try
         {
-            Encrypt = true
-        };
+            builder = new SqlConnectionStringBuilder(connectionString);
+        }
+        catch (ArgumentException)
+        {
+            throw new InvalidOperationException("The SQL Server connection settings are invalid.");
+        }
+
+        if (builder.TrustServerCertificate || !string.IsNullOrEmpty(builder.HostNameInCertificate) ||
+            !string.IsNullOrEmpty(builder.ServerCertificate))
+        {
+            throw new InvalidOperationException("SQL Server requires certificate chain and endpoint hostname validation.");
+        }
+
+        if (builder.Encrypt != SqlConnectionEncryptOption.Strict)
+        {
+            builder.Encrypt = SqlConnectionEncryptOption.Mandatory;
+        }
 
         return builder.ConnectionString;
     }

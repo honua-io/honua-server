@@ -113,6 +113,13 @@ internal sealed partial class Wfs20Handler
                     "request");
             }
 
+            if (prepared.Operations.Any(static op => op.Descriptor.EditStore is not null) &&
+                prepared.Operations.Any(op => op.Descriptor != prepared.Operations[0].Descriptor))
+            {
+                return Wfs20ErrorResults.CreateBadRequest(context, "OperationNotSupported",
+                    "An external write transaction must address a single publication.", "Transaction");
+            }
+
             Wfs20Log.TransactionRequested(_logger, prepared.InsertCount, prepared.UpdateCount, prepared.DeleteCount);
 
             var editResult = await ApplyPreparedTransactionAsync(
@@ -257,7 +264,8 @@ internal sealed partial class Wfs20Handler
         XElement root,
         CancellationToken cancellationToken)
     {
-        var descriptors = await GetPublishedFeatureTypesAsync(context, cancellationToken).ConfigureAwait(false);
+        var published = await GetPublishedFeatureTypesAsync(context, cancellationToken).ConfigureAwait(false);
+        var descriptors = published.Select(static type => type with { }).ToImmutableArray();
         var operations = ImmutableArray.CreateBuilder<PreparedTransactionOperation>();
         var distinctLayerIds = new HashSet<int>();
         // Keyed on publication and operation so every addressed service and action
@@ -572,7 +580,7 @@ internal sealed partial class Wfs20Handler
         }
 
         var existingById = await ReadTransactionTargetsAsync(
-            descriptor.StorageLayerId,
+            descriptor,
             targetIds,
             cancellationToken).ConfigureAwait(false);
         foreach (var objectId in targetIds)
@@ -664,7 +672,7 @@ internal sealed partial class Wfs20Handler
         }
 
         var existingById = await ReadTransactionTargetsAsync(
-            descriptor.StorageLayerId,
+            descriptor,
             targetIds,
             cancellationToken).ConfigureAwait(false);
         foreach (var objectId in targetIds)
@@ -755,7 +763,7 @@ internal sealed partial class Wfs20Handler
         }
 
         var existingById = await ReadTransactionTargetsAsync(
-            descriptor.StorageLayerId,
+            descriptor,
             targetIds,
             cancellationToken).ConfigureAwait(false);
         if (!existingById.TryGetValue(targetIds[0], out var existing))
@@ -1152,7 +1160,7 @@ internal sealed partial class Wfs20Handler
     }
 
     private async Task<ImmutableDictionary<long, Feature>> ReadTransactionTargetsAsync(
-        int layerId,
+        WfsFeatureTypeDescriptor descriptor,
         ImmutableArray<long> targetIds,
         CancellationToken cancellationToken)
     {
@@ -1161,8 +1169,8 @@ internal sealed partial class Wfs20Handler
             return ImmutableDictionary<long, Feature>.Empty;
         }
 
-        var result = await _featureReader.QueryAsync(
-            layerId,
+        var result = await (descriptor.EditStore?.Reader ?? _featureReader).QueryAsync(
+            descriptor.StorageLayerId,
             new FeatureQuery
             {
                 ObjectIds = targetIds,
@@ -1244,7 +1252,7 @@ internal sealed partial class Wfs20Handler
             cancellationToken: cancellationToken).ConfigureAwait(false);
         query = query with { Limit = probeLimit };
 
-        var objectIds = await _featureReader.QueryObjectIdsAsync(
+        var objectIds = await (descriptor.EditStore?.Reader ?? _featureReader).QueryObjectIdsAsync(
             descriptor.StorageLayerId,
             query,
             cancellationToken).ConfigureAwait(false);
@@ -1332,11 +1340,29 @@ internal sealed partial class Wfs20Handler
                 "Transaction");
         }
 
-        // A feature type served from a source table cannot take managed writes. Refuse here, before the
-        // target features are resolved from the managed store, which would report an edit of nothing.
-        return ManagedWriteStorage.SourceTableOf(descriptor.Snapshot, editPublication) is null
-            ? null
-            : Wfs20ErrorResults.CreateNotImplemented(context, "OperationNotSupported", ManagedWriteStorage.WriteRefusal, "Transaction");
+        return await BindTransactionStoreAsync(context, (descriptor, editPublication), cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<IResult?> BindTransactionStoreAsync(
+        HttpContext context, (WfsFeatureTypeDescriptor Descriptor, MetadataV2Layer EditPublication) target, CancellationToken cancellationToken)
+    {
+        var (descriptor, editPublication) = target;
+        if (ManagedWriteStorage.SourceTableOf(descriptor.Snapshot, editPublication) is null &&
+            ManagedWriteStorage.SourceTableOf(descriptor.Snapshot, descriptor.Publication) is null)
+        {
+            return null;
+        }
+
+        if (descriptor.Snapshot.ResolveStorageBinding(editPublication) == descriptor.Snapshot.ResolveStorageBinding(descriptor.Publication))
+        {
+            descriptor.EditStore ??= await new PublicationEditTarget(descriptor.Snapshot, descriptor.Service, descriptor.Publication)
+                .ResolveSourceAsync(context, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        return descriptor.EditStore is null
+            ? Wfs20ErrorResults.CreateNotImplemented(context, "OperationNotSupported", ManagedWriteStorage.WriteRefusal, "Transaction")
+            : null;
     }
 
 
@@ -2353,6 +2379,7 @@ internal sealed partial class Wfs20Handler
                 context,
                 new WfsPreparedEditRequest
                 {
+                    EditStore = descriptor.EditStore,
                     LayerId = prepared.LayerId,
                     Resource = descriptor.Resource,
                     Operations = operations,
@@ -2422,6 +2449,7 @@ internal sealed partial class Wfs20Handler
                     context,
                     new WfsPreparedEditRequest
                     {
+                        EditStore = descriptor.EditStore,
                         LayerId = layerGroup.Key,
                         Resource = resource,
                         Operations = operations
@@ -2651,7 +2679,10 @@ internal sealed partial class Wfs20Handler
                         // WFS GeometryWkbWriter does not embed SRID, so thread the resource
                         // SRID through as the enrichment fallback.
                         var layerSrid = operation.Descriptor.Resource.ReadSrid();
-                        await _mutationEventService.PublishAsync(
+                        var mutationEvents = operation.Descriptor.EditStore is not null
+                            ? _mutationEventService.ForWriter(operation.Descriptor.EditStore.Writer)
+                            : _mutationEventService;
+                        await mutationEvents.PublishAsync(
                             context,
                             layerId,
                             result.ObjectId.Value,
@@ -2679,7 +2710,10 @@ internal sealed partial class Wfs20Handler
 
                         var layerId = operation.Descriptor.StorageLayerId;
                         var layerSrid = operation.Descriptor.Resource.ReadSrid();
-                        await _mutationEventService.PublishAsync(
+                        var mutationEvents = operation.Descriptor.EditStore is not null
+                            ? _mutationEventService.ForWriter(operation.Descriptor.EditStore.Writer)
+                            : _mutationEventService;
+                        await mutationEvents.PublishAsync(
                             context,
                             layerId,
                             result.ObjectId.Value,
@@ -2707,7 +2741,10 @@ internal sealed partial class Wfs20Handler
 
                         var layerId = operation.Descriptor.StorageLayerId;
                         var layerSrid = operation.Descriptor.Resource.ReadSrid();
-                        await _mutationEventService.PublishAsync(
+                        var mutationEvents = operation.Descriptor.EditStore is not null
+                            ? _mutationEventService.ForWriter(operation.Descriptor.EditStore.Writer)
+                            : _mutationEventService;
+                        await mutationEvents.PublishAsync(
                             context,
                             layerId,
                             result.ObjectId.Value,

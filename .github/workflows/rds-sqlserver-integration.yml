@@ -1,0 +1,48 @@
+name: RDS SQL Server ARM64 qualification
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled, synchronize, reopened]
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  qualify:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk') ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       contains(github.event.pull_request.labels.*.name, 'qualify/rds-sqlserver'))
+    environment: rds-sqlserver-qualification
+    runs-on: [self-hosted, linux, ARM64, honua-private-rds-sqlserver]
+    timeout-minutes: 100
+    concurrency: rds-sqlserver-qualification
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build the optional ARM64 Native AOT image
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          test "$(uname -m)" = aarch64
+          docker buildx build --platform linux/arm64 --load -f docker/Dockerfile.aot \
+            --build-arg HONUA_STORE_PROFILE=postgis --build-arg HONUA_INCLUDE_SQLSERVER=true \
+            --secret id=github_actor,env=GITHUB_ACTOR --secret id=github_token,env=GITHUB_TOKEN \
+            -t "honua-rds-gate:$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" .
+      - name: Exercise protocol transactions on private RDS
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          HONUA_RDS_INSTANCE: ${{ vars.HONUA_RDS_INSTANCE }}
+          HONUA_RDS_VPCE: ${{ vars.HONUA_RDS_VPCE }}
+          HONUA_RDS_APP_SECRET_ARN: ${{ vars.HONUA_RDS_APP_SECRET_ARN }}
+          HONUA_RDS_OBSERVER_SECRET_ARN: ${{ vars.HONUA_RDS_OBSERVER_SECRET_ARN }}
+          HONUA_RDS_SERVICE: ${{ vars.HONUA_RDS_SERVICE }}
+          HONUA_RDS_LAYER: ${{ vars.HONUA_RDS_LAYER }}
+          HONUA_RDS_COLLECTION: ${{ vars.HONUA_RDS_COLLECTION }}
+          HONUA_RDS_WFS_TYPE: ${{ vars.HONUA_RDS_WFS_TYPE }}
+          HONUA_RDS_SERVER_ENV: ${{ secrets.HONUA_RDS_SERVER_ENV }}
+          HONUA_RDS_API_TOKEN: ${{ secrets.HONUA_RDS_API_TOKEN }}
+        run: bash tests/python/rds_sqlserver/qualify.sh
