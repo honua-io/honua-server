@@ -1156,8 +1156,8 @@
         {
           "path": "tests/dotnet/Honua.Server.Tests/Features/Geoprocessing/Execution/CopyFeaturesExecutionProofTests.cs",
           "test": "CopyFeatures_RealPublishedLayer_PreservesSelectedValuesZSchemaSridAndProvenance",
-          "assertion": "Registered production executor creates a typed PostGIS layer from the canonical provider stream. Literal unfiltered/where/objectIds fixture; canonical target and source readback assert exact attributes/XYZ, schema including type/length/nullability, SRID, operation provenance and source immutability.",
-          "bodyDigest": "sha256:479be0d3f300b523661d95105aa4ef8d07fb7f90f32ba9d1e43000f35178e94b"
+          "assertion": "Registered production executor creates a typed PostGIS layer from the canonical provider stream. Literal unfiltered/where/objectIds fixture; canonical target and source readback assert exact attributes/XYZ, schema including type/length/nullability, SRID, operation provenance and source immutability. The source is read back in the SRID the layer advertises, coordinates and SRID together, which is the SRID the copy writes.",
+          "bodyDigest": "sha256:245da96c0ddcbaa28f866290c09b0e9a387c5f0b45326fb562bd06da42423793"
         }
       ]
     },

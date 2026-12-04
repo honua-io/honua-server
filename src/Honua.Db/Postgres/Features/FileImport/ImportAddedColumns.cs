@@ -1,0 +1,71 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using Honua.Core.Queries.Filters;
+using Honua.Db.Postgres.Features.Infrastructure;
+using Npgsql;
+
+namespace Honua.Db.Postgres.Features.FileImport;
+
+// Layers published through a geometry-family view keep the columns the view selected when it was
+// created, so only layers bound to the table itself gain appended columns.
+internal static class ImportAddedColumns
+{
+    internal const string Marker = "honua:import-added";
+
+    internal sealed record AppendedTable(PublishedImportLayers.Table Table, IReadOnlySet<string> ColumnsBefore);
+
+    public static async Task<AppendedTable> ReadBeforeAppendAsync(
+        NpgsqlConnection connection, PublishedImportLayers.Table table, CancellationToken cancellationToken)
+        => new(table, await ReadColumnNamesAsync(connection, table, cancellationToken).ConfigureAwait(false));
+
+    private static async Task<IReadOnlySet<string>> ReadColumnNamesAsync(
+        NpgsqlConnection connection, PublishedImportLayers.Table table, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT column_name::text FROM information_schema.columns WHERE table_schema = @schema AND table_name = @table",
+            connection);
+        command.Parameters.AddWithValue("@schema", table.Schema);
+        command.Parameters.AddWithValue("@table", table.Name);
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            names.Add(reader.GetString(0));
+        }
+
+        return names;
+    }
+
+    public static async Task MarkIfPublishedAsync(
+        NpgsqlConnection connection, AppendedTable? appended, CancellationToken cancellationToken)
+    {
+        if (appended is null)
+        {
+            return;
+        }
+
+        var added = (await ReadColumnNamesAsync(connection, appended.Table, cancellationToken).ConfigureAwait(false))
+            .Except(appended.ColumnsBefore, StringComparer.Ordinal)
+            .ToArray();
+        if (added.Length == 0)
+        {
+            return;
+        }
+
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var layers = await PublishedImportLayers.ReadAsync(transaction, appended.Table, cancellationToken).ConfigureAwait(false);
+        if (layers.Any(static layer => layer.Binding == PublishedImportLayers.Binding.Table))
+        {
+            var table = $"{SqlIdentifier.QuoteIdentifier(appended.Table.Schema)}.{SqlIdentifier.QuoteIdentifier(appended.Table.Name)}";
+            foreach (var column in added)
+            {
+                await using var mark = new NpgsqlCommand(
+                    $"COMMENT ON COLUMN {table}.{SqlIdentifier.QuoteIdentifier(column)} IS '{Marker}'", connection, transaction);
+                await mark.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+    }
+}
