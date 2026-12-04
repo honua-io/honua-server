@@ -125,7 +125,7 @@ internal sealed class PostgresGeometryTopologyValidator(
                 ST_GeometryType(repaired),
                 ST_GeometryType($1::geometry) as original_type,
                 ST_IsEmpty(repaired)
-            FROM (SELECT {GeometryRepairSql.Structure("$1::geometry")} as repaired) sub
+            FROM (SELECT {GeometryRepairSql.RepairedWhenInvalid("$1::geometry")} as repaired) sub
             """;
         cmd.Parameters.Add(new NpgsqlParameter { Value = wkb });
 

@@ -1127,8 +1127,8 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         var declared = MapGeometryType(geometryType);
         return declared switch
         {
-            "MULTIPOLYGON" => $"ST_Multi(ST_CollectionExtract({GeometryRepairSql.Structure(setSrid)}, 3))",
-            "MULTILINESTRING" => $"ST_Multi(ST_CollectionExtract({GeometryRepairSql.Structure(setSrid)}, 2))",
+            "MULTIPOLYGON" => $"ST_Multi(ST_CollectionExtract({GeometryRepairSql.RepairedWhenInvalid(setSrid)}, 3))",
+            "MULTILINESTRING" => $"ST_Multi(ST_CollectionExtract({GeometryRepairSql.RepairedWhenInvalid(setSrid)}, 2))",
             "MULTIPOINT" => $"ST_Multi({setSrid})",
             _ => setSrid
         };

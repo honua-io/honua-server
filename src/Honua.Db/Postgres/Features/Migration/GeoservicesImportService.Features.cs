@@ -290,8 +290,8 @@ internal sealed partial class GeoservicesImportService
         var geometry = $"ST_GeomFromText(@geom, {targetSrid})";
         return geometryType?.ToUpperInvariant() switch
         {
-            "ESRIGEOMETRYPOLYGON" => $"ST_Multi(ST_CollectionExtract({GeometryRepairSql.Structure(geometry)}, 3))",
-            "ESRIGEOMETRYPOLYLINE" => $"ST_Multi(ST_CollectionExtract({GeometryRepairSql.Structure(geometry)}, 2))",
+            "ESRIGEOMETRYPOLYGON" => $"ST_Multi(ST_CollectionExtract({GeometryRepairSql.RepairedWhenInvalid(geometry)}, 3))",
+            "ESRIGEOMETRYPOLYLINE" => $"ST_Multi(ST_CollectionExtract({GeometryRepairSql.RepairedWhenInvalid(geometry)}, 2))",
             _ => geometry
         };
     }

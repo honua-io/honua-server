@@ -58,6 +58,18 @@ public sealed class PostgresGeometryTopologyValidatorTests(PostgresFixture fixtu
         Assert.Equal(75, new WKBReader().Read(repaired.RepairedWkb!).Area, 9);
     }
 
+    [IntegrationTest]
+    public async Task RepairedWhenInvalid_ValidMeasuredLine_KeepsItsMeasures()
+    {
+        await using var connection = new NpgsqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            $"SELECT ST_AsText({GeometryRepairSql.RepairedWhenInvalid("ST_GeomFromText('LINESTRING M (0 0 1, 1 1 2)')")})",
+            connection);
+
+        Assert.Equal("LINESTRING M (0 0 1,1 1 2)", (string?)await command.ExecuteScalarAsync());
+    }
+
     private IAdoNetDatabaseConnectionProvider ConnectionProvider(Action onOpen)
     {
         var provider = Substitute.For<IAdoNetDatabaseConnectionProvider>();
