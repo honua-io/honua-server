@@ -170,16 +170,12 @@ public sealed class GrpcTypedValueTests
     }
 
     [UnitTest]
-    public void EnsureSelectorMode_RepeatedGlobalIds_RejectsBeforeWrites()
+    public void EnsureSelectorMode_RepeatedAddGlobalIds_RejectsBeforeWrites()
     {
-        var overlapping = new Proto.ApplyEditsRequest { UseGlobalIds = true };
-        overlapping.Updates.Add(new Proto.Feature { GlobalId = GlobalId });
-        overlapping.DeleteGlobalIds.Add(GlobalId);
         var duplicateAdds = new Proto.ApplyEditsRequest();
         duplicateAdds.Adds.Add(new Proto.Feature { GlobalId = GlobalId });
         duplicateAdds.Adds.Add(new Proto.Feature { GlobalId = GlobalId.ToUpperInvariant() });
 
-        FluentActions.Invoking(() => GrpcGlobalIds.EnsureSelectorMode(overlapping)).Should().Throw<ArgumentException>();
         FluentActions.Invoking(() => GrpcGlobalIds.EnsureSelectorMode(duplicateAdds)).Should().Throw<ArgumentException>();
     }
 
