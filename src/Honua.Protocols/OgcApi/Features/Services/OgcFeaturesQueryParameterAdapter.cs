@@ -72,11 +72,12 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
         MetadataV2Object resource,
         CancellationToken cancellationToken = default)
     {
+        // Fields the caller's masks withhold are left out like hidden fields, so a filter naming one reads as unknown.
+        // Resolved outside the validation boundary so a refused layer answers 403, not a malformed-query 400.
+        var callerResource = await CallerVisibleSchema.HideMaskedFieldsAsync(
+            parameters.Request.HttpContext, resource, cancellationToken).ConfigureAwait(false);
         try
         {
-            // Fields the caller's masks withhold are left out like hidden fields, so a filter naming one reads as unknown.
-            var callerResource = await CallerVisibleSchema.HideMaskedFieldsAsync(
-                parameters.Request.HttpContext, resource, cancellationToken).ConfigureAwait(false);
             var allowedCoreFields = SortByCoreFields.Except(callerResource.SchemaFields
                 .Where(field => field.Hidden).Select(field => field.Name));
             var visibleResource = callerResource with

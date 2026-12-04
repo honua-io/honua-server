@@ -76,7 +76,7 @@ internal static partial class MapServerEndpoints
             var (service, snapshot, publishedLayers) = selection!;
             var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
 
-            var (visibleLayers, accessError) = await AccessPolicyHelpers.FilterAccessibleResourcesAsync(
+            var (accessibleLayers, accessError) = await AccessPolicyHelpers.FilterAccessibleResourcesAsync(
                 context,
                 publishedLayers,
                 static layer => layer.Resource,
@@ -88,6 +88,7 @@ internal static partial class MapServerEndpoints
                 return accessError;
             }
 
+            var visibleLayers = await WithoutRefusedLayersAsync(context, accessibleLayers, cancellationToken).ConfigureAwait(false);
             var limitsOptions = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value;
             var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
             var logger = context.RequestServices.GetRequiredService<ILoggerFactory>()
@@ -434,6 +435,25 @@ internal static partial class MapServerEndpoints
         return masked.Relationships.Count == 0
             ? masked
             : masked with { Relationships = [.. masked.Relationships.Where(relationship => layer.ReadableResourceIds.Contains(relationship.RelatedResourceId))] };
+    }
+
+    // A layer refused to the caller is left out of listings; requesting it directly still answers 403.
+    private static async Task<MapServerMetadataLayerDescriptor[]> WithoutRefusedLayersAsync(
+        HttpContext context,
+        IEnumerable<MapServerMetadataLayerDescriptor> layers,
+        CancellationToken cancellationToken)
+    {
+        var listed = new List<MapServerMetadataLayerDescriptor>();
+        foreach (var layer in layers)
+        {
+            if (await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, layer.Resource, cancellationToken)
+                    .ConfigureAwait(false) is not null)
+            {
+                listed.Add(layer);
+            }
+        }
+
+        return [.. listed];
     }
 
     private static async Task<IReadOnlySet<string>> ResolveReadableLayerIdsAsync(

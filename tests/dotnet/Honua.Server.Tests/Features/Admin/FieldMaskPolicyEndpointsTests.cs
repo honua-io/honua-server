@@ -268,6 +268,57 @@ public sealed class FieldMaskPolicyEndpointsTests : IAsyncLifetime
         }
     }
 
+    [IntegrationTheory]
+    [Operation(Operations.GetMetadata)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/layers")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/queryDomains")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer")]
+    [Endpoint("GET /ogc/features/collections")]
+    [InlineData($"/rest/services/{WebAppFixture.TestServiceId}/MapServer?f=json", LayerName)]
+    [InlineData($"/rest/services/{WebAppFixture.TestServiceId}/MapServer/layers?f=json", LayerName)]
+    [InlineData($"/rest/services/{WebAppFixture.TestServiceId}/MapServer/queryDomains?f=json", "\"domains\"")]
+    [InlineData($"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer?f=json", LayerName)]
+    [InlineData("/ogc/features/collections?f=json", LayerName)]
+    public async Task StoredObjectIdMaskOnOneLayer_ListingsOmitThatLayerAndKeepTheRest(string request, string listed)
+    {
+        var policyId = await StorePolicyAsync(new FieldMaskTarget("*", RelatedLayerName, ObjectIdField));
+        try
+        {
+            using var response = await CreateRoleClient(RestrictedRole).GetAsync(request);
+            var body = await response.Content.ReadAsStringAsync();
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+            body.Should().Contain(listed).And.NotContain("\"error\"").And.NotContain(RelatedLayerName);
+        }
+        finally
+        {
+            await DeleteStoredPolicyAsync(policyId);
+        }
+    }
+
+    [IntegrationTheory]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    [InlineData("?f=json")]
+    [InlineData("?f=json&filter-lang=cql2-text&filter=description%3D%27x%27")]
+    public async Task StoredObjectIdMask_RefusesOgcItemsWithForbidden(string query)
+    {
+        var policyId = await StorePolicyAsync(ObjectIdField);
+        try
+        {
+            using var response = await CreateRoleClient(RestrictedRole).GetAsync($"/ogc/features/collections/0/items{query}");
+            var body = await response.Content.ReadAsStringAsync();
+
+            response.StatusCode.Should().Be(HttpStatusCode.Forbidden, body);
+            body.Should().NotContain(ObjectIdField);
+        }
+        finally
+        {
+            await DeleteStoredPolicyAsync(policyId);
+        }
+    }
+
     [IntegrationTest]
     [Operation(Operations.GetTileMetadata)]
     [Endpoint("GET /tiles/{layerId}/tile.json")]

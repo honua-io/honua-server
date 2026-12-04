@@ -56,7 +56,7 @@ internal static partial class MapServerEndpoints
             }
             var (service, snapshot, publishedLayers) = selection!;
 
-            var (visibleLayers, accessError) = await AccessPolicyHelpers.FilterAccessibleResourcesAsync(
+            var (accessibleLayers, accessError) = await AccessPolicyHelpers.FilterAccessibleResourcesAsync(
                 context,
                 publishedLayers,
                 static layer => layer.Resource,
@@ -68,6 +68,7 @@ internal static partial class MapServerEndpoints
                 return accessError;
             }
 
+            var visibleLayers = await WithoutRefusedLayersAsync(context, accessibleLayers, cancellationToken).ConfigureAwait(false);
             var limitsOptions = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value;
             var maxRecordCount = limitsOptions.Query.MaxRecordCount;
 
@@ -190,8 +191,12 @@ internal static partial class MapServerEndpoints
             foreach (var layer in accessibleLayers)
             {
                 // A masked field's domain names it and lists its coded values, as a hidden field's would.
-                var schemaResource = await GeoServicesWithheldFields.HideMaskedFieldsAsync(
-                    context, layer.Resource, cancellationToken).ConfigureAwait(false);
+                if (await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                        context, layer.Resource, cancellationToken).ConfigureAwait(false) is not { } schemaResource)
+                {
+                    continue;
+                }
+
                 foreach (var field in schemaResource.SchemaFields)
                 {
                     if (field.Hidden || field.Domain is null)

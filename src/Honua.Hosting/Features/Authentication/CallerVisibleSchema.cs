@@ -23,6 +23,20 @@ internal static class CallerVisibleSchema
         return await WithoutRelationshipsOnHiddenKeysAsync(context, visible, cancellationToken).ConfigureAwait(false);
     }
 
+    // Null when the caller is refused the layer, so a listing of several layers leaves it out and still lists the rest.
+    public static async Task<MetadataV2Object?> HideMaskedFieldsUnlessRefusedAsync(
+        HttpContext context, MetadataV2Object resource, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return null;
+        }
+    }
+
     private static async Task<MetadataV2Object> HideCallerMasksAsync(
         HttpContext context, MetadataV2Object resource, CancellationToken cancellationToken)
     {
