@@ -8,7 +8,6 @@ using Honua.Infrastructure.Authentication;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Helpers;
-using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -46,7 +45,8 @@ public sealed partial class AdminAuthEndpointsTests
             refused.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
             refused.Headers.RetryAfter!.Delta.Should().Be(TimeSpan.FromMinutes(15));
             refused.Headers.Contains("Set-Cookie").Should().BeFalse();
-            (await refused.Content.ReadAsStringAsync()).Should().Contain("Too many failed authentication attempts");
+            (await refused.Content.ReadAsStringAsync()).Should().Contain("Too many failed authentication attempts")
+                .And.Contain("Authentication:FailedAttempts");
 
             clock.Advance(TimeSpan.FromMinutes(15));
             using var admitted = await browser.PostAsJsonAsync("/api/v1/admin/auth/session", new { password = "test-admin-key" });
@@ -138,20 +138,6 @@ public sealed partial class AdminAuthEndpointsTests
             return fixture
                 .ReplaceService<IAuthenticationFailureLimiter>(limiter)
                 .ConfigureServices(services => services.AddSingleton<IStartupFilter>(new RemoteAddressStartupFilter(IPAddress.Parse(source))));
-        }
-
-        // The in-process test transport leaves RemoteIpAddress empty; Kestrel always sets it.
-        private sealed class RemoteAddressStartupFilter(IPAddress address) : IStartupFilter
-        {
-            public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
-            {
-                app.Use(async (context, nextMiddleware) =>
-                {
-                    context.Connection.RemoteIpAddress = address;
-                    await nextMiddleware(context).ConfigureAwait(false);
-                });
-                next(app);
-            };
         }
     }
 }

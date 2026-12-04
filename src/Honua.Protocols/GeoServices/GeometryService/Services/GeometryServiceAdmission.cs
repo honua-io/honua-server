@@ -23,6 +23,12 @@ internal sealed class GeometryServiceAdmission
 {
     internal const int RetryAfterSeconds = 1;
 
+    private static readonly BackpressureResponse SaturatedResponse = new()
+    {
+        Kind = BackpressureKind.Saturated,
+        RetryAfterSeconds = RetryAfterSeconds,
+    };
+
     internal static readonly TimeSpan DefaultQueueWait = TimeSpan.FromMilliseconds(250);
 
     private static readonly TimeSpan _longestHoldLimit = TimeSpan.FromDays(1);
@@ -111,7 +117,7 @@ internal sealed class GeometryServiceAdmission
         {
             // The same response every other shed request gets, in the caller's protocol.
             await BackpressureResponseWriter
-                .WriteAsync(context, BackpressureKind.Saturated, RetryAfterSeconds, context.RequestAborted)
+                .WriteAsync(context, SaturatedResponse, context.RequestAborted)
                 .ConfigureAwait(false);
             return Results.Empty;
         }
