@@ -24,6 +24,7 @@ using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Db.Postgres.Features.Migration;
 using Honua.Db.Postgres.Features.FileImport;
+using Honua.Db.Postgres.Features.Geometry;
 
 namespace Honua.Db.Postgres.Features.Migration;
 
@@ -1126,8 +1127,8 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         var declared = MapGeometryType(geometryType);
         return declared switch
         {
-            "MULTIPOLYGON" => $"ST_Multi(ST_CollectionExtract(ST_MakeValid({setSrid}), 3))",
-            "MULTILINESTRING" => $"ST_Multi(ST_CollectionExtract(ST_MakeValid({setSrid}), 2))",
+            "MULTIPOLYGON" => $"ST_Multi(ST_CollectionExtract({GeometryRepairSql.Structure(setSrid)}, 3))",
+            "MULTILINESTRING" => $"ST_Multi(ST_CollectionExtract({GeometryRepairSql.Structure(setSrid)}, 2))",
             "MULTIPOINT" => $"ST_Multi({setSrid})",
             _ => setSrid
         };
