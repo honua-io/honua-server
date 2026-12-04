@@ -176,7 +176,7 @@ public static class GeoServicesServerAdminEndpoints
     private static JsonArray BuildExtensions(HashSet<string> protocols, bool branchVersioning, bool versionManagement,
         string? featureCapabilities, string maxRecordCount, bool allowGeometryUpdates)
     {
-        var extensions = new JsonArray();
+        var extensions = new List<JsonNode?>();
         if (protocols.Contains("FeatureServer"))
         {
             extensions.Add(Extension("FeatureServer", featureCapabilities ?? string.Empty, new JsonObject
@@ -213,7 +213,7 @@ public static class GeoServicesServerAdminEndpoints
             extensions.Add(Extension("VectorTileServer", string.Empty, new JsonObject()));
         }
 
-        return extensions;
+        return new JsonArray([.. extensions]);
     }
 
     private static JsonObject Extension(string typeName, string capabilities, JsonObject properties)
