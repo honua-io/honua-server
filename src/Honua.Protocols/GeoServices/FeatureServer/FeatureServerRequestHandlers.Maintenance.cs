@@ -504,22 +504,9 @@ internal static partial class FeatureServerEndpoints
             }
         }
 
-        // Validate that all target field names exist in the layer schema
-        var validFieldNames = new HashSet<string>(
-            resource.SchemaFields.Select(f => f.Name),
-            StringComparer.OrdinalIgnoreCase);
-        foreach (var (field, _, _, _) in parsedExpressions)
-        {
-            if (!validFieldNames.Contains(field))
-            {
-                return StandardErrorHelpers.CreateBadRequest(context,
-                    $"Field '{field}' does not exist in layer {layerId}.");
-            }
-        }
-
-        // Hidden schema fields and request-scoped field masks are not calculate inputs or outputs.
-        // The candidate read returns the full attribute bag, so a sqlExpression could otherwise copy
-        // a publisher-hidden value into a visible field.
+        // Hidden schema fields and request-scoped field masks are neither calculate inputs nor outputs, and are
+        // reported as missing fields. The candidate read returns the full attribute bag, so a sqlExpression could
+        // otherwise copy a publisher-hidden value into a visible field.
         var unavailableFields = resource.SchemaFields
             .Where(static field => field.Hidden)
             .Select(static field => field.Name)
@@ -530,12 +517,15 @@ internal static partial class FeatureServerEndpoints
             unavailableFields.UnionWith(await maskSource.ResolveAsync(resource, cancellationToken).ConfigureAwait(false));
         }
 
+        var availableFields = resource.SchemaFields
+            .Select(static field => field.Name)
+            .Where(name => !unavailableFields.Contains(name))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var (field, _, _, sqlExpression) in parsedExpressions)
         {
-            if (unavailableFields.Contains(field))
+            if (!availableFields.Contains(field))
             {
-                return StandardErrorHelpers.CreateBadRequest(
-                    context, $"Field '{field}' is not available for calculate.");
+                return StandardErrorHelpers.CreateBadRequest(context, $"Field '{field}' does not exist in layer {layerId}.");
             }
 
             if (sqlExpression is null)
@@ -551,19 +541,10 @@ internal static partial class FeatureServerEndpoints
                     [sourceError ?? "Expression is not supported."]);
             }
 
-            foreach (var sourceField in sourceFields)
+            if (sourceFields.FirstOrDefault(sourceField => !availableFields.Contains(sourceField)) is { } missingSource)
             {
-                if (!validFieldNames.Contains(sourceField))
-                {
-                    return StandardErrorHelpers.CreateBadRequest(
-                        context, $"Field '{sourceField}' does not exist in layer {layerId}.");
-                }
-
-                if (unavailableFields.Contains(sourceField))
-                {
-                    return StandardErrorHelpers.CreateBadRequest(
-                        context, $"Field '{sourceField}' is not available for calculate.");
-                }
+                return StandardErrorHelpers.CreateBadRequest(
+                    context, $"Field '{missingSource}' does not exist in layer {layerId}.");
             }
         }
 

@@ -9,6 +9,7 @@ using Honua.Core.Features.Query;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.Ogc.Common;
 
@@ -73,11 +74,14 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
     {
         try
         {
-            var allowedCoreFields = SortByCoreFields.Except(resource.SchemaFields
+            // Fields the caller's masks withhold are left out like hidden fields, so a filter naming one reads as unknown.
+            var callerResource = await CallerVisibleSchema.HideMaskedFieldsAsync(
+                parameters.Request.HttpContext, resource, cancellationToken).ConfigureAwait(false);
+            var allowedCoreFields = SortByCoreFields.Except(callerResource.SchemaFields
                 .Where(field => field.Hidden).Select(field => field.Name));
-            var visibleResource = resource with
+            var visibleResource = callerResource with
             {
-                SchemaFields = resource.SchemaFields.Where(field => !field.Hidden).ToArray()
+                SchemaFields = callerResource.SchemaFields.Where(field => !field.Hidden).ToArray()
             };
             var filterResult = await _filterProcessor.ProcessFiltersAsync(
                 parameters.Request,
