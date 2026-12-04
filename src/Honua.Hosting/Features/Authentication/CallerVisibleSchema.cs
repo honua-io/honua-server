@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -20,6 +21,20 @@ internal static class CallerVisibleSchema
         ArgumentNullException.ThrowIfNull(resource);
         var visible = await HideCallerMasksAsync(context, resource, cancellationToken).ConfigureAwait(false);
         return await WithoutRelationshipsOnHiddenKeysAsync(context, visible, cancellationToken).ConfigureAwait(false);
+    }
+
+    // Null when the caller is refused the layer, so a listing of several layers leaves it out and still lists the rest.
+    public static async Task<MetadataV2Object?> HideMaskedFieldsUnlessRefusedAsync(
+        HttpContext context, MetadataV2Object resource, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return null;
+        }
     }
 
     private static async Task<MetadataV2Object> HideCallerMasksAsync(
@@ -69,7 +84,15 @@ internal static class CallerVisibleSchema
             return false;
         }
 
-        var visibleRelated = await HideCallerMasksAsync(context, related, cancellationToken).ConfigureAwait(false);
-        return visibleRelated.IsHiddenSchemaField(relationship.DestinationField);
+        try
+        {
+            var visibleRelated = await HideCallerMasksAsync(context, related, cancellationToken).ConfigureAwait(false);
+            return visibleRelated.IsHiddenSchemaField(relationship.DestinationField);
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            // The related layer is refused to this caller, so the relationship is withheld rather than failing the origin layer.
+            return true;
+        }
     }
 }

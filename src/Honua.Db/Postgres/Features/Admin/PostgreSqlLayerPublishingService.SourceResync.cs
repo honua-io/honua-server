@@ -41,15 +41,16 @@ internal sealed partial class PostgreSqlLayerPublishingService
         await using var connection = new NpgsqlConnection(refresh.ConnectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        var published = await ReadPublishedFieldsAsync(transaction, layer.LayerId, cancellationToken).ConfigureAwait(false);
+        var published = await ReadPublishedFieldsAsync(transaction, refresh, cancellationToken).ConfigureAwait(false);
         var drift = DiffPublishedFields(refresh, published, table);
         await ApplyPublishedFieldDriftAsync(transaction, drift, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<List<PublishedField>> ReadPublishedFieldsAsync(
-        NpgsqlTransaction transaction, int layerId, CancellationToken cancellationToken)
+        NpgsqlTransaction transaction, SourceRefresh refresh, CancellationToken cancellationToken)
     {
-        var sourceColumns = await ReadSourceColumnsAsync(layerId, cancellationToken).ConfigureAwait(false);
+        var layerId = refresh.Layers[0].LayerId;
+        var sourceColumns = await ReadSourceColumnsAsync(refresh.Source, cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(
             $"SELECT field_name, field_type FROM {LayerFieldsTable} WHERE layer_id = @layerId", transaction.Connection, transaction);
         command.Parameters.AddWithValue("@layerId", layerId);

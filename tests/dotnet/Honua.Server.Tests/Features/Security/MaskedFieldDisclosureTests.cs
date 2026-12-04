@@ -4,7 +4,6 @@
 using System.Collections.Immutable;
 using System.Net;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using FluentAssertions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -17,11 +16,10 @@ namespace Honua.Server.Tests.Features.Security;
 // A masked field is withheld from the caller everywhere: no listing names it, no relationship or display
 // choice depends on it, and asking for it reads exactly like asking for a field that does not exist.
 [Collection("Database")]
-public sealed partial class MaskedFieldDisclosureTests(MaskedFieldDisclosureFixture fixture)
+public sealed class MaskedFieldDisclosureTests(MaskedFieldDisclosureFixture fixture)
     : IClassFixture<MaskedFieldDisclosureFixture>
 {
     private const string Layer = $"/rest/services/{WebAppFixture.TestServiceId}";
-    private const string UnknownField = "no_such_field";
 
     private readonly WebAppFixture _app = fixture.App;
 
@@ -213,19 +211,7 @@ public sealed partial class MaskedFieldDisclosureTests(MaskedFieldDisclosureFixt
         => $"{Layer}/FeatureServer/0/queryRelatedRecords?objectIds=1,2,3,4,5,6,7,8,9,10&relationshipId={relationshipId}&outFields=*&f=json";
 
     private async Task AssertReadsAsUnknownAsync(string urlTemplate, string maskedField)
-    {
-        var masked = await GetBodyAsync(urlTemplate.Replace("{field}", maskedField, StringComparison.Ordinal));
-        var unknown = await GetBodyAsync(urlTemplate.Replace("{field}", UnknownField, StringComparison.Ordinal));
-
-        WithoutRequestStamps(masked.Replace(maskedField, UnknownField, StringComparison.Ordinal))
-            .Should().Be(WithoutRequestStamps(unknown));
-    }
-
-    private static string WithoutRequestStamps(string body)
-        => RequestStamp().Replace(body, "$1");
-
-    [GeneratedRegex("(CorrelationId: |Timestamp: )[^\"]*")]
-    private static partial Regex RequestStamp();
+        => await MaskedFieldResponses.ShouldReadAsUnknownAsync(GetBodyAsync, new(urlTemplate, maskedField));
 
     private static string? ErrorCode(string body)
     {

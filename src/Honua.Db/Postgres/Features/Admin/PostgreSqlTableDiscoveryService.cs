@@ -17,7 +17,10 @@ namespace Honua.Db.Postgres.Features.Admin;
 internal sealed record PostgreSqlTableDiscoveryOptions(
     ISchemaContext? SchemaContext = null,
     PostgresSchemaConfiguration? SchemaConfiguration = null,
-    Func<string, CancellationToken, ValueTask<NpgsqlConnection>>? ConnectionFactory = null);
+    Func<string, CancellationToken, ValueTask<NpgsqlConnection>>? ConnectionFactory = null)
+{
+    public ServerFeatureTable? ServerFeatureTable { get; init; }
+}
 
 internal sealed class PostgreSqlTableDiscoveryService(
     ILogger<PostgreSqlTableDiscoveryService> logger,
@@ -226,13 +229,20 @@ internal sealed class PostgreSqlTableDiscoveryService(
             }
         }
 
+        var tables = await DescribeCustomerTablesAsync(connection, discoveredTables.Values, cancellationToken);
+        TableDiscoveryLog.PostGisTablesDiscovered(_logger, tables.Count);
+        return tables;
+    }
+
+    private async Task<List<TableInfo>> DescribeCustomerTablesAsync(
+        NpgsqlConnection connection,
+        IEnumerable<(string Schema, string Table, string GeometryColumn, string GeometryType, int Srid)> discovered,
+        CancellationToken cancellationToken)
+    {
+        var serverTable = await FindServerFeatureTableAsync(connection, cancellationToken).ConfigureAwait(false);
         var tables = new List<TableInfo>();
-
-        foreach (var table in discoveredTables.Values)
+        foreach (var table in discovered.Where(table => new DatabaseTableName(table.Schema, table.Table) != serverTable))
         {
-            long? rowCount = await GetEstimatedRowCountAsync(connection, table.Schema, table.Table, cancellationToken);
-            List<ColumnInfo> columns = await GetTableColumnsAsync(connection, table.Schema, table.Table, cancellationToken);
-
             tables.Add(new TableInfo
             {
                 Schema = table.Schema,
@@ -240,13 +250,37 @@ internal sealed class PostgreSqlTableDiscoveryService(
                 GeometryColumn = table.GeometryColumn,
                 GeometryType = table.GeometryType,
                 Srid = table.Srid,
-                EstimatedRows = rowCount,
-                Columns = columns
+                EstimatedRows = await GetEstimatedRowCountAsync(connection, table.Schema, table.Table, cancellationToken),
+                Columns = await GetTableColumnsAsync(connection, table.Schema, table.Table, cancellationToken)
             });
         }
 
-        TableDiscoveryLog.PostGisTablesDiscovered(_logger, tables.Count);
         return tables;
+    }
+
+    private async Task<DatabaseTableName?> FindServerFeatureTableAsync(
+        NpgsqlConnection connection, CancellationToken cancellationToken)
+        => options.ServerFeatureTable is null
+            ? null
+            : await options.ServerFeatureTable.FindOnAsync(connection, cancellationToken).ConfigureAwait(false);
+
+    // A lookup matches the table name case-insensitively and prefers the exact name, so the
+    // server's table stays hidden under any casing that does not name another existing table.
+    private async Task<bool> IsDiscoverableAsync(
+        NpgsqlConnection connection, PostGisTableLookup lookup, CancellationToken cancellationToken)
+        => CommittedSinkSchemaGate.Allows(_schemaConfiguration, _schemaContext?.CurrentSchema, lookup.Schema)
+            && !(await FindServerFeatureTableAsync(connection, cancellationToken).ConfigureAwait(false) is { } serverTable
+                && string.Equals(serverTable.Schema, lookup.Schema, StringComparison.Ordinal)
+                && string.Equals(serverTable.Table, lookup.Table, StringComparison.OrdinalIgnoreCase)
+                && (serverTable.Table == lookup.Table || !await RelationExistsAsync(connection, lookup, cancellationToken).ConfigureAwait(false)));
+
+    private static async Task<bool> RelationExistsAsync(
+        NpgsqlConnection connection, PostGisTableLookup lookup, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("SELECT to_regclass(format('%I.%I', @schema::text, @table::text)) IS NOT NULL", connection);
+        command.Parameters.AddWithValue("schema", lookup.Schema);
+        command.Parameters.AddWithValue("table", lookup.Table);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
     }
 
     private const string HiddenSpatialSchemasSql = """
@@ -365,7 +399,7 @@ internal sealed class PostgreSqlTableDiscoveryService(
          AND attribute.attname = candidate.geometry_column
         WHERE @geometryColumn::text IS NULL
            OR lower(candidate.geometry_column) = lower(@geometryColumn::text)
-        ORDER BY attribute.attnum NULLS LAST, candidate.geometry_column
+        ORDER BY candidate.table_name = @table DESC, attribute.attnum NULLS LAST, candidate.geometry_column
         LIMIT 1
         """;
 
@@ -375,7 +409,7 @@ internal sealed class PostgreSqlTableDiscoveryService(
         var schema = lookup.Schema;
         var table = lookup.Table;
         var transaction = lookup.Transaction;
-        if (!CommittedSinkSchemaGate.Allows(_schemaConfiguration, _schemaContext?.CurrentSchema, schema))
+        if (!await IsDiscoverableAsync(connection, lookup, cancellationToken).ConfigureAwait(false))
         {
             return null;
         }

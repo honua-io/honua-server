@@ -494,6 +494,7 @@ internal static partial class FeatureServerEndpoints
         HttpContext context, MetadataV2Object resource, CancellationToken cancellationToken)
         => GeoServicesWithheldFields.HideMaskedFieldsAsync(context, resource, cancellationToken);
 
+    // A layer refused to the caller is left out of the listing; requesting it directly still answers 403.
     private static async Task<IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Object Resource)>> HideMaskedFieldsAsync(
         HttpContext context,
         IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Object Resource)> publications,
@@ -502,7 +503,11 @@ internal static partial class FeatureServerEndpoints
         var visible = new List<(MetadataV2Layer Publication, MetadataV2Object Resource)>(publications.Count);
         foreach (var (publication, resource) in publications)
         {
-            visible.Add((publication, await HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false)));
+            if (await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, resource, cancellationToken).ConfigureAwait(false)
+                is { } callerResource)
+            {
+                visible.Add((publication, callerResource));
+            }
         }
 
         return visible;

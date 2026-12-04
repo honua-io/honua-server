@@ -229,9 +229,14 @@ internal static partial class MapServerEndpoints
 
                 layerDefs.TryGetValue(layer.PublicLayerId, out var rawLayerDef);
                 var layerDef = CombineDefinitionExpressions(layer.DefinitionExpression, rawLayerDef);
+                var callerResource = layer.Resource.WithSchemaFieldsHidden(maskedFields);
+                if (FindWithheldFieldError(filterExpressionService, callerResource, rawLayerDef) is { } withheldFieldError)
+                {
+                    return StandardErrorHelpers.CreateBadRequest(context, withheldFieldError);
+                }
 
                 var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(layer.Resource);
-                var displayField = ResolveDisplayField(layer.Resource.WithSchemaFieldsHidden(maskedFields), objectIdField);
+                var displayField = ResolveDisplayField(callerResource, objectIdField);
                 // esriFieldTypeDate attributes must serialize as epoch-ms integers uniformly,
                 // matching the MapServer identify and FeatureServer query paths (a date field
                 // searched via searchFields would otherwise leak its raw stored shape).
@@ -603,6 +608,15 @@ internal static partial class MapServerEndpoints
         public bool SearchPushedDown { get; init; }
         public string? Error { get; init; }
     }
+
+    // A caller's layer definition naming a field its masks withhold fails as one naming a missing field.
+    internal static string? FindWithheldFieldError(
+        IFilterExpressionService filterExpressionService,
+        MetadataV2Object callerResource,
+        string? layerDef)
+        => string.IsNullOrWhiteSpace(layerDef)
+            ? null
+            : TranslateFindFilter(filterExpressionService, callerResource, layerDef).Error;
 
     internal static FindFilterTranslation TranslateFindFilter(
         IFilterExpressionService filterExpressionService,

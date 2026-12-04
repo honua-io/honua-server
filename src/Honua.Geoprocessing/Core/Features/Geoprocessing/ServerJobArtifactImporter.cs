@@ -8,11 +8,13 @@ using System.Security.Cryptography;
 using System.Text;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.FileImport.Abstractions;
+using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Security;
 using Honua.Geoprocessing.Execution;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Geoprocessing;
 
@@ -204,7 +206,7 @@ internal static partial class ServerJobArtifactImporter
         var fingerprint = ImportFingerprint(command);
         try
         {
-            return await ledger.GetOrImportAsync(
+            var receipt = await ledger.GetOrImportAsync(
                 new ServerJobArtifactImportScope(
                     command.TenantId,
                     command.ActorId,
@@ -214,6 +216,8 @@ internal static partial class ServerJobArtifactImporter
                     command.Table),
                 (attempt, token) => ImportNewAsync(command, principal, jobs, imports, services, attempt, token),
                 cancellationToken).ConfigureAwait(false);
+            await RefreshPublishedLayersAsync(receipt, services, cancellationToken).ConfigureAwait(false);
+            return receipt;
         }
         catch (ServerJobArtifactImportConflictException)
         {
@@ -231,6 +235,17 @@ internal static partial class ServerJobArtifactImporter
         {
             throw new GeoprocessingPreconditionFailedException(exception.Message);
         }
+    }
+
+    // A replayed import refreshes too, so a refresh that failed after the first commit is retried.
+    private static Task RefreshPublishedLayersAsync(
+        ServerJobArtifactImportReceipt receipt, IServiceProvider services, CancellationToken cancellationToken)
+    {
+        var logger = services.GetService<ILoggerFactory>()?.CreateLogger(typeof(ServerJobArtifactImporter)) ?? NullLogger.Instance;
+        return ImportedSnapshotRefresher.RefreshAsync(
+            new(services, exception => ServerJobArtifactImporterLog.PublishedLayersNotRefreshed(logger, exception, receipt.Schema, receipt.PhysicalTable)),
+            new ImportedSnapshotRefresher.ImportedTable(receipt.Schema, receipt.PhysicalTable),
+            cancellationToken);
     }
 
     internal static async Task<ServerJobArtifactImportDiscardReceipt> DiscardAsync(

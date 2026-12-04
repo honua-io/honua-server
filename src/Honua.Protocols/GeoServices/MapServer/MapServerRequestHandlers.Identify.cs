@@ -353,6 +353,12 @@ internal static partial class MapServerEndpoints
 
                 layerDefs.TryGetValue(layer.PublicLayerId, out var layerDef);
                 var combinedDefinition = CombineDefinitionExpressions(renderLayer.DefinitionExpression, layerDef);
+                var callerResource = await GeoServicesWithheldFields.HideMaskedFieldsAsync(
+                    context, layer.Resource, cancellationToken).ConfigureAwait(false);
+                if (FindWithheldFieldError(filterExpressionService, callerResource, layerDef) is { } withheldFieldError)
+                {
+                    return StandardErrorHelpers.CreateBadRequest(context, withheldFieldError);
+                }
 
                 var timeResolution = GeoServicesLayerTimeResolver.ResolveEffectiveTimeParameters(new EffectiveTimeRequest
                 {
@@ -447,8 +453,7 @@ internal static partial class MapServerEndpoints
                 }
 
                 var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(layer.Resource);
-                var displayField = ResolveDisplayField(await GeoServicesWithheldFields.HideMaskedFieldsAsync(
-                    context, layer.Resource, cancellationToken).ConfigureAwait(false), objectIdField);
+                var displayField = ResolveDisplayField(callerResource, objectIdField);
                 var hiddenFields = layer.Resource.HiddenSchemaFieldNames();
                 // Normalize both left and qualified right temporal fields using the
                 // same calendar-date/timestamp conventions as query.
