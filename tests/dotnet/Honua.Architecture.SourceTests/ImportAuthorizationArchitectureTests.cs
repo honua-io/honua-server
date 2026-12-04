@@ -74,7 +74,7 @@ public sealed class ImportAuthorizationArchitectureTests
         var cancel = ExtractMethod(source, "private static async Task HandleCancelImportJob(");
         Assert.Contains(guard, cancel, StringComparison.Ordinal);
 
-        var helper = ExtractMethod(source, "private static async Task<bool> AuthorizeImportMutationAsync(");
+        var helper = ExtractMethod(source, "internal static async Task<bool> AuthorizeImportMutationAsync(");
         Assert.Contains(AuthorizationCall, helper, StringComparison.Ordinal);
         Assert.Equal(1, CountOccurrences(source, ImportCall));
     }

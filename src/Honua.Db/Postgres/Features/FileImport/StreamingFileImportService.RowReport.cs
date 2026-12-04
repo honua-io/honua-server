@@ -2,8 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
-using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Import.Reports;
 using NetTopologySuite.Features;
 using NetTopologySuite.IO;
 using Npgsql;
@@ -103,7 +103,7 @@ internal sealed partial class StreamingFileImportService
         private const int Wgs84 = 4326;
         private const int MaxFeatureIdLength = 256;
 
-        public ImportRowIssue Describe(GateIssue issue, IImportRowRecorder recorder)
+        public ImportRowIssue Describe(GateIssue issue, ImportReportRecorder recorder)
         {
             var rejected = issue.Action == ImportRowActions.Rejected;
             var keepSource = rejected && issue.Category != ImportRowCategories.GeometryTooLarge && recorder.KeepsRowSource;

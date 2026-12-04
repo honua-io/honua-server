@@ -12,7 +12,7 @@ namespace Honua.Core.Features.Import.Reports;
 // report store in small batches as the import streams, so memory stays bounded whatever the file size; the
 // source data kept for rejected rows is capped per row and per import. A store failure stops the listing,
 // never the import.
-internal sealed partial class ImportReportRecorder(IImportReportStore store, string reportId, ILogger logger) : IImportRowRecorder
+public sealed partial class ImportReportRecorder(IImportReportStore store, string reportId, ILogger logger)
 {
     internal const int MaxListedRows = 10_000;
     internal const int MaxRowSourceBytes = 256 * 1024;
@@ -54,6 +54,7 @@ internal sealed partial class ImportReportRecorder(IImportReportStore store, str
         }
     }
 
+    // Rows the reader could not turn into a feature at all, so there is no row to list.
     public void RecordUnlisted(string category, int count)
     {
         _categories[category] = _categories.GetValueOrDefault(category) + count;
@@ -63,6 +64,7 @@ internal sealed partial class ImportReportRecorder(IImportReportStore store, str
 
     public void RecordRowsRead(int count) => _rowsRead = count;
 
+    // False once the report keeps no more source data, so callers can skip capturing it.
     public bool KeepsRowSource => !_storeFailed && _listed < MaxListedRows && _keptSourceBytes < MaxRejectedSourceBytes;
 
     public int Rejected => _rejected;

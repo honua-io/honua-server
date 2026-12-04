@@ -28,6 +28,14 @@ public sealed partial class ImportReportEndpointTests
             (clean.GetProperty("reportId").GetString(), "succeeded"),
             (withIssues.GetProperty("reportId").GetString(), "succeeded-with-issues"));
         listed.Select(static entry => entry.Item1).Should().NotContain(otherDataset.GetProperty("reportId").GetString());
+        var cleanId = clean.GetProperty("reportId").GetString();
+        (await GetJsonAsync($"/api/v1/admin/import/reports/{cleanId}")).GetProperty("rowsStored").GetInt32().Should().Be(1);
+        (await GetJsonAsync($"/api/v1/admin/import/reports/{cleanId}/rows")).GetProperty("rows").GetArrayLength().Should().Be(0);
+        var issuesId = withIssues.GetProperty("reportId").GetString();
+        using var rejectedRows = await _admin.GetAsync($"/api/v1/admin/import/reports/{issuesId}/rejected-rows");
+        rejectedRows.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var acknowledged = await _admin.PostAsync($"/api/v1/admin/import/reports/{issuesId}/acknowledge", null);
+        acknowledged.StatusCode.Should().Be(HttpStatusCode.NoContent);
         using var withoutTable = await _admin.GetAsync("/api/v1/admin/import/reports");
         withoutTable.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         using var outsider = await PermissionClientAsync(AdminApiKeyPermission.OpsRead);

@@ -1,7 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using Honua.Core.Features.Import.Abstractions;
+using Honua.Core.Features.Import.Reports;
 
 namespace Honua.Core.Features.Import.Domain;
 
@@ -102,7 +102,7 @@ public sealed record ImportRequest
 
     public string? RequestedBy { get; init; }
 
-    public IImportRowRecorder? RowRecorder { get; init; }
+    public ImportReportRecorder? RowRecorder { get; init; }
 
     public ImportLoadMode EffectiveLoadMode =>
         LoadMode != ImportLoadMode.Replace

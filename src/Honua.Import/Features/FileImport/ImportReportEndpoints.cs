@@ -5,6 +5,7 @@ using System.Globalization;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.MultiTenancy;
 using Honua.Infrastructure.Security;
@@ -22,21 +23,27 @@ internal static class ImportReportEndpoints
     public static void MapImportReportRoutes(IEndpointRouteBuilder group)
     {
         _ = group.MapGet("/reports", HandleListReports)
+            .RequireAdminAuthorization()
             .WithName("ListImportReportsV1")
             .WithSummary("List the saved import reports for a Dataset");
         _ = group.MapGet("/reports/{reportId}", HandleGetReport)
+            .RequireAdminAuthorization()
             .WithName("GetImportReportV1")
             .WithSummary("Get a saved import report");
         _ = group.MapGet("/reports/{reportId}/rows", HandleListRows)
+            .RequireAdminAuthorization()
             .WithName("ListImportReportRowsV1")
             .WithSummary("Page through the rows an import rejected or repaired");
         _ = group.MapGet("/reports/{reportId}/rejected-rows", ImportRejectedRowsDownload.HandleAsync)
+            .RequireAdminAuthorization()
             .WithName("DownloadImportRejectedRowsV1")
             .WithSummary("Download the rejected source rows with the reason for each");
         _ = group.MapPost("/reports/{reportId}/acknowledge", HandleAcknowledge)
+            .RequireAdminAuthorization()
             .WithName("AcknowledgeImportReportV1")
             .WithSummary("Acknowledge an import report so it leaves the needs-attention list");
         _ = group.MapGet("/attention", HandleListAttention)
+            .RequireAdminAuthorization()
             .WithName("ListImportsNeedingAttentionV1")
             .WithSummary("List imports with rejected or repaired rows, or that failed, that nobody has acknowledged");
     }

@@ -16,6 +16,7 @@ using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Geometries;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Import.Reports;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.Migration.Services;
@@ -44,7 +45,7 @@ internal sealed partial class StreamingFileImportService
         public required GeometryRepairTally RepairTally { get; init; }
         public DirectImportGuard? DirectGuard { get; init; }
         public DatumTransformationSelection? RequestedDatumSelection { get; init; }
-        public IImportRowRecorder? RowRecorder { get; init; }
+        public ImportReportRecorder? RowRecorder { get; init; }
         public List<int> SourceRows { get; init; } = [];
     }
 
@@ -60,7 +61,7 @@ internal sealed partial class StreamingFileImportService
         public ImportLoadMode LoadMode { get; init; }
         public required IReadOnlyList<string> KeyColumns { get; init; }
         public string? DatumPipeline { get; init; }
-        public IImportRowRecorder? RowRecorder { get; init; }
+        public ImportReportRecorder? RowRecorder { get; init; }
         public List<int> SourceRows { get; init; } = [];
         public HashSet<int> UnwrittenRows { get; } = [];
     }
