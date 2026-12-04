@@ -87,33 +87,42 @@ public sealed class FormatReaderSecurityLimitsTests
     [Fact]
     public void GdbGeometryReader_NumPointsExceedingMaxVertices_IsUnreadableWithoutLargeAllocation()
     {
-        var geomDef = new GdbGeometryDef { XYScale = 1, ZScale = 1, MScale = 1 };
-        var reader = new GdbGeometryReader(new GeometryFactory(), geomDef, new ImportLimits { MaxVertices = 16, MaxRings = 4 });
-        // ShptArea (5), numPoints = 32, numParts = 1, padded with enough bytes so blob.Length >= 32.
-        var blob = new byte[64];
-        blob[0] = 5;
-        blob[1] = 32;
-        blob[2] = 1;
+        var reader = AreaReader(new ImportLimits { MaxVertices = 16, MaxRings = 4 });
+        // One ring of 32 points; only the vertex limit refuses it.
+        var blob = AreaBlob(numPoints: 32, partSizes: []);
 
         var read = () => reader.ReadGeometry(blob);
 
-        read.Should().Throw<UnreadableGeometryException>();
+        read.Should().Throw<UnreadableGeometryException>().WithMessage("*maximum allowed vertex count*");
+        AreaReader(new ImportLimits { MaxVertices = 32, MaxRings = 4 }).ReadGeometry(blob).Should().NotBeNull();
     }
 
     [Trait("Tier", "Fast")]
     [Fact]
     public void GdbGeometryReader_NumPartsExceedingMaxRings_IsUnreadableWithoutLargeAllocation()
     {
-        var geomDef = new GdbGeometryDef { XYScale = 1, ZScale = 1, MScale = 1 };
-        var reader = new GdbGeometryReader(new GeometryFactory(), geomDef, new ImportLimits { MaxVertices = 64, MaxRings = 2 });
-        // ShptArea (5), numPoints = 10, numParts = 5 (> MaxRings = 2).
-        var blob = new byte[64];
-        blob[0] = 5;
-        blob[1] = 10;
-        blob[2] = 5;
+        var reader = AreaReader(new ImportLimits { MaxVertices = 64, MaxRings = 2 });
+        // Five rings of four points; only the ring limit refuses it.
+        var blob = AreaBlob(numPoints: 20, partSizes: [4, 4, 4, 4]);
 
         var read = () => reader.ReadGeometry(blob);
 
-        read.Should().Throw<UnreadableGeometryException>();
+        read.Should().Throw<UnreadableGeometryException>().WithMessage("*excessive part counts*");
+        AreaReader(new ImportLimits { MaxVertices = 64, MaxRings = 5 }).ReadGeometry(blob).Should().NotBeNull();
+    }
+
+    private static GdbGeometryReader AreaReader(ImportLimits limits)
+        => new(new GeometryFactory(), new GdbGeometryDef { XYScale = 1, ZScale = 1, MScale = 1 }, limits);
+
+    // ShptArea: point count, part count, a zero envelope, the sizes of all parts but the last, then
+    // zero coordinate deltas, so every ring is closed and the blob decodes unless a limit refuses it.
+    private static byte[] AreaBlob(byte numPoints, byte[] partSizes)
+    {
+        var blob = new byte[128];
+        blob[0] = 5;
+        blob[1] = numPoints;
+        blob[2] = (byte)(partSizes.Length + 1);
+        partSizes.CopyTo(blob, 7);
+        return blob;
     }
 }
