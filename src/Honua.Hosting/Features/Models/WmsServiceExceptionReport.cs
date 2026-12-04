@@ -1,8 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Security;
 using System.Text;
+using Honua.Core.Features.Shared.Services;
 
 namespace Honua.Infrastructure.Models;
 
@@ -86,5 +86,5 @@ internal static class WmsServiceExceptionReport
             statusCode);
     }
 
-    private static string Escape(string value) => SecurityElement.Escape(value) ?? string.Empty;
+    private static string Escape(string value) => OutputText.EscapeXml(value) ?? string.Empty;
 }
