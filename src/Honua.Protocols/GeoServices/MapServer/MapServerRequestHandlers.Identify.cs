@@ -443,7 +443,8 @@ internal static partial class MapServerEndpoints
                 }
 
                 var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(layer.Resource);
-                var displayField = ResolveDisplayField(layer.Resource, objectIdField);
+                var displayField = ResolveDisplayField(await GeoServicesWithheldFields.HideMaskedFieldsAsync(
+                    context, layer.Resource, cancellationToken).ConfigureAwait(false), objectIdField);
                 var hiddenFields = layer.Resource.HiddenSchemaFieldNames();
                 // Normalize both left and qualified right temporal fields using the
                 // same calendar-date/timestamp conventions as query.

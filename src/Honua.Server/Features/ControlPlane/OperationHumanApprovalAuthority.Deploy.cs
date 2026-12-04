@@ -35,7 +35,8 @@ internal sealed partial class OperationHumanApprovalAuthority
         OperationProposalApprovalContext approval, CancellationToken cancellationToken)
     {
         var target = DeployTarget(operation, action);
-        var verified = await VerifyCapabilityAsync(target, approval, cancellationToken).ConfigureAwait(false);
+        var verified = await VerifyWorkflowCapabilityAsync(new(operation, target), approval, cancellationToken)
+            .ConfigureAwait(false);
         return new DeployHumanApproval
         {
             WorkflowId = operation.OperationId,
