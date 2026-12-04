@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Core.Features.Security;
@@ -36,10 +37,10 @@ public static class CatalogConnectionDiscovery
 
     public static async Task<bool> IsCatalogConnectionAsync(
         IServiceProvider services,
-        string? connectionString,
         Guid connectionId,
         CancellationToken cancellationToken)
     {
+        var connectionString = services.GetService<IConfiguration>()?["ConnectionStrings:DefaultConnection"];
         var resolver = services.GetService<ISecureConnectionResolver>();
         var registry = services.GetService<ISecureConnectionRegistry>();
         var matcher = services.GetService<ICatalogConnectionIdentityMatcher>();

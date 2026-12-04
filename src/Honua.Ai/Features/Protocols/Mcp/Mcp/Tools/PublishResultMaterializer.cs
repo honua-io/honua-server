@@ -153,7 +153,7 @@ internal static class PublishResultMaterializer
         if (requested is not null)
         {
             return Guid.TryParse(requested, out var id)
-                && await CatalogConnectionDiscovery.IsCatalogConnectionAsync(services, catalog, id, cancellationToken).ConfigureAwait(false)
+                && await CatalogConnectionDiscovery.IsCatalogConnectionAsync(services, id, cancellationToken).ConfigureAwait(false)
                 ? id.ToString("D")
                 : throw new GeoprocessingValidationException("connectionId must name an active registered connection to the catalog database.");
         }

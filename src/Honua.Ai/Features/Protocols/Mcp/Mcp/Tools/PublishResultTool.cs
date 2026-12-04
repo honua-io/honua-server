@@ -139,46 +139,19 @@ internal sealed class PublishResultTool : IMcpApprovedReplayTool, IMcpInputRequi
                 $"Job '{sourceId}' did not complete successfully; its result cannot be published.");
         }
 
-        var artifact = SelectArtifact(package, argument.ArtifactId);
-        if (!IsMaterialized(artifact) && PublishResultMaterializer.IsInlineArtifact(artifact))
+        var (artifact, proposal) = await MaterializeOrProposeAsync(
+            httpContext, new InlinePublish(argument, sourceId, package), cancellationToken).ConfigureAwait(false);
+        if (proposal is not null || artifact is null)
         {
-            var source = new PublishResultSource
-            {
-                JobId = sourceId,
-                ResultPackageId = package.ResultPackageId,
-                Artifact = artifact,
-                ConnectionId = argument.ConnectionId,
-            };
-            var materialized = await MaterializeOnApprovalAsync(httpContext, source, cancellationToken).ConfigureAwait(false);
-            if (materialized is null)
-            {
-                argument.ArtifactId = artifact.ArtifactId;
-                argument.ConnectionId = await PublishResultMaterializer
-                    .ResolveConnectionIdAsync(httpContext.RequestServices, argument.ConnectionId, cancellationToken)
-                    .ConfigureAwait(false);
-                var bound = JsonSerializer.SerializeToElement(argument, McpJsonContext.Default.McpPublishResultArgument);
-                return await ProposeAsync(httpContext, bound, cancellationToken).ConfigureAwait(false);
-            }
-
-            artifact = materialized;
+            return proposal!;
         }
 
         var (connectionId, schema, table) = RequireMaterializedTable(artifact);
-
-        var invoker = httpContext.RequestServices.GetService<IOperationInvoker>();
-        if (invoker is null)
-        {
-            return McpToolHelpers.ErrorResult(
-                new InvalidOperationException("The operations toolset is unavailable (no IOperationInvoker is registered in this composition)."));
-        }
-
-        var request = BuildRequest(argument, artifact, sourceId, connectionId, schema, table);
-        var context = PublishServiceTool.PolicyContext(httpContext, authorizationOutcome);
-
-        var handle = await invoker.SubmitAsync(request, context, cancellationToken).ConfigureAwait(false);
-
-        return ApprovalContinuation.TryRequest(httpContext, handle)
-            ?? PublishResponse(handle, sourceId, artifact.ArtifactId);
+        var submission = new PublishSubmission(
+            BuildRequest(argument, artifact, sourceId, connectionId, schema, table),
+            authorizationOutcome,
+            new PublishResultAttribution(sourceId, artifact.ArtifactId));
+        return await SubmitPublishAsync(httpContext, submission, cancellationToken).ConfigureAwait(false);
     }
 
     // An agent's request to publish a result held in the job record is filed as one proposal;
@@ -199,6 +172,63 @@ internal sealed class PublishResultTool : IMcpApprovedReplayTool, IMcpInputRequi
             cancellationToken);
 
     // Null means an agent's request that waits for a person's approval; nothing is created yet.
+    private sealed record InlinePublish(McpPublishResultArgument Argument, string JobId, AnalysisResultPackage Package);
+
+    // A result held only in the job record is materialized when a person has approved the call;
+    // an agent's call is instead bound to the artifact and catalog connection and filed as a proposal.
+    private async Task<(ArtifactRef? Artifact, McpToolsCallResult? Proposal)> MaterializeOrProposeAsync(
+        HttpContext httpContext,
+        InlinePublish inline,
+        CancellationToken cancellationToken)
+    {
+        var argument = inline.Argument;
+        var artifact = SelectArtifact(inline.Package, argument.ArtifactId);
+        if (IsMaterialized(artifact) || !PublishResultMaterializer.IsInlineArtifact(artifact))
+        {
+            return (artifact, null);
+        }
+
+        var source = new PublishResultSource
+        {
+            JobId = inline.JobId,
+            ResultPackageId = inline.Package.ResultPackageId,
+            Artifact = artifact,
+            ConnectionId = argument.ConnectionId,
+        };
+        var materialized = await MaterializeOnApprovalAsync(httpContext, source, cancellationToken).ConfigureAwait(false);
+        if (materialized is not null)
+        {
+            return (materialized, null);
+        }
+
+        argument.ArtifactId = artifact.ArtifactId;
+        argument.ConnectionId = await PublishResultMaterializer
+            .ResolveConnectionIdAsync(httpContext.RequestServices, argument.ConnectionId, cancellationToken)
+            .ConfigureAwait(false);
+        var bound = JsonSerializer.SerializeToElement(argument, McpJsonContext.Default.McpPublishResultArgument);
+        return (null, await ProposeAsync(httpContext, bound, cancellationToken).ConfigureAwait(false));
+    }
+
+    private sealed record PublishSubmission(OperationRequest Request, string AuthorizationOutcome, PublishResultAttribution Result);
+
+    private static async Task<McpToolsCallResult> SubmitPublishAsync(
+        HttpContext httpContext,
+        PublishSubmission submission,
+        CancellationToken cancellationToken)
+    {
+        var invoker = httpContext.RequestServices.GetService<IOperationInvoker>();
+        if (invoker is null)
+        {
+            return McpToolHelpers.ErrorResult(
+                new InvalidOperationException("The operations toolset is unavailable (no IOperationInvoker is registered in this composition)."));
+        }
+
+        var context = PublishServiceTool.PolicyContext(httpContext, submission.AuthorizationOutcome);
+        var handle = await invoker.SubmitAsync(submission.Request, context, cancellationToken).ConfigureAwait(false);
+        return ApprovalContinuation.TryRequest(httpContext, handle)
+            ?? PublishResponse(handle, submission.Result.SourceJobId, submission.Result.ArtifactId);
+    }
+
     private async Task<ArtifactRef?> MaterializeOnApprovalAsync(
         HttpContext httpContext,
         PublishResultSource source,

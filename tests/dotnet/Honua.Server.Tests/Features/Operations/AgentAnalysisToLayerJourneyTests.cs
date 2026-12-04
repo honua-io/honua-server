@@ -61,7 +61,11 @@ public sealed class AgentAnalysisToLayerJourneyTests
         AgentJourneyAssertions.ShouldBeProposal(publish);
         var publishProposalId = publish.GetProperty("proposalId").GetString()!;
 
-        var published = await host.ApproveAndReadResultAsync(publishProposalId);
+        await host.ApproveCompletedAsync(publishProposalId);
+        var result = await mcp.ReadApprovedResourceIdsAsync(publishProposalId);
+        result.Should().ContainKey("serviceUri");
+        var published = new PublishedLayer(
+            result["serviceName"], int.Parse(result["serviceLayerIndex"], System.Globalization.CultureInfo.InvariantCulture));
         var layer = await mcp.CallToolAsync("honua_query_features", JsonElement.Parse(
             $$"""{"serviceId":"{{published.ServiceName}}","serviceLayerIndex":{{published.LayerIndex}},"outSrid":4326}"""));
         var feature = layer.GetProperty("features").EnumerateArray().Should().ContainSingle().Subject;
@@ -93,6 +97,29 @@ public sealed class AgentAnalysisToLayerJourneyTests
         var body = await response.Content.ReadAsStringAsync();
         body.Should().NotContain("proposal-", "a tool call is proposed only through the tool, which checks the caller first");
         (await host.CountProposalsAsync()).Should().Be(proposalsBefore, body);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    [Endpoint("POST /mcp")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task IngestDataset_ApprovedProposal_ReportsTheIngestedTableToTheAgent()
+    {
+        await using var host = await AgentJourneyHost.StartAsync();
+        using var agent = await HumanApprovedOperation.CreateProposerClientAsync(host.Fixture);
+        var mcp = new McpJsonRpcClient(agent);
+        var geoJson = JsonSerializer.Serialize(
+            """{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"Honolulu"},"geometry":{"type":"Point","coordinates":[-157.86,21.31]}}]}""");
+
+        var ingest = await mcp.CallToolAsync("honua_ingest_dataset", JsonElement.Parse(
+            $$"""{"format":"geojson","data":{{geoJson}},"datasetName":"agentingest{{Guid.NewGuid():N}}"}"""));
+        AgentJourneyAssertions.ShouldBeProposal(ingest);
+        var proposalId = ingest.GetProperty("proposalId").GetString()!;
+
+        await host.ApproveCompletedAsync(proposalId);
+        var result = await mcp.ReadApprovedResourceIdsAsync(proposalId);
+        result.Should().ContainKey("table");
+        result["rowCount"].Should().Be("1");
     }
 
     private static (double Longitude, double Latitude) FirstVertex(JsonElement coordinates)
@@ -184,17 +211,11 @@ internal sealed class AgentJourneyHost : IAsyncDisposable
     public async Task ApproveAsync(string proposalId)
         => (await HumanApprovedOperation.ApproveAsync(Fixture, proposalId)).Should().BeOneOf("Submitted", "Succeeded");
 
-    public async Task<PublishedLayer> ApproveAndReadResultAsync(string proposalId)
+    public async Task ApproveCompletedAsync(string proposalId)
     {
         var status = await HumanApprovedOperation.ApproveAsync(Fixture, proposalId);
         var proposal = await Fixture.Services.GetRequiredService<IOperationProposalStore>().GetAsync(proposalId);
         status.Should().Be("Succeeded", JsonSerializer.Serialize(proposal));
-        var handle = await HumanApprovedOperation.ReadHandleAsync(Fixture, proposalId);
-        handle.GetProperty("status").GetString().Should().Be("Completed", handle.GetRawText());
-        var details = handle.GetProperty("result").GetProperty("details");
-        return new PublishedLayer(
-            details.GetProperty("serviceId").GetString()!,
-            int.Parse(details.GetProperty("serviceLayerIndex").GetString()!, System.Globalization.CultureInfo.InvariantCulture));
     }
 
     public async Task<string> ReadLayerAnonymouslyAsync(PublishedLayer layer)
@@ -265,6 +286,15 @@ internal sealed class McpJsonRpcClient(HttpClient client)
             DateTimeOffset.UtcNow.Should().BeBefore(deadline, proposal.GetRawText());
             await Task.Delay(TimeSpan.FromMilliseconds(250));
         }
+    }
+
+    public async Task<IReadOnlyDictionary<string, string>> ReadApprovedResourceIdsAsync(string proposalId)
+    {
+        var proposal = await ReadResourceAsync($"honua://proposals/{proposalId}");
+        proposal.GetProperty("status").GetString().Should().Be("Succeeded", proposal.GetRawText());
+        proposal.TryGetProperty("resourceIds", out var resourceIds).Should().BeTrue(proposal.GetRawText());
+        resourceIds.ValueKind.Should().Be(JsonValueKind.Object, proposal.GetRawText());
+        return resourceIds.EnumerateObject().ToDictionary(property => property.Name, property => property.Value.GetString()!);
     }
 
     public async Task<string> WaitForJobAsync(string jobId)
