@@ -21,6 +21,8 @@ namespace Honua.Io.Export.Writers;
 internal static class ShapefileExportWriter
 {
     private const int MaxDbfFieldNameLength = 10;
+    private const int MaxDbfFieldCount = 255;
+    private const string RefusalLead = "Shapefile export cannot write this layer";
 
     public static async Task<ShapefileWriteResult> WriteAsync(
         Stream output,
@@ -114,6 +116,12 @@ internal static class ShapefileExportWriter
     private static async Task<int> WriteRowsAsync(
         ShapefileRun run, IAsyncEnumerable<Feature> features, CancellationToken cancellationToken)
     {
+        if (run.DbfFields.Length > MaxDbfFieldCount)
+        {
+            throw new ShapefileExportRefusedException(
+                $"{RefusalLead}: it has {run.DbfFields.Length} attribute columns and a Shapefile holds at most {MaxDbfFieldCount}.");
+        }
+
         if (run.GeometryType == ExportGeometryType.None)
         {
             return await WriteAttributeTableAsync(run, features, cancellationToken).ConfigureAwait(false);
@@ -123,34 +131,75 @@ internal static class ShapefileExportWriter
         return WriteShapes(run, spool, cancellationToken);
     }
 
-    // The DBF library reports a value or a layout it cannot hold (a number wider than its field,
-    // more than 255 columns) as an ArgumentException naming the field and the limit: that refuses
-    // this layer. Failures reading the source are not wrapped, so they keep their own meaning.
-    private static T RefuseWhatDbfCannotHold<T>(Func<T> write)
+    // The DBF library reports a layout or a value it cannot hold as an ArgumentException whose text
+    // can quote the value. The refusal is written here from the field and its width; the library's
+    // exception stays the inner exception, for the server log only. Failures reading the source are
+    // not wrapped, so they keep their own meaning.
+    private static T RefuseWhatDbfCannotHold<T>(Func<T> open)
     {
         try
         {
-            return write();
+            return open();
         }
         catch (ArgumentException exception)
         {
-            throw new ShapefileExportRefusedException($"Shapefile export cannot write this layer: {exception.Message}", exception);
+            throw new ShapefileExportRefusedException($"{RefusalLead}: its attribute columns do not fit a DBF table.", exception);
         }
     }
 
-    private static void RefuseWhatDbfCannotHold(Action write)
-        => RefuseWhatDbfCannotHold(() =>
+    private static void WriteRecord(Action write, DbfFieldCollection fields)
+    {
+        try
         {
             write();
-            return true;
-        });
+        }
+        catch (ArgumentException exception)
+        {
+            throw new ShapefileExportRefusedException(DescribeValueThatDoesNotFit(fields), exception);
+        }
+    }
 
     private static void WriteDbfRow(ShapefileRun run, DbfWriter dbfWriter, Feature feature)
-        => RefuseWhatDbfCannotHold(() =>
+        => WriteRecord(
+            () =>
+            {
+                run.RowWriter.SetValues(dbfWriter.Fields, feature.Attributes);
+                dbfWriter.Write();
+            },
+            dbfWriter.Fields);
+
+    private static string DescribeValueThatDoesNotFit(DbfFieldCollection fields)
+    {
+        for (var index = 0; index < fields.Count; index++)
         {
-            run.RowWriter.SetValues(dbfWriter.Fields, feature.Attributes);
-            dbfWriter.Write();
-        });
+            var field = fields[index];
+            if (IntegralWidth(field.Value) is { } width && width > field.Length)
+            {
+                return $"{RefusalLead}: field '{field.Name}' holds numbers up to {field.Length} characters wide and a value needs {width}.";
+            }
+        }
+
+        return $"{RefusalLead}: a value does not fit its DBF field.";
+    }
+
+    // Characters a number needs before its decimal point, sign included.
+    private static int? IntegralWidth(object? value)
+    {
+        if (value is not (int or long or float or double or decimal))
+        {
+            return null;
+        }
+
+        var number = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+        if (!double.IsFinite(number))
+        {
+            return null;
+        }
+
+        var magnitude = Math.Abs(number);
+        var digits = magnitude < 1 ? 1 : (int)Math.Floor(Math.Log10(magnitude)) + 1;
+        return number < 0 ? digits + 1 : digits;
+    }
 
     // A layer without geometry is exported as its attribute table alone.
     private static async Task<int> WriteAttributeTableAsync(
@@ -219,7 +268,7 @@ internal static class ShapefileExportWriter
                     shpWriter.Fields[index].Value = dbfReader.Fields[index].Value;
                 }
 
-                RefuseWhatDbfCannotHold(shpWriter.Write);
+                WriteRecord(shpWriter.Write, shpWriter.Fields);
                 writtenCount++;
             }
         }

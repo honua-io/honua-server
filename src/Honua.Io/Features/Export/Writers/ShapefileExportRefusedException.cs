@@ -3,8 +3,13 @@
 
 namespace Honua.Io.Export.Writers;
 
-public sealed class ShapefileExportRefusedException : InvalidOperationException
+internal sealed class ShapefileExportRefusedException : InvalidOperationException
 {
+    public ShapefileExportRefusedException(string message)
+        : base(message)
+    {
+    }
+
     public ShapefileExportRefusedException(string message, Exception innerException)
         : base(message, innerException)
     {

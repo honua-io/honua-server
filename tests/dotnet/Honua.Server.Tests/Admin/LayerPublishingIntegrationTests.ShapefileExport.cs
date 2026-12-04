@@ -68,8 +68,8 @@ public sealed partial class LayerPublishingIntegrationTests
         var (status, bytes) = await ExportShapefileAsync();
         var payload = Encoding.UTF8.GetString(bytes);
 
-        status.Should().Be(HttpStatusCode.BadRequest, payload);
-        payload.Should().Contain("amount");
+        AssertControlledRefusal(status, payload);
+        payload.Should().Contain("amount").And.NotContain("1E+25");
     }
 
     [IntegrationTest]
@@ -86,8 +86,17 @@ public sealed partial class LayerPublishingIntegrationTests
         var (status, bytes) = await ExportShapefileAsync();
         var payload = Encoding.UTF8.GetString(bytes);
 
-        status.Should().Be(HttpStatusCode.BadRequest, payload);
+        AssertControlledRefusal(status, payload);
         payload.Should().Contain("255");
+    }
+
+    // The refusal is written by the server, never the DBF library's own exception text.
+    private static void AssertControlledRefusal(HttpStatusCode status, string payload)
+    {
+        status.Should().Be(HttpStatusCode.BadRequest, payload);
+        payload.Should().Contain("Shapefile export cannot write this layer")
+            .And.NotContain("dBASE")
+            .And.NotContain("field value");
     }
 
     private async Task<(HttpStatusCode Status, byte[] Bytes)> ExportShapefileAsync()

@@ -377,6 +377,7 @@ internal static partial class ExportEndpoints
         }
         catch (ShapefileExportRefusedException refused)
         {
+            ExportLog.ExportFailed(logger, serviceName, serviceLayerIndex, "shapefile", refused);
             return RefuseShapefile(response, refused);
         }
 

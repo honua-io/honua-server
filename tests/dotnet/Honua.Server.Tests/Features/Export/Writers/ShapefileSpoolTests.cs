@@ -7,6 +7,7 @@ using System.Text;
 using FluentAssertions;
 using Honua.Io.Export;
 using Honua.Io.Export.Writers;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
@@ -21,7 +22,7 @@ public sealed class ShapefileSpoolTests
 {
     private static readonly GeometryFactory Factory = new(new PrecisionModel(), 4326);
 
-    [Fact]
+    [UnitTest]
     public async Task WriteAsync_TruncatedFieldNameEndingInSpace_KeepsTheValue()
     {
         var feature = PointFeature(1, new Coordinate(1, 2), "route map details");
@@ -31,7 +32,7 @@ public sealed class ShapefileSpoolTests
         exported.Should().ContainSingle().Which.Attributes["route map"].Should().Be("value 1");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task WriteAsync_LaterRowCarriesZ_WritesEveryRowWithZ()
     {
         var flat = PointFeature(1, new Coordinate(1, 2), "name");

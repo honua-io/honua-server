@@ -71,6 +71,13 @@ public sealed partial class LayerPublishingIntegrationTests
     [IntegrationTheory]
     [Operation(Operations.Query)]
     [Protocol(TestProtocols.FeatureServer, TestProtocols.MapServer, TestProtocols.OgcApiFeatures, TestProtocols.Wfs20)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/{layerId}/query")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/generateKml")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    [Endpoint("GET /wfs")]
+    [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
+    [Endpoint("GET /api/v1/admin/services/{serviceId}/layers/{layerIndex}/export")]
     [MemberData(nameof(EveryOutputServingRowsWithoutGeometry))]
     public async Task Output_RowsWithEmptyOrNullGeometry_ServesTheLayer(string pathTemplate, string outputKind)
     {
@@ -84,6 +91,13 @@ public sealed partial class LayerPublishingIntegrationTests
     [IntegrationTheory]
     [Operation(Operations.Query)]
     [Protocol(TestProtocols.FeatureServer, TestProtocols.MapServer, TestProtocols.OgcApiFeatures, TestProtocols.Wfs20)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/{layerId}/query")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/generateKml")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    [Endpoint("GET /wfs")]
+    [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
+    [Endpoint("GET /api/v1/admin/services/{serviceId}/layers/{layerIndex}/export")]
     [MemberData(nameof(EveryOutput))]
     public async Task Output_OutOfRangeDatesAndArrayColumns_ServesTheLayer(string pathTemplate, string outputKind)
     {
