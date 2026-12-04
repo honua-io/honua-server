@@ -318,6 +318,23 @@ public sealed class UniversalImportJobServiceDurableDispatchTests
     }
 
     [UnitTest]
+    public async Task CancelJobAsync_AfterTheImportReceiptCompleted_IsRefused()
+    {
+        var jobStore = new InMemoryExecutionJobStore();
+        var progressStore = new AcceptingInMemoryProgressStore();
+        using var service = CreateService(
+            BackgroundImportRunnerDecision.Decide(true, null, frozenBetweenRequests: false),
+            new ProgressReadingImportJobService(progressStore), jobStore, progressStore, [], Substitute.For<IJobQueue>());
+        var jobId = await service.QueueImportAsync(StagedRequest(), 2048);
+        var queued = await progressStore.GetProgressAsync<ImportProgress>(jobId);
+        await progressStore.SetProgressAsync(jobId, queued! with { Status = ImportStatus.Completed, CompletedAt = DateTimeOffset.UtcNow });
+
+        (await service.CancelJobAsync(jobId)).Should().BeFalse("the import already committed");
+
+        (await jobStore.GetAsync(jobId))!.CancellationRequestedAt.Should().BeNull();
+    }
+
+    [UnitTest]
     public void FileImportJobParameters_RoundTripTheStagedRequest()
     {
         var request = StagedRequest();

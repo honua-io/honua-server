@@ -159,7 +159,7 @@ internal sealed partial class DurableImportJobService : IImportJobService, IDisp
             return await _inProcess.CancelJobAsync(jobId, cancellationToken).ConfigureAwait(false);
         }
 
-        if (job.Status.IsTerminal())
+        if (job.Status.IsTerminal() || await HasFinishedReceiptAsync(jobId, cancellationToken).ConfigureAwait(false))
         {
             return false;
         }
@@ -367,6 +367,10 @@ internal sealed partial class DurableImportJobService : IImportJobService, IDisp
 
         parameters[FileImportJobParameters.Runner] = runner;
     }
+
+    // The import's own receipt can finish before its execution record does; once it has, a cancel cannot change the outcome.
+    private async Task<bool> HasFinishedReceiptAsync(string jobId, CancellationToken cancellationToken)
+        => await _inProcess.GetProgressAsync(jobId, cancellationToken).ConfigureAwait(false) is { } receipt && IsTerminal(receipt.Status);
 
     private static bool IsTerminal(ImportStatus status)
         => status is ImportStatus.Completed or ImportStatus.Failed or ImportStatus.Cancelled;

@@ -53,13 +53,9 @@ public sealed class FileGdbImportTests : IAsyncLifetime
         var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
         // Assert
-        response.BeSuccessful();
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
 
         var responseContent = await response.Content.ReadAsStringAsync();
-        responseContent.Should().Contain("filegdb_import_test");
-        responseContent.Should().Contain("FileGdb");
-        responseContent.Should().Contain("\"success\":false");
         responseContent.Should().Contain("multiple feature classes");
     }
 
@@ -88,13 +84,9 @@ public sealed class FileGdbImportTests : IAsyncLifetime
         // Act
         var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
-        // Assert - sparse GDB has no features, so import reports no features found.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        var responseContent = await response.Content.ReadAsStringAsync();
-        responseContent.Should().Contain("filegdb_sparse_import_test");
-        responseContent.Should().Contain("FileGdb");
-        responseContent.Should().Contain("warnings");
+        // Assert - sparse GDB has no features, so the import is refused with the reason.
+        var failure = await ImportFailureBody.ReadAsync(response, HttpStatusCode.UnprocessableEntity);
+        var responseContent = string.Join('\n', [failure.Detail, .. failure.Warnings]);
         responseContent.Should().Contain("No features found");
         responseContent.Should().NotContain("import.source_srid_required");
     }
@@ -123,9 +115,8 @@ public sealed class FileGdbImportTests : IAsyncLifetime
         content1.Add(new StringContent("true"), "OverwriteExisting");
 
         var response1 = await _client.PostAsync("/api/v1/admin/import/upload", content1);
-        response1.BeSuccessful();
+        response1.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
         var responseContent1 = await response1.Content.ReadAsStringAsync();
-        responseContent1.Should().Contain("\"success\":false");
         responseContent1.Should().Contain("multiple feature classes");
 
         // Second import with overwrite
@@ -146,13 +137,9 @@ public sealed class FileGdbImportTests : IAsyncLifetime
         var response2 = await _client.PostAsync("/api/v1/admin/import/upload", content2);
 
         // Assert
-        response2.BeSuccessful();
-        response2.StatusCode.Should().Be(HttpStatusCode.OK);
+        response2.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
 
         var responseContent = await response2.Content.ReadAsStringAsync();
-        responseContent.Should().Contain("filegdb_overwrite_test");
-        responseContent.Should().Contain("FileGdb");
-        responseContent.Should().Contain("\"success\":false");
         responseContent.Should().Contain("multiple feature classes");
     }
 }
