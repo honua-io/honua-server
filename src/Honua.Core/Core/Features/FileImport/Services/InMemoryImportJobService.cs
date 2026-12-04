@@ -199,7 +199,7 @@ internal sealed partial class InMemoryImportJobService : IImportJobService, IDis
                     "Object-store imports are opened by the universal import runner at execution time.");
             }
 
-            var result = await _importService.ImportFileAsync(request, progress, cancellationToken);
+            var result = await _importService.ImportFileAsync(request with { ReportId = jobId }, progress, cancellationToken);
 
             if (_jobs.TryGetValue(jobId, out state))
             {

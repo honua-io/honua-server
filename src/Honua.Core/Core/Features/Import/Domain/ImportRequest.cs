@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Import.Abstractions;
+
 namespace Honua.Core.Features.Import.Domain;
 
 public enum ImportLoadMode
@@ -94,6 +96,13 @@ public sealed record ImportRequest
 
     // A direct append into a table the importer does not own is refused when a commit participant is set, because those batches commit on their own.
     public ImportCommitParticipant? CommitParticipant { get; init; }
+
+    // Identifies the saved import report; background jobs use their job id so the job status can link to it.
+    public string? ReportId { get; init; }
+
+    public string? RequestedBy { get; init; }
+
+    public IImportRowRecorder? RowRecorder { get; init; }
 
     public ImportLoadMode EffectiveLoadMode =>
         LoadMode != ImportLoadMode.Replace

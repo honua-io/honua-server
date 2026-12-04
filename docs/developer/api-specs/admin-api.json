@@ -3347,6 +3347,11 @@
                       "type": "string",
                       "nullable": true,
                       "description": "Stable failure code. IMPORT_TARGET_NOT_OWNED means an unmarked target or staging table was refused without modifying that table."
+                    },
+                    "reportUrl": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "The job's saved import report, once the import has started."
                     }
                   }
                 }
@@ -25994,6 +25999,361 @@
           },
           "409": {
             "description": "Metadata changed; reload before saving"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/import/reports": {
+      "get": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "List Import Reports for a Dataset",
+        "description": "Returns the newest saved import reports for one Dataset (at most 20), newest first. `table` matches the table name given at import or the stored table name.",
+        "operationId": "listImportReports",
+        "parameters": [
+          {
+            "name": "table",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "schema",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Saved import reports.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReportList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "description": "Import reports need the system database.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/import/reports/{reportId}": {
+      "get": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "Get an Import Report",
+        "description": "Returns one saved import report. A background import's report id is its job id.",
+        "operationId": "getImportReport",
+        "parameters": [
+          {
+            "name": "reportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The import report.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReport"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "description": "Import reports need the system database.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/import/reports/{reportId}/rows": {
+      "get": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "List Import Report Rows",
+        "description": "Pages through the source rows an import rejected or repaired, in source order.",
+        "operationId": "listImportReportRows",
+        "parameters": [
+          {
+            "name": "reportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 100
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "rejected",
+                "repaired"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of report rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReportRowPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "description": "Import reports need the system database.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/import/reports/{reportId}/rejected-rows": {
+      "get": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "Download Rejected Rows",
+        "description": "Streams the rejected source rows with `_honua_row`, `_honua_reason` and `_honua_field` added: CSV for CSV sources, GeoJSON otherwise. The `X-Honua-Rejected-Rows-Truncated: true` header marks an incomplete download.",
+        "operationId": "downloadImportRejectedRows",
+        "parameters": [
+          {
+            "name": "reportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rejected rows as a file attachment.",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/geo+json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "description": "Import reports need the system database.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/import/reports/{reportId}/acknowledge": {
+      "post": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "Acknowledge an Import Report",
+        "description": "Marks the report as seen so it leaves the needs-attention list. Repeating it changes nothing.",
+        "operationId": "acknowledgeImportReport",
+        "parameters": [
+          {
+            "name": "reportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The report was acknowledged."
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "description": "Import reports need the system database.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/import/attention": {
+      "get": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "List Imports Needing Attention",
+        "description": "Lists imports that failed or left rejected or repaired rows, that nobody acknowledged and that no later clean import to the same Dataset superseded (at most 200, newest first).",
+        "operationId": "listImportsNeedingAttention",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Imports needing attention.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportAttentionList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "description": "Import reports need the system database.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -57212,6 +57572,327 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/MetadataCustomFieldSchema"
+            }
+          }
+        }
+      },
+      "ImportReportDataset": {
+        "type": "object",
+        "required": [
+          "table"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string",
+            "nullable": true
+          },
+          "table": {
+            "type": "string"
+          },
+          "physicalTable": {
+            "type": "string",
+            "nullable": true,
+            "description": "Stored table name once the import created or found it."
+          }
+        }
+      },
+      "ImportReport": {
+        "type": "object",
+        "required": [
+          "reportId",
+          "dataset",
+          "sourceName",
+          "sourceKind",
+          "loadMode",
+          "outcome",
+          "startedAt",
+          "rowsStored",
+          "rowsRejected",
+          "rowsRepaired",
+          "categories",
+          "warnings",
+          "url",
+          "rowsUrl",
+          "acknowledgeUrl"
+        ],
+        "properties": {
+          "reportId": {
+            "type": "string"
+          },
+          "dataset": {
+            "$ref": "#/components/schemas/ImportReportDataset"
+          },
+          "runBy": {
+            "type": "string",
+            "nullable": true
+          },
+          "sourceName": {
+            "type": "string"
+          },
+          "sourceKind": {
+            "type": "string"
+          },
+          "sourceFormat": {
+            "type": "string",
+            "nullable": true
+          },
+          "loadMode": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "running",
+              "succeeded",
+              "succeeded-with-issues",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "rowsRead": {
+            "type": "integer",
+            "nullable": true
+          },
+          "rowsStored": {
+            "type": "integer"
+          },
+          "rowsRejected": {
+            "type": "integer"
+          },
+          "rowsRepaired": {
+            "type": "integer"
+          },
+          "categories": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Exact row count per category, kept even when the row list is capped."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "errorCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "errorMessage": {
+            "type": "string",
+            "nullable": true
+          },
+          "rowsListed": {
+            "type": "integer"
+          },
+          "rowListTruncated": {
+            "type": "boolean"
+          },
+          "rejectedRowsTruncated": {
+            "type": "boolean"
+          },
+          "acknowledgedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "acknowledgedBy": {
+            "type": "string",
+            "nullable": true
+          },
+          "url": {
+            "type": "string"
+          },
+          "rowsUrl": {
+            "type": "string"
+          },
+          "rejectedRowsUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "Present only when rows were rejected."
+          },
+          "acknowledgeUrl": {
+            "type": "string"
+          }
+        }
+      },
+      "ImportReportList": {
+        "type": "object",
+        "required": [
+          "reports"
+        ],
+        "properties": {
+          "reports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportReport"
+            }
+          }
+        }
+      },
+      "ImportReportRow": {
+        "type": "object",
+        "required": [
+          "entry",
+          "category",
+          "action",
+          "reason"
+        ],
+        "properties": {
+          "entry": {
+            "type": "integer"
+          },
+          "sourceRow": {
+            "type": "integer",
+            "nullable": true
+          },
+          "featureId": {
+            "type": "string",
+            "nullable": true
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "invalid-geometry",
+              "repaired-geometry",
+              "geometry-too-large",
+              "coordinate-out-of-range",
+              "type-mismatch",
+              "missing-required",
+              "duplicate-key",
+              "unreadable-row",
+              "write-failed"
+            ]
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "rejected",
+              "repaired"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "ImportReportRowPage": {
+        "type": "object",
+        "required": [
+          "rows",
+          "offset",
+          "limit",
+          "total"
+        ],
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportReportRow"
+            }
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          }
+        }
+      },
+      "ImportAttentionItem": {
+        "type": "object",
+        "required": [
+          "reportId",
+          "dataset",
+          "outcome",
+          "title",
+          "summary",
+          "runByCaller",
+          "rowsRejected",
+          "rowsRepaired",
+          "reportUrl",
+          "acknowledgeUrl"
+        ],
+        "properties": {
+          "reportId": {
+            "type": "string"
+          },
+          "dataset": {
+            "$ref": "#/components/schemas/ImportReportDataset"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "running",
+              "succeeded",
+              "succeeded-with-issues",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "runBy": {
+            "type": "string",
+            "nullable": true
+          },
+          "runByCaller": {
+            "type": "boolean"
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "rowsRejected": {
+            "type": "integer"
+          },
+          "rowsRepaired": {
+            "type": "integer"
+          },
+          "reportUrl": {
+            "type": "string"
+          },
+          "rejectedRowsUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "acknowledgeUrl": {
+            "type": "string"
+          }
+        }
+      },
+      "ImportAttentionList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportAttentionItem"
             }
           }
         }

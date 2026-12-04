@@ -10,6 +10,7 @@ using Honua.Core.Features.ObjectStorage;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Security;
 
 namespace Honua.Import.FileImport;
 
@@ -134,7 +135,8 @@ internal static partial class ImportEndpoints
 
         var importRequest = admission.Request! with
         {
-            TenantId = context.RequestServices.GetService<ITenantContext>()?.TenantId
+            TenantId = context.RequestServices.GetService<ITenantContext>()?.TenantId,
+            RequestedBy = CanonicalSecurityActor.Resolve(context.User)?.ActorId
         };
         try
         {

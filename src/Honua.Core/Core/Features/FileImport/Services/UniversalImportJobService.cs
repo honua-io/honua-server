@@ -303,7 +303,7 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
             }
 
             var importService = scope.ServiceProvider.GetRequiredService<IFileImportService>();
-            var result = await importService.ImportFileAsync(request, progress, cancellationToken);
+            var result = await importService.ImportFileAsync(request with { ReportId = jobId }, progress, cancellationToken);
 
             // The background path must perform the same canonical snapshot refresh as the
             // synchronous upload path. The importer stores file targets under its physical

@@ -103,6 +103,8 @@ public sealed record ImportProgress : IOperationProgress, ICancellableOperationP
 
     public string? InstanceId { get; init; }
 
+    public string? ReportUrl { get; init; }
+
     // IOperationProgress implementation
     string IOperationProgress.OperationId => JobId;
     OperationType IOperationProgress.Type => OperationType.Import;

@@ -79,6 +79,7 @@ internal static partial class ImportEndpoints
         MapImportPreviewRoutes(v1Group, definitions);
         MapImportUploadRoutes(v1Group, definitions);
         MapImportJobAndStatusRoutes(v1Group, definitions);
+        ImportReportEndpoints.MapImportReportRoutes(v1Group);
         MapCoordinateSystemRoutes(app);
 
         MapCompatibilityImportRoutes(app);
@@ -623,7 +624,7 @@ internal static partial class ImportEndpoints
         }
     }
 
-    private static async Task<bool> AuthorizeImportMutationAsync(HttpContext context, CancellationToken cancellationToken)
+    internal static async Task<bool> AuthorizeImportMutationAsync(HttpContext context, CancellationToken cancellationToken)
     {
         if (await ImportAdminAuthorization.IsAuthorizedAsync(context, context.User, cancellationToken).ConfigureAwait(false))
         {
@@ -733,7 +734,9 @@ internal static partial class ImportEndpoints
                 DatumTransformationName = request.DatumTransformationName,
                 CoordinateEpoch = request.CoordinateEpoch,
                 TargetSrid = request.TargetSrid,
-                OverwriteExisting = request.OverwriteExisting
+                OverwriteExisting = request.OverwriteExisting,
+                ReportId = uploadId,
+                RequestedBy = CanonicalSecurityActor.Resolve(context.User)?.ActorId
             };
 
             if (shouldQueueBackground)
@@ -1665,6 +1668,7 @@ internal static partial class ImportEndpoints
             }
 
             progress = await EnrichImportReceiptAsync(context.RequestServices, progress, cancellationToken);
+            progress = await ImportReportEndpoints.LinkReportAsync(context, progress);
             IResult result = Results.Json(progress, ImportJsonContext.Default.ImportProgress);
             await result.ExecuteAsync(context);
         }
