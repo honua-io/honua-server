@@ -92,6 +92,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         await ValidateTenantAccessAsync(null, layerMetadata.Select(metadata => metadata.LayerId).ToHashSet(), new LayerStorageScope(connectionId), cancellationToken)
             .ConfigureAwait(false);
+        await FollowWidenedSourceColumnsAsync(
+                connectionString,
+                [.. layerMetadata.Where(static metadata => !metadata.IsManagedStore).Select(static metadata => metadata.LayerId)],
+                cancellationToken)
+            .ConfigureAwait(false);
 
         var results = new List<MaterializedFeatureRefreshResult>(layerMetadata.Count);
         foreach (var metadata in layerMetadata)
