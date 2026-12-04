@@ -75,6 +75,15 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .ToDictionary(group => group.Key, group => group.First().StorageLayerId!.Value, StringComparer.Ordinal);
     }
 
+    // A layer published before storage bindings existed is found by its legacy resource id.
+    private static MetadataV2Object? FindRefreshedResource(MetadataV2Graph graph, RefreshedSource source)
+    {
+        var layerId = source.Layers[0].LayerId;
+        var resourceId = SelectChangedResources(graph, source, new HashSet<int> { layerId }).Keys.FirstOrDefault()
+            ?? (graph.StorageBindings.Any(binding => binding.StorageLayerId == layerId) ? null : BuildResourceId(layerId));
+        return graph.Resources.FirstOrDefault(resource => string.Equals(resource.Metadata.Id, resourceId, StringComparison.Ordinal));
+    }
+
     private static bool BindingReadsRefreshedSource(MetadataV2StorageBinding binding, RefreshedSourceLayer layer, Guid? connectionId)
         => connectionId is not null
             ? BindingMatchesStorageScope(binding, new LayerStorageScope(connectionId))

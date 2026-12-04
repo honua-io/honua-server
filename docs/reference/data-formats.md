@@ -159,6 +159,21 @@ A stored text value can hold characters that a format has no way to write. Every
 
 FeatureServer `outStatistics` (with or without `groupByFieldsForStatistics`), OGC API Features `aggregate` and OData `$apply` leave NaN and infinite values in Float, Double and Decimal fields out of statistics, the same way they leave out NULL: `count` does not count them, and a group that holds only such values reports a count of 0 and null for the other statistics. FeatureServer and OGC API Features compute these statistics as exact numerics in the database and report each result as a double, so a sum carries no binary rounding and very large `numeric` values do not overflow. OData `$apply` computes them in double precision.
 
+## Rows with an empty or missing geometry
+
+Every output serves a row whose geometry is NULL or empty (for example `POINT EMPTY`); the row is never dropped and never fails the response. An empty geometry is written the way the format writes a missing one: no geometry element in GML and KML, a null geometry in JSON, GeoJSON and gRPC, and a Null Shape record in Shapefile.
+
+The one exception is `f=geobuf`: the PostGIS encoder leaves out a row whose geometry is NULL, so a geobuf response carries only the rows that have a geometry (an empty geometry is kept).
+
+## Values a format has no type for
+
+A binary format writes a value its column type cannot hold as text instead of failing the response:
+
+- A date or timestamp outside the range the format can carry (`infinity`, year 10000, a BC date) keeps the database's text. A reader that parses dates strictly (for example GDAL) may read that value as empty.
+- An array or JSON value in a column without a JSON type is written as its JSON text.
+
+Shapefile export writes a layer without geometry as its attribute table (`.dbf`) alone. When some rows carry Z, every row is written with Z, and rows without Z get Z = 0. A value or a column count the DBF cannot hold (a number wider than the numeric field, more than 255 columns) refuses the export with HTTP 400 and a message naming the field or the limit; a background export job reports the same message as its failure reason.
+
 ## Related pages
 
 - [Import files guide](../guides/publish/import-files.md)

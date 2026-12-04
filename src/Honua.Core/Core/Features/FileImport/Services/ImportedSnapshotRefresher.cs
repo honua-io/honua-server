@@ -1,10 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.RegularExpressions;
 using Honua.Core.Features.Admin.Abstractions;
+using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -12,16 +10,24 @@ namespace Honua.Core.Features.FileImport.Services;
 
 internal static class ImportedSnapshotRefresher
 {
-    // Snapshot refresh is best-effort: failures are reported and not thrown, except cancellation.
-    public static async Task RefreshAsync(
-        IServiceProvider services,
-        string? targetSchema,
-        string tableName,
-        Action<Exception> onError,
-        CancellationToken cancellationToken)
+    internal sealed record ImportedTable(string Schema, string PhysicalTable);
+
+    internal sealed record Refresh(IServiceProvider Services, Action<Exception> OnError);
+
+    public static Task RefreshAsync(Refresh refresh, ImportResult imported, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(services);
-        ArgumentNullException.ThrowIfNull(onError);
+        ArgumentNullException.ThrowIfNull(imported);
+        return string.IsNullOrWhiteSpace(imported.Schema) || string.IsNullOrWhiteSpace(imported.PhysicalTableName)
+            ? Task.CompletedTask
+            : RefreshAsync(refresh, new ImportedTable(imported.Schema, imported.PhysicalTableName), cancellationToken);
+    }
+
+    // Snapshot refresh is best-effort: failures are reported and not thrown, except cancellation. Only the
+    // schema and physical table the import wrote are refreshed, so a same-named table elsewhere is untouched.
+    public static async Task RefreshAsync(Refresh refresh, ImportedTable imported, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(refresh);
+        var (services, onError) = refresh;
 
         if (services.GetService<ILayerPublishingService>() is not { } publishingService ||
             services.GetService<IDatabaseConnectionProvider>() is not { } connectionProvider)
@@ -31,45 +37,15 @@ internal static class ImportedSnapshotRefresher
 
         try
         {
-            var connectionString = connectionProvider.GetConnectionString();
-            foreach (var physicalTableName in ResolvePhysicalImportedTableNames(tableName))
-            {
-                try
-                {
-                    await publishingService.RefreshMaterializedFeaturesForSourceTableAsync(
-                        connectionString,
-                        targetSchema,
-                        physicalTableName,
-                        cancellationToken).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    // A legacy 41-63 character physical name may not exist; continue
-                    // to the current hashed name so published snapshots remain fresh.
-                    onError(ex);
-                }
-            }
+            await publishingService.RefreshMaterializedFeaturesForSourceTableAsync(
+                connectionProvider.GetConnectionString(),
+                imported.Schema,
+                imported.PhysicalTable,
+                cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             onError(ex);
         }
-    }
-
-    internal static IReadOnlyList<string> ResolvePhysicalImportedTableNames(string tableName)
-    {
-        var sanitized = Regex.Replace(tableName, "[^a-zA-Z0-9_]", "_");
-        var physical = "imported_" + sanitized.ToLowerInvariant();
-        if (physical.Length <= 40)
-        {
-            return [physical];
-        }
-
-        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(physical)))[..12];
-        var hashed = $"{physical[..(40 - hash.Length - 1)]}_{hash}";
-        // Legacy imports use the unsuffixed name through
-        // PostgreSQL's 63-character identifier limit. Refresh both candidates so
-        // those published layers are not stranded after an upgrade.
-        return physical.Length <= 63 ? [physical, hashed] : [hashed];
     }
 }

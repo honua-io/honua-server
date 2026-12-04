@@ -2,9 +2,10 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using FluentAssertions;
-using Honua.Core.Features.FileImport.Services;
 using Honua.TestKit;
 using Npgsql;
 
@@ -41,7 +42,7 @@ internal static class DurableImportTestData
         await using var lookup = new NpgsqlCommand(
             "SELECT table_schema, table_name FROM information_schema.tables WHERE table_name = @name LIMIT 1",
             connection);
-        lookup.Parameters.AddWithValue("name", ImportedSnapshotRefresher.ResolvePhysicalImportedTableNames(tableName)[^1]);
+        lookup.Parameters.AddWithValue("name", CurrentPhysicalTableName(tableName));
         string schema;
         string physical;
         await using (var reader = await lookup.ExecuteReaderAsync())
@@ -53,5 +54,17 @@ internal static class DurableImportTestData
 
         await using var count = new NpgsqlCommand($"SELECT count(*) FROM \"{schema}\".\"{physical}\"", connection);
         return Convert.ToInt64(await count.ExecuteScalarAsync(), CultureInfo.InvariantCulture);
+    }
+
+    private static string CurrentPhysicalTableName(string tableName)
+    {
+        var physical = "imported_" + Regex.Replace(tableName, "[^a-zA-Z0-9_]", "_").ToLowerInvariant();
+        if (physical.Length <= 40)
+        {
+            return physical;
+        }
+
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(physical)))[..12];
+        return $"{physical[..(40 - hash.Length - 1)]}_{hash}";
     }
 }
