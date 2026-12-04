@@ -53,9 +53,7 @@ internal sealed partial class FeatureQueryBuilder
             sql.Append(CultureInfo.InvariantCulture, $", '{FeatureQueryEncoding.GeometryColumn}') FROM (SELECT ");
             sql.Append(DatabaseSchema.ObjectIdColumn);
             sql.Append(", ");
-            sql.Append(encoderFunction == FeatureQueryEncoding.GeobufEncoder
-                ? FeatureQueryEncoding.GeobufGeometry(geometrySelect)
-                : geometrySelect);
+            sql.Append(geometrySelect);
             sql.Append(" AS ");
             sql.Append(FeatureQueryEncoding.GeometryColumn);
 

@@ -24,37 +24,54 @@ public sealed partial class LayerPublishingIntegrationTests
     private const int GeobufFeatureCollectionField = 4;
     private const int GeobufFeatureField = 1;
 
-    public static TheoryData<string, string> EveryOutput => new()
+    private static readonly (string PathTemplate, string Kind)[] Outputs =
+    [
+        ("/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=json", JsonOutput),
+        ("/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=geojson", JsonOutput),
+        ("/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=pbf", FileOutput),
+        ("/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=fgb", FileOutput),
+        ("/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=parquet", FileOutput),
+        ("/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=arrow", FileOutput),
+        ("/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=geobuf", FileOutput),
+        ("/rest/services/{service}/MapServer/{layer}/query?where=1%3D1&outFields=*&f=json", JsonOutput),
+        ("/rest/services/{service}/MapServer/{layer}/query?where=1%3D1&outFields=*&f=pbf", FileOutput),
+        ("/rest/services/{service}/MapServer/generateKml?docName=sweep&layers={layer}&f=kml", FileOutput),
+        ("/ogc/features/collections/{layerId}/items?limit=50&f=json", JsonOutput),
+        ("/ogc/features/collections/{layerId}/items?limit=50&f=gml", FileOutput),
+        ("/ogc/features/collections/{layerId}/items?limit=50&f=csv", FileOutput),
+        ("/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={typeName}", FileOutput),
+        ("/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=1.1.0&TYPENAME={typeName}", FileOutput),
+        ("/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=1.0.0&TYPENAME={typeName}", FileOutput),
+        ("/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={typeName}&OUTPUTFORMAT=application/json", JsonOutput),
+        ("/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={typeName}&OUTPUTFORMAT=text/csv", FileOutput),
+        ("/tiles/{layerId}/0/0/0.mvt", FileOutput),
+        ("/api/v1/admin/services/{service}/layers/{layer}/export?format=csv", FileOutput),
+        ("/api/v1/admin/services/{service}/layers/{layer}/export?format=shapefile", FileOutput),
+        ("/api/v1/admin/services/{service}/layers/{layer}/export?format=gpkg", FileOutput),
+        ("/api/v1/admin/services/{service}/layers/{layer}/export?format=geoparquet", FileOutput)
+    ];
+
+    public static TheoryData<string, string> EveryOutput => ToTheoryData(Outputs);
+
+    // PostGIS ST_AsGeobuf leaves out a row whose geometry is NULL, so geobuf cannot serve every row.
+    public static TheoryData<string, string> EveryOutputServingRowsWithoutGeometry
+        => ToTheoryData(Outputs.Where(output => !output.PathTemplate.EndsWith("f=geobuf", StringComparison.Ordinal)));
+
+    private static TheoryData<string, string> ToTheoryData(IEnumerable<(string PathTemplate, string Kind)> outputs)
     {
-        { "/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=json", JsonOutput },
-        { "/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=geojson", JsonOutput },
-        { "/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=pbf", FileOutput },
-        { "/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=fgb", FileOutput },
-        { "/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=parquet", FileOutput },
-        { "/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=arrow", FileOutput },
-        { "/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=geobuf", FileOutput },
-        { "/rest/services/{service}/MapServer/{layer}/query?where=1%3D1&outFields=*&f=json", JsonOutput },
-        { "/rest/services/{service}/MapServer/{layer}/query?where=1%3D1&outFields=*&f=pbf", FileOutput },
-        { "/rest/services/{service}/MapServer/generateKml?docName=sweep&layers={layer}&f=kml", FileOutput },
-        { "/ogc/features/collections/{layerId}/items?limit=50&f=json", JsonOutput },
-        { "/ogc/features/collections/{layerId}/items?limit=50&f=gml", FileOutput },
-        { "/ogc/features/collections/{layerId}/items?limit=50&f=csv", FileOutput },
-        { "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={typeName}", FileOutput },
-        { "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=1.1.0&TYPENAME={typeName}", FileOutput },
-        { "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=1.0.0&TYPENAME={typeName}", FileOutput },
-        { "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={typeName}&OUTPUTFORMAT=application/json", JsonOutput },
-        { "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={typeName}&OUTPUTFORMAT=text/csv", FileOutput },
-        { "/tiles/{layerId}/0/0/0.mvt", FileOutput },
-        { "/api/v1/admin/services/{service}/layers/{layer}/export?format=csv", FileOutput },
-        { "/api/v1/admin/services/{service}/layers/{layer}/export?format=shapefile", FileOutput },
-        { "/api/v1/admin/services/{service}/layers/{layer}/export?format=gpkg", FileOutput },
-        { "/api/v1/admin/services/{service}/layers/{layer}/export?format=geoparquet", FileOutput }
-    };
+        var data = new TheoryData<string, string>();
+        foreach (var (pathTemplate, kind) in outputs)
+        {
+            data.Add(pathTemplate, kind);
+        }
+
+        return data;
+    }
 
     [IntegrationTheory]
     [Operation(Operations.Query)]
     [Protocol(TestProtocols.FeatureServer, TestProtocols.MapServer, TestProtocols.OgcApiFeatures, TestProtocols.Wfs20)]
-    [MemberData(nameof(EveryOutput))]
+    [MemberData(nameof(EveryOutputServingRowsWithoutGeometry))]
     public async Task Output_RowsWithEmptyOrNullGeometry_ServesTheLayer(string pathTemplate, string outputKind)
     {
         await PublishEmptyGeometryLayerAsync();
