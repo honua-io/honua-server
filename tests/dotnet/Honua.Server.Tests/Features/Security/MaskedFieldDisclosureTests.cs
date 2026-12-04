@@ -179,6 +179,36 @@ public sealed partial class MaskedFieldDisclosureTests(MaskedFieldDisclosureFixt
             .Should().BeFalse(temporal.ToString());
     }
 
+    [IntegrationTheory]
+    [Protocol(TestProtocols.OgcApiFeatures, TestProtocols.Stac)]
+    [Operation(Operations.GetMetadata)]
+    [Endpoint("GET /ogc/features/collections")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}")]
+    [Endpoint("GET /stac/collections")]
+    [Endpoint("GET /stac/collections/{collectionId}")]
+    [InlineData("/ogc/features/collections?f=json")]
+    [InlineData("/ogc/features/collections/0?f=json")]
+    [InlineData("/stac/collections")]
+    [InlineData("/stac/collections/0")]
+    public async Task CollectionDocument_BuiltForAnUnmaskedCaller_IsNotServedToAMaskedOne(string path)
+    {
+        string unmasked;
+        fixture.Masks.Apply = false;
+        try
+        {
+            unmasked = await GetOkAsync(path);
+        }
+        finally
+        {
+            fixture.Masks.Apply = true;
+        }
+
+        var masked = await GetOkAsync(path);
+
+        masked.Should().NotBe(unmasked, "the temporal range comes from a field only the unmasked caller may see")
+            .And.NotContain(MaskedFieldDisclosureFixture.MaskedYear);
+    }
+
     private static string RelatedRecords(int relationshipId)
         => $"{Layer}/FeatureServer/0/queryRelatedRecords?objectIds=1,2,3,4,5,6,7,8,9,10&relationshipId={relationshipId}&outFields=*&f=json";
 
@@ -238,7 +268,11 @@ public sealed class MaskedFieldDisclosureFixture : IAsyncLifetime
     public const string MaskedYear = "1999";
     public static readonly string[] LayerMaskedFields = [DisplayField, "timestamp", StatisticsField];
 
-    public WebAppFixture App { get; } = new WebAppFixture().ReplaceService<IFieldMaskSource>(new PerLayerFieldMasks());
+    public PerLayerFieldMasks Masks { get; } = new();
+
+    public WebAppFixture App { get; }
+
+    public MaskedFieldDisclosureFixture() => App = new WebAppFixture().ReplaceService<IFieldMaskSource>(Masks);
 
     public async Task InitializeAsync()
     {
@@ -270,10 +304,12 @@ public sealed class MaskedFieldDisclosureFixture : IAsyncLifetime
         return Convert.ToInt64(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    private sealed class PerLayerFieldMasks : IFieldMaskSource
+    public sealed class PerLayerFieldMasks : IFieldMaskSource
     {
+        public bool Apply { get; set; } = true;
+
         public Task<ImmutableArray<string>> ResolveAsync(MetadataV2Object resource, CancellationToken cancellationToken = default)
-            => Task.FromResult(resource.Metadata.Name switch
+            => Task.FromResult(!Apply ? ImmutableArray<string>.Empty : resource.Metadata.Name switch
             {
                 "Test Layer" => [.. LayerMaskedFields],
                 "Related Test Layer 1" => ImmutableArray.Create(RelatedKey),

@@ -2812,6 +2812,20 @@ internal sealed partial class FeatureServerQueryHandler(
         return false;
     }
 
+    private static string StatisticsObjectIdField(MetadataV2Object resource)
+    {
+        var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
+        return string.IsNullOrWhiteSpace(objectIdFieldName) ? FieldNames.ObjectId : objectIdFieldName;
+    }
+
+    // The object ID may be aggregated even when the schema does not list it, unless it is hidden from the caller.
+    // Counting rows (count on "*") reads no object ID value, so it stays available either way.
+    private static string? AggregatableObjectIdField(MetadataV2Object resource)
+    {
+        var objectIdFieldName = StatisticsObjectIdField(resource);
+        return resource.IsHiddenSchemaField(objectIdFieldName) ? null : objectIdFieldName;
+    }
+
     internal static QueryResponse BuildStatisticsResponse(
         MetadataV2Object resource,
         ImmutableArray<StatisticDefinition> statistics,
@@ -2931,14 +2945,11 @@ internal sealed partial class FeatureServerQueryHandler(
                 fieldTypes[schemaField.Name] = schemaField.Type;
             }
 
-            // Also allow the layer's resolved OID field
-            var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
-            if (string.IsNullOrWhiteSpace(objectIdFieldName))
+            var objectIdFieldName = StatisticsObjectIdField(resource);
+            if (AggregatableObjectIdField(resource) is { } aggregatableObjectId)
             {
-                objectIdFieldName = FieldNames.ObjectId;
+                fieldNames.Add(aggregatableObjectId);
             }
-
-            fieldNames.Add(objectIdFieldName);
 
             foreach (var element in document.RootElement.EnumerateArray())
             {
@@ -2981,12 +2992,13 @@ internal sealed partial class FeatureServerQueryHandler(
                 // DuckDB and Databricks quote OnStatisticField verbatim, and their
                 // primary key defaults to "id" (or a custom column), so the canonical
                 // name "objectid" is not a column on those layers.
-                if (statisticType == StatisticType.Count && onField == "*")
+                var countsRows = statisticType == StatisticType.Count && onField == "*";
+                if (countsRows)
                 {
                     onField = objectIdFieldName;
                 }
 
-                if (!fieldNames.Contains(onField))
+                if (!countsRows && !fieldNames.Contains(onField))
                 {
                     error = $"Field '{onField}' does not exist on the layer.";
                     return false;
@@ -3081,15 +3093,9 @@ internal sealed partial class FeatureServerQueryHandler(
                 return false;
             }
 
-            var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
-            if (string.IsNullOrWhiteSpace(objectIdFieldName))
-            {
-                objectIdFieldName = FieldNames.ObjectId;
-            }
-
             var field = match.Groups["field"].Value;
             if (!fieldTypes.ContainsKey(field) &&
-                !string.Equals(field, objectIdFieldName, StringComparison.OrdinalIgnoreCase))
+                !string.Equals(field, AggregatableObjectIdField(resource), StringComparison.OrdinalIgnoreCase))
             {
                 error = $"Field '{field}' referenced in having does not exist on the layer.";
                 return false;
@@ -3336,18 +3342,13 @@ internal sealed partial class FeatureServerQueryHandler(
             return false;
         }
 
-        var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
-        if (string.IsNullOrWhiteSpace(objectIdFieldName))
-        {
-            objectIdFieldName = FieldNames.ObjectId;
-        }
-
         var fieldNames = new HashSet<string>(
             resource.VisibleSchemaFields().Select(f => f.Name),
-            StringComparer.OrdinalIgnoreCase)
+            StringComparer.OrdinalIgnoreCase);
+        if (AggregatableObjectIdField(resource) is { } objectIdFieldName)
         {
-            objectIdFieldName
-        };
+            fieldNames.Add(objectIdFieldName);
+        }
 
         var missingField = parsed.FirstOrDefault(field => !fieldNames.Contains(field));
         if (missingField != null)

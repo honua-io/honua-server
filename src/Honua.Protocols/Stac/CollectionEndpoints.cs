@@ -102,8 +102,9 @@ internal static class CollectionEndpoints
             var baseUrl = BaseUrlResolver.GetBaseUrl(context);
             var stacBase = $"{baseUrl}/stac";
 
-            var visible = await StacV2Lookups.ResolveVisibleStacPublicationsAsync(context, cancellationToken)
-                .ConfigureAwait(false);
+            var visible = await WithCallerSchemasAsync(context,
+                await StacV2Lookups.ResolveVisibleStacPublicationsAsync(context, cancellationToken).ConfigureAwait(false),
+                cancellationToken).ConfigureAwait(false);
 
             var result = await MetadataDocumentByteCache.GetOrBuildJsonAsync(
                 context,
@@ -197,7 +198,7 @@ internal static class CollectionEndpoints
             }
 
             var baseUrl = BaseUrlResolver.GetBaseUrl(context);
-            var resolvedEntry = resolved.Value;
+            var resolvedEntry = await WithCallerSchemaAsync(context, resolved.Value, cancellationToken).ConfigureAwait(false);
             var cacheKey = StacCollectionsCacheHelper.BuildCollectionKey(baseUrl, resolvedEntry);
             var result = await MetadataDocumentByteCache.GetOrBuildJsonAsync(
                 context,
@@ -306,9 +307,8 @@ internal static class CollectionEndpoints
             var escapedCollectionId = Uri.EscapeDataString(collectionId);
             var queryablesId = $"{baseUrl}/stac/collections/{escapedCollectionId}/queryables";
 
-            var callerResource = await Honua.Infrastructure.Authentication.CallerVisibleSchema
-                .HideMaskedFieldsAsync(context, resolved.Value.Resource, cancellationToken).ConfigureAwait(false);
-            var schema = BuildCollectionQueryablesSchema(callerResource, queryablesId);
+            var callerEntry = await WithCallerSchemaAsync(context, resolved.Value, cancellationToken).ConfigureAwait(false);
+            var schema = BuildCollectionQueryablesSchema(callerEntry.Resource, queryablesId);
 
             return Results.Json(schema, StacJsonContext.Default.QueryablesSchema, MediaTypes.SchemaJson);
         }
@@ -324,6 +324,27 @@ internal static class CollectionEndpoints
             return StandardErrorHelpers.CreateInternalServerError(
                 context, "An error occurred while retrieving the STAC collection queryables.");
         }
+    }
+
+    // Collections are built from the caller's view of each resource, so a masked field's values never reach them.
+    private static async Task<StacV2Lookups.ResolvedStacPublication> WithCallerSchemaAsync(
+        HttpContext context, StacV2Lookups.ResolvedStacPublication entry, CancellationToken cancellationToken)
+        => entry with
+        {
+            Resource = await Honua.Infrastructure.Authentication.CallerVisibleSchema
+                .HideMaskedFieldsAsync(context, entry.Resource, cancellationToken).ConfigureAwait(false),
+        };
+
+    private static async Task<StacV2Lookups.ResolvedStacPublication[]> WithCallerSchemasAsync(
+        HttpContext context, StacV2Lookups.ResolvedStacPublication[] entries, CancellationToken cancellationToken)
+    {
+        var callerEntries = new StacV2Lookups.ResolvedStacPublication[entries.Length];
+        for (var index = 0; index < entries.Length; index++)
+        {
+            callerEntries[index] = await WithCallerSchemaAsync(context, entries[index], cancellationToken).ConfigureAwait(false);
+        }
+
+        return callerEntries;
     }
 
     private sealed class StacCollectionsBuildArgs

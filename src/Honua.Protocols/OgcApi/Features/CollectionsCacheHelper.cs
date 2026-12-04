@@ -60,10 +60,6 @@ internal sealed class SingleCollectionBuildArgs
 
 internal static class CollectionsCacheHelper
 {
-    // Collection documents are built from the caller's view of each resource, so callers with different masks never share one.
-    private static string HiddenFieldsKey(MetadataV2Object resource)
-        => string.Join(',', resource.HiddenSchemaFieldNames().Order(StringComparer.OrdinalIgnoreCase));
-
     internal static string BuildCollectionsKey(
         MetadataV2GraphSnapshot snapshot,
         HttpContext context,
@@ -84,7 +80,7 @@ internal static class CollectionsCacheHelper
                     .Append(':').Append(service.Metadata.Generation.GetValueOrDefault())
                     .Append(':').Append(resource.Metadata.Id)
                     .Append(':').Append(resource.Metadata.Generation.GetValueOrDefault())
-                    .Append(':').Append(HiddenFieldsKey(resource));
+                    .Append(':').Append(resource.HiddenSchemaFieldsKey());
             }
 
             return MetadataDocumentByteCache.HashKey(sb);
@@ -113,7 +109,7 @@ internal static class CollectionsCacheHelper
                 .Append(':').Append(entry.Service?.Metadata.Generation.GetValueOrDefault() ?? 0)
                 .Append(':').Append(entry.Resource.Metadata.Id)
                 .Append(':').Append(entry.Resource.Metadata.Generation.GetValueOrDefault())
-                .Append(':').Append(HiddenFieldsKey(entry.Resource));
+                .Append(':').Append(entry.Resource.HiddenSchemaFieldsKey());
 
             return MetadataDocumentByteCache.HashKey(sb);
         }
