@@ -15,9 +15,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     private async Task FollowWidenedSourceColumnsAsync(
         string connectionString,
-        IReadOnlyCollection<int> layerIds,
+        IReadOnlyList<MaterializeRefreshMetadata> layers,
         CancellationToken cancellationToken)
     {
+        int[] layerIds = [.. layers.Where(static layer => !layer.IsManagedStore).Select(static layer => layer.LayerId)];
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);

@@ -112,6 +112,17 @@ internal static class ImportAppendColumnFit
         };
     }
 
+    private const string CellFitsSql = """
+        CASE typed.pg_type
+            WHEN 'bigint' THEN honua.import_typed_bigint(staged.properties, typed.name) IS NOT NULL
+            WHEN 'double precision' THEN honua.import_typed_double(staged.properties, typed.name) IS NOT NULL
+            WHEN 'boolean' THEN honua.import_typed_boolean(staged.properties, typed.name) IS NOT NULL
+            WHEN 'date' THEN honua.import_typed_date(staged.properties, typed.name) IS NOT NULL
+            WHEN 'timestamp with time zone' THEN honua.import_typed_timestamptz(staged.properties, typed.name) IS NOT NULL
+            ELSE honua.import_typed_text(staged.properties, typed.name) IS NOT NULL
+        END
+        """;
+
     // A cell fits when its typed value is not empty. Blank text and missing-value markers that do
     // not fit are empty by intent; only markers are counted, since a blank cell was already empty.
     private static string StagedFitSql(AppendTables tables) => $"""
@@ -120,14 +131,7 @@ internal static class ImportAppendColumnFit
         ),
         cells AS (
             SELECT typed.name, typed.pg_type, staged.id, staged.properties, cell.value AS cell,
-                   CASE typed.pg_type
-                       WHEN 'bigint' THEN honua.import_typed_bigint(staged.properties, typed.name) IS NOT NULL
-                       WHEN 'double precision' THEN honua.import_typed_double(staged.properties, typed.name) IS NOT NULL
-                       WHEN 'boolean' THEN honua.import_typed_boolean(staged.properties, typed.name) IS NOT NULL
-                       WHEN 'date' THEN honua.import_typed_date(staged.properties, typed.name) IS NOT NULL
-                       WHEN 'timestamp with time zone' THEN honua.import_typed_timestamptz(staged.properties, typed.name) IS NOT NULL
-                       ELSE honua.import_typed_text(staged.properties, typed.name) IS NOT NULL
-                   END AS fits,
+                   {CellFitsSql} AS fits,
                    CASE WHEN jsonb_typeof(cell.value) = 'string' THEN btrim(cell.value #>> ARRAY[]::text[], E' \t\r\n') END AS text_value
             FROM {Qualified(tables.Schema, tables.StagingTable)} AS staged
             CROSS JOIN LATERAL jsonb_each(staged.properties) AS cell(key, value)
