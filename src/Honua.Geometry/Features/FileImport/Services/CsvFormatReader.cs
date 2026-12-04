@@ -100,7 +100,7 @@ internal static class CsvFormatReader
             return null;
         }
 
-        var delimiter = DetectDelimiter(sampleRecords);
+        var delimiter = TakeDeclaredDelimiter(sampleRecords) ?? DetectDelimiter(sampleRecords);
         var headers = NormalizeHeaders(ParseCsvRecord(sampleRecords[0], delimiter));
         var mapping = BuildMapping(headers, options: null);
         if (!mapping.WktIndex.HasValue)
@@ -148,7 +148,8 @@ internal static class CsvFormatReader
         var wktReader = new WKTReader();
         var wkbReader = GeometryValueParser.CreateWkbReader();
         var sampleRecords = await ReadSampleRecordsAsync(lineReader, cancellationToken);
-        var delimiter = delimiterOverride ?? DetectDelimiter(sampleRecords);
+        var declaredDelimiter = TakeDeclaredDelimiter(sampleRecords);
+        var delimiter = delimiterOverride ?? declaredDelimiter ?? DetectDelimiter(sampleRecords);
         var dataRowNumber = 0;
         var geocodedRows = 0;
 
@@ -604,6 +605,20 @@ internal static class CsvFormatReader
         }
 
         return sampleRecords;
+    }
+
+    // Excel writes "sep=;" as the first line when the list separator is not a comma; it is not a header.
+    private static char? TakeDeclaredDelimiter(List<string> sampleRecords)
+    {
+        if (sampleRecords.Count == 0
+            || sampleRecords[0].TrimStart('\uFEFF').TrimEnd('\r', '\n') is not { Length: 5 } first
+            || !first.StartsWith("sep=", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        sampleRecords.RemoveAt(0);
+        return first[4];
     }
 
     private static char DetectDelimiter(List<string> sampleRecords)

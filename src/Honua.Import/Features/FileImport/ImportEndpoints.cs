@@ -229,6 +229,8 @@ internal static partial class ImportEndpoints
             [".kmz"] = "KMZ - Compressed KML format",
             [".wkt"] = "WKT - Well-Known Text format",
             [".csv"] = "CSV - Comma-separated values with lon/lat or WKT geometry columns",
+            [".tsv"] = "TSV - Tab-separated values, read as CSV",
+            [".txt"] = "Delimited text (Excel Text export), read as CSV",
             [".fgb"] = "FlatGeobuf - Compact binary geospatial format",
             [".gdb.zip"] = "Zipped File Geodatabase - compressed .gdb archive",
             [".parquet"] = "GeoParquet - Apache Parquet with WKB geometry encoding",

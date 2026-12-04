@@ -34,6 +34,8 @@ internal sealed class FileFormatDetectionService : IFileFormatDetectionService
             [".gpkg"] = SupportedFileFormat.GeoPackage,
             [".gpx"] = SupportedFileFormat.Gpx,
             [".csv"] = SupportedFileFormat.Csv,
+            [".tsv"] = SupportedFileFormat.Csv,
+            [".txt"] = SupportedFileFormat.Csv,
             [".parquet"] = SupportedFileFormat.GeoParquet,
             [".geoparquet"] = SupportedFileFormat.GeoParquet,
             [".fgb"] = SupportedFileFormat.FlatGeobuf
