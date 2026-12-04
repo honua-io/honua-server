@@ -224,6 +224,31 @@ public sealed class FeatureServerAppendTests
     }
 
     [UnitTest]
+    public async Task LoadAppendUpsertMatches_BooleanKeySpelledOneAndTrue_IsTheSameKey()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        using var document = JsonDocument.Parse("""[{"flag":1},{"flag":true}]""");
+        GeoServicesFeature[] incoming = [.. document.RootElement.EnumerateArray().Select(item => new GeoServicesFeature
+        {
+            Attributes = new Dictionary<string, object?> { ["flag"] = item.GetProperty("flag").Clone() }
+        })];
+        var resource = new MetadataV2Object
+        {
+            SchemaFields =
+            [
+                new MetadataV2Field { Name = "gid", Type = MetadataV2FieldType.BigInteger, SemanticRoles = ["id.primary"] },
+                new MetadataV2Field { Name = "flag", Type = MetadataV2FieldType.Boolean }
+            ]
+        };
+
+        var (matches, error) = await FeatureServerEndpoints.LoadAppendUpsertMatchesAsync(
+            reader, Substitute.For<IFilterExpressionService>(), resource, 4, incoming, "flag", CancellationToken.None);
+
+        matches.Should().BeNull();
+        error.Should().Contain("'true'").And.Contain("more than once");
+    }
+
+    [UnitTest]
     public async Task LoadAppendUpsertMatches_DateTimeEpoch_MatchesAStoredTimestamp()
     {
         const long epoch = 1_700_000_000_000;
