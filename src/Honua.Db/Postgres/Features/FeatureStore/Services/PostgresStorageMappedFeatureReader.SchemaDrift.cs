@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Data.Common;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Admin.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Db.Postgres.Features.Admin;
 using Microsoft.Extensions.Logging;
