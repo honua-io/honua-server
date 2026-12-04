@@ -1,0 +1,66 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Text.Json;
+using FluentAssertions;
+using Honua.Core.Features.Edit;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.TestKit.Attributes;
+
+namespace Honua.Core.Tests.Features.Edit;
+
+public sealed class UpdateEchoesTests
+{
+    private const string StoredUuid = "6f1c2a4e-1d2b-4c3a-9e8f-0a1b2c3d4e5f";
+
+    private static readonly MetadataV2Object Resource = new()
+    {
+        Metadata = new() { Id = "items", Name = "items" },
+        Type = MetadataV2ObjectType.FeatureDataset,
+        Editing = new() { GlobalIdField = "gid", EditorField = "editor" },
+        SchemaFields =
+        [
+            new MetadataV2Field { Name = "gid", Type = MetadataV2FieldType.String },
+            new MetadataV2Field { Name = "code", Type = MetadataV2FieldType.String, Editable = false },
+            new MetadataV2Field { Name = "count", Type = MetadataV2FieldType.Integer, Editable = false },
+            new MetadataV2Field { Name = "shape_info", Type = MetadataV2FieldType.Json, Editable = false },
+            new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String },
+        ],
+    };
+
+    private static readonly Dictionary<string, object?> Stored = new()
+    {
+        ["gid"] = StoredUuid,
+        ["code"] = StoredUuid,
+        ["count"] = 5L,
+        ["shape_info"] = JsonSerializer.Deserialize<JsonElement>("""{"a":[1,2]}"""),
+        ["name"] = "north",
+    };
+
+    [UnitTest]
+    public void Omit_DropsTrackingValuesAndUnchangedReadOnlyEchoes_KeepsEditableValues()
+    {
+        var submitted = new Dictionary<string, object?>
+        {
+            ["editor"] = "someone",
+            ["GID"] = StoredUuid.ToUpperInvariant(),
+            ["count"] = 5,
+            ["name"] = "north",
+        };
+
+        UpdateEchoes.Omit(Resource, submitted, Stored).Keys.Should().Equal("name");
+    }
+
+    [UnitTest]
+    public void Omit_KeepsChangedReadOnlyValuesForValidation()
+    {
+        var submitted = new Dictionary<string, object?>
+        {
+            ["code"] = StoredUuid.ToUpperInvariant(),
+            ["count"] = 6,
+            ["shape_info"] = JsonSerializer.Deserialize<JsonElement>("""{"a":[1,2]}"""),
+        };
+
+        UpdateEchoes.Omit(Resource, submitted, Stored).Keys.Should().BeEquivalentTo(["code", "count", "shape_info"]);
+    }
+}

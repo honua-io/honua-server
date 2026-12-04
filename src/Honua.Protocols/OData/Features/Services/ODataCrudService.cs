@@ -200,7 +200,9 @@ internal sealed partial class ODataCrudService
             var createdId = editResult.Result?.CreateResults.FirstOrDefault(result => result.IsSuccess).ObjectId;
             if (!createdId.HasValue)
             {
-                return ODataCrudResult<Dictionary<string, object?>>.Error("An error occurred creating the feature");
+                return FirstFailedRow(editResult.Result?.CreateResults) is { } failedCreate
+                    ? FromFailedRow<Dictionary<string, object?>>(failedCreate, "An error occurred creating the feature")
+                    : ODataCrudResult<Dictionary<string, object?>>.Error("An error occurred creating the feature");
             }
 
             Feature? reloaded = null;
@@ -352,10 +354,11 @@ internal sealed partial class ODataCrudService
             var mergedAttributes = replace
                 ? new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, object?>(existingFeatureValue.Attributes, StringComparer.OrdinalIgnoreCase);
-            if (payload.Attributes.Count > 0)
+            var submittedAttributes = UpdateEchoes.Omit(resource, payload.Attributes, existingFeatureValue.Attributes);
+            if (submittedAttributes.Count > 0)
             {
                 var attributesResult = resource.ValidateAttributesV2(
-                    payload.Attributes,
+                    submittedAttributes,
                     ValidationExtensions.AttributeValidationMode.Strict,
                     isUpdate: true);
                 if (!attributesResult.IsValid)
@@ -419,6 +422,11 @@ internal sealed partial class ODataCrudService
 
                 return ODataCrudResult<Dictionary<string, object?>>.Conflict(
                     "The feature changed during the update. Read the current resource and retry the update.");
+            }
+
+            if (FirstFailedRow(editResult.Result?.UpdateResults) is { } failedUpdate)
+            {
+                return FromFailedRow<Dictionary<string, object?>>(failedUpdate, "An error occurred updating the feature");
             }
 
             var result = await reader.GetAsync(storageLayerId, objectId, cancellationToken);
@@ -549,7 +557,9 @@ internal sealed partial class ODataCrudService
             var deleted = editResult.Result?.DeleteResults.Any(result => result.IsSuccess) == true;
             if (!deleted)
             {
-                return ODataCrudResult<object>.NotFound($"Feature {objectId} not found in layer {layerId}");
+                return FirstFailedRow(editResult.Result?.DeleteResults) is { } failedDelete
+                    ? FromFailedRow<object>(failedDelete, "An error occurred deleting the feature")
+                    : ODataCrudResult<object>.NotFound($"Feature {objectId} not found in layer {layerId}");
             }
 
             return ODataCrudResult<object>.NoContent(existingFeature.Value);
@@ -680,6 +690,28 @@ internal sealed partial class ODataCrudService
             conversion.Metadata);
     }
 
+    // UnifiedEditResult.IsSuccess means the edit reached the writer; each row says whether it was applied.
+    private static EditOperationResult? FirstFailedRow(ImmutableArray<EditOperationResult>? rows)
+    {
+        foreach (var row in rows is { IsDefault: false } present ? present : [])
+        {
+            if (!row.IsSuccess)
+            {
+                return row;
+            }
+        }
+
+        return null;
+    }
+
+    private static ODataCrudResult<T> FromFailedRow<T>(EditOperationResult row, string serverFailureMessage)
+    {
+        var status = EditOperationFailureStatus.Of(row);
+        return EditOperationFailureStatus.IsServerFailure(status)
+            ? ODataCrudResult<T>.Error(serverFailureMessage)
+            : ODataCrudResult<T>.Failed(status, row.ErrorMessage ?? serverFailureMessage);
+    }
+
     private static ODataCrudResult<T> FromEditFailure<T>(UnifiedEditResult editResult, string fallback)
     {
         var message = editResult.ErrorMessage ?? fallback;
@@ -766,6 +798,9 @@ internal sealed record ODataCrudResult<T>
 
     public static ODataCrudResult<T> Error(string message)
         => new() { IsSuccess = false, StatusCode = 500, ErrorMessage = message };
+
+    public static ODataCrudResult<T> Failed(int statusCode, string message)
+        => new() { IsSuccess = false, StatusCode = statusCode, ErrorMessage = message };
 }
 
 internal sealed record GeometryProcessingResult
