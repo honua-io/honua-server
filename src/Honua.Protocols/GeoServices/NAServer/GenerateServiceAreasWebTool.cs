@@ -121,13 +121,13 @@ internal static class GenerateServiceAreasWebTool
             {
                 ["results"] = new JsonArray
                 {
-                    new JsonObject
+                    (JsonNode)new JsonObject
                     {
                         ["paramName"] = "Service_Areas",
                         ["dataType"] = "GPFeatureRecordSetLayer",
                         ["value"] = polygons,
                     },
-                    new JsonObject
+                    (JsonNode)new JsonObject
                     {
                         ["paramName"] = "Solve_Succeeded",
                         ["dataType"] = "GPBoolean",
