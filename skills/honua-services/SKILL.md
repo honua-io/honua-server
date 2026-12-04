@@ -1,11 +1,13 @@
 ---
 {
   "name": "honua-services",
-  "description": "Use when importing a small dataset, publishing it as a Honua layer, and checking a filtered feature query."
+  "description": "Use for Python or .NET SDK queries of an existing public Honua layer, or for importing and publishing Honua layers. For JavaScript data discovery and queries, use connect-data instead."
 }
 ---
 
 # Import, publish, and query
+
+For an existing public layer, open a fresh anonymous SDK client. Match the requested layer title in the named service to its public index. In Python, use `honua_sdk.HonuaClient(base_url)`, find the index in `client.feature_server(service).metadata()["layers"]`, and read `objectIds` from `client.query_features(service, index, where=predicate, extra_params={"returnIdsOnly": "true"})`. In .NET, use a fresh `HonuaFeatureServerClient` with an anonymous `HttpClient` whose `BaseAddress` is the origin. Resolve the index with `GetServiceMetadataAsync(service)` and return the numeric IDs from `QueryIdsAsync(service, index, new FeatureServerQueryParams { Where = predicate })`. Check for truncation and duplicate IDs. For publishing, follow the steps below.
 
 Read the install `AGENTS.md`. Call serving MCP at `http://127.0.0.1:<HONUA_HTTP_PORT>/mcp` with a human-provisioned agent credential. Follow [agent key provisioning](https://honua.gitbook.io/honuaio/drive-honua-with-an-agent/honua-server/ai-agents-mcp#connect-a-client): the human creates the key outside the agent session, with `agent`, administrative read/write grants for this task, and data-read grants limited to the intended services. Use the install's protected credential channel without printing the key. Do not read bootstrap administrator or database passwords, create your own key, or use an unmarked administrator credential. If the credential is missing or lacks a required grant, stop and request that credential or grant from the human. If `tools/list` lacks `honua_ingest_dataset` and `honua_publish_service`, reconnect with `?view=configure`; discovery does not grant authority.
 
