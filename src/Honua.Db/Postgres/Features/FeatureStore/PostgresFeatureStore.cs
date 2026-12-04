@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -108,6 +109,8 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
 
     public FeatureProviderCapabilities Capabilities => FeatureProviderCapabilities.ReadWritePostgis;
 
+    internal ILayerSourceChangeLog? SourceChangeLog { get; init; }
+
     public IFeatureReader Reader => this;
 
     public IFeatureWriter Writer => this;
@@ -138,7 +141,10 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
             _disableJitForSourceSpatialCounts,
             preferSerialSourceSpatialCounts: _preferSerialSourceSpatialCounts,
             secretReferenceResolver: _secretReferenceResolver,
-            resolvedConnectionStringValidator: _resolvedConnectionStringValidator);
+            resolvedConnectionStringValidator: _resolvedConnectionStringValidator)
+        {
+            SourceChanges = SourceChangeLog is null ? null : new(SourceChangeLog, binding.StorageLayerId),
+        };
     }
 
     public ITileProvider CreateTileProviderForBinding(FeatureProviderBinding binding)

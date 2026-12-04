@@ -17,17 +17,6 @@ internal static class ExportLayerReader
     public const string UnsupportedProviderMessage =
         "This layer's data provider cannot stream an export. Query the layer through FeatureServer or OGC API Features instead.";
 
-    public static async Task<IFeatureReader?> ResolveSourceReaderAsync(
-        IServiceProvider services,
-        MetadataV2ServiceLayerTriple layer,
-        CancellationToken cancellationToken)
-    {
-        var router = services.GetService<FeatureProviderQueryRouter>();
-        return router is null
-            ? null
-            : await router.ResolveSourceReaderAsync(layer, FeatureProviderReadOperation.Query, cancellationToken).ConfigureAwait(false);
-    }
-
     // The readers an export of this layer uses: the layer's own when it lives outside the server's features
     // table, the server's store otherwise; null when the layer's provider cannot stream.
     public static async Task<ExportReaders?> ResolveReadersAsync(
@@ -35,7 +24,7 @@ internal static class ExportLayerReader
         MetadataV2ServiceLayerTriple layer,
         ExportReaders serverStore)
     {
-        return await ResolveSourceReaderAsync(httpContext.RequestServices, layer, httpContext.RequestAborted).ConfigureAwait(false) switch
+        return await LayerFeatureReaders.ResolveSourceAsync(httpContext.RequestServices, layer, httpContext.RequestAborted).ConfigureAwait(false) switch
         {
             null => serverStore,
             IStreamingFeatureStore stream and IFeatureReader reader => new ExportReaders(reader, stream),
@@ -67,7 +56,7 @@ internal static class ExportLayerReader
             throw new InvalidOperationException("The exported layer is no longer published with the same storage.");
         }
 
-        return await ResolveSourceReaderAsync(services, validation.Resource, cancellationToken).ConfigureAwait(false) switch
+        return await LayerFeatureReaders.ResolveSourceAsync(services, validation.Resource, cancellationToken).ConfigureAwait(false) switch
         {
             null => services.GetRequiredService<IStreamingFeatureStore>(),
             IStreamingFeatureStore stream => stream,

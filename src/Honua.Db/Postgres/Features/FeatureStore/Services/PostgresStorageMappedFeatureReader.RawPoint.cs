@@ -68,7 +68,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         return features;
     }
 
-    private static async Task AddRawPointsAsync(
+    private async Task AddRawPointsAsync(
         NpgsqlDataReader reader, List<RawGeoServicesFeature> features, CancellationToken cancellationToken)
     {
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -140,9 +140,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         return $"to_jsonb({ResolveColumnExpression(name, sql)})::text";
     }
 
-    private static RawGeoServicesFeature ReadRawPoint(NpgsqlDataReader reader)
+    private RawGeoServicesFeature ReadRawPoint(NpgsqlDataReader reader)
     {
-        var id = reader.GetInt64(0);
+        var id = ReadKey(reader);
         var publicIdJson = reader.IsDBNull(1) ? null : reader.GetString(1);
         var attributesJson = reader.IsDBNull(2) ? null : reader.GetString(2);
         double? x = reader.IsDBNull(3) ? null : reader.GetDouble(3);

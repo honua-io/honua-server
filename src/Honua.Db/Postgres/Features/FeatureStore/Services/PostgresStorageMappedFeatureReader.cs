@@ -301,7 +301,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            yield return reader.GetInt64(0);
+            yield return ReadKey(reader);
         }
     }
 
@@ -1726,7 +1726,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
     private Feature ReadFeature(NpgsqlDataReader reader, MappedFeatureRowContext context)
     {
-        var id = reader.GetInt64(0);
+        var id = ReadKey(reader);
         var geometry = reader.IsDBNull(1) ? null : reader.GetFieldValue<byte[]>(1);
         var attributesDictionary = _dictionaryPool.Get();
 
