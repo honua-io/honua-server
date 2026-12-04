@@ -2012,6 +2012,15 @@ internal sealed partial class FeatureServerEditsHandler(
         var contingentBatch = editEvent == AttributeRuleEditEvent.Insert
             ? FeatureEditBatch.Create(creates: [edited])
             : FeatureEditBatch.Create(updates: [edited]);
+        var dimensionRejections = feature.Geometry is null
+            ? []
+            : FeatureEditGate.ValidateGeometryDimensions(resource, contingentBatch);
+        if (dimensionRejections.Count > 0)
+        {
+            throw new ArgumentException(
+                SanitizeEditErrorMessage(dimensionRejections[0].Message, "The geometry must include z."));
+        }
+
         var contingentRejections = FeatureEditGate.ValidateContingentValues(resource, contingentBatch);
         if (contingentRejections.Count > 0)
         {

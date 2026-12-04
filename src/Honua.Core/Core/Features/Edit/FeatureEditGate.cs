@@ -58,8 +58,10 @@ public static partial class FeatureEditGate
         IReadOnlyList<FeatureEditHookRejection> rejected =
         [
             .. check.Rejections,
-            .. ValidateContingentValues(check.Resource, batch, check.EffectiveAttributes)
-                .Where(rejection => !check.Rejections.Any(prior => prior.Kind == rejection.Kind && prior.Index == rejection.Index)),
+            .. ValidateGeometryDimensions(check.Resource, batch)
+                .Concat(ValidateContingentValues(check.Resource, batch, check.EffectiveAttributes))
+                .Where(rejection => !check.Rejections.Any(prior => prior.Kind == rejection.Kind && prior.Index == rejection.Index))
+                .DistinctBy(rejection => (rejection.Kind, rejection.Index)),
         ];
         if (!hooks.HasHooks || (rejected.Count > 0 && batch.RollbackOnFailure))
         {

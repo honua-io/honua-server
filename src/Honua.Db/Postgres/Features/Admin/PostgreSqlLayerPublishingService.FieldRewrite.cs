@@ -99,6 +99,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await ApplySourceDimensionsAsync(
+                request, new SourceGeometryColumn(connection, request.Schema, request.Table, geometryColumn), cancellationToken)
+            .ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
         await ReplaceLayerFieldRowsAsync(connection, transaction, layerId, fields, cancellationToken)

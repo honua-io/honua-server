@@ -365,6 +365,8 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         }
 
         var geometryType = string.IsNullOrWhiteSpace(geometryColumn) ? "None" : NormalizeGeometryType(geometryTypeRaw!);
+        await ApplySourceDimensionsAsync(request, new SourceGeometryColumn(connection, schema, table, geometryColumn), cancellationToken)
+            .ConfigureAwait(false);
 
         // A legacy client may request the single-part spelling for a source that
         // is physically constrained to its multi family. Publish the stored type.
@@ -489,6 +491,9 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 if (!isManagedStore && GeometryFamilyViewFor(validation, request.GeometryType) is { } familyView)
                 {
                     (effectiveTable, effectiveGeometryType) = await PrepareGeometryFamilyViewAsync(transaction, familyView, cancellationToken)
+                        .ConfigureAwait(false);
+                    await ApplySourceDimensionsAsync(
+                            request, new SourceGeometryColumn(connection, schema, effectiveTable, geometryColumn), cancellationToken)
                         .ConfigureAwait(false);
                 }
 
