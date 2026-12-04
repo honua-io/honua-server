@@ -230,7 +230,7 @@ internal sealed class PostgresGeometryOperationService(
         cmd.Parameters.Add(new NpgsqlParameter { Value = wkbs });
         cmd.Parameters.Add(new NpgsqlParameter { Value = srid });
 
-        var result = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        var result = await ExecuteOverlayAsync(cmd, ct).ConfigureAwait(false);
         return result as byte[] ?? throw new InvalidOperationException("PostGIS union returned null.");
     }
 
@@ -251,7 +251,7 @@ internal sealed class PostgresGeometryOperationService(
         cmd.Parameters.Add(new NpgsqlParameter { Value = intersectorWkb });
         cmd.Parameters.Add(new NpgsqlParameter { Value = srid });
 
-        var result = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        var result = await ExecuteOverlayAsync(cmd, ct).ConfigureAwait(false);
         return result as byte[] ?? throw new InvalidOperationException("PostGIS intersect returned null.");
     }
 
@@ -272,7 +272,7 @@ internal sealed class PostgresGeometryOperationService(
         cmd.Parameters.Add(new NpgsqlParameter { Value = clipEnvelopeWkb });
         cmd.Parameters.Add(new NpgsqlParameter { Value = srid });
 
-        var result = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        var result = await ExecuteOverlayAsync(cmd, ct).ConfigureAwait(false);
         return result as byte[] ?? throw new InvalidOperationException("PostGIS clip returned null.");
     }
 
@@ -293,8 +293,26 @@ internal sealed class PostgresGeometryOperationService(
         cmd.Parameters.Add(new NpgsqlParameter { Value = eraserWkb });
         cmd.Parameters.Add(new NpgsqlParameter { Value = srid });
 
-        var result = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        var result = await ExecuteOverlayAsync(cmd, ct).ConfigureAwait(false);
         return result as byte[] ?? throw new InvalidOperationException("PostGIS difference returned null.");
+    }
+
+    // GEOS cannot overlay an input that crosses itself, such as a bow-tie ring. That is a problem
+    // with the request, so it is reported as invalid input rather than as a server error.
+    private static async Task<object?> ExecuteOverlayAsync(DbCommand command, CancellationToken ct)
+    {
+        try
+        {
+            return await command.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        }
+        catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.InternalError
+            && exception.MessageText.Contains("TopologyException", StringComparison.Ordinal))
+        {
+            throw new ArgumentException(
+                "An input geometry is not valid for this operation: a ring crosses itself or another ring. "
+                + "Repair or simplify it first.",
+                exception);
+        }
     }
 
     public async Task<double> AreaAsync(byte[] wkb, int srid, CancellationToken ct = default)
