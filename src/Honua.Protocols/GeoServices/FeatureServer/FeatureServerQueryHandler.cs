@@ -183,10 +183,13 @@ internal sealed partial class FeatureServerQueryHandler(
                 $"Layer {layerId} is not bound to feature storage."));
         }
 
+        // Queries read the caller's view of the layer: a masked field is treated like a hidden one everywhere below.
+        var callerResource = await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource, cancellationToken)
+            .ConfigureAwait(false);
         return (new QueryLayerContext(
             service,
             publication,
-            resource,
+            callerResource,
             publication.LayerIndex ?? layerId,
             storageLayerId.Value), null);
     }
@@ -695,13 +698,6 @@ internal sealed partial class FeatureServerQueryHandler(
                     }
 
                     groupByFields = parsedGroupBy;
-                }
-
-                var statisticsAccessError = await ValidateStatisticsFieldAccessAsync(
-                    context, queryLayer.Resource, statisticsDefs, groupByFields, cancellationToken).ConfigureAwait(false);
-                if (statisticsAccessError != null)
-                {
-                    return StandardErrorHelpers.CreateBadRequest(context, "Invalid statistics fields", [statisticsAccessError]);
                 }
 
                 ImmutableArray<HavingCondition>? havingConditions = null;
@@ -2019,13 +2015,6 @@ internal sealed partial class FeatureServerQueryHandler(
                 groupByFields = parsedGroupBy;
             }
 
-            var statisticsAccessError = await ValidateStatisticsFieldAccessAsync(
-                context, queryLayer.Resource, statisticsDefs, groupByFields, cancellationToken).ConfigureAwait(false);
-            if (statisticsAccessError != null)
-            {
-                throw new ArgumentException(statisticsAccessError);
-            }
-
             ImmutableArray<HavingCondition>? havingConditions = null;
             if (!string.IsNullOrWhiteSpace(validatedParams.Having))
             {
@@ -2814,29 +2803,6 @@ internal sealed partial class FeatureServerQueryHandler(
         return false;
     }
 
-    private static async Task<string?> ValidateStatisticsFieldAccessAsync(
-        HttpContext context,
-        MetadataV2Object resource,
-        ImmutableArray<StatisticDefinition> statistics,
-        ImmutableArray<string>? groupByFields,
-        CancellationToken cancellationToken)
-    {
-        // Hidden fields are absent from public query fields. Apply the same boundary
-        // to aggregates, and resolve request-scoped masks before emitting alias schema.
-        var unavailableFields = resource.SchemaFields.Where(field => field.Hidden)
-            .Select(field => field.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var maskSource = context.RequestServices.GetService<IFieldMaskSource>();
-        if (maskSource != null)
-        {
-            unavailableFields.UnionWith(await maskSource.ResolveAsync(resource, cancellationToken).ConfigureAwait(false));
-        }
-
-        var unavailable = statistics.Select(statistic => statistic.OnStatisticField)
-            .Concat(groupByFields ?? ImmutableArray<string>.Empty)
-            .FirstOrDefault(unavailableFields.Contains);
-        return unavailable == null ? null : $"Field '{unavailable}' is not available for statistics.";
-    }
-
     internal static QueryResponse BuildStatisticsResponse(
         MetadataV2Object resource,
         ImmutableArray<StatisticDefinition> statistics,
@@ -2948,10 +2914,10 @@ internal sealed partial class FeatureServerQueryHandler(
 
             var defs = new List<StatisticDefinition>();
             var fieldNames = new HashSet<string>(
-                resource.SchemaFields.Select(f => f.Name),
+                resource.VisibleSchemaFields().Select(f => f.Name),
                 StringComparer.OrdinalIgnoreCase);
             var fieldTypes = new Dictionary<string, MetadataV2FieldType>(StringComparer.OrdinalIgnoreCase);
-            foreach (var schemaField in resource.SchemaFields)
+            foreach (var schemaField in resource.VisibleSchemaFields())
             {
                 fieldTypes[schemaField.Name] = schemaField.Type;
             }
@@ -3077,7 +3043,7 @@ internal sealed partial class FeatureServerQueryHandler(
         conditions = default;
 
         var fieldTypes = new Dictionary<string, MetadataV2FieldType>(StringComparer.OrdinalIgnoreCase);
-        foreach (var field in resource.SchemaFields)
+        foreach (var field in resource.VisibleSchemaFields())
         {
             fieldTypes[field.Name] = field.Type;
         }
@@ -3368,7 +3334,7 @@ internal sealed partial class FeatureServerQueryHandler(
         }
 
         var fieldNames = new HashSet<string>(
-            resource.SchemaFields.Select(f => f.Name),
+            resource.VisibleSchemaFields().Select(f => f.Name),
             StringComparer.OrdinalIgnoreCase)
         {
             objectIdFieldName

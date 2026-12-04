@@ -300,7 +300,6 @@ internal static partial class FeatureServerEndpoints
                 new RelationshipAccessContext
                 {
                     Service = service,
-                    Resource = resource,
                     SchemaResource = schemaResource,
                     Snapshot = snapshot
                 },
@@ -375,7 +374,6 @@ internal static partial class FeatureServerEndpoints
     private sealed class RelationshipAccessContext
     {
         internal required MetadataV2Service Service { get; init; }
-        internal required MetadataV2Object Resource { get; init; }
         internal required MetadataV2Object SchemaResource { get; init; }
         internal required MetadataV2GraphSnapshot Snapshot { get; init; }
     }
@@ -470,7 +468,7 @@ internal static partial class FeatureServerEndpoints
             RelationshipAccessContext input,
             CancellationToken cancellationToken)
     {
-        if (input.Resource.Relationships.Count == 0)
+        if (input.SchemaResource.Relationships.Count == 0)
         {
             return (input.SchemaResource, Array.Empty<string>());
         }
@@ -483,9 +481,9 @@ internal static partial class FeatureServerEndpoints
             .Select(pair => pair.Resource.Metadata.Id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        var filtered = new List<MetadataV2Relationship>(input.Resource.Relationships.Count);
-        var relatedIds = new List<string>(input.Resource.Relationships.Count);
-        foreach (var relationship in input.Resource.Relationships)
+        var filtered = new List<MetadataV2Relationship>(input.SchemaResource.Relationships.Count);
+        var relatedIds = new List<string>(input.SchemaResource.Relationships.Count);
+        foreach (var relationship in input.SchemaResource.Relationships)
         {
             if (accessibleResources.Contains(relationship.RelatedResourceId))
             {

@@ -306,7 +306,9 @@ internal static class CollectionEndpoints
             var escapedCollectionId = Uri.EscapeDataString(collectionId);
             var queryablesId = $"{baseUrl}/stac/collections/{escapedCollectionId}/queryables";
 
-            var schema = BuildCollectionQueryablesSchema(resolved.Value.Resource, queryablesId);
+            var callerResource = await Honua.Infrastructure.Authentication.CallerVisibleSchema
+                .HideMaskedFieldsAsync(context, resolved.Value.Resource, cancellationToken).ConfigureAwait(false);
+            var schema = BuildCollectionQueryablesSchema(callerResource, queryablesId);
 
             return Results.Json(schema, StacJsonContext.Default.QueryablesSchema, MediaTypes.SchemaJson);
         }
