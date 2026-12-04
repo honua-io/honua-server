@@ -249,7 +249,7 @@ internal static partial class SensorThingsEndpoints
             foreach (var entity in page.Entities.Take(plan.Options.Top))
             {
                 var shaped = await ShapeEntityAsync(context, store, translator, resource.Set, entity, plan, 0, budget).ConfigureAwait(false);
-                valueArray.Add(resource.Reference ? new JsonObject { ["@iot.selfLink"] = $"{StaBase(context)}/{resource.Set}({entity.GetProperty("@iot.id").GetInt64().ToString(CultureInfo.InvariantCulture)})" } : shaped);
+                valueArray.Add(resource.Reference ? (JsonNode)new JsonObject { ["@iot.selfLink"] = $"{StaBase(context)}/{resource.Set}({entity.GetProperty("@iot.id").GetInt64().ToString(CultureInfo.InvariantCulture)})" } : shaped);
             }
             var result = new JsonObject { ["value"] = valueArray };
             if (plan.Options.Count) result["@iot.count"] = page.Count;
@@ -304,7 +304,7 @@ internal static partial class SensorThingsEndpoints
                 var relatedEntities = page.Entities.Take(expansion.Top).ToArray();
                 budget.ChargeEntities(relatedEntities.Length);
                 var nested = new JsonArray();
-                foreach (var related in relatedEntities) nested.Add(await ShapeEntityAsync(context, store, translator, relationship.Target, related, nestedPlan, depth + 1, budget).ConfigureAwait(false));
+                foreach (var related in relatedEntities) nested.Add((JsonNode)await ShapeEntityAsync(context, store, translator, relationship.Target, related, nestedPlan, depth + 1, budget).ConfigureAwait(false));
                 result[expansion.Navigation] = nested;
                 if (expansion.Count) result[$"{expansion.Navigation}@iot.count"] = page.Count;
                 if (page.Entities.Count > expansion.Top && expansion.Top > 0)

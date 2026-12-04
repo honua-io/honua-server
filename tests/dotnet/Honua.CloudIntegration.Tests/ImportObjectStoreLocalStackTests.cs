@@ -12,6 +12,7 @@ using Amazon.S3.Model;
 using Amazon.SecurityToken;
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
+using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Import.ObjectStore;
 using Honua.Core.Features.Infrastructure.Domain;
@@ -56,12 +57,9 @@ public sealed class ImportObjectStoreLocalStackTests : IClassFixture<ImportObjec
         Assert.Equal(1, reader.Opens);
         Assert.NotNull(admission.Request);
         Assert.Null(admission.Request.ObjectStoreUri);
-        Assert.True(admission.DisposeStream);
+        Assert.True(admission.DeleteLocalFile);
         Assert.False(string.IsNullOrWhiteSpace(admission.ETag));
-        using var body = admission.Request.FileStream;
-        Assert.NotNull(body);
-        using var text = new StreamReader(body, Encoding.UTF8);
-        Assert.Equal(Payload, await text.ReadToEndAsync());
+        Assert.Equal(Payload, await ReadStagedAsync(admission));
     }
 
     [SkippableFact]
@@ -170,8 +168,21 @@ public sealed class ImportObjectStoreLocalStackTests : IClassFixture<ImportObjec
         Assert.Equal(ObjectStorageResolveFailure.InvalidKey, outside.Failure);
         Assert.Null(admission.Problem);
         Assert.Equal(connection.Id.ToString(), admission.AuditConnectionId);
-        using var text = new StreamReader(admission.Request!.FileStream!, Encoding.UTF8);
-        Assert.Equal(Payload, await text.ReadToEndAsync());
+        Assert.Equal(Payload, await ReadStagedAsync(admission));
+    }
+
+    // A synchronous object is staged to a private file; the caller deletes it after the import.
+    private static async Task<string> ReadStagedAsync(ImportObjectStoreCoordinator.Admission admission)
+    {
+        var path = admission.Request!.LocalFilePath!;
+        try
+        {
+            return await File.ReadAllTextAsync(path, Encoding.UTF8);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     private static async Task<ImportObjectStoreCoordinator.Admission> EvaluateAsync(
@@ -190,7 +201,7 @@ public sealed class ImportObjectStoreLocalStackTests : IClassFixture<ImportObjec
                 Limits = limits,
                 Reader = reader,
                 CanAcceptBackground = true,
-                FormatSupported = static name => name.EndsWith(".geojson", StringComparison.OrdinalIgnoreCase),
+                DetectFormat = static name => name.EndsWith(".geojson", StringComparison.OrdinalIgnoreCase) ? SupportedFileFormat.GeoJson : null,
             },
             CancellationToken.None);
 

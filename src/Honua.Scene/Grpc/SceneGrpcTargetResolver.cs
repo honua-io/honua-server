@@ -65,7 +65,7 @@ internal static class SceneGrpcTargetResolver
             RawUri = GetFirstNonEmpty(configuration?[TargetUriConfigKey], configuration?[TargetUriEnvKey], Environment.GetEnvironmentVariable(TargetUriEnvKey)),
             RawProfile = GetFirstNonEmpty(configuration?[TransportProfileConfigKey], configuration?[TransportProfileEnvKey], Environment.GetEnvironmentVariable(TransportProfileEnvKey))
                 ?? GrpcProfileWireValue,
-            ExplicitTls = configuration?.GetValue<bool?>(TlsRequiredConfigKey),
+            ExplicitTls = ReadOptionalBool(configuration, TlsRequiredConfigKey),
         };
 
         AppendIfValid(primaryCandidate, seen, results);
@@ -74,7 +74,7 @@ internal static class SceneGrpcTargetResolver
         {
             RawUri = GetFirstNonEmpty(configuration?[WebTargetUriConfigKey], configuration?[WebTargetUriEnvKey], Environment.GetEnvironmentVariable(WebTargetUriEnvKey)),
             RawProfile = GrpcWebProfileWireValue,
-            ExplicitTls = configuration?.GetValue<bool?>(WebTlsRequiredConfigKey),
+            ExplicitTls = ReadOptionalBool(configuration, WebTlsRequiredConfigKey),
         };
 
         AppendIfValid(webCandidate, seen, results);
@@ -262,6 +262,9 @@ internal static class SceneGrpcTargetResolver
 
         return absolutePath.TrimEnd('/');
     }
+
+    private static bool? ReadOptionalBool(IConfiguration? configuration, string key)
+        => configuration is null ? null : configuration.GetValue<bool?>(key);
 
     private static string? GetFirstNonEmpty(string? first, string? second, string? third)
     {

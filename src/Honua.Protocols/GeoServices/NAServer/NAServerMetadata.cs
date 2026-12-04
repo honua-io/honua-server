@@ -81,7 +81,7 @@ internal static class NAServerMetadata
                 // JsonValue.Create(string) writes the primitive directly; the generic
                 // Add<T> would route through the serializer, which the published
                 // (reflection-free) host cannot satisfy for System.String.
-                names.Add(JsonValue.Create(layer.Name));
+                names.Add((JsonNode?)JsonValue.Create(layer.Name));
             }
 
             document[layer.ServiceCollection] = names;
@@ -229,28 +229,24 @@ internal static class NAServerMetadata
         }
 
         var isTravelModes = taskName.Equals(GetTravelModesTask, StringComparison.OrdinalIgnoreCase);
-        var parameters = new JsonArray();
-        if (!isTravelModes)
-        {
-            parameters.Add(Parameter("serviceName", "GPString", "Service Name",
-                "The network analysis service the tool belongs to, for example asyncRoute or asyncServiceArea.",
-                "esriGPParameterDirectionInput", "esriGPParameterTypeRequired", "asyncRoute"));
-            parameters.Add(Parameter("toolName", "GPString", "Tool Name",
-                "The tool whose limits and network description are requested, for example FindRoutes or GenerateServiceAreas.",
-                "esriGPParameterDirectionInput", "esriGPParameterTypeRequired", "FindRoutes"));
-            parameters.Add(Parameter("toolInfo", "GPString", "Tool Info",
-                "JSON describing the network dataset behind the tool and the service limits that apply to it.",
-                "esriGPParameterDirectionOutput", "esriGPParameterTypeDerived", null));
-        }
-        else
-        {
-            parameters.Add(Parameter("supportedTravelModes", "GPRecordSet", "Supported Travel Modes",
-                "One record per travel mode the routing service accepts; TravelMode holds the mode's JSON settings.",
-                "esriGPParameterDirectionOutput", "esriGPParameterTypeDerived", null));
-            parameters.Add(Parameter("defaultTravelMode", "GPString", "Default Travel Mode",
-                "The TravelModeId a client should select when the user has not chosen one.",
-                "esriGPParameterDirectionOutput", "esriGPParameterTypeDerived", null));
-        }
+        var parameters = isTravelModes
+            ? new JsonArray(
+                Parameter("supportedTravelModes", "GPRecordSet", "Supported Travel Modes",
+                    "One record per travel mode the routing service accepts; TravelMode holds the mode's JSON settings.",
+                    "esriGPParameterDirectionOutput", "esriGPParameterTypeDerived", null),
+                Parameter("defaultTravelMode", "GPString", "Default Travel Mode",
+                    "The TravelModeId a client should select when the user has not chosen one.",
+                    "esriGPParameterDirectionOutput", "esriGPParameterTypeDerived", null))
+            : new JsonArray(
+                Parameter("serviceName", "GPString", "Service Name",
+                    "The network analysis service the tool belongs to, for example asyncRoute or asyncServiceArea.",
+                    "esriGPParameterDirectionInput", "esriGPParameterTypeRequired", "asyncRoute"),
+                Parameter("toolName", "GPString", "Tool Name",
+                    "The tool whose limits and network description are requested, for example FindRoutes or GenerateServiceAreas.",
+                    "esriGPParameterDirectionInput", "esriGPParameterTypeRequired", "FindRoutes"),
+                Parameter("toolInfo", "GPString", "Tool Info",
+                    "JSON describing the network dataset behind the tool and the service limits that apply to it.",
+                    "esriGPParameterDirectionOutput", "esriGPParameterTypeDerived", null));
 
         return new JsonObject
         {
@@ -274,7 +270,7 @@ internal static class NAServerMetadata
         foreach (var name in capabilities.SupportedTravelModes)
         {
             var mode = BuildTravelMode(name, dataset);
-            features.Add(new JsonObject
+            features.Add((JsonNode)new JsonObject
             {
                 ["attributes"] = new JsonObject
                 {
@@ -596,8 +592,7 @@ internal static class NAServerMetadata
 
     private static JsonObject BuildFindRoutesTaskInfo()
     {
-        var parameters = new JsonArray
-        {
+        var parameters = new JsonArray(
             Parameter("Stops", "GPFeatureRecordSetLayer", "Stops",
                 "The locations to visit in input order. Two or more are required.",
                 "esriGPParameterDirectionInput", "esriGPParameterTypeRequired", null),
@@ -616,8 +611,7 @@ internal static class NAServerMetadata
                 "esriGPParameterDirectionOutput", "esriGPParameterTypeDerived", null),
             Parameter("Solve_Succeeded", "GPBoolean", "Solve Succeeded",
                 "Whether the solve produced a route.",
-                "esriGPParameterDirectionOutput", "esriGPParameterTypeDerived", null),
-        };
+                "esriGPParameterDirectionOutput", "esriGPParameterTypeDerived", null));
 
         parameters[1]!["choiceList"] = new JsonArray("Minutes");
         parameters[3]!["defaultValue"] = false;
@@ -643,16 +637,14 @@ internal static class NAServerMetadata
 
     private static JsonObject BuildGenerateServiceAreasTaskInfo()
     {
-        var parameters = new JsonArray
-        {
+        var parameters = new JsonArray(
             Parameter("Facilities", "GPFeatureRecordSetLayer", "Facilities", "Facility points in input order. FacilityID is the zero-based input index; input ObjectID is retained as FacilityOID and Name prefixes polygon names. Other nondefault facility settings are unsupported.", "esriGPParameterDirectionInput", "esriGPParameterTypeRequired", null),
             Parameter("Break_Values", "GPString", "Break Values", "Positive minute cutoffs separated by spaces, commas or semicolons.", "esriGPParameterDirectionInput", "esriGPParameterTypeRequired", "5 10 15"),
             Parameter("Break_Units", "GPString", "Break Units", "Only Minutes is supported.", "esriGPParameterDirectionInput", "esriGPParameterTypeOptional", "Minutes"),
             Parameter("Travel_Direction", "GPString", "Travel Direction", "Travel away from or towards facilities, subject to provider capabilities.", "esriGPParameterDirectionInput", "esriGPParameterTypeOptional", "Away From Facility"),
             Parameter("Travel_Mode", "GPString", "Travel Mode", "A supported provider travel mode; empty uses the provider default.", "esriGPParameterDirectionInput", "esriGPParameterTypeOptional", null),
             Parameter("Service_Areas", "GPFeatureRecordSetLayer", "Service Areas", "Canonical polygons with FacilityID and FromBreak/ToBreak in minutes.", "esriGPParameterDirectionOutput", "esriGPParameterTypeDerived", null),
-            Parameter("Solve_Succeeded", "GPBoolean", "Solve Succeeded", "Whether the solve produced service-area polygons.", "esriGPParameterDirectionOutput", "esriGPParameterTypeDerived", null),
-        };
+            Parameter("Solve_Succeeded", "GPBoolean", "Solve Succeeded", "Whether the solve produced service-area polygons.", "esriGPParameterDirectionOutput", "esriGPParameterTypeDerived", null));
         parameters[0]!["defaultValue"] = new JsonObject
         {
             ["geometryType"] = "esriGeometryPoint",

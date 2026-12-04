@@ -7,6 +7,7 @@ using Honua.Core.Features.Infrastructure.Domain;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace Honua.FileStorage;
 
@@ -26,7 +27,6 @@ public static class GeoprocessingOutputStagingServiceCollectionExtensions
         services
             .AddOptions<GeoprocessingOutputStagingOptions>()
             .Bind(section)
-            .ValidateDataAnnotations()
             .Validate(
                 options => !options.Enabled || IsKnownProvider(options.Provider),
                 "Geoprocessing:OutputStaging:Provider must be 'local' or 'object-storage'.")
@@ -51,6 +51,7 @@ public static class GeoprocessingOutputStagingServiceCollectionExtensions
                     && options.ReadLeaseDuration <= TimeSpan.FromDays(1),
                 "Geoprocessing:OutputStaging:ReadLeaseDuration must be greater than zero and no more than one day.")
             .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<GeoprocessingOutputStagingOptions>, GeoprocessingOutputStagingOptionsValidator>();
 
         if (!section.GetValue<bool>(nameof(GeoprocessingOutputStagingOptions.Enabled)))
         {
@@ -107,3 +108,6 @@ public static class GeoprocessingOutputStagingServiceCollectionExtensions
         => storageKeyPrefix.Value.Length == 0
             || keyPrefix.Trim('/').StartsWith(storageKeyPrefix.Value + "/", StringComparison.Ordinal);
 }
+
+[OptionsValidator]
+internal sealed partial class GeoprocessingOutputStagingOptionsValidator : IValidateOptions<GeoprocessingOutputStagingOptions>;

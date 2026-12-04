@@ -115,7 +115,7 @@ internal sealed record PostgresSchemaConfiguration(
         IReadOnlyList<string> operationalSchemas = [DefaultOperationalSchema, .. OperationalSchemas];
         if (!ImportTargetSchemaPolicy.IsAllowed(schema, operationalSchemas, MetadataSchemas))
         {
-            throw new ArgumentException(ImportTargetSchemaPolicy.NotOperationalSchemaMessage, parameterName);
+            throw new ImportTargetSchemaRefusedException(parameterName);
         }
 
         var candidate = schema.Trim();
