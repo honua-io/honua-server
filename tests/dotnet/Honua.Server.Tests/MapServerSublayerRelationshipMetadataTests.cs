@@ -92,7 +92,7 @@ public sealed class MapServerSublayerRelationshipMetadataTests : IAsyncLifetime
     private void MoveFirstRelatedLayerBehindANamedPrimaryPublication()
     {
         var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
-        var firstRelated = graph.Publications.Single(publication => publication.Metadata.Id == "pub-layer-1");
+        var firstRelated = graph.Publications.Single(publication => publication.Metadata.Id == "pub-map-1");
         var moved = firstRelated with
         {
             Identifier = new MetadataV2LayerIdentifier { Value = "5", IsNumeric = true },
@@ -100,7 +100,7 @@ public sealed class MapServerSublayerRelationshipMetadataTests : IAsyncLifetime
         };
         var namedPrimary = firstRelated with
         {
-            Metadata = firstRelated.Metadata with { Id = "pub-layer-1-named" },
+            Metadata = firstRelated.Metadata with { Id = "pub-map-1-named" },
             Identifier = new MetadataV2LayerIdentifier { Value = "related", IsNumeric = false },
             LayerIndex = null,
             IsPrimary = true,
