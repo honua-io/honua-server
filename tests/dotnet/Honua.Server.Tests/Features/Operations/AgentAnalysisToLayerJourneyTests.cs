@@ -144,16 +144,34 @@ public sealed class AgentAnalysisToLayerJourneyTests
         using var agent = await HumanApprovedOperation.CreateAgentClientAsync(host.Fixture);
         var mcp = new McpJsonRpcClient(agent);
         var jobId = await RunApprovedBufferAsync(host, mcp);
-        var publish = await mcp.CallToolAsync("honua_publish_result", JsonElement.Parse(
-            $$"""{"sourceId":"{{jobId}}","layerName":"Buffer","serviceName":"ceiling-buffer-{{Guid.NewGuid():N}}","connectionId":"{{host.CatalogConnection}}"}"""));
-        AgentJourneyAssertions.ShouldBeProposal(publish);
-        var proposalId = publish.GetProperty("proposalId").GetString()!;
+        var proposalId = await ProposePublishAsync(host, mcp, jobId);
         await host.LimitProposerAsync(proposalId, ["agent.tool-call", StagedImportOperation.ImportOperationId]);
         var importsBefore = await host.CountResultImportsAsync();
 
         await host.ApproveRefusedAsync(proposalId, "service.publish");
 
         (await host.CountResultImportsAsync()).Should().Be(importsBefore, "no result table is imported before the checks pass");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /mcp")]
+    [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    [SecurityTest]
+    public async Task PublishResult_ApprovedForAnAgentThatIsNotTheSourceJobsSubmitter_IsRefusedAndCopiesNothing()
+    {
+        await using var host = await AgentJourneyHost.StartAsync();
+        using var owner = await HumanApprovedOperation.CreateProposerClientAsync(host.Fixture);
+        var jobId = await host.SubmitOgcBufferAsync(owner, HonoluluPointWkb);
+        (await new McpJsonRpcClient(owner).WaitForJobAsync(jobId)).Should().Be("Succeeded");
+        using var agent = await HumanApprovedOperation.CreateAgentClientAsync(host.Fixture);
+        var proposalId = await ProposePublishAsync(host, new McpJsonRpcClient(agent), jobId);
+        var importsBefore = await host.CountResultImportsAsync();
+
+        await host.ApproveRefusedAsync(proposalId, jobId);
+
+        (await host.CountResultImportsAsync()).Should().Be(importsBefore, "the agent's access to the source job is re-established before anything is copied");
     }
 
     [IntegrationTest]
@@ -215,6 +233,14 @@ public sealed class AgentAnalysisToLayerJourneyTests
         var jobId = await mcp.ReadApprovedJobIdAsync(executeProposalId);
         (await mcp.WaitForJobAsync(jobId)).Should().Be("Succeeded");
         return jobId;
+    }
+
+    private static async Task<string> ProposePublishAsync(AgentJourneyHost host, McpJsonRpcClient mcp, string jobId)
+    {
+        var publish = await mcp.CallToolAsync("honua_publish_result", JsonElement.Parse(
+            $$"""{"sourceId":"{{jobId}}","layerName":"Buffer","serviceName":"governed-buffer-{{Guid.NewGuid():N}}","connectionId":"{{host.CatalogConnection}}"}"""));
+        AgentJourneyAssertions.ShouldBeProposal(publish);
+        return publish.GetProperty("proposalId").GetString()!;
     }
 
     private static async Task<string> ProposeIngestAsync(McpJsonRpcClient mcp, string datasetName)
@@ -330,13 +356,13 @@ internal sealed class AgentJourneyHost : IAsyncDisposable
         status.Should().Be("Succeeded", JsonSerializer.Serialize(proposal));
     }
 
-    public async Task ApproveRefusedAsync(string proposalId, string refusedOperationId)
+    public async Task ApproveRefusedAsync(string proposalId, string refusalSubject)
     {
         var status = await HumanApprovedOperation.ApproveAsync(Fixture, proposalId);
         var proposal = JsonSerializer.Serialize(
             await Fixture.Services.GetRequiredService<IOperationProposalStore>().GetAsync(proposalId));
         status.Should().Be("Failed", proposal);
-        proposal.Should().Contain(refusedOperationId, "the refusal names the operation the agent may not run");
+        proposal.Should().Contain(refusalSubject, "the refusal names what the agent may not do");
     }
 
     // Narrows the proposing agent to the listed operations after it proposed, before anyone approves.

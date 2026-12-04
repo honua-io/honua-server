@@ -60,4 +60,7 @@ internal interface IMcpProposingTool : IMcpTool
 internal interface IMcpApprovedReplayTool : IMcpProposingTool
 {
     IReadOnlyList<ReplayedOperation> ReplayedOperations { get; }
+
+    // The job the call reads or acts on, when it has one.
+    string? SourceJobId(JsonElement arguments);
 }

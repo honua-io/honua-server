@@ -88,6 +88,15 @@ public static class AgentApprovalRule
     public static bool Applies(IOperationDescriptor descriptor, IReadOnlyList<string> roles)
         => IsAgent(roles) && RequiresApproval(descriptor);
 
+    // The one approval of an agent's proposal satisfies this rule's decision and no other approval.
+    public static bool IsDecision(PolicyDecision decision)
+    {
+        ArgumentNullException.ThrowIfNull(decision);
+        return decision.Kind == PolicyDecisionKind.RequireApproval
+            && string.Equals(decision.Reason, Reason, StringComparison.Ordinal)
+            && string.Equals(decision.ApprovalLane, ApprovalLane, StringComparison.Ordinal);
+    }
+
     public static PolicyDecision Decision => new()
     {
         Kind = PolicyDecisionKind.RequireApproval,

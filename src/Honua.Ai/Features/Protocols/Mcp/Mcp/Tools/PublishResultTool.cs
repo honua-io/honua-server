@@ -48,6 +48,8 @@ internal sealed class PublishResultTool : IMcpApprovedReplayTool, IMcpInputRequi
 
     public IReadOnlyList<ReplayedOperation> ReplayedOperations { get; } = [ReplayedOperation.DatasetImport, ReplayedOperation.ServicePublish];
 
+    public string? SourceJobId(JsonElement arguments) => McpApprovedToolCall.StringArgument(arguments, "sourceId");
+
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
 
     public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ProposesChange;

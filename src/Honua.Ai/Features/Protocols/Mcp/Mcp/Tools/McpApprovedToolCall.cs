@@ -36,6 +36,14 @@ internal static class McpApprovedToolCall
 
     private const string AuthorizationOutcome = "tool-authorized";
 
+    public static string? StringArgument(JsonElement arguments, string name)
+        => arguments.ValueKind == JsonValueKind.Object
+            && arguments.TryGetProperty(name, out var value)
+            && value.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(value.GetString())
+                ? value.GetString()
+                : null;
+
     public static bool IsApprovedReplay(HttpContext httpContext)
         => httpContext.Items.ContainsKey(ApprovedReplayItemKey);
 

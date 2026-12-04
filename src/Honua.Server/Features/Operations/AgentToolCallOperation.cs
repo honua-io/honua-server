@@ -104,12 +104,12 @@ internal sealed class AgentToolCallExecutor(IServiceProvider services)
         var (tool, arguments) = AgentToolCallOperation.Resolve(services, request);
         var httpContext = services.GetService<IHttpContextAccessor>()?.HttpContext
             ?? throw new GeoprocessingPreconditionFailedException("An approved tool call needs the approving request to run.");
+        var call = new ApprovedToolCall(tool, arguments, context.ApprovedProposalId);
         AgentToolCallOutcome outcome;
         try
         {
-            await new AgentToolCallReplayAuthority(services, context).EnsurePermittedAsync(tool, cancellationToken).ConfigureAwait(false);
-            outcome = await ReplayAsync(httpContext, new ApprovedToolCall(tool, arguments, context.ApprovedProposalId), cancellationToken)
-                .ConfigureAwait(false);
+            await new AgentToolCallReplayAuthority(services, context).EnsurePermittedAsync(call, cancellationToken).ConfigureAwait(false);
+            outcome = await ReplayAsync(httpContext, call, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is GeoprocessingPreconditionFailedException or GeoprocessingValidationException
             or GeoprocessingNotFoundException or GeoprocessingAuthorizationException or GeoprocessingApprovalRequiredException)
