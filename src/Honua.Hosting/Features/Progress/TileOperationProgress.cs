@@ -30,6 +30,7 @@ internal sealed record TileOperationProgress : IOperationProgress, ICancellableO
 
     // The Export this job writes a Version of; null for tile operations.
     public string? ExportId { get; init; }
+    public string? TileCacheId { get; init; }
     public DateTimeOffset StartedAt { get; init; }
     public DateTimeOffset? CompletedAt { get; init; }
     public string? ErrorMessage { get; init; }

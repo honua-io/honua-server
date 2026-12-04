@@ -83,6 +83,7 @@ internal static partial class AttachmentEndpoints
             .WithSummary("Add an attachment to a feature")
             .WithDescription("Upload a file attachment to a specific feature")
             .WithTags("FeatureServer", "Attachments")
+            .WithMetadata(StreamedUploadEndpointMetadata.Instance)
             .AllowAnonymous()
             .DisableAntiforgery();
 
@@ -92,6 +93,7 @@ internal static partial class AttachmentEndpoints
             .WithSummary("Update an attachment's metadata")
             .WithDescription("Update keywords and other metadata for an existing attachment")
             .WithTags("FeatureServer", "Attachments")
+            .WithMetadata(StreamedUploadEndpointMetadata.Instance)
             .AllowAnonymous();
 
         endpoints.MapPost("/rest/services/{serviceId}/FeatureServer/{layerId:int}/{featureId:long}/deleteAttachments", HandleDeleteAttachments)
