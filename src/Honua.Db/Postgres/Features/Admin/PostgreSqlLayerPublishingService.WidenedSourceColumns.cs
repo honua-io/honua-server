@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Admin;
@@ -11,7 +10,7 @@ namespace Honua.Db.Postgres.Features.Admin;
 // from that table then advertise the wider type, so clients do not round the new values.
 internal sealed partial class PostgreSqlLayerPublishingService
 {
-    private sealed record WidenedField(int LayerId, string FieldName, MetadataV2FieldType Type);
+    private sealed record RetypedField(int LayerId, string FieldName, MetadataV2FieldType Type);
 
     private async Task FollowWidenedSourceColumnsAsync(SourceRefresh refresh, CancellationToken cancellationToken)
     {
@@ -26,31 +25,17 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         foreach (var field in widened)
         {
-            await using var update = new NpgsqlCommand(
-                $"UPDATE {LayerFieldsTable} SET field_type = @type WHERE layer_id = @layerId AND field_name = @fieldName",
-                connection,
-                transaction);
-            update.Parameters.AddWithValue("@type", field.Type.ToString());
-            update.Parameters.AddWithValue("@layerId", field.LayerId);
-            update.Parameters.AddWithValue("@fieldName", field.FieldName);
-            await update.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await UpdateFieldTypeAsync(transaction, field, cancellationToken).ConfigureAwait(false);
         }
 
-        var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
-            .ConfigureAwait(false);
-        var snapshot = await RetryMetadataGraphConflictAsync(() => SyncLayerFieldsIntoV2GraphAsync(
-                new LayerFieldsChange(
-                    refresh,
-                    widened.Select(static field => field.LayerId).ToHashSet(),
-                    (layerId, fields) => WithWidenedTypes(fields, widened, layerId)),
-                sharedMetadataTransaction,
-                cancellationToken))
-            .ConfigureAwait(false);
-        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
-        await NotifyMetadataTransactionCommittedAsync(snapshot, cancellationToken).ConfigureAwait(false);
+        var change = new LayerFieldsChange(
+            refresh,
+            widened.Select(static field => field.LayerId).ToHashSet(),
+            (layerId, fields) => WithRetypedFields(fields, widened, layerId));
+        await CommitLayerFieldsChangeAsync(transaction, change, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<List<WidenedField>> ReadWidenedFieldsAsync(
+    private async Task<List<RetypedField>> ReadWidenedFieldsAsync(
         NpgsqlTransaction transaction,
         IReadOnlyCollection<int> layerIds,
         CancellationToken cancellationToken)
@@ -67,14 +52,14 @@ internal sealed partial class PostgreSqlLayerPublishingService
             """;
         await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
         command.Parameters.AddWithValue("@layerIds", layerIds.ToArray());
-        var widened = new List<WidenedField>();
+        var widened = new List<RetypedField>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             var current = PublishFieldTypePolicy.MapPostgresType(reader.GetString(3));
             if (IsWholeNumber(reader.GetString(2)) && current == MetadataV2FieldType.Double)
             {
-                widened.Add(new WidenedField(reader.GetInt32(0), reader.GetString(1), current));
+                widened.Add(new RetypedField(reader.GetInt32(0), reader.GetString(1), current));
             }
         }
 
@@ -85,10 +70,22 @@ internal sealed partial class PostgreSqlLayerPublishingService
         => Enum.TryParse<MetadataV2FieldType>(publishedType, ignoreCase: true, out var type)
            && type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger;
 
-    private static IReadOnlyList<MetadataV2Field> WithWidenedTypes(
-        IReadOnlyList<MetadataV2Field> fields, IReadOnlyList<WidenedField> widened, int layerId)
-        => [.. fields.Select(field => widened.FirstOrDefault(candidate => candidate.LayerId == layerId
+    private static IReadOnlyList<MetadataV2Field> WithRetypedFields(
+        IReadOnlyList<MetadataV2Field> fields, IReadOnlyList<RetypedField> retyped, int layerId)
+        => [.. fields.Select(field => retyped.FirstOrDefault(candidate => candidate.LayerId == layerId
                 && string.Equals(candidate.FieldName, field.Name, StringComparison.OrdinalIgnoreCase)) is { } match
             ? field with { Type = match.Type }
             : field)];
+
+    private async Task UpdateFieldTypeAsync(NpgsqlTransaction transaction, RetypedField field, CancellationToken cancellationToken)
+    {
+        await using var update = new NpgsqlCommand(
+            $"UPDATE {LayerFieldsTable} SET field_type = @type WHERE layer_id = @layerId AND field_name = @fieldName",
+            transaction.Connection,
+            transaction);
+        update.Parameters.AddWithValue("@type", field.Type.ToString());
+        update.Parameters.AddWithValue("@layerId", field.LayerId);
+        update.Parameters.AddWithValue("@fieldName", field.FieldName);
+        await update.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
 }
