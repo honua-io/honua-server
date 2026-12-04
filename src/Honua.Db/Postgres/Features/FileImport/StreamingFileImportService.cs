@@ -859,9 +859,6 @@ internal sealed partial class StreamingFileImportService : IFileImportService
         _ => "an unexpected database error occurred",
     };
 
-    private static string SanitizeInvalidDataMessage(InvalidDataException exception)
-        => SanitizeImportValidationMessage(exception);
-
     private static string SanitizeImportValidationMessage(Exception exception)
     {
         var message = string.IsNullOrWhiteSpace(exception.Message)

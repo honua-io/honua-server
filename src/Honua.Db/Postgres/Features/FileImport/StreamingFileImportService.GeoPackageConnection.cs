@@ -15,14 +15,6 @@ internal sealed partial class StreamingFileImportService
     private const int GeoPackageMaxVdbeOps = 100_000;
     private const string DamagedGeoPackageMessage = "The GeoPackage is damaged or incomplete: its SQLite database could not be read.";
 
-    // Damage below the header (a corrupt feature page) is found only while rows are read, so the
-    // import's catch treats it like any other unreadable source.
-    private static bool IsUnreadableSource(Exception exception)
-        => exception is InvalidDataException || (exception is SqliteException sqlite && IsDamagedGeoPackage(sqlite));
-
-    private static string UnreadableSourceMessage(Exception exception)
-        => exception is InvalidDataException invalid ? SanitizeInvalidDataMessage(invalid) : DamagedGeoPackageMessage;
-
     // Corrupt pages, a truncated file, an unreadable header and GeoPackage tables missing required columns
     // all surface as these primary SQLite codes.
     private static bool IsDamagedGeoPackage(SqliteException exception)
