@@ -1951,15 +1951,37 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         };
     }
 
-    private Task<OwnedNpgsqlDataReader> ExecuteReaderWithPlanHealAsync(
+    private async Task<OwnedNpgsqlDataReader> ExecuteReaderWithPlanHealAsync(
         CachedPlanReadRequest request,
         CancellationToken cancellationToken)
-        => PostgresCachedPlanHealer.ExecuteReaderAsync(request, _planHealContext, cancellationToken);
+    {
+        try
+        {
+            return await PostgresCachedPlanHealer.ExecuteReaderAsync(request, _planHealContext, cancellationToken).ConfigureAwait(false);
+        }
+        catch (PostgresException exception) when (IsPossibleSchemaDrift(exception))
+        {
+            await ThrowIfSchemaDriftAsync(exception, new SchemaDriftProbe(request.Connection, request.Transaction), cancellationToken)
+                .ConfigureAwait(false);
+            throw;
+        }
+    }
 
-    private Task<object?> ExecuteScalarWithPlanHealAsync(
+    private async Task<object?> ExecuteScalarWithPlanHealAsync(
         CachedPlanReadRequest request,
         CancellationToken cancellationToken)
-        => PostgresCachedPlanHealer.ExecuteScalarAsync(request, _planHealContext, cancellationToken);
+    {
+        try
+        {
+            return await PostgresCachedPlanHealer.ExecuteScalarAsync(request, _planHealContext, cancellationToken).ConfigureAwait(false);
+        }
+        catch (PostgresException exception) when (IsPossibleSchemaDrift(exception))
+        {
+            await ThrowIfSchemaDriftAsync(exception, new SchemaDriftProbe(request.Connection, request.Transaction), cancellationToken)
+                .ConfigureAwait(false);
+            throw;
+        }
+    }
 
     private static NpgsqlCommand CreateReadCommand(NpgsqlConnection connection, SqlBuilder sql)
     {

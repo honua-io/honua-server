@@ -43,7 +43,15 @@ internal static class ImportedDatasetSpatialMetadata
     {
         using var builder = new NpgsqlCommandBuilder();
         var target = $"{builder.QuoteIdentifier(schema)}.{builder.QuoteIdentifier(table)}";
-        await using var command = new NpgsqlCommand($"LOCK TABLE {target} IN ACCESS SHARE MODE", connection, transaction);
+        await using var kind = new NpgsqlCommand(
+            "SELECT relkind IN ('m', 'f') FROM pg_catalog.pg_class WHERE oid = to_regclass(@target)", connection, transaction);
+        kind.Parameters.AddWithValue("target", target);
+        var refusesLockTable = await kind.ExecuteScalarAsync(cancellationToken) is true;
+
+        // LOCK TABLE refuses materialized views and foreign tables; reading one takes the same ACCESS SHARE lock until commit.
+        await using var command = new NpgsqlCommand(
+            refusesLockTable ? $"SELECT FROM {target} LIMIT 0" : $"LOCK TABLE {target} IN ACCESS SHARE MODE",
+            connection, transaction);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 

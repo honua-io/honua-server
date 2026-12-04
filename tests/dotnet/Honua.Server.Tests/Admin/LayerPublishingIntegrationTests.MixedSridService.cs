@@ -113,17 +113,21 @@ public sealed partial class LayerPublishingIntegrationTests
         extent.GetProperty("ymax").GetDouble().Should().BeApproximately(square.North, square.Tolerance, because);
     }
 
-    // The test square's bounds as a service of the given SRID serves them.
-    private sealed record ServedSquare(int Srid, double West, double South, double East, double North)
+    // The test square's corners as a service of the given SRID serves them.
+    private sealed record ServedSquare(int Srid, (double X, double Y) SouthWest, (double X, double Y) NorthEast)
     {
+        public double West => SouthWest.X;
+
+        public double South => SouthWest.Y;
+
+        public double East => NorthEast.X;
+
+        public double North => NorthEast.Y;
+
         public double Tolerance => Srid == 4326 ? 0.000001 : MercatorTolerance;
 
         public static ServedSquare In(int srid)
-        {
-            var (west, south) = ProjectFromWgs84(SquareWest, SquareSouth, srid);
-            var (east, north) = ProjectFromWgs84(SquareEast, SquareNorth, srid);
-            return new ServedSquare(srid, west, south, east, north);
-        }
+            => new(srid, ProjectFromWgs84(SquareWest, SquareSouth, srid), ProjectFromWgs84(SquareEast, SquareNorth, srid));
     }
 
     private static (double X, double Y) ProjectFromWgs84(double longitude, double latitude, int srid)

@@ -38,5 +38,13 @@ public sealed class ColumnInfo
 
 public sealed class TableDiscoveryResponse
 {
+    public const string HiddenSchemasExplanation =
+        "These schemas hold spatial tables that are not listed: discovery and publishing cover the default operational schema, "
+        + "public and the schemas in the server setting Database:OperationalSchemas. Add a schema to that setting to list its tables.";
+
     public List<TableInfo> Tables { get; init; } = new();
+
+    public List<string> HiddenSchemas { get; init; } = new();
+
+    public string? HiddenSchemasReason => HiddenSchemas.Count == 0 ? null : HiddenSchemasExplanation;
 }

@@ -30,6 +30,9 @@ public sealed class ObjectStorageBrowseResponse
     public IReadOnlyList<ObjectStorageObjectResponse> Objects { get; init; } = [];
 
     public bool Truncated { get; init; }
+
+    // Pass back as continuationToken to read the next page of the same prefix.
+    public string? NextContinuationToken { get; init; }
 }
 
 public sealed class ObjectStorageObjectResponse
