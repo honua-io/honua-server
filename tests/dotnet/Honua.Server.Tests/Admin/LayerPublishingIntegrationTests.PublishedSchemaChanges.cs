@@ -16,6 +16,12 @@ public sealed partial class LayerPublishingIntegrationTests
           {"type":"Feature","geometry":{"type":"Point","coordinates":[-157.7,21.4]},"properties":{"name":"base-2","pop":2}}]}
         """;
 
+    private const string PointsAndLines = """
+        {"type":"FeatureCollection","features":[
+          {"type":"Feature","geometry":{"type":"Point","coordinates":[-157.8,21.3]},"properties":{"name":"stop"}},
+          {"type":"Feature","geometry":{"type":"LineString","coordinates":[[-157.8,21.3],[-157.7,21.4]]},"properties":{"name":"route"}}]}
+        """;
+
     [IntegrationTest]
     [Protocol(TestProtocols.FeatureServer)]
     [Operation(Operations.Import)]
@@ -47,26 +53,9 @@ public sealed partial class LayerPublishingIntegrationTests
     [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
     public async Task ReplaceImport_DifferentTargetCrsUnderLayerPublishedFromGeometryFamily_IsRefused()
     {
-        const string pointsAndLines = """
-            {"type":"FeatureCollection","features":[
-              {"type":"Feature","geometry":{"type":"Point","coordinates":[-157.8,21.3]},"properties":{"name":"stop"}},
-              {"type":"Feature","geometry":{"type":"LineString","coordinates":[[-157.8,21.3],[-157.7,21.4]]},"properties":{"name":"route"}}]}
-            """;
-        var imported = await ImportIntoSecureConnectionAsync(pointsAndLines, "mixed.geojson");
-        TrackPublishedLayer(await PublishLayerAsync(new PublishLayerRequest
-        {
-            Schema = imported.Schema,
-            Table = imported.PhysicalTableName,
-            LayerName = "Stops",
-            GeometryColumn = "geometry",
-            GeometryType = "Point",
-            PrimaryKey = "id",
-            Fields = ["id", "name"],
-            ServiceName = _serviceName,
-            Enabled = true
-        }));
+        var tableName = await ImportMixedAndPublishStopsAsync();
 
-        var replaced = await UploadImportAsync(new ImportUpload(imported.TableName, pointsAndLines, "next.geojson")
+        var replaced = await UploadImportAsync(new ImportUpload(tableName, PointsAndLines, "next.geojson")
         {
             TargetSrid = "3857",
             Replace = true
@@ -83,27 +72,10 @@ public sealed partial class LayerPublishingIntegrationTests
     [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
     public async Task ReplaceImport_DroppingFieldOfLayerPublishedFromGeometryFamily_IsRefused()
     {
-        const string pointsAndLines = """
-            {"type":"FeatureCollection","features":[
-              {"type":"Feature","geometry":{"type":"Point","coordinates":[-157.8,21.3]},"properties":{"name":"stop"}},
-              {"type":"Feature","geometry":{"type":"LineString","coordinates":[[-157.8,21.3],[-157.7,21.4]]},"properties":{"name":"route"}}]}
-            """;
-        var imported = await ImportIntoSecureConnectionAsync(pointsAndLines, "mixed.geojson");
-        TrackPublishedLayer(await PublishLayerAsync(new PublishLayerRequest
-        {
-            Schema = imported.Schema,
-            Table = imported.PhysicalTableName,
-            LayerName = "Stops",
-            GeometryColumn = "geometry",
-            GeometryType = "Point",
-            PrimaryKey = "id",
-            Fields = ["id", "name"],
-            ServiceName = _serviceName,
-            Enabled = true
-        }));
+        var tableName = await ImportMixedAndPublishStopsAsync();
 
         var replaced = await UploadImportAsync(new ImportUpload(
-            imported.TableName, pointsAndLines.Replace("\"name\"", "\"label\"", StringComparison.Ordinal), "next.geojson")
+            tableName, PointsAndLines.Replace("\"name\"", "\"label\"", StringComparison.Ordinal), "next.geojson")
         {
             Replace = true
         });
@@ -138,5 +110,24 @@ public sealed partial class LayerPublishingIntegrationTests
         using var zoned = JsonDocument.Parse(await ReadFeatureServerAsync("zone = 'R-5'", "id ASC"));
         zoned.RootElement.GetProperty("features").EnumerateArray().Should().ContainSingle()
             .Which.GetProperty("attributes").GetProperty("name").GetString().Should().Be("new-1");
+    }
+
+    // Imports points and lines into one table and publishes the point family as layer 'Stops'.
+    private async Task<string> ImportMixedAndPublishStopsAsync()
+    {
+        var imported = await ImportIntoSecureConnectionAsync(PointsAndLines, "mixed.geojson");
+        TrackPublishedLayer(await PublishLayerAsync(new PublishLayerRequest
+        {
+            Schema = imported.Schema,
+            Table = imported.PhysicalTableName,
+            LayerName = "Stops",
+            GeometryColumn = "geometry",
+            GeometryType = "Point",
+            PrimaryKey = "id",
+            Fields = ["id", "name"],
+            ServiceName = _serviceName,
+            Enabled = true
+        }));
+        return imported.TableName;
     }
 }
