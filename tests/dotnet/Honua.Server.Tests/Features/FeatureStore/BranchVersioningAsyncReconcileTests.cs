@@ -22,17 +22,17 @@ namespace Honua.Server.Tests.Features.FeatureStore;
 
 [Collection("Database")]
 [Protocol(TestProtocols.TestQuality)]
-public sealed class BranchVersioningAsyncReconcileTests : IAsyncLifetime
+public sealed class BranchVersioningAsyncReconcileTests : IClassFixture<PrivateDatabaseFixtureAdapter>, IAsyncLifetime
 {
     private const int PointsLayerId = 92001;
     private static readonly GeometryFactory _geometryFactory = new(new PrecisionModel(), 4326);
     private static readonly WKBWriter _wkbWriter = new();
 
-    private readonly DatabaseFixtureAdapter _fixture;
+    private readonly PrivateDatabaseFixtureAdapter _fixture;
     private readonly string _schema;
     private readonly InProcessVersionLock _sharedLock = new();
 
-    public BranchVersioningAsyncReconcileTests(DatabaseFixtureAdapter fixture)
+    public BranchVersioningAsyncReconcileTests(PrivateDatabaseFixtureAdapter fixture)
     {
         _fixture = fixture;
         _schema = $"test_bvasync_{Guid.NewGuid():N}";

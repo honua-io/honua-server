@@ -135,7 +135,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         var bufferedEnvelope = BuildBufferedTileEnvelope(sql, spec, tileEnvelope);
         var geometry = $"{_geometryColumn}::geometry";
         var selection = ResolveTileDatumSelection(spec);
-        var geometryForTile = TransformGeometryForTile(geometry, spec.TargetSrid, selection);
+        var geometryForTile = TransformGeometryForTile(FiniteGeometrySql.NullIfNonFinite(geometry), spec.TargetSrid, selection);
         geometryForTile = ApplyPassOneSimplification(sql, spec, geometryForTile);
 
         var originalGeometryForTile = geometryForTile;

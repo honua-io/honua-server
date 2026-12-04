@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Azure;
-using Azure.Messaging;
 using Azure.Messaging.EventGrid;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
@@ -47,23 +46,8 @@ internal sealed partial class AzureEventGridAlertDeliverySink : IAlertDeliverySi
 
         try
         {
-            var cloudEvent = new CloudEvent(
-                source: $"/honua/alerts/rules/{alertEvent.RuleId}",
-                type: $"Honua.Alert.{alertEvent.TriggerType}",
-                jsonSerializableData: BinaryData.FromString(alertEvent.PayloadJson))
-            {
-                Id = alertEvent.DedupeKey,
-                Time = alertEvent.OccurredAt,
-                Subject = $"layers/{alertEvent.LayerId}/features/{alertEvent.ObjectId}",
-                ExtensionAttributes =
-                {
-                    ["honuaseverity"] = alertEvent.Severity.ToString().ToLowerInvariant(),
-                    ["honuaruleid"] = alertEvent.RuleId.ToString()
-                }
-            };
-
             var response = await _client
-                .SendEventAsync(cloudEvent, cancellationToken)
+                .SendEncodedCloudEventsAsync(AlertCloudEventEncoder.Encode(alertEvent), cancellationToken)
                 .ConfigureAwait(false);
 
             if (!response.IsError)
