@@ -170,12 +170,20 @@ public sealed class NamedQueryGrantDrawingFixture : IAsyncLifetime
         });
         await scope.ServiceProvider.GetRequiredService<IRlsPolicyStore>().CreatePolicyAsync(new RlsPolicy
         {
-            PolicyId = Guid.NewGuid(), Role = ReaderRole, Service = "*", Layer = "Test Layer",
-            Attribute = "category", ClaimType = "category",
+            PolicyId = Guid.NewGuid(),
+            Role = ReaderRole,
+            Service = "*",
+            Layer = "Test Layer",
+            Attribute = "category",
+            ClaimType = "category",
         });
         await scope.ServiceProvider.GetRequiredService<IFieldMaskPolicyStore>().CreatePolicyAsync(new FieldMaskPolicy
         {
-            PolicyId = Guid.NewGuid(), Role = ReaderRole, Service = "*", Layer = "Test Layer", Attribute = MaskedField,
+            PolicyId = Guid.NewGuid(),
+            Role = ReaderRole,
+            Service = "*",
+            Layer = "Test Layer",
+            Attribute = MaskedField,
         });
         await InsertAsync(-122.75, $$"""{"name":"{{ReadableName}}","category":"{{ReadableCategory}}","notes":"{{MaskedValue}}"}""");
         await InsertAsync(-122.25, $$"""{"name":"{{FilteredName}}","category":"closed","notes":"{{MaskedValue}}"}""");
