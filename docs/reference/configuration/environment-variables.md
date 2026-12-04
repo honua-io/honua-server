@@ -216,8 +216,9 @@ With a system database, MCP session records are shared through the `mcp_sessions
 | `Import__ObjectStore__ForcePathStyle` | `false` (on when `ServiceUrl` is set) | Path-style addressing for the customer-bucket client. |
 | `Import__Limits__MaxObjectStoreImportBytes` | 50 GiB | Largest `s3://` object the import will accept. Published as `maxObjectStoreImportBytes` on `GET /api/v1/admin/import/limits`. An object above this size is refused before any byte is read. |
 | `Limits__Imports__MaxPreviewSize` | `10485760` (10 MiB) | Max file size for import preview. |
-| `Limits__Imports__MaxSyncImportSize` | `52428800` (50 MiB) | Max file size for general synchronous imports; direct PostGIS raster uploads use the lower of this value and the fixed 50 MiB serving-process ceiling. |
-| `Limits__Imports__MaxImportSize` | `524288000` (500 MiB) | Max file size for any import. |
+| `Import__Limits__BackgroundJobThresholdBytes` | `10485760` (10 MiB) | Largest vector upload or URL import that runs within the request. Larger files return `202 Accepted` and run as a background job. |
+| `Limits__Imports__MaxSyncImportSize` | `52428800` (50 MiB) | Max file size for direct PostGIS raster uploads, which use the lower of this value and the fixed 50 MiB serving-process ceiling. |
+| `Limits__Imports__MaxImportSize` | `524288000` (500 MiB) | Max file size for any upload or URL import; larger files are refused with `413`. |
 | `Limits__Imports__MaxPreviewFeatures` | `100` | Max features returned by a preview. |
 | `Limits__Imports__BatchSize` | `1000` | Insert batch size for import writes. |
 | `LayerPublishing__MaterializationTimeoutSeconds` | `300` | PostgreSQL budget, in seconds (1–3600), for the canonical snapshot copy made when a layer is published or its snapshot is refreshed, such as automatic publication after a large import. It is a wall-clock and command budget for that copy only; ordinary query timeouts are unchanged and caller cancellation still applies. Expiry rolls the publication back, keeps the imported table, and reports the import as needing review. Out-of-range values fail at startup. |
@@ -344,7 +345,7 @@ Geoprocessing job admission and executor guardrails:
 | `Geoprocessing__Executors__MaxArtifactBytes` | `52428800` (50 MiB) | Max single artifact payload a built-in executor publishes. |
 | `Geoprocessing__Executors__OutputRootDirectory` | OS temp dir | Root for file-sink outputs; traversal outside is rejected. |
 | `Geoprocessing__Executors__ResultRetention` | `7.00:00:00` | How long a finished job's results stay available, measured from completion. Also the TTL of the durable result package. After it elapses, results requests return not-found while the job status record may still be readable. |
-| `Geoprocessing__OutputStaging__Enabled` | `false` | Stage outputs above the inline ceiling as referenced objects instead of failing or inlining them. |
+| `Geoprocessing__OutputStaging__Enabled` | `false` | Stage outputs above 1 MiB as referenced objects. Without staging, managed feature outputs stay inline up to `MaxInlineArtifactBytes` and larger ones fail. |
 | `Geoprocessing__OutputStaging__Provider` | `local` | `local` (shared persistent volume, see [output persistence](../../guides/gp-output-store-attestation.md)) or `object-storage` (the `FileStorage` bucket; required when instances do not share a disk). |
 | `Geoprocessing__OutputStaging__KeyPrefix` | `gp/outputs` | Key prefix of staged outputs. With `object-storage` it must start with the file storage key prefix when one is set. |
 | `Geoprocessing__OutputStaging__StoreReference` | `gp-outputs` | Opaque store identity recorded on output descriptors; identical on every instance. |

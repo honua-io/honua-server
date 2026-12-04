@@ -229,14 +229,6 @@ internal sealed partial class StreamingGeoJsonReader
             if (stream.CanSeek)
             {
                 stream.Position = 0;
-                if (stream.Length > _limits.MaxMemoryBytes)
-                {
-                    validation.Issues.Add(ImportValidationIssue.Create(
-                        ImportValidationErrorCodes.GeoJsonValidationTooLarge,
-                        $"GeoJSON preflight validation is limited to {_limits.MaxMemoryBytes:N0} bytes.",
-                        field: "file"));
-                    return new GeoJsonValidationResult(0, validation.Issues);
-                }
             }
 
             // Retain only an incomplete token or feature to avoid source-sized arrays in the shared pool.
