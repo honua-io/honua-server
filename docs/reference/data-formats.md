@@ -147,6 +147,18 @@ See the protocol pages for parameters: [vector tiles](protocols/vector-tiles.md)
 
 `geospatial.v1.FeatureService` streams protobuf-encoded features; see the [gRPC reference](protocols/grpc.md).
 
+## Characters an output format cannot carry
+
+A stored text value can hold characters that a format has no way to write. Every output replaces each such character with U+FFFD (the replacement character), keeps the rest of the value, and stays valid:
+
+- XML outputs (GML 2, 3.1 and 3.2, WFS responses, KML, capabilities documents, ISO 19139 and 19115-3 metadata) replace every character XML 1.0 cannot carry: control characters other than tab, line feed and carriage return, unpaired surrogates, U+FFFE and U+FFFF.
+- CSV, Shapefile (DBF) and GeoPackage outputs replace NUL and unpaired surrogates.
+- JSON outputs write NUL as `\u0000` and replace unpaired surrogates.
+
+## Statistics over numbers that are not finite
+
+FeatureServer `outStatistics` (with or without `groupByFieldsForStatistics`), OGC API Features `aggregate` and OData `$apply` leave NaN and infinite values in Float, Double and Decimal fields out of statistics, the same way they leave out NULL: `count` does not count them, and a group that holds only such values reports a count of 0 and null for the other statistics. FeatureServer and OGC API Features compute these statistics as exact numerics in the database and report each result as a double, so a sum carries no binary rounding and very large `numeric` values do not overflow. OData `$apply` computes them in double precision.
+
 ## Related pages
 
 - [Import files guide](../guides/publish/import-files.md)
