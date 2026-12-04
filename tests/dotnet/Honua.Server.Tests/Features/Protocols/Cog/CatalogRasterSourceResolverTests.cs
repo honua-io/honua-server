@@ -25,7 +25,7 @@ public sealed class CatalogRasterSourceResolverTests
     public async Task ResolveLayerIdAsync_RasterIdOnly_ReturnsOwningLayerWithoutCloudReader()
     {
         var store = Substitute.For<ICogStore>();
-        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 42));
+        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 900));
         await using var services = BuildServices(store, BuildSnapshot((42, 900)));
         var resolver = CreateResolver(services);
 
@@ -38,7 +38,7 @@ public sealed class CatalogRasterSourceResolverTests
     public async Task ResolveLayerIdAsync_MismatchedHintAndUnknownRaster_AreIndistinguishable()
     {
         var store = Substitute.For<ICogStore>();
-        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 42));
+        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 900));
         store.GetAsync(404, Arg.Any<CancellationToken>()).Returns((CogRegistration?)null);
         await using var services = BuildServices(store, BuildSnapshot((42, 900)));
         var resolver = CreateResolver(services);
@@ -54,7 +54,7 @@ public sealed class CatalogRasterSourceResolverTests
     public async Task ResolveAsync_ProjectsImmutableReferenceWithBoundedHeaderProbe()
     {
         var store = Substitute.For<ICogStore>();
-        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 42));
+        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 900));
         var reader = Substitute.For<ICloudRangeReader>();
         reader.Provider.Returns(CloudStorageProvider.AwsS3);
         reader.GetObjectMetadataAsync("test-bucket", "test.tif", Arg.Any<CancellationToken>())
@@ -102,7 +102,7 @@ public sealed class CatalogRasterSourceResolverTests
     public async Task ResolveAsync_HeaderExceedingProbeCap_FailsClosedWithoutObjectStream()
     {
         var store = Substitute.For<ICogStore>();
-        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 42));
+        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 900));
         var reader = Substitute.For<ICloudRangeReader>();
         reader.Provider.Returns(CloudStorageProvider.AwsS3);
         reader.GetObjectMetadataAsync("test-bucket", "test.tif", Arg.Any<CancellationToken>())
@@ -143,7 +143,7 @@ public sealed class CatalogRasterSourceResolverTests
     public async Task ResolveAsync_ObjectChangedAfterMetadataRead_FailsClosed()
     {
         var store = Substitute.For<ICogStore>();
-        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 42));
+        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 900));
         var reader = Substitute.For<ICloudRangeReader>();
         reader.Provider.Returns(CloudStorageProvider.AwsS3);
         reader.GetObjectMetadataAsync("test-bucket", "test.tif", Arg.Any<CancellationToken>())
@@ -184,7 +184,7 @@ public sealed class CatalogRasterSourceResolverTests
     public async Task ResolveAsync_DeclaredHugeDecodedGrid_FailsClosedWithoutMaterializing()
     {
         var store = Substitute.For<ICogStore>();
-        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 42));
+        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 900));
         var reader = Substitute.For<ICloudRangeReader>();
         reader.Provider.Returns(CloudStorageProvider.AwsS3);
         reader.GetObjectMetadataAsync("test-bucket", "test.tif", Arg.Any<CancellationToken>())
@@ -222,7 +222,7 @@ public sealed class CatalogRasterSourceResolverTests
     public async Task ResolveAsync_DecodedSizeProductOverflowsLong_FailsClosed()
     {
         var store = Substitute.For<ICogStore>();
-        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 42));
+        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 900));
         var reader = Substitute.For<ICloudRangeReader>();
         reader.Provider.Returns(CloudStorageProvider.AwsS3);
         reader.GetObjectMetadataAsync("test-bucket", "test.tif", Arg.Any<CancellationToken>())
@@ -255,12 +255,11 @@ public sealed class CatalogRasterSourceResolverTests
     }
 
     [UnitTest]
-    public async Task ResolveLayerIdAsync_StorageLayerSelector_QueriesStorageAndPublicationIndex()
+    public async Task ResolveLayerIdAsync_StorageLayerSelector_QueriesOnlyTheStorageLayer()
     {
         var store = Substitute.For<ICogStore>();
-        store.ListByLayerAsync(900, Arg.Any<CancellationToken>()).Returns([]);
-        store.ListByLayerAsync(42, Arg.Any<CancellationToken>())
-            .Returns([CreateRegistration(91, layerId: 42)]);
+        store.ListByLayerAsync(900, Arg.Any<CancellationToken>())
+            .Returns([CreateRegistration(91, layerId: 900)]);
         await using var services = BuildServices(store, BuildSnapshot((42, 900)));
         var resolver = CreateResolver(services);
 
@@ -268,7 +267,20 @@ public sealed class CatalogRasterSourceResolverTests
 
         result.Should().Be(RasterSourceLayerResolution.Success(900));
         await store.Received(1).ListByLayerAsync(900, Arg.Any<CancellationToken>());
-        await store.Received(1).ListByLayerAsync(42, Arg.Any<CancellationToken>());
+        await store.DidNotReceive().ListByLayerAsync(42, Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    public async Task ResolveLayerIdAsync_RegistrationKeyedByServiceLayerIndex_IsNotServed()
+    {
+        var store = Substitute.For<ICogStore>();
+        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 42));
+        await using var services = BuildServices(store, BuildSnapshot((42, 900)));
+        var resolver = CreateResolver(services);
+
+        var result = await resolver.ResolveLayerIdAsync(new RasterSourceReference(null, 91));
+
+        result.Should().Be(RasterSourceLayerResolution.NotFound());
     }
 
     [UnitTest]
@@ -288,11 +300,11 @@ public sealed class CatalogRasterSourceResolverTests
     }
 
     [UnitTest]
-    public async Task ResolveLayerIdAsync_AmbiguousPublicationIndex_FailsClosed()
+    public async Task ResolveLayerIdAsync_StoragePublishedTwice_FailsClosed()
     {
         var store = Substitute.For<ICogStore>();
-        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 42));
-        await using var services = BuildServices(store, BuildSnapshot((42, 900), (42, 901)));
+        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 900));
+        await using var services = BuildServices(store, BuildSnapshot((42, 900), (43, 900)));
         var resolver = CreateResolver(services);
 
         var result = await resolver.ResolveLayerIdAsync(new RasterSourceReference(null, 91));
@@ -301,10 +313,10 @@ public sealed class CatalogRasterSourceResolverTests
     }
 
     [UnitTest]
-    public async Task ResolveLayerIdAsync_PublicationCollisionWithMissingBinding_FailsClosed()
+    public async Task ResolveLayerIdAsync_PublicationIndexSharedWithUnboundLayer_ResolvesByStorageLayer()
     {
         var store = Substitute.For<ICogStore>();
-        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 42));
+        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId: 900));
         await using var services = BuildServices(
             store,
             BuildSnapshot((42, 900), (42, (int?)null)));
@@ -312,7 +324,7 @@ public sealed class CatalogRasterSourceResolverTests
 
         var result = await resolver.ResolveLayerIdAsync(new RasterSourceReference(null, 91));
 
-        result.Should().Be(RasterSourceLayerResolution.NotFound());
+        result.Should().Be(RasterSourceLayerResolution.Success(900));
     }
 
     private static ServiceProvider BuildServices(

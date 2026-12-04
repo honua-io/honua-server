@@ -27,7 +27,6 @@ internal static partial class OgcClassicRasterSupport
     internal readonly record struct RasterTileRequest
     {
         public required int StorageLayerId { get; init; }
-        public int? PublicationLayerIndex { get; init; }
         public required string PublicationId { get; init; }
         public MetadataV2GraphSnapshot? Snapshot { get; init; }
         public required int TileMatrix { get; init; }

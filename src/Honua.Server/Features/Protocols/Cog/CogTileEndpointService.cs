@@ -74,7 +74,7 @@ internal sealed class CogTileEndpointService
         }
 
         var registration = await _store.GetAsync(route.Id, cancellationToken).ConfigureAwait(false);
-        if (registration is null)
+        if (registration is null || !await HasServablePublicationAsync(registration.LayerId, cancellationToken).ConfigureAwait(false))
         {
             return StandardErrorHelpers.CreateNotFound(route.Context, "Cloud raster not found.");
         }
@@ -98,6 +98,12 @@ internal sealed class CogTileEndpointService
 
         return await ResolveAdmittedTileAsync(route, (registration, outputFormat), cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private async Task<bool> HasServablePublicationAsync(int storageLayerId, CancellationToken cancellationToken)
+    {
+        var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        return CogPublicationBinding.Resolve(snapshot, storageLayerId) is not null;
     }
 
     private async Task<IResult> ResolveAdmittedTileAsync(

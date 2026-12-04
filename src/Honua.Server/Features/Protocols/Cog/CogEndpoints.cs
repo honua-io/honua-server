@@ -149,23 +149,23 @@ internal static class CogEndpoints
         return Results.Json(ToResponse(registration), CogJsonContext.Default.CogRegistrationResponse, statusCode: 201);
     }
 
-    private static async Task<IResult> HandleList(
-        [FromServices] ICogStore store,
-        ILogger<CogEndpointsLog> logger,
-        int? layerId = null,
-        CancellationToken cancellationToken = default)
+    private static async Task<IResult> HandleList(HttpContext context, int? layerId = null)
     {
-        // If layerId is specified, filter by layer; otherwise list all
-        CogRegistration[] registrations;
-        if (layerId.HasValue)
-        {
-            registrations = await store.ListByLayerAsync(layerId.Value, cancellationToken);
-        }
-        else
+        if (layerId is not { } storageLayerId)
         {
             return TypedResults.BadRequest("Query parameter 'layerId' is required.");
         }
 
+        var graphProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
+        var snapshot = await graphProvider.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
+        if (CogPublicationBinding.IsLayerIndexOnly(snapshot, storageLayerId))
+        {
+            return TypedResults.BadRequest(StorageLayerIdRequiredMessage);
+        }
+
+        var store = context.RequestServices.GetRequiredService<ICogStore>();
+        var registrations = await store.ListByLayerAsync(storageLayerId, context.RequestAborted).ConfigureAwait(false);
+        var logger = context.RequestServices.GetRequiredService<ILogger<CogEndpointsLog>>();
         CogLog.CogListRetrieved(logger, registrations.Length);
         var responses = registrations.Select(ToResponse).ToArray();
         return Results.Json(responses, CogJsonContext.Default.CogRegistrationResponseArray);

@@ -232,25 +232,15 @@ internal sealed class CatalogRasterSourceResolver(
                 return null;
             }
 
-            var resolvedStorageLayerId = ResolveStorageLayerId(snapshot, registration.LayerId);
-            if (resolvedStorageLayerId is null)
-            {
-                return null;
-            }
-
-            // When a layerId is also supplied it is a consistency hint: reject a
-            // rasterId whose publication resolves to a different STORAGE layer rather
-            // than comparing the service-local publication index to a storage id.
-            if (reference.LayerId is { } layerHint && resolvedStorageLayerId.Value != layerHint)
-            {
-                return null;
-            }
-
-            return new ResolvedCogRegistration(registration, resolvedStorageLayerId.Value);
+            // A layerId supplied alongside a rasterId is a consistency hint for its storage layer.
+            var isConsistent = reference.LayerId is not { } layerHint || layerHint == registration.LayerId;
+            return isConsistent && IsServableStorageLayer(snapshot, registration.LayerId)
+                ? new ResolvedCogRegistration(registration, registration.LayerId)
+                : null;
         }
 
         if (reference.LayerId is { } storageLayerId
-            && ResolveStorageLayerId(snapshot, storageLayerId) == storageLayerId)
+            && IsServableStorageLayer(snapshot, storageLayerId))
         {
             var registrations = await cogStore.ListByLayerAsync(storageLayerId, cancellationToken)
                 .ConfigureAwait(false);
@@ -263,11 +253,8 @@ internal sealed class CatalogRasterSourceResolver(
     }
 
     // A storage layer published more than once is ambiguous and fails closed.
-    private static int? ResolveStorageLayerId(MetadataV2GraphSnapshot snapshot, int storageLayerId)
-    {
-        var publication = CogPublicationBinding.Resolve(snapshot, storageLayerId);
-        return publication is null ? null : snapshot.ResolveStorageLayerId(publication);
-    }
+    private static bool IsServableStorageLayer(MetadataV2GraphSnapshot snapshot, int storageLayerId)
+        => CogPublicationBinding.Resolve(snapshot, storageLayerId) is not null;
 
     private sealed record ResolvedCogRegistration(CogRegistration Registration, int StorageLayerId);
 
