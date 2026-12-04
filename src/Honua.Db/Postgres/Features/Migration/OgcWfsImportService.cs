@@ -829,10 +829,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         string schemaName,
         string tableName)
     {
-        await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT pg_advisory_unlock(hashtextextended(@target, 0))";
-        command.Parameters.AddWithValue("target", $"wfs-overwrite:{schemaName}.{tableName}");
-        await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+        await SessionAdvisoryLock.ReleaseAsync(connection, $"wfs-overwrite:{schemaName}.{tableName}").ConfigureAwait(false);
     }
 
     private static async Task PromoteStagingTableAsync(
