@@ -791,11 +791,11 @@ public sealed class EditProcessor : IEditProcessor
     {
         var missing = new List<string>();
         var primaryIdFieldName = resource.FindPrimaryIdField()?.Name;
-        var trackingFields = EditorTrackingFields.Names(resource.Editing).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var serverStampedFields = ServerStampedFields(resource);
 
         foreach (var field in resource.SchemaFields)
         {
-            if (field.Nullable || trackingFields.Contains(field.Name))
+            if (field.Nullable || serverStampedFields.Contains(field.Name))
             {
                 continue;
             }
@@ -821,5 +821,17 @@ public sealed class EditProcessor : IEditProcessor
         }
 
         return missing;
+    }
+
+    // Tracking values and the GlobalID are stamped on insert, after required fields are checked.
+    private static HashSet<string> ServerStampedFields(MetadataV2Object resource)
+    {
+        var names = EditorTrackingFields.Names(resource.Editing).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (resource.Editing?.GlobalIdField is { Length: > 0 } globalIdField)
+        {
+            names.Add(globalIdField);
+        }
+
+        return names;
     }
 }

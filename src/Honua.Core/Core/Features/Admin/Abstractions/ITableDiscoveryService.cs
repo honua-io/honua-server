@@ -21,4 +21,10 @@ public interface ITableDiscoveryService
         string table,
         CancellationToken cancellationToken = default)
         => Task.FromResult<TableInfo?>(null);
+
+    // Schemas that hold spatial tables discovery does not list because the server's schema settings exclude them.
+    Task<List<string>> DiscoverHiddenSpatialSchemasAsync(
+        string connectionString,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<List<string>>([]);
 }
