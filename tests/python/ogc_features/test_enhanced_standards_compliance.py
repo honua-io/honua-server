@@ -32,6 +32,10 @@ SCHEMA_VALID_FES_TEMPORAL_OPERATORS = {
 }
 
 MINIMUM_FES_TEMPORAL_OPERATORS = {"After", "Before", "During"}
+FES_SPATIAL_OPERATORS = {
+    "BBOX", "Equals", "Disjoint", "Intersects", "Touches", "Crosses",
+    "Within", "Contains", "Overlaps", "Beyond", "DWithin",
+}
 ADVERTISED_FES_TEMPORAL_OPERATORS = MINIMUM_FES_TEMPORAL_OPERATORS | {"TEquals"}
 FES_CONFORMANCE_CONSTRAINTS = {
     "ImplementsQuery", "ImplementsAdHocQuery", "ImplementsFunctions", "ImplementsResourceId",
@@ -274,7 +278,7 @@ class TestEnhancedStandardsCompliance:
         spatial_ops = root.findall(".//fes:SpatialOperator", ns)
         if len(spatial_ops) >= 8:
             passed_checks += 1
-        if len(spatial_ops) >= 12:
+        if {op.attrib["name"] for op in spatial_ops} == FES_SPATIAL_OPERATORS:
             passed_checks += 1
 
         # FES function advertisement consistency (2 checks)

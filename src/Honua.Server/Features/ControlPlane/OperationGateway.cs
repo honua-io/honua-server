@@ -308,7 +308,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
         {
             await OperationApprovalDenialRecorder.RecordAsync(
                 _scopeFactory,
-                new() { Proposal = proposal, Actor = approvedBy, Reason = OperationApprovalDenialReason.CurrentAuthority, Decision = OperationApprovalDecision.Approve },
+                new() { Subject = OperationApprovalDenialSubject.For(proposal), Actor = approvedBy, Reason = OperationApprovalDenialReason.CurrentAuthority, Decision = OperationApprovalDecision.Approve },
                 cancellationToken)
                 .ConfigureAwait(false);
             throw;
@@ -332,7 +332,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
         {
             await OperationApprovalDenialRecorder.RecordAsync(
                 _scopeFactory,
-                new() { Proposal = proposal, Actor = approvedBy, Reason = OperationApprovalDenialReason.EvidenceInvalid, Decision = OperationApprovalDecision.Approve },
+                new() { Subject = OperationApprovalDenialSubject.For(proposal), Actor = approvedBy, Reason = OperationApprovalDenialReason.EvidenceInvalid, Decision = OperationApprovalDecision.Approve },
                 cancellationToken)
                 .ConfigureAwait(false);
             throw;
@@ -1161,11 +1161,9 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             await OperationApprovalDenialRecorder.RecordAsync(_scopeFactory,
                 new()
                 {
-                    Proposal = proposal,
+                    Subject = OperationApprovalDenialSubject.For(proposal),
                     Actor = approval.ApprovedBy,
-                    Reason = exception is SecondApproverRequiredException
-                        ? OperationApprovalDenialReason.SecondApproverRequired
-                        : OperationApprovalDenialReason.HumanSessionRequired,
+                    Reason = OperationApprovalDenialRecorder.HumanApprovalReason(exception),
                     Decision = OperationApprovalDecision.Approve,
                 },
                 cancellationToken).ConfigureAwait(false);

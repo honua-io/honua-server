@@ -79,11 +79,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         ArgumentException.ThrowIfNullOrWhiteSpace(table);
 
-        var layerMetadata = await ResolveMaterializeRefreshMetadataBySourceAsync(
-                connectionString,
-                schema,
-                table,
-                cancellationToken)
+        var layerMetadata = await ResolveMaterializeRefreshMetadataBySourceAsync(connectionString, schema, table, cancellationToken)
             .ConfigureAwait(false);
         if (layerMetadata.Count == 0)
         {
@@ -92,12 +88,16 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         await ValidateTenantAccessAsync(null, layerMetadata.Select(metadata => metadata.LayerId).ToHashSet(), new LayerStorageScope(connectionId), cancellationToken)
             .ConfigureAwait(false);
+        if (await FollowSourceColumnChangesAsync(new(connectionString, layerMetadata, connectionId), cancellationToken).ConfigureAwait(false))
+        {
+            layerMetadata = await ResolveMaterializeRefreshMetadataBySourceAsync(connectionString, schema, table, cancellationToken)
+                .ConfigureAwait(false);
+        }
 
         var results = new List<MaterializedFeatureRefreshResult>(layerMetadata.Count);
         foreach (var metadata in layerMetadata)
         {
-            var result = await RebuildLayerSnapshotAsync(connectionString, metadata, connectionId, cancellationToken)
-                .ConfigureAwait(false);
+            var result = await RebuildLayerSnapshotAsync(connectionString, metadata, connectionId, cancellationToken).ConfigureAwait(false);
             if (result != null)
             {
                 results.Add(result);

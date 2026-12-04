@@ -92,7 +92,9 @@ internal sealed class FeatureServerRelatedRecordsHandler(
                 return selectorError;
             }
 
-            var relationship = resource.Relationships.FirstOrDefault(r => ResolveRelationshipId(r) == queryParams.RelationshipId);
+            var visibleRelationships = (await CallerVisibleSchema.HideMaskedFieldsAsync(
+                httpContext, resource, cancellationToken).ConfigureAwait(false)).Relationships;
+            var relationship = visibleRelationships.FirstOrDefault(r => ResolveRelationshipId(r) == queryParams.RelationshipId);
             if (relationship is null)
             {
                 FeatureServerLog.RelationshipNotFound(_logger, layerId, queryParams.RelationshipId);
@@ -140,7 +142,8 @@ internal sealed class FeatureServerRelatedRecordsHandler(
                     $"Related layer {relatedLayerId} not found in service '{service.EffectivePublicName}'");
             }
 
-            var resolvedRelatedResource = relatedResource!;
+            var resolvedRelatedResource = await CallerVisibleSchema.HideMaskedFieldsAsync(
+                httpContext, relatedResource!, cancellationToken).ConfigureAwait(false);
             var resolvedRelatedPublication = relatedPublication!;
 
             accessError = await AccessPolicyHelpers.RequireResourceAccessAsync(

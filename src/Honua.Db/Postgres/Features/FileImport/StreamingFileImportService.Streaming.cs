@@ -195,7 +195,7 @@ internal sealed partial class StreamingFileImportService
                             JobId = jobId,
                             Status = ImportStatus.Processing,
                             FeaturesProcessed = totalImported,
-                            FailedFeatures = totalFailed + repairTally.SkippedInvalid +
+                            FailedFeatures = totalFailed + repairTally.Failed +
                                 (wktGeometryDiagnostics?.UnparseableRecords ?? 0),
                             RepairedFeatures = repairTally.Repaired,
                             BatchesCommitted = batchesCommitted,
@@ -246,7 +246,7 @@ internal sealed partial class StreamingFileImportService
                 // whether to promote: a skip excludes the feature entirely rather than reporting a
                 // batch insert failure (see InsertBatchFastAsync/InsertBatchIndividuallyAsync), so
                 // totalFailed would otherwise read zero here even though input rows were dropped.
-                totalFailed += repairTally.SkippedInvalid;
+                totalFailed += repairTally.Failed;
 
                 // Parser skips never enter a batch, so count them before deciding whether
                 // the staging dataset is complete enough to replace an existing target.
@@ -275,6 +275,8 @@ internal sealed partial class StreamingFileImportService
                 var replacementBlocked = loadMode == ImportLoadMode.Replace && hadExistingTarget && totalFailed > 0;
                 var stagesIntoSibling = loadMode is ImportLoadMode.Replace or ImportLoadMode.CreateOnly || appendUsesStaging;
                 IReadOnlyList<ImportTypedColumn> typedColumns = [];
+                IReadOnlyList<string> appendFitWarnings = [];
+                ImportAddedColumns.AppendedTable? appendedTable = null;
                 if (stagesIntoSibling)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -317,17 +319,19 @@ internal sealed partial class StreamingFileImportService
                     }
                     else
                     {
-                        await AppendStagingIntoTargetAsync(
+                        appendedTable = hadExistingTarget ? await ImportAddedColumns.ReadBeforeAppendAsync(
+                            connection, new(_schemaConfiguration.MetadataSchema, targetSchema, allowedTableName), cancellationToken) : null;
+                        appendFitWarnings = await AppendStagingIntoTargetAsync(
                             connection,
-                            targetSchema,
-                            allowedTableName,
-                            loadTableName,
-                            totalImported,
-                            request.CommitParticipant,
-                            request.TargetSrid!.Value,
-                            coordinateEpoch,
-                            target.LiveIdentity,
-                            !hadExistingTarget,
+                            new StagedAppend(targetSchema, allowedTableName, loadTableName)
+                            {
+                                FeatureCount = totalImported,
+                                CommitParticipant = request.CommitParticipant,
+                                StorageSrid = request.TargetSrid!.Value,
+                                CoordinateEpoch = coordinateEpoch,
+                                ExpectedIdentity = target.LiveIdentity,
+                                IsNewTarget = !hadExistingTarget
+                            },
                             CancellationToken.None);
                         dataCommitted = true;
                     }
@@ -342,6 +346,7 @@ internal sealed partial class StreamingFileImportService
                 var completionWarningsBuilder = new List<string>(warnings.Length + 2);
                 completionWarningsBuilder.AddRange(warnings);
                 completionWarningsBuilder.AddRange(hiddenSourceWarnings.Values);
+                completionWarningsBuilder.AddRange(appendFitWarnings);
                 if (csvGeometryDiagnostics is { UnparseableGeometryRows: > 0 })
                 {
                     completionWarningsBuilder.Add(string.Format(
@@ -381,21 +386,8 @@ internal sealed partial class StreamingFileImportService
                     completionWarningsBuilder.Add(string.Format(null, _partialImportWarningFormat, totalFailed));
                 }
 
-                // Surface per-row geometry repair accounting so the shared validity gate never silently
-                // rewrites input geometry. Default gate mode is Repair, so invalid geometry
-                // is fixed (ST_MakeValid-equivalent) instead of stored as-is.
-                if (repairTally.Repaired > 0)
-                {
-                    completionWarningsBuilder.Add(string.Format(null, _repairedGeometryWarningFormat, repairTally.Repaired));
-                }
-
-                // Features the geometry gate excluded entirely (SkipInvalidGeometry): already rolled
-                // into totalFailed above (before the replace promotion decision); surface the loss
-                // here so a skip is never silent.
-                if (repairTally.SkippedInvalid > 0)
-                {
-                    completionWarningsBuilder.Add(string.Format(null, _skippedInvalidGeometryWarningFormat, repairTally.SkippedInvalid));
-                }
+                // Every repair, skip and projection fit is reported, so the geometry gate never silently rewrites input.
+                completionWarningsBuilder.AddRange(repairTally.Warnings());
 
                 // A newly created direct target receives inference after its batches.
                 // Existing contracts are preserved inside each batch transaction.
@@ -417,6 +409,7 @@ internal sealed partial class StreamingFileImportService
                             allowedTableName,
                             typedColumnInference.Resolve(),
                             CancellationToken.None);
+                        await ImportAddedColumns.MarkIfPublishedAsync(connection, appendedTable, CancellationToken.None);
                     }
 
                     try
