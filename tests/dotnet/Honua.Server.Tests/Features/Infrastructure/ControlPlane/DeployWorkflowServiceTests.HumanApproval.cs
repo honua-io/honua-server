@@ -105,8 +105,9 @@ public sealed partial class DeployWorkflowServiceTests
         var submit = () => CreateService(store, backend, humanApprovalAuthority: host.Authority)
             .SubmitAsync(operation.OperationId, actor, "Reviewed");
 
-        await submit.Should().ThrowAsync<HumanApprovalRequiredException>();
+        await submit.Should().ThrowAsync<SecondApproverRequiredException>();
         backend.StartCount.Should().Be(0);
+        host.AuditLog.ShouldHaveRecordedDenial(operation.OperationId, "second_approver_required");
     }
 
     [UnitTest]

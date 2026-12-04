@@ -38,7 +38,7 @@ public sealed class OperationApprovalDenialRecorderTests
         var factory = services.GetRequiredService<IServiceScopeFactory>();
         var denial = new OperationApprovalDenial
         {
-            Proposal = proposal,
+            Subject = OperationApprovalDenialSubject.For(proposal),
             Actor = "decider",
             Reason = (OperationApprovalDenialReason)reason,
             Decision = (OperationApprovalDecision)decision,
@@ -110,7 +110,7 @@ public sealed class OperationApprovalDenialRecorderTests
 
     private static OperationApprovalDenial Denial(OperationProposal proposal) => new()
     {
-        Proposal = proposal,
+        Subject = OperationApprovalDenialSubject.For(proposal),
         Actor = "decider",
         Reason = OperationApprovalDenialReason.HumanSessionRequired,
         Decision = OperationApprovalDecision.Approve,
