@@ -42,7 +42,7 @@ public sealed class ConfigurationValidationServiceTests
             && invocation.Arguments[2].ToString()!.Contains(expectedStatus));
     }
 
-    [Fact]
+    [UnitTest]
     public void ValidateConfiguration_RemovedRateLimitSettings_WarnOncePerKeyNamingTheReplacement()
     {
         var logger = new Mock<ILogger>();
