@@ -147,14 +147,9 @@ public sealed partial class ImportReportEndpointTests : IAsyncLifetime
     public async Task Reports_CallerWithoutDatasetAccess_CannotReadOrDownload()
     {
         var report = await RunImportAsync(Source("csv"));
-        var keys = _fixture.Services.GetRequiredService<IAdminApiKeyStore>();
-        var outsider = await keys.CreateAsync($"ops-reader-{Guid.NewGuid():N}", [AdminApiKeyPermission.OpsRead],
-            DateTimeOffset.UtcNow.AddMinutes(15), "import-report-test", CancellationToken.None);
-        var reader = await keys.CreateAsync($"admin-reader-{Guid.NewGuid():N}", ["admin:read"],
-            DateTimeOffset.UtcNow.AddMinutes(15), "import-report-test", CancellationToken.None);
         using var anonymous = _fixture.CreateClient();
-        using var outsiderClient = ApiKeyClient(outsider.Key);
-        using var readerClient = ApiKeyClient(reader.Key);
+        using var outsiderClient = await PermissionClientAsync(AdminApiKeyPermission.OpsRead);
+        using var readerClient = await PermissionClientAsync("admin:read");
 
         foreach (var url in new[] { report.GetProperty("url").GetString(), report.GetProperty("rejectedRowsUrl").GetString() })
         {
@@ -192,6 +187,14 @@ public sealed partial class ImportReportEndpointTests : IAsyncLifetime
         var table = $"report_{Guid.NewGuid():N}"[..24];
         _tables.Add(table);
         return table;
+    }
+
+    private async Task<HttpClient> PermissionClientAsync(string permission)
+    {
+        var keys = _fixture.Services.GetRequiredService<IAdminApiKeyStore>();
+        var key = await keys.CreateAsync($"report-{permission.Replace(':', '-')}-{Guid.NewGuid():N}", [permission],
+            DateTimeOffset.UtcNow.AddMinutes(15), "import-report-test", CancellationToken.None);
+        return ApiKeyClient(key.Key);
     }
 
     private HttpClient ApiKeyClient(string key)
