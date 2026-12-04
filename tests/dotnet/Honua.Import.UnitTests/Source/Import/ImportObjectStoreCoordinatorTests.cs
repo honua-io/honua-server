@@ -96,7 +96,7 @@ public sealed class ImportObjectStoreCoordinatorTests
     [UnitTest]
     public async Task ExecutableSignatureTheUploadScanRefuses_IsRefusedAndNotStaged()
     {
-        byte[] body = [0x4D, 0x5A, 0x90, 0x00, .. Encoding.UTF8.GetBytes("""{"type":"FeatureCollection","features":[]}""")];
+        byte[] body = [0x7F, 0x45, 0x4C, 0x46, .. Encoding.UTF8.GetBytes("""{"type":"FeatureCollection","features":[]}""")];
         var reader = new FakeReader { Head = Head(size: body.Length), Body = body };
         var admission = await Evaluate("parcels.geojson", HostFor(reader));
 
