@@ -25,8 +25,7 @@ public sealed class DeployHumanApprovalReplayTests
     [InlineData(false)]
     public async Task EnqueueAsync_VerifiedHumanApproval_AllowsRequesterOrAnotherHuman(bool requesterApproves)
     {
-        using var host = new OperationHumanApprovalTestHost(
-            options: new() { AllowSelfApproval = requesterApproves ? true : null });
+        using var host = new OperationHumanApprovalTestHost();
         var proposal = await CreateApprovedProposalAsync(host, requesterApproves);
         var store = Substitute.For<IWorkflowOperationStore>();
         store.TryCreateAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>()).Returns(true);
@@ -84,8 +83,7 @@ public sealed class DeployHumanApprovalReplayTests
     [InlineData(false)]
     public async Task ReconcileAsync_ClaimedHumanApproval_RecoversRequesterOrAnotherHuman(bool requesterApproves)
     {
-        using var host = new OperationHumanApprovalTestHost(
-            options: new() { AllowSelfApproval = requesterApproves ? true : null });
+        using var host = new OperationHumanApprovalTestHost();
         var proposal = await CreateApprovedProposalAsync(host, requesterApproves);
         var proposals = Substitute.For<IOperationProposalStore>();
         proposals.GetAsync(proposal.ProposalId, Arg.Any<CancellationToken>()).Returns(proposal);

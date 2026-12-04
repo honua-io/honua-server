@@ -140,7 +140,7 @@ public sealed class ComposeProposalExecutorIntegrationTests
 
             var backend = new ComposeDeployBackend(client, Options.Create(options), NullLogger<ComposeDeployBackend>.Instance);
             var store = new MemoryWorkflows();
-            using var reviewHost = new OperationHumanApprovalTestHost(options: new() { AllowSelfApproval = true });
+            using var reviewHost = new OperationHumanApprovalTestHost();
             var service = new DeployWorkflowService(
                 new MemoryTargets(Target(candidateId)), [store], [backend], new NotRequiredApproval(),
                 NullLogger<DeployWorkflowService>.Instance, humanApprovalAuthority: reviewHost.Authority);
