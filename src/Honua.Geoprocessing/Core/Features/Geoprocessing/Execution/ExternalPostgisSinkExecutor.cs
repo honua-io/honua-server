@@ -9,6 +9,8 @@ using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Authorization;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
 using Microsoft.Extensions.DependencyInjection;
@@ -110,7 +112,7 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
         string? idempotencyKey = null;
         try
         {
-            schema = SinkFeatureEncoder.Identifier(inputs.GetOrDefault("schema", "public"));
+            schema = RequireUnreservedSchema(SinkFeatureEncoder.Identifier(inputs.GetOrDefault("schema", "public")));
             table = SinkFeatureEncoder.Identifier(Require(inputs, "table"));
             geometryColumn = SinkFeatureEncoder.Identifier(inputs.GetOrDefault("geometryColumn", "geom"));
             targetSrid = inputs.RequireSrid("targetSrid");
@@ -143,13 +145,13 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
         using var jobScope = JobSecurityScope.Current is null && job.Audit?.SubmitterSecurityContext is not null
             ? JobSecurityScope.Begin(job.Audit.SubmitterSecurityContext)
             : null;
-        var resolvedConnection = await ResolveConnectionStringAsync(inputs, cancellationToken).ConfigureAwait(false);
-        if (resolvedConnection.Error is not null)
+        var target = await ResolveWritableTargetAsync(inputs, new DatabaseTableName(schema, table), cancellationToken).ConfigureAwait(false);
+        if (target.Refusal is not null)
         {
-            return JobExecutionResult.Failed($"Invalid {HandledProcessId} inputs: {resolvedConnection.Error}");
+            return target.Refusal;
         }
 
-        connectionString = resolvedConnection.ConnectionString!;
+        connectionString = target.ConnectionString!;
         var endpointFingerprint = ConnectionEndpointFingerprint.TryCompute(connectionString);
 
         var batchId = inputs.GetOrDefault("batchId", job.OperationId);
@@ -159,14 +161,12 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
         long rejected = 0;
         try
         {
+            await using var connection = target.Connection!;
             // The artifact publication fence cannot roll back rows already committed
             // to an external database. Re-check the durable worker lease before DDL,
             // and again immediately before each transactional batch below, so a
             // resurrected stale attempt cannot create or mutate external output.
             await context.ThrowIfExecutionLeaseLostAsync(cancellationToken).ConfigureAwait(false);
-
-            await using var connection = new NpgsqlConnection(connectionString);
-            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
             // DDL runs outside the data transaction so schema/table creation is committed
             // even when a subsequent NpgsqlException rolls back the data writes.
@@ -288,6 +288,69 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
 
         return members.ToArray();
     }
+
+    private sealed record WritableTarget(
+        NpgsqlConnection? Connection, string? ConnectionString, JobExecutionResult? Refusal);
+
+    // The ownership check runs on the connection that later writes, so it judges the exact
+    // database the rows would reach.
+    private async Task<WritableTarget> ResolveWritableTargetAsync(
+        StepInputReader inputs, DatabaseTableName table, CancellationToken cancellationToken)
+    {
+        var resolvedConnection = await ResolveConnectionStringAsync(inputs, cancellationToken).ConfigureAwait(false);
+        if (resolvedConnection.Error is not null)
+        {
+            return new WritableTarget(null, null,
+                JobExecutionResult.Failed($"Invalid {HandledProcessId} inputs: {resolvedConnection.Error}"));
+        }
+
+        NpgsqlConnection? connection = null;
+        try
+        {
+#pragma warning disable CA2000 // Ownership moves to the returned target; the finally block disposes it otherwise.
+            connection = new NpgsqlConnection(resolvedConnection.ConnectionString);
+#pragma warning restore CA2000
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            if (await IsServerOwnedAsync(connection, table, cancellationToken).ConfigureAwait(false))
+            {
+                return new WritableTarget(null, null, JobExecutionResult.InvalidInput(
+                    $"Invalid {HandledProcessId} inputs: '{table.Schema}.{table.Table}' is a server-owned table and cannot be a pipeline output."));
+            }
+
+            var writable = new WritableTarget(connection, resolvedConnection.ConnectionString, null);
+            connection = null;
+            return writable;
+        }
+        catch (NpgsqlException ex)
+        {
+            return new WritableTarget(null, null, JobExecutionResult.Failed($"{HandledProcessId} write failed: {ex.GetType().Name}."));
+        }
+        finally
+        {
+            if (connection is not null)
+            {
+                await connection.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task<bool> IsServerOwnedAsync(
+        NpgsqlConnection connection, DatabaseTableName table, CancellationToken cancellationToken)
+    {
+        if (_serviceScopeFactory is null)
+        {
+            return false;
+        }
+
+        using var scope = _serviceScopeFactory.CreateScope();
+        return scope.ServiceProvider.GetService<IServerOwnedTableCheck>() is { } serverOwnedTables
+            && await serverOwnedTables.IsServerOwnedAsync(connection, table, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static string RequireUnreservedSchema(string schema)
+        => ImportTargetSchemaPolicy.IsReserved(schema, metadataSchemas: null)
+            ? throw new TransformInputException($"schema '{schema}' is reserved for the server and cannot be a pipeline output.")
+            : schema;
 
     private async Task<(string? ConnectionString, string? Error)> ResolveConnectionStringAsync(
         StepInputReader inputs,
