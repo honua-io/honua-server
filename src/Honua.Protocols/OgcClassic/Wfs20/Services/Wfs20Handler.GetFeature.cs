@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
 using Honua.Core.Configuration;
+using Honua.Core.Exceptions;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
@@ -335,6 +336,10 @@ internal sealed partial class Wfs20Handler
                 context,
                 exceptionCode,
                 DescribeValidationFailure(ex));
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return CreateRefusedTypeResult(context);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

@@ -4,6 +4,7 @@
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Shared.Services;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
@@ -198,6 +199,10 @@ internal static class Wfs20DispatcherEndpoint
         {
             return StandardErrorHelpers.CreatePayloadTooLarge(context, "Request payload is too large.");
         }
+        catch (ResourceAccessDeniedException)
+        {
+            return Wfs20Handler.CreateRefusedTypeResult(context);
+        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
@@ -327,6 +332,10 @@ internal static class Wfs20DispatcherEndpoint
         {
             Wfs20DispatcherLog.DescribeFeatureTypeValidationFailed(logger, ex);
             return Wfs20Handler.CreateLegacyWfsException(version, "InvalidParameterValue", ex.Message, "typeName");
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return Wfs20Handler.CreateLegacyRefusedTypeResult(version);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

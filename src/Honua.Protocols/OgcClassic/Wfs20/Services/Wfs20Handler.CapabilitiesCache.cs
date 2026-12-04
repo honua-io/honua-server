@@ -80,11 +80,11 @@ internal sealed partial class Wfs20Handler
     {
         var cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
         var snapshot = await _metadataV2GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var featureTypes = SelectAdvertisedFeatureTypes(
+        var featureTypes = await WithoutRefusedTypesAsync(context, SelectAdvertisedFeatureTypes(
             await GetPublishedFeatureTypesFromSnapshotAsync(
                 context,
                 new PublishedFeatureTypeQuery(snapshot, FeatureTypeAccessMode.Enforce),
-                cancellationToken).ConfigureAwait(false));
+                cancellationToken).ConfigureAwait(false)), cancellationToken).ConfigureAwait(false);
         var cacheKey = BuildWfsCapabilitiesCacheKey(
             new WfsCapabilitiesCacheRequest
             {

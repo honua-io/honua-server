@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Metadata.Services;
 using System.Collections.Immutable;
 using System.Diagnostics;
@@ -220,6 +221,10 @@ internal sealed partial class Wfs20Handler
         {
             Wfs20Log.ParameterValidationFailed(_logger, ex.Message);
             return CreateLegacyWfsException(version, ex.ExceptionCode, ex.Message, ex.Locator);
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return CreateLegacyRefusedTypeResult(version);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
