@@ -63,8 +63,19 @@ public static partial class FeatureAttributeValidator
                 }
                 return;
             }
+            if (IsServerAssignedKeyOnInsert(field))
+            {
+                return;
+            }
             ValidateField(field, rawValue);
         }
+
+        // The store assigns the integer key of a new feature on every protocol. A client value for it,
+        // whether a GeoServices temporary id or an OGC or OData id, is ignored rather than stored.
+        private bool IsServerAssignedKeyOnInsert(MetadataV2Field field)
+            => _options.Operation == AttributeMutationOperation.Insert
+               && _resource.FindDeclaredIntegerPrimaryIdField() is { } key
+               && key.Name.Equals(field.Name, StringComparison.OrdinalIgnoreCase);
 
         private void ValidateField(MetadataV2Field field, object? rawValue)
         {

@@ -101,6 +101,18 @@ public sealed class GrpcSpatialInputValidationTests
         actual.Area.Should().Be(1);
     }
 
+    [UnitTest]
+    public void ToFeatureQuery_PolygonRingLeftOpen_IsClosedByRepeatingItsFirstPoint()
+    {
+        var open = new Proto.CoordinateSequence { Stride = 2 };
+        open.Ordinates.AddRange(_square[..^2]);
+
+        var polygon = (Polygon)PolygonFilterGeometry(open);
+
+        polygon.ExteriorRing.IsClosed.Should().BeTrue();
+        polygon.Area.Should().Be(1);
+    }
+
     [UnitTheory]
     [InlineData(3u, "m", "M")]
     [InlineData(3u, "", "Z")]

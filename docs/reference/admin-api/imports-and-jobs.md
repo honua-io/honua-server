@@ -123,8 +123,8 @@ a new mapping. Unrelated concurrent catalog changes survive compensation.
 |---|---|---|
 | POST | `/api/v1/admin/import/raster` | Import a raster file (GeoTIFF, PNG/JPEG world-file) into PostGIS |
 | GET | `/api/v1/admin/import/raster/formats` | List supported raster formats and extensions |
-| POST | `/api/v1/admin/cloud-rasters` | Register a cloud-optimized GeoTIFF (COG) by URL |
-| GET | `/api/v1/admin/cloud-rasters?layerId={layerId}` | List registered cloud rasters for a layer (`layerId` required) |
+| POST | `/api/v1/admin/cloud-rasters` | Register a cloud-optimized GeoTIFF (COG) by URL; `layerId` is the storage layer ID |
+| GET | `/api/v1/admin/cloud-rasters?layerId={layerId}` | List registered cloud rasters for a storage layer (`layerId` required) |
 | GET | `/api/v1/admin/cloud-rasters/{id}` | Get a registered cloud raster |
 | DELETE | `/api/v1/admin/cloud-rasters/{id}` | Remove a cloud raster registration |
 | POST | `/api/v1/admin/cloud-rasters/{id}/refresh` | Refresh cached cloud raster metadata |

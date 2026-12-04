@@ -743,12 +743,19 @@ internal static partial class GrpcConversionHelpers
         if (poly.Rings.Count == 0)
             return Polygon.Empty;
 
-        var shell = _geoFactory.CreateLinearRing(ToCoordinates(poly.Rings[0]));
-        var holes = poly.Rings.Skip(1)
-            .Select(r => _geoFactory.CreateLinearRing(ToCoordinates(r)))
-            .ToArray();
+        var shell = ClosedRing(poly.Rings[0]);
+        var holes = poly.Rings.Skip(1).Select(ClosedRing).ToArray();
 
         return _geoFactory.CreatePolygon(shell, holes);
+    }
+
+    // Clients often leave a ring open; repeating its first point closes it as they meant it.
+    private static LinearRing ClosedRing(Proto.CoordinateSequence ring)
+    {
+        var coordinates = ToCoordinates(ring);
+        return _geoFactory.CreateLinearRing(coordinates.Length > 2 && !coordinates[0].Equals2D(coordinates[^1])
+            ? [.. coordinates, coordinates[0].Copy()]
+            : coordinates);
     }
 
     private static MultiLineString BuildPolyline(Proto.PolylineGeometry polyline)

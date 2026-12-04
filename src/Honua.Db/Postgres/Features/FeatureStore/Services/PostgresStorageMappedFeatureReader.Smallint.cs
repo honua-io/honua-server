@@ -122,7 +122,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         var sql = BuildFeatureSelect(query, probeLimit);
         var ownership = options.BorrowedConnection is null ? ConnectionOwnership.Owned : ConnectionOwnership.Borrowed;
         var lease = options.BorrowedConnection ?? await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var session = new FeatureReadSession(lease, ownership);
+        var session = new FeatureReadSession(lease, ownership) { ReadsDistinctRows = query.Distinct };
         try
         {
             var connection = session.Connection;
@@ -299,6 +299,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         public NpgsqlBatch? Batch { get; set; }
         public NpgsqlDataReader? Reader { get; set; }
         public NativeAttributeDecoder? NativeAttributes { get; set; }
+        public bool ReadsDistinctRows { get; init; }
 
         public async ValueTask DisposeQueryAsync()
         {
