@@ -144,7 +144,8 @@ public sealed class ImportUploadRejectionTests
         using var upload = Upload("points.gpkg", GeoJson(1));
         using var response = await PostAsync(new WebAppFixture(), upload);
 
-        (await response.Content.ReadAsStringAsync()).Should().Contain("not a GeoPackage");
+        var failure = await ImportFailureBody.ReadAsync(response, HttpStatusCode.UnprocessableEntity);
+        failure.Detail.Should().Contain("not a GeoPackage");
     }
 
     [IntegrationTest]
@@ -155,7 +156,8 @@ public sealed class ImportUploadRejectionTests
 
         using var response = await PostAsync(new WebAppFixture(), upload);
 
-        (await response.Content.ReadAsStringAsync()).Should().Contain("datumTransformation WKID 123456789 is not supported");
+        var failure = await ImportFailureBody.ReadAsync(response, HttpStatusCode.UnprocessableEntity);
+        failure.Detail.Should().Contain("datumTransformation WKID 123456789 is not supported");
     }
 
     private static WebAppFixture WithImportLimits(ImportLimits limits)

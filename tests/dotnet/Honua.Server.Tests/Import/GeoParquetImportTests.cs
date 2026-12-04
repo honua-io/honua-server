@@ -542,11 +542,9 @@ public sealed class GeoParquetImportTests : IAsyncLifetime
         var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
 
         var responseContent = await response.Content.ReadAsStringAsync();
-        responseContent.Should().Contain("geoparquet_reject_test");
-        responseContent.Should().Contain("\"success\":false");
         responseContent.Should().Contain("native geometry encodings");
         responseContent.Should().Contain("WKB");
     }
@@ -688,11 +686,9 @@ public sealed class GeoParquetImportTests : IAsyncLifetime
         var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
 
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
 
         var responseContent = await response.Content.ReadAsStringAsync();
-        responseContent.Should().Contain("geoparquet_no_geo_test");
-        responseContent.Should().Contain("\"success\":false");
         // Must surface the specific validation reason, not "Import failed."
         responseContent.Should().Contain("geo");
     }

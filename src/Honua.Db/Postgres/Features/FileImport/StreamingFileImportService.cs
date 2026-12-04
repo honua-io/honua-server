@@ -237,7 +237,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                     format ?? SupportedFileFormat.GeoJson,
                     cloudErrorMessage,
                     stopwatch.Elapsed,
-                    warnings);
+                    warnings,
+                    ImportFailureCodes.ServerFault);
             }
 
             fileStream = downloadStream;
@@ -781,8 +782,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 errorMessage,
                 stopwatch.Elapsed,
                 warnings,
-                errorCode: ImportTargetDependencies.IsFailure(ex) ? ImportTargetDependencies.Code
-                    : ex.SqlState == "HN409" ? ImportTableOwnershipException.Code : null);
+                errorCode: PostgresFailureCode(ex));
             return result;
         }
         // Intentionally broad: this is the top-level import job handler — any unexpected failure
@@ -798,7 +798,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 format ?? SupportedFileFormat.GeoJson,
                 errorMessage,
                 stopwatch.Elapsed,
-                warnings);
+                warnings,
+                ImportFailureCodes.ServerFault);
             return result;
         }
         finally

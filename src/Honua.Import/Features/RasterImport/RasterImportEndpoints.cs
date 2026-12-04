@@ -270,7 +270,7 @@ internal static partial class RasterImportEndpoints
             else
             {
                 await AdminResponseWriter.WriteErrorAsync(
-                    context, result.ErrorMessage ?? "Raster import failed", StatusCodes.Status400BadRequest);
+                    context, result.ErrorMessage ?? "Raster import failed", StatusCodes.Status422UnprocessableEntity);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

@@ -817,10 +817,9 @@ internal static partial class ImportEndpoints
                     CancellationToken.None);
             }
 
-            IResult syncResult = Results.Json(importResult, ImportJsonContext.Default.ImportResult,
-                statusCode: !importResult.Success && importResult.ErrorCode == ImportTableOwnershipException.Code
-                    ? StatusCodes.Status409Conflict
-                    : StatusCodes.Status200OK);
+            IResult syncResult = importResult.Success
+                ? Results.Json(importResult, ImportJsonContext.Default.ImportResult)
+                : ImportFailureProblem.Create(context, importResult);
             await syncResult.ExecuteAsync(context);
         }
         catch (OperationCanceledException) when (inlineImportToken.IsCancellationRequested)
