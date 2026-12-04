@@ -36,7 +36,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFlatGeobufFe
             Resource = _resource,
             Query = query,
             ProjectedFields = ResolveAttributeFields(query),
-            OutputSrid = query.OutputSrid ?? _storageSrid,
+            OutputSrid = query.OutputSrid ?? _advertisedSrid,
             ResolvedPrimaryIdName = _primaryIdFieldName
         }, cancellationToken);
     }
