@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Globalization;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
@@ -13,15 +14,18 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 [global::Xunit.Trait("Tier", "Fast")]
 public sealed class FeatureQueryBuilderStatisticsTests
 {
+    private const string FiniteExactValue =
+        "CASE WHEN (attributes->>'exact_value')::numeric IN ('NaN', 'Infinity', '-Infinity') THEN NULL ELSE (attributes->>'exact_value')::numeric END";
+
     [Theory]
-    [InlineData(StatisticType.Sum, "SUM((attributes->>'exact_value')::numeric))::double precision")]
-    [InlineData(StatisticType.Max, "MAX((attributes->>'exact_value')::numeric))::double precision")]
-    [InlineData(StatisticType.Count, "COUNT(attributes->>'exact_value')")]
-    public void BuildStatisticsQuery_ExactDecimal_AggregatesAsDouble(StatisticType statisticType, string expected)
+    [InlineData(StatisticType.Sum, "(SUM({0}))::double precision")]
+    [InlineData(StatisticType.Max, "(MAX({0}))::double precision")]
+    [InlineData(StatisticType.Count, "COUNT({0}) AS")]
+    public void BuildStatisticsQuery_ExactDecimal_AggregatesFiniteNumericsBeforeConverting(StatisticType statisticType, string expected)
     {
         var sql = CreateQueryBuilder().BuildStatisticsQuery(1, ExactQuery(statisticType, MetadataV2FieldType.Decimal)).Sql;
 
-        sql.Should().Contain(expected);
+        sql.Should().Contain(string.Format(CultureInfo.InvariantCulture, expected, FiniteExactValue));
     }
 
     [Fact]

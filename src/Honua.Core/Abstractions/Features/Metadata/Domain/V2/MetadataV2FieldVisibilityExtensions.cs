@@ -33,6 +33,10 @@ public static class MetadataV2FieldVisibilityExtensions
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
+    // A stable key for the set of hidden fields, so documents built from different views of a resource are cached apart.
+    public static string HiddenSchemaFieldsKey(this MetadataV2Object resource)
+        => string.Join(',', resource.HiddenSchemaFieldNames().Order(StringComparer.OrdinalIgnoreCase));
+
     public static bool IsHiddenSchemaField(this MetadataV2Object resource, string? fieldName)
     {
         ArgumentNullException.ThrowIfNull(resource);

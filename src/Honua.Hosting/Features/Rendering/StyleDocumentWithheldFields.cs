@@ -10,6 +10,7 @@ using System.Xml.Linq;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Services;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Infrastructure.Helpers;
 using Microsoft.Extensions.DependencyInjection;
@@ -201,7 +202,7 @@ internal static partial class StyleDocumentWithheldFields
             element.Remove();
         }
 
-        var body = document.ToString(SaveOptions.DisableFormatting);
+        var body = OutputXmlWriter.Serialize(document);
         return document.Declaration is { } declaration ? declaration + body : body;
     }
 

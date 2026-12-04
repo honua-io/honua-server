@@ -1105,7 +1105,8 @@ internal static partial class FeatureServerEndpoints
             return accessError;
         }
 
-        var accessibleLayers = FilterAccessibleLayersV2(access, snapshot, allPairs);
+        var accessibleLayers = await HideMaskedFieldsAsync(
+            context, FilterAccessibleLayersV2(access, snapshot, allPairs), cancellationToken).ConfigureAwait(false);
 
         var response = new QueryRelationshipsResponse
         {
