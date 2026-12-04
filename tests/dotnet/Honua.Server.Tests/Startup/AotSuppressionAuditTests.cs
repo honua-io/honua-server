@@ -43,6 +43,24 @@ public sealed class AotSuppressionAuditTests
             "only the per-package summary of third-party trim warnings may stay non-fatal");
     }
 
+    [UnitTest]
+    public void NativeAotPublish_PackageTrimWarnings_AreLimitedToTheReviewedPackages()
+    {
+        var allowList = File.ReadAllLines(
+                RepositoryPaths.Resolve("src", "Honua.Server", "aot-package-trim-warning-allowlist.txt"))
+            .Select(line => line.Trim())
+            .Where(line => line.Length > 0 && !line.StartsWith('#'));
+
+        allowList.Should().BeEquivalentTo(
+            [
+                "Asp.Versioning.Http", "Azure.Core", "Azure.Messaging.EventGrid", "Grpc.AspNetCore.Server.Reflection",
+                "Microsoft.IO.RecyclableMemoryStream", "Newtonsoft.Json", "Parquet", "Serilog",
+            ],
+            "a new package with trim warnings needs its run-time paths reviewed on the AOT image first");
+        File.ReadAllText(RepositoryPaths.Resolve("docker", "Dockerfile.aot")).Should().Contain(
+            "check-aot-package-trim-warnings.sh /tmp/aot-publish.log src/Honua.Server/aot-package-trim-warning-allowlist.txt");
+    }
+
     [Fact]
     [Trait("Category", "Unit")]
     [Trait("Tier", "Fast")]
