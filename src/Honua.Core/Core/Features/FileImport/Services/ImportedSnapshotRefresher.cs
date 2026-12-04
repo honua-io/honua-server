@@ -12,28 +12,22 @@ internal static class ImportedSnapshotRefresher
 {
     internal sealed record ImportedTable(string Schema, string PhysicalTable);
 
-    public static Task RefreshAsync(
-        IServiceProvider services,
-        ImportResult imported,
-        Action<Exception> onError,
-        CancellationToken cancellationToken)
+    internal sealed record Refresh(IServiceProvider Services, Action<Exception> OnError);
+
+    public static Task RefreshAsync(Refresh refresh, ImportResult imported, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(imported);
         return string.IsNullOrWhiteSpace(imported.Schema) || string.IsNullOrWhiteSpace(imported.PhysicalTableName)
             ? Task.CompletedTask
-            : RefreshAsync(services, new ImportedTable(imported.Schema, imported.PhysicalTableName), onError, cancellationToken);
+            : RefreshAsync(refresh, new ImportedTable(imported.Schema, imported.PhysicalTableName), cancellationToken);
     }
 
     // Snapshot refresh is best-effort: failures are reported and not thrown, except cancellation. Only the
     // schema and physical table the import wrote are refreshed, so a same-named table elsewhere is untouched.
-    public static async Task RefreshAsync(
-        IServiceProvider services,
-        ImportedTable imported,
-        Action<Exception> onError,
-        CancellationToken cancellationToken)
+    public static async Task RefreshAsync(Refresh refresh, ImportedTable imported, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(services);
-        ArgumentNullException.ThrowIfNull(onError);
+        ArgumentNullException.ThrowIfNull(refresh);
+        var (services, onError) = refresh;
 
         if (services.GetService<ILayerPublishingService>() is not { } publishingService ||
             services.GetService<IDatabaseConnectionProvider>() is not { } connectionProvider)

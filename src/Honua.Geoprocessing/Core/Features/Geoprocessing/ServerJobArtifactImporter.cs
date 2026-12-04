@@ -243,9 +243,8 @@ internal static partial class ServerJobArtifactImporter
     {
         var logger = services.GetService<ILoggerFactory>()?.CreateLogger(typeof(ServerJobArtifactImporter)) ?? NullLogger.Instance;
         return ImportedSnapshotRefresher.RefreshAsync(
-            services,
+            new(services, exception => ServerJobArtifactImporterLog.PublishedLayersNotRefreshed(logger, exception, receipt.Schema, receipt.PhysicalTable)),
             new ImportedSnapshotRefresher.ImportedTable(receipt.Schema, receipt.PhysicalTable),
-            exception => ServerJobArtifactImporterLog.PublishedLayersNotRefreshed(logger, exception, receipt.Schema, receipt.PhysicalTable),
             cancellationToken);
     }
 

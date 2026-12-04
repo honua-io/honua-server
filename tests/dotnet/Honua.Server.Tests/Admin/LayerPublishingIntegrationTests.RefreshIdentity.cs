@@ -20,18 +20,14 @@ public sealed partial class LayerPublishingIntegrationTests
     public async Task BackgroundImportRefresh_SameTableNameInAnotherSchema_LeavesThatSchemasLayerAlone()
     {
         var tableName = await ImportAndPublishAttributesAsync(TwoNamedPoints, ["id", "name", "pop"]);
-        const string otherSchema = "public";
-        _importedTableSchema.Should().NotBe(otherSchema);
         var physical = _importedTableName!;
-        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
-            CREATE TABLE "{otherSchema}"."{physical}" (LIKE "{_importedTableSchema}"."{physical}" INCLUDING ALL);
-            INSERT INTO "{otherSchema}"."{physical}" SELECT * FROM "{_importedTableSchema}"."{physical}";
-            """);
+        _importedTableSchema.Should().NotBe(OtherOperationalSchema);
+        await CopyImportedTableIntoOtherSchemaAsync(physical);
         try
         {
             var other = await PublishLayerAsync(new PublishLayerRequest
             {
-                Schema = otherSchema,
+                Schema = OtherOperationalSchema,
                 Table = physical,
                 LayerName = "Same name, other schema",
                 PrimaryKey = "id",
@@ -42,12 +38,11 @@ public sealed partial class LayerPublishingIntegrationTests
             TrackPublishedLayer(other);
             (await GetManagedStoreRowCountAsync(other.StorageLayerId)).Should().Be(2);
             await _fixture.Postgres.ExecuteDdlUnderLockAsync(
-                $"INSERT INTO \"{otherSchema}\".\"{physical}\" (geometry, properties, name, pop) SELECT geometry, properties, 'added', 3 FROM \"{otherSchema}\".\"{physical}\" LIMIT 1;");
+                $"INSERT INTO \"{OtherOperationalSchema}\".\"{physical}\" (geometry, properties, name, pop) SELECT geometry, properties, 'added', 3 FROM \"{OtherOperationalSchema}\".\"{physical}\" LIMIT 1;");
 
             await ImportedSnapshotRefresher.RefreshAsync(
-                _fixture.Services,
+                new(_fixture.Services, error => throw error),
                 ImportResult.CreateSuccess(tableName, SupportedFileFormat.GeoJson, 2, physicalTableName: physical, schema: _importedTableSchema),
-                error => throw error,
                 CancellationToken.None);
 
             (await GetManagedStoreRowCountAsync(other.StorageLayerId)).Should().Be(2,
@@ -55,9 +50,17 @@ public sealed partial class LayerPublishingIntegrationTests
         }
         finally
         {
-            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS \"{otherSchema}\".\"{physical}\" CASCADE;");
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS \"{OtherOperationalSchema}\".\"{physical}\" CASCADE;");
         }
     }
+
+    private const string OtherOperationalSchema = "public";
+
+    private Task CopyImportedTableIntoOtherSchemaAsync(string physical)
+        => _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
+            CREATE TABLE "{OtherOperationalSchema}"."{physical}" (LIKE "{_importedTableSchema}"."{physical}" INCLUDING ALL);
+            INSERT INTO "{OtherOperationalSchema}"."{physical}" SELECT * FROM "{_importedTableSchema}"."{physical}";
+            """);
 
     [IntegrationTest]
     [Protocol(TestProtocols.FeatureServer)]
