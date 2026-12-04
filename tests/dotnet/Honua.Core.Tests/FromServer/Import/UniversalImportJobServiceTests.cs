@@ -246,12 +246,18 @@ public sealed class UniversalImportJobServiceTests
         }
     }
 
-    private static UniversalImportJobService CreateService(
+    internal static UniversalImportJobService CreateService(
         IFileImportService importService,
-        IUniversalProgressStore progressStore)
+        IUniversalProgressStore progressStore,
+        InProcessImportJobLeases? leases = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton(importService);
+        if (importService is IInterruptedImportCleanup cleanup)
+        {
+            services.AddSingleton(cleanup);
+        }
+
         // Deliberately not disposed here: UniversalImportJobService creates scopes from this
         // provider on its own fire-and-forget background task for as long as a queued job is
         // still running, so the provider must outlive this factory method's stack frame.
@@ -260,7 +266,10 @@ public sealed class UniversalImportJobServiceTests
             provider.GetRequiredService<IServiceScopeFactory>(),
             progressStore,
             new NoopPerformanceMonitor(),
-            NullLogger<UniversalImportJobService>.Instance);
+            NullLogger<UniversalImportJobService>.Instance)
+        {
+            Leases = leases,
+        };
     }
 
     private static async Task<ImportProgress> WaitForTerminalProgressAsync(UniversalImportJobService jobService, string jobId)

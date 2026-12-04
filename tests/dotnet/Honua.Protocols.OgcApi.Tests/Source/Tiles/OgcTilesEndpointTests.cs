@@ -440,7 +440,7 @@ public sealed class OgcTilesEndpointTests : IAsyncLifetime
                         ResourceId = $"{resource.Metadata.Id}-cap-{id}",
                         Identifier = publication.Identifier with { Value = id },
                         LayerIndex = index,
-                        ServiceLocalId = id,
+                        ServiceLocalId = $"cap-{id}",
                         IsPrimary = true,
                     });
             }).ToArray();
