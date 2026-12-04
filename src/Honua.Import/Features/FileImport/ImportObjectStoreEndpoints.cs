@@ -10,6 +10,8 @@ using Honua.Core.Features.ObjectStorage;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Security;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Import.FileImport;
 
@@ -118,7 +120,8 @@ internal static partial class ImportEndpoints
                 Limits = importService.Limits,
                 Reader = context.RequestServices.GetService<IImportObjectStoreReader>(),
                 CanAcceptBackground = CanAcceptBackgroundImports(context.RequestServices),
-                FormatSupported = fileName => importService.DetectFormat(fileName) is not null,
+                DetectFormat = importService.DetectFormat,
+                MaxScanBytes = context.RequestServices.GetService<IOptions<FileUploadSecurityOptions>>()?.Value.MaxSecurityScanSizeBytes,
             },
             cancellationToken).ConfigureAwait(false);
 
@@ -187,12 +190,10 @@ internal static partial class ImportEndpoints
                 context,
                 admission.ToAudit(importResult.Success ? ImportObjectStoreAudit.Succeeded : ImportObjectStoreAudit.Failed),
                 cancellationToken).ConfigureAwait(false);
-            await Results.Json(
-                importResult,
-                ImportJsonContext.Default.ImportResult,
-                statusCode: !importResult.Success && importResult.ErrorCode == ImportTableOwnershipException.Code
-                    ? StatusCodes.Status409Conflict
-                    : StatusCodes.Status200OK).ExecuteAsync(context);
+            var syncResult = importResult.Success
+                ? Results.Json(importResult, ImportJsonContext.Default.ImportResult)
+                : ImportFailureProblem.Create(context, importResult);
+            await syncResult.ExecuteAsync(context).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -242,11 +243,6 @@ internal static partial class ImportEndpoints
         }
         finally
         {
-            if (admission.DisposeStream && importRequest.FileStream is not null)
-            {
-                await importRequest.FileStream.DisposeAsync().ConfigureAwait(false);
-            }
-
             if (admission.DeleteLocalFile)
             {
                 MultipartParsingHelpers.TryDeleteFile(importRequest.LocalFilePath);

@@ -85,7 +85,7 @@ public sealed class FormatReaderSecurityLimitsTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void GdbGeometryReader_NumPointsExceedingMaxVertices_ReturnsNullWithoutLargeAllocation()
+    public void GdbGeometryReader_NumPointsExceedingMaxVertices_IsUnreadableWithoutLargeAllocation()
     {
         var geomDef = new GdbGeometryDef { XYScale = 1, ZScale = 1, MScale = 1 };
         var reader = new GdbGeometryReader(new GeometryFactory(), geomDef, new ImportLimits { MaxVertices = 16, MaxRings = 4 });
@@ -95,14 +95,14 @@ public sealed class FormatReaderSecurityLimitsTests
         blob[1] = 32;
         blob[2] = 1;
 
-        var geometry = reader.ReadGeometry(blob);
+        var read = () => reader.ReadGeometry(blob);
 
-        geometry.Should().BeNull();
+        read.Should().Throw<UnreadableGeometryException>();
     }
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void GdbGeometryReader_NumPartsExceedingMaxRings_ReturnsNullWithoutLargeAllocation()
+    public void GdbGeometryReader_NumPartsExceedingMaxRings_IsUnreadableWithoutLargeAllocation()
     {
         var geomDef = new GdbGeometryDef { XYScale = 1, ZScale = 1, MScale = 1 };
         var reader = new GdbGeometryReader(new GeometryFactory(), geomDef, new ImportLimits { MaxVertices = 64, MaxRings = 2 });
@@ -112,8 +112,8 @@ public sealed class FormatReaderSecurityLimitsTests
         blob[1] = 10;
         blob[2] = 5;
 
-        var geometry = reader.ReadGeometry(blob);
+        var read = () => reader.ReadGeometry(blob);
 
-        geometry.Should().BeNull();
+        read.Should().Throw<UnreadableGeometryException>();
     }
 }

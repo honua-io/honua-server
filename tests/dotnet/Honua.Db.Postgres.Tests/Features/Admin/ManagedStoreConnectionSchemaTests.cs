@@ -140,10 +140,7 @@ public sealed class ManagedStoreConnectionSchemaTests(PostgresFixture fixture)
 
         var validateTarget = typeof(PostgreSqlLayerPublishingService).GetMethod(
             "ValidateManagedCopyTargetAsync", BindingFlags.Static | BindingFlags.NonPublic)!;
-        var fieldType = typeof(PostgreSqlLayerPublishingService).GetNestedType(
-            "LayerFieldInsert", BindingFlags.NonPublic)!;
-        return await (Task<string>)validateTarget.Invoke(
-            null, [publishing, Array.CreateInstance(fieldType, 0), target, CancellationToken.None])!;
+        return await (Task<string>)validateTarget.Invoke(null, [publishing, target, CancellationToken.None])!;
     }
 
     private static PostgreSqlLayerPublishingService CreateService(

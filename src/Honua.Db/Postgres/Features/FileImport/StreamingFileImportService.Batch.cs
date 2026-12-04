@@ -491,13 +491,12 @@ internal sealed partial class StreamingFileImportService
             throw new InvalidOperationException($"Geometry validation failed: {validationError}");
         }
 
-        // Shared topology validity gate: mirrors the edit paths' GeometryValidationOptions
-        // (Accept/Strict/Repair). Repair uses the managed NetTopologySuite GeometryFixer, which is
-        // also what the geometry.make-valid GP executor uses. This is NOT identical to the edit
-        // path: the edit path repairs via PostGIS ST_MakeValid (GEOS), whereas import repairs via
-        // the GEOS-free NTS GeometryFixer — different engines, so a pathological geometry can yield
-        // different repaired output on the two paths. Fixing here still prevents a self-intersecting
-        // polygon from being stored to later blow up overlay queries with a GEOS TopologyException.
+        // Shared topology validity gate (Accept/Strict/Repair). Repair uses the NetTopologySuite
+        // GeometryFixer, the managed form of the structure rule every bulk door applies (PostGIS
+        // ST_MakeValid with method=structure for migrations and managed copies): each ring is fixed
+        // on its own and holes are cut from the area they lie in, so no area is gained. Edits are
+        // never repaired; they are refused. Fixing here prevents a self-intersecting polygon from
+        // being stored to later blow up overlay queries with a GEOS TopologyException.
         //
         // Only areal geometry (Polygon/MultiPolygon and nested collections) can be topologically
         // invalid, so points/lines skip both the coordinate walk and the expensive IsValid

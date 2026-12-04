@@ -13,7 +13,7 @@ public sealed class CogPublicationBindingTests
     [UnitTest]
     public void Resolve_WithTenantFilter_ResolvesSingleUnambiguousMatchingTenantPublication()
     {
-        var snapshot = CreateTwoTenantSnapshot(layerIndexA: 5, layerIndexB: 6);
+        var snapshot = CreateTwoTenantSnapshot(storageLayerIdA: 5, storageLayerIdB: 6);
 
         CogPublicationBinding.Resolve(snapshot, 5, "tenant-a")!.Metadata.Id.Should().Be("pub-a");
         CogPublicationBinding.Resolve(snapshot, 5, "tenant-b").Should().BeNull();
@@ -23,9 +23,9 @@ public sealed class CogPublicationBindingTests
     }
 
     [UnitTest]
-    public void Resolve_WithCrossTenantLayerIndexCollision_FailsClosedForAllTenants()
+    public void Resolve_WithCrossTenantStorageLayerCollision_FailsClosedForAllTenants()
     {
-        var snapshot = CreateTwoTenantSnapshot(layerIndexA: 5, layerIndexB: 5);
+        var snapshot = CreateTwoTenantSnapshot(storageLayerIdA: 5, storageLayerIdB: 5);
 
         CogPublicationBinding.Resolve(snapshot, 5, "tenant-a").Should().BeNull();
         CogPublicationBinding.Resolve(snapshot, 5, "tenant-b").Should().BeNull();
@@ -80,17 +80,15 @@ public sealed class CogPublicationBindingTests
     }
 
     [UnitTest]
-    public void Resolve_UniqueLayerIndexWithoutMatchingStorageId_FallsBackToLayerIndex()
+    public void Resolve_LayerIndexThatIsNotAStorageId_ResolvesNothing()
     {
         var snapshot = BuildSingleServiceSnapshot(layerIndex: 2, storageLayerId: 20);
 
-        var byStorage = CogPublicationBinding.Resolve(snapshot, 20);
-        byStorage.Should().NotBeNull();
-        byStorage!.Metadata.Id.Should().Be("pub-single");
-
-        var byIndex = CogPublicationBinding.Resolve(snapshot, 2);
-        byIndex.Should().NotBeNull();
-        byIndex!.Metadata.Id.Should().Be("pub-single");
+        CogPublicationBinding.Resolve(snapshot, 20)!.Metadata.Id.Should().Be("pub-single");
+        CogPublicationBinding.Resolve(snapshot, 2).Should().BeNull();
+        CogPublicationBinding.IsLayerIndexOnly(snapshot, 2).Should().BeTrue();
+        CogPublicationBinding.IsLayerIndexOnly(snapshot, 20).Should().BeFalse();
+        CogPublicationBinding.IsLayerIndexOnly(snapshot, 99).Should().BeFalse();
     }
 
     [UnitTest]
@@ -112,13 +110,14 @@ public sealed class CogPublicationBindingTests
         CogPublicationBinding.Resolve(snapshot, 10).Should().BeNull();
     }
 
-    private static MetadataV2GraphSnapshot CreateTwoTenantSnapshot(int layerIndexA, int layerIndexB)
+    private static MetadataV2GraphSnapshot CreateTwoTenantSnapshot(int storageLayerIdA, int storageLayerIdB)
     {
         var graph = new MetadataV2Graph
         {
-            Resources = [CreateTenantResource("a"), CreateTenantResource("b")],
+            Resources = [CreateTenantResource("a", "bind-a"), CreateTenantResource("b", "bind-b")],
+            StorageBindings = [Binding("bind-a", "res-a", storageLayerIdA), Binding("bind-b", "res-b", storageLayerIdB)],
             Services = [CreateTenantService("a"), CreateTenantService("b")],
-            Publications = [CreateTenantPublication("a", layerIndexA), CreateTenantPublication("b", layerIndexB)]
+            Publications = [CreateTenantPublication("a", 0, "bind-a"), CreateTenantPublication("b", 0, "bind-b")]
         };
         return new MetadataV2GraphSnapshot(graph, "test", DateTimeOffset.UtcNow);
     }

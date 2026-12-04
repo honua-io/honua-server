@@ -26,11 +26,10 @@ public partial class StreamingImportTests
             INSERT INTO {ImportDataSchema}.imported_{logical} (name, pop) VALUES ('customer-row', 1);
             """);
 
-        var result = await UploadPointsAsync(logical, ["a", "b", "c"]);
+        var failure = await UploadRefusedPointsAsync(logical, ["a", "b", "c"], HttpStatusCode.Conflict);
 
-        result.Success.Should().BeFalse();
-        result.ErrorCode.Should().Be(ImportTableOwnershipException.Code, result.ErrorMessage);
-        result.ErrorMessage.Should().Contain("not owned by the importer");
+        failure.Code.Should().Be(ImportTableOwnershipException.Code, failure.Detail);
+        failure.Detail.Should().Contain("not owned by the importer");
         (await CountImportedRowsAsync(logical)).Should().Be(1, "the customer's table is left as it was");
     }
 
@@ -43,11 +42,36 @@ public partial class StreamingImportTests
         await ExecuteImportSchemaSqlAsync(
             $"SELECT setval(pg_get_serial_sequence('{ImportDataSchema}.imported_{logical}', 'id'), 2147483646);");
 
-        var result = await UploadPointsAsync(logical, ["c", "d", "e"]);
+        var failure = await UploadRefusedPointsAsync(logical, ["c", "d", "e"], HttpStatusCode.Conflict);
 
-        result.Success.Should().BeFalse();
-        result.ErrorMessage.Should().Contain("2147483647").And.NotContain("unexpected database error");
+        failure.Code.Should().Be(ImportFailureCodes.TargetIdsExhausted);
+        failure.Detail.Should().Contain("2147483647").And.NotContain("unexpected database error");
         (await CountImportedRowsAsync(logical)).Should().Be(2);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/upload")]
+    [Endpoint("GET /api/v1/admin/import/jobs/{jobId}")]
+    public async Task BackgroundImport_AfterTheIdSequenceReachedItsLimit_ShowsTheLimitOnTheJob()
+    {
+        var logical = $"seq_job_{Guid.NewGuid():N}"[..24];
+        (await UploadPointsAsync(logical, ["a"])).Success.Should().BeTrue();
+        await ExecuteImportSchemaSqlAsync(
+            $"SELECT setval(pg_get_serial_sequence('{ImportDataSchema}.imported_{logical}', 'id'), 2147483646);");
+        using var upload = PointsUpload(logical, ["b", "c"], ("ForceBackground", "true"));
+        var jobId = await QueueBackgroundImportAsync(_client, upload);
+        try
+        {
+            var progress = await WaitForImportStatusAsync(_client, jobId, IsFinished);
+
+            progress.Status.Should().Be(ImportStatus.Failed);
+            progress.ErrorCode.Should().Be(ImportValidationErrorCodes.IdLimitReached);
+            progress.ErrorMessage.Should().Contain("2147483647");
+        }
+        finally
+        {
+            await ForgetImportJobAsync(_fixture, jobId);
+        }
     }
 
     [IntegrationTest]
@@ -90,6 +114,13 @@ public partial class StreamingImportTests
         using var upload = PointsUpload(logicalTable, names);
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", upload);
         return DeserializeImportResult(await response.Content.ReadAsStringAsync());
+    }
+
+    private async Task<ImportFailureBody> UploadRefusedPointsAsync(string logicalTable, IReadOnlyList<string> names, HttpStatusCode expectedStatus)
+    {
+        using var upload = PointsUpload(logicalTable, names);
+        using var response = await _client.PostAsync("/api/v1/admin/import/upload", upload);
+        return await ImportFailureBody.ReadAsync(response, expectedStatus);
     }
 
     private static MultipartFormDataContent PointsUpload(string logicalTable, IReadOnlyList<string> names, params (string Name, string Value)[] extraFields)

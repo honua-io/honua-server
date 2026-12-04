@@ -35,6 +35,32 @@ public sealed class AotSuppressionAuditTests
             code => code.StartsWith("IL2", StringComparison.OrdinalIgnoreCase)
                 || code.StartsWith("IL3", StringComparison.OrdinalIgnoreCase),
             "publish-root IL2xxx/IL3xxx AOT and trim warnings must never be blanket-suppressed");
+        var nonFatalTrimCodes = (GetPropertyValue(document, "WarningsNotAsErrors") ?? string.Empty)
+            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(code => code.StartsWith("IL", StringComparison.OrdinalIgnoreCase));
+        nonFatalTrimCodes.Should().Equal(
+            ["IL2104", "IL3053"],
+            "only the per-package summaries of third-party trim and AOT warnings may stay non-fatal");
+    }
+
+    [UnitTest]
+    public void NativeAotPublish_PackageTrimWarnings_AreLimitedToTheReviewedPackages()
+    {
+        var allowList = File.ReadAllLines(
+                RepositoryPaths.Resolve("src", "Honua.Server", "aot-package-trim-warning-allowlist.txt"))
+            .Select(line => line.Trim())
+            .Where(line => line.Length > 0 && !line.StartsWith('#'));
+
+        allowList.Should().BeEquivalentTo(
+            [
+                "Asp.Versioning.Http", "Grpc.AspNetCore.Server.Reflection", "Microsoft.IO.RecyclableMemoryStream",
+                "Newtonsoft.Json", "Parquet", "Serilog",
+            ],
+            "a new package with trim warnings needs its run-time paths reviewed on the AOT image first");
+        File.ReadAllText(RepositoryPaths.Resolve("docker", "Dockerfile.aot")).Should().Contain(
+            "check-aot-package-trim-warnings.sh /tmp/aot-publish.log src/Honua.Server/aot-package-trim-warning-allowlist.txt");
+        File.ReadAllText(RepositoryPaths.Resolve(".github", "workflows", "ci.yml")).Should().Contain(
+            "check-aot-package-trim-warnings.sh src/Honua.Server/aot-publish.log src/Honua.Server/aot-package-trim-warning-allowlist.txt");
     }
 
     [Fact]
