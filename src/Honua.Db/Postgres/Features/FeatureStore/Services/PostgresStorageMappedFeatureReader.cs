@@ -55,6 +55,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     private readonly string _primaryIdFieldName;
     private readonly string _encodedPrimaryIdName;
     private readonly bool _injectObjectId;
+    private readonly string? _documentStorePrimaryIdName;
     private readonly string? _geometryColumn;
     private readonly int _storageSrid;
     // A layer is served in the SRID it advertises, which may differ from its table's SRID.
@@ -108,6 +109,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         _qualifiedTableName = QuoteQualifiedTableName(_mapping);
         _primaryKeyColumn = ValidateAndQuoteIdentifier(_mapping.PrimaryKeyColumn);
         (_primaryIdFieldName, _injectObjectId, _encodedPrimaryIdName) = ResolvePrimaryIdNames();
+        _documentStorePrimaryIdName = ResolveDocumentStorePrimaryIdField()?.Name;
         _geometryColumn = string.IsNullOrWhiteSpace(_mapping.GeometryColumn)
             ? null
             : ValidateAndQuoteIdentifier(_mapping.GeometryColumn!);
@@ -126,9 +128,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
     private (string PrimaryId, bool InjectObjectId, string EncodedPrimaryId) ResolvePrimaryIdNames()
     {
-        // Storage keys follow the binding; a semantic public ID remains a source attribute.
-        var primaryIdFieldName = _resource.SchemaFields.FirstOrDefault(field =>
-            field.Name.Equals(_mapping.PrimaryKeyColumn, StringComparison.OrdinalIgnoreCase))?.Name
+        // On a source table a semantic public ID remains a source attribute. In the managed store
+        // the public ID is the physical key under its published name.
+        var primaryIdFieldName = ResolveDocumentStorePrimaryIdField()?.Name
+            ?? _resource.SchemaFields.FirstOrDefault(field =>
+                field.Name.Equals(_mapping.PrimaryKeyColumn, StringComparison.OrdinalIgnoreCase))?.Name
             ?? _mapping.PrimaryKeyColumn;
         var objectIdField = _resource.SchemaFields.FirstOrDefault(field =>
             field.Name.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase));
@@ -137,6 +141,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         var encodedPrimaryIdName = injectObjectId ? FieldNames.ObjectId : primaryIdFieldName;
         return (primaryIdFieldName, injectObjectId, encodedPrimaryIdName);
     }
+
+    private MetadataV2Field? ResolveDocumentStorePrimaryIdField()
+        => _mapping.StoresAttributesAsDocument ? _resource.FindDeclaredIntegerPrimaryIdField() : null;
 
     public async Task<Feature?> GetAsync(int layerId, long featureId, CancellationToken cancellationToken = default)
     {
@@ -510,7 +517,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         {
             NativeAttributes = session.NativeAttributes,
             AttributesReader = new FeatureAttributeReadContext(),
-            DistanceOrdinal = ResolveDistanceOrdinal(reader, session.NativeAttributes)
+            DistanceOrdinal = ResolveDistanceOrdinal(reader, session.NativeAttributes),
+            IsDistinctRow = session.ReadsDistinctRows
         };
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -576,7 +584,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             {
                 NativeAttributes = session.NativeAttributes,
                 AttributesReader = new FeatureAttributeReadContext(),
-                DistanceOrdinal = ResolveDistanceOrdinal(reader, session.NativeAttributes)
+                DistanceOrdinal = ResolveDistanceOrdinal(reader, session.NativeAttributes),
+                IsDistinctRow = session.ReadsDistinctRows
             };
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
@@ -1599,10 +1608,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         }
 
         // The quoted-identifier pass revisits columns this method already emitted, so a mapped
-        // source column resolves to its own field.
+        // source column resolves to its own field. A document store keys values by field name only.
         var field = _resource.SchemaFields.FirstOrDefault(candidate =>
             candidate.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(candidate.SourceColumn, fieldName, StringComparison.Ordinal));
+            || (!_mapping.StoresAttributesAsDocument && string.Equals(candidate.SourceColumn, fieldName, StringComparison.Ordinal)));
         if (field == null)
         {
             if (IsObjectIdField(fieldName))
@@ -1710,6 +1719,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         public NativeAttributeDecoder? NativeAttributes { get; init; }
         public required FeatureAttributeReadContext AttributesReader { get; init; }
         public int? DistanceOrdinal { get; init; }
+
+        // A distinct row aggregates many features: it has no key of its own, only the values it projects.
+        public bool IsDistinctRow { get; init; }
     }
 
     private Feature ReadFeature(NpgsqlDataReader reader, MappedFeatureRowContext context)
@@ -1729,6 +1741,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             if (_injectObjectId)
             {
                 attributesDictionary[FieldNames.ObjectId] = id;
+            }
+
+            if (_documentStorePrimaryIdName is not null && !context.IsDistinctRow)
+            {
+                attributesDictionary[_documentStorePrimaryIdName] = id;
             }
 
             var resolvedDistanceOrdinal = context.DistanceOrdinal ?? ResolveDistanceOrdinal(reader, context.NativeAttributes);
