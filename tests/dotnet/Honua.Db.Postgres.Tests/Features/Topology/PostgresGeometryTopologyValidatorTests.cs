@@ -58,6 +58,28 @@ public sealed class PostgresGeometryTopologyValidatorTests(PostgresFixture fixtu
         Assert.Equal(75, new WKBReader().Read(repaired.RepairedWkb!).Area, 9);
     }
 
+    // GEOS older than 3.10 runs the ring-by-ring form, so it is checked on every PostGIS image, newer GEOS included.
+    [IntegrationTheory]
+    [InlineData("SRID=4326;POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0), (5 -5, 15 -5, 15 5, 5 5, 5 -5))", 75)]
+    [InlineData("SRID=4326;MULTIPOLYGON (((0 0, 10 0, 10 10, 0 10, 0 0), (2 2, 4 2, 4 4, 2 4, 2 2)), ((20 0, 30 10, 30 0, 20 10, 20 0)))", 146)]
+    [InlineData("SRID=4326;POLYGON ((0 0, 10 10, 10 0, 0 10, 0 0))", 50)]
+    [InlineData("SRID=4326;POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0), (0 0, 10 0, 10 10, 0 10, 0 0))", 0)]
+    public async Task StructureRepairByRings_InvalidPolygon_KeepsTheStructureMethodArea(string ewkt, double expectedArea)
+    {
+        await using var connection = new NpgsqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            $"SELECT ST_Area(repaired), ST_SRID(repaired), ST_IsValid(repaired) FROM (SELECT {GeometryRepairSql.StructureRepairByRings("$1::geometry")} AS repaired) AS result",
+            connection);
+        command.Parameters.Add(new NpgsqlParameter { Value = ewkt });
+        await using var reader = await command.ExecuteReaderAsync();
+
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(expectedArea, reader.GetDouble(0), 9);
+        Assert.Equal(4326, reader.GetInt32(1));
+        Assert.True(reader.GetBoolean(2));
+    }
+
     [IntegrationTest]
     public async Task RepairedWhenInvalid_ValidMeasuredLine_KeepsItsMeasures()
     {

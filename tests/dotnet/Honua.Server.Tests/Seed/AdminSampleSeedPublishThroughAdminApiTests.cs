@@ -27,7 +27,7 @@ public sealed class AdminSampleSeedPublishThroughAdminApiTests : IAsyncLifetime
         PropertyNameCaseInsensitive = true
     };
 
-    private readonly WebAppFixture _fixture = new();
+    private readonly WebAppFixture _fixture = new WebAppFixture().UsePrivateDatabase();
     private HttpClient _client = null!;
     private string _schema = string.Empty;
     private string _serviceName = string.Empty;
