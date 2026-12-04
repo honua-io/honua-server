@@ -245,14 +245,13 @@ internal sealed class ImageServerTileHandler
             }
 
             // Fallback: Check COGs (Pro edition required)
-            var cogLookupLayerId = snapshot.ResolveStorageLayerId(resolvedLayer.Publication) ?? resolvedLayer.Publication.LayerIndex;
             if (_cogTileResolver != null
-                && cogLookupLayerId is { } publicationLayerIndex
-                && CogPublicationBinding.Resolve(snapshot, publicationLayerIndex)?.Metadata.Id
+                && snapshot.ResolveStorageLayerId(resolvedLayer.Publication) is { } storageLayerId
+                && CogPublicationBinding.Resolve(snapshot, storageLayerId)?.Metadata.Id
                     == resolvedLayer.Publication.Metadata.Id)
             {
                 var lookup = await _cogTileResolver.GetTileForLayerAsync(
-                    publicationLayerIndex,
+                    storageLayerId,
                     level,
                     row,
                     col,

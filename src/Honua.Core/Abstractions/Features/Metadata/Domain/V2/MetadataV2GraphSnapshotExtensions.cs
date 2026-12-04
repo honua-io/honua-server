@@ -222,17 +222,22 @@ public static class MetadataV2GraphSnapshotExtensions
     public static int? ResolveStorageLayerId(
         this MetadataV2GraphSnapshot snapshot,
         MetadataV2Object resource)
+        => snapshot.ResolveStorageBinding(resource)?.StorageLayerId;
+
+    public static MetadataV2StorageBinding? ResolveStorageBinding(
+        this MetadataV2GraphSnapshot snapshot,
+        MetadataV2Object resource)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(resource);
         if (!string.IsNullOrEmpty(resource.PrimaryStorageBindingId)
             && snapshot.Index.StorageBindingsById.TryGetValue(resource.PrimaryStorageBindingId, out var primary))
         {
-            return primary.StorageLayerId;
+            return primary;
         }
 
         return snapshot.Index.StorageBindingsByResourceMap.TryGetValue(resource.Metadata.Id, out var bindings) && !bindings.IsEmpty
-            ? bindings[0].StorageLayerId
+            ? bindings[0]
             : null;
     }
 
