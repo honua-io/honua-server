@@ -11,7 +11,7 @@ using NetTopologySuite.IO;
 
 namespace Honua.Core.Tests.Features.Import;
 
-public sealed class CsvFormatReaderTests
+public sealed partial class CsvFormatReaderTests
 {
     [Trait("Tier", "Fast")]
     [Fact]

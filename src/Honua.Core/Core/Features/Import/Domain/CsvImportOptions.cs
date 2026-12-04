@@ -21,6 +21,10 @@ public sealed record CsvImportOptions
 
     // An encoding name or code page number; when null the reader detects UTF-8 or falls back to Windows-1252.
     public string? Encoding { get; init; }
+
+    // The CRS of coordinate columns, which carry none of their own: WGS 84 unless the import names its source CRS.
+    // Geocoded addresses are always WGS 84.
+    internal int CoordinateColumnSrid { get; init; } = 4326;
 }
 
 // The message is built only from caller-supplied options and CSV header names, so it is safe to show to a client.
