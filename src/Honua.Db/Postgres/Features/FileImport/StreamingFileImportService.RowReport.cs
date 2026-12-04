@@ -35,19 +35,18 @@ internal sealed partial class StreamingFileImportService
         public const string OutsideTargetRange = "The geometry lies entirely outside the range the target coordinate system can represent.";
     }
 
-    private static async ValueTask RecordGateOutcomesAsync(
-        ImportBatchRequest batch,
-        Lazy<WkbGateResult>[] results,
-        CancellationToken cancellationToken)
+    // A row whose write failed was already recorded as rejected, so its geometry repair is not reported.
+    private static async ValueTask RecordGateOutcomesAsync(ImportBatchWriteRequest batch, CancellationToken cancellationToken)
     {
         if (batch.RowRecorder is null)
         {
             return;
         }
 
+        var results = batch.GeometryResults;
         for (var index = 0; index < results.Length; index++)
         {
-            if (results[index].IsValueCreated && results[index].Value.Issue is { } issue)
+            if (results[index].IsValueCreated && results[index].Value.Issue is { } issue && !batch.UnwrittenRows.Contains(index))
             {
                 var row = new SourceRow(batch.Features[index], batch.SourceRows[index]);
                 await batch.RowRecorder.RecordAsync(row.Describe(issue, batch.RowRecorder), cancellationToken).ConfigureAwait(false);
@@ -62,6 +61,7 @@ internal sealed partial class StreamingFileImportService
             return ValueTask.CompletedTask;
         }
 
+        batch.UnwrittenRows.Add(index);
         var row = new SourceRow(batch.Features[index], batch.SourceRows[index]);
         var issue = row.Describe(ClassifyWriteFailure(exception), batch.RowRecorder) with
         {
@@ -105,9 +105,8 @@ internal sealed partial class StreamingFileImportService
 
         public ImportRowIssue Describe(GateIssue issue, IImportRowRecorder recorder)
         {
-            var keepSource = issue.Action == ImportRowActions.Rejected
-                && issue.Category != ImportRowCategories.GeometryTooLarge
-                && recorder.KeepsRowSource;
+            var rejected = issue.Action == ImportRowActions.Rejected;
+            var keepSource = rejected && issue.Category != ImportRowCategories.GeometryTooLarge && recorder.KeepsRowSource;
             var source = keepSource ? CaptureSource() : default;
             return new ImportRowIssue
             {
@@ -118,6 +117,7 @@ internal sealed partial class StreamingFileImportService
                 Reason = issue.Reason,
                 SourcePropertiesJson = source.Properties,
                 SourceGeometryWkt = source.Geometry,
+                SourceOmitted = rejected && source is (null, null),
             };
         }
 

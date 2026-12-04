@@ -123,7 +123,7 @@ internal sealed partial class ImportReportRecorder(IImportReportStore store, str
         var bytes = SourceBytes(issue);
         if (bytes == 0)
         {
-            _rejectedRowsTruncated |= issue.IsRejected && !KeepsRowSource;
+            _rejectedRowsTruncated |= issue.SourceOmitted;
             return issue;
         }
 

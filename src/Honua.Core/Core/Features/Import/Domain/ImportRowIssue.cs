@@ -51,5 +51,8 @@ public sealed record ImportRowIssue
 
     public string? SourceGeometryWkt { get; init; }
 
+    // A rejected row whose source data could not be kept, so its download is incomplete.
+    public bool SourceOmitted { get; init; }
+
     public bool IsRejected => Action == ImportRowActions.Rejected;
 }

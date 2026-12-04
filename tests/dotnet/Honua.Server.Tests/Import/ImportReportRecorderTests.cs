@@ -77,6 +77,21 @@ public sealed class ImportReportRecorderTests
         report.RowListTruncated.Should().BeTrue();
     }
 
+    [UnitTest]
+    public async Task RecordAsync_RejectedRowWithoutItsSource_MarksTheDownloadIncomplete()
+    {
+        var recorder = new ImportReportRecorder(_store, "report", NullLogger.Instance);
+
+        await recorder.RecordAsync(Rejected(1, "{\"name\":\"kept\"}"), CancellationToken.None);
+        recorder.ApplyTo(EmptyReport()).RejectedRowsTruncated.Should().BeFalse();
+        await recorder.RecordAsync(Rejected(2, null) with { SourceOmitted = true }, CancellationToken.None);
+        await recorder.FlushAsync(CancellationToken.None);
+
+        var report = recorder.ApplyTo(EmptyReport());
+        report.RowsListed.Should().Be(2);
+        report.RejectedRowsTruncated.Should().BeTrue();
+    }
+
     private static ImportRowIssue Rejected(int row, string? properties) => new()
     {
         SourceRow = row,

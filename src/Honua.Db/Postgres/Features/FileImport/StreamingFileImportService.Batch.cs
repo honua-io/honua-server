@@ -62,6 +62,7 @@ internal sealed partial class StreamingFileImportService
         public string? DatumPipeline { get; init; }
         public IImportRowRecorder? RowRecorder { get; init; }
         public List<int> SourceRows { get; init; } = [];
+        public HashSet<int> UnwrittenRows { get; } = [];
     }
 
     private string? ResolveBatchDatumPipeline(ImportBatchRequest batch)
@@ -178,7 +179,7 @@ internal sealed partial class StreamingFileImportService
             throw;
         }
 
-        await RecordGateOutcomesAsync(batch, geometryResults, cancellationToken);
+        await RecordGateOutcomesAsync(writeBatch, cancellationToken);
         activity?.SetTag("import.imported_count", imported);
         activity?.SetTag("import.failed_count", failed);
 
