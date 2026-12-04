@@ -21,7 +21,14 @@ public static class WebMercatorRange
         => GeographicSridClassifier.IsGeographicSrid(sourceSrid) && SpatialReferenceExtensions.IsWebMercatorSrid(targetSrid);
 
     // Returns the geometry itself when it is already in range, otherwise the fitted geometry, which may be empty.
-    public static Geometry Fit(Geometry geometry)
+    public static Geometry Fit(Geometry geometry) => Fitted(geometry, AntimeridianCutter.Cut);
+
+    // For sources whose edges are straight Cartesian segments: no edge is read as the short way across the antimeridian.
+    public static Geometry FitPlanar(Geometry geometry) => Fitted(geometry, KeepEdges);
+
+    private static Geometry KeepEdges(Geometry geometry) => geometry;
+
+    private static Geometry Fitted(Geometry geometry, Func<Geometry, Geometry> cutAtSeam)
     {
         ArgumentNullException.ThrowIfNull(geometry);
         if (geometry.IsEmpty || InRange(geometry.EnvelopeInternal))
@@ -31,13 +38,13 @@ public static class WebMercatorRange
 
         if (geometry.OgcGeometryType == OgcGeometryType.GeometryCollection)
         {
-            return FitMembers((GeometryCollection)geometry);
+            return FitMembers((GeometryCollection)geometry, cutAtSeam);
         }
 
         var wrapped = Wrapped(geometry);
         wrapped.SRID = geometry.SRID;
         var latitudeRange = Box(geometry.Factory, 0, MaxLatitude);
-        var fitted = SameDimension(AntimeridianCutter.Cut(wrapped).Intersection(latitudeRange), geometry.Dimension);
+        var fitted = SameDimension(cutAtSeam(wrapped).Intersection(latitudeRange), geometry.Dimension);
         fitted.SRID = geometry.SRID;
         return fitted;
     }
@@ -45,13 +52,13 @@ public static class WebMercatorRange
     private static bool InRange(Envelope envelope)
         => envelope.MinX >= -HalfTurn && envelope.MaxX <= HalfTurn && envelope.MinY >= -MaxLatitude && envelope.MaxY <= MaxLatitude;
 
-    private static Geometry FitMembers(GeometryCollection collection)
+    private static Geometry FitMembers(GeometryCollection collection, Func<Geometry, Geometry> cutAtSeam)
     {
         var members = Enumerable.Range(0, collection.NumGeometries).Select(index =>
         {
             var member = collection.GetGeometryN(index).Copy();
             member.SRID = collection.SRID;
-            return Fit(member);
+            return Fitted(member, cutAtSeam);
         }).Where(member => !member.IsEmpty);
         var fitted = collection.Factory.BuildGeometry([.. members]);
         fitted.SRID = collection.SRID;

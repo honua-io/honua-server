@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text;
-using Honua.Core.Geometries;
 using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 
 namespace Honua.Db.Postgres.Features.FileImport;
@@ -37,20 +36,20 @@ internal sealed partial class StreamingFileImportService
         }
 
         // The geometry fitted to the target projection's range, or null when nothing of it can be represented.
-        public NtsGeometry? FitToTargetRange(NtsGeometry geometry, int targetSrid)
+        public NtsGeometry? FitToTargetRange(NtsGeometry geometry, ImportTargetRange targetRange)
         {
-            if (!WebMercatorRange.Applies(geometry.SRID, targetSrid))
+            var fitted = targetRange.Fit(geometry);
+            if (ReferenceEquals(fitted, geometry))
             {
                 return geometry;
             }
 
-            var fitted = WebMercatorRange.Fit(geometry);
             if (fitted.IsEmpty)
             {
                 return null;
             }
 
-            FittedToWebMercator += ReferenceEquals(fitted, geometry) ? 0 : 1;
+            FittedToWebMercator++;
             return fitted;
         }
 

@@ -572,24 +572,10 @@ internal sealed partial class StreamingFileImportService
 
                 repaired.SRID = geometry.SRID;
 
-                // Re-run the hard size guard on the repaired geometry BEFORE counting the repair:
-                // make-valid can add vertices/rings (e.g. splitting a self-intersection into
-                // multiple rings), so a repaired geometry could exceed MaxVertices/MaxRings even
-                // though the pre-repair input passed the same guard.
-                var repairedSizeResult = ImportGeometrySizeGuard.Check(
-                    repaired, _limits.MaxVertices, _limits.MaxRings);
-                if (!repairedSizeResult.IsWithinLimits)
+                // Make-valid can add vertices and rings, so the size guard runs again before the repair counts.
+                if (OverSizeLimit(repaired, repairTally, "Repaired") is { } repairedTooLarge)
                 {
-                    if (_limits.SkipInvalidGeometry)
-                    {
-                        ImportLog.GeometryTooLargeSkipped(
-                            _logger,
-                            repairedSizeResult.Message ?? "Repaired geometry exceeds import size limit.");
-                        return WkbGateResult.Skip(repairTally);
-                    }
-
-                    throw new ImportGeometryTooLargeException(
-                        repairedSizeResult.Message ?? "Repaired geometry exceeds import size limit.");
+                    return repairedTooLarge;
                 }
 
                 geometry = repaired;
@@ -597,9 +583,15 @@ internal sealed partial class StreamingFileImportService
             }
         }
 
-        if (FitToTargetRange(geometry, repairTally, targetSrid) is not { } inRange)
+        if (FitToTargetRange(geometry, repairTally, ImportTargetRange.For(feature, targetSrid)) is not { } inRange)
         {
             return new WkbGateResult(null, true);
+        }
+
+        // Fitting can split a shape at the antimeridian and add clipping vertices, so the size guard runs again.
+        if (!ReferenceEquals(inRange, geometry) && OverSizeLimit(inRange, repairTally, "Fitted") is { } fittedTooLarge)
+        {
+            return fittedTooLarge;
         }
 
         geometry = inRange;
@@ -613,19 +605,9 @@ internal sealed partial class StreamingFileImportService
             // so the insert does not ST_Transform the already-cut ordinates a second time.
             feature.Geometry = stored;
             geometry = stored;
-            var cutSizeResult = ImportGeometrySizeGuard.Check(geometry, _limits.MaxVertices, _limits.MaxRings);
-            if (!cutSizeResult.IsWithinLimits)
+            if (OverSizeLimit(geometry, repairTally, "Cut") is { } cutTooLarge)
             {
-                if (_limits.SkipInvalidGeometry)
-                {
-                    ImportLog.GeometryTooLargeSkipped(
-                        _logger,
-                        cutSizeResult.Message ?? "Cut geometry exceeds import size limit.");
-                    return WkbGateResult.Skip(repairTally);
-                }
-
-                throw new ImportGeometryTooLargeException(
-                    cutSizeResult.Message ?? "Cut geometry exceeds import size limit.");
+                return cutTooLarge;
             }
         }
 
@@ -658,13 +640,35 @@ internal sealed partial class StreamingFileImportService
         return new WkbGateResult(wkb, false);
     }
 
+    // A skip when a geometry derived from the source breaks the vertex or ring limit and rows may be skipped; throws otherwise.
+    private WkbGateResult? OverSizeLimit(
+        NetTopologySuite.Geometries.Geometry geometry,
+        GeometryRepairTally repairTally,
+        string derivedBy)
+    {
+        var sizeResult = ImportGeometrySizeGuard.Check(geometry, _limits.MaxVertices, _limits.MaxRings);
+        if (sizeResult.IsWithinLimits)
+        {
+            return null;
+        }
+
+        var message = sizeResult.Message ?? $"{derivedBy} geometry exceeds import size limit.";
+        if (!_limits.SkipInvalidGeometry)
+        {
+            throw new ImportGeometryTooLargeException(message);
+        }
+
+        ImportLog.GeometryTooLargeSkipped(_logger, message);
+        return WkbGateResult.Skip(repairTally);
+    }
+
     // The geometry fitted to the target projection's range; null when nothing of it can be represented and the row is skipped.
     private NetTopologySuite.Geometries.Geometry? FitToTargetRange(
         NetTopologySuite.Geometries.Geometry geometry,
         GeometryRepairTally repairTally,
-        int targetSrid)
+        ImportTargetRange targetRange)
     {
-        if (repairTally.FitToTargetRange(geometry, targetSrid) is { } inRange)
+        if (repairTally.FitToTargetRange(geometry, targetRange) is { } inRange)
         {
             return inRange;
         }
