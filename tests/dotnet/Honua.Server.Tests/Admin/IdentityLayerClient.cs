@@ -125,13 +125,14 @@ internal sealed class IdentityLayerClient(HttpClient client, IdentityLayer layer
         return (attributes.GetProperty("mx").GetInt64(), attributes.GetProperty("n").GetInt32());
     }
 
-    public async Task ApplyEditAsync(string kind, string edits)
-    {
-        using var document = await PostFormAsync("applyEdits", (kind, edits));
-        var result = document.RootElement.GetProperty(kind == "deletes" ? "deleteResults" : "updateResults")
-            .EnumerateArray().Should().ContainSingle().Subject;
-        result.GetProperty("success").GetBoolean().Should().BeTrue(result.GetRawText());
-    }
+    public Task ApplyEditAsync(string kind, string edits)
+        => EditAsync("applyEdits", (kind, edits), kind == "deletes" ? "deleteResults" : "updateResults");
+
+    public Task UpdateFeaturesAsync(string features)
+        => EditAsync("updateFeatures", ("features", features), "updateResults");
+
+    public Task DeleteFeaturesAsync(long id)
+        => EditAsync("deleteFeatures", ("objectIds", id.ToString(CultureInfo.InvariantCulture)), "deleteResults");
 
     public async Task<HttpStatusCode> DeleteOgcItemAsync(long id)
     {
@@ -144,6 +145,13 @@ internal sealed class IdentityLayerClient(HttpClient client, IdentityLayer layer
         => layer.IdField == "objectid"
             ? objectId
             : entity.GetProperty(layer.IdField).ValueKind == JsonValueKind.Number ? entity.GetProperty(layer.IdField).GetInt64() : -1;
+
+    private async Task EditAsync(string operation, (string Name, string Value) edits, string resultsName)
+    {
+        using var document = await PostFormAsync(operation, edits);
+        var result = document.RootElement.GetProperty(resultsName).EnumerateArray().Should().ContainSingle().Subject;
+        result.GetProperty("success").GetBoolean().Should().BeTrue(result.GetRawText());
+    }
 
     private async Task<JsonDocument> PostFormAsync(string operation, (string Name, string Value) edits)
     {
