@@ -21,6 +21,7 @@ internal static class GmlFormatReader
     internal const string GmlNs32 = "http://www.opengis.net/gml/3.2";
 
     private const int MaxGeometryCollectionDepth = 32;
+    private const int MaxFeatureMembersScannedForCrs = 100;
     private const string FormatLabel = "GML";
 
     private static readonly char[] _coordinateSeparators = { ' ', '\n', '\r', '\t' };
@@ -113,26 +114,30 @@ internal static class GmlFormatReader
     {
         var settings = BuildXmlReaderSettings();
         using var reader = XmlReader.Create(stream, settings);
+        var featureMembers = 0;
 
-        while (await reader.ReadAsync())
+        // The CRS can sit on the collection, its envelope or only on each geometry, so scan into the first
+        // feature members rather than stopping where they begin. Inside a member only GML geometry elements
+        // count; an application element's srsName says nothing about the geometry.
+        while (await reader.ReadAsync() && featureMembers <= MaxFeatureMembersScannedForCrs)
         {
             cancellationToken.ThrowIfCancellationRequested();
             EnsureXmlDepth(reader);
 
-            if (reader.NodeType == XmlNodeType.Element)
+            if (reader.NodeType != XmlNodeType.Element)
             {
-                var srsName = reader.GetAttribute("srsName");
-                if (!string.IsNullOrWhiteSpace(srsName))
-                {
-                    return ImportCoordinateSystem.FromDetection(ParseSrsNameToSrid(srsName), ImportCrsProvenance.FileMetadata);
-                }
+                continue;
+            }
 
-                // Only scan the root element — stop at the first feature member
-                var localName = reader.LocalName;
-                if (localName is "featureMember" or "member" or "featureMembers")
-                {
-                    break;
-                }
+            var srsName = reader.GetAttribute("srsName");
+            if (!string.IsNullOrWhiteSpace(srsName) && (featureMembers == 0 || IsGmlNamespace(reader.NamespaceURI)))
+            {
+                return ImportCoordinateSystem.FromDetection(ParseSrsNameToSrid(srsName), ImportCrsProvenance.FileMetadata);
+            }
+
+            if (reader.LocalName is "featureMember" or "member" or "featureMembers")
+            {
+                featureMembers++;
             }
         }
 
@@ -177,6 +182,13 @@ internal static class GmlFormatReader
                     // first collection element carrying an unparseable srsName does not lock in None.
                     collectionSrsResolved = collectionSrs.Srid is not null;
                 }
+            }
+            else if (!collectionSrsResolved && reader.GetAttribute("srsName") is { Length: > 0 } envelopeSrsName)
+            {
+                // A collection-level envelope (gml:boundedBy) declares the CRS of geometries that carry none,
+                // and detection reads the same attribute, so the axis order follows it too.
+                collectionSrs = ResolveElementSrs(envelopeSrsName, collectionSrs);
+                collectionSrsResolved = collectionSrs.Srid is not null;
             }
 
             // Enter a featureMember / member / featureMembers wrapper
@@ -290,10 +302,11 @@ internal static class GmlFormatReader
 
             // Try to read property value — may be a geometry or a text value
             var propertyLocalName = childLocal;
+            var attributeName = AttributeNameOf(reader);
             var propertyDepth = reader.Depth;
             if (reader.IsEmptyElement)
             {
-                AddAttribute(attributes, propertyLocalName, string.Empty);
+                AddAttribute(attributes, attributeName, IsNil(reader) ? null : string.Empty);
                 continue;
             }
 
@@ -333,7 +346,7 @@ internal static class GmlFormatReader
             }
             else if (propertyTextBuilder != null)
             {
-                AddAttribute(attributes, propertyLocalName, propertyTextBuilder.ToString());
+                AddAttribute(attributes, attributeName, propertyTextBuilder.ToString());
             }
         }
 
@@ -347,7 +360,7 @@ internal static class GmlFormatReader
             return null;
         }
 
-        return new Feature(geometry, attributes);
+        return new Feature(geometry, WithRepeatedValuesAsArrays(attributes));
     }
 
     // A geometry element whose coordinates cannot be read is skipped to its end tag so the rest of the
@@ -1026,48 +1039,71 @@ internal static class GmlFormatReader
 
         var trimmed = srsName.Trim();
 
-        // OGC CRS84 (WGS 84 in long/lat order): urn:ogc:def:crs:OGC:1.3:CRS84, CRS:84,
-        // http://www.opengis.net/def/crs/OGC/1.3/CRS84. Treated as EPSG:4326 — the ordinates are
-        // already long/lat (the axis order this reader reads as-written), so no swap is implied.
-        // This check must precede the generic trailing-integer parse below, otherwise "CRS:84"
-        // would be mis-read as SRID 84.
+        // OGC CRS84 (urn:ogc:def:crs:OGC:1.3:CRS84, CRS:84, .../def/crs/OGC/1.3/CRS84) is WGS 84 in long/lat order,
+        // the order this reader reads as written. It precedes the trailing-code parse, which would read "CRS:84" as 84.
         if (trimmed.EndsWith("CRS84", StringComparison.OrdinalIgnoreCase)
             || trimmed.EndsWith("CRS:84", StringComparison.OrdinalIgnoreCase))
         {
             return 4326;
         }
 
-        // "EPSG:4326"
-        var colonIdx = trimmed.LastIndexOf(':');
-        if (colonIdx >= 0 && int.TryParse(trimmed.AsSpan(colonIdx + 1), out var srid) && srid > 0)
-        {
-            return srid;
-        }
+        // "EPSG:4326", "http://www.opengis.net/gml/srs/epsg.xml#4326", "http://www.opengis.net/def/crs/EPSG/0/4326"
+        return PositiveCodeAfter(trimmed, ':')
+            ?? PositiveCodeAfter(trimmed, '#')
+            ?? (trimmed.Contains("/def/crs/EPSG/", StringComparison.OrdinalIgnoreCase) ? PositiveCodeAfter(trimmed, '/') : null);
+    }
 
-        // "http://www.opengis.net/gml/srs/epsg.xml#4326"
-        var hashIdx = trimmed.LastIndexOf('#');
-        if (hashIdx >= 0 && int.TryParse(trimmed.AsSpan(hashIdx + 1), out var sridHash) && sridHash > 0)
-        {
-            return sridHash;
-        }
-
-        return null;
+    private static int? PositiveCodeAfter(string srsName, char separator)
+    {
+        var separatorIndex = srsName.LastIndexOf(separator);
+        return separatorIndex >= 0
+            && int.TryParse(srsName.AsSpan(separatorIndex + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out var code)
+            && code > 0
+                ? code
+                : null;
     }
 
     private static bool IsGmlNamespace(string? ns)
         => ns is GmlNs3 or GmlNs32;
 
-    private static void AddAttribute(AttributesTable attributes, string name, object? value)
+    // Generic property elements (<app:property name="population">) name the attribute themselves; element names
+    // are XML-encoded field names (_x0020_ for a space).
+    private static string AttributeNameOf(XmlReader reader)
+        => reader.LocalName == "property" && reader.GetAttribute("name") is { Length: > 0 } named
+            ? named
+            : XmlConvert.DecodeName(reader.LocalName);
+
+    private static bool IsNil(XmlReader reader)
+        => reader.GetAttribute("nil", "http://www.w3.org/2001/XMLSchema-instance")?.Trim() is "true" or "1";
+
+    // A repeated property keeps every value, as a list, instead of the last one silently replacing the others.
+    private static void AddAttribute(AttributesTable attributes, string name, string? value)
     {
         if (!attributes.Exists(name))
         {
             attributes.Add(name, value);
         }
+        else if (attributes[name] is List<string?> repeated)
+        {
+            repeated.Add(value);
+        }
         else
         {
-            attributes.DeleteAttribute(name);
-            attributes.Add(name, value);
+            attributes[name] = new List<string?> { attributes[name] as string, value };
         }
+    }
+
+    private static AttributesTable WithRepeatedValuesAsArrays(AttributesTable attributes)
+    {
+        foreach (var name in attributes.GetNames())
+        {
+            if (attributes[name] is List<string?> repeated)
+            {
+                attributes[name] = repeated.ToArray();
+            }
+        }
+
+        return attributes;
     }
 
     private static XmlReaderSettings BuildXmlReaderSettings()

@@ -430,7 +430,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
 
                 fileStream = prep.Stream!;
             }
-            else if (format.Value is SupportedFileFormat.FlatGeobuf or SupportedFileFormat.GeoJson or SupportedFileFormat.GeoServicesJson or SupportedFileFormat.Csv && !fileStream.CanSeek)
+            else if (NeedsSeekableSource(format.Value) && !fileStream.CanSeek)
             {
                 // GeoJSON and GeoServices JSON need a complete CRS inspection before validation (a declaration
                 // can sit past the CRS-detection header); FlatGeobuf requires seeking to deserialize; CSV text
@@ -476,10 +476,10 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 fileStream.Position = 0;
             }
 
-            var sourceSrid = request.SourceSrid ?? detectedSrid;
+            (var sourceSrid, warnings, var sourceCrsRefusal) = await ResolveSourceCrsAsync(new(request, format.Value, fileStream) { DetectedSrid = detectedSrid, Shapefile = shapefileScratch, Warnings = warnings }, cancellationToken);
             if (!sourceSrid.HasValue)
             {
-                errorMessage = $"Source SRID is required for {format.Value} imports when CRS cannot be detected. Supply the EPSG code of the source CRS as sourceSrid.";
+                errorMessage = sourceCrsRefusal;
                 var validationErrors = SourceSridRequiredIssues(errorMessage);
                 result = ImportResult.CreateFailure(
                     request.TableName,

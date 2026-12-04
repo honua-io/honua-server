@@ -23,7 +23,7 @@ Uploaded via `POST /api/v1/admin/import/upload` (or `upload-url`, with `preview`
 | GML | `.gml` | Geography Markup Language vector features. |
 | WKT | `.wkt` | Well-known text geometries. |
 | WKB | `.wkb` | Well-known binary geometries. |
-| CSV | `.csv` | Needs lon/lat columns or a WKT geometry column. WKT geometry preserves XY, Z and M ordinates on import and bulk export. Bulk, OGC API Features and WFS CSV output share null/empty string escaping. |
+| CSV | `.csv`, `.tsv`, `.txt` | Needs lon/lat columns or a WKT geometry column; without sourceSrid, longitude/latitude values are read as WGS 84 with a warning. The delimiter is detected, or taken from an Excel `sep=` first line. WKT geometry preserves XY, Z and M ordinates on import and bulk export. Bulk, OGC API Features and WFS CSV output share null/empty string escaping. |
 | FlatGeobuf | `.fgb` | Compact binary format. |
 | File Geodatabase | `.gdb.zip` | Zipped File Geodatabase (`.gdb`) directory. |
 | GeoParquet | `.parquet`, `.geoparquet` | GeoParquet 1.0.0/1.1.0, one WKB geometry column, planar edges; null-geometry rows retain attributes. CRS validation and outstanding nested/epoch/dimension fidelity work are described in the [input contract](../guides/publish/import-files.md#geoparquet-input-contract). |
@@ -99,7 +99,7 @@ FlatGeobuf responses include a readable header even when no rows match. The head
 | GML 3.2 | Default (`application/gml+xml; version=3.2`); the only format for the `GetFeatureById` stored query. |
 | GeoJSON | `application/geo+json`. |
 | JSON | `application/json`. |
-| CSV | `text/csv` (or `csv`). Uses shared CSV escaping: null is an unquoted blank; an empty string is `""`. |
+| CSV | `.csv`, `.tsv`, `.txt` | Needs lon/lat columns or a WKT geometry column; without sourceSrid, longitude/latitude values are read as WGS 84 with a warning. The delimiter is detected, or taken from an Excel `sep=` first line. WKT geometry preserves XY, Z and M ordinates on import and bulk export. Bulk, OGC API Features and WFS CSV output share null/empty string escaping. |
 
 ### OData v4 (`/odata`)
 

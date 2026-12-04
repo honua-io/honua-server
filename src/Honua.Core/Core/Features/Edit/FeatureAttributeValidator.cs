@@ -86,7 +86,11 @@ public static partial class FeatureAttributeValidator
                 _errors.Add($"Field '{field.Name}' is not editable.");
                 return;
             }
-            var normalizedValue = NormalizeAttributeValue(rawValue);
+            // A JSON field stores the element as sent, so its numbers keep their digits. JSON null is
+            // stored and read back as null, so it meets the field's nullability like any null.
+            var normalizedValue = field.Type == MetadataV2FieldType.Json && rawValue is JsonElement { ValueKind: not JsonValueKind.Null }
+                ? rawValue
+                : NormalizeAttributeValue(rawValue);
             if (_options.Coercion == ExactValueCoercion.CanonicalText)
             {
                 normalizedValue = CoerceExactNumber(field, rawValue, normalizedValue);
@@ -121,7 +125,7 @@ public static partial class FeatureAttributeValidator
             }
 
             return field.Domain is not null
-                ? ValidateAgainstDomain(field, value, _index)
+                ? ValidateDomainValue(field, value, _index)
                 : null;
         }
 
