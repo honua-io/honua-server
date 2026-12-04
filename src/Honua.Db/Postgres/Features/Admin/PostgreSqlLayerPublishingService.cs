@@ -366,13 +366,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         }
 
         var geometryType = string.IsNullOrWhiteSpace(geometryColumn) ? "None" : NormalizeGeometryType(geometryTypeRaw!);
-        var sourceGeometry = new SourceGeometryColumn
-        {
-            Connection = connection,
-            Schema = schema,
-            Table = table,
-            Column = geometryColumn,
-        };
+        var sourceGeometry = new SourceGeometryColumn { Connection = connection, Schema = schema, Table = table, Column = geometryColumn };
         await ApplySourceDimensionsAsync(request, sourceGeometry, cancellationToken).ConfigureAwait(false);
 
         // A legacy client may request the single-part spelling for a source that
@@ -507,8 +501,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 {
                     (effectiveTable, effectiveGeometryType) = await PrepareGeometryFamilyViewAsync(transaction, familyView, cancellationToken)
                         .ConfigureAwait(false);
-                    await ApplySourceDimensionsAsync(request, sourceGeometry with { Table = effectiveTable }, cancellationToken)
-                        .ConfigureAwait(false);
+                    await ApplySourceDimensionsAsync(request, sourceGeometry with { Table = effectiveTable }, cancellationToken).ConfigureAwait(false);
                 }
 
                 await using var connectionLease = await AcquireConnectionPublishLeaseAsync(
