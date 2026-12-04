@@ -59,13 +59,16 @@ public static class PortalTokenAuthenticationExtensions
         return app.UseMiddleware<PortalTokenAuthenticationMiddleware>();
     }
 
-    // An invalid portal token is rejected after the shared rate limiter has entered the request, so repeated bad credentials still consume the source-IP bucket, and the response stays the GeoServices 498.
+    internal static bool HasAuthenticationFailure(HttpContext context)
+        => context.Items.TryGetValue(AuthenticationFailureKey, out var failure) && failure is true;
+
+    // An invalid portal token is rejected after the invalid-credential throttle has metered the request, so repeated bad credentials still consume the source-IP bucket, and the response stays the GeoServices 498.
     public static IApplicationBuilder UsePortalTokenAuthenticationRejection(this IApplicationBuilder app)
     {
         ArgumentNullException.ThrowIfNull(app);
         return app.Use(async (context, next) =>
         {
-            if (!context.Items.TryGetValue(AuthenticationFailureKey, out var failure) || failure is not true)
+            if (!HasAuthenticationFailure(context))
             {
                 await next().ConfigureAwait(false);
                 return;

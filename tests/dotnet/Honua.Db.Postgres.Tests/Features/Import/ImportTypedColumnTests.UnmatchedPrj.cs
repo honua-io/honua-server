@@ -18,7 +18,7 @@ public sealed partial class ImportTypedColumnTests
             new NetTopologySuite.Geometries.Point(1, 2), new NetTopologySuite.Features.AttributesTable { { "name", "a" } })]));
         var bytes = ReplacePrj(zip, "LOCAL_CS[\"County Survey Grid\",LOCAL_DATUM[\"none\",0],UNIT[\"foot\",0.3048]]");
 
-        var imported = await TryImportAsync(new TestUpload("local_cs", "survey.zip", bytes) { SourceSrid = null });
+        var imported = await TryImportAsync(new ImportSource("local_cs", "survey.zip", bytes) { SourceSrid = null });
 
         imported.Result.Success.Should().BeFalse();
         imported.Result.ErrorMessage.Should().Be(

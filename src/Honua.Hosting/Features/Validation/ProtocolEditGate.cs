@@ -17,8 +17,8 @@ namespace Honua.Infrastructure.Validation;
 
 // Canonical pre-write and post-commit edit gate shared by OGC API Features, WFS-T and OData:
 // preserves active field-mask columns on updates/replaces, strips client editor-tracking
-// stamps, evaluates attribute rules and owner-edit policy, stamps server tracking fields,
-// checks contingent values, and runs plugin before/after hooks.
+// stamps, evaluates attribute rules and owner-edit policy, stamps server tracking fields and
+// insert GlobalIDs, checks contingent values, and runs plugin before/after hooks.
 internal static class ProtocolEditGate
 {
     internal readonly record struct Target(HttpContext? Context, MetadataV2Object Resource)
@@ -176,10 +176,10 @@ internal static class ProtocolEditGate
         }
 
         var now = (target.Context?.RequestServices?.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
-        var checkedBatch = EditorTrackingBatch.Stamp(
+        var checkedBatch = InsertGlobalIds.Stamp(target.Resource, EditorTrackingBatch.Stamp(
             target.Resource,
             prepared.Batch,
-            new EditorTrackingStamp(principal.Name, field => TrackingTimeValue(field, now)));
+            new EditorTrackingStamp(principal.Name, field => TrackingTimeValue(field, now))));
         var rejections = await FeatureEditGate.CheckAsync(
             batchCheck.Hooks,
             check with { Batch = checkedBatch, Rejections = rules.Rejections },

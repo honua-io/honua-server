@@ -15,7 +15,7 @@ public sealed partial class ImportTypedColumnTests
     [InlineData("doc.kmz")]
     public async Task ImportFileAsync_NotAZipArchive_SaysSoInPlainWords(string fileName)
     {
-        var imported = await TryImportAsync(new TestUpload("not_zip", fileName, Encoding.UTF8.GetBytes("<kml>not a zip</kml>")));
+        var imported = await TryImportAsync(new ImportSource("not_zip", fileName, Encoding.UTF8.GetBytes("<kml>not a zip</kml>")));
 
         imported.Result.Success.Should().BeFalse();
         imported.Result.ErrorMessage.Should().Be(
@@ -28,7 +28,7 @@ public sealed partial class ImportTypedColumnTests
     [InlineData("layers.gpkg")]
     public async Task ImportFileAsync_EmptyFile_SaysTheFileIsEmpty(string fileName)
     {
-        var imported = await TryImportAsync(new TestUpload("empty", fileName, []));
+        var imported = await TryImportAsync(new ImportSource("empty", fileName, []));
 
         imported.Result.Success.Should().BeFalse();
         imported.Result.ErrorMessage.Should().Be("The uploaded file is empty.");

@@ -11,6 +11,13 @@ public static class MetadataV2SpatialExtensions
         return resource.Spatial?.SpatialReference?.ResolveSrid();
     }
 
+    // The SRID of the stored geometry column, which predicates compare against.
+    public static int? ReadStorageSrid(this MetadataV2Object resource)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        return resource.Spatial?.StorageCrs?.ResolveSrid() ?? resource.ReadSrid();
+    }
+
     public static MetadataV2Bbox? ReadBbox(this MetadataV2Object resource)
     {
         ArgumentNullException.ThrowIfNull(resource);

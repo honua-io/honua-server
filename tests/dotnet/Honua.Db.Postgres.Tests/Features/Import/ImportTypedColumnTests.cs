@@ -759,19 +759,17 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
         return await command.ExecuteScalarAsync() as string;
     }
 
-    private async Task<ImportedTable> ImportAsync(string logicalName, string fileName, byte[] bytes)
+    private Task<ImportedTable> ImportAsync(string logicalName, string fileName, byte[] bytes)
+        => ImportAsync(new ImportSource(logicalName, fileName, bytes), 4326);
+
+    private async Task<ImportedTable> ImportAsync(ImportSource source, int targetSrid)
     {
-        var imported = await TryImportAsync(new TestUpload(logicalName, fileName, bytes));
+        var imported = await TryImportAsync(source with { TargetSrid = targetSrid });
         imported.Result.Success.Should().BeTrue(imported.Result.ErrorMessage);
         return imported;
     }
 
-    private sealed record TestUpload(string LogicalName, string FileName, byte[] Bytes)
-    {
-        public int? SourceSrid { get; init; } = 4326;
-    }
-
-    private async Task<ImportedTable> TryImportAsync(TestUpload upload)
+    private async Task<ImportedTable> TryImportAsync(ImportSource upload)
     {
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(ImportTypedColumnTests));
         await InstallImportFunctionsAsync();
@@ -792,9 +790,16 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
             TableName = upload.LogicalName,
             TargetSchema = schema,
             SourceSrid = upload.SourceSrid,
-            TargetSrid = upload.SourceSrid
+            TargetSrid = upload.TargetSrid ?? upload.SourceSrid
         });
         return new ImportedTable(schema, result.PhysicalTableName ?? string.Empty, result);
+    }
+
+    private sealed record ImportSource(string LogicalName, string FileName, byte[] Bytes)
+    {
+        public int? SourceSrid { get; init; } = 4326;
+
+        public int? TargetSrid { get; init; }
     }
 
     private static async Task<ImportResult> ImportIntoAsync(

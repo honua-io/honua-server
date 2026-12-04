@@ -27,7 +27,7 @@ public sealed class McpAuthenticationBoundaryGuardTests
 
         var authenticate = RequireIndex(source, ".UseMcpBearerAuthentication(app);");
         var audit = RequireIndex(source, "app.UseHonuaAuditLog();");
-        var invalidBearerRateLimit = RequireIndex(source, "invalidBearer.UseRateLimiting();");
+        var invalidBearerRateLimit = RequireIndex(source, "invalidBearer.UseInvalidCredentialThrottle();");
         var reject = RequireIndex(source, ".UseMcpBearerAuthenticationRejection(invalidBearer);");
         var tenantContext = RequireIndex(source, "app.UseHonuaTenantContext();");
         var schemaRouting = RequireIndex(source, "app.UseHonuaTenantSchemaRouting();");

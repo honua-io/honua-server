@@ -21,7 +21,7 @@ public sealed partial class ImportTypedColumnTests
     [InlineData("data.txt", "name,lon,lat\nAlpha,-157.8,21.3\n")]
     public async Task ImportFileAsync_LongitudeLatitudeTextWithoutSourceSrid_DefaultsToWgs84WithAWarning(string fileName, string text)
     {
-        var imported = await TryImportAsync(new TestUpload("no_srid", fileName, Encoding.UTF8.GetBytes(text)) { SourceSrid = null });
+        var imported = await TryImportAsync(new ImportSource("no_srid", fileName, Encoding.UTF8.GetBytes(text)) { SourceSrid = null });
 
         imported.Result.Success.Should().BeTrue(imported.Result.ErrorMessage);
         imported.Result.SourceSrid.Should().Be(4326);
@@ -33,7 +33,7 @@ public sealed partial class ImportTypedColumnTests
     [Operation(Operations.Import)]
     public async Task ImportFileAsync_TableWithoutCoordinatesOrSourceSrid_Imports()
     {
-        var imported = await TryImportAsync(new TestUpload("plain", "plain.csv", Encoding.UTF8.GetBytes("name,value\nA,1\nB,2\n")) { SourceSrid = null });
+        var imported = await TryImportAsync(new ImportSource("plain", "plain.csv", Encoding.UTF8.GetBytes("name,value\nA,1\nB,2\n")) { SourceSrid = null });
 
         imported.Result.Success.Should().BeTrue(imported.Result.ErrorMessage);
         imported.Result.FeatureCount.Should().Be(2);
@@ -45,7 +45,7 @@ public sealed partial class ImportTypedColumnTests
     {
         var csv = "name,x,y\nA,6000000.5,2100000.25\n";
 
-        var imported = await TryImportAsync(new TestUpload("feet", "feet.csv", Encoding.UTF8.GetBytes(csv)) { SourceSrid = null });
+        var imported = await TryImportAsync(new ImportSource("feet", "feet.csv", Encoding.UTF8.GetBytes(csv)) { SourceSrid = null });
 
         imported.Result.Success.Should().BeFalse();
         imported.Result.ErrorCode.Should().Be(ImportValidationErrorCodes.SourceSridRequired);
@@ -64,7 +64,7 @@ public sealed partial class ImportTypedColumnTests
             </wfs:FeatureCollection>
             """;
 
-        var imported = await TryImportAsync(new TestUpload("gml_envelope", "sites.gml", Encoding.UTF8.GetBytes(gml)) { SourceSrid = null });
+        var imported = await TryImportAsync(new ImportSource("gml_envelope", "sites.gml", Encoding.UTF8.GetBytes(gml)) { SourceSrid = null });
 
         imported.Result.Success.Should().BeTrue(imported.Result.ErrorMessage);
         (await ReadPointsAsync(imported)).Should().Equal((-157.8, 21.3));
