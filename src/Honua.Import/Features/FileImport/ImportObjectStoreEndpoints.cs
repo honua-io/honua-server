@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Text.Json;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.Import.Domain;
@@ -35,16 +34,14 @@ internal static partial class ImportEndpoints
             return;
         }
 
-        var request = await JsonSerializer.DeserializeAsync(
-            context.Request.Body,
-            ImportJsonContext.Default.ImportObjectStoreImportRequest,
-            cancellationToken);
-
-        if (request == null)
+        var body = await ImportRequestFields.ReadJsonAsync(context, ImportJsonContext.Default.ImportObjectStoreImportRequest, cancellationToken);
+        if (body.Error is not null)
         {
-            await AdminResponseWriter.WriteErrorAsync(context, "Request body is required", StatusCodes.Status400BadRequest);
+            await AdminResponseWriter.WriteErrorAsync(context, body.Error, StatusCodes.Status400BadRequest);
             return;
         }
+
+        var request = body.Value!;
 
         if (request.SourceUri is not null || request.AssumeRoleArn is not null)
         {

@@ -108,7 +108,10 @@ public enum ExecutionJobKind
 
     GeoservicesImport,
 
-    GeoServerImport
+    GeoServerImport,
+
+    // A tile-cache package above the in-request import size.
+    TileCachePackageImport
 }
 
 public enum ExecutionJobStatus
