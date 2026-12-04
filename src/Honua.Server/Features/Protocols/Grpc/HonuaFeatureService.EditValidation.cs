@@ -205,6 +205,10 @@ internal sealed partial class HonuaFeatureService
                 ],
             };
 
+    // A rejected update is never written, so it neither needs a resolvable target nor claims one.
+    private static HashSet<int> RejectedUpdates(IEnumerable<FeatureEditHookRejection> rejections)
+        => [.. rejections.Where(static row => row.Kind == FeatureEditOperationKind.Update).Select(static row => row.Index)];
+
     private static string BoundEditValidationMessage(string? message, string fallback)
     {
         if (string.IsNullOrWhiteSpace(message))
