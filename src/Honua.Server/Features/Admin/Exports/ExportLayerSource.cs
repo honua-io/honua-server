@@ -55,7 +55,8 @@ internal sealed class ExportLayerSource
         var published = PMTilesProxySourceResolver.ResolveForPublish(snapshot, serviceId, layerId)
             ?? throw new ExportException("The export target is not a routable layer of the service.");
 
-        if (!IsManagedTable(published.Resource, snapshot.ResolveStorageBinding(published.Publication)))
+        if (snapshot.ResolveStorageBinding(published.Publication) is not { } binding
+            || !FeatureStorageMapping.IsServerManagedTable(published.Resource, binding))
         {
             throw new ExportException(
                 "Export needs a layer stored in Honua's managed feature table, whose edits it can fence.");
@@ -72,26 +73,6 @@ internal sealed class ExportLayerSource
             ?? layerId;
         var generation = await changeTracker.GetCurrentGenerationAsync(cancellationToken).ConfigureAwait(false);
         return new ExportLayerSource(published, storageLayerId, snapshot.Revision, generation, changeTracker);
-    }
-
-    private static bool IsManagedTable(MetadataV2Object resource, MetadataV2StorageBinding? binding)
-    {
-        // A binding on its own connection is not the database whose edit log the fence reads.
-        if (binding is null || !string.IsNullOrWhiteSpace(binding.ConnectionId))
-        {
-            return false;
-        }
-
-        try
-        {
-            var mapping = FeatureStorageMapping.FromMetadata(resource, binding);
-            return !mapping.IsSourceBacked
-                && FeatureStorageMapping.ManagedFeaturesTableName.Equals(mapping.TableName, StringComparison.OrdinalIgnoreCase);
-        }
-        catch (InvalidOperationException)
-        {
-            return false;
-        }
     }
 
     public async Task<IFeatureReader> ResolveReaderAsync(
