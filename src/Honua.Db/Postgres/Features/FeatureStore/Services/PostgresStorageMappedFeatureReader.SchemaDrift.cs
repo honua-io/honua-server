@@ -1,0 +1,118 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using Honua.Core.Exceptions;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Db.Postgres.Features.Admin;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+
+namespace Honua.Db.Postgres.Features.FeatureStore.Services;
+
+// When a read fails with an error that a source schema mismatch produces, the published columns are compared
+// with the source table's current catalog entry, and a mismatch becomes an error that names the layer and the
+// columns the caller may see.
+internal sealed partial class PostgresStorageMappedFeatureReader
+{
+    private static readonly HashSet<string> _schemaDriftSqlStates =
+    [
+        PostgresErrorCodes.UndefinedColumn,
+        PostgresErrorCodes.UndefinedTable,
+        PostgresErrorCodes.UndefinedFunction,
+        PostgresErrorCodes.DatatypeMismatch,
+    ];
+
+    private static bool IsPossibleSchemaDrift(PostgresException exception)
+        => _schemaDriftSqlStates.Contains(exception.SqlState);
+
+    // The failed read's own connection, so the check never waits for a second connection slot.
+    private sealed record SchemaDriftProbe(NpgsqlConnection Connection, NpgsqlTransaction? Transaction);
+
+    private async Task ThrowIfSchemaDriftAsync(PostgresException exception, SchemaDriftProbe probe, CancellationToken cancellationToken)
+    {
+        if (IsPossibleSchemaDrift(exception)
+            && await DescribeSchemaDriftAsync(exception, probe, cancellationToken).ConfigureAwait(false) is { } drift)
+        {
+            throw drift;
+        }
+    }
+
+    private const string SourceShapeSql = """
+        SELECT to_regclass(@relation) IS NOT NULL,
+               EXISTS (SELECT 1 FROM pg_catalog.pg_attribute
+                       WHERE attrelid = to_regclass(@relation) AND attname = @geometry
+                         AND attnum > 0 AND NOT attisdropped)
+        """;
+
+    // A failed statement aborts an open transaction, so the catalogs can be read only outside one.
+    private async Task<SourceSchemaDriftException?> DescribeSchemaDriftAsync(
+        PostgresException exception, SchemaDriftProbe probe, CancellationToken cancellationToken)
+    {
+        if (probe.Transaction is not null || System.Transactions.Transaction.Current is not null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var (sourceExists, geometryExists) = await ReadSourceShapeAsync(probe.Connection, cancellationToken).ConfigureAwait(false);
+            var attributes = sourceExists ? await DriftedAttributesAsync(probe.Connection, cancellationToken).ConfigureAwait(false) : [];
+            string[] drifted = geometryExists || !sourceExists ? attributes : [.. attributes, _mapping.GeometryColumn!];
+            if (sourceExists && drifted.Length == 0)
+            {
+                return null;
+            }
+
+            var layerName = _resource.Metadata.Title ?? _resource.Metadata.Name;
+            LogSourceSchemaDrift(_logger, layerName, sourceExists ? string.Join(", ", drifted) : "the whole table");
+            var hidden = await _readSecurity.ResolveMaskedFieldsAsync(_resource, cancellationToken).ConfigureAwait(false);
+            var visible = drifted.Except(hidden, StringComparer.OrdinalIgnoreCase).ToArray();
+            return SourceSchemaDriftException.ForColumns(
+                new SourceSchemaDrift(layerName, visible) { SourceMissing = !sourceExists }, exception);
+        }
+        catch (Exception check) when (check is NpgsqlException or InvalidOperationException or TimeoutException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<(bool SourceExists, bool GeometryExists)> ReadSourceShapeAsync(
+        NpgsqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(SourceShapeSql, connection);
+        command.Parameters.AddWithValue("relation", _qualifiedTableName);
+        command.Parameters.AddWithValue("geometry", _mapping.GeometryColumn ?? string.Empty);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        return (reader.GetBoolean(0), string.IsNullOrWhiteSpace(_mapping.GeometryColumn) || reader.GetBoolean(1));
+    }
+
+    private async Task<string[]> DriftedAttributesAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using var command = SourceRelationColumns.CreateCommand(
+            connection, new SourceRelationName(_mapping.SchemaName ?? "public", _mapping.TableName), transaction: null);
+        var current = (await SourceRelationColumns.ReadAsync(command, cancellationToken).ConfigureAwait(false))
+            .ToDictionary(column => column.Name, column => column.DataType, StringComparer.Ordinal);
+        return _resource.SchemaFields
+            .Where(field => field.Type != MetadataV2FieldType.Geometry)
+            .Where(field => !current.TryGetValue(field.Name, out var dataType)
+                || TypeFamily(PublishFieldTypePolicy.MapPostgresType(dataType)) != TypeFamily(field.Type))
+            .Select(field => field.Name)
+            .ToArray();
+    }
+
+    [LoggerMessage(
+        EventId = 7144,
+        Level = LogLevel.Error,
+        Message = "Layer '{LayerName}' cannot be read: its source table no longer matches the publication "
+            + "(changed or missing: {Columns}). Restore the source or republish the layer.")]
+    private static partial void LogSourceSchemaDrift(ILogger logger, string layerName, string columns);
+
+    private static MetadataV2FieldType TypeFamily(MetadataV2FieldType type) => type switch
+    {
+        MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger or MetadataV2FieldType.Float
+            or MetadataV2FieldType.Double or MetadataV2FieldType.Decimal => MetadataV2FieldType.Double,
+        MetadataV2FieldType.DateTime or MetadataV2FieldType.TimestampOffset => MetadataV2FieldType.DateTime,
+        _ => type,
+    };
+}

@@ -22,6 +22,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 
 namespace Honua.Server.Tests.Features.StudioAi;
@@ -420,7 +421,9 @@ public sealed partial class StudioAiProxyEndpointsTests(
 
         var rateLimit = chatEndpoint.Metadata.GetMetadata<RateLimitAttribute>();
         rateLimit.Should().NotBeNull();
-        rateLimit!.RequestsPerMinute.Should().Be(30);
+        rateLimit!.Throttle.Should().Be(EndpointThrottle.AiChat);
+        _fixture.Services.GetRequiredService<IOptions<RateLimitThrottleOptions>>().Value
+            .LimitFor(EndpointThrottle.AiChat).Should().Be(30);
     }
 
     [IntegrationTest]

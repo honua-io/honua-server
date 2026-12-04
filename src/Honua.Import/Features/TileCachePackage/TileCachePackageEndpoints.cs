@@ -1,8 +1,13 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Text.Json.Serialization;
 using Honua.Core.Configuration;
+using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.TileCachePackage.Abstractions;
 using Honua.Core.Features.TileCachePackage.Domain;
 using Honua.Infrastructure.Authentication;
@@ -12,11 +17,17 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Honua.Core.Features.Security;
 using Honua.Core.Features.TileCachePackage.Services;
+using Honua.Import.FileImport;
 
 namespace Honua.Import.TileCachePackage;
 
 internal static class TileCachePackageEndpoints
 {
+    internal const string BackgroundImportUnavailableMessage =
+        "Packages above the in-request import size run as background jobs, which need shared file storage and durable job storage.";
+
+    private const string PackageNotStagedMessage = "The package could not be staged for background import.";
+
     // Fallback when Limits options are not registered. Matches Imports.MaxTilePackageSize.
     private const long DefaultMaxPackageBytes = 2L * 1024 * 1024 * 1024;
 
@@ -31,6 +42,7 @@ internal static class TileCachePackageEndpoints
         _ = importGroup.MapPost("/", HandleImport)
             .WithName("ImportTileCachePackage")
             .WithSummary("Import an Esri tile/vector-tile cache package (.tpk/.tpkx/.vtpk) into Honua's tile catalog and bind it to a served tileset")
+            .WithMetadata(StreamedUploadEndpointMetadata.Instance)
             .DisableAntiforgery();
 
         // Serving binding. Each request binds the cache to the layer it was written for and
@@ -58,7 +70,7 @@ internal static class TileCachePackageEndpoints
         int? maxZoom = null,
         bool dryRun = false)
     {
-        var cancellationToken = context.RequestAborted;
+        var cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
         var maxPackageBytes = context.RequestServices.GetService<IOptions<LimitsOptions>>()?.Value.Imports.MaxTilePackageSize
             ?? DefaultMaxPackageBytes;
 
@@ -108,7 +120,8 @@ internal static class TileCachePackageEndpoints
                 return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
             }
 
-            await using var package = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.None, 81920, FileOptions.SequentialScan);
+            var queueInBackground = !dryRun && written > BackgroundJobThresholdBytes(context);
+            await using var package = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, FileOptions.SequentialScan);
 
             var importRequest = new TileCachePackageImportRequest
             {
@@ -120,13 +133,89 @@ internal static class TileCachePackageEndpoints
                 DryRun = dryRun
             };
 
-            return await ExecuteImportAsync(context, importService, importRequest).ConfigureAwait(false);
+            await ImportIdempotency.RunAsync(context, new ImportIdempotentCall
+            {
+                Operation = "tile-package",
+                ComputeFingerprint = () => ImportRequestFingerprint.ComputeAsync(
+                    new ImportFingerprintSource { FilePath = tempPath, Options = DescribeOptions(importRequest) },
+                    cancellationToken),
+                Execute = async () => await (queueInBackground
+                        ? await QueueImportAsync(context, importRequest).ConfigureAwait(false)
+                        : await ExecuteImportAsync(context, importService, importRequest).ConfigureAwait(false))
+                    .ExecuteAsync(context).ConfigureAwait(false),
+            }, cancellationToken).ConfigureAwait(false);
+            return Results.Empty;
         }
         finally
         {
             TryDelete(tempPath);
         }
     }
+
+    private static (string Name, string? Value)[] DescribeOptions(TileCachePackageImportRequest request) =>
+    [
+        ("fileName", request.FileName),
+        ("tilesetId", request.TilesetId),
+        ("minZoom", request.MinZoom?.ToString(CultureInfo.InvariantCulture)),
+        ("maxZoom", request.MaxZoom?.ToString(CultureInfo.InvariantCulture)),
+        ("dryRun", request.DryRun ? "true" : "false"),
+    ];
+
+    private static long BackgroundJobThresholdBytes(HttpContext context)
+        => (context.RequestServices.GetService<ImportLimits>() ?? new ImportLimits()).BackgroundJobThresholdBytes;
+
+    // A package above the in-request threshold is staged in shared storage and imported by a durable
+    // job, so its size never runs into the request timeout.
+    private static async Task<IResult> QueueImportAsync(HttpContext context, TileCachePackageImportRequest request)
+    {
+        var jobs = context.RequestServices.GetService<TileCachePackageImportJobs>();
+        var storage = context.RequestServices.GetService<ICloudFileStorage>();
+        if (jobs is not { CanQueue: true } || storage is null)
+        {
+            return Results.Problem(detail: BackgroundImportUnavailableMessage, statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+
+        var tenantId = context.RequestServices.GetService<ITenantContext>()?.TenantId;
+        var staged = await storage.UploadAsync(StagingUpload(request, tenantId), context.RequestAborted).ConfigureAwait(false);
+        if (!staged.Success || staged.File is null)
+        {
+            return Results.Problem(detail: PackageNotStagedMessage, statusCode: StatusCodes.Status500InternalServerError);
+        }
+
+        var jobId = Guid.NewGuid().ToString("N");
+        await jobs.SubmitAsync(new TileCachePackageImportJobRequest
+        {
+            JobId = jobId,
+            PackageFileId = staged.File.FileId,
+            FileName = request.FileName,
+            TilesetId = request.TilesetId,
+            MinZoom = request.MinZoom,
+            MaxZoom = request.MaxZoom,
+            TenantId = tenantId,
+        }, context.RequestAborted).ConfigureAwait(false);
+        return Accepted(jobId);
+    }
+
+    private static FileUploadRequest StagingUpload(TileCachePackageImportRequest request, string? tenantId) => new()
+    {
+        TenantId = tenantId,
+        Content = request.Package,
+        FileName = request.FileName,
+        ContentType = "application/octet-stream",
+        SizeBytes = request.Package.Length,
+        TimeToLive = TimeSpan.FromDays(1),
+        Folder = "imports",
+    };
+
+    private static IResult Accepted(string jobId) => Results.Json(
+        new TileCachePackageImportJobAccepted
+        {
+            JobId = jobId,
+            StatusUrl = $"/api/v1/admin/operations/{jobId}",
+            CancelUrl = $"/api/v1/admin/operations/{jobId}/cancel",
+        },
+        TileCachePackageJsonContext.Default.TileCachePackageImportJobAccepted,
+        statusCode: StatusCodes.Status202Accepted);
 
     private static async Task<IResult> ExecuteImportAsync(
         HttpContext context,
@@ -135,10 +224,10 @@ internal static class TileCachePackageEndpoints
     {
         try
         {
-            var result = await importService.ImportAsync(request, context.RequestAborted).ConfigureAwait(false);
+            var result = await importService.ImportAsync(request, TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context)).ConfigureAwait(false);
             return Results.Json(ToApiResult(result), TileCachePackageJsonContext.Default.TileCachePackageImportApiResult);
         }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or InvalidDataException or EndOfStreamException or IOException)
+        catch (Exception ex) when (DescribeImportFailure(ex) is not null)
         {
             return MapImportFailure(context, request.TilesetId, ex);
         }
@@ -159,16 +248,17 @@ internal static class TileCachePackageEndpoints
             }
         }
 
-        var message = ex switch
-        {
-            ArgumentException => "The tile-cache package import parameters are invalid.",
-            NotSupportedException => "The uploaded tile-cache package format is not supported.",
-            InvalidDataException => "The uploaded file is not a valid tile-cache package.",
-            EndOfStreamException or IOException => "The uploaded file is not a readable tile-cache package.",
-            _ => "The uploaded file is not a readable tile-cache package."
-        };
-        return Results.BadRequest(message);
+        return Results.BadRequest(DescribeImportFailure(ex));
     }
+
+    internal static string? DescribeImportFailure(Exception ex) => ex switch
+    {
+        ArgumentException => "The tile-cache package import parameters are invalid.",
+        NotSupportedException => "The uploaded tile-cache package format is not supported.",
+        InvalidDataException => "The uploaded file is not a valid tile-cache package.",
+        IOException => "The uploaded file is not a readable tile-cache package.",
+        _ => null,
+    };
 
     private static async Task<IResult> HandleGetTileSet(
         string tileCacheId,
@@ -281,7 +371,7 @@ internal static class TileCachePackageEndpoints
         return total;
     }
 
-    private static void TryDelete(string path)
+    internal static void TryDelete(string path)
     {
         try
         {
@@ -396,6 +486,8 @@ internal sealed record TileCachePackageTileSetJson
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(TileCachePackageImportApiResult))]
 [JsonSerializable(typeof(TileCachePackageTileSetJson))]
+[JsonSerializable(typeof(TileCachePackageImportJobRequest))]
+[JsonSerializable(typeof(TileCachePackageImportJobAccepted))]
 internal sealed partial class TileCachePackageJsonContext : JsonSerializerContext
 {
 }
