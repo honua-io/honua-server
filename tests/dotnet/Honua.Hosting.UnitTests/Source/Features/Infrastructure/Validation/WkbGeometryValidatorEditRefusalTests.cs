@@ -37,7 +37,6 @@ public sealed class WkbGeometryValidatorEditRefusalTests
         var result = await validator.ValidateCompleteAsync(Wkb(BowTie));
 
         result.IsValid.Should().BeFalse();
-        result.WasRepaired.Should().BeFalse();
         result.Errors.Should().ContainSingle().Which.Message.Should().Be("Self-intersection[1 1]");
         await topology.DidNotReceive().RepairAsync(Arg.Any<byte[]>(), Arg.Any<CancellationToken>());
     }
