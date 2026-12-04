@@ -3,12 +3,15 @@
 
 using System.Text.Json;
 using Honua.Ai.Protocols.Mcp.Tools;
+using Honua.ControlPlane;
+using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Operations.Policy;
 using Honua.Core.Features.Operations.Services;
 using Honua.Geoprocessing;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Security;
 
 namespace Honua.Server.Features.Operations;
@@ -50,9 +53,36 @@ internal sealed class AgentToolCallReplayAuthority(IServiceProvider services, Op
         }
 
         var job = await services.GetRequiredService<IExecutionJobStore>().GetAsync(jobId, cancellationToken).ConfigureAwait(false);
-        return job is not null && JobOwnershipSecurity.MatchesSubmitter(job.Audit, proposer.PrincipalId, proposer.TenantId)
+        if (job is null || !JobOwnershipSecurity.MatchesSubmitter(job.Audit, proposer.PrincipalId, proposer.TenantId))
+        {
+            return $"cannot be shown to read source job {jobId}, because it is not that job's recorded submitter in this tenant";
+        }
+
+        return await StillReadsJobsAsync(cancellationToken).ConfigureAwait(false)
             ? null
-            : $"cannot be shown to read source job {jobId}, because it is not that job's recorded submitter in this tenant";
+            : $"cannot be shown to still read source job {jobId}, because its current credential grants no job read";
+    }
+
+    // Job read comes from the agent's current credential. An API key's grants are stored, so they are read
+    // again here; any other credential's grants live in a token the replay does not have, so it fails closed.
+    private async Task<bool> StillReadsJobsAsync(CancellationToken cancellationToken)
+    {
+        if (OperationScopeMapping.ExceedsScopeAuthority(OperatorOperation.Read, proposer)
+            || !OperationProposerApiKeyAuthority.IsApiKeyActor(proposer.PrincipalId))
+        {
+            return false;
+        }
+
+        try
+        {
+            var key = await services.GetRequiredService<OperationProposerApiKeyAuthority>()
+                .GetCurrentRecordAsync(proposer.PrincipalId, cancellationToken).ConfigureAwait(false);
+            return key.Permissions.Any(AdminApiKeyPermission.IsAdministrativeGrant);
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     private async Task<string?> RefusalAsync(ReplayedOperation operation, CancellationToken cancellationToken)
