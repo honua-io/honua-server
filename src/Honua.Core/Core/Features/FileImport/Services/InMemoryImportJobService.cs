@@ -258,18 +258,20 @@ internal sealed partial class InMemoryImportJobService : IImportJobService, IDis
         // an unobserved task exception.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            using var closedToCancel = _cancellationTokens.TryRemove(jobId, out var failingCts) ? failingCts : null;
             activity?.SetTag("honua.import.outcome", "failed");
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             if (_jobs.TryGetValue(jobId, out var state))
             {
                 status = "failed";
                 failedFeatures = state.Progress.FailedFeatures;
+                var failure = BackgroundImportFailure.From(ex);
                 state.Progress = state.Progress with
                 {
                     Status = ImportStatus.Failed,
                     CompletedAt = DateTimeOffset.UtcNow,
-                    ErrorCode = BackgroundImportFailure.From(ex).Code,
-                    ErrorMessage = BackgroundImportFailure.From(ex).Message
+                    ErrorCode = failure.Code,
+                    ErrorMessage = failure.Message
                 };
                 ImportJobLog.JobFailed(_logger, jobId, state.TableName, state.Format, state.FileSize,
                     ex.Message, stopwatch.Elapsed.TotalMilliseconds);

@@ -222,10 +222,25 @@ internal sealed partial class FileImportJobExecutor(
             return NonRetryableFailure(errorMessage, result.Warnings);
         }
 
+        await RecordCommittedImportAsync(context).ConfigureAwait(false);
         await WriteTerminalAsync(jobId, processing, ImportStatus.Completed, result, result.ErrorMessage).ConfigureAwait(false);
         await context.ReportProgressAsync(100, "Import completed", CancellationToken.None).ConfigureAwait(false);
         Log.ImportCompleted(logger, jobId, request.TableName, result.FeatureCount);
-        return JobExecutionResult.Succeeded(result.Warnings);
+        return JobExecutionResult.Succeeded(result.Warnings) with { CompletedWithCommittedEffects = true };
+    }
+
+    // The rows are committed: a cancel that lands from here on cannot undo them, so the job keeps its success.
+    private async Task RecordCommittedImportAsync(IJobExecutionContext context)
+    {
+        try
+        {
+            await context.RecordCommittedEffectAsync($"honua:import:{context.OperationId}:committed", CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            Log.ImportFaulted(logger, context.OperationId, exception);
+        }
     }
 
     private static JobExecutionResult NonRetryableFailure(string message, IReadOnlyList<string>? warnings = null)

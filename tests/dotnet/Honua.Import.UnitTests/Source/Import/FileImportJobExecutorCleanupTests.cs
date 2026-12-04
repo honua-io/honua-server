@@ -61,6 +61,22 @@ public sealed class FileImportJobExecutorCleanupTests
     }
 
     [UnitTest]
+    public async Task SuccessfulImport_ReportsItsCommittedTableSoALateCancelCannotOverrideIt()
+    {
+        var importer = new ScriptedImporter((_, _) => Task.FromResult(ImportResult.CreateSuccess(
+            "roads", SupportedFileFormat.GeoPackage, 3, physicalTableName: "imp_roads_123", schema: "imports")));
+
+        var published = new List<string>();
+        PublishedReferences.Value = published;
+
+        var result = await ExecuteAsync(new RecordingStorage(), importer, SixGiB);
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded);
+        result.CompletedWithCommittedEffects.Should().BeTrue();
+        published.Should().Contain("honua:import:job-1:committed");
+    }
+
+    [UnitTest]
     public async Task SuccessfulImport_PreservesPhysicalTableReceipt()
     {
         var progress = new MemoryProgress();
@@ -217,6 +233,8 @@ public sealed class FileImportJobExecutorCleanupTests
             => throw new NotSupportedException();
     }
 
+    private static readonly AsyncLocal<List<string>?> PublishedReferences = new();
+
     private sealed class RecordingContext(string operationId) : IJobExecutionContext
     {
         public string OperationId { get; } = operationId;
@@ -228,7 +246,10 @@ public sealed class FileImportJobExecutorCleanupTests
             => Task.CompletedTask;
 
         public Task PublishArtifactAsync(string artifactReference, CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
+        {
+            PublishedReferences.Value?.Add(artifactReference);
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class MemoryProgress : IUniversalProgressStore

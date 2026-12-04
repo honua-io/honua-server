@@ -238,7 +238,8 @@ public sealed partial class UniversalImportJobServiceTests
             fileSize: 1);
 
         (await WaitForTerminalProgressAsync(jobService, jobId)).Status.Should().Be(ImportStatus.Completed);
-        progressStore.CancelAnsweredOnCompletion.Should().BeFalse("the job had already finished when the cancel arrived");
+        (await progressStore.CancelAnswer.WaitAsync(TimeSpan.FromSeconds(10)))
+            .Should().BeFalse("the job had already finished when the cancel arrived");
     }
 
     [UnitTest]
@@ -330,14 +331,16 @@ public sealed partial class UniversalImportJobServiceTests
     {
         public Func<string, Task<bool>>? Cancel { get; set; }
 
-        public bool? CancelAnsweredOnCompletion { get; private set; }
+        private readonly TaskCompletionSource<bool> _cancelAnswer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<bool> CancelAnswer => _cancelAnswer.Task;
 
         public override async Task<ProgressCompareAndSetResult> TrySetProgressAsync(OperationProgressWrite write, OperationStatus expectedStatus, CancellationToken cancellationToken = default)
         {
             var result = await base.TrySetProgressAsync(write, expectedStatus, cancellationToken);
             if (write.Progress.Status == OperationStatus.Completed && Cancel is { } cancel)
             {
-                CancelAnsweredOnCompletion = await cancel(write.OperationId);
+                _cancelAnswer.TrySetResult(await cancel(write.OperationId));
             }
 
             return result;

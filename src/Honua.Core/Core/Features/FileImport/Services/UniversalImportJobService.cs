@@ -416,6 +416,7 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
         // exception.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            using var closedToCancel = CloseToCancellation(jobId);
             activity?.SetTag("honua.import.outcome", "failed");
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             if (_jobs.TryGetValue(jobId, out var state))
