@@ -182,7 +182,8 @@ public partial class StreamingImportTests : IAsyncLifetime
         var jobs = document.RootElement.GetProperty("jobs");
         jobs.ValueKind.Should().Be(JsonValueKind.Array, content);
         // Other classes on the shared host may have imports in flight, so the list need not be empty.
-        jobs.EnumerateArray().Should().OnlyContain(job => !string.IsNullOrEmpty(job.GetProperty("jobId").GetString()));
+        jobs.EnumerateArray().Where(job => string.IsNullOrEmpty(job.GetProperty("jobId").GetString()))
+            .Should().BeEmpty(content);
     }
 
     [IntegrationTest]
