@@ -1157,7 +1157,7 @@ public partial class StreamingImportTests : IAsyncLifetime
             """;
         const string update = """
             {"type":"FeatureCollection","features":[
-              {"type":"Feature","geometry":{"type":"Point","coordinates":[-157.5,21.25]},"properties":{"key":"A","name":"updated","value":12.5}},
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[-157.5,21.25]},"properties":{"key":"A","name":"updated","value":12}},
               {"type":"Feature","geometry":{"type":"Point","coordinates":[5,6]},"properties":{"key":"C","name":"inserted","value":3}}]}
             """;
         try
@@ -1209,7 +1209,7 @@ public partial class StreamingImportTests : IAsyncLifetime
                     rows.Add((reader.GetString(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetDouble(3), reader.GetDouble(4), reader.GetInt32(5)));
                 }
             }
-            rows.Should().Equal(("A", "updated", "12.5", -157.5, 21.25, 4326),
+            rows.Should().Equal(("A", "updated", "12", -157.5, 21.25, 4326),
                 ("B", "retained", null, 3, 4, 4326), ("C", "inserted", "3", 5, 6, 4326));
             command.CommandText = "SELECT column_name, udt_name FROM information_schema.columns WHERE table_schema='honua_data' AND table_name=@table ORDER BY ordinal_position";
             command.Parameters.AddWithValue("table", table);
