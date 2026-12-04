@@ -21,25 +21,18 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private sealed record MarkedColumns(List<AddedField> Unpublished, List<MarkedColumn> Marks);
 
     // Returns true when layers gained fields, so their refresh metadata must be read again.
-    private async Task<bool> FollowSourceColumnChangesAsync(
-        string connectionString,
-        IReadOnlyList<MaterializeRefreshMetadata> layers,
-        CancellationToken cancellationToken)
+    private async Task<bool> FollowSourceColumnChangesAsync(SourceRefresh refresh, CancellationToken cancellationToken)
     {
-        await FollowWidenedSourceColumnsAsync(connectionString, layers, cancellationToken).ConfigureAwait(false);
-        return await FollowAddedSourceColumnsAsync(connectionString, layers, cancellationToken).ConfigureAwait(false);
+        await FollowWidenedSourceColumnsAsync(refresh, cancellationToken).ConfigureAwait(false);
+        return await FollowAddedSourceColumnsAsync(refresh, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<bool> FollowAddedSourceColumnsAsync(
-        string connectionString,
-        IReadOnlyList<MaterializeRefreshMetadata> layers,
-        CancellationToken cancellationToken)
+    private async Task<bool> FollowAddedSourceColumnsAsync(SourceRefresh refresh, CancellationToken cancellationToken)
     {
-        int[] layerIds = [.. layers.Where(static layer => !layer.IsManagedStore).Select(static layer => layer.LayerId)];
-        await using var connection = new NpgsqlConnection(connectionString);
+        await using var connection = new NpgsqlConnection(refresh.ConnectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        var marked = await ReadMarkedColumnsAsync(transaction, layerIds, cancellationToken).ConfigureAwait(false);
+        var marked = await ReadMarkedColumnsAsync(transaction, refresh.SourceLayerIds, cancellationToken).ConfigureAwait(false);
         foreach (var field in marked.Unpublished)
         {
             await InsertAddedFieldAsync(transaction, field, cancellationToken).ConfigureAwait(false);
@@ -50,7 +43,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
             .ConfigureAwait(false);
         var snapshot = added.Count == 0 ? null : await RetryMetadataGraphConflictAsync(() => SyncLayerFieldsIntoV2GraphAsync(
-                new LayerFieldsChange(added.Select(static field => field.LayerId).ToHashSet(), (layerId, fields) => WithAddedFields(fields, added, layerId)),
+                new LayerFieldsChange(refresh, added.Select(static field => field.LayerId).ToHashSet(), (layerId, fields) => WithAddedFields(fields, added, layerId)),
                 sharedMetadataTransaction,
                 cancellationToken))
             .ConfigureAwait(false);

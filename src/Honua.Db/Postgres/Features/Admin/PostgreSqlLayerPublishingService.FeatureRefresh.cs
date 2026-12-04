@@ -88,7 +88,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         await ValidateTenantAccessAsync(null, layerMetadata.Select(metadata => metadata.LayerId).ToHashSet(), new LayerStorageScope(connectionId), cancellationToken)
             .ConfigureAwait(false);
-        if (await FollowSourceColumnChangesAsync(connectionString, layerMetadata, cancellationToken).ConfigureAwait(false))
+        if (await FollowSourceColumnChangesAsync(new(connectionString, layerMetadata, connectionId), cancellationToken).ConfigureAwait(false))
         {
             layerMetadata = await ResolveMaterializeRefreshMetadataBySourceAsync(connectionString, schema, table, cancellationToken)
                 .ConfigureAwait(false);

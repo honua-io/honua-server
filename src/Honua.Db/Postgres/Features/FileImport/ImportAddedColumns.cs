@@ -55,7 +55,7 @@ internal static class ImportAddedColumns
 
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var layers = await PublishedImportLayers.ReadAsync(transaction, appended.Table, cancellationToken).ConfigureAwait(false);
-        if (layers.Any(static layer => layer.BoundToTable))
+        if (layers.Any(static layer => layer.Binding == PublishedImportLayers.Binding.Table))
         {
             var table = $"{SqlIdentifier.QuoteIdentifier(appended.Table.Schema)}.{SqlIdentifier.QuoteIdentifier(appended.Table.Name)}";
             foreach (var column in added)

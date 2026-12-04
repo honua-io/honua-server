@@ -13,16 +13,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
 {
     private sealed record WidenedField(int LayerId, string FieldName, MetadataV2FieldType Type);
 
-    private async Task FollowWidenedSourceColumnsAsync(
-        string connectionString,
-        IReadOnlyList<MaterializeRefreshMetadata> layers,
-        CancellationToken cancellationToken)
+    private async Task FollowWidenedSourceColumnsAsync(SourceRefresh refresh, CancellationToken cancellationToken)
     {
-        int[] layerIds = [.. layers.Where(static layer => !layer.IsManagedStore).Select(static layer => layer.LayerId)];
-        await using var connection = new NpgsqlConnection(connectionString);
+        await using var connection = new NpgsqlConnection(refresh.ConnectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        var widened = await ReadWidenedFieldsAsync(transaction, layerIds, cancellationToken).ConfigureAwait(false);
+        var widened = await ReadWidenedFieldsAsync(transaction, refresh.SourceLayerIds, cancellationToken).ConfigureAwait(false);
         if (widened.Count == 0)
         {
             return;
@@ -44,6 +40,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .ConfigureAwait(false);
         var snapshot = await RetryMetadataGraphConflictAsync(() => SyncLayerFieldsIntoV2GraphAsync(
                 new LayerFieldsChange(
+                    refresh,
                     widened.Select(static field => field.LayerId).ToHashSet(),
                     (layerId, fields) => WithWidenedTypes(fields, widened, layerId)),
                 sharedMetadataTransaction,

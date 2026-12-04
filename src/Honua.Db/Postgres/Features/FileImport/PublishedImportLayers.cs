@@ -13,7 +13,13 @@ internal static class PublishedImportLayers
 {
     internal sealed record Table(string MetadataSchema, string Schema, string Name);
 
-    internal sealed record Layer(string Name, int Srid, bool BoundToTable);
+    internal enum Binding
+    {
+        Table,
+        GeometryFamilyView
+    }
+
+    internal sealed record Layer(string Name, int Srid, Binding Binding);
 
     private const int CatalogDefaultSrid = 4326;
 
@@ -49,7 +55,7 @@ internal static class PublishedImportLayers
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            layers.Add(new Layer(reader.GetString(0), reader.GetInt32(1), reader.GetBoolean(2)));
+            layers.Add(new Layer(reader.GetString(0), reader.GetInt32(1), reader.GetBoolean(2) ? Binding.Table : Binding.GeometryFamilyView));
         }
 
         return layers;
