@@ -59,6 +59,7 @@ public static partial class FeatureEditGate
         [
             .. check.Rejections,
             .. ValidateGeometryDimensions(check.Resource, batch)
+                .Concat(ValidateVertexDimensions(batch))
                 .Concat(ValidateContingentValues(check.Resource, batch, check.EffectiveAttributes))
                 .Where(rejection => !check.Rejections.Any(prior => prior.Kind == rejection.Kind && prior.Index == rejection.Index))
                 .DistinctBy(rejection => (rejection.Kind, rejection.Index)),

@@ -363,28 +363,40 @@ internal sealed partial class StreamingFileImportService
         }
     }
 
-    private async Task AppendStagingIntoTargetAsync(
-        NpgsqlConnection connection,
-        string schemaName,
-        string liveTableName,
-        string stagingTableName,
-        int featureCount,
-        ImportCommitParticipant? commitParticipant,
-        int storageSrid,
-        double? coordinateEpoch,
-        ImportedDatasetSpatialMetadata.Identity? expectedIdentity,
-        bool isNewTarget,
-        CancellationToken cancellationToken)
+    private sealed record StagedAppend(string Schema, string LiveTable, string StagingTable)
     {
+        internal required int FeatureCount { get; init; }
+        internal ImportCommitParticipant? CommitParticipant { get; init; }
+        internal required int StorageSrid { get; init; }
+        internal double? CoordinateEpoch { get; init; }
+        internal ImportedDatasetSpatialMetadata.Identity? ExpectedIdentity { get; init; }
+        internal required bool IsNewTarget { get; init; }
+
+        internal ImportedDatasetSpatialMetadata.Identity LiveIdentity
+            => ExpectedIdentity ?? throw new InvalidDataException("Import target identity is not available for append.");
+    }
+
+    private static async Task InsertStagedRowsAsync(
+        NpgsqlTransaction transaction, StagedAppend append, CancellationToken cancellationToken)
+    {
+        var insertSql =
+            $"INSERT INTO {SqlIdentifier.QuoteIdentifier(append.Schema)}.{SqlIdentifier.QuoteIdentifier(append.LiveTable)} (geometry, properties) " +
+            $"SELECT geometry, properties FROM {SqlIdentifier.QuoteIdentifier(append.Schema)}.{SqlIdentifier.QuoteIdentifier(append.StagingTable)}";
+        await using var insert = new NpgsqlCommand(insertSql, transaction.Connection, transaction);
+        await insert.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<string>> AppendStagingIntoTargetAsync(
+        NpgsqlConnection connection, StagedAppend append, CancellationToken cancellationToken)
+    {
+        var (schemaName, liveTableName, stagingTableName) = append;
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         try
         {
-            if (expectedIdentity is not { } identity)
-            {
-                throw new InvalidDataException("Import target identity is not available for append.");
-            }
             await ValidateDirectImportAsync(connection, transaction, schemaName, liveTableName,
-                storageSrid, new DirectImportGuard(identity, coordinateEpoch), cancellationToken);
+                append.StorageSrid, new DirectImportGuard(append.LiveIdentity, append.CoordinateEpoch), cancellationToken);
+            var fitWarnings = await ImportAppendColumnFit.CheckAndWidenAsync(
+                transaction, new(schemaName, liveTableName, stagingTableName), cancellationToken);
             var previousType = await ReadImportedGeometryTypeAsync(
                 connection, transaction, schemaName, liveTableName, cancellationToken);
             if (previousType is not null)
@@ -392,15 +404,9 @@ internal sealed partial class StreamingFileImportService
                 await ClearImportedGeometryTypeAsync(
                     connection, transaction, schemaName, liveTableName, cancellationToken);
             }
-            var insertSql =
-                $"INSERT INTO {SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(liveTableName)} (geometry, properties) " +
-                $"SELECT geometry, properties FROM {SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(stagingTableName)}";
-            await using (var insert = new NpgsqlCommand(insertSql, connection, transaction))
-            {
-                await insert.ExecuteNonQueryAsync(cancellationToken);
-            }
+            await InsertStagedRowsAsync(transaction, append, cancellationToken);
 
-            if (isNewTarget || previousType is not null)
+            if (append.IsNewTarget || previousType is not null)
             {
                 await RefreshImportedGeometryTypeAsync(
                     connection, schemaName, liveTableName, cancellationToken, transaction, previousType);
@@ -412,11 +418,11 @@ internal sealed partial class StreamingFileImportService
                 drop.Parameters.AddWithValue("table_name", liveTableName);
                 await drop.ExecuteNonQueryAsync(cancellationToken);
             }
-
             await InvokeCommitParticipantAsync(
-                commitParticipant, transaction, schemaName, liveTableName, featureCount, cancellationToken);
+                append.CommitParticipant, transaction, schemaName, liveTableName, append.FeatureCount, cancellationToken);
 
             await transaction.CommitSafelyAsync(cancellationToken);
+            return fitWarnings;
         }
         catch
         {

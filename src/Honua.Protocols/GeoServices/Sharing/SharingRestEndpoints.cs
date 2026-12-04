@@ -14,6 +14,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Portal.Abstractions;
 using Honua.Core.Features.Portal.Domain;
+using Honua.Core.Features.Shared.Services;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
@@ -247,7 +248,7 @@ public static class SharingRestEndpoints
             document.Add(new XElement("Secure", baseUrl));
         }
 
-        return Results.Content(document.ToString(SaveOptions.DisableFormatting), "application/xml", Encoding.UTF8);
+        return Results.Content(OutputXmlWriter.Serialize(document), "application/xml", Encoding.UTF8);
     }
 
     internal static async Task<IResult> HandleGenerateTokenAsync(

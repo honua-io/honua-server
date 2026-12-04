@@ -2006,27 +2006,24 @@ internal sealed partial class FeatureServerEditsHandler(
             useGlobalIds,
             existingFeature?.Attributes);
 
-        // Contingent-value enforcement via the shared FeatureEditGate: the effective merged
-        // attribute row (existing values + this edit) must satisfy the resource's restrictive
-        // contingent-value groups.
+        // Shared FeatureEditGate row checks: z on a z-enabled layer when the edit sends geometry, vertex
+        // dimensions, and the effective merged attribute row (existing values + this edit) against the
+        // resource's restrictive contingent-value groups.
         var edited = Feature.Create(objectId, geometry, attributes.ToImmutable());
-        var contingentBatch = editEvent == AttributeRuleEditEvent.Insert
+        var rowBatch = editEvent == AttributeRuleEditEvent.Insert
             ? FeatureEditBatch.Create(creates: [edited])
             : FeatureEditBatch.Create(updates: [edited]);
-        var dimensionRejections = feature.Geometry is null
+        IReadOnlyList<FeatureEditHookRejection> dimensionRejections = feature.Geometry is null
             ? []
-            : FeatureEditGate.ValidateGeometryDimensions(resource, contingentBatch);
-        if (dimensionRejections.Count > 0)
+            : FeatureEditGate.ValidateGeometryDimensions(resource, rowBatch);
+        var rowRejections = dimensionRejections
+            .Concat(FeatureEditGate.ValidateVertexDimensions(rowBatch))
+            .Concat(FeatureEditGate.ValidateContingentValues(resource, rowBatch))
+            .ToList();
+        if (rowRejections.Count > 0)
         {
             throw new ArgumentException(
-                SanitizeEditErrorMessage(dimensionRejections[0].Message, "The geometry must include z."));
-        }
-
-        var contingentRejections = FeatureEditGate.ValidateContingentValues(resource, contingentBatch);
-        if (contingentRejections.Count > 0)
-        {
-            throw new ArgumentException(
-                SanitizeEditErrorMessage(contingentRejections[0].Message, "Invalid attribute combination."));
+                SanitizeEditErrorMessage(rowRejections[0].Message, "Invalid attribute combination."));
         }
         var isPartialUpdate = existingFeature is not null && !feature.ReplaceAttributes;
         edited = MarkPartialGeoServicesUpdate(edited, isPartialUpdate);
