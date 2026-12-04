@@ -94,8 +94,7 @@ internal sealed partial class StreamingFileImportService
             ? await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken)
             : null;
 
-        var previousRepaired = batch.RepairTally.Repaired;
-        var previousSkipped = batch.RepairTally.SkippedInvalid;
+        var tallyBefore = batch.RepairTally.Copy();
         // Lazy caches failures as well as WKB: SQL fast-path rollback must not repeat repair,
         // cutter mutations or tally increments when retrying the same bounded batch row.
         var geometryResults = batch.Features.Select(feature => new Lazy<WkbGateResult>(
@@ -167,8 +166,7 @@ internal sealed partial class StreamingFileImportService
             if (transaction != null)
             {
                 await transaction.RollbackAsync(CancellationToken.None);
-                batch.RepairTally.Repaired = previousRepaired;
-                batch.RepairTally.SkippedInvalid = previousSkipped;
+                batch.RepairTally.Restore(tallyBefore);
             }
             throw;
         }
@@ -599,6 +597,14 @@ internal sealed partial class StreamingFileImportService
             }
         }
 
+        if (repairTally.FitToTargetRange(geometry, targetSrid) is not { } inRange)
+        {
+            return _limits.SkipInvalidGeometry
+                ? new WkbGateResult(null, true)
+                : throw new InvalidOperationException("Geometry lies entirely outside the target projection's range.");
+        }
+
+        geometry = inRange;
         var sourceGeometry = feature as IImportGeometrySource;
         var stored = sourceGeometry?.HasPlanarEdges == true
             ? geometry
@@ -668,13 +674,6 @@ internal sealed partial class StreamingFileImportService
         }
 
         return new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: hasZ, emitM: hasM);
-    }
-
-    private sealed class GeometryRepairTally
-    {
-        public int Repaired { get; set; }
-
-        public int SkippedInvalid { get; set; }
     }
 
     private readonly record struct WkbGateResult(byte[]? Wkb, bool Skipped)
