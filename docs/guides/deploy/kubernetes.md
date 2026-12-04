@@ -78,11 +78,14 @@ ConnectionStrings__DefaultConnection=Host=db.example.com;Database=honua;Username
 HONUA_ADMIN_PASSWORD=Replace-With-A-Strong-Admin-Password1!
 Security__ConnectionEncryption__MasterKey=replace-with-at-least-32-random-characters
 EOF
+printf 'Operations__SecretChannel__KeyRingSecret=%s\n' "$(openssl rand -base64 48)" >> honua-runtime.env
 kubectl -n honua create secret generic honua-runtime \
   --from-env-file=honua-runtime.env \
   --dry-run=client -o yaml | kubectl apply -f -
 rm -f honua-runtime.env
 ```
+
+The `honua-runtime` Secret now holds the only copy of the key-ring secret. Keep it: the server stores its key ring in the database wrapped with this secret and refuses to start if the secret changes, and the secret cannot be rotated. To use a key-ring certificate instead, see [cloud deployments](cloud-deployments.md).
 
 Write `honua-values.yaml`. `config.env` and `secret` are the current chart
 surfaces; top-level `env` and `envFrom` are not chart values. The chart already

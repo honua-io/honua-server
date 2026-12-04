@@ -41,12 +41,16 @@ The bootstrap generates per-install datastore passwords in a private `.env` file
 **Pre-built image** (bring your own PostGIS):
 
 ```bash
+HONUA_KEYRING_SECRET="$(openssl rand -base64 48)"   # generate once and keep it
 docker run -p 8080:8080 -p 8081:8081 \
   -e ConnectionStrings__DefaultConnection="Host=host.docker.internal;Database=honua;Username=postgres;Password=postgres" \
   -e HONUA_ADMIN_PASSWORD="change-me" \
   -e Security__ConnectionEncryption__MasterKey="change-me-random-string-32-plus-characters" \
+  -e Operations__SecretChannel__KeyRingSecret="$HONUA_KEYRING_SECRET" \
   honuaio/honua-server:nightly
 ```
+
+Keep the key-ring secret and pass the same value on every start: the server stores its key ring in the database wrapped with this secret and refuses to start if the secret changes, and the secret cannot be rotated. For production, mount a key-ring certificate instead (`Operations__SecretChannel__KeyRingCertificatePath`); see [cloud deployments](docs/guides/deploy/cloud-deployments.md).
 
 `:nightly` and `:trunk` are moving evaluation tags. Pin the registry image digest for a repeatable installation and record its source revision; a dated tag or a successful historical test run does not establish release qualification. Consult the published release manifest and notes for a supported combination when one becomes available.
 

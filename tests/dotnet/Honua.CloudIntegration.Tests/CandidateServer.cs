@@ -4,6 +4,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using FluentAssertions;
 using Xunit.Abstractions;
@@ -17,8 +18,9 @@ internal sealed class CandidateServer : IAsyncDisposable
     internal const string BootstrapPassword = "Managed-Key-4571!bootstrap";
     internal const string Environment = "Production";
 
-    // Production refuses to start without operation key-ring protection; a random secret stands in for a mounted certificate.
-    internal const string KeyRingSecretSetting = "Operations__SecretChannel__KeyRingSecret=candidate-certification-key-ring-secret-0123456789abcdef";
+    // Production refuses to start without operation key-ring protection; a per-run random secret stands in for a
+    // mounted certificate. It is passed only as a container argument and never logged.
+    internal static readonly string KeyRingSecretSetting = "Operations__SecretChannel__KeyRingSecret=" + Convert.ToBase64String(RandomNumberGenerator.GetBytes(48));
 
     private const string PostgresImage = "postgis/postgis:18-3.6";
     internal const string DatabasePassword = "managed-key-4571";
