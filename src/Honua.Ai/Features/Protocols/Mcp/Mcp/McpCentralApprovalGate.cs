@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json;
+using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
@@ -29,32 +31,44 @@ internal static class McpCentralApprovalGate
         httpContext.Items[AuthorizedToolItemKey] = tool.Name;
     }
 
-    public static void EnsureApproved(HttpContext httpContext, IMcpTool tool)
+    // A state-changing tool an agent calls runs only under a person's approval. A tool that can
+    // file its call as a proposal does so; any other tool is refused with no side effect.
+    public static Task<McpToolsCallResult> InvokeAsync(
+        HttpContext httpContext,
+        McpGatedToolCall call,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(httpContext);
-        ArgumentNullException.ThrowIfNull(tool);
+        ArgumentNullException.ThrowIfNull(call);
 
-        if (tool.SideEffectClass != McpToolSideEffectClass.MutatesState)
+        if (!RequiresHumanApproval(httpContext, call.Tool))
         {
-            return;
+            return call.Tool.InvokeAsync(httpContext, call.Arguments, cancellationToken);
         }
 
-        if (!AgentPrincipal.IsAgent(httpContext)
-            || AdminApiKeyPermission.IsServerMintedApprovedOperation(httpContext.User))
-        {
-            return;
-        }
+        return call.Tool is IMcpProposingTool proposing
+            ? proposing.ProposeAsync(httpContext, call.Arguments, cancellationToken)
+            : throw Refusal(call.Tool);
+    }
 
+    private static bool RequiresHumanApproval(HttpContext httpContext, IMcpTool tool)
+        => tool.SideEffectClass == McpToolSideEffectClass.MutatesState
+            && AgentPrincipal.IsAgent(httpContext)
+            && !AdminApiKeyPermission.IsServerMintedApprovedOperation(httpContext.User);
+
+    private static GeoprocessingApprovalRequiredException Refusal(IMcpTool tool)
+    {
         var policy = tool.ApprovalPolicy;
         var policyRef = !string.IsNullOrWhiteSpace(policy?.PolicyRef)
             ? policy.PolicyRef
             : $"operator.agent.mcp.{tool.Name}";
         var guidance = !string.IsNullOrWhiteSpace(policy?.Guidance)
             ? policy.Guidance
-            : $"Agent invocation of '{tool.Name}' requires one human approval. "
-                + "Submit the change as a governed proposal for human approval in Console Approvals. "
+            : $"Agent invocation of '{tool.Name}' requires one human approval, and this tool cannot file a proposal. "
                 + "Do not retry with another credential.";
 
-        throw new GeoprocessingApprovalRequiredException(policyRef, guidance);
+        return new GeoprocessingApprovalRequiredException(policyRef, guidance);
     }
 }
+
+internal sealed record McpGatedToolCall(IMcpTool Tool, JsonElement? Arguments);

@@ -11,10 +11,16 @@ namespace Honua.TestKit;
 
 internal static class HumanApprovedOperation
 {
-    internal static async Task<HttpClient> CreateProposerClientAsync(WebAppFixture fixture)
+    internal static Task<HttpClient> CreateProposerClientAsync(WebAppFixture fixture)
+        => CreateKeyClientAsync(fixture, ["admin:write"]);
+
+    internal static Task<HttpClient> CreateAgentClientAsync(WebAppFixture fixture)
+        => CreateKeyClientAsync(fixture, ["admin:write", "agent"]);
+
+    private static async Task<HttpClient> CreateKeyClientAsync(WebAppFixture fixture, string[] permissions)
     {
         var keys = fixture.Services.GetRequiredService<IAdminApiKeyStore>();
-        var key = await keys.CreateAsync($"approval-proposer-{Guid.NewGuid():N}", ["admin:write"],
+        var key = await keys.CreateAsync($"approval-proposer-{Guid.NewGuid():N}", permissions,
             DateTimeOffset.UtcNow.AddMinutes(30), "approval-contract-test", CancellationToken.None);
         var client = fixture.CreateClient();
         client.DefaultRequestHeaders.Add("X-API-Key", key.Key);
@@ -25,6 +31,29 @@ internal static class HumanApprovedOperation
         WebAppFixture fixture, string proposalId, string expectedApprovalStatus = "Succeeded")
     {
         using var human = await EmulatedHumanApprovalSession.CreateClientAsync(fixture.Services, () => fixture.CreateClient());
+        (await ApproveAsync(human, proposalId)).Should().Be(expectedApprovalStatus);
+        return await ReadHandleAsync(fixture, human, proposalId);
+    }
+
+    private static async Task<JsonElement> ReadHandleAsync(WebAppFixture fixture, HttpClient human, string proposalId)
+    {
+        var proposal = await fixture.Services.GetRequiredService<IOperationProposalStore>().GetAsync(proposalId);
+        var operationId = proposal!.Audit.OperationInstanceId;
+        operationId.Should().NotBeNullOrWhiteSpace();
+        using var readback = await human.GetAsync($"/api/v1/operations/handles/{operationId}");
+        readback.EnsureSuccessStatusCode();
+        using var handle = JsonDocument.Parse(await readback.Content.ReadAsStringAsync());
+        return handle.RootElement.GetProperty("data").Clone();
+    }
+
+    internal static async Task<string> ApproveAsync(WebAppFixture fixture, string proposalId)
+    {
+        using var human = await EmulatedHumanApprovalSession.CreateClientAsync(fixture.Services, () => fixture.CreateClient());
+        return await ApproveAsync(human, proposalId);
+    }
+
+    private static async Task<string> ApproveAsync(HttpClient human, string proposalId)
+    {
         using var review = await human.GetAsync($"/api/v1/admin/proposals/{proposalId}/approval-review");
         review.IsSuccessStatusCode.Should().BeTrue(await review.Content.ReadAsStringAsync());
         using var snapshot = JsonDocument.Parse(await review.Content.ReadAsStringAsync());
@@ -35,13 +64,6 @@ internal static class HumanApprovedOperation
         var body = await approved.Content.ReadAsStringAsync();
         approved.IsSuccessStatusCode.Should().BeTrue(body);
         using var approval = JsonDocument.Parse(body);
-        approval.RootElement.GetProperty("status").GetString().Should().Be(expectedApprovalStatus, body);
-        var proposal = await fixture.Services.GetRequiredService<IOperationProposalStore>().GetAsync(proposalId);
-        var operationId = proposal!.Audit.OperationInstanceId;
-        operationId.Should().NotBeNullOrWhiteSpace();
-        using var readback = await human.GetAsync($"/api/v1/operations/handles/{operationId}");
-        readback.EnsureSuccessStatusCode();
-        using var handle = JsonDocument.Parse(await readback.Content.ReadAsStringAsync());
-        return handle.RootElement.GetProperty("data").Clone();
+        return approval.RootElement.GetProperty("status").GetString()!;
     }
 }

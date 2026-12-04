@@ -110,7 +110,7 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
             var catalogRegistration = await registry.GetConnectionByNameAsync(catalogName);
             catalogRegistration.Should().NotBeNull("the supported admin route must persist the actual connection");
 
-            await AssertAgentIngestRequiresApprovalAsync(admin, new
+            await AssertAgentIngestFilesAProposalAsync(admin, new
             {
                 format = "geojson",
                 data = GeoJson,
@@ -296,7 +296,7 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
         return result.GetProperty("structuredContent").Clone();
     }
 
-    private static async Task AssertAgentIngestRequiresApprovalAsync(HttpClient client, object arguments)
+    private static async Task AssertAgentIngestFilesAProposalAsync(HttpClient client, object arguments)
     {
         using var response = await client.PostAsJsonAsync("/mcp", new
         {
@@ -309,10 +309,11 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
         response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
         using var document = JsonDocument.Parse(payload);
         var result = document.RootElement.GetProperty("result");
-        result.GetProperty("isError").GetBoolean().Should().BeTrue(payload);
+        result.GetProperty("isError").GetBoolean().Should().BeFalse(payload);
         var structured = result.GetProperty("structuredContent");
-        structured.GetProperty("approvalRequired").GetBoolean().Should().BeTrue(payload);
-        structured.GetProperty("policyRef").GetString().Should().Be(IngestDatasetTool.AgentApprovalPolicyRef, payload);
+        structured.GetProperty("status").GetString().Should().Be("AwaitingApproval", payload);
+        structured.GetProperty("requiresApproval").GetBoolean().Should().BeTrue(payload);
+        structured.GetProperty("proposalId").GetString().Should().NotBeNullOrWhiteSpace(payload);
     }
 
     private static async Task<JsonElement> CallHumanIngestToolAsync(IServiceProvider services, object arguments)

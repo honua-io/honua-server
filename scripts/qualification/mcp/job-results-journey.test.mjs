@@ -31,10 +31,11 @@ function toolResult({ mode, params, foreign, state }) {
   let payload;
   let isError = false;
   if (name === 'honua_execute_plan') {
-    isError = mode !== 'ungated-execution';
-    payload = isError ? { status: 'error', code: 'failed_precondition', approvalRequired: true,
-      policyRef: mode === 'wrong-execution-policy' ? 'operator.agent.other' : 'operator.agent.plan-execute' }
-      : { jobId: 'job-1', status: 'Queued' };
+    const policyRef = mode === 'wrong-execution-policy' ? 'operator.agent.other' : 'operator.agent.plan-execute';
+    isError = mode === 'refused-execution' || mode === 'refused-without-approval';
+    payload = mode === 'ungated-execution' ? { jobId: 'job-1', status: 'Queued' }
+      : isError ? { status: 'error', code: 'failed_precondition', approvalRequired: mode === 'refused-execution', policyRef }
+      : { status: 'AwaitingApproval', requiresApproval: true, proposalId: 'proposal-1', policyRef };
   }
   else if (name === 'honua_list_jobs') {
     const jobs = foreign ? mode === 'foreign-list-leak' ? [{ jobId: 'job-1', status: 'Succeeded' }] : []
@@ -141,6 +142,12 @@ test('published SDK submits, polls and checks result geometry through tools and 
   assert.ok(calls.filter(({ body, foreign }) => !foreign && body.params?.name === 'honua_list_jobs').length >= 2);
 });
 
+test('a host without an approval lane refuses agent execution and the journey still completes', async () => {
+  const { result, error } = await run('refused-execution');
+  assert.equal(error, undefined, error?.message);
+  assert.equal(result.agentExecutionPolicy, 'operator.agent.plan-execute');
+});
+
 test('a terminal submission response still requires polling and verified result content', async () => {
   const { result, error, calls } = await run('submission-completed');
   assert.equal(error, undefined, error?.message);
@@ -156,7 +163,7 @@ test('published SDK results can refer to an authorized same-origin staged artifa
 
 for (const [mode, reason] of [
   ['missing-tool', 'missing-job-tool'], ['ungated-execution', 'agent-execution-not-gated'],
-  ['wrong-execution-policy', 'agent-execution-not-gated'], ['submission-refused', 'submission-refused'], ['cursor-loop', 'incomplete-discovery'], ['failed', 'job-did-not-succeed'],
+  ['wrong-execution-policy', 'agent-execution-not-gated'], ['refused-without-approval', 'agent-execution-not-gated'], ['submission-refused', 'submission-refused'], ['cursor-loop', 'incomplete-discovery'], ['failed', 'job-did-not-succeed'],
   ['job-cursor-loop', 'incomplete-job-pagination'],
   ['foreign-list-leak', 'cross-user-job-listed'], ['foreign-read-leak', 'unexpected-tool-status'],
   ['foreign-forbidden', 'cross-user-nondisclosure-failed'], ['wrong-geometry', 'invalid-buffer-coordinate'],

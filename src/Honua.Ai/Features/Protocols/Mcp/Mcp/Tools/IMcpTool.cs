@@ -43,3 +43,24 @@ internal interface IMcpTool
         JsonElement? arguments,
         CancellationToken cancellationToken);
 }
+
+// A state-changing tool whose agent call becomes a proposal one person approves. The central
+// approval gate calls ProposeAsync instead of InvokeAsync for an agent caller; the proposal
+// must have no side effect beyond recording what will run.
+internal interface IMcpProposingTool : IMcpTool
+{
+    Task<McpToolsCallResult> ProposeAsync(
+        HttpContext httpContext,
+        JsonElement? arguments,
+        CancellationToken cancellationToken);
+}
+
+// A tool whose agent call is filed as an agent.tool-call proposal and, once a person approves it,
+// replayed with the same arguments on the approving person's request.
+internal interface IMcpApprovedReplayTool : IMcpProposingTool
+{
+    IReadOnlyList<ReplayedOperation> ReplayedOperations { get; }
+
+    // The job the call reads or acts on, when it has one.
+    string? SourceJobId(JsonElement arguments);
+}

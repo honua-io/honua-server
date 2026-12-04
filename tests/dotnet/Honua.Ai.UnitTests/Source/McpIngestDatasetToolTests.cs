@@ -426,7 +426,7 @@ public sealed class McpIngestDatasetToolTests
     [Operation(Operations.Create)]
     [Endpoint("POST /mcp tools/call honua_ingest_dataset")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
-    public async Task ToolsCall_AgentIngest_RequiresHumanApprovalBeforeCallingImportService()
+    public async Task ToolsCall_AgentIngest_FilesProposalWithoutCallingImportService()
     {
         var importService = Substitute.For<IFileImportService>();
 
@@ -434,12 +434,7 @@ public sealed class McpIngestDatasetToolTests
             BuildServices(importService),
             $$"""{"format":"geojson","data":{{JsonSerializer.Serialize(GeoJsonData)}},"datasetName":"landmarks"}""");
 
-        var structured = AssertToolFailed(response);
-        structured.GetProperty("code").GetString().Should().Be("failed_precondition");
-        structured.GetProperty("approvalRequired").GetBoolean().Should().BeTrue();
-        structured.GetProperty("policyRef").GetString().Should().Be(IngestDatasetTool.AgentApprovalPolicyRef);
-        structured.GetProperty("message").GetString().Should().Contain("dataset.stage.import");
-        structured.GetProperty("error").GetProperty("kind").GetString().Should().Be("ApprovalRequired");
+        AssertProposal(response);
         await importService.DidNotReceive().ImportFileAsync(Arg.Any<ImportRequest>(), Arg.Any<CancellationToken>());
     }
 
@@ -447,7 +442,7 @@ public sealed class McpIngestDatasetToolTests
     [Operation(Operations.Create)]
     [Endpoint("POST /mcp tools/call honua_ingest_dataset")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
-    public async Task ToolsCall_McpRouteCallerWithoutExplicitAgentRole_RequiresHumanApproval()
+    public async Task ToolsCall_McpRouteCallerWithoutExplicitAgentRole_FilesProposal()
     {
         var importService = Substitute.For<IFileImportService>();
         var context = McpTestFactory.AuthenticatedHttpContext();
@@ -459,8 +454,7 @@ public sealed class McpIngestDatasetToolTests
             $$"""{"format":"geojson","data":{{JsonSerializer.Serialize(GeoJsonData)}},"datasetName":"landmarks"}""",
             CancellationToken.None);
 
-        var structured = AssertToolFailed(response);
-        structured.GetProperty("approvalRequired").GetBoolean().Should().BeTrue();
+        AssertProposal(response);
         await importService.DidNotReceive().ImportFileAsync(Arg.Any<ImportRequest>(), Arg.Any<CancellationToken>());
     }
 
@@ -550,13 +544,13 @@ public sealed class McpIngestDatasetToolTests
     }
 
     [UnitTest]
-    public void Describe_TellsAgentsThatDirectIngestionRequiresHumanApproval()
+    public void Describe_TellsAgentsThatIngestionWaitsForOneHumanApproval()
     {
         var descriptor = new IngestDatasetTool(NullLogger<IngestDatasetTool>.Instance).Describe();
 
         descriptor.Description.Should()
-            .Contain("Direct agent ingestion requires one human approval").And
-            .Contain("dataset.stage.import").And
+            .Contain("nothing is written until one person approves it").And
+            .Contain("honua://proposals/{proposalId}").And
             .NotContain("Re-ingesting the same datasetName replaces it.");
     }
 
@@ -609,6 +603,7 @@ public sealed class McpIngestDatasetToolTests
     {
         var services = new ServiceCollection();
         services.AddSingleton(importService);
+        services.AddSingleton(ProposalInvokerStub.Create());
         var authorization = Substitute.For<IAuthorizationService>();
         authorization.AuthorizeAsync(
                 Arg.Any<ClaimsPrincipal>(),
@@ -664,6 +659,15 @@ public sealed class McpIngestDatasetToolTests
     }
 
     // The context carries the request services the tool resolves.
+    private static void AssertProposal(McpJsonRpcResponse? response)
+    {
+        var result = response!.Result!.Value;
+        (result.TryGetProperty("isError", out var isError) && isError.GetBoolean()).Should().BeFalse(result.GetRawText());
+        var structured = result.GetProperty("structuredContent");
+        structured.GetProperty("status").GetString().Should().Be("AwaitingApproval");
+        structured.GetProperty("proposalId").GetString().Should().Be(ProposalInvokerStub.ProposalId);
+    }
+
     private static async Task<McpJsonRpcResponse?> DispatchAsync(
         HttpContext context,
         string argumentsJson,

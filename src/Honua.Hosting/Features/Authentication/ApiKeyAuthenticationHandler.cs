@@ -495,26 +495,11 @@ internal sealed class ApiKeyAuthenticationHandler(
         string? apiKeyName = null,
         IReadOnlyList<string>? permissions = null)
     {
-        // A key whose grants describe a layer-scoped write credential is
-        // authenticated as a NON-admin principal: it never receives the admin role
-        // and so cannot satisfy the admin authorization policy guarding admin
-        // endpoints. Its write authority is enforced by the shared
+        // A layer-scoped write key's write authority is enforced by the shared
         // ServiceDataEditorAuthorization pipeline against the scope claims below.
-        var isScopedWriteKey = LayerScopedWriteKey.IsScopedWriteKey(permissions);
-
-        // A key is granted the blanket "admin" role only when its grants confer full
-        // administrative authority. The password-based bootstrap admin
-        // and the development bypass authenticate with null permissions and so remain
-        // full admins; an unscoped key (or one carrying admin / * / admin:* grants)
-        // likewise passes every admin endpoint. A key whose grants are genuinely
-        // scoped never silently passes RequireRole("admin"). Narrow administrative
-        // grants receive a separate role admitted only by permission-checked policies;
-        // ordinary scoped keys retain only their own endpoint-level authority.
-        var confersFullAdmin = LayerScopedWriteKey.ConfersFullAdmin(permissions);
-        var isApprovedOperationKey = permissions?.Any(AdminApiKeyPermission.IsApprovedOperationGrant) == true;
-        var hasAdministrativeGrant = permissions?.Any(AdminApiKeyPermission.IsAdministrativeGrant) == true;
+        var role = ApiKeyRole.For(permissions);
         List<Claim> claims;
-        if (isScopedWriteKey)
+        if (string.Equals(role, LayerScopedWriteKey.Role, StringComparison.Ordinal))
         {
             claims =
             [
@@ -524,7 +509,7 @@ internal sealed class ApiKeyAuthenticationHandler(
                 new Claim(LayerScopedWriteKey.ScopeClaimType, LayerScopedWriteKey.AuthType),
             ];
         }
-        else if (isApprovedOperationKey)
+        else if (string.Equals(role, AdminApiKeyPermission.ApprovedOperationRole, StringComparison.Ordinal))
         {
             // Only persisted server-minted grants can supply this binding. Never
             // promote the caller-controlled tenant header into authenticated claims.
@@ -549,16 +534,16 @@ internal sealed class ApiKeyAuthenticationHandler(
                 new Claim("auth_type", authenticationType),
             ];
         }
-        else if (confersFullAdmin)
+        else if (string.Equals(role, ApiKeyRole.FullAdmin, StringComparison.Ordinal))
         {
             claims =
             [
                 new Claim(ClaimTypes.Name, "admin"),
-                new Claim(ClaimTypes.Role, "admin"),
+                new Claim(ClaimTypes.Role, ApiKeyRole.FullAdmin),
                 new Claim("auth_type", authenticationType),
             ];
         }
-        else if (hasAdministrativeGrant)
+        else if (string.Equals(role, AdminApiKeyPermission.ScopedAdminRole, StringComparison.Ordinal))
         {
             claims =
             [
