@@ -221,6 +221,7 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
 
     public async Task DisposeAsync()
     {
+        await ReleasePrivateDatabaseAsync().ConfigureAwait(false);
         await _sharedLock.WaitAsync();
         try
         {
@@ -651,6 +652,7 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
         ArgumentException.ThrowIfNullOrWhiteSpace(schemaName);
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         ArgumentNullException.ThrowIfNull(migrationsAssembly);
+        RefuseSharedDatabaseMigration(connectionString);
 
         var connectionStringBuilder = new NpgsqlConnectionStringBuilder(connectionString)
         {
@@ -665,6 +667,7 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
                     .PostgresqlDatabase(connectionStringBuilder.ToString(), schemaName)
                     .JournalToPostgresqlTable(schemaName, "schema_versions")
                     .WithScriptsEmbeddedInAssembly(migrationsAssembly)
+                    .WithScript(ReplayPreparationScriptName, ReplayPreparationSql)
                     .WithVariable("HonuaSchema", "\"honua\"")
                     .WithTransaction()
                     .Build();

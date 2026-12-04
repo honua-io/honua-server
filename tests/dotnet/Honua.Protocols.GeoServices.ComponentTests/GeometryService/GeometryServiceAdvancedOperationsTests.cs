@@ -70,6 +70,30 @@ public sealed class GeometryServiceAdvancedOperationsTests
     [IntegrationTest]
     [Operation(Operations.Union)]
     [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/union")]
+    public async Task Union_PostSelfCrossingRing_Returns400()
+    {
+        var body = """
+        {
+            "geometries": {
+                "geometryType": "esriGeometryPolygon",
+                "geometries": [
+                    {"rings": [[[0,0],[1,1],[1,0],[0,1],[0,0]]]},
+                    {"rings": [[[1,0],[2,0],[2,1],[1,1],[1,0]]]}
+                ]
+            },
+            "sr": "4326"
+        }
+        """;
+
+        using var requestContent = new StringContent(body, Encoding.UTF8, "application/json");
+        var response = await _fixture.Client.PostAsync("/rest/services/Utilities/Geometry/GeometryServer/union", requestContent);
+
+        await response.AssertGeoServicesErrorAsync(400);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Union)]
+    [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/union")]
     public async Task Union_PostValidRequest_ReturnsSingleGeometry()
     {
         var body = """

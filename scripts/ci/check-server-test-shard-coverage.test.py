@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import sys
+import tempfile
 from pathlib import Path
 
 from shard_capacity_partition import expected_rank
@@ -902,3 +904,35 @@ def test_admin_auth_capacity_split_preserves_methods_paths_and_budgets() -> None
 
 
 test_admin_auth_capacity_split_preserves_methods_paths_and_budgets()
+
+
+def run_main_against(shards: list[dict], classes: dict[str, dict]) -> int:
+    real_config, real_enumerate, real_argv = MODULE.CONFIG_FILE, MODULE.enumerate_classes, sys.argv
+    with tempfile.TemporaryDirectory() as directory:
+        config = Path(directory) / "ci-shards.json"
+        config.write_text(json.dumps({"shards": shards}), encoding="utf-8")
+        MODULE.CONFIG_FILE = config
+        MODULE.enumerate_classes = lambda: classes
+        sys.argv = [str(SCRIPT)]
+        try:
+            return MODULE.main()
+        finally:
+            MODULE.CONFIG_FILE, MODULE.enumerate_classes, sys.argv = real_config, real_enumerate, real_argv
+
+
+def inventory_with_fqn(*entries: tuple[str, str, tuple[str, ...]]) -> dict[str, dict]:
+    classes = inventory(*entries)
+    for fqn, entry in classes.items():
+        entry.update(fqn=fqn, unresolved_methods=False)
+    return classes
+
+
+def test_a_test_class_no_shard_claims_fails_the_guard() -> None:
+    shards = [{"name": "Claimed", "csproj": KNOWN, "filter": "FullyQualifiedName~Ns.ClaimedTests"}]
+    claimed = ("Ns.ClaimedTests", KNOWN, ("Runs",))
+    assert run_main_against(shards, inventory_with_fqn(claimed)) == 0
+    unclaimed = ("Ns.NewlyAddedTests", KNOWN, ("NeverRuns",))
+    assert run_main_against(shards, inventory_with_fqn(claimed, unclaimed)) == 1
+
+
+test_a_test_class_no_shard_claims_fails_the_guard()

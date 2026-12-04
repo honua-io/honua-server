@@ -33,7 +33,7 @@ public sealed class CloudDemoEndpointsTests : IAsyncLifetime
 
     public CloudDemoEndpointsTests()
     {
-        _fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro);
+        _fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro).UsePrivateDatabase();
         _fixture.ConfigureWebHost(builder =>
         {
             builder.ConfigureAppConfiguration((_, configBuilder) =>
@@ -240,6 +240,7 @@ public sealed class CloudDemoHardeningTests
     {
         await using var fixture = new WebAppFixture()
             .WithTestLicense(HonuaEdition.Pro)
+            .UsePrivateDatabase()
             .ConfigureWebHost(builder =>
             {
                 builder.UseSetting("HONUA_DEV_AUTH", "false");

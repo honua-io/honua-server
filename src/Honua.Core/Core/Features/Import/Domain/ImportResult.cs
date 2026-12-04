@@ -144,6 +144,10 @@ public static class ImportValidationErrorCodes
     public const string AllRowsFailed = "import.all_rows_failed";
 
     public const string SourceFeatureUnreadable = "import.source_feature_unreadable";
+
+    public const string DuplicateKey = "import.duplicate_key";
+
+    public const string TargetSchemaNotOperational = "import.target_schema_not_operational";
 }
 
 public enum ImportValidationSeverity

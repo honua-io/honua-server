@@ -42,6 +42,7 @@ internal static class ImportExportTileOperationsRegistration
                 ? sp.GetRequiredService<Honua.Server.Features.Infrastructure.Progress.PostgresUniversalProgressStore>()
                 : new UniversalProgressStore());
         services.AddImportReports();
+        services.AddHostedService<ImportRecoveryCompositionCheck>();
 
         services.Configure<FileUploadOptions>(
             configuration.GetSection(FileUploadOptions.SectionName));
