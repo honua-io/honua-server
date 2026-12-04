@@ -285,6 +285,7 @@ internal sealed partial class StreamingFileImportService
                 var stagesIntoSibling = loadMode is ImportLoadMode.Replace or ImportLoadMode.CreateOnly || appendUsesStaging;
                 IReadOnlyList<ImportTypedColumn> typedColumns = [];
                 IReadOnlyList<string> appendFitWarnings = [];
+                ImportAddedColumns.AppendedTable? appendedTable = null;
                 if (stagesIntoSibling)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -327,6 +328,8 @@ internal sealed partial class StreamingFileImportService
                     }
                     else
                     {
+                        appendedTable = hadExistingTarget ? await ImportAddedColumns.ReadBeforeAppendAsync(
+                            connection, new(_schemaConfiguration.MetadataSchema, targetSchema, allowedTableName), cancellationToken) : null;
                         appendFitWarnings = await AppendStagingIntoTargetAsync(
                             connection,
                             new StagedAppend(targetSchema, allowedTableName, loadTableName)
@@ -415,6 +418,7 @@ internal sealed partial class StreamingFileImportService
                             allowedTableName,
                             typedColumnInference.Resolve(),
                             CancellationToken.None);
+                        await ImportAddedColumns.MarkIfPublishedAsync(connection, appendedTable, CancellationToken.None);
                     }
 
                     try

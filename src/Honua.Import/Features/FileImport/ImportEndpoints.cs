@@ -1712,12 +1712,15 @@ internal static partial class ImportEndpoints
         try
         {
             CancellationToken cancellationToken = context.RequestAborted;
-            var cancelled = await CanAccessImportJobAsync(context, jobService, jobId)
-                && await jobService.CancelJobAsync(jobId, cancellationToken);
-
-            if (!cancelled)
+            if (!await CanAccessImportJobAsync(context, jobService, jobId))
             {
                 await AdminResponseWriter.WriteErrorAsync(context, "Import job not found", StatusCodes.Status404NotFound);
+                return;
+            }
+
+            if (!await jobService.CancelJobAsync(jobId, cancellationToken))
+            {
+                await WriteCancelRefusedAsync(context, jobService, jobId);
                 return;
             }
 

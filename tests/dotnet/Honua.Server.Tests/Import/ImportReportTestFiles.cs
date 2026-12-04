@@ -48,8 +48,7 @@ internal static class ImportReportTestFiles
     {
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(expected, body);
-        using var document = JsonDocument.Parse(body);
-        return document.RootElement.Clone();
+        return JsonElement.Parse(body);
     }
 
     public static Task<IReadOnlyList<string>> StoredNamesAsync(WebAppFixture fixture, string physicalTable)

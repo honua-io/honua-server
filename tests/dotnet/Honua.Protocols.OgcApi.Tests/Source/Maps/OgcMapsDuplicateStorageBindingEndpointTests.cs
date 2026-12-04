@@ -125,7 +125,7 @@ public sealed class OgcMapsDuplicateStorageBindingEndpointTests : IAsyncLifetime
     public async Task GetCollections_DuplicateLocalIds_UsesResolvableIdsAndExcludesDeniedResources(bool denyFirst, bool collideWithName, bool collideWithPublicationId, bool collideWithForeignPublication)
     {
         var graphBuilder = new TestMetadataV2GraphBuilder()
-            .AddResource("first-resource", collideWithName ? "0" : "First", MetadataV2ObjectType.FeatureDataset,
+            .AddResource("first-resource", collideWithName ? "shared" : "First", MetadataV2ObjectType.FeatureDataset,
                 accessPolicy: new AccessPolicy { AllowAnonymous = !denyFirst })
             .AddResource("second-resource", "Second", MetadataV2ObjectType.FeatureDataset,
                 accessPolicy: new AccessPolicy { AllowAnonymous = true })
@@ -134,9 +134,9 @@ public sealed class OgcMapsDuplicateStorageBindingEndpointTests : IAsyncLifetime
             .AddService("first-service", "first", protocols: ["OGC-API-Maps"])
             .AddService("second-service", "second", protocols: ["OGC-API-Maps"])
             .AddPublication("first-publication", "first-service", "first-resource",
-                serviceLocalId: collideWithName ? "first" : "0", storageBindingId: "first-binding")
+                serviceLocalId: collideWithName ? "first" : "shared", storageBindingId: "first-binding")
             .AddPublication("second-publication", "second-service", "second-resource",
-                serviceLocalId: collideWithForeignPublication ? "foreign-publication" : "0", storageBindingId: "second-binding");
+                serviceLocalId: collideWithForeignPublication ? "foreign-publication" : "shared", storageBindingId: "second-binding");
         if (collideWithForeignPublication)
         {
             graphBuilder.AddService("foreign-service", "foreign", protocols: ["FeatureServer"])
@@ -178,7 +178,7 @@ public sealed class OgcMapsDuplicateStorageBindingEndpointTests : IAsyncLifetime
             var id = collection.GetProperty("id").GetString();
             if (!collideWithForeignPublication)
             {
-                id.Should().NotBe("0");
+                id.Should().NotBe("shared");
             }
             id.Should().NotBe("foreign-publication");
             graphProvider.ClearReceivedCalls();
