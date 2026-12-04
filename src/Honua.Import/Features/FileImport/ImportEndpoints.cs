@@ -285,7 +285,7 @@ internal static partial class ImportEndpoints
         var extension = Path.GetExtension(safeFileName);
         if (string.Equals(extension, ".shp", StringComparison.OrdinalIgnoreCase))
         {
-            await AdminResponseWriter.WriteErrorAsync(context, "Shapefile uploads must be a .zip containing .shp and .dbf files.",
+            await AdminResponseWriter.WriteErrorAsync(context, BareShapefileMessage,
                 StatusCodes.Status400BadRequest);
             return;
         }
@@ -823,10 +823,9 @@ internal static partial class ImportEndpoints
                     CancellationToken.None);
             }
 
-            IResult syncResult = Results.Json(importResult, ImportJsonContext.Default.ImportResult,
-                statusCode: !importResult.Success && importResult.ErrorCode == ImportTableOwnershipException.Code
-                    ? StatusCodes.Status409Conflict
-                    : StatusCodes.Status200OK);
+            IResult syncResult = importResult.Success
+                ? Results.Json(importResult, ImportJsonContext.Default.ImportResult)
+                : ImportFailureProblem.Create(context, importResult);
             await syncResult.ExecuteAsync(context);
         }
         catch (OperationCanceledException) when (inlineImportToken.IsCancellationRequested)
@@ -1275,7 +1274,7 @@ internal static partial class ImportEndpoints
         var extension = Path.GetExtension(safeFileName);
         if (string.Equals(extension, ".shp", StringComparison.OrdinalIgnoreCase))
         {
-            throw new ImportSourceRejectedException("Shapefile uploads must be a .zip containing .shp and .dbf files.");
+            throw new ImportSourceRejectedException(BareShapefileMessage);
         }
 
         var tempFilePath = CreateStagedImportFilePath(safeFileName);

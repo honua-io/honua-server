@@ -130,8 +130,9 @@ internal static partial class OgcCoverageImportEndpoints
             var service = context.RequestServices.GetRequiredService<OgcCoverageImportService>();
             var result = await service.ImportAsync(importRequest, cancellationToken).ConfigureAwait(false);
 
-            await Results.Json(result, OgcCoverageImportJsonContext.Default.OgcCoverageImportResult)
-                .ExecuteAsync(context).ConfigureAwait(false);
+            var response = CoverageImportFailureProblem.WhenNothingImported(context, result.Records)
+                ?? Results.Json(result, OgcCoverageImportJsonContext.Default.OgcCoverageImportResult);
+            await response.ExecuteAsync(context).ConfigureAwait(false);
         }
         catch (ArgumentException ex)
         {

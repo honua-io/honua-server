@@ -69,13 +69,13 @@ internal static class FindRoutesWebTool
             {
                 ["results"] = new JsonArray
                 {
-                    new JsonObject
+                    (JsonNode)new JsonObject
                     {
                         ["paramName"] = "Output_Routes",
                         ["dataType"] = "GPFeatureRecordSetLayer",
                         ["value"] = routes,
                     },
-                    new JsonObject
+                    (JsonNode)new JsonObject
                     {
                         ["paramName"] = "Solve_Succeeded",
                         ["dataType"] = "GPBoolean",

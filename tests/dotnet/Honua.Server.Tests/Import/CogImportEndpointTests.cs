@@ -73,7 +73,7 @@ public class CogImportEndpointTests : IAsyncLifetime
         var response = await _client.PostAsync("/api/v1/admin/import/raster", content);
 
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
     }
 
     [IntegrationTest]

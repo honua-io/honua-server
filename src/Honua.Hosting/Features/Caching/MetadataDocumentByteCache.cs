@@ -210,7 +210,8 @@ internal sealed class MetadataDocumentByteCache
 
     private static string ResolveTestSchemaHeader(HttpContext context)
     {
-        if (context.RequestServices?.GetService<IConfiguration>()?.GetValue<bool>("HONUA_TEST_SCHEMA_HEADERS") == true
+        if (context.RequestServices?.GetService<IConfiguration>() is { } configuration
+            && configuration.GetValue<bool>("HONUA_TEST_SCHEMA_HEADERS")
             && context.Request.Headers.TryGetValue("X-Honua-Test-Schema", out var headerSchema))
         {
             return headerSchema.ToString().Trim();
