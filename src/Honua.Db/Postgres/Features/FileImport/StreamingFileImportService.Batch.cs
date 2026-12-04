@@ -43,6 +43,7 @@ internal sealed partial class StreamingFileImportService
         public required IReadOnlyList<string> KeyColumns { get; init; }
         public required GeometryRepairTally RepairTally { get; init; }
         public DirectImportGuard? DirectGuard { get; init; }
+        public long FirstFeature { get; init; } = 1;
         public DatumTransformationSelection? RequestedDatumSelection { get; init; }
     }
 

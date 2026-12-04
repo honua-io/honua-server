@@ -181,6 +181,7 @@ internal sealed partial class StreamingFileImportService
                             KeyColumns = request.KeyColumns,
                             RepairTally = repairTally,
                             DirectGuard = directGuard,
+                            FirstFeature = totalImported + totalFailed + 1,
                             RequestedDatumSelection = requestedDatumSelection
                         }, cancellationToken);
 
@@ -234,6 +235,7 @@ internal sealed partial class StreamingFileImportService
                         KeyColumns = request.KeyColumns,
                         RepairTally = repairTally,
                         DirectGuard = directGuard,
+                        FirstFeature = totalImported + totalFailed + 1,
                         RequestedDatumSelection = requestedDatumSelection
                     }, cancellationToken);
 

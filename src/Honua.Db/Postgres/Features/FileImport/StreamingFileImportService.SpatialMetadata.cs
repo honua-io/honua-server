@@ -177,8 +177,8 @@ internal sealed partial class StreamingFileImportService
         ImportedDatasetSpatialMetadata.ValidateAppend(facts, storageSrid, guard.CoordinateEpoch);
     }
     // A direct write goes straight into the live table, so each batch is checked against it first: the
-    // recorded identity and coordinate system, and the declared geometry kind. Returns the import
-    // geometry constraint it lifted for the write.
+    // recorded identity and coordinate system, the declared geometry kind, and on import-owned tables
+    // the typed columns. Returns the import geometry constraint it lifted for the write.
     private async Task<string?> PrepareDirectWriteAsync(
         NpgsqlTransaction transaction, ImportBatchRequest batch, CancellationToken cancellationToken)
     {
@@ -190,6 +190,15 @@ internal sealed partial class StreamingFileImportService
             new(new(_schemaConfiguration.MetadataSchema, schema, table), GeometryFamilies(batch.Features), batch.TargetSrid),
             cancellationToken);
         var previousType = await ReadImportedGeometryTypeAsync(connection, transaction, schema, table, cancellationToken);
+        if (!await TargetIsImporterOwnedAsync(connection, schema, table, cancellationToken, transaction))
+        {
+            return previousType;
+        }
+
+        await ImportAppendColumnFit.ThrowIfDirectRowsDoNotFitAsync(
+            transaction,
+            new(schema, table, batch.Features.Select(BuildPropertiesJson).ToArray()) { FirstFeature = batch.FirstFeature },
+            cancellationToken);
         if (previousType is not null)
         {
             await ClearImportedGeometryTypeAsync(connection, transaction, schema, table, cancellationToken);

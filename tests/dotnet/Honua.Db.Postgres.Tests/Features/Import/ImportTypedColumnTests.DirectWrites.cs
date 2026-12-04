@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Import.Domain;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 
@@ -12,6 +13,23 @@ public sealed partial class ImportTypedColumnTests
         {"type":"FeatureCollection","features":[
           {"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,0]]]},"properties":{"name":"poly"}}]}
         """;
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    public async Task ImportFileAsync_UpsertValuesThatDoNotFitWholeNumberColumn_FailsNamingColumnAndKeepsTable()
+    {
+        var target = await CreateAppendTargetAsync("direct_fit", "places.geojson", WholeNumberPopulation);
+        const string text = """
+            {"type":"FeatureCollection","features":[
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"name":"base-1","pop":"many"}}]}
+            """;
+
+        var upserted = await target.LoadAsync(ImportLoadMode.Upsert, "next.geojson", text);
+
+        upserted.Success.Should().BeFalse("a value that does not fit 'pop' must not be stored as empty");
+        upserted.ErrorMessage.Should().Contain("'pop'").And.Contain("'many'");
+        (await ScalarAsync(target, "SELECT string_agg(pop::text, ',' ORDER BY name) FROM {0}")).Should().Be("1,2");
+    }
 
     [IntegrationTest]
     [Operation(Operations.Import)]
