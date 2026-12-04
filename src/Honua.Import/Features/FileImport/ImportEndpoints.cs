@@ -280,7 +280,7 @@ internal static partial class ImportEndpoints
         var extension = Path.GetExtension(safeFileName);
         if (string.Equals(extension, ".shp", StringComparison.OrdinalIgnoreCase))
         {
-            await AdminResponseWriter.WriteErrorAsync(context, "Shapefile uploads must be a .zip containing .shp and .dbf files.",
+            await AdminResponseWriter.WriteErrorAsync(context, BareShapefileMessage,
                 StatusCodes.Status400BadRequest);
             return;
         }
@@ -1253,7 +1253,7 @@ internal static partial class ImportEndpoints
         var extension = Path.GetExtension(safeFileName);
         if (string.Equals(extension, ".shp", StringComparison.OrdinalIgnoreCase))
         {
-            throw new ImportSourceRejectedException("Shapefile uploads must be a .zip containing .shp and .dbf files.");
+            throw new ImportSourceRejectedException(BareShapefileMessage);
         }
 
         var tempFilePath = CreateStagedImportFilePath(safeFileName);

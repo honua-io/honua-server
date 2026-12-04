@@ -4,6 +4,7 @@
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Import.ObjectStore;
 using Honua.Core.Features.ObjectStorage;
@@ -54,13 +55,54 @@ public sealed class ImportObjectStoreCoordinatorTests
             HostFor(reader, new ImportLimits { BackgroundJobThresholdBytes = 10, MaxObjectStoreImportBytes = 1000 }));
 
         admission.Background.Should().BeFalse();
-        admission.DisposeStream.Should().BeTrue();
+        admission.DeleteLocalFile.Should().BeTrue();
         admission.Request!.ObjectStoreUri.Should().BeNull();
         reader.OpenedEtag.Should().Be("\"pin\"");
-        using var stream = admission.Request.FileStream!;
-        using var textReader = new StreamReader(stream, leaveOpen: true);
-        var body = await textReader.ReadToEndAsync();
-        body.Should().Be("{}");
+        try
+        {
+            (await File.ReadAllTextAsync(admission.Request.LocalFilePath!)).Should().Be("{}");
+        }
+        finally
+        {
+            File.Delete(admission.Request.LocalFilePath!);
+        }
+    }
+
+    [UnitTest]
+    public async Task BareShapefile_IsRefusedLikeAnUploadWithoutOpening()
+    {
+        var reader = new FakeReader { Head = Head(size: 4) };
+        var admission = await Evaluate("parcels.shp", HostFor(reader));
+
+        admission.Problem!.StatusCode.Should().Be(400);
+        admission.Problem.Detail.Should().Contain("must be a .zip containing .shp and .dbf");
+        reader.Opens.Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task InMemoryFormatOverItsLimit_IsRefusedWith413BeforeAnyJob()
+    {
+        var reader = new FakeReader { Head = Head(size: 2048) };
+        var admission = await Evaluate(
+            "points.wkb",
+            HostFor(reader, new ImportLimits { MaxMemoryBytes = 1024, BackgroundJobThresholdBytes = 512, MaxObjectStoreImportBytes = 5000 }));
+
+        admission.Problem!.StatusCode.Should().Be(413);
+        admission.Problem.Detail.Should().Contain("parsed whole in memory");
+        admission.Background.Should().BeFalse();
+        reader.Opens.Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task ExecutableSignatureTheUploadScanRefuses_IsRefusedAndNotStaged()
+    {
+        byte[] body = [0x4D, 0x5A, 0x90, 0x00, .. Encoding.UTF8.GetBytes("""{"type":"FeatureCollection","features":[]}""")];
+        var reader = new FakeReader { Head = Head(size: body.Length), Body = body };
+        var admission = await Evaluate("parcels.geojson", HostFor(reader));
+
+        admission.Problem!.StatusCode.Should().Be(400);
+        admission.Problem.Detail.Should().Contain("potentially malicious signature");
+        admission.Request.Should().BeNull();
     }
 
     [UnitTest]
@@ -71,7 +113,7 @@ public sealed class ImportObjectStoreCoordinatorTests
             "roads.zip",
             HostFor(reader, new ImportLimits { BackgroundJobThresholdBytes = 1000, MaxObjectStoreImportBytes = 5000 }) with
             {
-                FormatSupported = name => name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase),
+                DetectFormat = name => name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? SupportedFileFormat.Shapefile : null,
             });
 
         admission.Background.Should().BeTrue();
@@ -238,8 +280,13 @@ public sealed class ImportObjectStoreCoordinatorTests
             Limits = limits ?? new ImportLimits { BackgroundJobThresholdBytes = 1000, MaxObjectStoreImportBytes = 5000 },
             Reader = reader,
             CanAcceptBackground = true,
-            FormatSupported = static name => name.EndsWith(".geojson", StringComparison.OrdinalIgnoreCase)
-                || name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase),
+            DetectFormat = static name => Path.GetExtension(name).ToLowerInvariant() switch
+            {
+                ".geojson" => SupportedFileFormat.GeoJson,
+                ".zip" or ".shp" => SupportedFileFormat.Shapefile,
+                ".wkb" => SupportedFileFormat.Wkb,
+                _ => null,
+            },
         };
 
     private static ImportObjectHead Head(long size, string etag = "\"etag\"")

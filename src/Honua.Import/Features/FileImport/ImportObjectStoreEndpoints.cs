@@ -11,6 +11,8 @@ using Honua.Core.Features.ObjectStorage;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Security;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Import.FileImport;
 
@@ -121,7 +123,8 @@ internal static partial class ImportEndpoints
                 Limits = importService.Limits,
                 Reader = context.RequestServices.GetService<IImportObjectStoreReader>(),
                 CanAcceptBackground = CanAcceptBackgroundImports(context.RequestServices),
-                FormatSupported = fileName => importService.DetectFormat(fileName) is not null,
+                DetectFormat = importService.DetectFormat,
+                MaxScanBytes = context.RequestServices.GetService<IOptions<FileUploadSecurityOptions>>()?.Value.MaxSecurityScanSizeBytes,
             },
             cancellationToken).ConfigureAwait(false);
 
@@ -243,11 +246,6 @@ internal static partial class ImportEndpoints
         }
         finally
         {
-            if (admission.DisposeStream && importRequest.FileStream is not null)
-            {
-                await importRequest.FileStream.DisposeAsync().ConfigureAwait(false);
-            }
-
             if (admission.DeleteLocalFile)
             {
                 MultipartParsingHelpers.TryDeleteFile(importRequest.LocalFilePath);
