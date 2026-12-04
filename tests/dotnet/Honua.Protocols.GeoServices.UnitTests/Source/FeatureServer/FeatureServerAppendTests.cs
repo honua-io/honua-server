@@ -224,6 +224,31 @@ public sealed class FeatureServerAppendTests
     }
 
     [UnitTest]
+    public async Task LoadAppendUpsertMatches_BooleanKeySpelledOneAndTrue_IsTheSameKey()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        using var document = JsonDocument.Parse("""[{"flag":1},{"flag":true}]""");
+        GeoServicesFeature[] incoming = [.. document.RootElement.EnumerateArray().Select(item => new GeoServicesFeature
+        {
+            Attributes = new Dictionary<string, object?> { ["flag"] = item.GetProperty("flag").Clone() }
+        })];
+        var resource = new MetadataV2Object
+        {
+            SchemaFields =
+            [
+                new MetadataV2Field { Name = "gid", Type = MetadataV2FieldType.BigInteger, SemanticRoles = ["id.primary"] },
+                new MetadataV2Field { Name = "flag", Type = MetadataV2FieldType.Boolean }
+            ]
+        };
+
+        var (matches, error) = await FeatureServerEndpoints.LoadAppendUpsertMatchesAsync(
+            reader, Substitute.For<IFilterExpressionService>(), resource, 4, incoming, "flag", CancellationToken.None);
+
+        matches.Should().BeNull();
+        error.Should().Contain("'true'").And.Contain("more than once");
+    }
+
+    [UnitTest]
     public async Task LoadAppendUpsertMatches_DateTimeEpoch_MatchesAStoredTimestamp()
     {
         const long epoch = 1_700_000_000_000;
@@ -309,6 +334,20 @@ public sealed class FeatureServerAppendTests
 
         var updates = await UpsertUpdatesAsync(
             MetadataV2FieldType.TimestampOffset, "2026-11-21T08:30:00.000-10:00", incoming.RootElement.Clone());
+
+        updates.Should().ContainSingle();
+        updates[0].Attributes["gid"].Should().Be(15L);
+    }
+
+    [UnitTheory]
+    [InlineData("true", "1")]
+    [InlineData("false", "0")]
+    [InlineData("true", "\"TRUE\"")]
+    public async Task LoadAppendUpsertMatches_BooleanKeyInAnotherSpelling_UpdatesTheStoredRow(string storedText, string incomingJson)
+    {
+        using var incoming = JsonDocument.Parse(incomingJson);
+
+        var updates = await UpsertUpdatesAsync(MetadataV2FieldType.Boolean, bool.Parse(storedText), incoming.RootElement.Clone());
 
         updates.Should().ContainSingle();
         updates[0].Attributes["gid"].Should().Be(15L);

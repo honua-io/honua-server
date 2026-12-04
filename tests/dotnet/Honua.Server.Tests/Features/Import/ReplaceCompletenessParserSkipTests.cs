@@ -49,17 +49,15 @@ public sealed class ReplaceCompletenessParserSkipTests : IAsyncLifetime
         var seed = await UploadAsync("POINT (10 20)\nPOINT (30 40)\n");
         seed.Success.Should().BeTrue(seed.ErrorMessage);
 
-        var result = await UploadAsync(source);
+        var failure = await UploadExpectingFailureAsync(source);
         var rows = await ReadGeometriesAsync();
         var stagingExists = await StagingExistsAsync();
 
         using (new AssertionScope())
         {
-            result.Success.Should().BeFalse();
-            result.FeatureCount.Should().Be(0, "no replacement rows were applied");
-            result.ErrorMessage.Should().Contain($"{skipped} feature(s) could not be imported")
+            failure.Detail.Should().Contain($"{skipped} feature(s) could not be imported")
                 .And.Contain("prior target is unchanged");
-            result.Warnings.Should().Contain($"{skipped} record(s) could not be parsed as WKT, EWKT, or WKB and were skipped.");
+            failure.Warnings.Should().Contain($"{skipped} record(s) could not be parsed as WKT, EWKT, or WKB and were skipped.");
             rows.Should().Equal("POINT(10 20)", "POINT(30 40)");
             stagingExists.Should().BeFalse();
         }
@@ -86,15 +84,13 @@ public sealed class ReplaceCompletenessParserSkipTests : IAsyncLifetime
     [InlineData("POINT (invalid)\nPOINT (invalid)\n", 2)]
     public async Task Upload_FirstReplaceWithOnlyParserSkips_FailsWithoutPublishingTarget(string source, int skipped)
     {
-        var result = await UploadAsync(source);
+        var failure = await UploadExpectingFailureAsync(source);
 
         using (new AssertionScope())
         {
-            result.Success.Should().BeFalse();
-            result.FeatureCount.Should().Be(0);
-            result.ErrorCode.Should().Be(ImportValidationErrorCodes.AllRowsFailed);
-            result.ErrorMessage.Should().Contain($"all {skipped} feature(s) were skipped or rejected");
-            result.Warnings.Should().Contain($"{skipped} record(s) could not be parsed as WKT, EWKT, or WKB and were skipped.");
+            failure.Code.Should().Be(ImportValidationErrorCodes.AllRowsFailed);
+            failure.Detail.Should().Contain($"all {skipped} feature(s) were skipped or rejected");
+            failure.Warnings.Should().Contain($"{skipped} record(s) could not be parsed as WKT, EWKT, or WKB and were skipped.");
             (await TableExistsAsync($"imported_{_tableName}")).Should().BeFalse();
             (await StagingExistsAsync()).Should().BeFalse();
         }
@@ -146,16 +142,31 @@ public sealed class ReplaceCompletenessParserSkipTests : IAsyncLifetime
 
     private async Task<ImportResult> UploadAsync(string source, string loadMode = "Replace", string fileName = "records.wkt")
     {
-        using var content = new MultipartFormDataContent();
-        content.Add(new StringContent(source, Encoding.UTF8, "text/plain"), "File", fileName);
-        content.Add(new StringContent(_tableName), "TableName");
-        content.Add(new StringContent("4326"), "SourceSrid");
-        content.Add(new StringContent(loadMode == "Replace" ? "true" : "false"), "OverwriteExisting");
-        using var response = await _fixture.Client.PostAsync("/api/v1/admin/import/upload", content);
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var response = await PostUploadAsync(source, loadMode, fileName);
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
         var result = await response.Content.ReadFromJsonAsync<ImportResult>();
         result.Should().NotBeNull();
         return result!;
+    }
+
+    private async Task<ImportFailureBody> UploadExpectingFailureAsync(string source)
+    {
+        using var response = await PostUploadAsync(source, "Replace", "records.wkt");
+        return await ImportFailureBody.ReadAsync(response, HttpStatusCode.UnprocessableEntity);
+    }
+
+    private async Task<HttpResponseMessage> PostUploadAsync(string source, string loadMode, string fileName)
+    {
+        using var content = new MultipartFormDataContent();
+        using var file = new StringContent(source, Encoding.UTF8, "text/plain");
+        using var table = new StringContent(_tableName);
+        using var sourceSrid = new StringContent("4326");
+        using var overwrite = new StringContent(loadMode == "Replace" ? "true" : "false");
+        content.Add(file, "File", fileName);
+        content.Add(table, "TableName");
+        content.Add(sourceSrid, "SourceSrid");
+        content.Add(overwrite, "OverwriteExisting");
+        return await _fixture.Client.PostAsync("/api/v1/admin/import/upload", content);
     }
 
     private async Task<List<string>> ReadGeometriesAsync()

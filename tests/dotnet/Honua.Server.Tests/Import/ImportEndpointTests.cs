@@ -959,10 +959,9 @@ public class ImportEndpointTests : IAsyncLifetime
             }
             else
             {
-                using var result = JsonDocument.Parse(body);
-                result.RootElement.GetProperty("success").GetBoolean().Should().BeFalse();
-                result.RootElement.GetProperty("errorCode").GetString().Should().Be(ImportTableOwnershipException.Code);
-                result.RootElement.GetProperty("errorMessage").GetString().Should().Contain(tableName);
+                using var problem = JsonDocument.Parse(body);
+                problem.RootElement.GetProperty("code").GetString().Should().Be(ImportTableOwnershipException.Code);
+                problem.RootElement.GetProperty("detail").GetString().Should().Contain(tableName);
             }
             await using var verify = new NpgsqlCommand($"SELECT sentinel, obj_description('honua_data.\"{physical}\"'::regclass, 'pg_class') FROM honua_data.\"{physical}\"", connection);
             await using var reader = await verify.ExecuteReaderAsync();

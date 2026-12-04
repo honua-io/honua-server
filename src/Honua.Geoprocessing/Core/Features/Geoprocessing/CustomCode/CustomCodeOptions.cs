@@ -1,8 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.ComponentModel.DataAnnotations;
-
 namespace Honua.Geoprocessing.CustomCode;
 
 public enum CustomCodeRepoPolicy
@@ -34,10 +32,8 @@ internal sealed class CustomCodeOptions
 
     public string OutputPrefixRoot { get; set; } = string.Empty;
 
-    [Range(typeof(TimeSpan), "00:01:00", "1.00:00:00", ErrorMessage = "JobTimeout must be between 1 minute and 24 hours")]
     public TimeSpan JobTimeout { get; set; } = TimeSpan.FromHours(1);
 
     // Token expiry adds a short grace past the job timeout so in-flight callbacks can finish and then stops.
-    [Range(typeof(TimeSpan), "00:00:30", "01:00:00", ErrorMessage = "TokenGrace must be between 30 seconds and 1 hour")]
     public TimeSpan TokenGrace { get; set; } = TimeSpan.FromMinutes(5);
 }
