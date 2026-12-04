@@ -7,6 +7,7 @@ using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
 using InfrastructureLog = Honua.Infrastructure.Logging.ProtocolRequestLog;
 
 namespace Honua.Infrastructure.Middleware;
@@ -141,10 +142,12 @@ internal sealed class LimitsEnforcementMiddleware(
             return classified;
         }
 
-        // Urlencoded bodies are fully buffered by form parsing. Only a real
-        // multipart upload on a matched import route may use the larger ceiling.
-        // Anonymous callers are clamped back to the edit ceiling after authentication.
-        return HasMultipartContentType(context.Request.ContentType)
+        // The larger ceiling belongs to the matched upload route, so a raw-body upload gets the same
+        // ceiling as a multipart one. Urlencoded bodies are buffered whole by form parsing and no
+        // upload route accepts one, so they keep the edit ceiling. Anonymous callers are clamped
+        // back to the edit ceiling after authentication.
+        return endpoint.Metadata.GetMetadata<StreamedUploadEndpointMetadata>() is not null
+               && !IsUrlEncodedForm(context.Request.ContentType)
             ? classified
             : _limits.Edits.MaxPayloadSize;
     }
@@ -186,9 +189,10 @@ internal sealed class LimitsEnforcementMiddleware(
             || path.Contains("/Utilities/Geometry/GeometryServer/", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool HasMultipartContentType(string? contentType)
+    private static bool IsUrlEncodedForm(string? contentType)
         => !string.IsNullOrEmpty(contentType)
-           && contentType.Contains("multipart/", StringComparison.OrdinalIgnoreCase);
+           && MediaTypeHeaderValue.TryParse(contentType, out var mediaType)
+           && mediaType.MediaType.Equals("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase);
 
     private static void ApplyRequestBodyLimit(HttpContext context, long maxPayloadSize)
     {

@@ -1900,10 +1900,11 @@ internal sealed partial class FeatureServerEditsHandler(
                 .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.OrdinalIgnoreCase);
         }
 
-        // Drop client GlobalID, editor-tracking, and (on insert) other non-editable
-        // values before validation. Stamp replaces them after rules run.
+        // Drop client GlobalID, editor-tracking, unchanged read-only echoes and (on insert) other
+        // non-editable values before validation. Stamp replaces them after rules run.
         attributesToValidate = existingFeature is not null
-            ? ServerMaintainedEditFields.OmitClientUpdateValues(resource, attributesToValidate)
+            ? ServerMaintainedEditFields.OmitClientUpdateValues(
+                resource, UpdateEchoes.Omit(resource, attributesToValidate, existingFeature.Value.Attributes))
             : ServerMaintainedEditFields.OmitClientInsertValues(
                 resource,
                 attributesToValidate,
@@ -2031,18 +2032,19 @@ internal sealed partial class FeatureServerEditsHandler(
             useGlobalIds,
             existingFeature?.Attributes);
 
-        // Contingent-value enforcement via the shared FeatureEditGate: the effective merged
-        // attribute row (existing values + this edit) must satisfy the resource's restrictive
-        // contingent-value groups.
+        // Shared FeatureEditGate row checks: vertex dimensions, and the effective merged attribute
+        // row (existing values + this edit) against the resource's restrictive contingent-value groups.
         var edited = Feature.Create(objectId, geometry, attributes.ToImmutable());
-        var contingentBatch = editEvent == AttributeRuleEditEvent.Insert
+        var rowBatch = editEvent == AttributeRuleEditEvent.Insert
             ? FeatureEditBatch.Create(creates: [edited])
             : FeatureEditBatch.Create(updates: [edited]);
-        var contingentRejections = FeatureEditGate.ValidateContingentValues(resource, contingentBatch);
-        if (contingentRejections.Count > 0)
+        var rowRejections = FeatureEditGate.ValidateVertexDimensions(rowBatch)
+            .Concat(FeatureEditGate.ValidateContingentValues(resource, rowBatch))
+            .ToList();
+        if (rowRejections.Count > 0)
         {
             throw new ArgumentException(
-                SanitizeEditErrorMessage(contingentRejections[0].Message, "Invalid attribute combination."));
+                SanitizeEditErrorMessage(rowRejections[0].Message, "Invalid attribute combination."));
         }
         var isPartialUpdate = existingFeature is not null && !feature.ReplaceAttributes;
         edited = MarkPartialGeoServicesUpdate(edited, isPartialUpdate);

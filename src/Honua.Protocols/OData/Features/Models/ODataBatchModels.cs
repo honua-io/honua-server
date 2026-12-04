@@ -43,7 +43,7 @@ public sealed class ODataBatchResponse
     public required ODataBatchResponseItem[] Responses { get; init; }
 }
 
-public sealed class ODataBatchResponseItem
+public sealed record ODataBatchResponseItem
 {
     [JsonPropertyName("id")]
     public required string Id { get; init; }
@@ -56,6 +56,10 @@ public sealed class ODataBatchResponseItem
 
     [JsonPropertyName("body")]
     public object? Body { get; init; }
+
+    [JsonPropertyName("atomicityGroup")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AtomicityGroup { get; init; }
 
     internal Feature? MutationFeature { get; init; }
 }

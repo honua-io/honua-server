@@ -58,6 +58,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     private readonly string? _documentStorePrimaryIdName;
     private readonly string? _geometryColumn;
     private readonly int _storageSrid;
+    // A layer is served in the SRID it advertises, which may differ from its table's SRID.
+    private readonly int _advertisedSrid;
     private readonly string? _layerDiscriminatorColumn;
     private readonly int? _layerDiscriminatorValue;
     private string? _resolvedBoundConnectionString;
@@ -112,6 +114,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             ? null
             : ValidateAndQuoteIdentifier(_mapping.GeometryColumn!);
         _storageSrid = _mapping.StorageSrid ?? _resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
+        _advertisedSrid = _resource.ReadSrid() ?? _storageSrid;
         // When the binding declares a layer-discriminator column (rows for many layers
         // share one physical table, e.g. the shared 'features' table keyed by 'layer_id'),
         // capture the column and the bound layer's id so every read is constrained to this
@@ -379,7 +382,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return null;
         }
 
-        var srid = effectiveQuery.OutputSrid ?? _storageSrid;
+        var srid = effectiveQuery.OutputSrid ?? _advertisedSrid;
         return FeatureExtent.Create(
             reader.GetDouble(0),
             reader.GetDouble(1),
@@ -668,11 +671,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         }
 
         var geometryExpression = $"{_geometryColumn}::geometry";
-        var storageSrid = _storageSrid;
-        if (query.OutputSrid.HasValue && query.OutputSrid.Value != storageSrid)
+        var outputSrid = query.OutputSrid ?? _advertisedSrid;
+        if (outputSrid != _storageSrid)
         {
             geometryExpression = DatumTransformSql.BuildTransformExpression(
-                geometryExpression, query.OutputSrid.Value, query.OutputDatumTransformation, storageSrid);
+                geometryExpression, outputSrid, query.OutputDatumTransformation, _storageSrid);
         }
 
         return geometryExpression;
@@ -1350,7 +1353,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             var minY = sql.AddParameter(filter.EnvelopeMinY.Value);
             var maxX = sql.AddParameter(filter.EnvelopeMaxX.Value);
             var maxY = sql.AddParameter(filter.EnvelopeMaxY.Value);
-            var srid = filter.Srid ?? _storageSrid;
+            var srid = filter.Srid ?? _advertisedSrid;
             var envelope = $"ST_MakeEnvelope({minX}, {minY}, {maxX}, {maxY}, {srid})";
             if (filter.EnvelopeMaxX.Value <= filter.EnvelopeMinX.Value ||
                 filter.EnvelopeMaxY.Value <= filter.EnvelopeMinY.Value)
@@ -1365,7 +1368,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         }
 
         var geometryParameter = sql.AddParameter(filter.Geometry);
-        var sourceSrid = filter.Srid ?? _storageSrid;
+        var sourceSrid = filter.Srid ?? _advertisedSrid;
         var rawGeometry = $"ST_GeomFromEWKB({geometryParameter})";
         var geometry = $"ST_SetSRID({rawGeometry}, COALESCE(NULLIF(ST_SRID({rawGeometry}), 0), {sourceSrid}))";
         return TransformFilterGeometryIfNeeded(geometry, sourceSrid, query.SpatialFilterDatumTransformation);
@@ -1954,15 +1957,37 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         };
     }
 
-    private Task<OwnedNpgsqlDataReader> ExecuteReaderWithPlanHealAsync(
+    private async Task<OwnedNpgsqlDataReader> ExecuteReaderWithPlanHealAsync(
         CachedPlanReadRequest request,
         CancellationToken cancellationToken)
-        => PostgresCachedPlanHealer.ExecuteReaderAsync(request, _planHealContext, cancellationToken);
+    {
+        try
+        {
+            return await PostgresCachedPlanHealer.ExecuteReaderAsync(request, _planHealContext, cancellationToken).ConfigureAwait(false);
+        }
+        catch (PostgresException exception) when (IsPossibleSchemaDrift(exception))
+        {
+            await ThrowIfSchemaDriftAsync(exception, new SchemaDriftProbe(request.Connection, request.Transaction), cancellationToken)
+                .ConfigureAwait(false);
+            throw;
+        }
+    }
 
-    private Task<object?> ExecuteScalarWithPlanHealAsync(
+    private async Task<object?> ExecuteScalarWithPlanHealAsync(
         CachedPlanReadRequest request,
         CancellationToken cancellationToken)
-        => PostgresCachedPlanHealer.ExecuteScalarAsync(request, _planHealContext, cancellationToken);
+    {
+        try
+        {
+            return await PostgresCachedPlanHealer.ExecuteScalarAsync(request, _planHealContext, cancellationToken).ConfigureAwait(false);
+        }
+        catch (PostgresException exception) when (IsPossibleSchemaDrift(exception))
+        {
+            await ThrowIfSchemaDriftAsync(exception, new SchemaDriftProbe(request.Connection, request.Transaction), cancellationToken)
+                .ConfigureAwait(false);
+            throw;
+        }
+    }
 
     private static NpgsqlCommand CreateReadCommand(NpgsqlConnection connection, SqlBuilder sql)
     {
