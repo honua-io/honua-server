@@ -362,27 +362,38 @@ internal static partial class ExportEndpoints
         CancellationToken cancellationToken)
     {
         // Resolve CRS WKT for .prj file from PostGIS spatial_ref_sys
-        string? prjWkt = null;
-        var crs = await crsRegistry.ResolveBySridAsync(outputSrid, cancellationToken);
-        if (crs.HasValue)
-        {
-            prjWkt = crs.Value.Wkt;
-        }
-
+        var prjWkt = (await crsRegistry.ResolveBySridAsync(outputSrid, cancellationToken))?.Wkt;
         var response = httpContext.Response;
         response.ContentType = "application/zip";
         response.Headers.ContentDisposition = AttachmentContentDisposition.Create($"{SanitizeExportFilename(serviceName, layerName)}.zip");
         response.StatusCode = StatusCodes.Status200OK;
 
-        var result = await ShapefileExportWriter.WriteAsync(
-            response.Body, features, fields, geometryType,
-            prjWkt, logger, cancellationToken);
+        ShapefileWriteResult result;
+        try
+        {
+            result = await ShapefileExportWriter.WriteAsync(
+                response.Body, features, fields, geometryType,
+                prjWkt, logger, cancellationToken);
+        }
+        catch (ShapefileExportRefusedException refused)
+        {
+            return RefuseShapefile(response, refused);
+        }
 
         ExportLog.ExportCompleted(logger, serviceName, serviceLayerIndex, "shapefile", result.WrittenCount,
             sw.Elapsed.TotalMilliseconds);
         HonuaTelemetry.SetSuccess(activity, ToTelemetryFeatureCount(result.WrittenCount));
         HonuaTelemetry.CategorizeLatency(activity, sw.Elapsed.TotalMilliseconds);
         return Results.Empty;
+    }
+
+    private static IResult RefuseShapefile(HttpResponse response, ShapefileExportRefusedException refused)
+    {
+        response.Headers.ContentDisposition = default;
+        return ProblemDetailsHelpers.CreateAdminProblem(
+            StatusCodes.Status400BadRequest,
+            ProblemDetailsHelpers.GetTitle(StatusCodes.Status400BadRequest),
+            refused.Message);
     }
 
     private static async Task<IResult> WriteGeoPackageResponseAsync(
