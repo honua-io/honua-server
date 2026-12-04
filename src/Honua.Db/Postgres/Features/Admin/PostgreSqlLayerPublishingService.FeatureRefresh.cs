@@ -157,6 +157,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         await ValidateTenantAccessAsync(null, new HashSet<int> { metadata.LayerId }, new LayerStorageScope(connectionId), cancellationToken).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+        await RefreshDataExtentsAsync(connection, new DataExtentTarget(metadata.LayerId, connectionId), cancellationToken)
+            .ConfigureAwait(false);
 
         Log.LayerSnapshotRefreshed(_logger, metadata.LayerId, materializedCount);
 
