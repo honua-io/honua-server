@@ -28,6 +28,21 @@ internal static class ExportLayerReader
             : await router.ResolveSourceReaderAsync(layer, FeatureProviderReadOperation.Query, cancellationToken).ConfigureAwait(false);
     }
 
+    // The readers an export of this layer uses: the layer's own when it lives outside the server's features
+    // table, the server's store otherwise; null when the layer's provider cannot stream.
+    public static async Task<ExportReaders?> ResolveReadersAsync(
+        HttpContext httpContext,
+        MetadataV2ServiceLayerTriple layer,
+        ExportReaders serverStore)
+    {
+        return await ResolveSourceReaderAsync(httpContext.RequestServices, layer, httpContext.RequestAborted).ConfigureAwait(false) switch
+        {
+            null => serverStore,
+            IStreamingFeatureStore stream and IFeatureReader reader => new ExportReaders(reader, stream),
+            _ => null
+        };
+    }
+
     // Storage layer ids are allocated per connection, so a queued job also pins the binding it was planned against.
     public static string? ResolveStorageBindingId(MetadataV2ServiceLayerTriple layer)
         => layer.Snapshot?.ResolveStorageBinding(layer.Publication)?.Metadata.Id;
@@ -60,3 +75,5 @@ internal static class ExportLayerReader
         };
     }
 }
+
+internal sealed record ExportReaders(IFeatureReader Reader, IStreamingFeatureStore Stream);

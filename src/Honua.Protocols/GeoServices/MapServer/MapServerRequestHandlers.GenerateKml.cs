@@ -41,10 +41,10 @@ internal static partial class MapServerEndpoints
         int PublicLayerId,
         int StorageLayerId,
         string Name,
-        MetadataV2Object Resource,
+        MetadataV2ServiceLayerTriple Source,
         string? DefinitionExpression)
     {
-        public required MetadataV2ServiceLayerTriple Source { get; init; }
+        public MetadataV2Object Resource => Source.Resource;
     }
 
     private static async Task<IResult> HandleGenerateKml(HttpContext context)
@@ -371,15 +371,8 @@ internal static partial class MapServerEndpoints
                 string.IsNullOrWhiteSpace(layerName)
                     ? publicLayerId.ToString(CultureInfo.InvariantCulture)
                     : layerName,
-                resource,
-                null)
-            {
-                Source = new MetadataV2ServiceLayerTriple(service, publication, resource)
-                {
-                    StorageLayerId = storageLayerId,
-                    Snapshot = snapshot
-                }
-            });
+                ToLayerSource(service, snapshot, (publication, resource, storageLayerId)),
+                null));
         }
 
         return [.. descriptors.OrderBy(static layer => layer.PublicLayerId)];

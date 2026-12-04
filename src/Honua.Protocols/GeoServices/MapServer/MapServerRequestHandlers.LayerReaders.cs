@@ -4,6 +4,7 @@
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Validation.Abstractions;
 
 namespace Honua.Protocols.GeoServices.MapServer;
@@ -23,4 +24,10 @@ internal static partial class MapServerEndpoints
             : await router.ResolveSourceReaderAsync(layer, FeatureProviderReadOperation.Query, cancellationToken).ConfigureAwait(false);
         return sourceReader ?? context.RequestServices.GetRequiredService<IFeatureReader>();
     }
+
+    private static MetadataV2ServiceLayerTriple ToLayerSource(
+        MetadataV2Service service,
+        MetadataV2GraphSnapshot snapshot,
+        (MetadataV2Layer Publication, MetadataV2Object Resource, int StorageLayerId) layer)
+        => new(service, layer.Publication, layer.Resource) { StorageLayerId = layer.StorageLayerId, Snapshot = snapshot };
 }

@@ -7,39 +7,53 @@ namespace Honua.Io.Export;
 
 // A streamed export commits to status 200 with its first byte, so the first row is read before any byte is
 // written: a source that cannot be read then fails with a problem response instead of a truncated file.
-internal static class ExportFeatureStream
+// The open source reader belongs to the returned stream, which releases it when disposed even if the export
+// fails before reading the rest.
+internal sealed class ExportFeatureStream : IAsyncEnumerable<Feature>, IAsyncDisposable
 {
-    public static async Task<IAsyncEnumerable<Feature>> ReadFirstRowAsync(
+    private readonly IAsyncEnumerator<Feature> _source;
+    private bool _hasFirstRow;
+    private bool _disposed;
+
+    private ExportFeatureStream(IAsyncEnumerator<Feature> source) => _source = source;
+
+    public static async Task<ExportFeatureStream> ReadFirstRowAsync(
         IAsyncEnumerable<Feature> features,
         CancellationToken cancellationToken)
     {
-        var enumerator = features.GetAsyncEnumerator(cancellationToken);
+        var stream = new ExportFeatureStream(features.GetAsyncEnumerator(cancellationToken));
         try
         {
-            if (await enumerator.MoveNextAsync().ConfigureAwait(false))
-            {
-                return ContinueFromCurrent(enumerator);
-            }
+            stream._hasFirstRow = await stream._source.MoveNextAsync().ConfigureAwait(false);
+            return stream;
         }
         catch
         {
-            await enumerator.DisposeAsync().ConfigureAwait(false);
+            await stream.DisposeAsync().ConfigureAwait(false);
             throw;
         }
-
-        await enumerator.DisposeAsync().ConfigureAwait(false);
-        return AsyncEnumerable.Empty<Feature>();
     }
 
-    private static async IAsyncEnumerable<Feature> ContinueFromCurrent(IAsyncEnumerator<Feature> enumerator)
+    public async IAsyncEnumerator<Feature> GetAsyncEnumerator(CancellationToken cancellationToken = default)
     {
-        await using (enumerator.ConfigureAwait(false))
+        if (!_hasFirstRow)
         {
-            do
-            {
-                yield return enumerator.Current;
-            }
-            while (await enumerator.MoveNextAsync().ConfigureAwait(false));
+            yield break;
+        }
+
+        do
+        {
+            yield return _source.Current;
+        }
+        while (await _source.MoveNextAsync().ConfigureAwait(false));
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (!_disposed)
+        {
+            _disposed = true;
+            await _source.DisposeAsync().ConfigureAwait(false);
         }
     }
 }
