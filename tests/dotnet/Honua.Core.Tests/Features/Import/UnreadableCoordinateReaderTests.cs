@@ -136,6 +136,17 @@ public sealed class UnreadableCoordinateReaderTests
         AssertFirstUnreadableAndSecondNamed(features, "B");
     }
 
+    [UnitTest]
+    public async Task KmlReadStreamingAsync_PolygonRingOfThreePoints_IsUnreadableWithAReason()
+    {
+        var features = await ReadAsync(KmlFormatReader.ReadStreamingAsync, KmlHead
+            + "<Placemark><name>three</name><Polygon><outerBoundaryIs><LinearRing><coordinates>-157.9,21.3 -157.8,21.3 -157.9,21.3"
+            + "</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark></Document></kml>");
+
+        features.Should().ContainSingle().Which.Should().BeOfType<UnreadableSourceFeature>()
+            .Which.Reason.Should().Contain("fewer than 4 coordinates");
+    }
+
     private static void AssertFirstUnreadableAndSecondNamed(List<IFeature> features, string secondName)
     {
         features.Should().HaveCount(2);

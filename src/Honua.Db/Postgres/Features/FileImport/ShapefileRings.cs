@@ -6,8 +6,9 @@ using NetTopologySuite.Geometries;
 
 namespace Honua.Db.Postgres.Features.FileImport;
 
-// Reads a polygon record's rings straight from the .shp bytes, closing any ring written open. The shapefile
-// library replaces an open or short ring with a placeholder, so repair works from these rings instead.
+// Reads a polygon record's rings straight from the .shp bytes, as written. The shapefile library assigns holes
+// to shells by ring order and replaces an open or short ring with a placeholder, so polygons are built from
+// these rings instead.
 internal static class ShapefileRings
 {
     private const int RecordHeadLength = 44;
@@ -90,8 +91,7 @@ internal static class ShapefileRings
         for (var part = 0; part < starts.Length; part++)
         {
             var end = part + 1 < starts.Length ? starts[part + 1] : points.Length;
-            var ring = points[starts[part]..end];
-            rings.Add(ring.Length >= 3 && !ring[0].Equals2D(ring[^1]) ? [.. ring, ring[0].Copy()] : ring);
+            rings.Add(points[starts[part]..end]);
         }
 
         return rings;
