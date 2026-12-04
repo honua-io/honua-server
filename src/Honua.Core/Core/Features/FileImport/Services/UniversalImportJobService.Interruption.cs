@@ -1,0 +1,179 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Collections.Concurrent;
+using Honua.Core.Features.FileImport.Abstractions;
+using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Domain;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Honua.Core.Features.FileImport.Services;
+
+internal sealed partial class UniversalImportJobService
+{
+    internal const string InterruptedErrorCode = "import.interrupted";
+
+    private static readonly TimeSpan ProgressRetention = TimeSpan.FromDays(1);
+
+    private readonly ConcurrentDictionary<string, Task> _running = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> _leaseLost = new(StringComparer.Ordinal);
+    private int _interrupting;
+
+    public InProcessImportJobLeases? Leases { get; init; }
+
+    private bool IsInterrupting => Volatile.Read(ref _interrupting) == 1;
+
+    // A replace or create swaps in its staging table in one step, so a rerun is safe; an append or upsert may already have committed rows.
+    internal static ImportProgress AsInterrupted(ImportProgress progress)
+        => progress with
+        {
+            Status = ImportStatus.Failed,
+            CompletedAt = DateTimeOffset.UtcNow,
+            ErrorCode = InterruptedErrorCode,
+            ErrorMessage = progress.LoadMode is ImportLoadMode.Replace or ImportLoadMode.CreateOnly
+                ? "The import was interrupted by a server restart; no data was changed. Run the import again."
+                : "The import was interrupted by a server restart; rows committed before the restart were kept. Check the table before running the import again.",
+            CurrentPhase = "Interrupted by a server restart",
+        };
+
+    // A graceful stop ends every job this server runs with a terminal status instead of leaving it processing.
+    public async Task InterruptRunningJobsAsync(CancellationToken cancellationToken)
+    {
+        Interlocked.Exchange(ref _interrupting, 1);
+        foreach (var cts in _cancellationTokens.Values)
+        {
+            try
+            {
+                await cts.CancelAsync().ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                // The job finished between the snapshot and the cancel.
+            }
+        }
+
+        await WhenRunningJobsEndAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    internal Task WhenRunningJobsEndAsync() => Task.WhenAll(_running.Values);
+
+    // Fails jobs a stopped server left queued or processing. A job whose lease is still held belongs to a live server and is left alone.
+    public async Task<int> FailAbandonedJobsAsync(CancellationToken cancellationToken)
+    {
+        if (Leases is not { } leases)
+        {
+            return 0;
+        }
+
+        var failed = 0;
+        foreach (var job in await _progressStore.GetActiveOperationsAsync<ImportProgress>(OperationType.Import, cancellationToken).ConfigureAwait(false))
+        {
+            if (job.Status is not (ImportStatus.Queued or ImportStatus.Processing)
+                || !job.Leased || _jobs.ContainsKey(job.JobId)
+                || !await leases.TryClaimAsync(job.JobId, cancellationToken).ConfigureAwait(false))
+            {
+                continue;
+            }
+
+            try
+            {
+                failed += await FailAbandonedJobAsync(job, cancellationToken).ConfigureAwait(false) ? 1 : 0;
+            }
+            finally
+            {
+                await leases.ReleaseAsync(job.JobId).ConfigureAwait(false);
+            }
+        }
+
+        return failed;
+    }
+
+    private async Task<bool> FailAbandonedJobAsync(ImportProgress job, CancellationToken cancellationToken)
+    {
+        var write = new OperationProgressWrite(job.JobId, AsInterrupted(job), ProgressRetention);
+        var outcome = await _progressStore.TrySetProgressAsync(write, ((IOperationProgress)job).Status, cancellationToken).ConfigureAwait(false);
+        if (outcome.Outcome != ProgressCompareAndSetOutcome.Updated)
+        {
+            return false;
+        }
+
+        using var scope = _scopeFactory.CreateScope();
+        if (scope.ServiceProvider.GetService<IInterruptedImportCleanup>() is { } cleanup)
+        {
+            await cleanup.DiscardStagingAsync(job, cancellationToken).ConfigureAwait(false);
+        }
+
+        return true;
+    }
+
+    // A job whose lease another server took is that server's to report; this one stops without writing a status.
+    public async Task RenewLeasesAsync(CancellationToken cancellationToken)
+    {
+        if (Leases is not { } leases)
+        {
+            return;
+        }
+
+        foreach (var jobId in await leases.RenewAsync(cancellationToken).ConfigureAwait(false))
+        {
+            _leaseLost[jobId] = 0;
+            if (_cancellationTokens.TryGetValue(jobId, out var cts))
+            {
+                await cts.CancelAsync().ConfigureAwait(false);
+            }
+        }
+    }
+
+    // The lease is taken before the receipt exists, so no peer can sweep a job it sees before this server tracks it.
+    private async Task WriteLeasedInitialProgressAsync(ImportProgress initialProgress, CancellationToken cancellationToken)
+    {
+        var jobId = initialProgress.JobId;
+        if (Leases is { } leases && !await leases.TryClaimAsync(jobId, cancellationToken).ConfigureAwait(false))
+        {
+            throw new InvalidOperationException($"Import job '{jobId}' could not take its lease.");
+        }
+
+        try
+        {
+            await WriteInitialProgressAsync(initialProgress, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            await (Leases?.ReleaseAsync(jobId) ?? Task.CompletedTask).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    // Retried a bounded number of times for transient store failures; an unreachable store fails the queue call.
+    private async Task WriteInitialProgressAsync(ImportProgress initialProgress, CancellationToken cancellationToken)
+    {
+        const int MaxQueueAttempts = 3;
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await _progressStore.SetProgressAsync(initialProgress.JobId, initialProgress, ProgressRetention, cancellationToken);
+                return;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                UniversalImportJobLog.ProgressUpdateFailed(_logger, initialProgress.JobId, ex);
+                if (attempt >= MaxQueueAttempts)
+                {
+                    throw;
+                }
+            }
+        }
+    }
+
+    private void Track(string jobId, Task run)
+    {
+        _running[jobId] = run;
+        _ = run.ContinueWith(
+            finished => _running.TryRemove(new KeyValuePair<string, Task>(jobId, finished)),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+}

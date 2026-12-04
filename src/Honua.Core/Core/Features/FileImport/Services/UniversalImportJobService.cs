@@ -134,33 +134,13 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
             TenantId = request.TenantId,
             // This service is the in-process runner for long-lived hosts.
             Runner = ImportJobRunners.InProcess,
-            InstanceId = _instanceId
+            InstanceId = _instanceId,
+            TargetSchema = request.TargetSchema,
+            LoadMode = request.EffectiveLoadMode,
+            Leased = Leases is not null,
         };
 
-        // Store initial progress in the unified store. The write is retried a bounded number of
-        // times for transient store failures; cancellation propagates and an unreachable store
-        // fails the queue call instead of spinning (and log-flooding) forever.
-        const int MaxQueueAttempts = 3;
-        for (var attempt = 1; ; attempt++)
-        {
-            try
-            {
-                await _progressStore.SetProgressAsync(jobId, initialProgress, TimeSpan.FromDays(1), cancellationToken);
-                break;
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                UniversalImportJobLog.ProgressUpdateFailed(_logger, jobId, ex);
-                if (attempt >= MaxQueueAttempts)
-                {
-                    throw;
-                }
-            }
-        }
+        await WriteLeasedInitialProgressAsync(initialProgress, cancellationToken).ConfigureAwait(false);
 
         var state = new ImportJobState
         {
@@ -196,6 +176,7 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
                 registeredCts.Dispose();
             }
             await TryMarkProgressFailedAsync(jobId);
+            await (Leases?.ReleaseAsync(jobId) ?? Task.CompletedTask).ConfigureAwait(false);
             throw;
         }
 
@@ -203,7 +184,12 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
         // releases it when the job finishes. markStarted runs before the call returns so a
         // job that completes synchronously is not released twice.
         markStarted();
-        _ = ProcessJobAsync(jobId, backgroundRequest, tempFilePath, cts.Token);
+        if (IsInterrupting)
+        {
+            await cts.CancelAsync().ConfigureAwait(false);
+        }
+
+        Track(jobId, ProcessJobAsync(jobId, backgroundRequest, tempFilePath, cts.Token));
 
         return jobId;
     }
@@ -276,6 +262,9 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
                 TenantId = request.TenantId,
                 Runner = ImportJobRunners.InProcess,
                 InstanceId = _instanceId,
+                TargetSchema = request.TargetSchema,
+                LoadMode = request.EffectiveLoadMode,
+                Leased = Leases is not null,
             }));
 
             using var scope = _scopeFactory.CreateScope();
@@ -405,16 +394,18 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
 
                 var currentProgress = await _progressStore.GetProgressAsync<ImportProgress>(jobId, CancellationToken.None);
                 failedFeatures = currentProgress?.FailedFeatures;
-                if (currentProgress != null)
+                if (currentProgress != null && !_leaseLost.ContainsKey(jobId))
                 {
-                    var cancelledProgress = currentProgress with
-                    {
-                        Status = licenseCancellation.IsCancellationRequested ? ImportStatus.Failed : ImportStatus.Cancelled,
-                        ErrorMessage = licenseCancellation.IsCancellationRequested ? "license expired" : currentProgress.ErrorMessage,
-                        CurrentPhase = licenseCancellation.IsCancellationRequested ? "Failed: license expired; partial import is incomplete" : "Cancelled",
-                        CompletedAt = DateTimeOffset.UtcNow
-                    };
-                    await _progressStore.SetProgressAsync(jobId, cancelledProgress, TimeSpan.FromDays(1), CancellationToken.None);
+                    var cancelledProgress = IsInterrupting && !licenseCancellation.IsCancellationRequested
+                        ? AsInterrupted(currentProgress)
+                        : currentProgress with
+                        {
+                            Status = licenseCancellation.IsCancellationRequested ? ImportStatus.Failed : ImportStatus.Cancelled,
+                            ErrorMessage = licenseCancellation.IsCancellationRequested ? "license expired" : currentProgress.ErrorMessage,
+                            CurrentPhase = licenseCancellation.IsCancellationRequested ? "Failed: license expired; partial import is incomplete" : "Cancelled",
+                            CompletedAt = DateTimeOffset.UtcNow
+                        };
+                    await _progressStore.SetProgressAsync(jobId, cancelledProgress, ProgressRetention, CancellationToken.None);
                 }
 
                 UniversalImportJobLog.JobCancelled(_logger, jobId, state.TableName, state.Format, state.FileSize,
@@ -484,6 +475,8 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
             InMemoryImportJobService.TryDeleteTempFile(tempFilePath);
 
             _jobs.TryRemove(jobId, out _);
+            _leaseLost.TryRemove(jobId, out _);
+            await (Leases?.ReleaseAsync(jobId) ?? Task.CompletedTask).ConfigureAwait(false);
         }
     }
 

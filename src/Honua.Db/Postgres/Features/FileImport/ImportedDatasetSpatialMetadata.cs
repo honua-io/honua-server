@@ -24,6 +24,17 @@ internal static class ImportedDatasetSpatialMetadata
         return new SessionLock(connection, key);
     }
 
+    // Null when a live import holds the target.
+    internal static async Task<SessionLock?> TryAcquireSessionLockAsync(
+        NpgsqlConnection connection, string schema, string table, CancellationToken cancellationToken)
+    {
+        var key = TargetLockKey(schema, table);
+        await using var command = new NpgsqlCommand(
+            "SELECT pg_try_advisory_lock(hashtextextended(@lock_key, 0))", connection);
+        command.Parameters.AddWithValue("lock_key", key);
+        return await command.ExecuteScalarAsync(cancellationToken) is true ? new SessionLock(connection, key) : null;
+    }
+
     internal sealed class SessionLock(NpgsqlConnection connection, string key) : IAsyncDisposable
     {
         private int _released;
