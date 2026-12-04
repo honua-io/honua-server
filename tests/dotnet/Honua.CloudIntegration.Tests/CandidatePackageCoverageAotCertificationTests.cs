@@ -12,22 +12,24 @@ using Xunit.Abstractions;
 
 namespace Honua.CloudIntegration.Tests;
 
-/// <summary>
-/// Drives the server paths that reach the packages the native image allows to carry trim and AOT
-/// warnings (Parquet.Net, ParquetSharp, Newtonsoft.Json through the GeoJSON writer), so a defect
-/// that only the native binary shows fails here rather than in a customer install.
-/// </summary>
+// Drives the server paths that reach the packages the native image allows to carry trim and AOT
+// warnings (Parquet.Net, ParquetSharp, Newtonsoft.Json through the GeoJSON writer) and the planar
+// measures with exact expected values, so a defect that only the native binary shows fails here
+// rather than in a customer install.
 [Trait(CloudIntegrationTraits.Category, CloudIntegrationTraits.CandidateCertification)]
 public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHelper output)
 {
     private const string CandidateImageEnvVar = "HONUA_CANDIDATE_IMAGE";
     private const string ReflectionDisabledMessage = "Reflection-based serialization has been disabled";
     private const string PointWkbBase64 = "AQEAAAAAAAAAAAAAAAAAAAAAAAAA";
+    private const string LineWkbBase64 = "AQIAAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACRAAAAAAAAAAAA=";
+    private const string SquareWkbBase64 =
+        "AQMAAAABAAAABQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAkQAAAAAAAAAAAAAAAAAAAJEAAAAAAAAAkQAAAAAAAAAAAAAAAAAAAJEAAAAAAAAAAAAAAAAAAAAAA";
     private const string ConsolePath = "/api/v1/console";
     private static readonly TimeSpan JobDeadline = TimeSpan.FromMinutes(4);
 
     [SkippableFact]
-    public async Task PackagePaths_OnProductionNativeAotCandidate_ImportExportAndEncodeGeoJson()
+    public async Task NativeOnlyPaths_OnProductionNativeAotCandidate_ImportExportEncodeAndMeasure()
     {
         var reference = Environment.GetEnvironmentVariable(CandidateImageEnvVar);
         Skip.If(string.IsNullOrWhiteSpace(reference), $"Set {CandidateImageEnvVar} to certify package coverage on a candidate image.");
@@ -41,6 +43,8 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
         await RecordAsync(failures, "geoparquet-import-and-export", () => ImportThenExportGeoParquetAsync(api, server));
         await RecordAsync(failures, "geoprocessing-geojson-output", () => ConvertPointToGeoJsonAsync(api));
         await RecordAsync(failures, "workflow-geometry-binding", () => RunWiredWorkflowAsync(api, server));
+        await RecordAsync(failures, "planar-measures-projected", () => MeasurePlanarAsync(api, "3857"));
+        await RecordAsync(failures, "planar-measures-geographic", () => MeasurePlanarAsync(api, "4326"));
 
         var reflectionFailures = await server.CountLogOccurrencesAsync(ReflectionDisabledMessage);
         image.Compilation.Should().Be("native-aot", "only a native image proves the trimmed package paths");
@@ -138,18 +142,39 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
 
     private static async Task ConvertPointToGeoJsonAsync(AdminApi api)
     {
-        var request = new JsonObject
-        {
-            ["inputs"] = new JsonObject { ["geometry"] = PointWkbBase64, ["target"] = "geojson" }
-        };
-        var submitted = await api.SubmitAsyncJobAsync("/ogc/processes/processes/conversion.geometry-format/execution", AdminApi.Json(request));
+        var results = await ExecuteProcessAsync(
+            api, "conversion.geometry-format", new JsonObject { ["geometry"] = PointWkbBase64, ["target"] = "geojson" });
+        var encoded = FindString(results, "value") ?? throw new InvalidOperationException($"No encoded geometry in {results}");
+        FindString(JsonNode.Parse(encoded)!, "type").Should().Be("Point", "the GeoJSON writer must encode the geometry: {0}", results);
+    }
+
+    private static async Task MeasurePlanarAsync(AdminApi api, string srid)
+    {
+        var buffered = await ExecuteProcessAsync(
+            api, "geometry.buffer", new JsonObject { ["wkb"] = PointWkbBase64, ["srid"] = srid, ["distance"] = "10" });
+        var firstVertex = buffered["outputFeatureLayer"]?["value"]?["geometry"]?["coordinates"]?[0]?[0]
+            ?? throw new InvalidOperationException($"No buffer ring in {buffered}");
+        firstVertex[0]!.GetValue<double>().Should().Be(10d, "a buffer of 10 CRS units around the origin starts at x=10: {0}", buffered);
+
+        var length = await ExecuteProcessAsync(api, "geometry.length", new JsonObject { ["wkb"] = LineWkbBase64, ["srid"] = srid });
+        MeasuredValue(length).Should().Be(10d, "the line runs 10 CRS units: {0}", length);
+
+        var area = await ExecuteProcessAsync(api, "geometry.area", new JsonObject { ["wkb"] = SquareWkbBase64, ["srid"] = srid });
+        MeasuredValue(area).Should().Be(100d, "the square is 10 by 10 CRS units: {0}", area);
+    }
+
+    private static double MeasuredValue(JsonNode results)
+        => results["outputScalar"]?["value"]?["value"]?.GetValue<double>()
+            ?? throw new InvalidOperationException($"No measured value in {results}");
+
+    private static async Task<JsonNode> ExecuteProcessAsync(AdminApi api, string processId, JsonObject inputs)
+    {
+        var request = new JsonObject { ["inputs"] = inputs };
+        var submitted = await api.SubmitAsyncJobAsync($"/ogc/processes/processes/{processId}/execution", AdminApi.Json(request));
         submitted.Status.Should().Be(HttpStatusCode.Created, submitted.Body);
         var jobId = FindString(JsonNode.Parse(submitted.Body)!, "jobID") ?? throw new InvalidOperationException($"No jobID in {submitted.Body}");
         await WaitForOgcJobAsync(api, jobId);
-
-        var results = await api.ExpectAsync(HttpMethod.Get, $"/ogc/processes/jobs/{jobId}/results", null, HttpStatusCode.OK);
-        results.Replace("\\\"", "\"", StringComparison.Ordinal).Replace(" ", string.Empty, StringComparison.Ordinal)
-            .Should().Contain("\"type\":\"Point\"", "the GeoJSON writer must encode the geometry: {0}", results);
+        return JsonNode.Parse(await api.ExpectAsync(HttpMethod.Get, $"/ogc/processes/jobs/{jobId}/results", null, HttpStatusCode.OK))!;
     }
 
     private static async Task WaitForOgcJobAsync(AdminApi api, string jobId)
