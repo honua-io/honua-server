@@ -1,0 +1,133 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Text.RegularExpressions;
+using Honua.Core.Features.FileImport.Domain;
+using Honua.Core.Features.FileImport.Services;
+using Honua.Core.Features.Import.Domain;
+using NetTopologySuite.Features;
+using NetTopologySuite.Geometries;
+
+namespace Honua.Db.Postgres.Features.FileImport;
+
+internal sealed partial class StreamingFileImportService
+{
+    private const int WorldGeodeticSrid = 4326;
+    private const int MaxFeaturesSampledForUndeclaredCrs = 1_000;
+    private const int MaxPrjBytesRead = 64 * 1024;
+
+    private const string UndeclaredCrsWarning =
+        "No coordinate system was declared, so the coordinates were read as WGS 84 longitude/latitude (EPSG:4326). "
+        + "If they are in another coordinate system, import again with sourceSrid set to its EPSG code.";
+
+    private readonly record struct UndeclaredCrsSource(Stream Stream, SupportedFileFormat Format, CsvImportOptions? CsvOptions);
+
+    private sealed record UndeclaredCrsDecision
+    {
+        public int? Srid { get; init; }
+
+        public string? Warning { get; init; }
+
+        public string? RefusalMessage { get; init; }
+    }
+
+    // Text and GML files often carry plain longitude/latitude without naming a CRS. Those default to WGS 84
+    // with a warning; coordinates that cannot be degrees stay refused, because a projected CRS is never guessed.
+    private static bool CanDefaultUndeclaredCrs(SupportedFileFormat format)
+        => format is SupportedFileFormat.Csv or SupportedFileFormat.Wkt or SupportedFileFormat.Gml;
+
+    private static async Task<UndeclaredCrsDecision> DecideUndeclaredCrsAsync(
+        UndeclaredCrsSource source, CancellationToken cancellationToken)
+    {
+        CoordinateSample sample;
+        try
+        {
+            sample = await SampleCoordinatesAsync(ReadUndeclaredCrsSample(source, cancellationToken), cancellationToken);
+        }
+        finally
+        {
+            source.Stream.Position = 0;
+        }
+
+        if (!sample.HasGeometry)
+        {
+            return new UndeclaredCrsDecision { Srid = WorldGeodeticSrid };
+        }
+
+        var beyondDegrees = sample.BeyondDegrees;
+        if (beyondDegrees is null)
+        {
+            return new UndeclaredCrsDecision { Srid = WorldGeodeticSrid, Warning = UndeclaredCrsWarning };
+        }
+
+        return new UndeclaredCrsDecision
+        {
+            RefusalMessage = FormattableString.Invariant(
+                $"No coordinate system was declared, and coordinates such as ({beyondDegrees.X}, {beyondDegrees.Y}) are not ")
+                + "longitude/latitude degrees, so the data is probably in a projected coordinate system. "
+                + "Supply the EPSG code of that coordinate system as sourceSrid."
+        };
+    }
+
+    private static IAsyncEnumerable<IFeature> ReadUndeclaredCrsSample(
+        UndeclaredCrsSource source, CancellationToken cancellationToken)
+        => source.Format switch
+        {
+            SupportedFileFormat.Csv => CsvFormatReader.ReadStreamingAsync(
+                source.Stream, delimiterOverride: null, diagnostics: null,
+                source.CsvOptions is null ? null : source.CsvOptions with { AddressGeocoder = null }, cancellationToken),
+            SupportedFileFormat.Wkt => WktFormatReader.ReadStreamingAsync(source.Stream, cancellationToken),
+            _ => GmlFormatReader.ReadStreamingAsync(source.Stream, cancellationToken)
+        };
+
+    private readonly record struct CoordinateSample(bool HasGeometry, Coordinate? BeyondDegrees);
+
+    private static async Task<CoordinateSample> SampleCoordinatesAsync(
+        IAsyncEnumerable<IFeature> features, CancellationToken cancellationToken)
+    {
+        var sampled = 0;
+        await foreach (var feature in features.WithCancellation(cancellationToken))
+        {
+            if (feature.Geometry is not { IsEmpty: false } geometry)
+            {
+                continue;
+            }
+
+            var beyond = Array.Find(geometry.Coordinates, static coordinate => !GeographicCoordinateRange.Contains(coordinate));
+            if (beyond is not null || ++sampled >= MaxFeaturesSampledForUndeclaredCrs)
+            {
+                return new CoordinateSample(true, beyond);
+            }
+        }
+
+        return new CoordinateSample(sampled > 0, null);
+    }
+
+    private static string DescribeMissingSourceCrs(SupportedFileFormat format, ShapefileScratch? shapefile)
+    {
+        var prjPath = shapefile is null ? null : Path.ChangeExtension(shapefile.ShpPath, ".prj");
+        if (prjPath is null || !File.Exists(prjPath))
+        {
+            return $"Source SRID is required for {format} imports when CRS cannot be detected. Supply the EPSG code of the source CRS as sourceSrid.";
+        }
+
+        var match = PrjCoordinateSystemName().Match(ReadPrjText(prjPath));
+        var kind = match.Groups["kind"].Value.ToUpperInvariant() is "LOCAL_CS" or "ENGCRS"
+            ? "the local (engineering) coordinate system"
+            : "the coordinate system";
+        var name = match.Success ? $" '{ImportMessageText.Excerpt(match.Groups["name"].Value, 80)}'" : string.Empty;
+        return $"The shapefile's .prj file describes {kind}{name}, which could not be matched to an EPSG code. "
+            + "Supply the EPSG code of the data's coordinate system as sourceSrid.";
+    }
+
+    private static string ReadPrjText(string prjPath)
+    {
+        using var stream = File.OpenRead(prjPath);
+        var buffer = new byte[(int)Math.Min(stream.Length, MaxPrjBytesRead)];
+        stream.ReadExactly(buffer);
+        return System.Text.Encoding.UTF8.GetString(buffer);
+    }
+
+    [GeneratedRegex("""^\s*(?<kind>[A-Z_]+)\s*\[\s*"(?<name>[^"]*)""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PrjCoordinateSystemName();
+}

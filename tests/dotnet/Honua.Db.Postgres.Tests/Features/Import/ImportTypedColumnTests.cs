@@ -945,6 +945,21 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
         }
     }
 
+    private async Task<List<(double X, double Y)>> ReadPointsAsync(ImportedTable imported)
+    {
+        await using var connection = await fixture.DataSource.OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT ST_X(geometry), ST_Y(geometry) FROM \"{imported.Schema}\".\"{imported.Table}\" ORDER BY id";
+        await using var reader = await command.ExecuteReaderAsync();
+        var points = new List<(double X, double Y)>();
+        while (await reader.ReadAsync())
+        {
+            points.Add((Math.Round(reader.GetDouble(0), 9), Math.Round(reader.GetDouble(1), 9)));
+        }
+
+        return points;
+    }
+
     private sealed record ImportedTable(string Schema, string Table, ImportResult Result);
 
     private sealed class TestConnectionProvider(NpgsqlDataSource dataSource, string schemaName)

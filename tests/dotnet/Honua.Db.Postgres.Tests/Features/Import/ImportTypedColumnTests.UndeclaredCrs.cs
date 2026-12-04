@@ -1,0 +1,72 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Text;
+using Honua.Core.Features.Import.Domain;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
+
+namespace Honua.Db.Postgres.Tests.Features.Import;
+
+public sealed partial class ImportTypedColumnTests
+{
+    private const string WgsDefaultWarning = "No coordinate system was declared, so the coordinates were read as WGS 84";
+
+    [IntegrationTheory]
+    [Operation(Operations.Import)]
+    [InlineData("data.csv", "name,lon,lat\nAlpha,-157.8,21.3\nBravo,-157.9,21.4\n")]
+    [InlineData("data.csv", "name,latitude,longitude\nAlpha,21.3,-157.8\n")]
+    [InlineData("data.csv", "name,wkt\nAlpha,POINT (-157.8 21.3)\n")]
+    [InlineData("data.tsv", "name\tlon\tlat\nAlpha\t-157.8\t21.3\n")]
+    [InlineData("data.txt", "name,lon,lat\nAlpha,-157.8,21.3\n")]
+    public async Task ImportFileAsync_LongitudeLatitudeTextWithoutSourceSrid_DefaultsToWgs84WithAWarning(string fileName, string text)
+    {
+        var imported = await TryImportAsync(new TestUpload("no_srid", fileName, Encoding.UTF8.GetBytes(text)) { SourceSrid = null });
+
+        imported.Result.Success.Should().BeTrue(imported.Result.ErrorMessage);
+        imported.Result.SourceSrid.Should().Be(4326);
+        imported.Result.Warnings.Should().Contain(warning => warning.StartsWith(WgsDefaultWarning, StringComparison.Ordinal));
+        (await ReadPointsAsync(imported)).First().Should().Be((-157.8, 21.3));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    public async Task ImportFileAsync_TableWithoutCoordinatesOrSourceSrid_Imports()
+    {
+        var imported = await TryImportAsync(new TestUpload("plain", "plain.csv", Encoding.UTF8.GetBytes("name,value\nA,1\nB,2\n")) { SourceSrid = null });
+
+        imported.Result.Success.Should().BeTrue(imported.Result.ErrorMessage);
+        imported.Result.FeatureCount.Should().Be(2);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    public async Task ImportFileAsync_ProjectedCoordinatesWithoutSourceSrid_AreRefusedWithHowToSupplyOne()
+    {
+        var csv = "name,x,y\nA,6000000.5,2100000.25\n";
+
+        var imported = await TryImportAsync(new TestUpload("feet", "feet.csv", Encoding.UTF8.GetBytes(csv)) { SourceSrid = null });
+
+        imported.Result.Success.Should().BeFalse();
+        imported.Result.ErrorCode.Should().Be(ImportValidationErrorCodes.SourceSridRequired);
+        imported.Result.ErrorMessage.Should().Contain("(6000000.5, 2100000.25)").And.Contain("sourceSrid");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    public async Task ImportFileAsync_GmlWithEnvelopeCrsOnly_StoresLongitudeFirst()
+    {
+        const string gml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs" xmlns:gml="http://www.opengis.net/gml" xmlns:sf="http://example.com/sf">
+              <gml:boundedBy><gml:Envelope srsName="urn:ogc:def:crs:EPSG::4326"><gml:lowerCorner>21.3 -157.8</gml:lowerCorner><gml:upperCorner>21.3 -157.8</gml:upperCorner></gml:Envelope></gml:boundedBy>
+              <gml:featureMember><sf:Site><sf:name>Honolulu</sf:name><sf:geometry><gml:Point><gml:pos>21.3 -157.8</gml:pos></gml:Point></sf:geometry></sf:Site></gml:featureMember>
+            </wfs:FeatureCollection>
+            """;
+
+        var imported = await TryImportAsync(new TestUpload("gml_envelope", "sites.gml", Encoding.UTF8.GetBytes(gml)) { SourceSrid = null });
+
+        imported.Result.Success.Should().BeTrue(imported.Result.ErrorMessage);
+        (await ReadPointsAsync(imported)).Should().Equal((-157.8, 21.3));
+    }
+}

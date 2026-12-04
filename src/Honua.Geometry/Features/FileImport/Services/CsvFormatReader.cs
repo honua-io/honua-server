@@ -144,7 +144,10 @@ internal static class CsvFormatReader
 
         string[]? headers = null;
         CsvColumnMapping mapping = default;
-        var geometryFactory = new GeometryFactory(new PrecisionModel(), 4326);
+        // Coordinate columns carry no CRS of their own, so their points stay without an SRID for the import's
+        // source CRS to apply; geocoded points are WGS 84.
+        var geometryFactory = new GeometryFactory(new PrecisionModel(), 0);
+        var geocodedPointFactory = new GeometryFactory(new PrecisionModel(), 4326);
         var wktReader = new WKTReader();
         var wkbReader = GeometryValueParser.CreateWkbReader();
         var sampleRecords = await ReadSampleRecordsAsync(lineReader, cancellationToken);
@@ -219,7 +222,7 @@ internal static class CsvFormatReader
                 return;
             }
 
-            feature.Geometry = geometryFactory.CreatePoint(new Coordinate(resolved.Longitude, resolved.Latitude));
+            feature.Geometry = geocodedPointFactory.CreatePoint(new Coordinate(resolved.Longitude, resolved.Latitude));
         }
 
         foreach (var sampleRecord in sampleRecords)
