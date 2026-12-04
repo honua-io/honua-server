@@ -1217,19 +1217,32 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                 return sql.AddParameter(sqlFilter.Parameters[index]);
             });
 
-        converted = RewriteAttributeTextAccessExpressions(
-            converted,
-            fieldName => ResolveColumnExpression(fieldName, sql),
+        return ResolveFieldReferences(converted, sql);
+    }
+
+    // Accessors and quoted identifiers both name fields. A column the accessor pass emits waits
+    // behind a placeholder, so the identifier pass never reads it again as a field name.
+    private string ResolveFieldReferences(string filterSql, SqlBuilder sql)
+    {
+        if (filterSql.AsSpan().IndexOfAny('\u0001', '\u0002') >= 0)
+        {
+            throw new ArgumentException(UnsupportedWhereClauseMessage);
+        }
+
+        var resolvedColumns = new List<string>();
+        var withPlaceholders = RewriteAttributeTextAccessExpressions(
+            filterSql,
+            fieldName =>
+            {
+                resolvedColumns.Add(ResolveColumnExpression(fieldName, sql));
+                return string.Create(CultureInfo.InvariantCulture, $"\u0001{resolvedColumns.Count - 1}\u0002");
+            },
             TryResolveFieldType,
             usePhysicalNumericColumns: string.IsNullOrWhiteSpace(_mapping.AttributesColumn));
-
-        return QuotedIdentifierRegex().Replace(
-            converted,
-            match =>
-            {
-                var identifier = match.Groups["identifier"].Value.Replace("\"\"", "\"", StringComparison.Ordinal);
-                return ResolveWhereColumnExpression(identifier, sql);
-            });
+        var resolved = QuotedIdentifierRegex().Replace(withPlaceholders, match => ResolveWhereColumnExpression(
+            match.Groups["identifier"].Value.Replace("\"\"", "\"", StringComparison.Ordinal), sql));
+        return ResolvedColumnPlaceholderRegex().Replace(
+            resolved, match => resolvedColumns[int.Parse(match.Groups["index"].Value, CultureInfo.InvariantCulture)]);
     }
 
     internal static string RewriteAttributeTextAccessExpressions(
@@ -1601,8 +1614,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return ValidateAndQuoteIdentifier(_mapping.AttributesColumn!);
         }
 
-        // The quoted-identifier pass revisits columns this method already emitted, so a mapped
-        // source column resolves to its own field. A document store keys values by field name only.
+        // A mapped source column resolves to its own field. A document store keys values by field name only.
         var field = _resource.SchemaFields.FirstOrDefault(candidate =>
             candidate.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase)
             || (!_mapping.StoresAttributesAsDocument && string.Equals(candidate.SourceColumn, fieldName, StringComparison.Ordinal)));
@@ -2251,6 +2263,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         @"""(?<identifier>(?:[^""]|"""")+)""",
         RegexOptions.CultureInvariant)]
     private static partial Regex QuotedIdentifierRegex();
+
+    [GeneratedRegex(
+        @"\u0001(?<index>\d+)\u0002",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex ResolvedColumnPlaceholderRegex();
 
     private sealed class SqlBuilder
     {
