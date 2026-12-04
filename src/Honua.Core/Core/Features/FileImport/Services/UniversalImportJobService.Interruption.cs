@@ -58,7 +58,7 @@ internal sealed partial class UniversalImportJobService
 
     internal Task WhenRunningJobsEndAsync() => Task.WhenAll(_running.Values);
 
-    // Once the importer has returned, the job is finishing: a cancel can no longer change its outcome, so it is refused.
+    // Once the importer has returned, the job is finishing and its outcome is fixed, so a cancel is refused.
     private CancellationTokenSource? CloseToCancellation(string jobId)
         => _cancellationTokens.TryRemove(jobId, out var cts) ? cts : null;
 

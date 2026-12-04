@@ -8,7 +8,7 @@ namespace Honua.Import.FileImport;
 
 internal static partial class ImportEndpoints
 {
-    // A job whose import has returned can no longer be cancelled; saying so, with its status, beats claiming it does not exist.
+    // A job whose import has returned keeps its outcome: the refusal names its status instead of claiming the job does not exist.
     private static async Task WriteCancelRefusedAsync(HttpContext context, IImportJobService jobService, string jobId)
     {
         var progress = await jobService.GetProgressAsync(jobId, context.RequestAborted).ConfigureAwait(false);
@@ -16,7 +16,7 @@ internal static partial class ImportEndpoints
         {
             await AdminResponseWriter.WriteErrorAsync(
                 context,
-                $"Import job can no longer be cancelled (status: {progress.Status}).",
+                $"Import job has already finished and cannot be cancelled (status: {progress.Status}).",
                 StatusCodes.Status409Conflict);
             return;
         }
