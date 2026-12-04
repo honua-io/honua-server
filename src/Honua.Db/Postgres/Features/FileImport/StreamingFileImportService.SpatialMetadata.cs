@@ -62,6 +62,12 @@ internal sealed partial class StreamingFileImportService
         {
             throw new ImportTableOwnershipException(options.Schema, options.Table);
         }
+        // An append writes the importer's row layout; a table without it was made by someone else.
+        if (existed && mode is (ImportLoadMode.Append or ImportLoadMode.Upsert) &&
+            !await HasImporterLayoutAsync(transaction, (options.Schema, options.Table), cancellationToken))
+        {
+            throw new ImportTableOwnershipException(options.Schema, options.Table);
+        }
         ImportedDatasetSpatialMetadata.Identity? identity = null;
         if (existed)
         {
