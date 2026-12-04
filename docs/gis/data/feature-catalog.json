@@ -2267,6 +2267,9 @@
         "Honua.Server.Tests.AdminEndpointTests.GetConnectionTables_WithEmptyConnectionId_Returns400",
         "Honua.Server.Tests.AdminEndpointTests.GetConnectionTables_WithInvalidConnectionId_Returns404",
         "Honua.Server.Tests.AdminEndpointTests.GetConnectionTables_WithValidConnectionId_ReturnsTablesSuccessfully",
+        "Honua.Server.Tests.Features.Admin.DefaultInstallDiscoveryPoolTests.DiscoverPostGisTablesAsync_ConcurrentBrowsesOnSmallServingPool_AllComplete",
+        "Honua.Server.Tests.Features.Admin.DefaultInstallDiscoveryPoolTests.DiscoverPostGisTablesAsync_SingleConnectionServingPool_Completes",
+        "Honua.Server.Tests.Features.Admin.ServerOwnedTableGuardTests.DiscoverPostGisTablesAsync_DefaultInstall_DoesNotListServerFeaturesTable",
         "Honua.Server.Tests.Import.ImportEndpointTests.ImportFile_DefaultOperationalSchema_CanDiscoverPublishAndQueryFeatureServer",
         "Honua.Server.Tests.Import.ImportReadWriteContractTests.Admin_GetTables_ShouldReturnTableList",
         "Honua.Server.Tests.Infrastructure.Authentication.ApiKeyAuthenticationTests.AdminEndpoint_BasicAndApiKeyHeaders_ApiKeyHeaderTakesPrecedence",
@@ -20439,6 +20442,9 @@
         "Honua.Server.Tests.Features.Admin.AgentProposalReplayIntegrationTests.LayerPublish_AgentProposalApprovedByPerson_ReplaysThroughLoopback",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.PublishLayer_AgentKey_IsNotExemptAsAdministrator",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.PublishLayer_ApprovedOperationReplay_IsNotRefusedForApproval",
+        "Honua.Server.Tests.Features.Admin.ServerOwnedTableGuardTests.CountSourceRowsAsync_DefaultInstall_RefusesServerFeaturesTableBeforeAdmission",
+        "Honua.Server.Tests.Features.Admin.ServerOwnedTableGuardTests.PublishLayerAsync_CustomerTableNamedFeatures_IsListedAndPublishes",
+        "Honua.Server.Tests.Features.Admin.ServerOwnedTableGuardTests.PublishLayerAsync_DefaultInstall_RefusesServerFeaturesTableAsSource",
         "Honua.Server.Tests.Import.GeoParquetImportTests.Upload_WithLargeSingleRowGroup_ImportsFeatures",
         "Honua.Server.Tests.Import.ImportEndpointTests.ImportFile_DefaultOperationalSchema_CanDiscoverPublishAndQueryFeatureServer",
         "Honua.Server.Tests.Seed.AdminSampleSeedPublishThroughAdminApiTests.AdminSampleSourceTables_PublishThroughAdminApi_ReturnFeatureServerCountsAndExtents"
@@ -20519,7 +20525,8 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ValidateTableForPublish_WithNon4326Srid_ReturnsTransformWarning",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ValidateTableForPublish_WithTableWithoutGeometry_ReturnsGeometryColumnError",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ValidateTableForPublish_WithTextPrimaryKey_ReturnsStructuredError",
-        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ValidateTableForPublish_WithValidTable_ReturnsFieldMetadata"
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ValidateTableForPublish_WithValidTable_ReturnsFieldMetadata",
+        "Honua.Server.Tests.Features.Admin.ServerOwnedTableGuardTests.ValidateTableForPublishAsync_DefaultInstall_RefusesServerFeaturesTable"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
