@@ -278,8 +278,7 @@ internal static partial class RasterImportEndpoints
         var result = await importService.ImportAsync(request, CreateProgressReporter(context), cancellationToken);
         if (!result.Success)
         {
-            await AdminResponseWriter.WriteErrorAsync(
-                context, result.ErrorMessage ?? "Raster import failed", StatusCodes.Status422UnprocessableEntity);
+            await RasterImportFailureProblem.Create(context, result).ExecuteAsync(context);
             return;
         }
 
