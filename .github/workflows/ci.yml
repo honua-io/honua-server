@@ -3123,8 +3123,12 @@ jobs:
             -p:DebugSymbols=false \
             -p:IlcSingleThreaded=true \
             -p:StripSymbols=true \
+            "-flp:LogFile=aot-publish.log;Verbosity=minimal" \
             -o ./publish
         working-directory: src/Honua.Server
+
+      - name: Check package trim and AOT warnings against the allow-list
+        run: sh scripts/docker/check-aot-package-trim-warnings.sh src/Honua.Server/aot-publish.log src/Honua.Server/aot-package-trim-warning-allowlist.txt
 
       - name: Verify Published Scene Fixture
         run: |

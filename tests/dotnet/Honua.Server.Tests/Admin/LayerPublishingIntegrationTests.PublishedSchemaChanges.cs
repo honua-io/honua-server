@@ -33,14 +33,13 @@ public sealed partial class LayerPublishingIntegrationTests
     {
         var tableName = await ImportAndPublishAttributesAsync(TwoNamedPoints, ["id", "name", "pop"]);
 
-        var replaced = await UploadImportAsync(new ImportUpload(tableName, TwoNamedPoints, "next.geojson")
+        var refused = await UploadRefusedImportAsync(new ImportUpload(tableName, TwoNamedPoints, "next.geojson")
         {
             TargetSrid = "3857",
             Replace = true
         });
 
-        replaced.Success.Should().BeFalse();
-        replaced.ErrorMessage.Should().Contain("EPSG:3857").And.Contain("EPSG:4326").And.Contain("'Imported attributes'");
+        refused.Detail.Should().Contain("EPSG:3857").And.Contain("EPSG:4326").And.Contain("'Imported attributes'");
         using var rows = JsonDocument.Parse(await _client.GetStringAsync(
             $"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}/query?f=json&geometry=-158,21,-157,22&geometryType=esriGeometryEnvelope&inSR=4326&returnCountOnly=true"));
         rows.RootElement.GetProperty("count").GetInt32().Should().Be(2);
@@ -55,14 +54,13 @@ public sealed partial class LayerPublishingIntegrationTests
     {
         var tableName = await ImportMixedAndPublishStopsAsync();
 
-        var replaced = await UploadImportAsync(new ImportUpload(tableName, PointsAndLines, "next.geojson")
+        var refused = await UploadRefusedImportAsync(new ImportUpload(tableName, PointsAndLines, "next.geojson")
         {
             TargetSrid = "3857",
             Replace = true
         });
 
-        replaced.Success.Should().BeFalse();
-        replaced.ErrorMessage.Should().Contain("layer 'Stops'").And.Contain("EPSG:4326").And.Contain("EPSG:3857");
+        refused.Detail.Should().Contain("layer 'Stops'").And.Contain("EPSG:4326").And.Contain("EPSG:3857");
     }
 
     [IntegrationTest]
@@ -74,14 +72,13 @@ public sealed partial class LayerPublishingIntegrationTests
     {
         var tableName = await ImportMixedAndPublishStopsAsync();
 
-        var replaced = await UploadImportAsync(new ImportUpload(
+        var refused = await UploadRefusedImportAsync(new ImportUpload(
             tableName, PointsAndLines.Replace("\"name\"", "\"label\"", StringComparison.Ordinal), "next.geojson")
         {
             Replace = true
         });
 
-        replaced.Success.Should().BeFalse();
-        replaced.ErrorMessage.Should().Contain("layer 'Stops'").And.Contain("field 'name' is missing");
+        refused.Detail.Should().Contain("layer 'Stops'").And.Contain("field 'name' is missing");
     }
 
     [IntegrationTest]

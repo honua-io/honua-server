@@ -33,7 +33,6 @@ internal sealed class AlertDeliveryDispatchOptions
 internal sealed class AwsSnsChannelOptions
 {
     [Required]
-    [MinLength(1)]
     public string TopicArn { get; set; } = string.Empty;
 
     public string? Region { get; set; }
@@ -42,7 +41,6 @@ internal sealed class AwsSnsChannelOptions
 internal sealed class AzureEventGridChannelOptions
 {
     [Required]
-    [MinLength(1)]
     public string TopicEndpoint { get; set; } = string.Empty;
 
     public string? TopicKey { get; set; }
@@ -51,14 +49,12 @@ internal sealed class AzureEventGridChannelOptions
 internal sealed class EmailChannelOptions
 {
     [Required]
-    [MinLength(1)]
     public string SmtpHost { get; set; } = "localhost";
 
     [Range(1, 65535)]
     public int SmtpPort { get; set; } = 587;
 
     [Required]
-    [MinLength(1)]
     public string FromAddress { get; set; } = string.Empty;
 
     public string FromName { get; set; } = "Honua Alerts";
@@ -75,21 +71,18 @@ internal sealed class EmailChannelOptions
 internal sealed class SlackChannelOptions
 {
     [Required]
-    [MinLength(1)]
     public string WebhookUrl { get; set; } = string.Empty;
 }
 
 internal sealed class TeamsChannelOptions
 {
     [Required]
-    [MinLength(1)]
     public string WebhookUrl { get; set; } = string.Empty;
 }
 
 internal sealed class AwsSqsChannelOptions
 {
     [Required]
-    [MinLength(1)]
     public string QueueUrl { get; set; } = string.Empty;
 
     public string? Region { get; set; }
@@ -98,10 +91,8 @@ internal sealed class AwsSqsChannelOptions
 internal sealed class AzureEventHubChannelOptions
 {
     [Required]
-    [MinLength(1)]
     public string ConnectionString { get; set; } = string.Empty;
 
     [Required]
-    [MinLength(1)]
     public string EventHubName { get; set; } = string.Empty;
 }

@@ -143,13 +143,8 @@ public sealed class CloudStorageImportTests : IAsyncLifetime
             }
             """));
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var content = await response.Content.ReadAsStringAsync();
-        content.Should().Contain(tableName);
-        content.Should().Contain("FileGdb");
-        using var document = JsonDocument.Parse(content);
-        document.RootElement.GetProperty("success").GetBoolean().Should().BeFalse();
-        document.RootElement.GetProperty("errorMessage").GetString().Should().Contain("multiple feature classes");
+        var failure = await ImportFailureBody.ReadAsync(response, HttpStatusCode.UnprocessableEntity);
+        failure.Detail.Should().Contain("multiple feature classes");
     }
 
     [IntegrationTest]

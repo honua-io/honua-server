@@ -142,7 +142,7 @@ internal static class FileGdbReader
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                Feature feature;
+                IFeature feature;
                 try
                 {
                     feature = ConvertRowToFeature(row, tableReader.Fields, geomFieldIndex, geomReader);
@@ -150,6 +150,10 @@ internal static class FileGdbReader
                 catch (NotSupportedException ex)
                 {
                     throw new InvalidDataException(BuildUnsupportedGeometryMessage(layer.Name, ex.Message), ex);
+                }
+                catch (UnreadableGeometryException ex)
+                {
+                    feature = new UnreadableSourceFeature(recordIndex, ex.Message);
                 }
 
                 yield return feature;
@@ -319,27 +323,11 @@ internal static class FileGdbReader
         int geomFieldIndex,
         GdbGeometryReader geomReader)
     {
-        NtsGeometry? geometry = null;
-
-        // Parse geometry from the geometry field's blob.
-        if (geomFieldIndex >= 0)
-        {
-            var geomFieldName = fields[geomFieldIndex].Name;
-            if (row.TryGetValue(geomFieldName, out var geomObj) && geomObj is byte[] geomBlob)
-            {
-                geometry = geomReader.ReadGeometry(geomBlob);
-                row.Remove(geomFieldName);
-            }
-        }
-
-        // Build attributes table from remaining fields.
+        var geometry = geomFieldIndex >= 0 ? ReadRowGeometry(row, fields[geomFieldIndex].Name, geomReader) : null;
         var attributes = new AttributesTable();
-        for (var i = 0; i < fields.Count; i++)
+        foreach (var field in fields)
         {
-            var field = fields[i];
-
-            // Skip ObjectID and geometry fields in attributes.
-            if (field.FieldType == GdbFieldType.ObjectId || field.FieldType == GdbFieldType.Geometry)
+            if (field.FieldType is GdbFieldType.ObjectId or GdbFieldType.Geometry)
             {
                 continue;
             }
@@ -351,6 +339,24 @@ internal static class FileGdbReader
         }
 
         return new Feature(geometry, attributes);
+    }
+
+    private static NtsGeometry? ReadRowGeometry(
+        Dictionary<string, object?> row,
+        string geomFieldName,
+        GdbGeometryReader geomReader)
+    {
+        if (!row.TryGetValue(geomFieldName, out var geomObj))
+        {
+            return null;
+        }
+
+        if (geomObj is GdbTruncatedGeometry)
+        {
+            throw new UnreadableGeometryException(GdbTruncatedGeometry.Reason);
+        }
+
+        return geomObj is byte[] geomBlob ? geomReader.ReadGeometry(geomBlob) : null;
     }
 
     internal readonly record struct FileGdbLayerInfo(

@@ -6,6 +6,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Server.Features.Admin.Models;
+using Honua.Server.Tests.Import;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 
@@ -30,10 +31,9 @@ public sealed partial class LayerPublishingIntegrationTests
         var (status, payload) = await UploadVintageAsync(tableName, "name,a,c,longitude,latitude\nAlpha,1,9,0.5,0.5\n");
 
         await AssertPublishedLayerReadsAsync(expectedCount: 2);
-        var result = status == HttpStatusCode.OK ? JsonSerializer.Deserialize<ImportResult>(payload, _jsonOptions) : null;
-        result.Should().NotBeNull(payload);
-        result!.Success.Should().BeFalse(payload);
-        result.ErrorMessage.Should().Contain("field 'b' is missing").And.Contain($"Vintage {_serviceName}");
+        status.Should().Be(HttpStatusCode.UnprocessableEntity, payload);
+        JsonSerializer.Deserialize<ImportFailureBody>(payload)!.Detail
+            .Should().Contain("field 'b' is missing").And.Contain($"Vintage {_serviceName}");
     }
 
     [IntegrationTest]
