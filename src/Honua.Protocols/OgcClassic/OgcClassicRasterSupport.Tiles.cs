@@ -27,7 +27,6 @@ internal static partial class OgcClassicRasterSupport
     internal readonly record struct RasterTileRequest
     {
         public required int StorageLayerId { get; init; }
-        public int? PublicationLayerIndex { get; init; }
         public required string PublicationId { get; init; }
         public MetadataV2GraphSnapshot? Snapshot { get; init; }
         public required int TileMatrix { get; init; }
@@ -233,10 +232,10 @@ internal static partial class OgcClassicRasterSupport
             return null;
         }
 
-        var cogLookupLayerId = (request.Snapshot.Index.PublicationsById.TryGetValue(request.PublicationId, out var publication)
+        var storageLayerId = request.Snapshot.Index.PublicationsById.TryGetValue(request.PublicationId, out var publication)
             ? request.Snapshot.ResolveStorageLayerId(publication)
-            : null) ?? request.PublicationLayerIndex;
-        if (cogLookupLayerId is not { } lookupLayerId ||
+            : null;
+        if (storageLayerId is not { } lookupLayerId ||
             CogPublicationBinding.Resolve(request.Snapshot, lookupLayerId)?.Metadata.Id != request.PublicationId)
         {
             return null;
