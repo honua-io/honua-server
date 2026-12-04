@@ -303,8 +303,7 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
             {
                 await ImportedSnapshotRefresher.RefreshAsync(
                     scope.ServiceProvider,
-                    request.TargetSchema,
-                    request.TableName,
+                    result,
                     ex => UniversalImportJobLog.ProgressUpdateFailed(_logger, jobId, ex),
                     CancellationToken.None).ConfigureAwait(false);
             }

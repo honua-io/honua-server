@@ -145,8 +145,7 @@ internal sealed partial class FileImportJobExecutor(
                     // the worker token is already cancelled.
                     await ImportedSnapshotRefresher.RefreshAsync(
                         scope.ServiceProvider,
-                        request.TargetSchema,
-                        request.TableName,
+                        result,
                         ex => Log.SnapshotRefreshFailed(logger, jobId, ex),
                         CancellationToken.None).ConfigureAwait(false);
                 }
