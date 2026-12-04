@@ -13,7 +13,6 @@ namespace Honua.Db.Postgres.Features.FileImport;
 internal sealed partial class StreamingFileImportService
 {
     private const int WorldGeodeticSrid = 4326;
-    private const int MaxFeaturesSampledForUndeclaredCrs = 1_000;
     private const int MaxPrjBytesRead = 64 * 1024;
 
     private const string UndeclaredCrsWarning =
@@ -39,22 +38,22 @@ internal sealed partial class StreamingFileImportService
     private static async Task<UndeclaredCrsDecision> DecideUndeclaredCrsAsync(
         UndeclaredCrsSource source, CancellationToken cancellationToken)
     {
-        CoordinateSample sample;
+        CoordinateScan scan;
         try
         {
-            sample = await SampleCoordinatesAsync(ReadUndeclaredCrsSample(source, cancellationToken), cancellationToken);
+            scan = await ScanCoordinatesAsync(ReadUndeclaredCrsSource(source, cancellationToken), cancellationToken);
         }
         finally
         {
             source.Stream.Position = 0;
         }
 
-        if (!sample.HasGeometry)
+        if (scan.GeometryCount == 0)
         {
             return new UndeclaredCrsDecision { Srid = WorldGeodeticSrid };
         }
 
-        var beyondDegrees = sample.BeyondDegrees;
+        var beyondDegrees = scan.BeyondDegrees;
         if (beyondDegrees is null)
         {
             return new UndeclaredCrsDecision { Srid = WorldGeodeticSrid, Warning = UndeclaredCrsWarning };
@@ -69,7 +68,7 @@ internal sealed partial class StreamingFileImportService
         };
     }
 
-    private static IAsyncEnumerable<IFeature> ReadUndeclaredCrsSample(
+    private static IAsyncEnumerable<IFeature> ReadUndeclaredCrsSource(
         UndeclaredCrsSource source, CancellationToken cancellationToken)
         => source.Format switch
         {
@@ -80,12 +79,14 @@ internal sealed partial class StreamingFileImportService
             _ => GmlFormatReader.ReadStreamingAsync(source.Stream, cancellationToken)
         };
 
-    private readonly record struct CoordinateSample(bool HasGeometry, Coordinate? BeyondDegrees);
+    private readonly record struct CoordinateScan(int GeometryCount, Coordinate? BeyondDegrees);
 
-    private static async Task<CoordinateSample> SampleCoordinatesAsync(
+    // Every coordinate is checked before WGS 84 is assumed: one projected value anywhere in the file means the
+    // whole file is in a coordinate system that cannot be guessed.
+    private static async Task<CoordinateScan> ScanCoordinatesAsync(
         IAsyncEnumerable<IFeature> features, CancellationToken cancellationToken)
     {
-        var sampled = 0;
+        var geometryCount = 0;
         await foreach (var feature in features.WithCancellation(cancellationToken))
         {
             if (feature.Geometry is not { IsEmpty: false } geometry)
@@ -93,14 +94,15 @@ internal sealed partial class StreamingFileImportService
                 continue;
             }
 
+            geometryCount++;
             var beyond = Array.Find(geometry.Coordinates, static coordinate => !GeographicCoordinateRange.Contains(coordinate));
-            if (beyond is not null || ++sampled >= MaxFeaturesSampledForUndeclaredCrs)
+            if (beyond is not null)
             {
-                return new CoordinateSample(true, beyond);
+                return new CoordinateScan(geometryCount, beyond);
             }
         }
 
-        return new CoordinateSample(sampled > 0, null);
+        return new CoordinateScan(geometryCount, null);
     }
 
     private static string DescribeMissingSourceCrs(SupportedFileFormat format, ShapefileScratch? shapefile)

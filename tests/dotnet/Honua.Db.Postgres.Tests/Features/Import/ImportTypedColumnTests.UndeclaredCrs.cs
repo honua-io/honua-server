@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Text;
 using Honua.Core.Features.Import.Domain;
 using Honua.TestKit.Attributes;
@@ -50,6 +51,25 @@ public sealed partial class ImportTypedColumnTests
         imported.Result.Success.Should().BeFalse();
         imported.Result.ErrorCode.Should().Be(ImportValidationErrorCodes.SourceSridRequired);
         imported.Result.ErrorMessage.Should().Contain("(6000000.5, 2100000.25)").And.Contain("sourceSrid");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    public async Task ImportFileAsync_ProjectedCoordinateAfterAThousandDegreeRows_IsRefused()
+    {
+        var csv = new StringBuilder("name,x,y\n");
+        for (var row = 0; row < 1_000; row++)
+        {
+            csv.Append(CultureInfo.InvariantCulture, $"R{row},-157.8,21.3\n");
+        }
+
+        csv.Append("Last,6000000.5,2100000.25\n");
+
+        var imported = await TryImportAsync(new ImportSource("late_feet", "late.csv", Encoding.UTF8.GetBytes(csv.ToString())) { SourceSrid = null });
+
+        imported.Result.Success.Should().BeFalse();
+        imported.Result.ErrorCode.Should().Be(ImportValidationErrorCodes.SourceSridRequired);
+        imported.Result.ErrorMessage.Should().Contain("(6000000.5, 2100000.25)");
     }
 
     [IntegrationTest]
