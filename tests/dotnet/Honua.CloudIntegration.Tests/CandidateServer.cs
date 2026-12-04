@@ -22,6 +22,9 @@ internal sealed class CandidateServer : IAsyncDisposable
     // mounted certificate. It is passed only as a container argument and never logged.
     internal static readonly string KeyRingSecretSetting = "Operations__SecretChannel__KeyRingSecret=" + Convert.ToBase64String(RandomNumberGenerator.GetBytes(48));
 
+    // The key lifecycle steps send revoked and rotated-out secrets on purpose, far past the default ten failures.
+    private const string DeniedRequestsAllowedBeforeLockout = "Authentication__FailedAttempts__Threshold=10000";
+
     private const string PostgresImage = "postgis/postgis:18-3.6";
     internal const string DatabasePassword = "managed-key-4571";
 
@@ -68,6 +71,7 @@ internal sealed class CandidateServer : IAsyncDisposable
                 "-e", $"ConnectionStrings__DefaultConnection=Host={postgres};Database=honua;Username=honua;Password={DatabasePassword}",
                 "-e", $"HONUA_ADMIN_PASSWORD={BootstrapPassword}",
                 "-e", KeyRingSecretSetting,
+                "-e", DeniedRequestsAllowedBeforeLockout,
                 "-e", "HostValidation__AllowedHosts__0=127.0.0.1",
                 "-e", "HostValidation__AllowedHosts__1=localhost",
                 "-e", "Security__ConnectionEncryption__MasterKey=managed-key-4571-master-key-0123456789abcdef",
