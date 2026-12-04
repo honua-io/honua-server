@@ -99,5 +99,7 @@ public static class AgentApprovalRule
     // approval, even one with the same wording.
     public static bool IsDecision(PolicyDecision decision) => ReferenceEquals(decision, BuiltInDecision);
 
+    // A policy component that passes this decision on must return this instance unchanged; a copy or a rebuilt
+    // decision is treated as a separate approval, which an approved agent proposal does not satisfy.
     public static PolicyDecision Decision => BuiltInDecision;
 }

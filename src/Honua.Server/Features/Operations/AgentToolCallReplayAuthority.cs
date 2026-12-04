@@ -77,7 +77,7 @@ internal sealed class AgentToolCallReplayAuthority(IServiceProvider services, Op
         {
             var key = await services.GetRequiredService<OperationProposerApiKeyAuthority>()
                 .GetCurrentRecordAsync(proposer.PrincipalId, cancellationToken).ConfigureAwait(false);
-            return key.Permissions.Any(AdminApiKeyPermission.IsAdministrativeGrant);
+            return ApiKeyRole.ReadsOperatorResources(ApiKeyRole.For(key.Permissions));
         }
         catch (InvalidOperationException)
         {

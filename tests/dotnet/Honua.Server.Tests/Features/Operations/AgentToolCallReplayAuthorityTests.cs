@@ -24,7 +24,7 @@ namespace Honua.Server.Tests.Features.OperationsToolset;
 
 // An approved agent tool call satisfies only the approval every agent change needs, and only for what the
 // proposing agent may still do: a policy component asking for its own approval, or a source job the agent
-// can no longer be shown to read, stops the replay before anything runs.
+// cannot be shown to read now, stops the replay before anything runs.
 public sealed class AgentToolCallReplayAuthorityTests
 {
     public enum SourceJobCase
@@ -32,6 +32,10 @@ public sealed class AgentToolCallReplayAuthorityTests
         CredentialWithoutStoredGrants,
         KeyWithoutReadGrant,
         KeyHolderThatDidNotSubmitTheJob,
+        LayerWriteKeyWithAdminReadGrant,
+        RevokedKey,
+        ExpiredKey,
+        ScopesWithoutRead,
     }
 
     [UnitTest]
@@ -81,15 +85,29 @@ public sealed class AgentToolCallReplayAuthorityTests
     [InlineData(SourceJobCase.CredentialWithoutStoredGrants)]
     [InlineData(SourceJobCase.KeyWithoutReadGrant)]
     [InlineData(SourceJobCase.KeyHolderThatDidNotSubmitTheJob)]
+    [InlineData(SourceJobCase.LayerWriteKeyWithAdminReadGrant)]
+    [InlineData(SourceJobCase.RevokedKey)]
+    [InlineData(SourceJobCase.ExpiredKey)]
+    [InlineData(SourceJobCase.ScopesWithoutRead)]
     public async Task SourceJobTheAgentCannotBeShownToRead_IsRefusedBeforeTheToolRuns(SourceJobCase sourceJobCase)
     {
-        var replay = new ReplayHarness();
+        var replay = new ReplayHarness
+        {
+            Clock = sourceJobCase == SourceJobCase.ExpiredKey ? new ShiftedClock(TimeSpan.FromHours(2)) : TimeProvider.System,
+            RecognizedScopes = sourceJobCase == SourceJobCase.ScopesWithoutRead ? [OperatorScopeCatalog.Create] : null,
+        };
         var proposer = sourceJobCase switch
         {
             SourceJobCase.CredentialWithoutStoredGrants => ReplayHarness.OidcAgent,
             SourceJobCase.KeyWithoutReadGrant => await replay.CreateAgentKeyAsync(["agent"]),
+            SourceJobCase.LayerWriteKeyWithAdminReadGrant => await replay.CreateAgentKeyAsync(["agent", AdminApiKeyPermission.OpsPropose, "write:agent-service/0", "admin:read"]),
             _ => await replay.CreateAgentKeyAsync(["admin:write", "agent"]),
         };
+        if (sourceJobCase == SourceJobCase.RevokedKey)
+        {
+            await replay.RevokeKeyAsync(proposer);
+        }
+
         replay.RecordJobSubmittedBy(sourceJobCase == SourceJobCase.KeyHolderThatDidNotSubmitTheJob ? "apikey:api-key:someone-else" : proposer);
 
         var run = () => replay.RunAsync(proposer, ReplayHarness.JobId);
@@ -124,10 +142,20 @@ public sealed class AgentToolCallReplayAuthorityTests
 
         public PolicyDecision Execution { get; init; } = PolicyDecision.Allowed;
 
+        public TimeProvider Clock { get; init; } = TimeProvider.System;
+
+        public IReadOnlyList<string>? RecognizedScopes { get; init; }
+
         public async Task<string> CreateAgentKeyAsync(IReadOnlyList<string> permissions)
         {
             var key = await _keys.CreateAsync("replay-agent", permissions, DateTimeOffset.UtcNow.AddHours(1), "test", CancellationToken.None);
             return $"apikey:api-key:{key.Record.Id:D}";
+        }
+
+        public async Task RevokeKeyAsync(string actor)
+        {
+            OperationProposerApiKeyAuthority.TryGetKeyId(actor, out var id).Should().BeTrue();
+            await _keys.RevokeAsync(id, CancellationToken.None);
         }
 
         public void RecordJobSubmittedBy(string actor)
@@ -168,18 +196,25 @@ public sealed class AgentToolCallReplayAuthorityTests
                 .AddSingleton(catalog)
                 .AddSingleton(policy)
                 .AddSingleton(_jobs)
-                .AddSingleton(new OperationProposerApiKeyAuthority(TimeProvider.System, _keys))
+                .AddSingleton(new OperationProposerApiKeyAuthority(Clock, _keys))
                 .BuildServiceProvider();
             var proposer = new OperationPolicyContext
             {
                 PrincipalId = proposerId,
                 Roles = [AgentApprovalRule.AgentRole],
                 TenantId = Tenant,
+                ScopeGoverned = RecognizedScopes is not null,
+                RecognizedScopes = RecognizedScopes ?? [],
             };
 
             await new AgentToolCallReplayAuthority(services, proposer).EnsurePermittedAsync(
                 new ApprovedToolCall(new ImportTool(sourceJobId), "{}", "proposal-1"), CancellationToken.None);
         }
+    }
+
+    private sealed class ShiftedClock(TimeSpan offset) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => System.GetUtcNow() + offset;
     }
 
     private sealed class ImportTool(string? sourceJobId) : IMcpApprovedReplayTool
