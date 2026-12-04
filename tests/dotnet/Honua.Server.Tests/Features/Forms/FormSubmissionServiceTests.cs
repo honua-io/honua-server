@@ -677,9 +677,10 @@ public sealed partial class FormSubmissionServiceTests
         FakeFeatureWriter writer,
         IAttachmentStore? attachmentStore = null,
         IFeatureReader? featureReader = null,
-        MetadataV2OwnerEditPolicy? ownerPolicy = null)
+        MetadataV2OwnerEditPolicy? ownerPolicy = null,
+        MetadataV2ObjectEditing? editing = null)
     {
-        var targetMetadataResolver = new FormTargetMetadataResolver(CreateMetadataProvider(ownerPolicy));
+        var targetMetadataResolver = new FormTargetMetadataResolver(CreateMetadataProvider(ownerPolicy, editing));
         return new FormSubmissionService(
             store,
             new FormPackageValidator(targetMetadataResolver, Options.Create(CreateLimitsOptions())),
@@ -706,7 +707,9 @@ public sealed partial class FormSubmissionServiceTests
         return reader;
     }
 
-    private static TestMetadataV2GraphProvider CreateMetadataProvider(MetadataV2OwnerEditPolicy? ownerPolicy = null)
+    private static TestMetadataV2GraphProvider CreateMetadataProvider(
+        MetadataV2OwnerEditPolicy? ownerPolicy = null,
+        MetadataV2ObjectEditing? editing = null)
     {
         var builder = new TestMetadataV2GraphBuilder()
             .AddConnection("managed", "Managed")
@@ -756,12 +759,20 @@ public sealed partial class FormSubmissionServiceTests
                 layerIndex: TargetLayerId,
                 storageBindingId: "binding-inspections",
                 publicationType: MetadataV2LayerType.EsriFeatureLayer);
+        return WithTargetSettings(builder, ownerPolicy, editing).BuildProvider();
+    }
+
+    private static TestMetadataV2GraphBuilder WithTargetSettings(
+        TestMetadataV2GraphBuilder builder,
+        MetadataV2OwnerEditPolicy? ownerPolicy,
+        MetadataV2ObjectEditing? editing)
+    {
         if (ownerPolicy is not null)
         {
             builder.WithOwnerEditPolicy("resource-inspections", ownerPolicy);
         }
 
-        return builder.BuildProvider();
+        return editing is null ? builder : builder.WithEditing("resource-inspections", editing);
     }
 
     private static JsonElement JsonArray(IEnumerable<string> values)
