@@ -60,7 +60,7 @@ Run `POST /api/v1/admin/cloud-rasters` with this body:
 
 Providers: `AwsS3` and `AzureBlob` (a matching range reader must be configured). Manage registrations with `GET /api/v1/admin/cloud-rasters?layerId=1`, `GET|DELETE /api/v1/admin/cloud-rasters/{id}`, and `POST /api/v1/admin/cloud-rasters/{id}/refresh` to re-scan metadata. ImageServer tile requests use PostGIS first and fall back to registered COGs; the fallback requires an EPSG:3857 GoogleMapsCompatible-aligned grid, serves JPEG tiles for `format=jpg` (shared JPEGTables, GDAL's default, are spliced into each tile; 8-bit chunky grayscale, RGB and YCbCr only), and encodes DEFLATE/LZW/ZSTD/uncompressed chunky unsigned 8/16-bit grayscale or RGB samples as lossless PNG with nodata transparency, and is Pro-gated (`raster.cloud-cog-serving`). Registered cloud COGs are not read by `exportImage`, `identify`, WCS, or OGC API Coverages.
 
-Cloud COG `layerId` is the service-local publication index, not the backing storage layer ID.
+Cloud COG `layerId` is the storage layer ID of the published raster, not its service layer index; a service layer index is rejected with `400`. The storage layer must have exactly one live publication, otherwise registration returns `404` and existing registrations stop serving.
 It must identify one routable publication across the catalog; colliding indexes fail closed.
 COG is a 2026.1 GA target through the documented direct tile workflow.
 

@@ -250,42 +250,22 @@ internal sealed class CatalogRasterSourceResolver(
         }
 
         if (reference.LayerId is { } storageLayerId
-            && snapshot.Index.ResourcesByStorageLayerId.TryGetValue(storageLayerId, out var resource))
+            && ResolveStorageLayerId(snapshot, storageLayerId) == storageLayerId)
         {
-            var publicationLayerIds = snapshot.Index.PublicationsByResource[resource.Metadata.Id]
-                .Where(snapshot.IsRoutable)
-                .Select(publication => publication.LayerIndex)
-                .Where(layerIndex => layerIndex is not null)
-                .Select(layerIndex => layerIndex!.Value)
-                .Prepend(storageLayerId)
-                // Query the storage layer id plus any non-colliding service-local index whose
-                // live publication resolves back to this same storage layer.
-                .Where(candidateLayerId => ResolveStorageLayerId(snapshot, candidateLayerId) == storageLayerId)
-                .Distinct()
-                .ToArray();
-
-            CogRegistration? newest = null;
-            foreach (var publicationLayerId in publicationLayerIds)
-            {
-                var registrations = await cogStore.ListByLayerAsync(publicationLayerId, cancellationToken)
-                    .ConfigureAwait(false);
-                var candidate = registrations.FirstOrDefault();
-                if (candidate is not null && (newest is null || candidate.CreatedAt > newest.CreatedAt))
-                {
-                    newest = candidate;
-                }
-            }
-
-            return newest is null ? null : new ResolvedCogRegistration(newest, storageLayerId);
+            var registrations = await cogStore.ListByLayerAsync(storageLayerId, cancellationToken)
+                .ConfigureAwait(false);
+            return registrations.FirstOrDefault() is { } registration
+                ? new ResolvedCogRegistration(registration, storageLayerId)
+                : null;
         }
 
         return null;
     }
 
-    // A numeric collision between publications is ambiguous and fails closed.
-    private static int? ResolveStorageLayerId(MetadataV2GraphSnapshot snapshot, int publicationLayerId)
+    // A storage layer published more than once is ambiguous and fails closed.
+    private static int? ResolveStorageLayerId(MetadataV2GraphSnapshot snapshot, int storageLayerId)
     {
-        var publication = CogPublicationBinding.Resolve(snapshot, publicationLayerId);
+        var publication = CogPublicationBinding.Resolve(snapshot, storageLayerId);
         return publication is null ? null : snapshot.ResolveStorageLayerId(publication);
     }
 

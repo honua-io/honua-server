@@ -233,10 +233,10 @@ internal static partial class OgcClassicRasterSupport
             return null;
         }
 
-        var cogLookupLayerId = (request.Snapshot.Index.PublicationsById.TryGetValue(request.PublicationId, out var publication)
+        var storageLayerId = request.Snapshot.Index.PublicationsById.TryGetValue(request.PublicationId, out var publication)
             ? request.Snapshot.ResolveStorageLayerId(publication)
-            : null) ?? request.PublicationLayerIndex;
-        if (cogLookupLayerId is not { } lookupLayerId ||
+            : null;
+        if (storageLayerId is not { } lookupLayerId ||
             CogPublicationBinding.Resolve(request.Snapshot, lookupLayerId)?.Metadata.Id != request.PublicationId)
         {
             return null;

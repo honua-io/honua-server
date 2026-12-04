@@ -64,15 +64,14 @@ internal static class ImageServerCogRasters
         HttpContext context, ImageServerCogLayer layer, CancellationToken cancellationToken)
     {
         var cogStore = context.RequestServices.GetService<ICogStore>();
-        var lookupLayerId = layer.Snapshot.ResolveStorageLayerId(layer.Publication) ?? layer.Publication.LayerIndex;
         if (cogStore is null
-            || lookupLayerId is not { } layerIndex
-            || CogPublicationBinding.Resolve(layer.Snapshot, layerIndex)?.Metadata.Id != layer.Publication.Metadata.Id)
+            || layer.Snapshot.ResolveStorageLayerId(layer.Publication) is not { } storageLayerId
+            || CogPublicationBinding.Resolve(layer.Snapshot, storageLayerId)?.Metadata.Id != layer.Publication.Metadata.Id)
         {
             return [];
         }
 
-        var registrations = await cogStore.ListByLayerAsync(layerIndex, cancellationToken).ConfigureAwait(false);
+        var registrations = await cogStore.ListByLayerAsync(storageLayerId, cancellationToken).ConfigureAwait(false);
         return registrations.Where(registration => registration.Metadata is { Width: > 0, Height: > 0 }).ToArray();
     }
 
