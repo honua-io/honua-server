@@ -360,7 +360,7 @@ internal static class GmlFormatReader
             return null;
         }
 
-        return new Feature(geometry, attributes);
+        return new Feature(geometry, WithRepeatedValuesAsArrays(attributes));
     }
 
     // A geometry element whose coordinates cannot be read is skipped to its end tag so the rest of the
@@ -1082,10 +1082,28 @@ internal static class GmlFormatReader
         if (!attributes.Exists(name))
         {
             attributes.Add(name, value);
-            return;
+        }
+        else if (attributes[name] is List<string?> repeated)
+        {
+            repeated.Add(value);
+        }
+        else
+        {
+            attributes[name] = new List<string?> { attributes[name] as string, value };
+        }
+    }
+
+    private static AttributesTable WithRepeatedValuesAsArrays(AttributesTable attributes)
+    {
+        foreach (var name in attributes.GetNames())
+        {
+            if (attributes[name] is List<string?> repeated)
+            {
+                attributes[name] = repeated.ToArray();
+            }
         }
 
-        attributes[name] = attributes[name] is string?[] earlier ? [.. earlier, value] : new[] { attributes[name] as string, value };
+        return attributes;
     }
 
     private static XmlReaderSettings BuildXmlReaderSettings()
