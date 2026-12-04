@@ -130,6 +130,14 @@ Operations__Policy__Rules__0__ApprovalLane=publish-review
 
 To run a pure fail-closed policy instead, set `Operations__Policy__BuiltInProductionRules=false` and allow each caller with your own rules. The startup check that `Enabled` is `true` and `DefaultDecision` is not `Allow` applies either way.
 
+### Approval
+
+A proposal needs one yes from a person signed in to Console with a live browser session (password or OIDC) and the approval permission. That person may be the one who requested the change, including through an agent acting for them. Agents, API keys, bearer tokens and other non-interactive callers can never approve, their own proposals included. Each approval records who approved and whether they also requested the change.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `Operations__Approval__AllowSelfApproval` | `true` | Set `false` to require two people: the requester's own approval is then refused with a message asking for another approver. An empty value counts as unset; any other value than `true` or `false` refuses self-approval. |
+
 ## Licensing
 
 | Variable | Default | Purpose |
@@ -215,6 +223,8 @@ With a system database, MCP session records are shared through the `mcp_sessions
 | `LayerPublishing__MaterializationTimeoutSeconds` | `300` | PostgreSQL budget, in seconds (1–3600), for the canonical snapshot copy made when a layer is published or its snapshot is refreshed, such as automatic publication after a large import. It is a wall-clock and command budget for that copy only; ordinary query timeouts are unchanged and caller cancellation still applies. Expiry rolls the publication back, keeps the imported table, and reports the import as needing review. Out-of-range values fail at startup. |
 | `LayerPublishing__AsyncPublishRowThreshold` | `10000` | Nonnegative integer row threshold for a pollable publication job. Only sources strictly above the threshold queue: equality stays synchronous; zero queues every nonempty source. This changes operation observation, not its success criteria. Invalid values fail at startup. |
 | `LayerPublishing__MaterializationBatchSize` | `5000` | Positive integer row count per keyset snapshot statement within the publication transaction. Larger batches can increase memory use and lock pressure. Invalid values fail at startup. |
+| `LayerPublishing__ValidationSampleRows` | `100000` | Positive integer. Publish validation checks geometry validity, geometry types, SRIDs and row counts on at most this many source rows, so a large table never needs a full scan to publish. A larger source reports a `sampled-scan` warning. |
+| `LayerPublishing__ValidationTimeoutSeconds` | `20` | Seconds (1–3600) each publish validation scan and key uniqueness check may run. A geometry scan that runs out of time is a `geometry-scan` warning; a key uniqueness check that runs out of time refuses the key, because it is unproven. |
 | `Migration__AllowedServiceHostSuffixes__N` | — (unset) | Optional remote GIS migration/import source allowlist. Each entry matches the exact host or its subdomains. Unset permits any otherwise-safe public host; an explicitly empty array rejects all hosts. |
 | `Limits__MaxUploadSizeBytes` | `104857600` (100 MiB) | General upload ceiling. |
 | `Limits__GeoParquet__MaxRowsPerBatch` | `1024` | Maximum rows per Arrow batch. A query response starts one Parquet row group per batch. |

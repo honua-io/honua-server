@@ -584,6 +584,12 @@ internal static partial class ServiceCollectionExtensions
             .Validate(
                 static options => LayerPublishingOptions.IsValidMaterializationBatchSize(options.MaterializationBatchSize),
                 $"{LayerPublishingOptions.SectionName}:MaterializationBatchSize must be at least 1.")
+            .Validate(
+                static options => options.ValidationSampleRows >= 1,
+                $"{LayerPublishingOptions.SectionName}:ValidationSampleRows must be at least 1.")
+            .Validate(
+                static options => LayerPublishingOptions.IsValidMaterializationTimeout(options.ValidationTimeoutSeconds),
+                $"{LayerPublishingOptions.SectionName}:ValidationTimeoutSeconds must be between 1 and {LayerPublishingOptions.MaximumMaterializationTimeoutSeconds}.")
             .ValidateOnStart();
         services.AddScoped<ILayerPublishingService>(serviceProvider =>
             new PostgreSqlLayerPublishingService(

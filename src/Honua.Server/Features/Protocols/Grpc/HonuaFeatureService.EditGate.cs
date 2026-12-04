@@ -53,13 +53,6 @@ internal sealed partial class HonuaFeatureService
         };
         var rejections = await FeatureEditGate.CheckAsync(hooks, check, call.Context.CancellationToken)
             .ConfigureAwait(false);
-        if (rejections.Count > 0 && batch.RollbackOnFailure)
-        {
-            throw new RpcException(new Status(
-                StatusCode.InvalidArgument,
-                ErrorMessageSanitizer.Sanitize(rejections[0].Message, "Invalid feature data.")));
-        }
-
         IReadOnlyList<FeatureEditHookRejection> bounded =
         [
             .. rejections.Select(static rejection => rejection with
@@ -67,6 +60,11 @@ internal sealed partial class HonuaFeatureService
                 Message = ErrorMessageSanitizer.Sanitize(rejection.Message, "Invalid feature data."),
             }),
         ];
+        if (bounded.Count > 0 && batch.RollbackOnFailure)
+        {
+            throw RejectedRowException(bounded[0]);
+        }
+
         return new EditGate(batch, bounded) { Hooks = hooks, Scope = scope };
     }
 

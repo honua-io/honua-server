@@ -21,6 +21,14 @@ internal sealed class LayerPublishingOptions
 
     public int MaterializationBatchSize { get; set; } = DefaultMaterializationBatchSize;
 
+    public const int DefaultValidationSampleRows = 100_000;
+
+    public const int DefaultValidationTimeoutSeconds = 20;
+
+    public int ValidationSampleRows { get; set; } = DefaultValidationSampleRows;
+
+    public int ValidationTimeoutSeconds { get; set; } = DefaultValidationTimeoutSeconds;
+
     internal static bool IsValidMaterializationTimeout(int seconds)
         => seconds is >= 1 and <= MaximumMaterializationTimeoutSeconds;
 
@@ -46,5 +54,18 @@ internal sealed class LayerPublishingOptions
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(MaterializationBatchSize, 1);
         return MaterializationBatchSize;
+    }
+
+    internal int GetValidatedValidationSampleRows()
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(ValidationSampleRows, 1);
+        return ValidationSampleRows;
+    }
+
+    internal int GetValidatedValidationTimeoutSeconds()
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(ValidationTimeoutSeconds, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(ValidationTimeoutSeconds, MaximumMaterializationTimeoutSeconds);
+        return ValidationTimeoutSeconds;
     }
 }
