@@ -28,6 +28,8 @@ internal static class GeometryFamilyViews
 
     private static readonly string[] _families = ["Point", "LineString", "Polygon"];
 
+    internal static IReadOnlyList<string> Families => _families;
+
     internal sealed record TableScope
     {
         public required NpgsqlConnection Connection { get; init; }

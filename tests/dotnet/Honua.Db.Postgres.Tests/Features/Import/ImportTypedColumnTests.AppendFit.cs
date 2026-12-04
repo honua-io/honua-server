@@ -119,7 +119,10 @@ public sealed partial class ImportTypedColumnTests
     {
         public string PhysicalTable { get; set; } = string.Empty;
 
-        public async Task<ImportResult> AppendAsync(string fileName, string content)
+        public Task<ImportResult> AppendAsync(string fileName, string content)
+            => LoadAsync(ImportLoadMode.Append, fileName, content);
+
+        public async Task<ImportResult> LoadAsync(ImportLoadMode mode, string fileName, string content)
         {
             await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(content));
             return await Service.ImportFileAsync(new ImportRequest
@@ -130,7 +133,8 @@ public sealed partial class ImportTypedColumnTests
                 TargetSchema = Schema,
                 SourceSrid = 4326,
                 TargetSrid = 4326,
-                LoadMode = ImportLoadMode.Append
+                LoadMode = mode,
+                OverwriteExisting = mode == ImportLoadMode.Replace
             });
         }
     }
