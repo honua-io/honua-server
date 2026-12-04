@@ -140,7 +140,7 @@ Connectivity check: `psql -h db.example.com -U honua -d honua -c "SELECT 1;"` an
 
 ## Rate limiting
 
-Rate limiting belongs at the edge (WAF, API gateway, ingress, or load balancer) for the default MVP posture. Honua also has an opt-in application limiter (`RateLimiting__Enabled=true`), but it is off by default and supplements rather than replaces edge enforcement. The `HonuaRateLimitViolationsHigh` example alert is currently **inert** because Honua does not yet emit `honua_rate_limit_violations_total`; if a deployment supplies that metric, investigate it at the component that emits it.
+Rate limiting belongs at the edge (WAF, API gateway, ingress, or load balancer). Honua's general request limits (`RateLimiting__General__Enabled=true`) are off by default and supplement rather than replace edge enforcement; the sign-in, token, invalid-credential and Studio AI throttles (`RateLimiting__Throttles__*`) are on by default. A `429` body names the limit that was hit and its setting; see [rate limits and throttles](../../reference/configuration/environment-variables.md#rate-limits-and-throttles). The `HonuaRateLimitViolationsHigh` example alert is currently **inert** because Honua does not yet emit `honua_rate_limit_violations_total`; if a deployment supplies that metric, investigate it at the component that emits it.
 
 The application limiter counts requests in a fixed window per server node, for both
 the shared subject limit and any endpoint-specific limit. Counters are not shared

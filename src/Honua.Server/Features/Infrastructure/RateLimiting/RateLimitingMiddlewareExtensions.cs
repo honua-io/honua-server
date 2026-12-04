@@ -16,21 +16,29 @@ public static class RateLimitingMiddlewareExtensions
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        // Configure rate limiting options
         services.Configure<RateLimitingOptions>(
             configuration.GetSection(RateLimitingOptions.SectionName));
+        services.Configure<RateLimitThrottleOptions>(
+            configuration.GetSection(RateLimitThrottleOptions.SectionName));
 
-        // Register rate limit policy store
         services.TryAddSingleton<IRateLimitPolicyStore, InMemoryRateLimitPolicyStore>();
 
-        // Validate options at startup
         services.AddSingleton<IValidateOptions<RateLimitingOptions>>(
             new RateLimitingOptionsValidator());
+        services.AddSingleton<IValidateOptions<RateLimitThrottleOptions>>(
+            new RateLimitThrottleOptionsValidator());
 
         return services;
     }
 
     public static IApplicationBuilder UseRateLimiting(this IApplicationBuilder app)
+        => app.UseRateLimitingMiddleware(requestThrottle: null);
+
+    // Meters every request in the branch, typically one already known to carry an invalid credential.
+    public static IApplicationBuilder UseInvalidCredentialThrottle(this IApplicationBuilder app)
+        => app.UseRateLimitingMiddleware(EndpointThrottle.InvalidCredential);
+
+    private static IApplicationBuilder UseRateLimitingMiddleware(this IApplicationBuilder app, EndpointThrottle? requestThrottle)
     {
         ArgumentNullException.ThrowIfNull(app);
 
@@ -47,6 +55,8 @@ public static class RateLimitingMiddlewareExtensions
                     {
                         PolicyStore = services.GetRequiredService<IRateLimitPolicyStore>(),
                         Options = services.GetRequiredService<IOptions<RateLimitingOptions>>(),
+                        Throttles = services.GetRequiredService<IOptions<RateLimitThrottleOptions>>(),
+                        RequestThrottle = requestThrottle,
                         Logger = services.GetRequiredService<ILogger<RateLimitingMiddleware>>(),
                         TimeProvider = services.GetService<TimeProvider>() ?? TimeProvider.System
                     });
@@ -62,7 +72,6 @@ internal sealed class RateLimitingOptionsValidator : IValidateOptions<RateLimiti
     {
         var errors = new List<string>();
 
-        // Validate global rate limits
         if (options.GlobalRequestsPerMinute <= 0)
         {
             errors.Add("GlobalRequestsPerMinute must be greater than 0");
@@ -73,7 +82,6 @@ internal sealed class RateLimitingOptionsValidator : IValidateOptions<RateLimiti
             errors.Add("GlobalRequestsPerMinute must not exceed 100,000 for performance reasons");
         }
 
-        // Validate specific endpoint rate limits
         if (options.QueryRequestsPerMinute <= 0)
         {
             errors.Add("QueryRequestsPerMinute must be greater than 0");
@@ -89,17 +97,6 @@ internal sealed class RateLimitingOptionsValidator : IValidateOptions<RateLimiti
             errors.Add("MetadataRequestsPerMinute must be greater than 0");
         }
 
-        // Validate status code
-        if (options.StatusCode < 400 || options.StatusCode >= 600)
-        {
-            errors.Add("StatusCode must be a valid HTTP error status code (400-599)");
-        }
-
-        if (errors.Count > 0)
-        {
-            return ValidateOptionsResult.Fail(errors);
-        }
-
-        return ValidateOptionsResult.Success;
+        return errors.Count > 0 ? ValidateOptionsResult.Fail(errors) : ValidateOptionsResult.Success;
     }
 }
