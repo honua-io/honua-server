@@ -58,26 +58,66 @@ public sealed class PostgresGeometryTopologyValidatorTests(PostgresFixture fixtu
         Assert.Equal(75, new WKBReader().Read(repaired.RepairedWkb!).Area, 9);
     }
 
-    // GEOS older than 3.10 runs the ring-by-ring form, so it is checked on every PostGIS image, newer GEOS included.
+    // GEOS older than 3.10 runs the ring-by-ring form, so it is checked on every PostGIS image against the shape the
+    // native structure method produces on GEOS 3.14, and against the native method itself where GEOS has it.
     [IntegrationTheory]
-    [InlineData("SRID=4326;POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0), (5 -5, 15 -5, 15 5, 5 5, 5 -5))", 75)]
-    [InlineData("SRID=4326;MULTIPOLYGON (((0 0, 10 0, 10 10, 0 10, 0 0), (2 2, 4 2, 4 4, 2 4, 2 2)), ((20 0, 30 10, 30 0, 20 10, 20 0)))", 146)]
-    [InlineData("SRID=4326;POLYGON ((0 0, 10 10, 10 0, 0 10, 0 0))", 50)]
-    [InlineData("SRID=4326;POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0), (0 0, 10 0, 10 10, 0 10, 0 0))", 0)]
-    public async Task StructureRepairByRings_InvalidPolygon_KeepsTheStructureMethodArea(string ewkt, double expectedArea)
+    [InlineData(
+        "POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0), (5 -5, 15 -5, 15 5, 5 5, 5 -5))",
+        "POLYGON ((0 10, 10 10, 10 5, 5 5, 5 0, 0 0, 0 10))",
+        75)]
+    [InlineData(
+        "MULTIPOLYGON (((0 0, 20 0, 20 20, 0 20, 0 0), (5 5, 15 5, 15 15, 5 15, 5 5)), ((8 8, 12 8, 12 12, 8 12, 8 8)), ((30 0, 40 10, 40 0, 30 10, 30 0)))",
+        "MULTIPOLYGON (((35 5, 30 0, 30 10, 35 5)), ((40 0, 35 5, 40 10, 40 0)), ((20 0, 0 0, 0 20, 20 20, 20 0), (5 15, 5 5, 15 5, 15 15, 5 15)), ((12 12, 12 8, 8 8, 8 12, 12 12)))",
+        366)]
+    [InlineData(
+        "POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0), (0 2, 4 2, 4 6, 0 6, 0 2))",
+        "POLYGON ((0 2, 4 2, 4 6, 0 6, 0 10, 10 10, 10 0, 0 0, 0 2))",
+        84)]
+    [InlineData(
+        "MULTIPOLYGON (((0 0, 4 0, 4 4, 0 4, 0 0)), ((10 0, 14 0, 14 4, 10 4, 10 0), (11 1, 13 1, 13 3, 11 3, 11 1)), ((20 0, 24 4, 24 0, 20 4, 20 0)))",
+        "MULTIPOLYGON (((4 4, 4 0, 0 0, 0 4, 4 4)), ((14 0, 10 0, 10 4, 14 4, 14 0), (11 3, 11 1, 13 1, 13 3, 11 3)), ((22 2, 20 0, 20 4, 22 2)), ((24 0, 22 2, 24 4, 24 0)))",
+        36)]
+    [InlineData(
+        "MULTIPOLYGON (((0 0, 10 0, 10 10, 0 10, 0 0)), ((5 5, 15 5, 15 15, 5 15, 5 5)))",
+        "POLYGON ((0 10, 5 10, 5 15, 15 15, 15 5, 10 5, 10 0, 0 0, 0 10))",
+        175)]
+    [InlineData(
+        "POLYGON ((0 0, 10 10, 10 0, 0 10, 0 0))",
+        "MULTIPOLYGON (((5 5, 10 10, 10 0, 5 5)), ((0 0, 0 10, 5 5, 0 0)))",
+        50)]
+    [InlineData(
+        "POLYGON ((0 0, 20 0, 20 20, 0 20, 0 0), (2 2, 18 2, 18 18, 2 18, 2 2), (5 5, 15 5, 15 15, 5 15, 5 5))",
+        "POLYGON ((0 20, 20 20, 20 0, 0 0, 0 20), (2 2, 18 2, 18 18, 2 18, 2 2))",
+        144)]
+    [InlineData(
+        "POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0), (0 0, 10 0, 10 10, 0 10, 0 0))",
+        "POLYGON EMPTY",
+        0)]
+    public async Task StructureRepairByRings_InvalidPolygon_MatchesTheStructureMethod(
+        string invalidWkt, string structureWkt, double structureArea)
     {
         await using var connection = new NpgsqlConnection(fixture.ConnectionString);
         await connection.OpenAsync();
         await using var command = new NpgsqlCommand(
-            $"SELECT ST_Area(repaired), ST_SRID(repaired), ST_IsValid(repaired) FROM (SELECT {GeometryRepairSql.StructureRepairByRings("$1::geometry")} AS repaired) AS result",
+            $"""
+            SELECT ST_Area(repaired), ST_SRID(repaired), ST_IsValid(repaired),
+                   ST_IsEmpty(ST_SymDifference(repaired, expected)),
+                   NOT geos_has_structure OR ST_IsEmpty(ST_SymDifference(ST_MakeValid(invalid, 'method=structure'), expected))
+            FROM (SELECT ST_GeomFromText($1, 4326) AS invalid, ST_GeomFromText($2, 4326) AS expected,
+                         {GeometryRepairSql.GeosSupportsStructureMethod} AS geos_has_structure) AS input,
+                 LATERAL (SELECT {GeometryRepairSql.StructureRepairByRings("input.invalid")} AS repaired) AS result
+            """,
             connection);
-        command.Parameters.Add(new NpgsqlParameter { Value = ewkt });
+        command.Parameters.Add(new NpgsqlParameter { Value = invalidWkt });
+        command.Parameters.Add(new NpgsqlParameter { Value = structureWkt });
         await using var reader = await command.ExecuteReaderAsync();
 
         Assert.True(await reader.ReadAsync());
-        Assert.Equal(expectedArea, reader.GetDouble(0), 9);
+        Assert.Equal(structureArea, reader.GetDouble(0), 9);
         Assert.Equal(4326, reader.GetInt32(1));
-        Assert.True(reader.GetBoolean(2));
+        Assert.True(reader.GetBoolean(2), "the repair is valid");
+        Assert.True(reader.GetBoolean(3), "the repair covers exactly the structure-method shape");
+        Assert.True(reader.GetBoolean(4), "native structure repair, where GEOS has it, covers the same shape");
     }
 
     [IntegrationTest]
