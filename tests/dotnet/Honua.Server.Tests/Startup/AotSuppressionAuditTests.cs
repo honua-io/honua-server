@@ -59,6 +59,8 @@ public sealed class AotSuppressionAuditTests
             "a new package with trim warnings needs its run-time paths reviewed on the AOT image first");
         File.ReadAllText(RepositoryPaths.Resolve("docker", "Dockerfile.aot")).Should().Contain(
             "check-aot-package-trim-warnings.sh /tmp/aot-publish.log src/Honua.Server/aot-package-trim-warning-allowlist.txt");
+        File.ReadAllText(RepositoryPaths.Resolve(".github", "workflows", "ci.yml")).Should().Contain(
+            "check-aot-package-trim-warnings.sh src/Honua.Server/aot-publish.log src/Honua.Server/aot-package-trim-warning-allowlist.txt");
     }
 
     [Fact]
