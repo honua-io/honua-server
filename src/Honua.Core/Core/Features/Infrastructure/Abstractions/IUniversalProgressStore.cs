@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Core.Features.Infrastructure.Domain;
 
 namespace Honua.Core.Features.Infrastructure.Abstractions;
@@ -37,6 +38,9 @@ public sealed record OperationProgressWrite(string OperationId, IOperationProgre
 {
     // The store must lock and validate this execution attempt in the same transaction as the write.
     public ProgressExecutionFence? ExecutionFence { get; init; }
+
+    // The store must check, in the same transaction as the write, that this claim still holds its unexpired lease.
+    public LeaseClaim? LeaseFence { get; init; }
 }
 
 public sealed record ProgressExecutionFence(string WorkerId, int AttemptCount);

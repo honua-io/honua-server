@@ -18,16 +18,16 @@ public sealed class LayerPublishCountSchemaGateTests
     private const string UnreachableConnection = "Host=127.0.0.1;Port=1;Database=unused;Timeout=1";
 
     [Theory]
-    [InlineData("v9393")]
-    [InlineData(" v9393 ")]
-    [InlineData("honua")]
-    public async Task CountSourceRows_SchemaOutsideTheOperationalSet_IsNotFoundBeforeConnecting(string schema)
+    [InlineData("v9393", "Database:OperationalSchemas")]
+    [InlineData(" v9393 ", "Database:OperationalSchemas")]
+    [InlineData("honua", "reserved")]
+    public async Task CountSourceRows_SchemaOutsideTheOperationalSet_IsRefusedNamingWhyBeforeConnecting(string schema, string reason)
     {
         var count = () => Service().CountSourceRowsAsync(UnreachableConnection, schema, "big");
 
         var refusal = (await count.Should().ThrowAsync<LayerPublishingException>()).Which;
-        refusal.ErrorKind.Should().Be(LayerPublishingErrorKind.NotFound);
-        refusal.Message.Should().Be($"Table '{schema.Trim()}.big' was not found.");
+        refusal.ErrorKind.Should().Be(LayerPublishingErrorKind.Validation);
+        refusal.Message.Should().Contain($"'{schema.Trim()}'").And.Contain(reason).And.NotContain("was not found");
     }
 
     [Fact]
