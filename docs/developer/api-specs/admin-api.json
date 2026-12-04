@@ -19443,7 +19443,7 @@
             "name": "layerId",
             "in": "query",
             "required": true,
-            "description": "Layer whose COG registrations should be returned.",
+            "description": "Storage layer id whose COG registrations should be returned.",
             "schema": {
               "type": "integer",
               "format": "int32"
@@ -50194,7 +50194,7 @@
           "layerId": {
             "type": "integer",
             "format": "int32",
-            "description": "Published layer to associate the COG with. Must be positive."
+            "description": "Storage layer id of the published raster to associate the COG with. Must be positive. A service layer index is rejected with 400."
           },
           "name": {
             "type": "string",
