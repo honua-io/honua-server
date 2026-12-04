@@ -43,14 +43,27 @@ internal static partial class ImportObjectStoreCoordinator
         long? maxScanBytes,
         CancellationToken cancellationToken)
     {
-        var validation = await FileUploadSecurity.ValidateFileContentAsync(
-            staged.FileName,
-            string.IsNullOrWhiteSpace(staged.Head.ContentType) ? OctetStream : staged.Head.ContentType,
-            staged.Head.SizeBytes,
-            () => File.OpenRead(staged.Path),
-            maxScanBytes,
-            cancellationToken).ConfigureAwait(false);
-        return validation.IsValid ? null : Refused(validation.ErrorMessage);
+        var passed = false;
+        try
+        {
+            var validation = await FileUploadSecurity.ValidateFileContentAsync(
+                staged.FileName,
+                string.IsNullOrWhiteSpace(staged.Head.ContentType) ? OctetStream : staged.Head.ContentType,
+                staged.Head.SizeBytes,
+                () => File.OpenRead(staged.Path),
+                maxScanBytes,
+                cancellationToken).ConfigureAwait(false);
+            passed = validation.IsValid;
+            return passed ? null : Refused(validation.ErrorMessage);
+        }
+        finally
+        {
+            // The staged file is handed on only when the scan passes; a refusal or a cancelled scan removes it.
+            if (!passed)
+            {
+                TryDelete(staged.Path);
+            }
+        }
     }
 
     private static ImportObjectStoreProblem Refused(string? detail)

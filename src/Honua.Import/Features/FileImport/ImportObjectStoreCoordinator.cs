@@ -129,6 +129,11 @@ internal static partial class ImportObjectStoreCoordinator
         }
 
         var fileName = ImportObjectStoreFormats.FileNameFor(admitted.Key, head.ContentType);
+        if (NameRefusal(fileName) is { } nameRefusal)
+        {
+            return Denied(admitted, nameRefusal, ImportObjectStoreAudit.Failed, head);
+        }
+
         if (host.DetectFormat(fileName) is not { } format)
         {
             return Denied(
@@ -143,7 +148,7 @@ internal static partial class ImportObjectStoreCoordinator
                 head);
         }
 
-        if ((NameRefusal(fileName) ?? MemoryRefusal(format, head.SizeBytes, limits)) is { } refusal)
+        if (MemoryRefusal(format, head.SizeBytes, limits) is { } refusal)
         {
             return Denied(admitted, refusal, ImportObjectStoreAudit.Failed, head);
         }
@@ -202,7 +207,6 @@ internal static partial class ImportObjectStoreCoordinator
         if (await ContentRefusalAsync(new StagedObject(tempPath, fileName, head), host.MaxScanBytes, cancellationToken)
             .ConfigureAwait(false) is { } contentRefusal)
         {
-            TryDelete(tempPath);
             return Denied(admitted, contentRefusal, ImportObjectStoreAudit.Failed, head);
         }
 

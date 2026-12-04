@@ -283,7 +283,7 @@ public sealed class ImportObjectStoreCoordinatorTests
             DetectFormat = static name => Path.GetExtension(name).ToLowerInvariant() switch
             {
                 ".geojson" => SupportedFileFormat.GeoJson,
-                ".zip" or ".shp" => SupportedFileFormat.Shapefile,
+                ".zip" => SupportedFileFormat.Shapefile,
                 ".wkb" => SupportedFileFormat.Wkb,
                 _ => null,
             },
