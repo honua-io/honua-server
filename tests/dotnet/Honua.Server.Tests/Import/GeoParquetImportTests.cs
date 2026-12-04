@@ -29,7 +29,7 @@ namespace Honua.Server.Tests.Import;
 [Operation(Operations.Import)]
 public sealed class GeoParquetImportTests : IAsyncLifetime
 {
-    private readonly WebAppFixture _fixture = new();
+    private readonly WebAppFixture _fixture = new WebAppFixture().UsePrivateDatabase();
     private HttpClient _client = null!;
     private string? _publishedServiceName;
 
