@@ -156,9 +156,7 @@ public class FileUploadSecurityTests
     [SecurityTest]
     public async Task ValidateFileContent_MaliciousExecutable_RejectsFile()
     {
-        // Arrange - Create a mock file with PE header (executable signature)
-        var maliciousContent = new byte[] { 0x4D, 0x5A, 0x90, 0x00 }; // PE header
-        var mockFile = CreateMockFormFile("malware.csv", "text/csv", maliciousContent);
+        var mockFile = CreateMockFormFile("malware.csv", "text/csv", UploadContentSignatureTests.PortableExecutable());
 
         // Act
         var result = await FileUploadSecurity.ValidateFileAsync(mockFile);
