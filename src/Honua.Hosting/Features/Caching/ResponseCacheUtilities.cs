@@ -339,7 +339,7 @@ internal static class ResponseCacheUtilities
         }
 
         var configuration = services.GetService<IConfiguration>();
-        if (configuration?.GetValue<bool>("HONUA_TEST_SCHEMA_HEADERS") != true)
+        if (configuration is null || !configuration.GetValue<bool>("HONUA_TEST_SCHEMA_HEADERS"))
         {
             return string.Empty;
         }
