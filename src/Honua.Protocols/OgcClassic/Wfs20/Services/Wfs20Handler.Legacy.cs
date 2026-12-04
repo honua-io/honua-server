@@ -12,6 +12,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Shared.Services;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.Infrastructure.Authentication;
@@ -779,7 +780,7 @@ internal sealed partial class Wfs20Handler
             Indent = false
         };
         var builder = new StringBuilder();
-        using (var writer = XmlWriter.Create(builder, settings))
+        using (var writer = OutputXmlWriter.Open(builder, settings))
         {
             WriteGml31Geometry(writer, geometry, srsName, axisOrder, includeSrsName: true, gmlNamespace);
             writer.Flush();

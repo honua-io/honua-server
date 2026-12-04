@@ -3,7 +3,7 @@
 
 using System.Collections.Frozen;
 using System.Globalization;
-using System.Security;
+using Honua.Core.Features.Shared.Services;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Middleware;
@@ -487,7 +487,7 @@ internal static class StandardErrorResponseFormatter
 
     private static string EscapeForXml(string value)
     {
-        return SecurityElement.Escape(value) ?? string.Empty;
+        return OutputText.EscapeXml(value) ?? string.Empty;
     }
 
     private static void AddResponseHeaders(HttpContext context, ErrorResponseFormatterOptions options)

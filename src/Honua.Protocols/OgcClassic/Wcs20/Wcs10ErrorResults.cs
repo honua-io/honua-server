@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Xml.Linq;
+using Honua.Core.Features.Shared.Services;
 
 namespace Honua.Protocols.Ogc.Classic.Wcs20;
 
@@ -61,7 +62,7 @@ internal static class Wcs10ErrorResults
                 exception));
 
         return Results.Content(
-            document.ToString(SaveOptions.DisableFormatting),
+            OutputXmlWriter.Serialize(document),
             Wcs20Utilities.OgcServiceExceptionContentType,
             System.Text.Encoding.UTF8,
             statusCode);
