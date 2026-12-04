@@ -54,7 +54,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             Revision = Math.Max(graph.Revision + 1, 1),
             GeneratedAt = DateTimeOffset.UtcNow,
             Resources = [.. graph.Resources.Select(resource => resourceLayers.TryGetValue(resource.Metadata.Id, out var layerId)
-                ? resource with { SchemaFields = change.Apply(layerId, resource.SchemaFields) }
+                ? WithFieldReferencesReconciled(resource with { SchemaFields = change.Apply(layerId, resource.SchemaFields) })
                 : resource)]
         };
         var mutation = await PersistMetadataV2MutationAsync(

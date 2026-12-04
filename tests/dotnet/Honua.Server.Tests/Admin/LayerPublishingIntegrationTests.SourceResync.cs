@@ -84,6 +84,43 @@ public sealed partial class LayerPublishingIntegrationTests
     [Operation(Operations.Update)]
     [Protocol(TestProtocols.Admin, TestProtocols.FeatureServer)]
     [Endpoint("POST /api/v1/admin/connections/{id}/layers/{storageLayerId}/features/refresh")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}")]
+    [Endpoint("GET /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/metadata")]
+    public async Task FeatureRefresh_AfterTimeColumnDropped_RemovesTheFieldAndTheLayerTime()
+    {
+        await PublishTemporalSourceThenAddLaterRowAsync();
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"ALTER TABLE public.{_tableName} DROP COLUMN valid_from;");
+
+        using var refresh = await _client.PostAsync(FeatureRefreshPath, content: null);
+
+        refresh.StatusCode.Should().Be(HttpStatusCode.OK, await refresh.Content.ReadAsStringAsync());
+        (await PublishedFieldTypesAsync()).Keys.Should().NotContain("valid_from");
+        (await PublishedTimeInfoAsync()).Should().BeNull("the layer no longer has a time field");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Protocol(TestProtocols.Admin, TestProtocols.FeatureServer)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers/{storageLayerId}/features/refresh")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}")]
+    [Endpoint("GET /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/metadata")]
+    public async Task FeatureRefresh_AfterTimeColumnBecameText_PublishesTextAndDropsTheLayerTime()
+    {
+        await PublishTemporalSourceThenAddLaterRowAsync();
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync(
+            $"ALTER TABLE public.{_tableName} ALTER COLUMN valid_from TYPE text USING valid_from::text;");
+
+        using var refresh = await _client.PostAsync(FeatureRefreshPath, content: null);
+
+        refresh.StatusCode.Should().Be(HttpStatusCode.OK, await refresh.Content.ReadAsStringAsync());
+        (await PublishedFieldTypesAsync())["valid_from"].Should().Be("esriFieldTypeString");
+        (await PublishedTimeInfoAsync()).Should().BeNull("a text column cannot carry the layer's time");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Protocol(TestProtocols.Admin, TestProtocols.FeatureServer)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers/{storageLayerId}/features/refresh")]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     public async Task FeatureRefresh_AfterSourceTableDropped_FailsClearlyAndKeepsTheRecordedChange()
     {
@@ -159,6 +196,15 @@ public sealed partial class LayerPublishingIntegrationTests
         using var layer = await GetJsonAsync($"{FeatureServerLayerPath}?f=json");
         return layer.RootElement.GetProperty("fields").EnumerateArray()
             .ToDictionary(field => field.GetProperty("name").GetString()!, field => field.GetProperty("type").GetString());
+    }
+
+    private async Task<string?> PublishedTimeInfoAsync()
+    {
+        using var metadata = await GetJsonAsync($"/api/v1/admin/services/{_serviceName}/layers/{_layerIndex}/metadata");
+        return metadata.RootElement.GetProperty("data").TryGetProperty("timeInfo", out var timeInfo)
+            && timeInfo.ValueKind == System.Text.Json.JsonValueKind.Object
+            ? timeInfo.GetRawText()
+            : null;
     }
 
     private async Task<DateTime?> ReadRecordedSourceChangeAsync()
