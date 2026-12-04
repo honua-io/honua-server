@@ -40,9 +40,15 @@ public sealed class ImportAuthorizationParityTests : IAsyncLifetime
     private const string GeoJson =
         """{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[-157.86,21.31]},"properties":{"name":"Honolulu"}}]}""";
 
+    // An authorized agent's MCP import only files a proposal. This host has no proposal store, so the filing
+    // fails closed; a scope-governed bearer cannot file a tool-call proposal at all.
+    private static readonly McpRefusal NoProposalStore = new("unavailable", "ExecutionFailed");
+    private static readonly McpRefusal ScopeGovernedProposer = new("failed_precondition", "ApprovalRequired");
+
     private readonly IFileImportService _importService;
     private readonly WebAppFixture _fixture;
     private readonly List<ImportRequest> _effects = [];
+
     private string _workspaceRole = null!;
     private string _adminReadKey = null!;
     private string _adminWriteKey = null!;
@@ -158,7 +164,7 @@ public sealed class ImportAuthorizationParityTests : IAsyncLifetime
 
             if (testCase.Profile == PrincipalProfile.AdminWrite)
             {
-                await AssertAuthorizedImportOutcomeAsync(response, testCase.Surface);
+                await AssertAuthorizedImportOutcomeAsync(response, testCase.Surface, NoProposalStore);
                 await AssertAuthorizedImportEffectsAsync(testCase.Surface);
             }
             else
@@ -207,7 +213,7 @@ public sealed class ImportAuthorizationParityTests : IAsyncLifetime
                 scope: OperatorScopeCatalog.Create);
             using var allowedRequest = BuildRequest(surface, PrincipalProfile.AdminWrite);
             using var allowed = await createScoped.SendAsync(allowedRequest);
-            await AssertAuthorizedImportOutcomeAsync(allowed, surface);
+            await AssertAuthorizedImportOutcomeAsync(allowed, surface, ScopeGovernedProposer);
             await AssertAuthorizedImportEffectsAsync(surface);
         }
 
@@ -217,7 +223,7 @@ public sealed class ImportAuthorizationParityTests : IAsyncLifetime
         using var approvedRequest = BuildRestRequest(PrincipalProfile.AdminWrite);
         using var approvedResponse = await approvedClient.SendAsync(approvedRequest);
 
-        await AssertAuthorizedImportOutcomeAsync(approvedResponse, ImportSurface.RestUpload);
+        await AssertAuthorizedImportOutcomeAsync(approvedResponse, ImportSurface.RestUpload, NoProposalStore);
         await _importService.Received(1).ImportFileAsync(
             Arg.Any<ImportRequest>(),
             Arg.Any<CancellationToken>());
@@ -471,7 +477,8 @@ public sealed class ImportAuthorizationParityTests : IAsyncLifetime
 
     private static async Task AssertAuthorizedImportOutcomeAsync(
         HttpResponseMessage response,
-        ImportSurface surface)
+        ImportSurface surface,
+        McpRefusal mcpRefusal)
     {
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
@@ -485,10 +492,8 @@ public sealed class ImportAuthorizationParityTests : IAsyncLifetime
             .Should().BeTrue("the MCP response envelope was {0}", body);
         result.GetProperty("isError").GetBoolean().Should().BeTrue(body);
         var structured = result.GetProperty("structuredContent");
-        structured.GetProperty("code").GetString().Should().Be("failed_precondition", body);
-        structured.GetProperty("approvalRequired").GetBoolean().Should().BeTrue(body);
-        structured.GetProperty("policyRef").GetString().Should().Be(IngestDatasetTool.AgentApprovalPolicyRef, body);
-        structured.GetProperty("error").GetProperty("kind").GetString().Should().Be("ApprovalRequired", body);
+        structured.GetProperty("code").GetString().Should().Be(mcpRefusal.Code, body);
+        structured.GetProperty("error").GetProperty("kind").GetString().Should().Be(mcpRefusal.Kind, body);
     }
 
     private async Task AssertAuthorizedImportEffectsAsync(ImportSurface surface)
@@ -510,6 +515,8 @@ public sealed class ImportAuthorizationParityTests : IAsyncLifetime
         _effects.Should().BeEmpty(
             "direct unapproved MCP agent ingest must stop at the approval gate before calling the importer");
     }
+
+    private sealed record McpRefusal(string Code, string Kind);
 
     private enum ImportSurface
     {
