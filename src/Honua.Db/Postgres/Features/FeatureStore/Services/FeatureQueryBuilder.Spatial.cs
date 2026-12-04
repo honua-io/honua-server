@@ -179,10 +179,10 @@ internal sealed partial class FeatureQueryBuilder
 
             case SpatialRelationship.WithinDistance:
                 // Use ST_DWithin with geography type for accurate geodesic distance calculations.
-                // The geography operands wrap the column in ST_Transform(col,4326)::geography, which
-                // is not GiST-index-usable and forces a full scan. Pair it with an && envelope
-                // pre-filter in the STORED CRS (mirroring the Intersects family) so the spatial
-                // index prunes candidates before the exact geodesic check runs.
+                // On a projected layer the geography operand is ST_Transform(geometry, 4326)::geography,
+                // which only the features table's idx_features_geography index serves; that index must
+                // stay. The && envelope pre-filter in the stored CRS lets the geometry index prune
+                // candidates too.
                 var withinDistanceMeters = _geometryProcessor.ConvertDistanceToMeters(filter.Distance ?? 0, filter.DistanceUnit);
                 var storageFilterGeometry = BuildSpatialFilterGeometryExpression(filter, query, ref paramIndex, parameters);
                 var geographyFilter = BuildGeographyFilterExpression(filter, query, ref paramIndex);

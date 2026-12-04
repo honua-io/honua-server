@@ -24,6 +24,7 @@ using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Db.Postgres.Features.Migration;
 using Honua.Db.Postgres.Features.FileImport;
+using Honua.Db.Postgres.Features.Geometry;
 
 namespace Honua.Db.Postgres.Features.Migration;
 
@@ -829,10 +830,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         string schemaName,
         string tableName)
     {
-        await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT pg_advisory_unlock(hashtextextended(@target, 0))";
-        command.Parameters.AddWithValue("target", $"wfs-overwrite:{schemaName}.{tableName}");
-        await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+        await SessionAdvisoryLock.ReleaseAsync(connection, $"wfs-overwrite:{schemaName}.{tableName}").ConfigureAwait(false);
     }
 
     private static async Task PromoteStagingTableAsync(
@@ -1126,8 +1124,8 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         var declared = MapGeometryType(geometryType);
         return declared switch
         {
-            "MULTIPOLYGON" => $"ST_Multi(ST_CollectionExtract(ST_MakeValid({setSrid}), 3))",
-            "MULTILINESTRING" => $"ST_Multi(ST_CollectionExtract(ST_MakeValid({setSrid}), 2))",
+            "MULTIPOLYGON" => $"ST_Multi(ST_CollectionExtract({GeometryRepairSql.RepairedWhenInvalid(setSrid)}, 3))",
+            "MULTILINESTRING" => $"ST_Multi(ST_CollectionExtract({GeometryRepairSql.RepairedWhenInvalid(setSrid)}, 2))",
             "MULTIPOINT" => $"ST_Multi({setSrid})",
             _ => setSrid
         };

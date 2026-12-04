@@ -34,6 +34,10 @@ public static class MetadataV2StorageBindingOptions
             : value.ToString();
     }
 
+    // A binding that keeps attributes in one document column stores the declared integer public id as the row key.
+    public static MetadataV2Field? FindDocumentStoreKeyField(this MetadataV2StorageBinding? binding, MetadataV2Object resource)
+        => binding?.ReadStringOption("attributesColumn") is { Length: > 0 } ? resource.FindDeclaredIntegerPrimaryIdField() : null;
+
     public static int? ReadIntOption(this MetadataV2StorageBinding binding, string key)
     {
         if (!binding.Options.TryGetValue(key, out var value))

@@ -231,6 +231,7 @@ internal sealed class ExportJobExecutor(
             $"The export exceeds the GeoParquet limit Limits:GeoParquet:{breach.Setting} " +
             $"({breach.Bytes.ToString(CultureInfo.InvariantCulture)} bytes). Narrow the export or raise the limit.",
         GeoParquetLimitExceededException => GeoParquetLimitExceededException.ClientMessage,
+        ShapefileExportRefusedException refused => refused.Message,
         _ => ExportFailureMessage
     };
 
@@ -244,8 +245,8 @@ internal sealed class ExportJobExecutor(
         CancellationToken cancellationToken)
     {
         var job = run.Request;
-        var features = services.GetRequiredService<IStreamingFeatureStore>()
-            .StreamFeaturesAsync(job.StorageLayerId, job.Query, cancellationToken);
+        var layerStream = await ExportLayerReader.ResolveJobStreamAsync(services, job, cancellationToken).ConfigureAwait(false);
+        var features = layerStream.StreamFeaturesAsync(job.StorageLayerId, job.Query, cancellationToken);
         var crsRegistry = services.GetRequiredService<ICrsRegistry>();
         var crs = await crsRegistry.ResolveBySridAsync(job.OutputSrid, cancellationToken).ConfigureAwait(false);
         var srsName = crs.HasValue ? $"EPSG:{job.OutputSrid}" : null;

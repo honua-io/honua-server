@@ -105,52 +105,71 @@ internal sealed partial class StreamingFileImportService
         return (bool?)await command.ExecuteScalarAsync(cancellationToken) == true;
     }
 
+    private sealed record TypedColumnPromotion(string Schema, string Table, List<ImportTypedColumn> Columns)
+    {
+        public ImportAddedColumns.AppendedTable? Appended { get; init; }
+    }
+
+    // Columns are added and marked for publishing in one transaction; the backfill after it is resumable.
     private static async Task<IReadOnlyList<ImportTypedColumn>> PromoteTypedColumnsAsync(
-        NpgsqlConnection connection,
-        string schemaName,
-        string tableName,
-        IReadOnlyList<ImportTypedColumn> columns,
-        CancellationToken cancellationToken)
+        NpgsqlConnection connection, TypedColumnPromotion promotion, CancellationToken cancellationToken)
     {
         List<ImportTypedColumn> promoted;
-        await using (var command = new NpgsqlCommand(PromoteImportTypedColumnsSql, connection))
+        await using (var transaction = await connection.BeginTransactionAsync(cancellationToken))
         {
-            // A wide table's catalog pass can exceed the 30-second default.
-            command.CommandTimeout = 0;
-            command.Parameters.AddWithValue("schema_name", schemaName);
-            command.Parameters.AddWithValue("table_name", tableName);
-            command.Parameters.Add(new NpgsqlParameter("columns", NpgsqlDbType.Jsonb)
+            promoted = await AddTypedColumnsAsync(transaction, promotion, cancellationToken);
+            await ImportAddedColumns.MarkIfPublishedAsync(transaction, promotion.Appended, cancellationToken);
+            await transaction.CommitSafelyAsync(cancellationToken);
+        }
+
+        if (promoted.Count > 0)
+        {
+            await BackfillTypedColumnsAsync(connection, promotion with { Columns = promoted }, cancellationToken);
+        }
+
+        return promoted;
+    }
+
+    private static async Task<List<ImportTypedColumn>> AddTypedColumnsAsync(
+        NpgsqlTransaction transaction, TypedColumnPromotion promotion, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(PromoteImportTypedColumnsSql, transaction.Connection, transaction);
+        // A wide table's catalog pass can exceed the 30-second default.
+        command.CommandTimeout = 0;
+        command.Parameters.AddWithValue("schema_name", promotion.Schema);
+        command.Parameters.AddWithValue("table_name", promotion.Table);
+        command.Parameters.Add(new NpgsqlParameter("columns", NpgsqlDbType.Jsonb)
+        {
+            Value = BuildTypedColumnPayload(promotion.Columns)
+        });
+
+        var promoted = new List<ImportTypedColumn>(promotion.Columns.Count);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            promoted.Add(new ImportTypedColumn
             {
-                Value = BuildTypedColumnPayload(columns)
+                Name = reader.GetString(0),
+                PostgresType = reader.GetString(1)
             });
-
-            promoted = new List<ImportTypedColumn>(columns.Count);
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                promoted.Add(new ImportTypedColumn
-                {
-                    Name = reader.GetString(0),
-                    PostgresType = reader.GetString(1)
-                });
-            }
         }
 
-        if (promoted.Count == 0)
-        {
-            return promoted;
-        }
+        return promoted;
+    }
 
-        // Promotion also returns columns an earlier import already created. Backfill
-        // that full set so an upsert that drops a key clears the typed value.
-        var payload = BuildTypedColumnPayload(promoted);
+    // Promotion also returns columns an earlier import already created. Backfill
+    // that full set so an upsert that drops a key clears the typed value.
+    private static async Task BackfillTypedColumnsAsync(
+        NpgsqlConnection connection, TypedColumnPromotion promoted, CancellationToken cancellationToken)
+    {
+        var payload = BuildTypedColumnPayload(promoted.Columns);
         long afterId = 0;
         while (true)
         {
             await using var command = new NpgsqlCommand(BackfillImportTypedColumnsSql, connection);
             command.CommandTimeout = 0;
-            command.Parameters.AddWithValue("schema_name", schemaName);
-            command.Parameters.AddWithValue("table_name", tableName);
+            command.Parameters.AddWithValue("schema_name", promoted.Schema);
+            command.Parameters.AddWithValue("table_name", promoted.Table);
             command.Parameters.Add(new NpgsqlParameter("columns", NpgsqlDbType.Jsonb) { Value = payload });
             command.Parameters.AddWithValue("after_id", afterId);
             command.Parameters.AddWithValue("batch_size", TypedColumnBackfillBatchSize);
@@ -168,11 +187,9 @@ internal sealed partial class StreamingFileImportService
 
             afterId = nextId;
         }
-
-        return promoted;
     }
 
-    private static string BuildTypedColumnPayload(IReadOnlyList<ImportTypedColumn> columns)
+    private static string BuildTypedColumnPayload(List<ImportTypedColumn> columns)
     {
         if (columns.Count == 0)
         {

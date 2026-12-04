@@ -151,25 +151,18 @@ internal static partial class FieldMaskPolicyEndpoints
                 return TypedResults.BadRequest(ApiResponse<object>.Failure($"Validation failed: {errors}"));
             }
 
-            // Refuse a policy that a targeted layer's provider cannot enforce; accepting it would
-            // only surface later as refused reads of that layer.
-            var unenforceable = await enforceability.FindUnenforceableTargetAsync(
-                request.Service.Trim(),
-                request.Layer.Trim(),
-                context.RequestAborted);
-            if (unenforceable is not null)
+            var target = new FieldMaskTarget(request.Service.Trim(), request.Layer.Trim(), request.Attribute.Trim());
+            if (await FindRefusalAsync(target, enforceability, context.RequestAborted) is { } refusal)
             {
-                return TypedResults.BadRequest(ApiResponse<object>.Failure(
-                    $"This policy targets layer '{unenforceable.LayerName}', which is served by the '{unenforceable.ProviderName}' provider. " +
-                    "That provider cannot enforce field-mask policies. Scope the policy to layers served by a provider that enforces them."));
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(refusal));
             }
 
             var policy = new FieldMaskPolicy
             {
                 Role = request.Role.Trim(),
-                Service = request.Service.Trim(),
-                Layer = request.Layer.Trim(),
-                Attribute = request.Attribute.Trim(),
+                Service = target.Service,
+                Layer = target.Layer,
+                Attribute = target.Attribute,
                 Description = request.Description,
             };
 
@@ -196,6 +189,26 @@ internal static partial class FieldMaskPolicyEndpoints
                 detail: "An internal error occurred while creating the field-mask policy.",
                 statusCode: StatusCodes.Status500InternalServerError);
         }
+    }
+
+    // A policy a targeted layer's provider cannot enforce would only surface later as refused reads of that layer.
+    private static async Task<string?> FindRefusalAsync(
+        FieldMaskTarget target,
+        ReadPolicyEnforceabilityChecker enforceability,
+        CancellationToken cancellationToken)
+    {
+        var unenforceable = await enforceability.FindUnenforceableTargetAsync(target.Service, target.Layer, cancellationToken);
+        if (unenforceable is not null)
+        {
+            return $"This policy targets layer '{unenforceable.LayerName}', which is served by the '{unenforceable.ProviderName}' provider. " +
+                "That provider cannot enforce field-mask policies. Scope the policy to layers served by a provider that enforces them.";
+        }
+
+        var identifiedLayer = await enforceability.FindLayerIdentifiedByMaskedFieldAsync(target, cancellationToken);
+        return identifiedLayer is null
+            ? null
+            : $"Field '{target.Attribute}' is the object ID field of layer '{identifiedLayer}' and cannot be masked: " +
+                "clients need it to identify, page and edit features. Restrict access to the layer instead.";
     }
 
     private static async Task<Results<Ok<ApiResponse<object>>, NotFound<ApiResponse<object>>, ProblemHttpResult>>

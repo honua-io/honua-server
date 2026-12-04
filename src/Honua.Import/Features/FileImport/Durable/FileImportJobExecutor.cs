@@ -22,7 +22,7 @@ internal sealed partial class FileImportJobExecutor(
 {
     internal const string AwsBatchJobIdVariable = "AWS_BATCH_JOB_ID";
 
-    internal const string SafeImportFailureMessage = "Import failed.";
+    internal const string SafeImportFailureMessage = BackgroundImportFailure.GenericMessage;
     internal const string LicenseExpiredMessage = "license expired";
     private static readonly TimeSpan ProgressRetention = TimeSpan.FromDays(1);
 
@@ -144,10 +144,8 @@ internal sealed partial class FileImportJobExecutor(
                     // None, not the job token: a committed import still refreshes its snapshot when
                     // the worker token is already cancelled.
                     await ImportedSnapshotRefresher.RefreshAsync(
-                        scope.ServiceProvider,
-                        request.TargetSchema,
-                        request.TableName,
-                        ex => Log.SnapshotRefreshFailed(logger, jobId, ex),
+                        new(scope.ServiceProvider, ex => Log.SnapshotRefreshFailed(logger, jobId, ex)),
+                        result,
                         CancellationToken.None).ConfigureAwait(false);
                 }
             }
@@ -184,19 +182,6 @@ internal sealed partial class FileImportJobExecutor(
                 }
             }
         }
-        catch (ImportObjectStoreException ex)
-        {
-            Log.ImportFaulted(logger, jobId, ex);
-            await writer.CloseAndDrainAsync().ConfigureAwait(false);
-            var failed = ImportResult.CreateFailure(
-                request.TableName,
-                SupportedFileFormat.GeoJson,
-                SafeImportFailureMessage,
-                errorCode: ex.Code);
-            await WriteTerminalAsync(jobId, processing, ImportStatus.Failed, failed, SafeImportFailureMessage)
-                .ConfigureAwait(false);
-            return NonRetryableFailure(SafeImportFailureMessage);
-        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             // Operator cancel, timeout or worker shutdown: JobExecutionService owns the durable
@@ -219,25 +204,41 @@ internal sealed partial class FileImportJobExecutor(
             // the job document carries the same safe message the in-process runner reports.
             Log.ImportFaulted(logger, jobId, ex);
             await writer.CloseAndDrainAsync().ConfigureAwait(false);
-            await WriteTerminalAsync(jobId, processing, ImportStatus.Failed, null, SafeImportFailureMessage).ConfigureAwait(false);
-            return NonRetryableFailure(SafeImportFailureMessage);
+            var failure = BackgroundImportFailure.From(ex);
+            var failed = ImportResult.CreateFailure(
+                request.TableName, SupportedFileFormat.GeoJson, failure.Message, errorCode: failure.Code);
+            await WriteTerminalAsync(jobId, processing, ImportStatus.Failed, failed, failure.Message).ConfigureAwait(false);
+            return NonRetryableFailure(failure.Message);
         }
 
         await writer.CloseAndDrainAsync().ConfigureAwait(false);
         if (!result.Success)
         {
             Log.ImportFailed(logger, jobId, result.ErrorMessage ?? "unknown");
-            var errorMessage = result.ErrorCode == ImportTableOwnershipException.Code
-                ? ImportTableOwnershipException.CreateSafeMessage(result.TableName)
-                : SafeImportFailureMessage;
+            var errorMessage = BackgroundImportFailure.From(result).Message;
             await WriteTerminalAsync(jobId, processing, ImportStatus.Failed, result, errorMessage).ConfigureAwait(false);
             return NonRetryableFailure(errorMessage, result.Warnings);
         }
 
+        await RecordCommittedImportAsync(context).ConfigureAwait(false);
         await WriteTerminalAsync(jobId, processing, ImportStatus.Completed, result, result.ErrorMessage).ConfigureAwait(false);
         await context.ReportProgressAsync(100, "Import completed", CancellationToken.None).ConfigureAwait(false);
         Log.ImportCompleted(logger, jobId, request.TableName, result.FeatureCount);
-        return JobExecutionResult.Succeeded(result.Warnings);
+        return JobExecutionResult.Succeeded(result.Warnings) with { CompletedWithCommittedEffects = true };
+    }
+
+    // The rows are committed: a cancel that lands from here on cannot undo them, so the job keeps its success.
+    private async Task RecordCommittedImportAsync(IJobExecutionContext context)
+    {
+        try
+        {
+            await context.RecordCommittedEffectAsync($"honua:import:{context.OperationId}:committed", CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            Log.ImportFaulted(logger, context.OperationId, exception);
+        }
     }
 
     private static JobExecutionResult NonRetryableFailure(string message, IReadOnlyList<string>? warnings = null)

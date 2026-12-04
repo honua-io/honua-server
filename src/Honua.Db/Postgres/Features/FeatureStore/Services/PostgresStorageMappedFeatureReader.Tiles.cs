@@ -135,7 +135,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         var bufferedEnvelope = BuildBufferedTileEnvelope(sql, spec, tileEnvelope);
         var geometry = $"{_geometryColumn}::geometry";
         var selection = ResolveTileDatumSelection(spec);
-        var geometryForTile = TransformGeometryForTile(geometry, spec.TargetSrid, selection);
+        var geometryForTile = TransformGeometryForTile(FiniteGeometrySql.NullIfNonFinite(geometry), spec.TargetSrid, selection);
         geometryForTile = ApplyPassOneSimplification(sql, spec, geometryForTile);
 
         var originalGeometryForTile = geometryForTile;
@@ -245,7 +245,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
 
         AppendFilter(sql, spec.EffectiveQuery);
         sql.Append(CultureInfo.InvariantCulture,
-            $" {BuildWhereJoiner(sql)} {geom.Geometry} && {geom.EnvelopeForFilter} AND ST_Intersects({geom.Geometry}, {geom.EnvelopeForFilter})");
+            $" {BuildWhereJoiner(sql)} {geom.Geometry} && {geom.EnvelopeForFilter} AND ST_Intersects({geom.Geometry}, {geom.EnvelopeForFilter})"
+            + $" AND {FiniteGeometrySql.IsFinite(geom.Geometry)}");
 
         if (req.TileLimits.MaxFeaturesPerTile > 0)
         {

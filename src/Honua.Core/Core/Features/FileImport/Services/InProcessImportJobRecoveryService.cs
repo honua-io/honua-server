@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.FileImport.Abstractions;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -10,14 +11,23 @@ namespace Honua.Core.Features.FileImport.Services;
 
 // Keeps the in-process runner's job leases alive, fails jobs a stopped server left behind, and on a
 // graceful stop ends this server's own jobs with a terminal status. A durable runner recovers its jobs itself.
+// A host that composes the data services without import progress tracking has no in-process jobs to recover.
 internal sealed partial class InProcessImportJobRecoveryService(
-    UniversalImportJobService jobs,
     IServiceProvider services,
     ILogger<InProcessImportJobRecoveryService> logger) : BackgroundService
 {
+    // Resolved when the host starts: by the time it stops, its service provider may already be disposed.
+    private UniversalImportJobService? _jobs;
+
+    public override Task StartAsync(CancellationToken cancellationToken)
+    {
+        _jobs = services.GetService<IUniversalProgressStore>() is null ? null : services.GetRequiredService<UniversalImportJobService>();
+        return base.StartAsync(cancellationToken);
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (jobs.Leases is not { } leases || services.GetService<IBackgroundImportRunnerInfo>() is { IsDurable: true })
+        if (_jobs is not { Leases: { } leases } jobs || services.GetService<IBackgroundImportRunnerInfo>() is { IsDurable: true })
         {
             return;
         }
@@ -45,7 +55,11 @@ internal sealed partial class InProcessImportJobRecoveryService(
 
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
-        await jobs.InterruptRunningJobsAsync(cancellationToken).ConfigureAwait(false);
+        if (_jobs is { } jobs)
+        {
+            await jobs.InterruptRunningJobsAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         await base.StopAsync(cancellationToken).ConfigureAwait(false);
     }
 

@@ -40,8 +40,11 @@ internal static partial class MapServerEndpoints
         int PublicLayerId,
         int StorageLayerId,
         string Name,
-        MetadataV2Object Resource,
-        string? DefinitionExpression);
+        MetadataV2ServiceLayerTriple Source,
+        string? DefinitionExpression)
+    {
+        public MetadataV2Object Resource => Source.Resource;
+    }
 
     private static async Task<IResult> HandleFind(HttpContext context)
     {
@@ -182,7 +185,6 @@ internal static partial class MapServerEndpoints
             MapServerLog.FindRequested(logger, serviceId, searchText);
             var stopwatch = Stopwatch.StartNew();
 
-            var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
             var geometryConverter = context.RequestServices.GetRequiredService<IGeometryConverter>();
             var filterExpressionService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
             var fieldMaskSource = context.RequestServices.GetService<IFieldMaskSource>();
@@ -226,9 +228,14 @@ internal static partial class MapServerEndpoints
 
                 layerDefs.TryGetValue(layer.PublicLayerId, out var rawLayerDef);
                 var layerDef = CombineDefinitionExpressions(layer.DefinitionExpression, rawLayerDef);
+                var callerResource = layer.Resource.WithSchemaFieldsHidden(maskedFields);
+                if (FindWithheldFieldError(filterExpressionService, callerResource, rawLayerDef) is { } withheldFieldError)
+                {
+                    return StandardErrorHelpers.CreateBadRequest(context, withheldFieldError);
+                }
 
                 var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(layer.Resource);
-                var displayField = ResolveDisplayField(layer.Resource.WithSchemaFieldsHidden(maskedFields), objectIdField);
+                var displayField = ResolveDisplayField(callerResource, objectIdField);
                 // esriFieldTypeDate attributes must serialize as epoch-ms integers uniformly,
                 // matching the MapServer identify and FeatureServer query paths (a date field
                 // searched via searchFields would otherwise leak its raw stored shape).
@@ -261,6 +268,7 @@ internal static partial class MapServerEndpoints
                 ImmutableArray<OrderByClause> stableOrderBy =
                     [new OrderByClause(stableOrderField?.Name ?? objectIdField, ascending: true, stableOrderField?.Type)];
 
+                var featureReader = await ResolveLayerReaderAsync(context, layer.Source, cancellationToken);
                 while (results.Count < maxFindResults)
                 {
                     var featureQuery = new FeatureQuery
@@ -412,7 +420,7 @@ internal static partial class MapServerEndpoints
                 string.IsNullOrWhiteSpace(layerName)
                     ? publicLayerId.ToString(CultureInfo.InvariantCulture)
                     : layerName,
-                resource,
+                ToLayerSource(service, snapshot, (publication, resource, storageLayerId)),
                 null));
         }
 
@@ -599,6 +607,15 @@ internal static partial class MapServerEndpoints
         public bool SearchPushedDown { get; init; }
         public string? Error { get; init; }
     }
+
+    // A caller's layer definition naming a field its masks withhold fails as one naming a missing field.
+    internal static string? FindWithheldFieldError(
+        IFilterExpressionService filterExpressionService,
+        MetadataV2Object callerResource,
+        string? layerDef)
+        => string.IsNullOrWhiteSpace(layerDef)
+            ? null
+            : TranslateFindFilter(filterExpressionService, callerResource, layerDef).Error;
 
     internal static FindFilterTranslation TranslateFindFilter(
         IFilterExpressionService filterExpressionService,

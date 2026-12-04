@@ -4,12 +4,23 @@
 using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation;
 
 namespace Honua.Core.Features.Edit;
 
 public static partial class FeatureAttributeValidator
 {
+    // A JSON field keeps its element for storage; its domain is checked against the JSON scalar.
+    private static string? ValidateDomainValue(MetadataV2Field field, object value, CompiledResourceFieldIndex index)
+        => value switch
+        {
+            JsonElement { ValueKind: JsonValueKind.Object or JsonValueKind.Array }
+                => $"Field '{field.Name}' must be a JSON string, number or boolean to meet its domain.",
+            JsonElement element => ValidateAgainstDomain(field, JsonElementConverter.ConvertToScalar(element)!, index),
+            _ => ValidateAgainstDomain(field, value, index),
+        };
+
     private static string? ValidateAgainstDomain(
         MetadataV2Field field,
         object value,

@@ -112,7 +112,9 @@ public sealed partial class WorkTaskRequestPhotosTests : IAsyncLifetime
     {
         var featureAttachments = await _fixture.Client.GetStringAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/{assetId}/attachments?f=json");
-        JsonNode.Parse(featureAttachments)!["attachmentInfos"]!.AsArray()
+        var attachmentInfos = JsonNode.Parse(featureAttachments)!["attachmentInfos"];
+        attachmentInfos.Should().NotBeNull(featureAttachments);
+        attachmentInfos!.AsArray()
             .Should().BeEmpty("task-scoped request photos must never appear in feature attachment listings");
     }
 

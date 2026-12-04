@@ -40,6 +40,7 @@ internal static class ImportExportTileOperationsRegistration
             sp.GetService<Npgsql.NpgsqlDataSource>() is not null
                 ? sp.GetRequiredService<Honua.Server.Features.Infrastructure.Progress.PostgresUniversalProgressStore>()
                 : new UniversalProgressStore());
+        services.AddHostedService<ImportRecoveryCompositionCheck>();
 
         services.Configure<FileUploadOptions>(
             configuration.GetSection(FileUploadOptions.SectionName));

@@ -43,6 +43,7 @@ internal sealed partial class StreamingFileImportService
         public required IReadOnlyList<string> KeyColumns { get; init; }
         public required GeometryRepairTally RepairTally { get; init; }
         public DirectImportGuard? DirectGuard { get; init; }
+        public long FirstFeature { get; init; } = 1;
         public DatumTransformationSelection? RequestedDatumSelection { get; init; }
     }
 
@@ -116,19 +117,9 @@ internal sealed partial class StreamingFileImportService
         var useSavepoints = transaction is not null && _limits.ContinueOnError;
         try
         {
-            string? previousType = null;
-            if (batch.DirectGuard is not null)
-            {
-                await ValidateDirectImportAsync(connection, transaction!, batch.SchemaName, batch.TableName,
-                    batch.TargetSrid, batch.DirectGuard, cancellationToken);
-                previousType = await ReadImportedGeometryTypeAsync(
-                    connection, transaction!, batch.SchemaName, batch.TableName, cancellationToken);
-                if (previousType is not null)
-                {
-                    await ClearImportedGeometryTypeAsync(
-                        connection, transaction!, batch.SchemaName, batch.TableName, cancellationToken);
-                }
-            }
+            var previousType = batch.DirectGuard is null
+                ? null
+                : await PrepareDirectWriteAsync(transaction!, batch with { Features = GateSurvivors(batch.Features, geometryResults) }, cancellationToken);
             if (useSavepoints)
             {
                 await transaction!.SaveAsync("import_batch_fast", cancellationToken);
@@ -427,6 +418,10 @@ internal sealed partial class StreamingFileImportService
         return (imported, failed);
     }
 
+    // Rows the geometry gate skips are never written, so the checks against the live table ignore them.
+    private static List<IFeature> GateSurvivors(List<IFeature> features, Lazy<WkbGateResult>[] geometryResults)
+        => [.. features.Where((_, index) => !geometryResults[index].Value.Skipped)];
+
     private static string BuildPropertiesJson(IFeature feature)
     {
         if (feature.Attributes is null)
@@ -496,13 +491,12 @@ internal sealed partial class StreamingFileImportService
             throw new InvalidOperationException($"Geometry validation failed: {validationError}");
         }
 
-        // Shared topology validity gate: mirrors the edit paths' GeometryValidationOptions
-        // (Accept/Strict/Repair). Repair uses the managed NetTopologySuite GeometryFixer, which is
-        // also what the geometry.make-valid GP executor uses. This is NOT identical to the edit
-        // path: the edit path repairs via PostGIS ST_MakeValid (GEOS), whereas import repairs via
-        // the GEOS-free NTS GeometryFixer — different engines, so a pathological geometry can yield
-        // different repaired output on the two paths. Fixing here still prevents a self-intersecting
-        // polygon from being stored to later blow up overlay queries with a GEOS TopologyException.
+        // Shared topology validity gate (Accept/Strict/Repair). Repair uses the NetTopologySuite
+        // GeometryFixer, the managed form of the structure rule every bulk door applies (PostGIS
+        // ST_MakeValid with method=structure for migrations and managed copies): each ring is fixed
+        // on its own and holes are cut from the area they lie in, so no area is gained. Edits are
+        // never repaired; they are refused. Fixing here prevents a self-intersecting polygon from
+        // being stored to later blow up overlay queries with a GEOS TopologyException.
         //
         // Only areal geometry (Polygon/MultiPolygon and nested collections) can be topologically
         // invalid, so points/lines skip both the coordinate walk and the expensive IsValid

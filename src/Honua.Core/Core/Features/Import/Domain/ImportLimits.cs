@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FileImport.Domain;
 
@@ -51,6 +52,10 @@ public sealed record ImportLimits
 
     public double MaxArchiveCompressionRatio { get; init; } = 200;
 
+    // Mostly blank attribute tables (ArcGIS writes 254-wide text fields) compress far beyond the ratio
+    // a bomb check allows. Smaller entries are bounded by the entry and total extraction caps instead.
+    public long MinArchiveRatioCheckedBytes { get; init; } = FileSizeConstants.OneHundredMB;
+
     public int MaxArchiveEntries { get; init; } = 10_000;
 
     public int MaxConcurrentBackgroundJobs { get; init; } = 2;
@@ -63,6 +68,11 @@ public sealed record ImportLimits
     public bool FitsInMemoryBoundReader(SupportedFileFormat format, long sizeBytes)
         => format is not (SupportedFileFormat.GeoServicesJson or SupportedFileFormat.Wkb)
             || sizeBytes <= MaxMemoryBytes;
+
+    public string InMemoryLimitMessage(SupportedFileFormat format)
+        => string.Create(
+            CultureInfo.InvariantCulture,
+            $"{format} files are parsed whole in memory and are limited to {MaxMemoryBytes:N0} bytes. Convert the file to GeoJSON, GeoPackage or another streaming format.");
 
     public static ImportLimits Default => new();
 
