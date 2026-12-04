@@ -200,6 +200,7 @@ internal sealed partial class InMemoryImportJobService : IImportJobService, IDis
             }
 
             var result = await _importService.ImportFileAsync(request, progress, cancellationToken);
+            using var closedToCancel = _cancellationTokens.TryRemove(jobId, out var finishingCts) ? finishingCts : null;
 
             if (_jobs.TryGetValue(jobId, out state))
             {

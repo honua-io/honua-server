@@ -224,6 +224,25 @@ public sealed class UniversalImportJobServiceTests
 
     [UnitTest]
     [Operation(Operations.Import)]
+    public async Task CancelJobAsync_OnceTheCompletedReceiptIsVisible_IsRefused()
+    {
+        var progressStore = new CancelOnCompletedStore();
+        var importService = new FakeFileImportService(
+            (_, _, _) => Task.FromResult(ImportResult.CreateSuccess("widgets", SupportedFileFormat.GeoJson, featureCount: 2)));
+        using var jobService = CreateService(importService, progressStore);
+        progressStore.Cancel = jobId => jobService.CancelJobAsync(jobId);
+
+        using var stream = new MemoryStream([0x01]);
+        var jobId = await jobService.QueueImportAsync(
+            new ImportRequest { FileStream = stream, FileName = "widgets.geojson", TableName = "widgets", TargetSrid = 4326 },
+            fileSize: 1);
+
+        (await WaitForTerminalProgressAsync(jobService, jobId)).Status.Should().Be(ImportStatus.Completed);
+        progressStore.CancelAnsweredOnCompletion.Should().BeFalse("the job had already finished when the cancel arrived");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
     public async Task CancelJobAsync_ForUnknownJobId_ReturnsFalse()
     {
         var progressStore = new ComparingInMemoryProgressStore();
@@ -304,6 +323,25 @@ public sealed class UniversalImportJobServiceTests
         }
 
         throw new TimeoutException($"Import job {jobId} did not reach status {status} in time.");
+    }
+
+    // Cancels the job the moment its completed receipt is written, as a caller that just read it would.
+    private sealed class CancelOnCompletedStore : AcceptingInMemoryProgressStore
+    {
+        public Func<string, Task<bool>>? Cancel { get; set; }
+
+        public bool? CancelAnsweredOnCompletion { get; private set; }
+
+        public override async Task<ProgressCompareAndSetResult> TrySetProgressAsync(OperationProgressWrite write, OperationStatus expectedStatus, CancellationToken cancellationToken = default)
+        {
+            var result = await base.TrySetProgressAsync(write, expectedStatus, cancellationToken);
+            if (write.Progress.Status == OperationStatus.Completed && Cancel is { } cancel)
+            {
+                CancelAnsweredOnCompletion = await cancel(write.OperationId);
+            }
+
+            return result;
+        }
     }
 
     private sealed class FakeFileImportService(
