@@ -283,13 +283,16 @@ public static partial class ExactAttributeValues
     }
 
     private static string? FormatUtcInstant(long epochMilliseconds)
+        => ToUtcInstant(epochMilliseconds)?
+            .ToString("yyyy'-'MM'-'dd'T'HH':'mm':'ss'.'fff'Z'", CultureInfo.InvariantCulture);
+
+    public static DateTime? ToUtcInstant(long epochMilliseconds)
         => epochMilliseconds is < MinEpochMilliseconds or > MaxUtcEpochMilliseconds
             ? null
-            : DateTimeOffset.FromUnixTimeMilliseconds(epochMilliseconds).UtcDateTime
-                .ToString("yyyy'-'MM'-'dd'T'HH':'mm':'ss'.'fff'Z'", CultureInfo.InvariantCulture);
+            : DateTimeOffset.FromUnixTimeMilliseconds(epochMilliseconds).UtcDateTime;
 
-    private const long MinEpochMilliseconds = -62_135_596_800_000;
-    private const long MaxUtcEpochMilliseconds = 253_402_300_799_999;
+    public const long MinEpochMilliseconds = -62_135_596_800_000;
+    public const long MaxUtcEpochMilliseconds = 253_402_300_799_999;
 
     private static double ParseInvariantDouble(string? text)
         => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)

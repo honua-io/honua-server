@@ -222,6 +222,8 @@ internal readonly struct StepInputReader(IReadOnlyDictionary<string, string> par
     public string GetOrDefault(string name, string defaultValue)
         => TryGet(name, out var value) ? value! : defaultValue;
 
+    public int? OptionalSrid(string key) => TryGet(key, out _) ? RequireSrid(key) : null;
+
     public int RequireSrid(string key)
     {
         if (!TryGet(key, out var raw)

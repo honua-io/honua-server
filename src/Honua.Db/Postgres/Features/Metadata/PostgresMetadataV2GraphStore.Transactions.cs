@@ -107,8 +107,7 @@ internal sealed partial class PostgresMetadataV2GraphStore
         var validation = MetadataV2GraphValidator.Validate(repaired);
         return validation.IsValid
             ? repaired
-            : throw new InvalidDataException(
-                $"Metadata v2 graph failed validation: {string.Join("; ", validation.Errors)}");
+            : throw new MetadataV2GraphValidationException(validation.Errors);
     }
 
     // The ETag a writer must have read: the active snapshot's, or before the first save the one

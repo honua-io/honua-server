@@ -191,9 +191,9 @@ public sealed class ImportTableOwnershipTests(PostgresFixture fixture)
             var sink = new PostgresHonuaLayerSink(fixture.DataSource);
             var request = new HonuaLayerSinkRequest(schema, "target", "geometry", 4326,
                 HonuaLayerLoadMode.Append, "append", ["key"]);
-            await sink.LoadAsync(request, [new(wkb, """{"key":"new","value":"appended"}""")], CancellationToken.None);
+            await sink.LoadAsync(request, [new(wkb, 4326, """{"key":"new","value":"appended"}""")], CancellationToken.None);
             await sink.LoadAsync(request with { LoadMode = HonuaLayerLoadMode.Upsert, BatchId = "upsert" },
-                [new(wkb, """{"key":"new","value":"updated"}""")], CancellationToken.None);
+                [new(wkb, 4326, """{"key":"new","value":"updated"}""")], CancellationToken.None);
 
             await using var verify = new NpgsqlCommand($"SELECT string_agg(attributes->>'value', ',' ORDER BY attributes->>'key') FROM \"{schema}\".target", connection);
             Assert.Equal("updated,original,untouched", await verify.ExecuteScalarAsync());
@@ -201,7 +201,7 @@ public sealed class ImportTableOwnershipTests(PostgresFixture fixture)
             Assert.Equal(DBNull.Value, await marker.ExecuteScalarAsync());
 
             var replace = request with { LoadMode = HonuaLayerLoadMode.Replace, BatchId = "replace" };
-            HonuaLayerSinkRow[] replacement = [new(wkb, """{"key":"new","value":"replacement"}""")];
+            HonuaLayerSinkRow[] replacement = [new(wkb, 4326, """{"key":"new","value":"replacement"}""")];
             await Assert.ThrowsAsync<ImportTableOwnershipException>(() => sink.LoadAsync(replace, replacement, CancellationToken.None));
             Assert.Equal("updated,original,untouched", await verify.ExecuteScalarAsync());
             await ExecuteAsync(connection, ImportTableOwnership.MarkSql(schema, "target"));

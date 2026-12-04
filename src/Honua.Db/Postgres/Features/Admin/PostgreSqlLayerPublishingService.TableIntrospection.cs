@@ -90,9 +90,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
     }
 
     private async Task<TableInfo?> ResolveTableInfoForValidationAsync(
-        NpgsqlConnection connection, string schema, string table, CancellationToken cancellationToken,
-        NpgsqlTransaction? transaction = null)
+        NpgsqlConnection connection, PostGisTableLookup lookup, CancellationToken cancellationToken)
     {
+        var schema = lookup.Schema;
+        var table = lookup.Table;
         if (!CommittedSinkSchemaGate.Allows(_schemaConfiguration, _schemaContext?.CurrentSchema, schema))
         {
             return null;
@@ -102,13 +103,15 @@ internal sealed partial class PostgreSqlLayerPublishingService
             if (_tableDiscoveryService is PostgreSqlTableDiscoveryService postgresDiscovery)
             {
                 return await postgresDiscovery.DiscoverPostGisTableAsync(
-                    connection, schema, table, cancellationToken, transaction).ConfigureAwait(false)
+                    connection, lookup, cancellationToken).ConfigureAwait(false)
                     ?? await postgresDiscovery.DiscoverNonSpatialTableAsync(
-                        connection, schema, table, transaction, cancellationToken).ConfigureAwait(false);
+                        connection, schema, table, lookup.Transaction, cancellationToken).ConfigureAwait(false);
             }
             var tables = await _tableDiscoveryService.DiscoverPostGisTablesAsync(connection, cancellationToken).ConfigureAwait(false);
             return tables.FirstOrDefault(candidate => candidate.Schema.Equals(schema, StringComparison.OrdinalIgnoreCase) &&
-                candidate.Table.Equals(table, StringComparison.OrdinalIgnoreCase))
+                candidate.Table.Equals(table, StringComparison.OrdinalIgnoreCase) &&
+                (string.IsNullOrWhiteSpace(lookup.GeometryColumn) ||
+                 string.Equals(candidate.GeometryColumn, lookup.GeometryColumn.Trim(), StringComparison.OrdinalIgnoreCase)))
                 ?? await _tableDiscoveryService.DiscoverNonSpatialTableAsync(connection, schema, table, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))

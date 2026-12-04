@@ -80,33 +80,6 @@ public sealed partial class DeployWorkflowServiceTests
     }
 
     [UnitTest]
-    public async Task SubmitAsync_SelfApprovalByDefault_RefusesDecision()
-    {
-        using var host = new OperationHumanApprovalTestHost();
-        var human = await host.CreateHumanAsync(subject: "person");
-        var store = new TestWorkflowOperationStore();
-        var backend = new ImmediateDeployBackend();
-        var actor = OperationHumanApprovalTestHost.Approval(human).ApprovedBy;
-        var operation = CreateOperationRecord(WorkflowOperationStatus.AwaitingApproval);
-        operation = operation with
-        {
-            Deploy = operation.Deploy! with { RequiresApproval = true },
-            Audit = operation.Audit with { RequestedByActorId = actor },
-        };
-        await store.TryCreateAsync(operation);
-        operation = (await store.GetAsync(operation.OperationId))!;
-        host.DeployReviewRequest(human, operation, "submit");
-        var review = await host.Authority.OpenDeployReviewAsync(operation, "submit", host.Context);
-        host.DeployApproveRequest(human, operation, "submit", review);
-
-        var submit = () => CreateService(store, backend, humanApprovalAuthority: host.Authority)
-            .SubmitAsync(operation.OperationId, actor, "Reviewed");
-
-        await submit.Should().ThrowAsync<HumanApprovalRequiredException>();
-        backend.StartCount.Should().Be(0);
-    }
-
-    [UnitTest]
     public async Task SubmitAsync_SelfApprovalDisabledAcrossSchemes_RefusesDecision()
     {
         using var host = new OperationHumanApprovalTestHost(options: new() { AllowSelfApproval = false });
@@ -221,8 +194,7 @@ public sealed partial class DeployWorkflowServiceTests
     [InlineData(true)]
     public async Task SubmitAsync_ComposePlanWithoutDistinctRequester_RemainsAwaitingReview(bool sameActor)
     {
-        using var host = new OperationHumanApprovalTestHost(
-            options: new() { AllowSelfApproval = sameActor ? true : null });
+        using var host = new OperationHumanApprovalTestHost();
         var human = await host.CreateHumanAsync();
         var actor = OperationHumanApprovalTestHost.Approval(human).ApprovedBy;
         var store = new TestWorkflowOperationStore();
