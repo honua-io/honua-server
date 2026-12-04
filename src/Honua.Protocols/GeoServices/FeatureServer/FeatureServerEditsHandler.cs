@@ -2033,13 +2033,18 @@ internal sealed partial class FeatureServerEditsHandler(
             useGlobalIds,
             existingFeature?.Attributes);
 
-        // Shared FeatureEditGate row checks: vertex dimensions, and the effective merged attribute
-        // row (existing values + this edit) against the resource's restrictive contingent-value groups.
+        // Shared FeatureEditGate row checks: z on a z-enabled layer when the edit sends geometry, vertex
+        // dimensions, and the effective merged attribute row (existing values + this edit) against the
+        // resource's restrictive contingent-value groups.
         var edited = Feature.Create(objectId, geometry, attributes.ToImmutable());
         var rowBatch = editEvent == AttributeRuleEditEvent.Insert
             ? FeatureEditBatch.Create(creates: [edited])
             : FeatureEditBatch.Create(updates: [edited]);
-        var rowRejections = FeatureEditGate.ValidateVertexDimensions(rowBatch)
+        IReadOnlyList<FeatureEditHookRejection> dimensionRejections = feature.Geometry is null
+            ? []
+            : FeatureEditGate.ValidateGeometryDimensions(resource, rowBatch);
+        var rowRejections = dimensionRejections
+            .Concat(FeatureEditGate.ValidateVertexDimensions(rowBatch))
             .Concat(FeatureEditGate.ValidateContingentValues(resource, rowBatch))
             .ToList();
         if (rowRejections.Count > 0)
