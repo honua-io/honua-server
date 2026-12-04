@@ -624,8 +624,7 @@ internal static partial class FeatureServerEndpoints
                 return false;
             }
 
-            requestedLayerIds ??= [];
-            requestedLayerIds.Add(layerId);
+            requestedLayerIds = [layerId];
         }
 
         if (TryGetValue(values, "layers", out var layersRaw) && !StringValues.IsNullOrEmpty(layersRaw))
