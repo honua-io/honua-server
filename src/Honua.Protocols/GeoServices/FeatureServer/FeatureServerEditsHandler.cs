@@ -1776,8 +1776,7 @@ internal sealed partial class FeatureServerEditsHandler(
         }
 
         return objectIdField.Equals(ReadStringOption(storageBinding, "primaryKeyColumn"), StringComparison.OrdinalIgnoreCase)
-            || (ReadStringOption(storageBinding, "attributesColumn") is not null
-                && objectIdField.Equals(resource.FindDeclaredIntegerPrimaryIdField()?.Name, StringComparison.OrdinalIgnoreCase));
+            || objectIdField.Equals(storageBinding.FindDocumentStoreKeyField(resource)?.Name, StringComparison.OrdinalIgnoreCase);
     }
 
     private static string? ReadStringOption(MetadataV2StorageBinding binding, string name)

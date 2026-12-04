@@ -15,7 +15,10 @@ public enum IdentityLayerStorage
     ManagedStore,
 }
 
-internal sealed record IdentityLayer(int LayerId, string FeatureServer, string IdField, IReadOnlyList<string> Warnings);
+internal sealed record IdentityLayer(int LayerId, string FeatureServer, string IdField)
+{
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+}
 
 // Reads and writes one published layer on every protocol and reports the public id each one returns.
 internal sealed class IdentityLayerClient(HttpClient client, IdentityLayer layer)

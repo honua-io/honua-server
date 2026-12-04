@@ -517,7 +517,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         {
             NativeAttributes = session.NativeAttributes,
             AttributesReader = new FeatureAttributeReadContext(),
-            DistanceOrdinal = ResolveDistanceOrdinal(reader, session.NativeAttributes)
+            DistanceOrdinal = ResolveDistanceOrdinal(reader, session.NativeAttributes),
+            IsDistinctRow = session.ReadsDistinctRows
         };
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -583,7 +584,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             {
                 NativeAttributes = session.NativeAttributes,
                 AttributesReader = new FeatureAttributeReadContext(),
-                DistanceOrdinal = ResolveDistanceOrdinal(reader, session.NativeAttributes)
+                DistanceOrdinal = ResolveDistanceOrdinal(reader, session.NativeAttributes),
+                IsDistinctRow = session.ReadsDistinctRows
             };
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
@@ -1708,6 +1710,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         public NativeAttributeDecoder? NativeAttributes { get; init; }
         public required FeatureAttributeReadContext AttributesReader { get; init; }
         public int? DistanceOrdinal { get; init; }
+
+        // A distinct row aggregates many features: it has no key of its own, only the values it projects.
+        public bool IsDistinctRow { get; init; }
     }
 
     private Feature ReadFeature(NpgsqlDataReader reader, MappedFeatureRowContext context)
@@ -1729,7 +1734,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                 attributesDictionary[FieldNames.ObjectId] = id;
             }
 
-            if (_documentStorePrimaryIdName is not null)
+            if (_documentStorePrimaryIdName is not null && !context.IsDistinctRow)
             {
                 attributesDictionary[_documentStorePrimaryIdName] = id;
             }

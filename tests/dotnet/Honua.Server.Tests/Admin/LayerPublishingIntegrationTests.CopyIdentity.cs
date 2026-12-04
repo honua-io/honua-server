@@ -204,6 +204,9 @@ public sealed partial class LayerPublishingIntegrationTests
             ? reported.EnumerateArray().Select(static warning => warning.GetString()!).ToArray()
             : [];
         return new IdentityLayerClient(_client, new IdentityLayer(
-            _layerId.Value, $"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}", editableCopy ? "id" : "objectid", warnings));
+            _layerId.Value, $"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}", editableCopy ? "id" : "objectid")
+        {
+            Warnings = warnings
+        });
     }
 }

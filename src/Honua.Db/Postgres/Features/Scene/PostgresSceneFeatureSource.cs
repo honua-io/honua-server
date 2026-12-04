@@ -27,6 +27,7 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
     private readonly ILogger<PostgresSceneFeatureSource> _logger;
     private readonly IFilterExpressionService? _filterExpressionService;
     private SqlFragment? _boundPermanentFilter;
+    private string? _documentStoreKeyField;
 
     public PostgresSceneFeatureSource(
         IPrimaryDatabaseConnectionProvider connectionProvider,
@@ -39,13 +40,14 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
     }
 
     public async IAsyncEnumerable<SceneFeature> StreamAsync(
-        MetadataV2Object resource,
-        int storageLayerId,
+        SceneSourceLayer layer,
         IReadOnlyList<string> includeAttributes,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(resource);
+        ArgumentNullException.ThrowIfNull(layer);
         ArgumentNullException.ThrowIfNull(includeAttributes);
+        var resource = layer.Resource;
+        _documentStoreKeyField = layer.StorageBinding.FindDocumentStoreKeyField(resource)?.Name;
 
         // Align with the canonical Postgres feature storage contract: every
         // Honua feature lives in the shared `features` table (objectid PK,
@@ -94,7 +96,7 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
             // treat a partial feature list as complete.
             cancellationToken.ThrowIfCancellationRequested();
 
-            var batch = await ReadBatchAsync(sql, storageLayerId, lastKey, attributeFields, cancellationToken).ConfigureAwait(false);
+            var batch = await ReadBatchAsync(sql, layer.StorageLayerId, lastKey, attributeFields, cancellationToken).ConfigureAwait(false);
             if (batch.Count == 0)
             {
                 break;
@@ -193,18 +195,6 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
                 for (var i = 0; i < attributeFields.Count; i++)
                 {
                     var fieldName = attributeFields[i].Name;
-                    if (IsObjectIdAlias(fieldName) || attributeFields[i].IsDeclaredIntegerPrimaryId())
-                    {
-                        // The shared features table stores the row identifier in
-                        // the objectid column, NOT in the attributes JSONB bag.
-                        // Reading attributes ->> 'objectid' returns null whenever
-                        // the JSONB does not duplicate the PK, which silently
-                        // wrote 0 into the GLB metadata column for identify
-                        // workflows. Project from the primary key so the
-                        // generated metadata always carries the source row id.
-                        attributes[fieldName] = pk;
-                        continue;
-                    }
 
                     // attributes ->> @field returns TEXT; the GLB writer's
                     // ToInt32/ToInt64/ToFloat coercions parse string values
@@ -212,7 +202,12 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
                     // raw JSON text through is enough to round-trip integer,
                     // float, and string columns from the JSONB store.
                     var raw = reader.IsDBNull(2 + i) ? null : reader.GetValue(2 + i);
-                    attributes[fieldName] = raw;
+
+                    // A document store keeps its public id as the row key, and an object id the
+                    // attributes do not carry is the row key too, so identify resolves the picked row.
+                    attributes[fieldName] = fieldName == _documentStoreKeyField || (raw is null && IsObjectIdAlias(fieldName))
+                        ? pk
+                        : raw;
                 }
 
                 results.Add(new SceneFeature
