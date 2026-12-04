@@ -83,7 +83,7 @@ public sealed partial class ImportTypedColumnTests
         var upserted = await target.LoadAsync(ImportLoadMode.Upsert, "next.geojson", pointAndBowtie);
 
         upserted.Success.Should().BeTrue(upserted.ErrorMessage);
-        upserted.FailedFeatures.Should().Be(1, "only the invalid polygon is skipped");
+        upserted.FeatureCount.Should().Be(1, "only the invalid polygon is skipped");
         (await ScalarAsync(target, "SELECT string_agg(name, ',' ORDER BY name) FROM {0}")).Should().Be("base-1,base-2,base-3");
     }
 
