@@ -20,7 +20,7 @@ namespace Honua.Server.Tests.Features.FeatureStore;
 
 [Collection("Database")]
 [Protocol(TestProtocols.TestQuality)]
-public sealed partial class BranchVersioningIntegrationTests : IAsyncLifetime
+public sealed partial class BranchVersioningIntegrationTests : IClassFixture<PrivateDatabaseFixtureAdapter>, IAsyncLifetime
 {
     private const int PointsLayerId = 91001;
     private static readonly GeometryFactory _geometryFactory = new(new PrecisionModel(), 4326);
@@ -28,10 +28,10 @@ public sealed partial class BranchVersioningIntegrationTests : IAsyncLifetime
     private static readonly string[] _expectedDefaultNames = ["Original-1", "Original-2"];
     private static readonly string[] _expectedVersionedNames = ["Branch-New", "Branch-Updated"];
 
-    private readonly DatabaseFixtureAdapter _fixture;
+    private readonly PrivateDatabaseFixtureAdapter _fixture;
     private readonly string _schema;
 
-    public BranchVersioningIntegrationTests(DatabaseFixtureAdapter fixture)
+    public BranchVersioningIntegrationTests(PrivateDatabaseFixtureAdapter fixture)
     {
         _fixture = fixture;
         _schema = $"test_bv_{Guid.NewGuid():N}";

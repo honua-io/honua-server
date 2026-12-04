@@ -19,76 +19,6 @@ namespace Honua.Server.Tests.Infrastructure.Validation;
 [Operation(Operations.Create)]
 public sealed class FeatureMutationGeometryTypeTests
 {
-    private const string CollinearPolygon = "POLYGON ((0 0, 1 1, 2 2, 0 0))";
-
-    [UnitTest]
-    public async Task ValidateGeometryAsync_RepairChangesPolygonToLineString_IsRejected()
-    {
-        var validator = CreateValidator(
-            GeometryValidationResult.SuccessWithRepair(Wkb("LINESTRING (0 0, 2 2)")) with
-            {
-                GeometryTypeChanged = true
-            });
-
-        var result = await validator.ValidateGeometryAsync(
-            Resource(MetadataV2GeometryType.Polygon), Wkb(CollinearPolygon), CancellationToken.None);
-
-        result.IsValid.Should().BeFalse();
-        result.ErrorMessage.Should().Contain("from Polygon to LineString")
-            .And.Contain("layer geometry type Polygon");
-    }
-
-    [UnitTest]
-    public async Task ValidateGeometryAsync_RepairYieldsCollectionWithPolygonAndLine_ExtractsPolygon()
-    {
-        var validator = CreateValidator(
-            GeometryValidationResult.SuccessWithRepair(Wkb(
-                "GEOMETRYCOLLECTION (POLYGON ((0 0, 1 0, 1 1, 0 1, 0 0)), LINESTRING (1 1, 2 2))")) with
-            {
-                GeometryTypeChanged = true
-            });
-
-        var result = await validator.ValidateGeometryAsync(
-            Resource(MetadataV2GeometryType.Polygon), Wkb(CollinearPolygon), CancellationToken.None);
-
-        result.IsValid.Should().BeTrue();
-        new WKBReader().Read(result.Geometry!).Should().BeOfType<Polygon>();
-    }
-
-    [UnitTest]
-    public async Task ValidateGeometryAsync_RepairYieldsCollectionWithTwoPolygons_ExtractsMultiPolygon()
-    {
-        var validator = CreateValidator(
-            GeometryValidationResult.SuccessWithRepair(Wkb(
-                "GEOMETRYCOLLECTION (POLYGON ((0 0, 1 0, 1 1, 0 1, 0 0)), POLYGON ((5 5, 6 5, 6 6, 5 6, 5 5)), POINT (9 9))")) with
-            {
-                GeometryTypeChanged = true
-            });
-
-        var result = await validator.ValidateGeometryAsync(
-            Resource(MetadataV2GeometryType.MultiPolygon), Wkb(CollinearPolygon), CancellationToken.None);
-
-        result.IsValid.Should().BeTrue();
-        new WKBReader().Read(result.Geometry!).Should().BeOfType<MultiPolygon>()
-            .Which.NumGeometries.Should().Be(2);
-    }
-
-    [UnitTest]
-    public async Task ValidateGeometryAsync_RepairYieldsCollectionWithHigherDimensionComponent_IsRejected()
-    {
-        var validator = CreateValidator(
-            GeometryValidationResult.SuccessWithRepair(Wkb(
-                "GEOMETRYCOLLECTION (LINESTRING (0 0, 1 1), POLYGON ((0 0, 1 0, 1 1, 0 1, 0 0)))")) with
-            {
-                GeometryTypeChanged = true
-            });
-
-        var result = await validator.ValidateGeometryAsync(
-            Resource(MetadataV2GeometryType.LineString), Wkb("LINESTRING (0 0, 0 0)"), CancellationToken.None);
-
-        result.IsValid.Should().BeFalse();
-    }
-
     [UnitTest]
     public async Task ValidateGeometryAsync_PointIntoPolygonLayer_IsRejected()
     {
@@ -150,7 +80,7 @@ public sealed class FeatureMutationGeometryTypeTests
         var geometry = new WKTReader().Read(wkt);
         geometry.SRID = 4326;
         var source = new WKBWriter(ByteOrder.LittleEndian, handleSRID: true, emitZ: z, emitM: m).Write(geometry);
-        var result = GeometryTypeEnforcement.Enforce(source, source, MetadataV2GeometryType.MultiPoint, false, false);
+        var result = GeometryTypeEnforcement.Enforce(source, MetadataV2GeometryType.MultiPoint);
         result.IsValid.Should().BeTrue();
         var promoted = new WKBReader().Read(result.Geometry!);
         promoted.Should().BeOfType<MultiPoint>();

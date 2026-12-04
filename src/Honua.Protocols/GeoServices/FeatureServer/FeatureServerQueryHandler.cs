@@ -549,39 +549,16 @@ internal sealed partial class FeatureServerQueryHandler(
                 JsonTypeInfo<T> typeInfo,
                 string contentType)
             {
-                var currentCacheKey = GetCacheKey();
-                if (currentCacheKey is null)
-                {
-                    // f=pjson is JSON with indentation; re-indent the serialized payload rather
-                    // than returning the compact Results.Json so pjson is not byte-identical to
-                    // json.
-                    if (prettyJson)
-                    {
-                        var prettyPayload = JsonReindenter.ToIndentedUtf8Bytes(
-                            JsonSerializer.SerializeToUtf8Bytes(response, typeInfo));
-                        return Results.Bytes(prettyPayload, contentType);
-                    }
-
-                    return Results.Json(response, typeInfo, contentType: contentType);
-                }
-
+                // Serialize before the response begins: a value the serializer refuses then fails
+                // here, inside the handler's error mapping, instead of leaving a partial body that
+                // an error object would be appended to.
                 var payload = JsonSerializer.SerializeToUtf8Bytes(response, typeInfo);
                 if (prettyJson)
                 {
                     payload = JsonReindenter.ToIndentedUtf8Bytes(payload);
                 }
 
-                // Re-check admission at store time. Only headers already written on the
-                // response are visible; a later middleware that sets Cache-Control is
-                // not part of this check. Admission still requires an empty principal.
-                if (!ResponseCacheUtilities.ShouldCache(context, _cacheOptions))
-                {
-                    return Results.Bytes(payload, contentType);
-                }
-
-                var cachedResponse = ResponseCacheUtilities.CreateCachedResponse(payload, contentType, _etagService);
-                await _responseCache.SetAsync(currentCacheKey, cachedResponse, cacheTtl, cancellationToken);
-                return ResponseCacheUtilities.CreateResultFromCachedResponse(context, cachedResponse, _etagService);
+                return await CreateCachedBytesResultAsync(payload, contentType);
             }
 
             async Task<IResult> CreateCachedBytesResultAsync(byte[] payload, string contentType)

@@ -267,6 +267,8 @@ public sealed class PublishedLayerSummary
     public string? StorageMode { get; init; }
 
     public IReadOnlyList<string>? Capabilities { get; init; }
+
+    public IReadOnlyList<string>? Warnings { get; init; }
 }
 
 public sealed class LayerExtentRefreshResult

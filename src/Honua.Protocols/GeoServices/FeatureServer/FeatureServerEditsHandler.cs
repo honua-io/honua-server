@@ -603,7 +603,8 @@ internal sealed partial class FeatureServerEditsHandler(
             UpdateResults = request.Updates is { Length: > 0 } ? new EditResult?[request.Updates.Length] : null,
             DeleteResults = request.Deletes is { Length: > 0 } ? new EditResult?[request.Deletes.Length] : null,
             RequiresOwnerGuards = OwnerEditPolicyFieldAccess.RequiresStoredOwner(resource.OwnerEditPolicy, principal),
-            LockScope = target.LockScope
+            LockScope = target.LockScope,
+            ObjectIdsAreStorageKeys = ObjectIdsResolveAsStorageKeys(target)
         };
 
         await ProcessAddOperationsAsync(request, context, resource, principal, cancellationToken);
@@ -877,7 +878,6 @@ internal sealed partial class FeatureServerEditsHandler(
         var storageLayerId = target.StorageLayerId;
         var principal = target.Principal;
         var versionContext = target.VersionContext;
-        var storageBinding = target.StorageBinding;
         if (request.Deletes == null)
             return;
 
@@ -904,8 +904,7 @@ internal sealed partial class FeatureServerEditsHandler(
                 .Where(static precondition => precondition.ExpectedRowAbsent)
                 .Select(static precondition => precondition.ObjectId)
                 .ToHashSet();
-        var usesInternalObjectIds = ShouldUseInternalObjectIdFastPath(resource) ||
-            HasConfirmedStorageObjectId(resource, storageBinding);
+        var usesInternalObjectIds = ObjectIdsResolveAsStorageKeys(target);
         var ownerSnapshots = await ReadOwnerSnapshotsAsync(
             resource,
             storageLayerId,
@@ -1579,6 +1578,7 @@ internal sealed partial class FeatureServerEditsHandler(
     internal sealed class EditOperationContext
     {
         public bool RequiresOwnerGuards { get; init; }
+        public bool ObjectIdsAreStorageKeys { get; init; }
         public Dictionary<long, OwnerEditGuard> OwnerGuards { get; } = new();
         public EditResult?[]? AddResults { get; init; }
         public EditResult?[]? UpdateResults { get; init; }
@@ -1679,22 +1679,8 @@ internal sealed partial class FeatureServerEditsHandler(
 
         if (ShouldUseInternalObjectIdFastPath(resource))
         {
-            var fastPathResult = await _featureReader.QueryAsync(
-                storageLayerId,
-                new FeatureQuery
-                {
-                    ObjectIds = objectIds.ToImmutableArray(),
-                    Limit = objectIds.Count,
-                    VersionContext = versionContext is { IsDefault: false } ? versionContext : null
-                },
-                cancellationToken).ConfigureAwait(false);
-
-            foreach (var feature in fastPathResult.Items)
-            {
-                resolved[feature.Id] = feature;
-            }
-
-            return resolved;
+            return await ResolveFeaturesByStorageKeysAsync(
+                new StorageKeyLookup(storageLayerId, slotObjectIds, versionContext), cancellationToken).ConfigureAwait(false);
         }
 
         var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdField(resource);
@@ -1741,19 +1727,60 @@ internal sealed partial class FeatureServerEditsHandler(
         return resolved;
     }
 
+    private readonly record struct StorageKeyLookup(int StorageLayerId, long?[] SlotObjectIds, VersionContext? VersionContext);
+
+    // The read is RLS-enforced, so a key missing from the result is absent or hidden from the caller.
+    private async Task<IReadOnlyDictionary<long, Feature>> ResolveFeaturesByStorageKeysAsync(
+        StorageKeyLookup lookup, CancellationToken cancellationToken)
+    {
+        var objectIds = lookup.SlotObjectIds.OfType<long>().Distinct().ToImmutableArray();
+        var resolved = new Dictionary<long, Feature>(objectIds.Length);
+        if (objectIds.IsEmpty)
+        {
+            return resolved;
+        }
+
+        var result = await _featureReader.QueryAsync(
+            lookup.StorageLayerId,
+            new FeatureQuery
+            {
+                ObjectIds = objectIds,
+                Limit = objectIds.Length,
+                VersionContext = lookup.VersionContext is { IsDefault: false } ? lookup.VersionContext : null
+            },
+            cancellationToken).ConfigureAwait(false);
+        foreach (var feature in result.Items)
+        {
+            resolved[feature.Id] = feature;
+        }
+
+        return resolved;
+    }
+
+    private static bool ObjectIdsResolveAsStorageKeys(EditTarget target)
+        => ShouldUseInternalObjectIdFastPath(target.Resource) || HasConfirmedStorageObjectId(target.Resource, target.StorageBinding);
+
     // A declared objectid may be a source attribute with a separate storage key.
     private static bool ShouldUseInternalObjectIdFastPath(MetadataV2Object resource)
         => GeoServicesObjectIdFieldResolver.ResolveObjectIdField(resource) is null;
 
+    // The binding confirms the object id is the storage key when its key column has the object id's name,
+    // or when it keeps attributes in a document, where the declared integer primary id is the row key.
     private static bool HasConfirmedStorageObjectId(
         MetadataV2Object resource, MetadataV2StorageBinding? storageBinding)
-        => storageBinding is { StorageType: MetadataV2StorageType.RelationalTable } &&
-            storageBinding.Options.TryGetValue("primaryKeyColumn", out var primaryKey) &&
-            primaryKey.ValueKind == JsonValueKind.String &&
-            string.Equals(
-                GeoServicesObjectIdFieldResolver.ResolveObjectIdField(resource)?.Name,
-                primaryKey.GetString(),
-                StringComparison.OrdinalIgnoreCase);
+    {
+        var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdField(resource)?.Name;
+        if (objectIdField is null || storageBinding is not { StorageType: MetadataV2StorageType.RelationalTable })
+        {
+            return false;
+        }
+
+        return objectIdField.Equals(ReadStringOption(storageBinding, "primaryKeyColumn"), StringComparison.OrdinalIgnoreCase)
+            || objectIdField.Equals(storageBinding.FindDocumentStoreKeyField(resource)?.Name, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? ReadStringOption(MetadataV2StorageBinding binding, string name)
+        => binding.Options.TryGetValue(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
     internal async Task<Feature> BuildFeatureFromGeoServicesAsync(
         GeoServicesFeature feature,

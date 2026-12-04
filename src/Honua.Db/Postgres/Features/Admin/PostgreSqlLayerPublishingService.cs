@@ -447,10 +447,10 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 : BuildLayerFields(selectedColumns, primaryKeyColumn!, geometryColumn, request.FieldDomains),
             selectedColumns,
             PublishFieldTypePolicy.ForPublish(request, primaryKeyColumn?.Name));
-        if (!isManagedStore || request.CreateEditableCopy)
-        {
-            fields = WithExpressibleFieldNames(fields, primaryKeyColumn!.Name);
-        }
+        var publishedNames = !isManagedStore || request.CreateEditableCopy
+            ? WithPublishableFieldNames(fields, primaryKeyColumn!.Name, ReservedNamesFor(request, primaryKeyColumn.Name))
+            : null;
+        fields = publishedNames?.Fields ?? fields;
         var snapshotAttributes = SnapshotAttributesFor(
             isManagedStore && !request.CreateEditableCopy
                 ? SelectManagedAttributeColumns(selectedColumns, primaryKeyColumn, geometryColumn)
@@ -458,7 +458,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             fields);
 
         var managedSchema = request.CreateEditableCopy
-            ? await ValidateManagedCopyTargetAsync(connection, fields, managedCopyTarget!, cancellationToken).ConfigureAwait(false)
+            ? await ValidateManagedCopyTargetAsync(connection, managedCopyTarget!, cancellationToken).ConfigureAwait(false)
             : null;
         if (request.CreateEditableCopy)
         {
@@ -655,12 +655,17 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                     ServiceName = serviceName,
                     MetadataRevision = metadataMutation?.PersistedGraph.Revision,
                     StorageMode = storage.IsManagedStore ? ManagedStorageModeName : SourceStorageModeName,
-                    Capabilities = publicationCapabilities
+                    Capabilities = publicationCapabilities,
+                    Warnings = publishedNames?.Warnings is { Count: > 0 } warnings ? warnings : null
                 };
             }
             catch (MetadataV2GraphConcurrencyException) when (request.ExpectedMetadataRevision is not null)
             {
                 throw LayerPublicationBaseChanged.Create();
+            }
+            catch (PostgresException ex) when (AntipodalEdgeRefusal.Matches(ex))
+            {
+                throw AntipodalEdgeRefusal.Create();
             }
             catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.SerializationFailure
                 && attempt < MetadataGraphConflictAttempts)
@@ -874,7 +879,8 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             Source = new PostGisTableLookup { Schema = schema, Table = table, GeometryColumn = geometryColumn },
             TableInfo = tableInfo,
             Request = request,
-            Checks = checks
+            Checks = checks,
+            PrimaryKeyName = primaryKeyName
         };
         await AddSourceKeyCheckAsync(inspection, primaryKeyName, cancellationToken).ConfigureAwait(false);
         var serviceSrid = await ResolveExistingServiceSridAsync(connection, serviceName, cancellationToken)

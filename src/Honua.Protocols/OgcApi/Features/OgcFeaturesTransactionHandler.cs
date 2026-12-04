@@ -1470,9 +1470,15 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         return withPublicId with
         {
             Id = null,
-            Properties = UpdateEchoes.Omit(resource, withPublicId.Properties, stored.Attributes),
+            Properties = UpdateEchoes.Omit(resource, withPublicId.Properties, StoredValuesWithPublicId(stored, resource)),
         };
     }
+
+    // A row that keeps its public id as its key rather than as an attribute still has that id to echo.
+    private static ImmutableDictionary<string, object?> StoredValuesWithPublicId(Feature stored, MetadataV2Object resource)
+        => OgcFeatureIdentifierResolver.ResolveWritablePublicIdField(resource) is { } field && !stored.Attributes.ContainsKey(field.Name)
+            ? stored.Attributes.SetItem(field.Name, stored.Id)
+            : stored.Attributes;
 
     private static GeoJsonFeature EnsureFeaturePublicId(
         GeoJsonFeature feature,
