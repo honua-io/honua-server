@@ -67,19 +67,10 @@ internal static partial class ExportEndpoints
         // active, licensed plugin-contributed output format (ADR-0067) are accepted.
         var builtInFormat = BuiltInExportFormats.Resolve(format);
         var isBuiltInFormat = builtInFormat.HasValue;
-        var pluginFormatResolved = !isBuiltInFormat
-            && !string.IsNullOrEmpty(format)
-            && pluginFormats.TryGetFormat(format, out _);
-        if (string.IsNullOrEmpty(format) || (!isBuiltInFormat && !pluginFormatResolved))
+        if (string.IsNullOrEmpty(format) || (!isBuiltInFormat && !pluginFormats.TryGetFormat(format, out _)))
         {
             ExportLog.FormatValidationFailed(logger, format ?? "(empty)");
-            var advertised = pluginFormats.AdvertisedFormats.Count > 0
-                ? ", " + string.Join(", ", pluginFormats.AdvertisedFormats.Select(f => f.FormatId))
-                : string.Empty;
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                StatusCodes.Status400BadRequest,
-                ProblemDetailsHelpers.GetTitle(StatusCodes.Status400BadRequest),
-                $"Invalid export format '{format}'. Valid formats: csv, shapefile, gpkg, geoparquet{advertised}");
+            return InvalidRequest(DescribeInvalidFormat(format, pluginFormats));
         }
 
         // Validate service + layer against the Metadata v2 graph.
@@ -162,6 +153,12 @@ internal static partial class ExportEndpoints
         }
 
         var query = ApplyOutputFieldProjection(countQuery, selectedFields, outFields);
+        if (await ExportLayerReader.ResolveReadersAsync(httpContext, triple, new(featureReader, streamingStore)) is not { } readers)
+        {
+            return InvalidRequest(ExportLayerReader.UnsupportedProviderMessage);
+        }
+
+        (featureReader, streamingStore) = readers;
         var count = await CountFeaturesAsync(featureReader,
             new(storageLayerId, countQuery, cancellationToken)
             {
@@ -208,6 +205,7 @@ internal static partial class ExportEndpoints
                 query, selectedFields, outputSrid, count, geometryType, submitter)
             {
                 ServiceLayerIndex = serviceLayerIndex,
+                StorageBindingId = ExportLayerReader.ResolveStorageBindingId(triple),
                 GeoParquetSpatial = builtInFormat == BuiltInExportFormat.GeoParquet ? resource.Spatial : null
             };
 
@@ -251,10 +249,11 @@ internal static partial class ExportEndpoints
         }
 
         // Sync path — stream directly
-        var features = streamingStore.StreamFeaturesAsync(storageLayerId, query, cancellationToken);
-
         try
         {
+            await using var features = await ExportFeatureStream.ReadFirstRowAsync(
+                streamingStore.StreamFeaturesAsync(storageLayerId, query, cancellationToken), cancellationToken).ConfigureAwait(false);
+
             // CSV is dispatched through the IFeatureOutputFormat contract: the built-in
             // CsvOutputFormat implements the same seam a plugin format does, keeping the extension
             // point load-bearing. Shapefile/GeoPackage keep their bespoke (CRS/.prj, temp-file)
@@ -307,6 +306,20 @@ internal static partial class ExportEndpoints
             HonuaTelemetry.CategorizeLatency(activity, sw.Elapsed.TotalMilliseconds);
             throw;
         }
+    }
+
+    private static IResult InvalidRequest(string detail)
+        => ProblemDetailsHelpers.CreateAdminProblem(
+            StatusCodes.Status400BadRequest,
+            ProblemDetailsHelpers.GetTitle(StatusCodes.Status400BadRequest),
+            detail);
+
+    private static string DescribeInvalidFormat(string? format, IFeatureOutputFormatRegistry pluginFormats)
+    {
+        var advertised = pluginFormats.AdvertisedFormats.Count > 0
+            ? ", " + string.Join(", ", pluginFormats.AdvertisedFormats.Select(f => f.FormatId))
+            : string.Empty;
+        return $"Invalid export format '{format}'. Valid formats: csv, shapefile, gpkg, geoparquet{advertised}";
     }
 
     private static async Task<IResult> WriteFeatureFormatResponseAsync(
@@ -696,5 +709,6 @@ internal sealed record ExportJob(
     JobSecurityContext? Submitter = null)
 {
     public required int ServiceLayerIndex { get; init; }
+    public string? StorageBindingId { get; init; }
     public MetadataV2ObjectSpatial? GeoParquetSpatial { get; init; }
 }
