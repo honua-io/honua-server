@@ -168,6 +168,27 @@ internal sealed partial class OperationHumanApprovalAuthority(
         };
     }
 
+    // A refused direct deploy or release approval is audited like a refused proposal approval.
+    private async Task<VerifiedHumanDecision> VerifyWorkflowCapabilityAsync(
+        WorkflowApprovalTarget workflow, OperationProposalApprovalContext approval, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await VerifyCapabilityAsync(workflow.Target, approval, cancellationToken).ConfigureAwait(false);
+        }
+        catch (HumanApprovalRequiredException exception)
+        {
+            await OperationApprovalDenialRecorder.RecordAsync(scopes, new()
+            {
+                Subject = OperationApprovalDenialSubject.For(workflow.Operation),
+                Actor = approval.ApprovedBy,
+                Reason = OperationApprovalDenialRecorder.HumanApprovalReason(exception),
+                Decision = OperationApprovalDecision.Approve,
+            }, cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+    }
+
     // The rule is one human yes, so a person may approve what they requested; two-person control is an operator opt-in.
     private bool IsSelfApprovalAllowed()
     {
@@ -318,6 +339,7 @@ internal sealed partial class OperationHumanApprovalAuthority(
     private sealed record HumanApprovalTarget(string Kind, string Id, long Version, string? TenantId,
         string BindingDigest, DateTimeOffset? ExpiresAt, Func<ClaimsPrincipal, bool> PermitsScope,
         string? RequestedBy = null);
+    private sealed record WorkflowApprovalTarget(WorkflowOperationRecord Operation, HumanApprovalTarget Target);
     private sealed record HumanApprovalGrant(DateTimeOffset ExpiresAt, string Capability);
     private sealed record VerifiedHumanDecision
     {
