@@ -111,20 +111,26 @@ internal static class ShapefileExportWriter
         }
     }
 
-    // A value or layout the DBF cannot hold surfaces from the library as an ArgumentException
-    // naming the field and the limit; it is a refusal of this layer, not a bad request.
     private static async Task<int> WriteRowsAsync(
         ShapefileRun run, IAsyncEnumerable<Feature> features, CancellationToken cancellationToken)
     {
+        if (run.GeometryType == ExportGeometryType.None)
+        {
+            return await WriteAttributeTableAsync(run, features, cancellationToken).ConfigureAwait(false);
+        }
+
+        var spool = await SpoolRowsAsync(run, features, cancellationToken).ConfigureAwait(false);
+        return WriteShapes(run, spool, cancellationToken);
+    }
+
+    // The DBF library reports a value or a layout it cannot hold (a number wider than its field,
+    // more than 255 columns) as an ArgumentException naming the field and the limit: that refuses
+    // this layer. Failures reading the source are not wrapped, so they keep their own meaning.
+    private static T RefuseWhatDbfCannotHold<T>(Func<T> write)
+    {
         try
         {
-            if (run.GeometryType == ExportGeometryType.None)
-            {
-                return await WriteAttributeTableAsync(run, features, cancellationToken).ConfigureAwait(false);
-            }
-
-            var spool = await SpoolRowsAsync(run, features, cancellationToken).ConfigureAwait(false);
-            return WriteShapes(run, spool, cancellationToken);
+            return write();
         }
         catch (ArgumentException exception)
         {
@@ -132,16 +138,30 @@ internal static class ShapefileExportWriter
         }
     }
 
+    private static void RefuseWhatDbfCannotHold(Action write)
+        => RefuseWhatDbfCannotHold(() =>
+        {
+            write();
+            return true;
+        });
+
+    private static void WriteDbfRow(ShapefileRun run, DbfWriter dbfWriter, Feature feature)
+        => RefuseWhatDbfCannotHold(() =>
+        {
+            run.RowWriter.SetValues(dbfWriter.Fields, feature.Attributes);
+            dbfWriter.Write();
+        });
+
     // A layer without geometry is exported as its attribute table alone.
     private static async Task<int> WriteAttributeTableAsync(
         ShapefileRun run, IAsyncEnumerable<Feature> features, CancellationToken cancellationToken)
     {
         var writtenCount = 0;
-        using var dbfWriter = new DbfWriter(Path.ChangeExtension(run.ShpPath, ".dbf"), run.DbfFields, Encoding.UTF8);
+        using var dbfWriter = RefuseWhatDbfCannotHold(
+            () => new DbfWriter(Path.ChangeExtension(run.ShpPath, ".dbf"), run.DbfFields, Encoding.UTF8));
         await foreach (var feature in features.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
-            run.RowWriter.SetValues(dbfWriter.Fields, feature.Attributes);
-            dbfWriter.Write();
+            WriteDbfRow(run, dbfWriter, feature);
             writtenCount++;
         }
 
@@ -155,12 +175,11 @@ internal static class ShapefileExportWriter
     {
         var spool = new SpooledRows(Path.Join(Path.GetDirectoryName(run.ShpPath)!, "spool"));
         Directory.CreateDirectory(spool.Directory);
-        using var dbfWriter = new DbfWriter(spool.DbfPath, run.DbfFields, Encoding.UTF8);
+        using var dbfWriter = RefuseWhatDbfCannotHold(() => new DbfWriter(spool.DbfPath, run.DbfFields, Encoding.UTF8));
         await using var geometryWriter = new BinaryWriter(File.Create(spool.GeometryPath));
         await foreach (var feature in features.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
-            run.RowWriter.SetValues(dbfWriter.Fields, feature.Attributes);
-            dbfWriter.Write();
+            WriteDbfRow(run, dbfWriter, feature);
             var geometry = ReadLocatedGeometry(feature.Geometry);
             var (hasZ, hasM) = DetectZM(geometry);
             spool.HasZ |= hasZ;
@@ -184,7 +203,7 @@ internal static class ShapefileExportWriter
         var nullShape = CreateNullShapeGeometry(run.GeometryType);
         var ordinateLayout = new ShapeOrdinateOperation(spool.HasZ, spool.HasM || spool.HasZ);
         var writtenCount = 0;
-        using (var shpWriter = Shapefile.OpenWrite(run.ShpPath, options))
+        using (var shpWriter = RefuseWhatDbfCannotHold(() => Shapefile.OpenWrite(run.ShpPath, options)))
         using (var dbfReader = new DbfReader(spool.DbfPath, Encoding.UTF8))
         using (var geometryReader = new BinaryReader(File.OpenRead(spool.GeometryPath)))
         {
@@ -194,12 +213,13 @@ internal static class ShapefileExportWriter
                 var geometry = ReadLocatedGeometry(geometryReader.ReadBytes(geometryReader.ReadInt32()));
                 shpWriter.Geometry = geometry is null ? nullShape : new GeometryEditor(geometry.Factory).Edit(
                     NormalizeGeometry(geometry, run.GeometryType), ordinateLayout);
-                foreach (var field in dbfReader.Fields)
+                // Fields are matched by position: the DBF format trims a truncated name's trailing space on read.
+                for (var index = 0; index < dbfReader.Fields.Count; index++)
                 {
-                    shpWriter.Fields[field.Name].Value = field.Value;
+                    shpWriter.Fields[index].Value = dbfReader.Fields[index].Value;
                 }
 
-                shpWriter.Write();
+                RefuseWhatDbfCannotHold(shpWriter.Write);
                 writtenCount++;
             }
         }
