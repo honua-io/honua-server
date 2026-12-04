@@ -99,17 +99,24 @@ internal sealed partial class StreamingFileImportService
         await using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA main.table_list";
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var found = false;
         while (await reader.ReadAsync(cancellationToken))
         {
             if (reader.GetString(0) == "main" &&
-                string.Equals(reader.GetString(1), tableName, StringComparison.OrdinalIgnoreCase) &&
-                reader.GetString(2) == "table")
+                string.Equals(reader.GetString(1), tableName, StringComparison.OrdinalIgnoreCase))
             {
-                return;
+                if (reader.GetString(2) == "table")
+                {
+                    return;
+                }
+
+                found = true;
             }
         }
 
-        throw new InvalidDataException("GeoPackage metadata and feature layers must use ordinary SQLite tables.");
+        throw new InvalidDataException(found || !tableName.StartsWith("gpkg_", StringComparison.Ordinal)
+            ? "GeoPackage metadata and feature layers must use ordinary SQLite tables."
+            : $"The file is not a GeoPackage: it is an SQLite database without the '{tableName}' table every GeoPackage has.");
     }
 
     private static async Task<IReadOnlyList<string>> ReadOrdinaryGeoPackageColumnsAsync(
