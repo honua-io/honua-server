@@ -4,29 +4,28 @@
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
 // A stored row whose ordinates cannot be transformed, clipped or encoded would fail the whole
-// statement, so it is served with no geometry instead. Each guard evaluates its input once.
+// statement, so it is served with no geometry instead. Pass the stored column, not a computed
+// expression: the guard reads it several times.
 internal static class FiniteGeometrySql
 {
-    // The bounding box skips a NaN after the first vertex, but the 3D perimeter and length sum every
-    // vertex, and a multipoint's centroid averages them, so any non-finite ordinate makes the sum
-    // non-finite. An empty geometry sums to NULL and is kept.
-    public static string NullIfNonFinite(string geometry)
-        => KeepWhen(
-            geometry,
-            "ordinates IS NULL OR (ordinates > '-Infinity'::float8 AND ordinates < 'Infinity'::float8)",
-            "ST_3DPerimeter(guarded) + ST_3DLength(guarded) + ST_XMin(guarded) + ST_XMax(guarded) "
-                + "+ ST_YMin(guarded) + ST_YMax(guarded) "
-                + "+ CASE WHEN ST_Dimension(guarded) = 0 THEN ST_X(ST_Centroid(guarded)) + ST_Y(ST_Centroid(guarded)) ELSE 0 END");
+    public static string NullIfNonFinite(string column)
+        => $"CASE WHEN {IsFinite(column)} THEN {column} END";
 
     // Longitude and latitude beyond their range make PROJ fail the whole statement when projecting.
-    // Web Mercator output clips to its latitude band instead (DatumTransformSql).
-    public static string NullIfOutsideGeographicRange(string geometry)
-        => KeepWhen(
-            geometry,
-            "ordinates",
-            "ST_XMin(guarded) >= -180 AND ST_XMax(guarded) <= 180 AND ST_YMin(guarded) >= -90 AND ST_YMax(guarded) <= 90");
+    public static string NullIfNonFiniteOrOutsideGeographicRange(string column)
+        => $"CASE WHEN {IsFinite(column)} AND ST_XMin({column}) >= -180 AND ST_XMax({column}) <= 180 "
+            + $"AND ST_YMin({column}) >= -90 AND ST_YMax({column}) <= 90 THEN {column} END";
 
-    private static string KeepWhen(string geometry, string condition, string ordinates)
-        => $"(SELECT CASE WHEN {condition} THEN guarded END "
-            + $"FROM (SELECT guarded, {ordinates} AS ordinates FROM (SELECT {geometry} AS guarded) AS input) AS measured)";
+    // The bounding box skips a NaN after the first vertex, but the 3D perimeter and length sum every
+    // vertex, so any non-finite ordinate makes the sum non-finite, and a non-finite sum times zero is
+    // NaN. A point's own ordinates and a multipoint's centroid cover the shapes without length. An
+    // empty geometry sums to NULL and is kept.
+    private static string IsFinite(string column)
+        => $"COALESCE((ST_3DPerimeter({column}) + ST_3DLength({column}) "
+            + $"+ ST_XMin({column}) + ST_XMax({column}) + ST_YMin({column}) + ST_YMax({column}) "
+            + $"+ ST_ZMin({column}) + ST_ZMax({column}) "
+            + $"+ CASE ST_GeometryType({column}) "
+            + $"WHEN 'ST_Point' THEN ST_X({column}) + ST_Y({column}) + COALESCE(ST_Z({column}), 0) + COALESCE(ST_M({column}), 0) "
+            + $"WHEN 'ST_MultiPoint' THEN ST_X(ST_Centroid({column})) + ST_Y(ST_Centroid({column})) "
+            + "ELSE 0 END) * 0, 0) = 0";
 }
