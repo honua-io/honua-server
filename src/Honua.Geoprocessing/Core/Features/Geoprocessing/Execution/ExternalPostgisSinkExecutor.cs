@@ -190,6 +190,7 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
                         continue;
                     }
 
+                    SinkFeatureEncoder.RequireSourceSrid(feature.Geometry);
                     buffer.Add(feature);
                     if (buffer.Count >= batchSize)
                     {
@@ -434,6 +435,7 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
         CancellationToken cancellationToken)
     {
         var wkbs = new byte[features.Count][];
+        var srids = new int[features.Count];
         var attributes = new string[features.Count];
         var idempotencyKeys = idempotencyColumn is null ? null : new string[features.Count];
 
@@ -447,6 +449,7 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
         {
             cancellationToken.ThrowIfCancellationRequested();
             wkbs[i] = wkbWriter.Write(features[i].Geometry!);
+            srids[i] = features[i].Geometry!.SRID;
             attributes[i] = BuildAttributesJson(jsonWriter, bufferWriter, features[i], batchId);
             if (idempotencyKeys is not null)
             {
@@ -461,15 +464,16 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
             : $"ON CONFLICT ON CONSTRAINT \"{idempotencyConstraint}\" DO NOTHING";
         var sql = $"""
             INSERT INTO "{schema}"."{table}" ("{geometryColumn}", attributes{idempotencyInsertColumn})
-            SELECT ST_SetSRID(ST_GeomFromWKB(payload.wkb), {targetSrid.ToString(CultureInfo.InvariantCulture)}),
+            SELECT ST_Transform(ST_SetSRID(ST_GeomFromWKB(payload.wkb), payload.srid), {targetSrid.ToString(CultureInfo.InvariantCulture)}),
                    payload.attributes{idempotencySelectColumn}
-            FROM unnest(@wkbs, @attributes{(idempotencyKeys is null ? string.Empty : ", @idempotencyKeys")})
-                AS payload(wkb, attributes{(idempotencyKeys is null ? string.Empty : ", idempotencyKey")})
+            FROM unnest(@wkbs, @srids, @attributes{(idempotencyKeys is null ? string.Empty : ", @idempotencyKeys")})
+                AS payload(wkb, srid, attributes{(idempotencyKeys is null ? string.Empty : ", idempotencyKey")})
             {idempotencyConflict}
             """;
 
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         command.Parameters.Add("wkbs", NpgsqlDbType.Array | NpgsqlDbType.Bytea).Value = wkbs;
+        command.Parameters.Add("srids", NpgsqlDbType.Array | NpgsqlDbType.Integer).Value = srids;
         command.Parameters.Add("attributes", NpgsqlDbType.Array | NpgsqlDbType.Jsonb).Value = attributes;
         if (idempotencyKeys is not null)
         {

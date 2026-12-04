@@ -54,7 +54,7 @@ public sealed record PublicDataStorageOptions
 
 public sealed record PMTilesPublishOptions
 {
-    public PMTilesUrlStrategy UrlStrategy { get; set; } = PMTilesUrlStrategy.SignedUrl;
+    public PMTilesUrlStrategy UrlStrategy { get; set; } = PMTilesUrlStrategy.RangeProxy;
 
     public string KeyPrefix { get; set; } = "pmtiles";
 

@@ -50,12 +50,12 @@
     }
   },
   "RateLimiting": {
-    "Enabled": true,
-    "GlobalRequestsPerMinute": 1000,
-    "QueryRequestsPerMinute": 100,
-    "UploadRequestsPerMinute": 10,
-    "MetadataRequestsPerMinute": 200,
-    "StatusCode": 429
+    "General": {
+      "Enabled": false
+    },
+    "Throttles": {
+      "Enabled": true
+    }
   },
   "FileUpload": {
     "MaxFileSizeBytes": 104857600,

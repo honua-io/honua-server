@@ -49,8 +49,7 @@ public sealed class ApprovedDeployOperationExecutorTests
     [InlineData(false)]
     public async Task ExecuteAsync_ComposeHumanApproval_AllowsRequesterOrAnotherHuman(bool requesterApproves)
     {
-        using var host = new OperationHumanApprovalTestHost(
-            options: new() { AllowSelfApproval = requesterApproves ? true : null });
+        using var host = new OperationHumanApprovalTestHost();
         var proposal = await DeployHumanApprovalReplayTests.CreateApprovedProposalAsync(host, requesterApproves);
         var (executor, backend, read) = Create(proposal, DeployTargetKind.LocalCompose);
 
@@ -68,7 +67,7 @@ public sealed class ApprovedDeployOperationExecutorTests
     [InlineData("proposal")]
     public async Task ExecuteAsync_ChangedHumanApproval_RefusesBeforeCreatingWorkflow(string change)
     {
-        using var host = new OperationHumanApprovalTestHost(options: new() { AllowSelfApproval = true });
+        using var host = new OperationHumanApprovalTestHost();
         var original = await DeployHumanApprovalReplayTests.CreateApprovedProposalAsync(host, true);
         var proposal = change switch
         {

@@ -21,6 +21,7 @@ using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Licensing;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.RateLimiting;
 using Honua.Infrastructure.Security;
 using Honua.Routing.Features.Routing.Abstractions;
 using Honua.Routing.Features.Routing.Domain;
@@ -59,6 +60,7 @@ public static class SharingRestEndpoints
         endpoints.MapPost("/sharing/rest/generateToken", HandleGenerateTokenAsync)
             .WithMetadata(CredentialResponseCacheMetadata.Instance)
             .WithDisplayName("ArcGIS Portal Generate Token")
+            .WithMetadata(new RateLimitAttribute(EndpointThrottle.PortalToken))
             .WithName("SharingRestGenerateTokenPost")
             .WithSummary("Issue an ArcGIS-compatible portal token")
             .WithDescription("Issues an opaque bearer token bound to either the supplied referer (client=referer) or the request's client IP (client=ip / client=requestip) for the configured TTL.")
@@ -73,6 +75,7 @@ public static class SharingRestEndpoints
         endpoints.MapGet("/sharing/rest/generateToken", HandleGenerateTokenAsync)
             .WithMetadata(CredentialResponseCacheMetadata.Instance)
             .WithDisplayName("ArcGIS Portal Generate Token (GET)")
+            .WithMetadata(new RateLimitAttribute(EndpointThrottle.PortalToken))
             .WithName("SharingRestGenerateTokenGet")
             .WithSummary("Issue an ArcGIS-compatible portal token (query-string credentials refused by default)")
             .WithDescription(

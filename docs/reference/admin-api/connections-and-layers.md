@@ -122,6 +122,14 @@ The publish request accepts these optional source-governance fields:
 
 All fields are optional and absent by default. Honua does not infer license rights, attribution, or publisher identity. When `license` is one standalone SPDX identifier and `licenseUrl` is omitted, Honua derives its canonical `https://spdx.org/licenses/{identifier}.html` documentation link. Explicit `licenseUrl` values override the derived URL; compound SPDX expressions and `proprietary` do not produce a derived link.
 
+### Source requirements
+
+- **Rights.** A source layer reads its table in place, but publishing keeps Honua's layer catalog in the connected database (the `honua` schema, created on first publish). The connection's login needs `SELECT` on the source table, `CREATE` on the database and write access to the `honua` schema. A read-only login is refused with a message naming those rights.
+- **Object ids.** The key column (`primaryKey`, else the table's primary key, else a column named `id`, `objectid` or `fid`) must be an integer that is unique and never null. A single-column primary key or unique index proves it; for a view or a table without one, publish validation checks the rows within `LayerPublishing:ValidationTimeoutSeconds`. A column that repeats, is null, or cannot be checked in time is refused with check `primary-key-unique`, naming the column. Name another column in `primaryKey`, add a unique index, or publish with `storageMode` `managed`. Refreshing a layer's features repeats the check.
+- **Geometry column.** On a table with more than one geometry column, set `geometryColumn` to publish a column other than the first.
+- **SRID.** A column with no declared SRID (SRID 0, as for a view over `ST_Transform` or a `CREATE TABLE AS` result) uses the single SRID its rows carry, else the request's `srid`. Without either the publish is refused with check `source-srid`.
+- **Large tables.** Validation checks geometry validity, types and SRIDs on at most `LayerPublishing:ValidationSampleRows` rows and under `LayerPublishing:ValidationTimeoutSeconds`. A larger table reports a `sampled-scan` warning and a scan that runs out of time reports a `geometry-scan` warning; neither blocks the publish.
+
 ### Editable layers
 
 A published layer reads its source table by default, and the server cannot write through a source table. To publish a layer that accepts OGC API Features and FeatureServer edits, publish it into the managed feature store and declare the edit capabilities:

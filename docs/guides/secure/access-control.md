@@ -54,7 +54,7 @@ Run `PUT /api/v1/admin/roles/{roleId}/permissions`, substituting the role id ret
 }
 ```
 
-Operations: `query` (read), `insert`, `update`, `delete`, `export`, `metadata`, `admin`, or `*`. Check the spelling: an operation name outside this list is stored without an error. `service` and `layer` accept `*`; a service-level grant (`layer:"*"`) implies all its layers. Grants never hard-deny — when none matches, the resource's access policy decides.
+Operations: `query` (read), `insert`, `update`, `delete`, `export`, `metadata`, `admin`, or `*`. A `query` grant also lets the role read that layer's metadata and draw it on a map, on every protocol: layer and service documents, collections and queryables, capabilities, legends, map images and tiles. What it describes and draws keeps the role's row filters and field masks. It allows nothing else: not edits, not `export` downloads, not `admin`, and nothing on other layers. A `metadata` grant alone lists and describes a layer without querying it. Check the spelling: an operation name outside this list is stored without an error. `service` and `layer` accept `*`; a service-level grant (`layer:"*"`) implies all its layers. Grants never hard-deny — when none matches, the resource's access policy decides.
 
 ### 4. Assign roles to users
 

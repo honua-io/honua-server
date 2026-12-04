@@ -3,7 +3,6 @@
 
 using System.Buffers;
 using System.Diagnostics.Metrics;
-using System.Globalization;
 using System.Security.Claims;
 using Microsoft.Extensions.Options;
 using Honua.Core.Features.MultiTenancy.Abstractions;
@@ -19,6 +18,8 @@ internal sealed class RateLimitingDependencies
 {
     public required IRateLimitPolicyStore PolicyStore { get; init; }
     public required IOptions<RateLimitingOptions> Options { get; init; }
+    public IOptions<RateLimitThrottleOptions>? Throttles { get; init; }
+    public EndpointThrottle? RequestThrottle { get; init; }
     public required ILogger<RateLimitingMiddleware> Logger { get; init; }
     public TimeProvider? TimeProvider { get; init; }
     public ShardedRateLimitCounterStore? CounterStore { get; init; }
@@ -29,7 +30,8 @@ internal sealed class RateLimitAdmission
 {
 }
 
-// The request is allowed only when both the subject counter and the endpoint counter are under their limits.
+// General limiting meters the caller's subject counter and, for an unthrottled route, its category counter.
+// Throttles meter their own endpoint counter whether or not general limiting is on.
 internal sealed partial class RateLimitingMiddleware
 {
     private const string TenantKeyFamily = "tenant";
@@ -56,6 +58,8 @@ internal sealed partial class RateLimitingMiddleware
     private readonly RequestDelegate _next;
     private readonly IRateLimitPolicyStore _policyStore;
     private readonly RateLimitingOptions _options;
+    private readonly RateLimitThrottleOptions _throttles;
+    private readonly EndpointThrottle? _requestThrottle;
     private readonly ILogger<RateLimitingMiddleware> _logger;
     private readonly TimeProvider _timeProvider;
     private readonly ShardedRateLimitCounterStore _counterStore;
@@ -69,6 +73,8 @@ internal sealed partial class RateLimitingMiddleware
         _next = next;
         _policyStore = dependencies.PolicyStore;
         _options = dependencies.Options.Value;
+        _throttles = dependencies.Throttles?.Value ?? new RateLimitThrottleOptions();
+        _requestThrottle = dependencies.RequestThrottle;
         _logger = dependencies.Logger;
         _timeProvider = dependencies.TimeProvider ?? TimeProvider.System;
         _counterStore = dependencies.CounterStore ?? SharedCounterStore;
@@ -80,48 +86,42 @@ internal sealed partial class RateLimitingMiddleware
 
     public async Task InvokeAsync(HttpContext context)
     {
-        if (!_options.Enabled)
+        var throttle = ResolveThrottle(context);
+        if ((!_options.Enabled && throttle is null) || ConsumeAdmittedLoopback(context))
         {
             await _next(context);
             return;
         }
 
-        // Only the one-use process-local attestation can install this feature.
-        // The original admitted request already paid for its exact URL-import execution.
-        var admittedLoopback = context.Features.Get<OperationLoopbackAdmission>();
-        context.Features.Set<OperationLoopbackAdmission>(null);
-        if (admittedLoopback is not null &&
-            string.Equals(admittedLoopback.TenantId ?? string.Empty,
-                context.RequestServices.GetService<ITenantContext>()?.TenantId ?? string.Empty,
-                StringComparison.Ordinal))
-        {
-            await _next(context);
-            return;
-        }
-
-        // Determine rate limit key from request
         var rateLimitKey = DetermineRateLimitKey(context);
-        if (string.IsNullOrEmpty(rateLimitKey))
+        if (string.IsNullOrEmpty(rateLimitKey) || await CheckRateLimitAsync(rateLimitKey, context, throttle) is not { } rateLimitResult)
         {
             await _next(context);
             return;
         }
-
-        // Check if request exceeds rate limit
-        var rateLimitResult = await CheckRateLimitAsync(rateLimitKey, context);
 
         if (rateLimitResult.IsAllowed)
         {
             context.Features.Set(Admitted);
-            // Add rate limit headers
             AddRateLimitHeaders(context, rateLimitResult);
             await _next(context);
         }
         else
         {
-            // Request blocked due to rate limit
             await HandleRateLimitExceededAsync(context, rateLimitResult);
         }
+    }
+
+    // Only the one-use process-local attestation can install this feature.
+    // The original admitted request already paid for its exact URL-import execution.
+    private static bool ConsumeAdmittedLoopback(HttpContext context)
+    {
+        var admittedLoopback = context.Features.Get<OperationLoopbackAdmission>();
+        context.Features.Set<OperationLoopbackAdmission>(null);
+        return admittedLoopback is not null &&
+            string.Equals(admittedLoopback.TenantId ?? string.Empty,
+                context.RequestServices.GetService<ITenantContext>()?.TenantId ?? string.Empty,
+                StringComparison.Ordinal);
     }
 
     private static string? DetermineRateLimitKey(HttpContext context)
@@ -140,10 +140,7 @@ internal sealed partial class RateLimitingMiddleware
         // pipeline). When present it prefixes the bucket so two tenants sharing an
         // identity provider — or an anonymous IP straddling tenants — never share a
         // counter. The id is a stable opaque tenant identifier, never a secret.
-        var tenantId = context.RequestServices?.GetService(typeof(ITenantContext)) is ITenantContext tenantContext
-            && !string.IsNullOrEmpty(tenantContext.TenantId)
-            ? tenantContext.TenantId
-            : null;
+        var tenantId = ResolveTenantId(context);
 
         // Key on the authenticated principal first (even if RemoteIpAddress is absent, e.g. Unix
         // domain socket behind a reverse proxy). Never derive the bucket from raw, unauthenticated
@@ -197,41 +194,45 @@ internal sealed partial class RateLimitingMiddleware
             }
         }
 
-        // Fall back to IP-based rate limiting for unauthenticated requests (and a bounded
-        // unknown bucket if no client IP is available, rather than bypassing rate limiting).
-        var clientIp = GetClientIpAddress(context);
-        if (string.IsNullOrEmpty(tenantId))
-        {
-            return string.IsNullOrEmpty(clientIp)
-                ? $"{IpKeyFamily}:{UnknownKeyFamily}"
-                : $"{IpKeyFamily}:{clientIp}";
-        }
-
-        return string.IsNullOrEmpty(clientIp)
-            ? $"{TenantKeyFamily}:{tenantId}|{IpKeyFamily}:{UnknownKeyFamily}"
-            : $"{TenantKeyFamily}:{tenantId}|{IpKeyFamily}:{clientIp}";
+        return FormatAddressKey(tenantId, GetClientIpAddress(context));
     }
 
-    private async Task<RateLimitResult> CheckRateLimitAsync(string rateLimitKey, HttpContext context)
+    private static string? ResolveTenantId(HttpContext context)
+        => context.RequestServices?.GetService(typeof(ITenantContext)) is ITenantContext tenantContext
+            && !string.IsNullOrEmpty(tenantContext.TenantId)
+            ? tenantContext.TenantId
+            : null;
+
+    private static string DetermineAddressKey(HttpContext context)
+        => FormatAddressKey(ResolveTenantId(context), GetClientIpAddress(context));
+
+    // A bounded unknown bucket stands in when no client IP is available, rather than bypassing limiting.
+    private static string FormatAddressKey(string? tenantId, string? clientIp)
+    {
+        var address = string.IsNullOrEmpty(clientIp) ? UnknownKeyFamily : clientIp;
+        return string.IsNullOrEmpty(tenantId)
+            ? $"{IpKeyFamily}:{address}"
+            : $"{TenantKeyFamily}:{tenantId}|{IpKeyFamily}:{address}";
+    }
+
+    private async Task<RateLimitResult?> CheckRateLimitAsync(string rateLimitKey, HttpContext context, EndpointRateLimit? throttle)
     {
         try
         {
-            var (subjectLimit, fromPolicyStore) = await ResolveSubjectLimitAsync(context);
-            var subjectPolicy = fromPolicyStore ? "policy_store" : "global";
-            var subjectResult = CheckRateLimitMemory(rateLimitKey.AsSpan(), subjectLimit) with { Policy = subjectPolicy };
-
-            var endpointLimit = fromPolicyStore
-                ? ResolveExplicitEndpointLimit(context)
-                : ResolveEndpointOrCategoryLimit(context);
-            if (endpointLimit is null)
+            // A request-throttle branch meters only its throttle; the main pipeline meters general limits.
+            if (!_options.Enabled || _requestThrottle is not null)
             {
-                return subjectResult;
+                return throttle is { } onlyThrottle ? CheckEndpointLimit(rateLimitKey, onlyThrottle) : null;
             }
 
-            var endpointPolicy = ResolveMetricPolicyLabel(endpointLimit.Value.Scope);
-            var endpointResult = CheckScopedRateLimitMemory(rateLimitKey, endpointLimit.Value) with { Policy = endpointPolicy };
+            var (subjectLimit, fromPolicyStore) = await ResolveSubjectLimitAsync(context);
+            var subjectPolicy = fromPolicyStore ? RateLimitLabel.PolicyStore : RateLimitLabel.Global;
+            var subjectResult = CheckRateLimitMemory(rateLimitKey.AsSpan(), subjectLimit) with { Label = subjectPolicy };
 
-            return CombineResults(subjectResult, endpointResult);
+            var endpointLimit = throttle ?? (fromPolicyStore ? null : ResolveRouteCategoryLimit(context));
+            return endpointLimit is { } scopedLimit
+                ? CombineResults(subjectResult, CheckEndpointLimit(rateLimitKey, scopedLimit))
+                : subjectResult;
         }
         // Intentional catch-all: this is the request-handling boundary for the rate-limit
         // check (policy-store faults, etc.); allow the request through on failure rather
@@ -265,6 +266,9 @@ internal sealed partial class RateLimitingMiddleware
 
         return subject.IsAllowed ? endpoint : subject;
     }
+
+    private RateLimitResult CheckEndpointLimit(string rateLimitKey, EndpointRateLimit endpointLimit)
+        => CheckScopedRateLimitMemory(endpointLimit.AddressKey ?? rateLimitKey, endpointLimit.Limit) with { Label = endpointLimit.Label };
 
     private RateLimitResult CheckScopedRateLimitMemory(string rateLimitKey, ResolvedRateLimit endpointLimit)
     {
@@ -362,64 +366,29 @@ internal sealed partial class RateLimitingMiddleware
     {
         var (keyFamily, keyHash) = SplitRateLimitKey(DetermineRateLimitKey(context));
         RateLimitingLog.RateLimitExceeded(_logger, keyFamily, keyHash, result.RequestCount, result.Limit);
-        RecordRateLimitRejection(keyFamily, result.Policy);
+        RecordRateLimitRejection(keyFamily, result.Label.Policy);
 
         AddRateLimitHeaders(context, result);
 
         // RFC 9110 Retry-After: advise clients how long to wait (in whole seconds, never
         // negative) before retrying. Mirrors the X-RateLimit-Reset window boundary.
         var retryAfterSeconds = Math.Max(0, (int)Math.Ceiling((result.WindowReset - _timeProvider.GetUtcNow()).TotalSeconds));
-        if (_options.StatusCode != StatusCodes.Status429TooManyRequests && !IsProtocolFramedBackpressure(context))
+        var rejection = new BackpressureResponse
         {
-            context.Response.Headers["Retry-After"] = retryAfterSeconds.ToString(CultureInfo.InvariantCulture);
-            context.Response.Headers["Honua-Retryable"] = "true";
-            await ProblemDetailsHelpers.CreateAdminProblem(
-                    context,
-                    _options.StatusCode,
-                    ProblemDetailsHelpers.GetTitle(_options.StatusCode),
-                    "Too many requests. Please try again later.")
-                .ExecuteAsync(context)
-                .ConfigureAwait(false);
-            return;
-        }
-
-        await BackpressureResponseWriter.WriteAsync(
-            context,
-            BackpressureKind.Throttled,
-            retryAfterSeconds,
-            context.RequestAborted).ConfigureAwait(false);
+            Kind = BackpressureKind.Throttled,
+            RetryAfterSeconds = retryAfterSeconds,
+            Detail = result.Label.DescribeRejection(retryAfterSeconds),
+        };
+        await BackpressureResponseWriter.WriteAsync(context, rejection, context.RequestAborted).ConfigureAwait(false);
     }
 
-    private static bool IsProtocolFramedBackpressure(HttpContext context)
-    {
-        var path = context.Request.Path;
-        if (HttpMethods.IsPost(context.Request.Method)
-            && (path.Equals("/mcp", StringComparison.OrdinalIgnoreCase)
-                || path.Equals("/mcp/", StringComparison.OrdinalIgnoreCase)))
-        {
-            return true;
-        }
-
-        return context.Request.ContentType?.StartsWith("application/grpc", StringComparison.OrdinalIgnoreCase) == true
-            || path.StartsWithSegments("/honua.v1", StringComparison.OrdinalIgnoreCase)
-            || path.StartsWithSegments("/geospatial.v1", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static void RecordRateLimitRejection(string keyFamily, string? policy)
+    private static void RecordRateLimitRejection(string keyFamily, string policy)
     {
         RateLimitRejectedCounter.Add(
             1,
             new KeyValuePair<string, object?>("key_family", keyFamily),
-            new KeyValuePair<string, object?>("policy", string.IsNullOrEmpty(policy) ? "global" : policy));
+            new KeyValuePair<string, object?>("policy", policy));
     }
-
-    private static string ResolveMetricPolicyLabel(string scope) => scope switch
-    {
-        "category:upload" => "upload",
-        "category:metadata" => "metadata",
-        "category:query" => "query",
-        _ => "endpoint"
-    };
 
     private static string? GetClientIpAddress(HttpContext context)
     {
@@ -433,6 +402,8 @@ internal sealed partial class RateLimitingMiddleware
 
 internal readonly record struct ResolvedRateLimit(int Limit, TimeSpan Window, string Scope);
 
+internal readonly record struct EndpointRateLimit(ResolvedRateLimit Limit, RateLimitLabel Label, string? AddressKey = null);
+
 internal readonly record struct RateLimitResult
 {
     public required bool IsAllowed { get; init; }
@@ -445,5 +416,5 @@ internal readonly record struct RateLimitResult
 
     public int Limit { get; init; }
 
-    public string? Policy { get; init; }
+    public RateLimitLabel Label { get; init; }
 }
