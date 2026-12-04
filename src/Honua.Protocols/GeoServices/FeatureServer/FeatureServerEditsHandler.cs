@@ -604,8 +604,7 @@ internal sealed partial class FeatureServerEditsHandler(
             DeleteResults = request.Deletes is { Length: > 0 } ? new EditResult?[request.Deletes.Length] : null,
             RequiresOwnerGuards = OwnerEditPolicyFieldAccess.RequiresStoredOwner(resource.OwnerEditPolicy, principal),
             LockScope = target.LockScope,
-            ObjectIdsAreStorageKeys = ShouldUseInternalObjectIdFastPath(resource)
-                || HasConfirmedStorageObjectId(resource, target.StorageBinding)
+            ObjectIdsAreStorageKeys = ObjectIdsResolveAsStorageKeys(target)
         };
 
         await ProcessAddOperationsAsync(request, context, resource, principal, cancellationToken);
@@ -905,7 +904,7 @@ internal sealed partial class FeatureServerEditsHandler(
                 .Where(static precondition => precondition.ExpectedRowAbsent)
                 .Select(static precondition => precondition.ObjectId)
                 .ToHashSet();
-        var usesInternalObjectIds = context.ObjectIdsAreStorageKeys;
+        var usesInternalObjectIds = ObjectIdsResolveAsStorageKeys(target);
         var ownerSnapshots = await ReadOwnerSnapshotsAsync(
             resource,
             storageLayerId,
@@ -1757,6 +1756,9 @@ internal sealed partial class FeatureServerEditsHandler(
 
         return resolved;
     }
+
+    private static bool ObjectIdsResolveAsStorageKeys(EditTarget target)
+        => ShouldUseInternalObjectIdFastPath(target.Resource) || HasConfirmedStorageObjectId(target.Resource, target.StorageBinding);
 
     // A declared objectid may be a source attribute with a separate storage key.
     private static bool ShouldUseInternalObjectIdFastPath(MetadataV2Object resource)

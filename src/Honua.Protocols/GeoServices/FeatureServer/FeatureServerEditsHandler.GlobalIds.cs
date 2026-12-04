@@ -147,7 +147,7 @@ internal sealed partial class FeatureServerEditsHandler
 
         try
         {
-            if (slotRequest.Context.ObjectIdsAreStorageKeys)
+            if (ObjectIdsResolveAsStorageKeys(slotRequest.Target))
             {
                 return await ResolveFeaturesByStorageKeysAsync(
                     new StorageKeyLookup(slotRequest.Target.StorageLayerId, slotRequest.SlotObjectIds, slotRequest.Target.VersionContext),
