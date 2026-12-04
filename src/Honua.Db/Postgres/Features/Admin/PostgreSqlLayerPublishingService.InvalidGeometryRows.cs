@@ -8,10 +8,7 @@ using Honua.Core.Queries.Filters;
 
 namespace Honua.Db.Postgres.Features.Admin;
 
-// Invalid source geometry does not block a publish. The check names the rows, up to ten keys with the PostGIS
-// reason for each, and states what publishing does with them: a source-backed layer serves them as stored, while
-// a managed or editable copy stores them repaired by the structure rule. Fixing the rows in the source is the
-// other choice either way.
+// Invalid source geometry does not block a publish; the check names the rows and says what publishing does with them.
 internal sealed partial class PostgreSqlLayerPublishingService
 {
     private const int ReportedInvalidRowLimit = 10;
@@ -47,25 +44,24 @@ internal sealed partial class PostgreSqlLayerPublishingService
     }
 
     private static string InvalidRowList(ImmutableArray<string> rows, long invalidCount)
-    {
-        var more = invalidCount > rows.Length
-            ? $"; and {(invalidCount - rows.Length).ToString(CultureInfo.InvariantCulture)} more"
-            : string.Empty;
-        return rows.IsEmpty ? string.Empty : $"Rows (key: reason): {string.Join("; ", rows)}{more}.";
-    }
+        => rows.IsEmpty
+            ? string.Empty
+            : $"{(invalidCount > rows.Length ? "First rows" : "Rows")} (key: reason): {string.Join("; ", rows)}.";
 
     private Task<ImmutableArray<string>?> InvalidGeometryRowsAsync(
         SourceRowInspection inspection,
         CancellationToken cancellationToken)
     {
-        var key = inspection.PrimaryKeyName is { } primaryKey && !HasRejectedKey(inspection.Checks)
-            ? SqlIdentifier.QuoteIdentifier(primaryKey)
-            : "ctid";
+        var keyColumn = HasRejectedKey(inspection.Checks)
+            ? null
+            : inspection.TableInfo.Columns.Find(column =>
+                string.Equals(column.Name, inspection.PrimaryKeyName, StringComparison.OrdinalIgnoreCase));
+        var key = keyColumn is null ? "NULL::text" : $"{SqlIdentifier.QuoteIdentifier(keyColumn.Name)}::text";
         var source = inspection.Source;
         var sql = $"""
             SELECT row_key, ST_IsValidReason(geom)
             FROM (
-                SELECT {key}::text AS row_key, {SqlIdentifier.QuoteIdentifier(source.GeometryColumn!)}::geometry AS geom
+                SELECT {key} AS row_key, {SqlIdentifier.QuoteIdentifier(source.GeometryColumn!)}::geometry AS geom
                 FROM {SqlIdentifier.QuoteIdentifier(source.Schema)}.{SqlIdentifier.QuoteIdentifier(source.Table)}
                 LIMIT @sampleRows
             ) sampled
@@ -83,7 +79,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 var rows = ImmutableArray.CreateBuilder<string>();
                 while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
                 {
-                    rows.Add($"{reader.GetString(0)}: {reader.GetString(1)}");
+                    rows.Add($"{(reader.IsDBNull(0) ? "no key" : reader.GetString(0))}: {reader.GetString(1)}");
                 }
 
                 return (ImmutableArray<string>?)rows.ToImmutable();
