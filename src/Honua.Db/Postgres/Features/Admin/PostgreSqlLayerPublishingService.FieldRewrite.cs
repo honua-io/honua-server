@@ -102,6 +102,14 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        var sourceGeometry = new SourceGeometryColumn
+        {
+            Connection = connection,
+            Schema = request.Schema,
+            Table = request.Table,
+            Column = geometryColumn,
+        };
+        await ApplySourceDimensionsAsync(request, sourceGeometry, cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
         await ReplaceLayerFieldRowsAsync(connection, transaction, layerId, fields, cancellationToken)
@@ -204,17 +212,6 @@ internal sealed partial class PostgreSqlLayerPublishingService
             };
         }
 
-        var temporal = resource.Temporal;
-        if (temporal is not null)
-        {
-            var start = KeepTemporalField(schemaFields, temporal.StartTimeField);
-            var end = KeepTemporalField(schemaFields, temporal.EndTimeField);
-            var track = KeepDeclaredField(declared, temporal.TrackIdField);
-            temporal = start is null && end is null && track is null
-                ? null
-                : temporal with { StartTimeField = start, EndTimeField = end, TrackIdField = track };
-        }
-
         var previousEditing = resource.Editing;
         var globalId = ResolveReplacementGlobalId(schemaFields, request.GlobalIdField, previousEditing?.GlobalIdField);
         MetadataV2ObjectEditing? editing = previousEditing is null && globalId is null && !request.SupportsAttachments
@@ -229,37 +226,19 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 UpdatedAtField = KeepDeclaredField(declared, previousEditing?.UpdatedAtField)
             };
 
-        var symbology = resource.Symbology3D;
-        if (symbology is not null)
-        {
-            var rules = symbology.Rules
-                .Where(rule => declared.Contains(rule.Attribute))
-                .ToArray();
-            if (rules.Length != symbology.Rules.Count)
-            {
-                symbology = symbology with { Rules = rules };
-            }
-        }
-
-        var extrusion = resource.Extrusion;
-        if (extrusion is not null && MetadataV2ExtrusionValidator.Validate(extrusion, schemaFields).Count > 0)
-        {
-            extrusion = null;
-        }
-
         return resource with
         {
             Metadata = resource.Metadata with { UpdatedAt = now },
             TypeValue = datasetKind,
             SchemaFields = schemaFields,
             Spatial = spatial,
-            Temporal = temporal,
+            Temporal = ReconcileTemporal(resource.Temporal, schemaFields),
             Display = display,
             Editing = editing,
             Subtypes = ResolveSubtypesForPublish(request.Subtypes, inserts),
             AttributeRules = ResolveAttributeRulesForPublish(request.AttributeRules, inserts),
-            Symbology3D = symbology,
-            Extrusion = extrusion
+            Symbology3D = ReconcileSymbology(resource.Symbology3D, declared),
+            Extrusion = ReconcileExtrusion(resource.Extrusion, schemaFields)
         };
     }
 

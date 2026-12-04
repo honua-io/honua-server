@@ -408,10 +408,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                     : (int?)null)
             .FirstOrDefault(static layerId => layerId.HasValue);
 
-        throw new LayerPublishingException(
-            LayerPublishingErrorKind.Conflict,
-            $"Layer already exists for table '{validation.Schema}.{validation.Table}'.",
-            conflictLayerId);
+        throw LayerPublishingException.ForPublishedSourceTable($"{validation.Schema}.{validation.Table}", conflictLayerId);
     }
 
     private static string BuildPublishValidationFailureMessage(TablePublishValidationCheck check)

@@ -6,10 +6,12 @@ using System.Text.Json;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Crosswalk;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Metadata.Services;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
@@ -533,18 +535,15 @@ internal static partial class FeatureServerEndpoints
             field.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography));
     }
 
+    // The layer's time extent is read through the reader bound to its storage, so a layer published from a
+    // customer's table reports the table's current time range rather than the range at publish.
     internal static async Task<FeatureServerTimeInfo?> BuildTimeInfoV2Async(
-        MetadataV2Object resource,
-        MetadataV2Layer publication,
-        MetadataV2GraphSnapshot snapshot,
-        IFeatureReader featureReader,
+        MetadataV2ServiceLayerTriple layer,
+        IServiceProvider services,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(resource);
-        ArgumentNullException.ThrowIfNull(publication);
-        ArgumentNullException.ThrowIfNull(snapshot);
-        ArgumentNullException.ThrowIfNull(featureReader);
-
+        var (resource, publication, snapshot) = (layer.Resource, layer.Publication, layer.Snapshot
+            ?? throw new ArgumentException("The layer must carry the snapshot it was resolved from.", nameof(layer)));
         if (!TemporalExtentHelpers.HasOptInTemporalFields(resource))
         {
             return null;
@@ -559,6 +558,8 @@ internal static partial class FeatureServerEndpoints
             return null;
         }
 
+        var featureReader = await LayerFeatureReaders.ResolveAsync(
+            services, layer with { StorageLayerId = storageLayerId }, cancellationToken).ConfigureAwait(false);
         var temporalRange = await TemporalExtentHelpers.TryResolveTemporalRangeV2Async(
             resource,
             storageLayerId,

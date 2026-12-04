@@ -58,8 +58,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 $"Layer {layerId.ToString(CultureInfo.InvariantCulture)} keeps its features in the managed feature store and has no source table to refresh from.");
         }
 
-        return await RebuildLayerSnapshotAsync(connectionString, metadata, connectionId, cancellationToken)
-            .ConfigureAwait(false);
+        return await RefreshSourceLayerAsync(new(connectionString, [metadata], connectionId), cancellationToken).ConfigureAwait(false);
     }
 
     public Task<IReadOnlyList<MaterializedFeatureRefreshResult>> RefreshMaterializedFeaturesForSourceTableAsync(
@@ -166,6 +165,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         await ValidateTenantAccessAsync(null, new HashSet<int> { metadata.LayerId }, new LayerStorageScope(connectionId), cancellationToken).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+        await RefreshDataExtentsAsync(connection, new DataExtentTarget(metadata.LayerId, connectionId), cancellationToken)
+            .ConfigureAwait(false);
 
         Log.LayerSnapshotRefreshed(_logger, metadata.LayerId, materializedCount);
 
