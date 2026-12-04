@@ -21,6 +21,7 @@ internal static class GmlFormatReader
     internal const string GmlNs32 = "http://www.opengis.net/gml/3.2";
 
     private const int MaxGeometryCollectionDepth = 32;
+    private const int MaxFeatureMembersScannedForCrs = 100;
     private const string FormatLabel = "GML";
 
     private static readonly char[] _coordinateSeparators = { ' ', '\n', '\r', '\t' };
@@ -113,26 +114,30 @@ internal static class GmlFormatReader
     {
         var settings = BuildXmlReaderSettings();
         using var reader = XmlReader.Create(stream, settings);
+        var featureMembers = 0;
 
-        while (await reader.ReadAsync())
+        // The CRS can sit on the collection, its envelope or only on each geometry, so scan into the first
+        // feature members rather than stopping where they begin. Inside a member only GML geometry elements
+        // count; an application element's srsName says nothing about the geometry.
+        while (await reader.ReadAsync() && featureMembers <= MaxFeatureMembersScannedForCrs)
         {
             cancellationToken.ThrowIfCancellationRequested();
             EnsureXmlDepth(reader);
 
-            if (reader.NodeType == XmlNodeType.Element)
+            if (reader.NodeType != XmlNodeType.Element)
             {
-                var srsName = reader.GetAttribute("srsName");
-                if (!string.IsNullOrWhiteSpace(srsName))
-                {
-                    return ImportCoordinateSystem.FromDetection(ParseSrsNameToSrid(srsName), ImportCrsProvenance.FileMetadata);
-                }
+                continue;
+            }
 
-                // Only scan the root element — stop at the first feature member
-                var localName = reader.LocalName;
-                if (localName is "featureMember" or "member" or "featureMembers")
-                {
-                    break;
-                }
+            var srsName = reader.GetAttribute("srsName");
+            if (!string.IsNullOrWhiteSpace(srsName) && (featureMembers == 0 || IsGmlNamespace(reader.NamespaceURI)))
+            {
+                return ImportCoordinateSystem.FromDetection(ParseSrsNameToSrid(srsName), ImportCrsProvenance.FileMetadata);
+            }
+
+            if (reader.LocalName is "featureMember" or "member" or "featureMembers")
+            {
+                featureMembers++;
             }
         }
 
@@ -177,6 +182,13 @@ internal static class GmlFormatReader
                     // first collection element carrying an unparseable srsName does not lock in None.
                     collectionSrsResolved = collectionSrs.Srid is not null;
                 }
+            }
+            else if (!collectionSrsResolved && reader.GetAttribute("srsName") is { Length: > 0 } envelopeSrsName)
+            {
+                // A collection-level envelope (gml:boundedBy) declares the CRS of geometries that carry none,
+                // and detection reads the same attribute, so the axis order follows it too.
+                collectionSrs = ResolveElementSrs(envelopeSrsName, collectionSrs);
+                collectionSrsResolved = collectionSrs.Srid is not null;
             }
 
             // Enter a featureMember / member / featureMembers wrapper
@@ -1049,6 +1061,15 @@ internal static class GmlFormatReader
         if (hashIdx >= 0 && int.TryParse(trimmed.AsSpan(hashIdx + 1), out var sridHash) && sridHash > 0)
         {
             return sridHash;
+        }
+
+        // "http://www.opengis.net/def/crs/EPSG/0/4326"
+        var slashIdx = trimmed.LastIndexOf('/');
+        if (trimmed.Contains("/def/crs/EPSG/", StringComparison.OrdinalIgnoreCase)
+            && int.TryParse(trimmed.AsSpan(slashIdx + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var sridPath)
+            && sridPath > 0)
+        {
+            return sridPath;
         }
 
         return null;
