@@ -3,6 +3,7 @@
 
 using System.Reflection;
 using FluentAssertions;
+using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.FileImport;
@@ -43,6 +44,37 @@ public sealed class AntimeridianImportCutTests
 
         result.Skipped.Should().BeTrue();
         result.Wkb.Should().BeNull();
+    }
+
+    [UnitTest]
+    public void CreateWkb_GeographicShapeSplitWhenFittedToWebMercator_IsRejectedOverTheRingLimit()
+    {
+        var service = CreateService(new ImportLimits { MaxRings = 1, SkipInvalidGeometry = true });
+        var feature = new Feature(Geographic("POLYGON ((170 -20, 190 -20, 190 -10, 170 -10, 170 -20))"), new AttributesTable());
+
+        var result = InvokeCreateWkb(service, feature, targetSrid: 3857);
+
+        result.Skipped.Should().BeTrue();
+        result.Wkb.Should().BeNull();
+    }
+
+    [UnitTest]
+    public void CreateWkb_PlanarSourceFittedToWebMercator_KeepsItsCartesianCoverage()
+    {
+        var service = CreateService(new ImportLimits());
+        var feature = new PlanarFeature(Geographic("POLYGON ((-170 0, 170 0, 170 86, -170 86, -170 0))"));
+
+        var result = InvokeCreateWkb(service, feature, targetSrid: 3857);
+
+        result.Skipped.Should().BeFalse();
+        new WKBReader().Read(result.Wkb!).Area.Should().BeApproximately(340 * 85.05112877980659, 1e-6);
+    }
+
+    private static Geometry Geographic(string wkt)
+    {
+        var geometry = new WKTReader().Read(wkt);
+        geometry.SRID = 4326;
+        return geometry;
     }
 
     private static StreamingFileImportService CreateService(ImportLimits limits)
@@ -90,6 +122,21 @@ public sealed class AntimeridianImportCutTests
     {
         var (x, y) = WebMercatorMath.LonLatToWebMercator(longitude, latitude);
         return new Coordinate(x, y);
+    }
+
+    private sealed class PlanarFeature(Geometry geometry) : IFeature, IImportGeometrySource
+    {
+        public Geometry? Geometry { get; set; } = geometry;
+
+        public Envelope? BoundingBox { get; set; }
+
+        public IAttributesTable Attributes { get; set; } = new AttributesTable();
+
+        public bool HasDeclaredZ => false;
+
+        public bool HasDeclaredM => false;
+
+        public bool HasPlanarEdges => true;
     }
 
     private static double MaxLongitudeSpan(Geometry geometry)
