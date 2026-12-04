@@ -27,11 +27,11 @@ public class CogEndpointTests : IAsyncLifetime
 
     public CogEndpointTests()
     {
-        // Storage layers 101 and 102 each have one publication. Storage layer 103 is
-        // deliberately published by two services to exercise the fail-closed boundary.
-        // Service layer indexes (1 to 3) never coincide with a storage layer id.
+        // Storage layers 1 and 2 each have one publication. Storage layer 3 is deliberately
+        // published by two services to exercise the fail-closed boundary. Service layer
+        // indexes (11 to 15) never coincide with a storage layer id.
         var builder = new TestMetadataV2GraphBuilder();
-        for (var storageLayerId = 101; storageLayerId <= 104; storageLayerId++)
+        for (var storageLayerId = 1; storageLayerId <= 4; storageLayerId++)
         {
             var resourceId = $"cog-resource-{storageLayerId}";
             var bindingId = $"cog-binding-{storageLayerId}";
@@ -41,11 +41,11 @@ public class CogEndpointTests : IAsyncLifetime
                 .AddStorageBinding(bindingId, resourceId, $"rasters:{storageLayerId}", storageLayerId: storageLayerId)
                 .AddService(serviceId, serviceId, protocols: [ServiceProtocols.ImageServer])
                 .AddPublication($"cog-publication-{storageLayerId}", serviceId, resourceId,
-                    layerIndex: Math.Min(storageLayerId - 100, 3), storageBindingId: bindingId,
+                    layerIndex: storageLayerId + 10, storageBindingId: bindingId,
                     publicationType: MetadataV2LayerType.EsriImageLayer);
         }
-        builder.AddPublication("cog-publication-103-shared", "cog-service-104", "cog-resource-103",
-            layerIndex: 4, storageBindingId: "cog-binding-103", publicationType: MetadataV2LayerType.EsriImageLayer);
+        builder.AddPublication("cog-publication-3-shared", "cog-service-4", "cog-resource-3",
+            layerIndex: 15, storageBindingId: "cog-binding-3", publicationType: MetadataV2LayerType.EsriImageLayer);
         var graph = builder.BuildProvider();
         _fixture = new WebAppFixture().ConfigureServices(services =>
         {
@@ -71,7 +71,7 @@ public class CogEndpointTests : IAsyncLifetime
         // Arrange
         var request = new
         {
-            layerId = 101,
+            layerId = 1,
             name = "",
             provider = "AwsS3",
             bucket = "test-bucket",
@@ -92,7 +92,7 @@ public class CogEndpointTests : IAsyncLifetime
         // Arrange — Local provider is not valid for COG serving
         var request = new
         {
-            layerId = 101,
+            layerId = 1,
             name = "test-cog",
             provider = "Local",
             bucket = "test-bucket",
@@ -112,7 +112,7 @@ public class CogEndpointTests : IAsyncLifetime
     {
         var request = new
         {
-            layerId = 101,
+            layerId = 1,
             name = "test-cog",
             provider = 99,
             bucket = "test-bucket",
@@ -197,28 +197,28 @@ public class CogEndpointTests : IAsyncLifetime
     [Endpoint("POST /api/v1/admin/cloud-rasters")]
     public async Task RegisterCog_WithAmbiguousStorageLayer_Returns404WithoutRegistration()
     {
-        using var response = await RegisterObjectAsync(layerId: 103, "ambiguous.tif");
+        using var response = await RegisterObjectAsync(layerId: 3, "ambiguous.tif");
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        (await ListStoredRegistrationsAsync(103)).Should().BeEmpty();
+        (await ListStoredRegistrationsAsync(3)).Should().BeEmpty();
     }
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/cloud-rasters")]
     public async Task RegisterCog_WithServiceLayerIndex_Returns400WithoutRegistration()
     {
-        using var response = await RegisterObjectAsync(layerId: 1, "index.tif");
+        using var response = await RegisterObjectAsync(layerId: 11, "index.tif");
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await response.Content.ReadAsStringAsync()).Should().Contain("layerId must be a storage layer id");
-        (await ListStoredRegistrationsAsync(1)).Should().BeEmpty();
+        (await ListStoredRegistrationsAsync(11)).Should().BeEmpty();
     }
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/cloud-rasters")]
     public async Task ListCogs_WithServiceLayerIndex_Returns400()
     {
-        using var response = await _client.GetAsync("/api/v1/admin/cloud-rasters?layerId=1");
+        using var response = await _client.GetAsync("/api/v1/admin/cloud-rasters?layerId=11");
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await response.Content.ReadAsStringAsync()).Should().Contain("layerId must be a storage layer id");
@@ -292,7 +292,7 @@ public class CogEndpointTests : IAsyncLifetime
         // Arrange — register a COG for the uniquely bound publication index 1.
         var request = new
         {
-            layerId = 101,
+            layerId = 1,
             name = "lifecycle-test-cog",
             description = "Integration test COG",
             provider = "AwsS3",
@@ -311,7 +311,7 @@ public class CogEndpointTests : IAsyncLifetime
         createDoc.RootElement.GetProperty("provider").GetString().Should().Be("AwsS3");
 
         // Act — List by layer
-        var listResponse = await _client.GetAsync("/api/v1/admin/cloud-rasters?layerId=101");
+        var listResponse = await _client.GetAsync("/api/v1/admin/cloud-rasters?layerId=1");
         listResponse.StatusCode.Should().Be(HttpStatusCode.OK);
 
         using var listDoc = JsonDocument.Parse(await listResponse.Content.ReadAsStringAsync());
@@ -343,7 +343,7 @@ public class CogEndpointTests : IAsyncLifetime
         // Arrange — register a COG
         var request = new
         {
-            layerId = 101,
+            layerId = 1,
             name = "duplicate-test-cog",
             provider = "AwsS3",
             bucket = "dup-test-bucket",
@@ -356,7 +356,7 @@ public class CogEndpointTests : IAsyncLifetime
         // Act — register the same object for another layer
         var secondLayerRequest = new
         {
-            layerId = 102,
+            layerId = 2,
             name = "duplicate-test-cog-2",
             provider = "AwsS3",
             bucket = "dup-test-bucket",
@@ -384,7 +384,7 @@ public class CogEndpointTests : IAsyncLifetime
         // Arrange — register a COG
         var request = new
         {
-            layerId = 101,
+            layerId = 1,
             name = "duplicate-test-cog",
             provider = "AwsS3",
             bucket = "dup-test-bucket-same-layer",
@@ -397,7 +397,7 @@ public class CogEndpointTests : IAsyncLifetime
         // Act — attempt to register the same object for the same layer again
         var duplicateRequest = new
         {
-            layerId = 101,
+            layerId = 1,
             name = "duplicate-test-cog-2",
             provider = "AwsS3",
             bucket = "dup-test-bucket-same-layer",

@@ -31,6 +31,8 @@ internal static class ImageServerTestFixtures
     public static TestMetadataV2GraphProvider BuildGraphWithLayer(int layerIndex)
         => new TestMetadataV2GraphBuilder()
             .AddResource($"resource-{layerIndex}", "test-layer", MetadataV2ObjectType.RasterDataset)
+            .AddStorageBinding($"binding-{layerIndex}", $"resource-{layerIndex}", $"rasters:{layerIndex}",
+                storageLayerId: layerIndex)
             .AddService($"service-{layerIndex}", $"image-svc-{layerIndex}", protocols: [ServiceProtocols.ImageServer])
             .AddPublication(
                 $"publication-{layerIndex}",
@@ -38,6 +40,7 @@ internal static class ImageServerTestFixtures
                 $"resource-{layerIndex}",
                 layerIndex: layerIndex,
                 serviceLocalId: "test-layer",
+                storageBindingId: $"binding-{layerIndex}",
                 publicationType: MetadataV2LayerType.EsriImageLayer)
             .BuildProvider();
 
