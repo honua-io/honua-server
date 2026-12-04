@@ -6,6 +6,7 @@ using System.Buffers.Binary;
 using System.Text.Json;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Geometry.Abstractions;
+using Honua.Core.Features.Geometry.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Geometries;
@@ -590,6 +591,11 @@ internal sealed partial class OgcFeaturesGeometryServices
 
         try
         {
+            if (coordinatesJson is not null && MixesZ(coordinatesJson))
+            {
+                return (false, null, VertexDimensions.MixedZMessage);
+            }
+
             var converted = _geometryService.ConvertGeoJsonToWkb(json, srid > 0 ? srid : null);
             if (converted == null || converted.Length == 0)
             {
@@ -621,6 +627,12 @@ internal sealed partial class OgcFeaturesGeometryServices
         {
             return (false, null, "Invalid geometry.");
         }
+    }
+
+    private static bool MixesZ(string coordinatesJson)
+    {
+        using var coordinates = JsonDocument.Parse(coordinatesJson);
+        return VertexDimensions.MixesZ(coordinates.RootElement);
     }
 
     private static WkbCreationResult WriteGeometryAsWkb(Geometry geometry, int srid)

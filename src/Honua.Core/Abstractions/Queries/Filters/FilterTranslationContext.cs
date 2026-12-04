@@ -59,8 +59,8 @@ public readonly struct FilterTranslationContext
             fields[i] = new ContextField(f.Name, NormalizeFieldType(f.Type), isGeom, isPk);
         }
 
-        var srid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
-        var isGeographic = resource.Spatial?.SpatialReference?.IsGeographic ?? false;
+        var srid = resource.ReadStorageSrid() ?? SpatialReference.WGS84.Wkid;
+        var isGeographic = (resource.Spatial?.StorageCrs ?? resource.Spatial?.SpatialReference)?.IsGeographic ?? false;
 
         return new FilterTranslationContext(
             fields,
