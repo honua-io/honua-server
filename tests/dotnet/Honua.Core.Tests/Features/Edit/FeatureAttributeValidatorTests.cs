@@ -119,7 +119,10 @@ public sealed class FeatureAttributeValidatorTests
     {
         var field = new MetadataV2Field
         {
-            Name = "value", Type = MetadataV2FieldType.Json, Editable = true, Nullable = true,
+            Name = "value",
+            Type = MetadataV2FieldType.Json,
+            Editable = true,
+            Nullable = true,
             Domain = new() { Type = "range", Range = [JsonSerializer.SerializeToElement(0), JsonSerializer.SerializeToElement(10)] },
         };
         return FeatureAttributeValidator.Validate(new MetadataV2Object { SchemaFields = [field] }, new Dictionary<string, object?> { ["value"] = JsonElement.Parse(json) });
