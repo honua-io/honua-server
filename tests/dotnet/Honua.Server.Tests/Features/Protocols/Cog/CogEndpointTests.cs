@@ -214,6 +214,16 @@ public class CogEndpointTests : IAsyncLifetime
         (await ListStoredRegistrationsAsync(1)).Should().BeEmpty();
     }
 
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/cloud-rasters")]
+    public async Task ListCogs_WithServiceLayerIndex_Returns400()
+    {
+        using var response = await _client.GetAsync("/api/v1/admin/cloud-rasters?layerId=1");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("layerId must be a storage layer id");
+    }
+
     private Task<HttpResponseMessage> RegisterObjectAsync(int layerId, string objectKey)
         => _client.PostAsJsonAsync("/api/v1/admin/cloud-rasters", new
         {
