@@ -206,9 +206,11 @@ public sealed partial class LayerPublishingIntegrationTests
                 EXECUTE format('CREATE SERVER %I FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host %L, port %L, dbname %L)',
                     '{relation}_loopback', 'localhost', current_setting('port'), current_database());
             END $loopback$;
-            CREATE USER MAPPING FOR CURRENT_USER SERVER {relation}_loopback OPTIONS (user '{login.Username}', password '{login.Password}');
+            CREATE USER MAPPING FOR CURRENT_USER SERVER {relation}_loopback OPTIONS (user '{SqlLiteral(login.Username)}', password '{SqlLiteral(login.Password)}');
             CREATE FOREIGN TABLE public.{relation} (id integer, name text, geom geometry(Point, 4326))
                 SERVER {relation}_loopback OPTIONS (schema_name 'public', table_name '{relation}_base');
             """;
     }
+
+    private static string? SqlLiteral(string? value) => value?.Replace("'", "''", StringComparison.Ordinal);
 }
