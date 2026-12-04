@@ -85,10 +85,24 @@ public sealed partial class ImportTypedColumnTests
             .Should().Be("62.5/4/5");
     }
 
-    private async Task<AppendTarget> CreateAppendTargetAsync(string logicalName, string fileName, string content)
+    private Task<AppendTarget> CreateAppendTargetAsync(string logicalName, string fileName, string content)
+        => CreateAppendTargetAsync(new AppendTargetSource(logicalName, fileName, content));
+
+    private async Task<AppendTarget> CreateAppendTargetAsync(AppendTargetSource source)
     {
+        var (logicalName, fileName, content) = source;
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(ImportTypedColumnTests));
         await InstallImportFunctionsAsync();
+        var schemas = ImportTestSchemaConfiguration.WithOperational(schema);
+        if (source.MetadataCatalogSql is not null)
+        {
+            var metadataSchema = await fixture.CreateIsolatedSchemaAsync(nameof(ImportTypedColumnTests));
+            await using var catalog = fixture.DataSource.CreateCommand(
+                string.Format(CultureInfo.InvariantCulture, source.MetadataCatalogSql, metadataSchema, schema));
+            await catalog.ExecuteNonQueryAsync();
+            schemas = schemas with { MetadataSchema = metadataSchema };
+        }
+
         var provider = new TestConnectionProvider(fixture.DataSource, schema);
         var target = new AppendTarget(
             new StreamingFileImportService(
@@ -97,7 +111,8 @@ public sealed partial class ImportTypedColumnTests
                 new FileFormatDetectionService(NullLogger<FileFormatDetectionService>.Instance),
                 new NoopPerformanceMonitor(),
                 NullLogger<StreamingFileImportService>.Instance,
-                schemaConfiguration: ImportTestSchemaConfiguration.WithOperational(schema)),
+                limits: source.Limits,
+                schemaConfiguration: schemas),
             schema,
             logicalName);
         var created = await target.AppendAsync(fileName, content);
@@ -113,6 +128,13 @@ public sealed partial class ImportTypedColumnTests
         command.CommandText = string.Format(
             CultureInfo.InvariantCulture, sqlFormat, $"\"{target.Schema}\".\"{target.PhysicalTable}\"", target.Schema, target.PhysicalTable);
         return await command.ExecuteScalarAsync() as string;
+    }
+
+    private sealed record AppendTargetSource(string LogicalName, string FileName, string Content)
+    {
+        public string? MetadataCatalogSql { get; init; }
+
+        public ImportLimits? Limits { get; init; }
     }
 
     private sealed record AppendTarget(StreamingFileImportService Service, string Schema, string LogicalName)
@@ -134,7 +156,8 @@ public sealed partial class ImportTypedColumnTests
                 SourceSrid = 4326,
                 TargetSrid = 4326,
                 LoadMode = mode,
-                OverwriteExisting = mode == ImportLoadMode.Replace
+                OverwriteExisting = mode == ImportLoadMode.Replace,
+                KeyColumns = mode == ImportLoadMode.Upsert ? ["name"] : []
             });
         }
     }

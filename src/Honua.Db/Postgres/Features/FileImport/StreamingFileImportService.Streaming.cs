@@ -184,6 +184,7 @@ internal sealed partial class StreamingFileImportService
                             KeyColumns = request.KeyColumns,
                             RepairTally = repairTally,
                             DirectGuard = directGuard,
+                            FirstFeature = totalImported + totalFailed + 1,
                             RequestedDatumSelection = requestedDatumSelection,
                             RowRecorder = request.RowRecorder,
                             SourceRows = batchSourceRows
@@ -240,6 +241,7 @@ internal sealed partial class StreamingFileImportService
                         KeyColumns = request.KeyColumns,
                         RepairTally = repairTally,
                         DirectGuard = directGuard,
+                        FirstFeature = totalImported + totalFailed + 1,
                         RequestedDatumSelection = requestedDatumSelection,
                         RowRecorder = request.RowRecorder,
                         SourceRows = batchSourceRows
@@ -302,8 +304,7 @@ internal sealed partial class StreamingFileImportService
                         // Finish schema promotion before the swap. If it fails, the existing
                         // live dataset remains intact and the staging table is discarded.
                         typedColumns = await PromoteTypedColumnsAsync(
-                            connection, targetSchema, loadTableName,
-                            typedColumnInference.Resolve(), cancellationToken);
+                            connection, new TypedColumnPromotion(targetSchema, loadTableName, [.. typedColumnInference.Resolve()]), cancellationToken);
                         cancellationToken.ThrowIfCancellationRequested();
                         await SwapStagingTableAsync(
                             connection,
@@ -414,11 +415,8 @@ internal sealed partial class StreamingFileImportService
                         // before reporting completion, even if cancellation arrived after commit.
                         typedColumns = await PromoteTypedColumnsAsync(
                             connection,
-                            targetSchema,
-                            allowedTableName,
-                            typedColumnInference.Resolve(),
+                            new TypedColumnPromotion(targetSchema, allowedTableName, [.. typedColumnInference.Resolve()]) { Appended = appendedTable },
                             CancellationToken.None);
-                        await ImportAddedColumns.MarkIfPublishedAsync(connection, appendedTable, CancellationToken.None);
                     }
 
                     try
@@ -497,7 +495,7 @@ internal sealed partial class StreamingFileImportService
                             connection, targetSchema, allowedTableName, CancellationToken.None);
                     }
                     await PromoteTypedColumnsAsync(
-                        connection, targetSchema, allowedTableName, [], CancellationToken.None);
+                        connection, new TypedColumnPromotion(targetSchema, allowedTableName, []), CancellationToken.None);
                 }
                 catch (Exception refreshEx) when (refreshEx is not OutOfMemoryException)
                 {

@@ -5,6 +5,9 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Server.Features.Admin.Models;
 using Honua.TestKit;
 using Honua.Infrastructure.Authentication;
@@ -27,6 +30,9 @@ public sealed class FieldMaskPolicyEndpointsTests : IAsyncLifetime
     private const int TestFeatureCount = 5;
     private const string MaskedAttribute = "description";
     private const string RestrictedRole = "field-restricted";
+    private const string ObjectIdField = "objectid";
+    private const string LayerName = "Test Layer";
+    private const string RelatedLayerName = "Related Test Layer 1";
 
     private readonly WebAppFixture _fixture = new WebAppFixture()
         .ConfigureWebHost(builder =>
@@ -197,6 +203,185 @@ public sealed class FieldMaskPolicyEndpointsTests : IAsyncLifetime
         anonymousList.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Metadata)]
+    [Endpoint("POST /api/v1/admin/field-mask-policies")]
+    [Endpoint("GET /api/v1/admin/field-mask-policies")]
+    public async Task CreatePolicy_OnTheObjectIdField_IsRefusedAndSaysWhy()
+    {
+        var adminClient = CreateAdminClient();
+        var before = await ListPoliciesAsync(adminClient);
+
+        using var response = await PostPolicyAsync(adminClient, ObjectIdField);
+
+        var payload = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, payload);
+        payload.Should().Contain($"'{ObjectIdField}'").And.Contain("object ID").And.Contain(LayerName);
+        (await ListPoliciesAsync(adminClient)).Should().HaveCount(before.Count);
+    }
+
+    [IntegrationTheory]
+    [Operation(Operations.GetMetadata)]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    [InlineData("?f=json")]
+    [InlineData("/query?where=1%3D1&outFields=*&f=json")]
+    public async Task StoredObjectIdMask_RefusesTheLayerInsteadOfNamingTheField(string request)
+    {
+        var policyId = await StorePolicyAsync(ObjectIdField);
+        try
+        {
+            using var response = await CreateRoleClient(RestrictedRole).GetAsync(
+                $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}{request}");
+            var body = await response.Content.ReadAsStringAsync();
+
+            body.Should().Contain("\"error\"").And.NotContain("objectIdField").And.NotContain("\"features\"");
+        }
+        finally
+        {
+            await DeleteStoredPolicyAsync(policyId);
+        }
+    }
+
+    [IntegrationTheory]
+    [Operation(Operations.GetMetadata)]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    [InlineData($"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/0?f=json")]
+    [InlineData($"/ogc/features/collections/0/items?f=json")]
+    public async Task StoredObjectIdMaskOnARelatedLayer_LeavesTheOriginLayerReadable(string request)
+    {
+        var policyId = await StorePolicyAsync(new FieldMaskTarget("*", RelatedLayerName, ObjectIdField));
+        try
+        {
+            using var response = await CreateRoleClient(RestrictedRole).GetAsync(request);
+            var body = await response.Content.ReadAsStringAsync();
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+            body.Should().NotContain("\"error\"");
+        }
+        finally
+        {
+            await DeleteStoredPolicyAsync(policyId);
+        }
+    }
+
+    [IntegrationTheory]
+    [Operation(Operations.GetMetadata)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/layers")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/queryDomains")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer")]
+    [Endpoint("GET /ogc/features/collections")]
+    [InlineData($"/rest/services/{WebAppFixture.TestServiceId}/MapServer?f=json", LayerName)]
+    [InlineData($"/rest/services/{WebAppFixture.TestServiceId}/MapServer/layers?f=json", LayerName)]
+    [InlineData($"/rest/services/{WebAppFixture.TestServiceId}/MapServer/queryDomains?f=json", "\"domains\"")]
+    [InlineData($"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer?f=json", LayerName)]
+    [InlineData("/ogc/features/collections?f=json", LayerName)]
+    public async Task StoredObjectIdMaskOnOneLayer_ListingsOmitThatLayerAndKeepTheRest(string request, string listed)
+    {
+        var policyId = await StorePolicyAsync(new FieldMaskTarget("*", RelatedLayerName, ObjectIdField));
+        try
+        {
+            using var response = await CreateRoleClient(RestrictedRole).GetAsync(request);
+            var body = await response.Content.ReadAsStringAsync();
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+            body.Should().Contain(listed).And.NotContain("\"error\"").And.NotContain(RelatedLayerName);
+        }
+        finally
+        {
+            await DeleteStoredPolicyAsync(policyId);
+        }
+    }
+
+    [IntegrationTheory]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    [InlineData("?f=json")]
+    [InlineData("?f=json&filter-lang=cql2-text&filter=description%3D%27x%27")]
+    public async Task StoredObjectIdMask_RefusesOgcItemsWithForbidden(string query)
+    {
+        var policyId = await StorePolicyAsync(ObjectIdField);
+        try
+        {
+            using var response = await CreateRoleClient(RestrictedRole).GetAsync($"/ogc/features/collections/0/items{query}");
+            var body = await response.Content.ReadAsStringAsync();
+
+            response.StatusCode.Should().Be(HttpStatusCode.Forbidden, body);
+            body.Should().NotContain(ObjectIdField);
+        }
+        finally
+        {
+            await DeleteStoredPolicyAsync(policyId);
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetTileMetadata)]
+    [Endpoint("GET /tiles/{layerId}/tile.json")]
+    public async Task AnonymousTileJson_CachedBeforeAMaskChange_ListsNoNewlyMaskedField()
+    {
+        var anonymous = _fixture.CreateClient();
+        (await TileJsonFieldsAsync(anonymous)).Should().Contain(MaskedAttribute);
+
+        var policyId = await StorePolicyAsync(MaskedAttribute);
+        try
+        {
+            (await TileJsonFieldsAsync(anonymous)).Should().NotContain(MaskedAttribute);
+        }
+        finally
+        {
+            await DeleteStoredPolicyAsync(policyId);
+        }
+    }
+
+    private async Task<HttpResponseMessage> PostPolicyAsync(HttpClient adminClient, string attribute)
+    {
+        using var content = JsonContent.Create(
+            new CreateFieldMaskPolicyRequest { Role = RestrictedRole, Service = "*", Layer = LayerName, Attribute = attribute },
+            FieldMaskPolicyJsonContext.Default.CreateFieldMaskPolicyRequest);
+        return await adminClient.PostAsync("/api/v1/admin/field-mask-policies", content);
+    }
+
+    // Written straight to the store, as a policy saved before the endpoint refused it or by another replica would be.
+    private Task<Guid> StorePolicyAsync(string attribute)
+        => StorePolicyAsync(new FieldMaskTarget("*", LayerName, attribute));
+
+    private async Task<Guid> StorePolicyAsync(FieldMaskTarget target)
+    {
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        var created = await scope.ServiceProvider.GetRequiredService<IFieldMaskPolicyStore>().CreatePolicyAsync(
+            new FieldMaskPolicy { Role = RestrictedRole, Service = target.Service, Layer = target.Layer, Attribute = target.Attribute });
+        return created.PolicyId;
+    }
+
+    private async Task DeleteStoredPolicyAsync(Guid policyId)
+    {
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<IFieldMaskPolicyStore>().DeletePolicyAsync(policyId);
+    }
+
+    private async Task<string[]> TileJsonFieldsAsync(HttpClient client)
+    {
+        using var response = await client.GetAsync($"/tiles/{WebAppFixture.TestLayerId}/tile.json");
+        var payload = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
+        using var document = JsonDocument.Parse(payload);
+        return [.. document.RootElement.GetProperty("vector_layers")[0].GetProperty("fields")
+            .EnumerateObject().Select(field => field.Name)];
+    }
+
+    private HttpClient CreateRoleClient(string role)
+    {
+        var client = _fixture.CreateClient();
+        client.DefaultRequestHeaders.Add(RlsClaimsTestAuthHandler.UserHeader, "field-mask-user");
+        client.DefaultRequestHeaders.Add(RlsClaimsTestAuthHandler.RolesHeader, role);
+        return client;
+    }
+
     private async Task<Guid> CreatePolicyAsync(HttpClient adminClient)
     {
         var request = new CreateFieldMaskPolicyRequest
@@ -249,10 +434,7 @@ public sealed class FieldMaskPolicyEndpointsTests : IAsyncLifetime
 
     private async Task<IReadOnlyList<IReadOnlyDictionary<string, JsonElement>>> QueryFeatureAttributesAsync(string role)
     {
-        var client = _fixture.CreateClient();
-        client.DefaultRequestHeaders.Add(RlsClaimsTestAuthHandler.UserHeader, "field-mask-user");
-        client.DefaultRequestHeaders.Add(RlsClaimsTestAuthHandler.RolesHeader, role);
-
+        var client = CreateRoleClient(role);
         var response = await client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query?where=1%3D1&outFields=*&returnGeometry=false&f=json");
 

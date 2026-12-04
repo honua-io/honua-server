@@ -2879,22 +2879,6 @@
       "capability": "admin.control-plane"
     },
     {
-      "id": "get-api-v1-admin-import-attention",
-      "route": "/api/v1/admin/import/attention",
-      "method": "GET",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Import.ImportReportEndpointTests.Attention_RefusedImport_ListedForTheRunnerUntilAcknowledged",
-        "Honua.Server.Tests.Import.ImportReportEndpointTests.DownloadRejectedRows_CorrectedAndAppended_DatasetHoldsEveryRowOnce"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "control-plane-admin",
-      "maturity": "implemented",
-      "capability": "import.file"
-    },
-    {
       "id": "get-api-v1-admin-import-formats",
       "route": "/api/v1/admin/import/formats",
       "method": "GET",
@@ -3066,7 +3050,6 @@
         "Honua.Server.Tests.Import.ImportEndpointDurableRunnerWithoutRedisTests.UploadImport_ForcedBackgroundOnHostWithoutRedis_SucceedsOnDurableRunnerAndRowsAreReadable",
         "Honua.Server.Tests.Import.ImportEndpointTests.ImportFile_WithServerAssignedUploadId_ExposesAcceptedUploadAndImportJobResultFields",
         "Honua.Server.Tests.Import.ImportReadWriteContractTests.Import_GetJobStatus_ShouldReturnJobStatus",
-        "Honua.Server.Tests.Import.ImportReportEndpointTests.ImportFile_RowsRejectedAndRepaired_ReportMatchesStoredTable",
         "Honua.Server.Tests.Import.StreamingImportTests.BackgroundImport_AfterTheIdSequenceReachedItsLimit_ShowsTheLimitOnTheJob",
         "Honua.Server.Tests.Import.StreamingImportTests.BackgroundImport_ServerStoppedMidImport_EndsFailedWithTheRestartReason",
         "Honua.Server.Tests.Import.StreamingImportTests.GetJobStatus_WithInvalidJobId_ReturnsNotFound"
@@ -3164,77 +3147,6 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Import.RasterImportEndpointTests.GetRasterFormats_ReturnsAllSupportedExtensions"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "control-plane-admin",
-      "maturity": "implemented",
-      "capability": "import.file"
-    },
-    {
-      "id": "get-api-v1-admin-import-reports",
-      "route": "/api/v1/admin/import/reports",
-      "method": "GET",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Import.ImportReportEndpointTests.ImportFile_RowsRejectedAndRepaired_ReportMatchesStoredTable",
-        "Honua.Server.Tests.Import.ImportReportEndpointTests.ListReports_ForADataset_ListsItsImportsNewestFirstAndNoOther"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "control-plane-admin",
-      "maturity": "implemented",
-      "capability": "import.file"
-    },
-    {
-      "id": "get-api-v1-admin-import-reports-reportid",
-      "route": "/api/v1/admin/import/reports/{reportId}",
-      "method": "GET",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Import.ImportReportEndpointTests.ImportFile_RepairedRowFailsItsWrite_ReportedOnlyAsRejected",
-        "Honua.Server.Tests.Import.ImportReportEndpointTests.ImportFile_RowsRejectedAndRepaired_ReportMatchesStoredTable",
-        "Honua.Server.Tests.Import.ImportReportEndpointTests.Reports_CallerWithoutDatasetAccess_CannotReadOrDownload"
-      ],
-      "security_tests": [
-        "Honua.Server.Tests.Import.ImportReportEndpointTests.Reports_CallerWithoutDatasetAccess_CannotReadOrDownload"
-      ],
-      "proof_ledger_surface": "control-plane-admin",
-      "maturity": "implemented",
-      "capability": "import.file"
-    },
-    {
-      "id": "get-api-v1-admin-import-reports-reportid-rejected-rows",
-      "route": "/api/v1/admin/import/reports/{reportId}/rejected-rows",
-      "method": "GET",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Import.ImportReportEndpointTests.DownloadRejectedRows_CorrectedAndAppended_DatasetHoldsEveryRowOnce",
-        "Honua.Server.Tests.Import.ImportReportEndpointTests.DownloadRejectedRows_FormulaLikeValues_NeutralisedAndRestoredOnAppend",
-        "Honua.Server.Tests.Import.ImportReportEndpointTests.DownloadRejectedRows_ProjectedSource_KeepsTheSourceSrid",
-        "Honua.Server.Tests.Import.ImportReportEndpointTests.Reports_CallerWithoutDatasetAccess_CannotReadOrDownload"
-      ],
-      "security_tests": [
-        "Honua.Server.Tests.Import.ImportReportEndpointTests.Reports_CallerWithoutDatasetAccess_CannotReadOrDownload"
-      ],
-      "proof_ledger_surface": "control-plane-admin",
-      "maturity": "implemented",
-      "capability": "import.file"
-    },
-    {
-      "id": "get-api-v1-admin-import-reports-reportid-rows",
-      "route": "/api/v1/admin/import/reports/{reportId}/rows",
-      "method": "GET",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Import.ImportReportEndpointTests.ImportFile_RepairedRowFailsItsWrite_ReportedOnlyAsRejected",
-        "Honua.Server.Tests.Import.ImportReportEndpointTests.ImportFile_RowsRejectedAndRepaired_ReportMatchesStoredTable"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -9653,6 +9565,8 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.OgcFeaturesInsert_OnLayerPublishedOverSourceTable_IsRefusedAndNeverPersisted",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.OgcFeaturesInsert_OnSourceBackedLayerDeclaringCreate_IsRefusedAsUnserviceable",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.OgcGml_TextWithControlCharacter_IsWellFormedWithTheCharacterReplaced",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Output_OutOfRangeDatesAndArrayColumns_ServesTheLayer",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Output_RowsWithEmptyOrNullGeometry_ServesTheLayer",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishEditableCopy_ColumnNamesThatAreNotIdentifiers_AreReadFilteredAndSorted",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishExistingJsonPropertiesTable_StillServesTheDocument",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedCsv_DefaultFields_ExposesSourceIdWithoutInternalColumns",
@@ -13622,6 +13536,8 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.CreateFeature_WithAClientValueForTheKey_GetsAFreshKeyAndLeavesOtherFeaturesAlone",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.EditableCopyWithStaleKeyAttributes_ServesEveryFeatureByItsStoreKey",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.GroupedStatistics_GroupHoldingOnlyNaN_ReportsNoValues",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Output_OutOfRangeDatesAndArrayColumns_ServesTheLayer",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Output_RowsWithEmptyOrNullGeometry_ServesTheLayer",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishEditableCopy_ColumnNamesThatAreNotIdentifiers_AreReadFilteredAndSorted",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishEditableCopy_WithASourceColumnNamedObjectId_KeepsItsValuesUnderAnotherName",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedBoolean_NumericFilterWorksInRestAndMcp",
@@ -15673,6 +15589,8 @@
       "proving_tests": [
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.GenerateKml_SourceTableChangedAfterPublish_WritesTheLiveRows",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.GenerateKml_TextWithControlCharacter_IsWellFormedWithTheCharacterReplaced",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Output_OutOfRangeDatesAndArrayColumns_ServesTheLayer",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Output_RowsWithEmptyOrNullGeometry_ServesTheLayer",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportEndpointTests.MapServer_GenerateKml_ReturnsValidKml_ForPointLineAndPolygonLayers",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportEndpointTests.MapServer_GenerateKml_WithKmzFormat_ReturnsCompressedArchive",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportEndpointTests.MapServer_GenerateKml_WithProjectedLayer_ReturnsWgs84Coordinates",
@@ -15969,6 +15887,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Output_OutOfRangeDatesAndArrayColumns_ServesTheLayer",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Output_RowsWithEmptyOrNullGeometry_ServesTheLayer",
         "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.GeoservicesSoapCatalogDiscoveryTests.RestCatalog_AdminAndRoleOperationHandoffsAgreeWithCatalogVisibility",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerTemporalTests.GeoServicesQuery_BracketedTimeExtent_MapServer_MatchesPlainExtentAndExpectedFeatures",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerDrawingModeTests.DrawingMode_AdvertisesAndEnforcesItsCacheContract_WhilePreservingSameSqlData",
@@ -18519,6 +18439,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Output_OutOfRangeDatesAndArrayColumns_ServesTheLayer",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Output_RowsWithEmptyOrNullGeometry_ServesTheLayer",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishUploadedGeoJson_ThroughBuiltInConnection_ServesQueryAndVectorTile",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ReadLayerWithOneNonFiniteRow_EveryFormat_ServesThatFeatureWithoutGeometry",
         "Honua.Server.Tests.Features.API.EndpointCoverageTests.MVT_GetTile_ShouldReturnProtobuf",
@@ -18609,6 +18531,8 @@
       "protocol": "operation-surface",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Output_OutOfRangeDatesAndArrayColumns_ServesTheLayer",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Output_RowsWithEmptyOrNullGeometry_ServesTheLayer",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.WfsGml_TextWithControlCharacter_IsWellFormedWithTheCharacterReplaced",
         "Honua.Server.Tests.Features.Capabilities.DeploymentCapabilityProfileIntegrationTests.ConfiguredProfile_ReportsAndEnforcesExactHttpSurface",
         "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.FolderProtocolEndpointTests.PublicEndpoint_FolderPublication_ResolvesAtBothMounts",
@@ -21557,21 +21481,6 @@
       "capability": "import.file"
     },
     {
-      "id": "post-api-v1-admin-import-reports-reportid-acknowledge",
-      "route": "/api/v1/admin/import/reports/{reportId}/acknowledge",
-      "method": "POST",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Import.ImportReportEndpointTests.Attention_RefusedImport_ListedForTheRunnerUntilAcknowledged"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "control-plane-admin",
-      "maturity": "implemented",
-      "capability": "import.file"
-    },
-    {
       "id": "post-api-v1-admin-import-scan",
       "route": "/api/v1/admin/import/scan",
       "method": "POST",
@@ -21741,7 +21650,6 @@
         "Honua.Server.Tests.Import.ImportEndpointTests.ImportFile_WithMissingTableName_ReturnsBadRequest",
         "Honua.Server.Tests.Import.ImportEndpointTests.ImportFile_WithServerAssignedUploadId_ExposesAcceptedUploadAndImportJobResultFields",
         "Honua.Server.Tests.Import.ImportReadWriteContractTests.Import_UploadFile_ShouldAcceptValidFormats",
-        "Honua.Server.Tests.Import.ImportReportEndpointTests.ImportFile_RowsRejectedAndRepaired_ReportMatchesStoredTable",
         "Honua.Server.Tests.Import.ImportUploadIdempotencyTests.Upload_RefusedRequest_DoesNotHoldTheKey",
         "Honua.Server.Tests.Import.ImportUploadIdempotencyTests.Upload_RetriedWithSameKey_ReturnsFirstResultWithoutAppendingAgain",
         "Honua.Server.Tests.Import.ImportUploadRejectionTests.Upload_AboveTheDefaultInRequestThreshold_IsQueuedInsteadOfImportedInline",
