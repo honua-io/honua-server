@@ -4,10 +4,12 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
@@ -351,7 +353,6 @@ internal static partial class MapServerEndpoints
                 imageHeight,
                 cancellationToken).ConfigureAwait(false);
 
-            var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
             var styleCatalog = context.RequestServices.GetRequiredService<ILayerStyleCatalog>();
             var geoServicesStyleConverter = context.RequestServices.GetRequiredService<IGeoServicesStyleConverter>();
             var filterExpressionService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
@@ -467,7 +468,8 @@ internal static partial class MapServerEndpoints
                     new RasterLayerDraw
                     {
                         Canvas = canvas,
-                        Reader = featureReader,
+                        Reader = await LayerFeatureReaders.ResolveAsync(
+                            context.RequestServices, layer.ToServiceLayer(service, snapshot), cancellationToken).ConfigureAwait(false),
                         LayerId = layer.StorageLayerId,
                         GeometryType = resource.ReadGeometryType(),
                         StylePlan = stylePlan,
@@ -511,7 +513,7 @@ internal static partial class MapServerEndpoints
         // Intentionally generic: this is a top-level protocol request handler; any
         // unexpected failure (parsing bugs, provider errors, etc.) must map to a
         // generic 500 rather than crash the host or leak internals to the client.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not (OutOfMemoryException or SourceSchemaDriftException))
         {
             MapServerLog.ExportFailed(logger, serviceId, ex.Message, ex);
             return StandardErrorHelpers.CreateInternalServerError(context, "MapServer export failed.");

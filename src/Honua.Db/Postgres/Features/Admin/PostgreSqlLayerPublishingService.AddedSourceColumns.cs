@@ -4,7 +4,6 @@
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.FileImport;
-using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Admin;
@@ -40,15 +39,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         await ClearMarksAsync(transaction, marked.Marks, cancellationToken).ConfigureAwait(false);
         var added = marked.Unpublished;
-        var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
-            .ConfigureAwait(false);
-        var snapshot = added.Count == 0 ? null : await RetryMetadataGraphConflictAsync(() => SyncLayerFieldsIntoV2GraphAsync(
-                new LayerFieldsChange(refresh, added.Select(static field => field.LayerId).ToHashSet(), (layerId, fields) => WithAddedFields(fields, added, layerId)),
-                sharedMetadataTransaction,
-                cancellationToken))
-            .ConfigureAwait(false);
-        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
-        await NotifyMetadataTransactionCommittedAsync(snapshot, cancellationToken).ConfigureAwait(false);
+        var change = added.Count == 0 ? null : new LayerFieldsChange(
+            refresh, added.Select(static field => field.LayerId).ToHashSet(), (layerId, fields) => WithAddedFields(fields, added, layerId));
+        await CommitLayerFieldsChangeAsync(transaction, change, cancellationToken).ConfigureAwait(false);
         return added.Count > 0 || marked.Marks.Count > 0;
     }
 
