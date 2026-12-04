@@ -164,7 +164,7 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
                 return;
             }
 
-            new[] { "failed", "dismissed" }.Should().NotContain(status, body);
+            status.Should().NotBe("failed", body).And.NotBe("dismissed", body);
             await Task.Delay(TimeSpan.FromSeconds(1));
         }
 
