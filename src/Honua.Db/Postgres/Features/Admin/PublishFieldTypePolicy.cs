@@ -99,4 +99,16 @@ internal sealed class PublishFieldTypePolicy
             _ => MetadataV2FieldType.String
         };
     }
+
+    // Whole and decimal numbers share a family, as do the timestamp kinds: a change inside a family still reads.
+    public static bool ChangesTypeFamily(MetadataV2FieldType publishedType, string sourceDataType)
+        => TypeFamily(publishedType) != TypeFamily(MapPostgresType(sourceDataType));
+
+    private static MetadataV2FieldType TypeFamily(MetadataV2FieldType type) => type switch
+    {
+        MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger or MetadataV2FieldType.Float
+            or MetadataV2FieldType.Double or MetadataV2FieldType.Decimal => MetadataV2FieldType.Double,
+        MetadataV2FieldType.DateTime or MetadataV2FieldType.TimestampOffset => MetadataV2FieldType.DateTime,
+        _ => type,
+    };
 }
