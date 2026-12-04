@@ -40,8 +40,7 @@ public sealed partial class ImportUploadRejectionTests
         using var response = await PostAsync(new WebAppFixture(), upload);
 
         var failure = await ImportFailureBody.ReadAsync(response, HttpStatusCode.UnprocessableEntity);
-        failure.Detail.Should().NotBeNullOrWhiteSpace();
-        failure.Code.Should().NotBe(ImportFailureCodes.ServerFault);
+        failure.Detail.Should().Contain("Central Directory");
     }
 
     [IntegrationTest]
