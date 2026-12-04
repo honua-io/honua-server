@@ -47,6 +47,17 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         publicIds.Should().Equal(2L, 1L);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    public async Task QueryPageAsync_JsonPredicateBesideAPublicIdNamedLikeTheDocumentColumn_ReadsTheDocument()
+    {
+        var reader = await CreateDocumentKeyReaderAsync("attributes", "objectid");
+
+        var matched = await QueryIdsAsync(reader, "jsonb_typeof(\"attributes\" -> 'name') = 'string' AND \"attributes\" #>> '{objectid}' <> @p0::text", 101L);
+
+        matched.Should().Equal(2L);
+    }
+
     private async Task<long[]> QueryIdsAsync(PostgresStorageMappedFeatureReader reader, string predicate, long value)
     {
         var page = await reader.QueryPageAsync(1, new FeatureQuery { SqlFilter = new SqlFragment(predicate, [value]) });

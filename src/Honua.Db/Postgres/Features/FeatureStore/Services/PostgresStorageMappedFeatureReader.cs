@@ -1245,10 +1245,21 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             },
             TryResolveFieldType,
             usePhysicalNumericColumns: string.IsNullOrWhiteSpace(_mapping.AttributesColumn));
-        var resolved = QuotedIdentifierRegex().Replace(withPlaceholders, match => ResolveWhereColumnExpression(
-            match.Groups["identifier"].Value.Replace("\"\"", "\"", StringComparison.Ordinal), sql));
+        var resolved = QuotedIdentifierRegex().Replace(
+            withPlaceholders, match => ResolveQuotedIdentifier(withPlaceholders, match, sql));
         return ResolvedColumnPlaceholderRegex().Replace(
             resolved, match => resolvedColumns[int.Parse(match.Groups["index"].Value, CultureInfo.InvariantCulture)]);
+    }
+
+    // A JSON operator after the document column reads the document itself, not a field named like it.
+    private string ResolveQuotedIdentifier(string filterSql, Match match, SqlBuilder sql)
+    {
+        var identifier = match.Groups["identifier"].Value.Replace("\"\"", "\"", StringComparison.Ordinal);
+        var following = filterSql.AsSpan(match.Index + match.Length).TrimStart();
+        return identifier.Equals(_mapping.AttributesColumn, StringComparison.OrdinalIgnoreCase)
+            && (following.StartsWith("->", StringComparison.Ordinal) || following.StartsWith("#>", StringComparison.Ordinal))
+            ? ValidateAndQuoteIdentifier(identifier)
+            : ResolveWhereColumnExpression(identifier, sql);
     }
 
     internal static string RewriteAttributeTextAccessExpressions(
