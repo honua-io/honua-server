@@ -9,6 +9,8 @@ namespace Honua.Core.Features.FeatureStore.Services;
 
 public sealed record UnenforceableReadPolicyTarget(string LayerName, string ProviderName);
 
+public sealed record FieldMaskTarget(string Service, string Layer, string Attribute);
+
 public sealed class ReadPolicyEnforceabilityChecker
 {
     private const string Wildcard = "*";
@@ -96,6 +98,26 @@ public sealed class ReadPolicyEnforceabilityChecker
         }
 
         return null;
+    }
+
+    // Returns the name of a targeted layer whose object ID field is the masked attribute.
+    public async Task<string?> FindLayerIdentifiedByMaskedFieldAsync(
+        FieldMaskTarget target,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+
+        if (_graphProvider is null)
+        {
+            return null;
+        }
+
+        var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        return snapshot.Index.ResourcesById.Values
+            .Where(resource => IsTargeted(snapshot, resource, target.Service, target.Layer))
+            .FirstOrDefault(resource => string.Equals(
+                MetadataV2ObjectIdField.Resolve(resource)?.Name, target.Attribute, StringComparison.OrdinalIgnoreCase))
+            ?.Metadata.Name;
     }
 
     private static bool IsTargeted(MetadataV2GraphSnapshot snapshot, MetadataV2Object resource, string service, string layer)
