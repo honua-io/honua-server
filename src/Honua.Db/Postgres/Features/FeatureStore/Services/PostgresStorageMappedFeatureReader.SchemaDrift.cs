@@ -63,18 +63,25 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                 return null;
             }
 
-            var layerName = _resource.Metadata.Title ?? _resource.Metadata.Name;
-            LogSourceSchemaDrift(_logger, layerName, sourceExists ? string.Join(", ", drifted) : "the whole table");
+            LogSourceSchemaDrift(_logger, LayerName, sourceExists ? string.Join(", ", drifted) : "the whole table");
             var hidden = await _readSecurity.ResolveMaskedFieldsAsync(_resource, cancellationToken).ConfigureAwait(false);
             var visible = drifted.Except(hidden, StringComparer.OrdinalIgnoreCase).ToArray();
             return SourceSchemaDriftException.ForColumns(
-                new SourceSchemaDrift(layerName, visible) { SourceMissing = !sourceExists }, exception);
+                new SourceSchemaDrift(LayerName, visible) { SourceMissing = !sourceExists }, exception);
         }
         catch (Exception check) when (check is NpgsqlException or InvalidOperationException or TimeoutException)
         {
             return null;
         }
     }
+
+    private string LayerName => _resource.Metadata.Title ?? _resource.Metadata.Name;
+
+    // A key column that gained rows without a value cannot identify them, so the read stops and names the key.
+    private long ReadKey(NpgsqlDataReader reader)
+        => reader.IsDBNull(0)
+            ? throw SourceSchemaDriftException.ForMissingKeys(LayerName, _mapping.PrimaryKeyColumn)
+            : reader.GetInt64(0);
 
     private async Task<(bool SourceExists, bool GeometryExists)> ReadSourceShapeAsync(
         NpgsqlConnection connection, CancellationToken cancellationToken)
