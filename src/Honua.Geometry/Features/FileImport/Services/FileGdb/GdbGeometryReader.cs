@@ -52,6 +52,8 @@ internal sealed class GdbGeometryReader
 
     private readonly GeometryFactory _factory;
     private readonly GdbGeometryDef _geomDef;
+    private const string TruncatedShapeReason = "the geometry ends before all of its coordinates";
+
     private readonly int _maxVertices;
     private readonly int _maxRings;
 
@@ -80,7 +82,7 @@ internal sealed class GdbGeometryReader
             var hasZ = (typeCode & HasZFlag) != 0;
             var hasM = (typeCode & HasMFlag) != 0;
 
-            return geomType switch
+            var geometry = geomType switch
             {
                 ShptNull => null,
 
@@ -116,10 +118,11 @@ internal sealed class GdbGeometryReader
 
                 _ => throw new NotSupportedException($"geometry of unrecognised type code {geomType}"),
             };
+            return geometry is null && geomType != ShptNull ? throw new UnreadableGeometryException(TruncatedShapeReason) : geometry;
         }
-        catch (InvalidDataException)
+        catch (InvalidDataException ex)
         {
-            return null; // Malformed geometry blob.
+            throw new UnreadableGeometryException(ex.Message);
         }
     }
 

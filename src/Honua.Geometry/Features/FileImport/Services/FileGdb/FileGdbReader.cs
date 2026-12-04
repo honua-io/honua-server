@@ -142,7 +142,7 @@ internal static class FileGdbReader
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                Feature feature;
+                IFeature feature;
                 try
                 {
                     feature = ConvertRowToFeature(row, tableReader.Fields, geomFieldIndex, geomReader);
@@ -150,6 +150,10 @@ internal static class FileGdbReader
                 catch (NotSupportedException ex)
                 {
                     throw new InvalidDataException(BuildUnsupportedGeometryMessage(layer.Name, ex.Message), ex);
+                }
+                catch (UnreadableGeometryException ex)
+                {
+                    feature = new UnreadableSourceFeature(recordIndex, ex.Message);
                 }
 
                 yield return feature;
