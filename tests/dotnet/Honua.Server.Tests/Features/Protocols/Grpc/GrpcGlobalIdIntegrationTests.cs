@@ -212,6 +212,77 @@ public sealed class GrpcGlobalIdIntegrationTests : IAsyncLifetime
         (await stream.ResponseStream.MoveNext(CancellationToken.None)).Should().BeFalse();
     }
 
+    [IntegrationTest]
+    [Operation(Operations.ApplyEdits)]
+    [Endpoint("POST /geospatial.v1.FeatureService/ApplyEdits")]
+    [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/ApplyEdits")]
+    public async Task InvalidUpdateOfTheSameFeature_FailsAloneAndTheValidUpdateIsStored()
+    {
+        var globalId = await AddAsync();
+        var objectId = (await QueryAsync(globalId, "name")).Features.Should().ContainSingle().Subject.Id;
+        var request = new Proto.ApplyEditsRequest { ServiceId = WebAppFixture.TestServiceId, LayerId = WebAppFixture.TestLayerId };
+        request.Updates.Add(new Proto.Feature { Id = objectId, Attributes = { ["name"] = new Proto.AttributeValue { StringValue = "kept" } } });
+        request.Updates.Add(new Proto.Feature { Id = objectId, Attributes = { ["created_date"] = InvalidDate() } });
+
+        var response = await _client!.ApplyEditsAsync(request, _headers);
+
+        response.UpdateResults.Select(static result => result.Success).Should().Equal(true, false);
+        (await _fixture.ReadStoredFeatureNameAsync(WebAppFixture.TestLayerId, objectId)).Should().Be("kept");
+        await AssertCreatedDateUnsetAsync(globalId);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ApplyEdits)]
+    [Endpoint("POST /geospatial.v1.FeatureService/ApplyEdits")]
+    [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/ApplyEdits")]
+    public async Task InvalidGlobalIdUpdates_FailAloneWithoutResolvedObjectIds()
+    {
+        var (valid, existing) = (await AddAsync(), await AddAsync());
+        var request = new Proto.ApplyEditsRequest { ServiceId = WebAppFixture.TestServiceId, LayerId = WebAppFixture.TestLayerId, UseGlobalIds = true };
+        request.Updates.Add(new Proto.Feature { GlobalId = valid, Attributes = { ["name"] = new Proto.AttributeValue { StringValue = "kept" } } });
+        request.Updates.Add(new Proto.Feature { GlobalId = Guid.NewGuid().ToString("D"), Attributes = { ["created_date"] = InvalidDate() } });
+        request.Updates.Add(new Proto.Feature { GlobalId = existing, Attributes = { ["created_date"] = InvalidDate() } });
+
+        var response = await _client!.ApplyEditsAsync(request, _headers);
+
+        response.UpdateResults.Select(static result => result.Success).Should().Equal(true, false, false);
+        response.UpdateResults.Skip(1).Select(static result => result.ObjectId).Should().Equal(0, 0);
+        (await _fixture.ReadStoredFeatureNameAsync(WebAppFixture.TestLayerId, response.UpdateResults[0].ObjectId)).Should().Be("kept");
+        await AssertCreatedDateUnsetAsync(existing);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ApplyEdits)]
+    [Endpoint("POST /geospatial.v1.FeatureService/ApplyEdits")]
+    [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/ApplyEdits")]
+    public async Task OutOfRangeDatetimeAdd_FailsAloneAndTheValidAddIsStored()
+    {
+        var before = await _fixture.CountStoredFeaturesAsync(WebAppFixture.TestLayerId);
+        var request = new Proto.ApplyEditsRequest { ServiceId = WebAppFixture.TestServiceId, LayerId = WebAppFixture.TestLayerId };
+        request.Adds.Add(new Proto.Feature
+        {
+            Attributes = { ["name"] = new Proto.AttributeValue { StringValue = "kept" } },
+            Geometry = new Proto.Geometry { Point = new Proto.PointGeometry { X = -157.85, Y = 21.30 } },
+        });
+        request.Adds.Add(new Proto.Feature { Attributes = { ["created_date"] = new Proto.AttributeValue { DatetimeValue = long.MaxValue } } });
+
+        var response = await _client!.ApplyEditsAsync(request, _headers);
+
+        response.AddResults.Select(static result => result.Success).Should().Equal(true, false);
+        response.AddResults[1].Error.Message.Should().Contain("'created_date'");
+        (await _fixture.CountStoredFeaturesAsync(WebAppFixture.TestLayerId)).Should().Be(before + 1);
+        (await _fixture.ReadStoredFeatureNameAsync(WebAppFixture.TestLayerId, response.AddResults[0].ObjectId)).Should().Be("kept");
+    }
+
+    private static Proto.AttributeValue InvalidDate() => new() { StringValue = "not a date" };
+
+    private async Task AssertCreatedDateUnsetAsync(string globalId)
+    {
+        var stored = (await QueryAsync(globalId, "created_date")).Features.Should().ContainSingle().Subject;
+        (!stored.Attributes.TryGetValue("created_date", out var value) || value.ValueCase == Proto.AttributeValue.ValueOneofCase.NullValue)
+            .Should().BeTrue("a rejected row is never written");
+    }
+
     private async Task<string> AddAsync(Proto.AttributeValue? createdDate = null)
     {
         var add = new Proto.Feature
