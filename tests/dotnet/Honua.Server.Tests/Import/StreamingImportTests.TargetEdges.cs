@@ -1,0 +1,126 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using FluentAssertions;
+using Honua.Core.Features.Import.Domain;
+using Honua.TestKit.Attributes;
+
+namespace Honua.Server.Tests.Import;
+
+public partial class StreamingImportTests
+{
+    private const string ImportDataSchema = "honua_data";
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/upload")]
+    public async Task Import_AppendIntoACustomerTableNamedLikeAnImport_IsRefusedAsNotOwned()
+    {
+        var logical = $"customer_{Guid.NewGuid():N}"[..24];
+        await ExecuteImportSchemaSqlAsync($"""
+            CREATE TABLE {ImportDataSchema}.imported_{logical} (id serial PRIMARY KEY, name text, pop integer, geometry geometry(Point, 4326));
+            INSERT INTO {ImportDataSchema}.imported_{logical} (name, pop) VALUES ('customer-row', 1);
+            """);
+
+        var result = await UploadPointsAsync(logical, ["a", "b", "c"]);
+
+        result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(ImportTableOwnershipException.Code, result.ErrorMessage);
+        result.ErrorMessage.Should().Contain("not owned by the importer");
+        (await CountImportedRowsAsync(logical)).Should().Be(1, "the customer's table is left as it was");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/upload")]
+    public async Task Import_AppendAfterTheIdSequenceReachedItsLimit_ExplainsTheLimitAndWritesNothing()
+    {
+        var logical = $"seq_limit_{Guid.NewGuid():N}"[..24];
+        (await UploadPointsAsync(logical, ["a", "b"])).Success.Should().BeTrue();
+        await ExecuteImportSchemaSqlAsync(
+            $"SELECT setval(pg_get_serial_sequence('{ImportDataSchema}.imported_{logical}', 'id'), 2147483646);");
+
+        var result = await UploadPointsAsync(logical, ["c", "d", "e"]);
+
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("2147483647").And.NotContain("unexpected database error");
+        (await CountImportedRowsAsync(logical)).Should().Be(2);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/jobs/{jobId}/cancel")]
+    public async Task CancelImportJob_AfterTheJobFinished_AnswersConflictWithItsFinalStatus()
+    {
+        var logical = $"cancel_done_{Guid.NewGuid():N}"[..24];
+        using var upload = PointsUpload(logical, ["a"]);
+        upload.Add(new StringContent("true"), "ForceBackground");
+        using var accepted = await _client.PostAsync("/api/v1/admin/import/upload", upload);
+        var acceptedBody = await accepted.Content.ReadAsStringAsync();
+        accepted.StatusCode.Should().Be(HttpStatusCode.Accepted, acceptedBody);
+        var jobId = JsonDocument.Parse(acceptedBody).RootElement.GetProperty("jobId").GetString()!;
+        (await WaitForImportStatusAsync(_client, jobId, IsFinished)).Status.Should().Be(ImportStatus.Completed);
+
+        using var cancel = await _client.PostAsync($"/api/v1/admin/import/jobs/{jobId}/cancel", content: null);
+
+        var body = await cancel.Content.ReadAsStringAsync();
+        cancel.StatusCode.Should().Be(HttpStatusCode.Conflict, body);
+        body.Should().Contain(nameof(ImportStatus.Completed));
+    }
+
+    private async Task<ImportResult> UploadPointsAsync(string logicalTable, IReadOnlyList<string> names)
+    {
+        using var upload = PointsUpload(logicalTable, names);
+        using var response = await _client.PostAsync("/api/v1/admin/import/upload", upload);
+        return DeserializeImportResult(await response.Content.ReadAsStringAsync());
+    }
+
+    private static MultipartFormDataContent PointsUpload(string logicalTable, IReadOnlyList<string> names)
+    {
+        var features = string.Join(",", names.Select((name, index) =>
+            $$$"""{"type":"Feature","geometry":{"type":"Point","coordinates":[{{{-157 - index}}},21]},"properties":{"name":"{{{name}}}"}}"""));
+        return new MultipartFormDataContent
+        {
+            { new StringContent($$"""{"type":"FeatureCollection","features":[{{features}}]}""", Encoding.UTF8, "application/json"), "File", "points.geojson" },
+            { new StringContent(logicalTable), "TableName" },
+            { new StringContent("4326"), "TargetSrid" },
+        };
+    }
+
+    private static bool IsFinished(ImportStatus status)
+        => status is ImportStatus.Completed or ImportStatus.Failed or ImportStatus.Cancelled;
+
+    private static async Task<ImportProgress> WaitForImportStatusAsync(HttpClient client, string jobId, Func<ImportStatus, bool> reached)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        while (true)
+        {
+            using var response = await client.GetAsync($"/api/v1/admin/import/jobs/{jobId}", timeout.Token);
+            var body = await response.Content.ReadAsStringAsync(timeout.Token);
+            response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+            var progress = JsonSerializer.Deserialize<ImportProgress>(body, JsonOptions)!;
+            if (reached(progress.Status))
+            {
+                return progress;
+            }
+
+            await Task.Delay(100, timeout.Token);
+        }
+    }
+
+    private async Task ExecuteImportSchemaSqlAsync(string sql)
+    {
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task<long> CountImportedRowsAsync(string logicalTable)
+    {
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT count(*) FROM {ImportDataSchema}.imported_{logicalTable}";
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+}
