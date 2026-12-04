@@ -39,8 +39,8 @@ public sealed class AotSuppressionAuditTests
             .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(code => code.StartsWith("IL", StringComparison.OrdinalIgnoreCase));
         nonFatalTrimCodes.Should().Equal(
-            ["IL2104"],
-            "only the per-package summary of third-party trim warnings may stay non-fatal");
+            ["IL2104", "IL3053"],
+            "only the per-package summaries of third-party trim and AOT warnings may stay non-fatal");
     }
 
     [UnitTest]
