@@ -13,6 +13,7 @@ namespace Honua.Server.Tests.Admin;
 public sealed partial class LayerPublishingIntegrationTests
 {
     private const double StoredElevation = 42;
+    private const double StoredMeasure = 7;
 
     [IntegrationTest]
     [Protocol(TestProtocols.Admin, TestProtocols.FeatureServer)]
@@ -69,13 +70,42 @@ public sealed partial class LayerPublishingIntegrationTests
 
         var echoed = await ApplyGeometryUpdateAsync(objectId, geometry.GetRawText());
         echoed.GetProperty("success").GetBoolean().Should().BeTrue(echoed.GetRawText());
-        (await ReadManagedElevationAsync(objectId)).Should().Be(StoredElevation);
+        (await ReadManagedOrdinatesAsync(objectId)).Z.Should().Be(StoredElevation);
 
         var flat = await ApplyGeometryUpdateAsync(objectId, """{"x":2,"y":2}""");
         flat.GetProperty("success").GetBoolean().Should().BeFalse(flat.GetRawText());
         flat.GetProperty("error").GetProperty("description").GetString().Should().Contain("z");
-        (await ReadManagedElevationAsync(objectId)).Should().Be(StoredElevation);
+        (await ReadManagedOrdinatesAsync(objectId)).Z.Should().Be(StoredElevation);
     }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.FeatureServer)]
+    [Operation(Operations.Query)]
+    [Operation(Operations.Update)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
+    public async Task ApplyEdits_GeoServicesClientOnZmLayer_KeepsStoredZAndM()
+    {
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync(
+            $"ALTER TABLE public.{_tableName} ALTER COLUMN geom TYPE geometry(PointZM,4326) "
+            + $"USING ST_SetSRID(ST_MakePoint(ST_X(geom), ST_Y(geom), {StoredElevation}, {StoredMeasure}), 4326)");
+        TrackPublishedLayer(await PublishLayerAsync(ElevatedLayerRequest(ElevatedLayerStorage.EditableCopy)));
+
+        // A GeoServices client asks for each dimension the layer says it has.
+        var layer = await ReadLayerDocumentAsync();
+        var feature = await QueryFirstFeatureAsync(
+            (HasDimension(layer, "hasZ") ? "&returnZ=true" : string.Empty) + (HasDimension(layer, "hasM") ? "&returnM=true" : string.Empty));
+        var objectId = feature.GetProperty("attributes").GetProperty("id").GetInt64();
+
+        var echoed = await ApplyGeometryUpdateAsync(objectId, feature.GetProperty("geometry").GetRawText());
+
+        echoed.GetProperty("success").GetBoolean().Should().BeTrue(echoed.GetRawText());
+        (await ReadManagedOrdinatesAsync(objectId)).Should().Be(((double?)StoredElevation, (double?)StoredMeasure));
+    }
+
+    private static bool HasDimension(JsonElement layer, string flag)
+        => layer.TryGetProperty(flag, out var value) && value.GetBoolean();
 
     private async Task AssertPublishedLayerAdvertisesZAsync()
     {
@@ -144,17 +174,20 @@ public sealed partial class LayerPublishingIntegrationTests
         return document.RootElement.GetProperty("updateResults")[0].Clone();
     }
 
-    private async Task<double?> ReadManagedElevationAsync(long objectId)
+    // The editable copy's public id is the store's objectid; its attribute document holds no copy of it.
+    private async Task<(double? Z, double? M)> ReadManagedOrdinatesAsync(long objectId)
     {
         await using var connection = await _fixture.Postgres.GetConnectionAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            SELECT ST_Z(geometry) FROM "{_fixture.CurrentSchema}".features
-            WHERE layer_id = @layerId AND (attributes ->> 'id')::bigint = @objectId
+            SELECT ST_Z(geometry), ST_M(geometry) FROM "{_fixture.CurrentSchema}".features
+            WHERE layer_id = @layerId AND objectid = @objectId
             """;
         command.Parameters.AddWithValue("layerId", _layerId!.Value);
         command.Parameters.AddWithValue("objectId", objectId);
-        return await command.ExecuteScalarAsync() is double z ? z : null;
+        await using var reader = await command.ExecuteReaderAsync();
+        reader.Read().Should().BeTrue("the edited feature is stored under its public id");
+        return (reader.IsDBNull(0) ? null : reader.GetDouble(0), reader.IsDBNull(1) ? null : reader.GetDouble(1));
     }
 
     private enum ElevatedLayerStorage
