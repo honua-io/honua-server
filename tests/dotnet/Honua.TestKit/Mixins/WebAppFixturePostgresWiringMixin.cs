@@ -140,9 +140,13 @@ internal static class WebAppFixturePostgresWiringMixin
         services.RemoveAll<ISqlFilterTranslator>();
     }
 
+    // The edited-extent pass runs outside any test's schema, so a shared host would write its graph
+    // changes to the baseline partition and advance the shared cursor past other tests' edits; tests
+    // drive that pass themselves inside their own schema.
     private static readonly HashSet<string> _disabledTestHostPollers = new(StringComparer.Ordinal)
     {
         "MigrationBatchBackgroundService",
+        "EditedLayerExtentRefreshService",
     };
 
     internal static void RemoveBackgroundPollers(IServiceCollection services)

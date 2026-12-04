@@ -1095,51 +1095,19 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 cancellationToken)
             .ConfigureAwait(false);
 
-        var storageScope = await ResolveLayerStorageScopeAsync(connection, transaction,
-            layerIds.ToHashSet(), connectionId, cancellationToken).ConfigureAwait(false);
-
-        await ValidateTenantAccessAsync(normalizedService, layerIds.ToHashSet(), storageScope, cancellationToken).ConfigureAwait(false);
-
-        var layers = new List<LayerExtentRefreshLayerResult>(layerIds.Count);
-        var refreshedExtents = new Dictionary<int, LayerExtentInsert?>(layerIds.Count);
-        foreach (var layerId in layerIds)
+        var layerIdSet = layerIds.ToHashSet();
+        var storageScope = await ResolveLayerStorageScopeAsync(connection, transaction, layerIdSet, connectionId, cancellationToken)
+            .ConfigureAwait(false);
+        await ValidateTenantAccessAsync(normalizedService, layerIdSet, storageScope, cancellationToken).ConfigureAwait(false);
+        var refresh = new ServiceLayerExtentRefresh(normalizedService, layerIds, storageScope)
         {
-            var layerResult = await RefreshLayerExtentAsync(
-                    connection,
-                    transaction,
-                    layerId,
-                    cancellationToken)
-                .ConfigureAwait(false);
-
-            if (layerResult != null)
-            {
-                layers.Add(layerResult.Value.Public);
-                refreshedExtents[layerId] = layerResult.Value.Extent;
-            }
-        }
-
-        await UpdateServiceExtentAsync(connection, transaction, normalizedService, cancellationToken)
-            .ConfigureAwait(false);
-        await ValidateTenantAccessAsync(normalizedService, layerIds.ToHashSet(), storageScope, cancellationToken).ConfigureAwait(false);
-
-        var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
-            .ConfigureAwait(false);
-        var extentSnapshot = await SyncRefreshedExtentsIntoV2GraphAsync(
-                new ExtentRefreshChange(refreshedExtents, storageScope), sharedMetadataTransaction, cancellationToken)
+            VerifyAccess = graph => ValidateTenantAccess(graph, serviceName: null, layerIdSet, _tenantContext?.TenantId, storageScope)
+        };
+        var (result, extentSnapshot) = await RefreshServiceLayerExtentsAsync(transaction, refresh, cancellationToken)
             .ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         await NotifyMetadataTransactionCommittedAsync(extentSnapshot, cancellationToken).ConfigureAwait(false);
-
-        var layersWithExtent = layers.Count(layer => layer.HasExtent);
-        return new LayerExtentRefreshResult
-        {
-            ServiceName = normalizedService,
-            RefreshedLayerCount = layers.Count,
-            LayersWithExtent = layersWithExtent,
-            LayersWithoutExtent = layers.Count - layersWithExtent,
-            ServiceExtentUpdated = true,
-            Layers = layers
-        };
+        return result;
     }
 
     private static partial class Log

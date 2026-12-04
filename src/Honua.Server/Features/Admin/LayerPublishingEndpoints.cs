@@ -884,32 +884,11 @@ internal static class LayerPublishingEndpoints
         IEnumerable<int> layerIds,
         ILogger<LayerPublishingEndpointsLog> logger)
     {
-        var distinctLayerIds = layerIds
-            .Where(storageLayerId => storageLayerId > 0)
-            .Distinct()
-            .ToArray();
-
-        var featureCacheManager = context.RequestServices.GetService<IFeatureCacheManager>();
-        if (featureCacheManager != null)
-        {
-            foreach (var storageLayerId in distinctLayerIds)
-            {
-                featureCacheManager.InvalidateLayerCache(storageLayerId);
-            }
-        }
-
-        var cacheInvalidator = context.RequestServices.GetService<OutputCacheInvalidationService>();
-        if (cacheInvalidator == null)
-        {
-            return;
-        }
-
         try
         {
-            await cacheInvalidator.InvalidateServiceCatalogAsync(
-                serviceName,
-                distinctLayerIds,
-                context.RequestAborted).ConfigureAwait(false);
+            await ServiceCatalogCacheEviction.EvictAsync(
+                    context.RequestServices, new ServiceCatalogChange(serviceName, layerIds), context.RequestAborted)
+                .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

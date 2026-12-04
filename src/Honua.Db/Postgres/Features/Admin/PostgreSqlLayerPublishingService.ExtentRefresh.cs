@@ -228,9 +228,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 COALESCE(storage_options ->> 'managedStore', 'false') = 'true' AS managed_store,
                 COALESCE(NULLIF(srid, 0), @catalogSrid) AS published_srid
             FROM {LayersTable}
-            WHERE layer_id = @layerId;
+            WHERE layer_id = @layerId
+            FOR UPDATE;
             """;
 
+        // Locking the catalog row before the scan keeps a slower refresh from writing an older extent
+        // over one computed from later data.
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         command.Parameters.AddWithValue("@layerId", layerId);
         command.Parameters.AddWithValue("@catalogSrid", CatalogExtentSrid);
