@@ -14,6 +14,7 @@
 using System.Globalization;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Features.Admin.Domain;
+using Honua.Db.Postgres.Features.Geometry;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -308,9 +309,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
         // timeout is not what bounds the statement. Views have
         // no ctid and keep the single INSERT...SELECT.
         var sourceTable = $"{SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(table)}";
+        // A managed or editable copy stores invalid rows repaired by the structure rule, as its publish check
+        // reports; a snapshot of a source-backed layer keeps them as stored.
         var canonicalGeometry = string.IsNullOrWhiteSpace(geometryColumn)
             ? "NULL::geometry"
             : BuildCanonicalGeometryExpression($"src.{SqlIdentifier.QuoteIdentifier(geometryColumn)}");
+        canonicalGeometry = featuresSchema is null ? canonicalGeometry : GeometryRepairSql.RepairedWhenInvalid(canonicalGeometry);
         var attributesExpression = BuildAttributesExpression(attributes);
 
         // A managed-store publish names the exact features table its binding reads; the

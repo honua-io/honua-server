@@ -318,19 +318,6 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 value.NullGeometryCount.ToString(CultureInfo.InvariantCulture)));
         }
 
-        if (value.InvalidGeometryCount > 0)
-        {
-            checks.Add(Error(
-                "invalid-geometries",
-                "Source table contains invalid geometries.",
-                "0",
-                value.InvalidGeometryCount.ToString(CultureInfo.InvariantCulture)));
-        }
-        else
-        {
-            checks.Add(Pass("invalid-geometries", "No invalid geometries were found."));
-        }
-
         if (value.DistinctGeometryTypeCount > 1)
         {
             checks.Add(Error(
