@@ -751,10 +751,11 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
     public void BuildFeatureSelect_GeographicStorageToWebMercator_ClampsBeforeTransform()
     {
         var sql = BuildFeatureSelect(new FeatureQuery { OutputSrid = 102100 }, storageSrid: 4326);
+        var geometry = FiniteGeometrySql.NullIfNonFinite("\"geom\"::geometry");
 
         sql.Should().Contain("WHEN 'ST_Point' THEN");
-        sql.Should().Contain("LEAST(GREATEST(ST_Y(\"geom\"::geometry), -85.0511287798066), 85.0511287798066)");
-        sql.Should().Contain("ELSE ST_ClipByBox2D(\"geom\"::geometry, ST_MakeEnvelope(-180, -85.0511287798066, 180, 85.0511287798066, 4326))");
+        sql.Should().Contain($"LEAST(GREATEST(ST_Y({geometry}), -85.0511287798066), 85.0511287798066)");
+        sql.Should().Contain($"ELSE ST_ClipByBox2D({geometry}, ST_MakeEnvelope(-180, -85.0511287798066, 180, 85.0511287798066, 4326))");
         sql.Should().Contain(", 102100)");
     }
 
@@ -763,7 +764,7 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
     {
         var sql = BuildFeatureSelect(new FeatureQuery { OutputSrid = 4269 }, storageSrid: 4326);
 
-        sql.Should().Contain("ST_Transform(\"geom\"::geometry, 4269)");
+        sql.Should().Contain($"ST_Transform({FiniteGeometrySql.NullIfNonFinite("\"geom\"::geometry")}, 4269)");
         sql.Should().NotContain("ST_ClipByBox2D");
     }
 
