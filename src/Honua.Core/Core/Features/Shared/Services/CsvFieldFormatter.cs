@@ -20,6 +20,10 @@ public static class CsvFieldFormatter
         return field;
     }
 
+    // Reverses the apostrophe Escape puts before a formula, so a downloaded file imported again keeps its values.
+    public static string RemoveFormulaGuard(string value)
+        => value.Length > 1 && value[0] == '\'' && IsPotentialSpreadsheetFormula(value.AsSpan(1)) ? value[1..] : value;
+
     public static bool IsPotentialSpreadsheetFormula(ReadOnlySpan<char> field)
     {
         var start = 0;

@@ -26218,7 +26218,7 @@
           "Import"
         ],
         "summary": "Download Rejected Rows",
-        "description": "Streams the rejected source rows with `_honua_row`, `_honua_reason` and `_honua_field` added: CSV for CSV sources, GeoJSON otherwise. The `X-Honua-Rejected-Rows-Truncated: true` header marks an incomplete download.",
+        "description": "Streams the rejected source rows with `_honua_row`, `_honua_reason` and `_honua_field` added: CSV for CSV sources, GeoJSON otherwise. In CSV, a value a spreadsheet would run as a formula starts with an apostrophe, which a CSV import removes again. The `X-Honua-Rejected-Rows-Truncated: true` header marks an incomplete download: rows beyond the listing limits, or rows whose source data could not be kept.",
         "operationId": "downloadImportRejectedRows",
         "parameters": [
           {

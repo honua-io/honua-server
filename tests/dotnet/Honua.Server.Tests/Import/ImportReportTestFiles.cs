@@ -52,19 +52,23 @@ internal static class ImportReportTestFiles
         return document.RootElement.Clone();
     }
 
-    public static async Task<IReadOnlyList<string>> StoredNamesAsync(WebAppFixture fixture, string physicalTable)
+    public static Task<IReadOnlyList<string>> StoredNamesAsync(WebAppFixture fixture, string physicalTable)
+        => StoredValuesAsync(fixture, physicalTable, "name");
+
+    public static async Task<IReadOnlyList<string>> StoredValuesAsync(WebAppFixture fixture, string physicalTable, string column)
     {
         await using var connection = await fixture.Postgres.GetConnectionAsync();
         await using var command = new NpgsqlCommand(
-            $"SELECT properties->>'name' FROM honua_data.\"{physicalTable}\" ORDER BY 1", connection);
-        var names = new List<string>();
+            $"SELECT properties->>@column FROM honua_data.\"{physicalTable}\" ORDER BY properties->>'name'", connection);
+        command.Parameters.AddWithValue("column", column);
+        var values = new List<string>();
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync())
         {
-            names.Add(reader.GetString(0));
+            values.Add(reader.GetString(0));
         }
 
-        return names;
+        return values;
     }
 
     public static async Task DropAsync(WebAppFixture fixture, string physicalTable)

@@ -6,6 +6,7 @@ using System.Text.Json;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Shared.Services;
 using Microsoft.Net.Http.Headers;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
@@ -104,12 +105,8 @@ internal static class ImportRejectedRowsDownload
         _ => value.GetRawText(),
     };
 
-    private static string CsvLine(IEnumerable<string> values) => string.Join(',', values.Select(CsvField));
-
-    private static string CsvField(string value)
-        => value.AsSpan().IndexOfAny(",\"\r\n") >= 0 || (value.Length > 0 && (char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1])))
-            ? $"\"{value.Replace("\"", "\"\"", StringComparison.Ordinal)}\""
-            : value;
+    private static string CsvLine(IEnumerable<string> values)
+        => string.Join(',', values.Select(static value => value.Length == 0 ? value : CsvFieldFormatter.Escape(value)));
 
     private static async Task WriteGeoJsonAsync(HttpContext context, RejectedRowsSource source)
     {

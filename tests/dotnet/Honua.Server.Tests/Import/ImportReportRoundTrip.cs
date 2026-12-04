@@ -26,14 +26,34 @@ internal static class ImportReportRoundTrip
 
     public static IReadOnlyList<string> ReadCsvColumn(string csv, string column)
     {
-        var lines = csv.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        var index = SplitCsv(lines[0]).IndexOf(column);
-        return [.. lines.Skip(1).Select(line => SplitCsv(line)[index])];
+        var records = ReadRecords(csv);
+        var index = records[0].IndexOf(column);
+        return [.. records.Skip(1).Select(fields => fields[index])];
     }
 
     public static string CorrectCsv(IReadOnlyList<RejectedDownloadRow> rows)
         => "name,wkt\n" + string.Concat(rows.Select(row =>
             $"{row.Name},\"{ImportReportTestFiles.Square(row.SourceRow * 10)}\"\n"));
+
+    // Keeps every source value exactly as downloaded, gives each row a valid square and drops the added columns.
+    public static string CorrectCsvKeepingValues(string csv)
+    {
+        var records = ReadRecords(csv);
+        var header = records[0];
+        var kept = Enumerable.Range(0, header.Count).Where(index => !header[index].StartsWith(Prefix, StringComparison.Ordinal)).ToArray();
+        var geometry = header.IndexOf("wkt");
+        var row = header.IndexOf("_honua_row");
+        var corrected = new StringBuilder(string.Join(',', kept.Select(index => header[index]))).Append('\n');
+        foreach (var fields in records.Skip(1))
+        {
+            fields[geometry] = ImportReportTestFiles.Square(int.Parse(fields[row], CultureInfo.InvariantCulture) * 10);
+            corrected.Append(string.Join(',', kept.Select(index => Quote(fields[index])))).Append('\n');
+        }
+
+        return corrected.ToString();
+    }
+
+    public static string Quote(string value) => $"\"{value.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
 
     public static IReadOnlyList<RejectedDownloadRow> ReadGeoJson(string geoJson)
     {
@@ -63,15 +83,17 @@ internal static class ImportReportRoundTrip
         return collection.ToJsonString();
     }
 
-    private static List<string> SplitCsv(string line)
+    // A quoted field may hold commas, doubled quotes and line breaks; a record ends at an unquoted line feed.
+    private static List<List<string>> ReadRecords(string csv)
     {
+        var records = new List<List<string>>();
         var fields = new List<string>();
         var field = new StringBuilder();
         var quoted = false;
-        for (var index = 0; index < line.Length; index++)
+        for (var index = 0; index < csv.Length; index++)
         {
-            var character = line[index];
-            if (character == '"' && quoted && index + 1 < line.Length && line[index + 1] == '"')
+            var character = csv[index];
+            if (character == '"' && quoted && index + 1 < csv.Length && csv[index + 1] == '"')
             {
                 field.Append('"');
                 index++;
@@ -85,13 +107,19 @@ internal static class ImportReportRoundTrip
                 fields.Add(field.ToString());
                 field.Clear();
             }
-            else if (character != '\r')
+            else if (character == '\n' && !quoted)
+            {
+                fields.Add(field.ToString());
+                field.Clear();
+                records.Add(fields);
+                fields = [];
+            }
+            else if (character != '\r' || quoted)
             {
                 field.Append(character);
             }
         }
 
-        fields.Add(field.ToString());
-        return fields;
+        return records;
     }
 }
