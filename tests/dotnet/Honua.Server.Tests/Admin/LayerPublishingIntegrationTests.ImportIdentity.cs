@@ -156,7 +156,7 @@ public sealed partial class LayerPublishingIntegrationTests
     private async Task<string> ImportAndPublishAttributesAsync(string source, string[] fields, string fileName = "attributes.geojson")
     {
         var imported = await ImportIntoSecureConnectionAsync(source, fileName);
-        imported.FeatureCount.Should().Be(2);
+        imported.Result.FeatureCount.Should().Be(2);
         var published = await PublishLayerAsync(new PublishLayerRequest
         {
             Schema = imported.Schema,
@@ -186,10 +186,15 @@ public sealed partial class LayerPublishingIntegrationTests
         imported.Success.Should().BeTrue(imported.ErrorMessage);
         _importedTableSchema = imported.Schema;
         _importedTableName = imported.PhysicalTableName;
-        return new ImportedForPublishing(tableName, imported.Schema!, imported.PhysicalTableName!, imported.FeatureCount);
+        return new ImportedForPublishing(tableName, imported);
     }
 
-    private sealed record ImportedForPublishing(string TableName, string Schema, string PhysicalTableName, int FeatureCount);
+    private sealed record ImportedForPublishing(string TableName, ImportResult Result)
+    {
+        public string Schema => Result.Schema!;
+
+        public string PhysicalTableName => Result.PhysicalTableName!;
+    }
 
     private sealed record ImportUpload(string TableName, string Source, string FileName)
     {
