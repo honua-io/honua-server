@@ -18,6 +18,7 @@ namespace Honua.Server.Tests.Features.Infrastructure;
 public sealed class LayerEnablementIntegrationTests : IAsyncLifetime
 {
     private readonly WebAppFixture _fixture = new WebAppFixture()
+        .UsePrivateDatabase()
         .ConfigureWebHost(builder => builder.ConfigureAppConfiguration((_, config) =>
             config.AddInMemoryCollection(new Dictionary<string, string?>
             {

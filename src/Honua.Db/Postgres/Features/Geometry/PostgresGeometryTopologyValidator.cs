@@ -119,13 +119,13 @@ internal sealed class PostgresGeometryTopologyValidator(
         }
 
         await using var cmd = connection.CreateCommand();
-        cmd.CommandText = """
+        cmd.CommandText = $"""
             SELECT
                 ST_AsEWKB(repaired),
                 ST_GeometryType(repaired),
                 ST_GeometryType($1::geometry) as original_type,
                 ST_IsEmpty(repaired)
-            FROM (SELECT ST_MakeValid($1::geometry) as repaired) sub
+            FROM (SELECT {GeometryRepairSql.RepairedWhenInvalid("$1::geometry")} as repaired) sub
             """;
         cmd.Parameters.Add(new NpgsqlParameter { Value = wkb });
 

@@ -16,6 +16,7 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Tiles;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Formats;
@@ -673,7 +674,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
 
     }
 
-    private sealed class FixtureConnectionProvider : IAdoNetDatabaseConnectionProvider
+    private sealed class FixtureConnectionProvider : IPrimaryDatabaseConnectionProvider
     {
         private readonly string _connectionString;
 

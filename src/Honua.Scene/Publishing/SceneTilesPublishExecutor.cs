@@ -123,9 +123,9 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                     $"{SceneGenerationErrorCodes.LayerNotFound}: SourceId '{intent.SourceId}' is not a valid layer id.");
             }
 
-            var (resource, storageLayerId) = await ResolveSourceResourceAsync(layerId, cancellationToken)
-                .ConfigureAwait(false);
-            activity?.SetTag(HonuaTelemetry.Tags.LayerId, storageLayerId);
+            var source = await ResolveSourceLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
+            var resource = source.Resource;
+            activity?.SetTag(HonuaTelemetry.Tags.LayerId, source.StorageLayerId);
 
             if (resource.ReadSrid() is not > 0)
             {
@@ -157,7 +157,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             var symbology = resource.Symbology3D;
             var attributeSchemas = BuildAttributeSchemas(resource, includeAttributes);
             var collected = await CollectFeaturesAsync(
-                resource, storageLayerId, includeAttributes, maxFeatures, cancellationToken).ConfigureAwait(false);
+                source, includeAttributes, maxFeatures, cancellationToken).ConfigureAwait(false);
 
             var bounds = collected.Bounds;
             var minHeight = collected.MinHeight;
@@ -581,8 +581,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
     }
 
     private async Task<CollectedFeatures> CollectFeaturesAsync(
-        MetadataV2Object resource,
-        int storageLayerId,
+        SceneSourceLayer source,
         IReadOnlyList<string> includeAttributes,
         int maxFeatures,
         CancellationToken cancellationToken)
@@ -604,14 +603,14 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         const long MaxTotalVertices = 50_000_000L;
 
         await foreach (var feature in _featureSource
-            .StreamAsync(resource, storageLayerId, includeAttributes, cancellationToken)
+            .StreamAsync(source, includeAttributes, cancellationToken)
             .ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (collected.Features.Count >= maxFeatures)
             {
                 throw new ValidationException(
-                    $"{SceneGenerationErrorCodes.FeatureLimitExceeded}: Layer {storageLayerId} exceeds the {maxFeatures}-feature v1 limit.");
+                    $"{SceneGenerationErrorCodes.FeatureLimitExceeded}: Layer {source.StorageLayerId} exceeds the {maxFeatures}-feature v1 limit.");
             }
 
             if (!IsSupportedKind(feature.Geometry.Kind))
@@ -632,7 +631,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             else if (feature.Geometry.Kind != expectedKind.Value)
             {
                 throw new ValidationException(
-                    $"{SceneGenerationErrorCodes.UnsupportedGeometryType}: Layer {storageLayerId} mixes geometry kinds " +
+                    $"{SceneGenerationErrorCodes.UnsupportedGeometryType}: Layer {source.StorageLayerId} mixes geometry kinds " +
                     $"('{expectedKind.Value}' and '{feature.Geometry.Kind}'); v1 requires a single kind per layer.");
             }
 
@@ -645,7 +644,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             if (totalVertexCount > MaxTotalVertices)
             {
                 throw new ValidationException(
-                    $"{SceneGenerationErrorCodes.FeatureLimitExceeded}: Layer {storageLayerId} exceeds the {MaxTotalVertices:N0}-vertex v1 limit; " +
+                    $"{SceneGenerationErrorCodes.FeatureLimitExceeded}: Layer {source.StorageLayerId} exceeds the {MaxTotalVertices:N0}-vertex v1 limit; " +
                     "reduce feature count or simplify geometry before publishing.");
             }
 
@@ -669,7 +668,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         if (collected.Features.Count == 0)
         {
             throw new ValidationException(
-                $"{SceneGenerationErrorCodes.OptionsInvalid}: Layer {storageLayerId} contains no features to generate.");
+                $"{SceneGenerationErrorCodes.OptionsInvalid}: Layer {source.StorageLayerId} contains no features to generate.");
         }
 
         // GeometryTileBuilder.BuildGlb throws InvalidOperationException("No
@@ -680,7 +679,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         if (nonDegenerateCount == 0)
         {
             throw new ValidationException(
-                $"{SceneGenerationErrorCodes.OptionsInvalid}: Layer {storageLayerId} contains only degenerate features; " +
+                $"{SceneGenerationErrorCodes.OptionsInvalid}: Layer {source.StorageLayerId} contains only degenerate features; " +
                 "no feature has enough vertices to produce geometry.");
         }
 
@@ -890,7 +889,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         _ => (null, string.Empty)
     };
 
-    private async Task<(MetadataV2Object Resource, int StorageLayerId)> ResolveSourceResourceAsync(
+    private async Task<SceneSourceLayer> ResolveSourceLayerAsync(
         int layerId,
         CancellationToken cancellationToken)
     {
@@ -901,8 +900,8 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                 $"{SceneGenerationErrorCodes.LayerNotFound}: Layer {layerId} not found.");
         }
 
-        var storageLayerId = snapshot.ResolveStorageLayerId(resource) ?? layerId;
-        return (resource, storageLayerId);
+        var binding = snapshot.ResolveStorageBinding(resource);
+        return new SceneSourceLayer(resource, binding?.StorageLayerId ?? layerId) { StorageBinding = binding };
     }
 
     private static string SanitizePropertyId(string name)
