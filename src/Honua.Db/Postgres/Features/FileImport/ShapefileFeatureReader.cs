@@ -59,7 +59,7 @@ internal static class ShapefileFeatureReader
             return new UnreadableSourceFeature(recordIndex, "the shape's coordinates could not be read");
         }
 
-        return ShapefilePolygons.Normalize(feature, () => source.Structure.ReadRings(recordIndex));
+        return UnreadableSourceFeature.AtIndex(ShapefilePolygons.Normalize(feature, () => source.Structure.ReadRings(recordIndex)), recordIndex);
     }
 
     private static (bool Deleted, IFeature Feature)? ReadRecord(ShapefileReader reader, int recordIndex)

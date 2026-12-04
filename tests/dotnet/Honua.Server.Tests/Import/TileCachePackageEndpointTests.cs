@@ -186,11 +186,13 @@ public sealed class TileCachePackageEndpointTests : IAsyncLifetime
         await response.AssertGeoServicesErrorAsync(404);
     }
 
-    private async Task<string> PublishedLayerResourceIdAsync()
+    private Task<string> PublishedLayerResourceIdAsync() => PublishedLayerResourceIdAsync(_fixture);
+
+    internal static async Task<string> PublishedLayerResourceIdAsync(WebAppFixture fixture)
     {
         // A numeric collection id is a service-local layer index and is shared across
         // services, so bind by the resource id, which names exactly one layer.
-        var graphProvider = _fixture.Services.GetRequiredService<IMetadataV2GraphProvider>();
+        var graphProvider = fixture.Services.GetRequiredService<IMetadataV2GraphProvider>();
         var snapshot = await graphProvider.GetCurrentAsync();
         var resourceId = snapshot.Graph.Resources
             .Select(resource => resource.Metadata.Id)
@@ -199,7 +201,7 @@ public sealed class TileCachePackageEndpointTests : IAsyncLifetime
         return resourceId!;
     }
 
-    private static byte[] BuildCompactV2Package((int Row, int Col, byte[] Bytes)[] tiles, int level)
+    internal static byte[] BuildCompactV2Package((int Row, int Col, byte[] Bytes)[] tiles, int level)
     {
         using var buffer = new MemoryStream();
         using (var archive = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))

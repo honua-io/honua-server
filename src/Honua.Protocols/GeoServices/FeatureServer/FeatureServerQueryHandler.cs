@@ -376,9 +376,7 @@ internal sealed partial class FeatureServerQueryHandler(
         {
             FeatureServerLog.QueryFailed(_logger, serviceId, layerId, ex.Message, ex);
             HonuaTelemetry.RecordException(featureActivity, ex);
-            return ExceptionMapper.IsRetryableServiceUnavailable(ex)
-                ? (null, StandardErrorHelpers.CreateFromException(context, ex))
-                : (null, StandardErrorHelpers.CreateInternalServerError(context, "Query execution failed"));
+            return (null, StandardErrorHelpers.CreateReadFailure(context, ex, "Query execution failed"));
         }
         finally
         {
@@ -1388,9 +1386,7 @@ internal sealed partial class FeatureServerQueryHandler(
                 return _streamingResult;
             }
 
-            return ExceptionMapper.IsRetryableServiceUnavailable(ex)
-                ? StandardErrorHelpers.CreateFromException(context, ex)
-                : StandardErrorHelpers.CreateInternalServerError(context, "Query execution failed");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "Query execution failed");
         }
         finally
         {
@@ -1913,7 +1909,7 @@ internal sealed partial class FeatureServerQueryHandler(
     private static bool ShouldUseInternalObjectIdsFastPath(MetadataV2Object resource)
         => GeoServicesObjectIdFieldResolver.ResolveObjectIdField(resource) is null;
 
-    private static bool TryCreateObjectIdsExpression(
+    internal static bool TryCreateObjectIdsExpression(
         MetadataV2Object resource,
         IReadOnlyCollection<long> objectIds,
         out FilterExpression expression)

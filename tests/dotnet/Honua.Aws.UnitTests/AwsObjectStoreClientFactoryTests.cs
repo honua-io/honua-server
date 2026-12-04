@@ -44,7 +44,7 @@ public sealed class AwsObjectStoreClientFactoryTests
         var actions = policy.RootElement.GetProperty("Statement").EnumerateArray()
             .Select(statement => statement.GetProperty("Action").GetString()!)
             .ToArray();
-        Assert.Equal(["s3:GetObject", "s3:ListBucket", "s3:GetBucketLocation", "s3:GetBucketRequestPayment"], actions);
+        Assert.Equal(["s3:GetObject", "s3:ListBucket", "s3:GetBucketLocation", "s3:GetBucketRequestPayment", "kms:Decrypt"], actions);
     }
 
     [UnitTest]
