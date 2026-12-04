@@ -40,6 +40,14 @@ public sealed class InMemoryLeaseStore(TimeProvider? timeProvider = null) : ILea
         }
     }
 
+    public bool Holds(LeaseClaim claim)
+    {
+        lock (_gate)
+        {
+            return _leases.TryGetValue(claim.LeaseKey, out var held) && held.OwnerId == claim.OwnerId && held.ExpiresAt > _timeProvider.GetUtcNow();
+        }
+    }
+
     public Task ReleaseAsync(LeaseClaim claim, CancellationToken cancellationToken = default)
     {
         lock (_gate)

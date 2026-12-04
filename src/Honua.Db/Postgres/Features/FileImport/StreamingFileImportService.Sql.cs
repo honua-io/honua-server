@@ -324,6 +324,8 @@ internal sealed partial class StreamingFileImportService
             }
             else
             {
+                await ImportPublishedGeometryGuard.ThrowIfContractChangesAsync(
+                    transaction, ReplacementContract(promotion, previousType), cancellationToken);
                 familyViews = await SwapIntoTargetAsync(transaction, promotion, cancellationToken);
             }
 
@@ -366,6 +368,19 @@ internal sealed partial class StreamingFileImportService
             => ExpectedIdentity ?? throw new InvalidDataException("Import target identity is not available for append.");
     }
 
+    private ImportPublishedGeometryGuard.StagedGeometry ReplacementContract(StagingPromotion promotion, string? liveGeometryType)
+        => new(new(_schemaConfiguration.MetadataSchema, promotion.Schema, promotion.Table), promotion.StagingTable)
+        {
+            LiveGeometryType = liveGeometryType,
+            ReplacementSrid = promotion.StorageSrid
+        };
+
+    private ImportPublishedGeometryGuard.StagedGeometry AppendContract(StagedAppend append, string? liveGeometryType)
+        => new(new(_schemaConfiguration.MetadataSchema, append.Schema, append.LiveTable), append.StagingTable)
+        {
+            LiveGeometryType = liveGeometryType
+        };
+
     private static async Task InsertStagedRowsAsync(
         NpgsqlTransaction transaction, StagedAppend append, CancellationToken cancellationToken)
     {
@@ -389,6 +404,8 @@ internal sealed partial class StreamingFileImportService
                 transaction, new(schemaName, liveTableName, stagingTableName), cancellationToken);
             var previousType = await ReadImportedGeometryTypeAsync(
                 connection, transaction, schemaName, liveTableName, cancellationToken);
+            await ImportPublishedGeometryGuard.ThrowIfContractChangesAsync(
+                transaction, AppendContract(append, previousType), cancellationToken);
             if (previousType is not null)
             {
                 await ClearImportedGeometryTypeAsync(
@@ -460,6 +477,23 @@ internal sealed partial class StreamingFileImportService
             $"{SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(tableName)}");
         return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is string marker
             && marker == ImportTableOwnership.Marker;
+    }
+
+    private static async Task<bool> HasImporterLayoutAsync(
+        NpgsqlTransaction transaction, (string Schema, string Table) target, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = @schema_name AND table_name = @table_name
+                  AND column_name = 'properties' AND data_type = 'jsonb')
+            """,
+            transaction.Connection,
+            transaction);
+        command.Parameters.AddWithValue("schema_name", target.Schema);
+        command.Parameters.AddWithValue("table_name", target.Table);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
     }
 
     private static async Task DropStagingTableAsync(
