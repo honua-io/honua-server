@@ -31,10 +31,9 @@ function toolResult({ mode, params, foreign, state }) {
   let payload;
   let isError = false;
   if (name === 'honua_execute_plan') {
-    isError = mode !== 'ungated-execution';
-    payload = isError ? { status: 'error', code: 'failed_precondition', approvalRequired: true,
-      policyRef: mode === 'wrong-execution-policy' ? 'operator.agent.other' : 'operator.agent.plan-execute' }
-      : { jobId: 'job-1', status: 'Queued' };
+    payload = mode === 'ungated-execution' ? { jobId: 'job-1', status: 'Queued' }
+      : { status: 'AwaitingApproval', requiresApproval: true, proposalId: 'proposal-1',
+        policyRef: mode === 'wrong-execution-policy' ? 'operator.agent.other' : 'operator.agent.plan-execute' };
   }
   else if (name === 'honua_list_jobs') {
     const jobs = foreign ? mode === 'foreign-list-leak' ? [{ jobId: 'job-1', status: 'Succeeded' }] : []

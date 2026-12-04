@@ -139,6 +139,8 @@ internal static class OperationsServiceCollectionExtensions
 
         services.TryAddDeferredOperationExecutor<StylePresetExecutor>(StylePresetOperation.OperationId);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IOperationApprovalRequestMapper, StylePresetApprovalMapper>());
+        services.TryAddDeferredOperationExecutor<AgentToolCallExecutor>(Honua.Ai.Protocols.Mcp.Tools.McpApprovedToolCall.OperationId);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IOperationApprovalRequestMapper, AgentToolCallApprovalMapper>());
         AddStagedImportOperations(services);
 
         // Enumerate operation identities without resolving unrelated actuator dependencies.

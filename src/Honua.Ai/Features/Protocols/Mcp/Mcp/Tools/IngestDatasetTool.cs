@@ -18,7 +18,7 @@ using Honua.Ai.Protocols.Mcp.Models;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
 
-internal sealed partial class IngestDatasetTool : IMcpTool
+internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
 {
     public const string ToolName = "honua_ingest_dataset";
 
@@ -42,9 +42,7 @@ internal sealed partial class IngestDatasetTool : IMcpTool
     internal const string AgentApprovalPolicyRef = "operator.agent.dataset-ingest";
 
     internal const string AgentApprovalGuidance =
-        "Agent dataset ingestion requires one human approval: submit dataset.stage.import "
-        + "(or POST /api/v1/operations/dataset.stage.import/submit) to file a proposal for human approval in Console Approvals. "
-        + "Do not retry with another credential.";
+        "Agent dataset ingestion requires one human approval; the call files that proposal.";
 
     private const string CsvFormat = "csv";
     private const string GeoJsonFormat = "geojson";
@@ -87,13 +85,13 @@ internal sealed partial class IngestDatasetTool : IMcpTool
             + "Undeclared CRS requires sourceSrid. Omit targetSrid to keep the source CRS. "
             + "For address-only CSV, first use honua_geocode_addresses, or set addressColumn for server-side geocoding "
             + "(up to 100 rows; addressColumn requires the Enterprise edition and 'geocoding.batch'; Community and Pro must use coordinates or GeoJSON). "
-            + "Returns row count, per-row errors, and connectionId/schema/table/geometryColumn/primaryKey for honua_publish_service. "
-            + "Direct agent ingestion requires one human approval: submit dataset.stage.import to file a proposal. "
+            + "An agent's call returns a proposalId (status AwaitingApproval): nothing is written until one person approves it in "
+            + "Console Approvals. Read honua://proposals/{proposalId} until Succeeded; its resourceIds carry the row count and "
+            + "connectionId/schema/table/geometryColumn/primaryKey for honua_publish_service. "
             + "Above 4 MB, import from a URL with honua_admin_import_upload_url.",
         InputSchema = McpToolSchemas.IngestDatasetArgumentSchema,
         OutputSchema = McpToolOutputSchemas.IngestDatasetOutputSchema,
-        // Write tool: it creates or replaces a table in the catalog database for authorized human callers.
-        // Direct unapproved agent calls are refused and routed to dataset.stage.import.
+        // Write tool: it creates or replaces a table in the catalog database once a person approves.
         Annotations = McpToolAnnotationSets.Write("Ingest dataset", destructive: false, idempotent: false)
     };
 
@@ -154,6 +152,28 @@ internal sealed partial class IngestDatasetTool : IMcpTool
         var output = await ProjectAsync(importResult, validated, httpContext.RequestServices, cancellationToken)
             .ConfigureAwait(false);
         return IngestResult(output);
+    }
+
+    public async Task<McpToolsCallResult> ProposeAsync(
+        HttpContext httpContext,
+        JsonElement? arguments,
+        CancellationToken cancellationToken)
+    {
+        McpTelemetry.EnrichActivity("ProposeIngestDataset");
+        McpLog.ToolInvoked(_logger, ToolName, WorkflowFamily);
+
+        await McpCentralApprovalGate.EnsureToolAuthorizedAsync(httpContext, this, cancellationToken)
+            .ConfigureAwait(false);
+        _ = ValidateArguments(McpToolHelpers.ParseArguments(arguments, McpJsonContext.Default.McpIngestDatasetArgument));
+        return await McpApprovedToolCall.ProposeAsync(
+            httpContext,
+            new McpToolCallProposal
+            {
+                Tool = this,
+                Arguments = arguments,
+                NextStep = "Read the proposal until it is Succeeded; its resourceIds name the imported table for honua_publish_service.",
+            },
+            cancellationToken).ConfigureAwait(false);
     }
 
     private static McpToolsCallResult IngestResult(McpIngestDatasetOutput output)

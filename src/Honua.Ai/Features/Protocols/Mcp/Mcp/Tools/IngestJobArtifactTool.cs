@@ -14,16 +14,14 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
 
-internal sealed class IngestJobArtifactTool(ILogger<IngestJobArtifactTool> logger) : IMcpTool
+internal sealed class IngestJobArtifactTool(ILogger<IngestJobArtifactTool> logger) : IMcpApprovedReplayTool
 {
     public const string ToolName = "honua_ingest_job_artifact";
 
     internal const string AgentApprovalPolicyRef = "operator.agent.job-artifact-ingest";
 
     internal const string AgentApprovalGuidance =
-        "Agent job artifact ingestion requires one human approval: submit dataset.stage.import "
-        + "(or POST /api/v1/operations/dataset.stage.import/submit) to file a proposal for human approval in Console Approvals. "
-        + "Do not retry with another credential.";
+        "Agent job artifact ingestion requires one human approval; the call files that proposal.";
 
     public string Name => ToolName;
 
@@ -51,13 +49,36 @@ internal sealed class IngestJobArtifactTool(ILogger<IngestJobArtifactTool> logge
         Description =
             "Import a completed job artifact by reference (kind server-job-artifact, plus targetId, jobId, resultPackageId, artifactId, referenceSha256). "
             + "The server reads the stored artifact. Bytes, URLs, paths, browser-file, and local-process-artifact are refused. "
-            + "honua_ingest_dataset is inline data; honua_publish_result still needs a materialized table. "
+            + "honua_ingest_dataset is inline data; honua_publish_result publishes a job's FeatureLayer result directly. "
             + "targetSrid is the stored CRS. Set sourceSrid only when the producer CRS is unknown. Reuse intentId to recover one import. "
-            + "Direct agent ingestion requires one human approval: submit dataset.stage.import to file a proposal.",
+            + "An agent's call returns a proposalId (status AwaitingApproval): nothing is imported until one person approves it "
+            + "in Console Approvals. Read honua://proposals/{proposalId} until Succeeded; its resourceIds name the table.",
         InputSchema = McpToolSchemas.IngestJobArtifactArgumentSchema,
         OutputSchema = McpToolOutputSchemas.IngestJobArtifactOutputSchema,
         Annotations = McpToolAnnotationSets.Write("Ingest job artifact", destructive: false, idempotent: true),
     };
+
+    public async Task<McpToolsCallResult> ProposeAsync(
+        HttpContext httpContext,
+        JsonElement? arguments,
+        CancellationToken cancellationToken)
+    {
+        McpTelemetry.EnrichActivity("ProposeIngestJobArtifact");
+        McpLog.ToolInvoked(logger, ToolName, WorkflowFamily);
+
+        await McpCentralApprovalGate.EnsureToolAuthorizedAsync(httpContext, this, cancellationToken)
+            .ConfigureAwait(false);
+        RequireServerJobArtifact(McpToolHelpers.ParseArguments(arguments, McpJsonContext.Default.McpIngestJobArtifactArgument));
+        return await McpApprovedToolCall.ProposeAsync(
+            httpContext,
+            new McpToolCallProposal
+            {
+                Tool = this,
+                Arguments = arguments,
+                NextStep = "Read the proposal until it is Succeeded; its resourceIds name the imported table.",
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
 
     public async Task<McpToolsCallResult> InvokeAsync(
         HttpContext httpContext,
@@ -72,14 +93,7 @@ internal sealed class IngestJobArtifactTool(ILogger<IngestJobArtifactTool> logge
         var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
 
         var argument = McpToolHelpers.ParseArguments(arguments, McpJsonContext.Default.McpIngestJobArtifactArgument);
-        try
-        {
-            DatasetImportSourceRules.RequireServerJobArtifact(argument.Kind);
-        }
-        catch (ArgumentException exception)
-        {
-            throw new GeoprocessingValidationException(exception.Message);
-        }
+        RequireServerJobArtifact(argument);
 
         var imports = httpContext.RequestServices.GetService<IFileImportService>();
         var jobService = httpContext.RequestServices.GetService<IGeoprocessingJobService>();
@@ -165,4 +179,16 @@ internal sealed class IngestJobArtifactTool(ILogger<IngestJobArtifactTool> logge
     }
 
     private readonly record struct CatalogConnectionMatch(string? ConnectionId, bool Ambiguous);
+
+    private static void RequireServerJobArtifact(McpIngestJobArtifactArgument argument)
+    {
+        try
+        {
+            DatasetImportSourceRules.RequireServerJobArtifact(argument.Kind);
+        }
+        catch (ArgumentException exception)
+        {
+            throw new GeoprocessingValidationException(exception.Message);
+        }
+    }
 }

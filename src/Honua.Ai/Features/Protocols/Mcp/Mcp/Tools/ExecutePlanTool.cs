@@ -1,9 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Claims;
 using System.Text.Json;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Licensing;
@@ -13,18 +15,19 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
 
-internal sealed class ExecutePlanTool : IMcpTool
+internal sealed class ExecutePlanTool : IMcpProposingTool
 {
     public const string ToolName = "honua_execute_plan";
 
-    internal const string AgentApprovalPolicyRef = "operator.agent.plan-execute";
+    internal const string AgentApprovalPolicyRef = GeoprocessingJobService.AgentPlanExecutionPolicyRef;
 
     internal const string AgentApprovalGuidance =
-        "Agent plan execution requires one human approval in every edition. "
-        + "File a governed proposal for human approval in Console Approvals. "
-        + "Do not retry with another credential.";
+        "Agent plan execution requires one human approval in every edition; the call files that proposal.";
 
     private const string ProtocolMetadataSource = "honua.mcp";
+
+    private static readonly IReadOnlyDictionary<string, string> SubmissionMetadata =
+        new Dictionary<string, string>(StringComparer.Ordinal) { ["submittedVia"] = ProtocolMetadataSource };
 
     private readonly IGeoprocessingJobService _jobService;
     private readonly ILogger<ExecutePlanTool> _logger;
@@ -55,9 +58,12 @@ internal sealed class ExecutePlanTool : IMcpTool
     {
         Name = ToolName,
         Title = "Execute plan",
-        Description = "Submit a plan and return jobId. Poll honua_list_jobs until terminal (Succeeded, Failed, or Cancelled). "
-            + "Read honua_get_job_results and promote artifacts with honua_publish_result. "
-            + "With resources/read, use honua://jobs/{jobId} or honua://jobs/{jobId}/results.",
+        Description = "Propose running a plan. The call validates the plan and returns a proposalId (status AwaitingApproval); "
+            + "nothing runs until one person approves it in Console Approvals. Read honua://proposals/{proposalId} until "
+            + "status is Succeeded: its executionOperationId is the jobId. Rejected, Expired or Failed means it did not run. "
+            + "Then poll honua_list_jobs, or read honua://jobs/{jobId} with resources/read, until it is terminal "
+            + "(Succeeded, Failed or Cancelled); read honua_get_job_results or honua://jobs/{jobId}/results, and "
+            + "publish a FeatureLayer result with honua_publish_result.",
         InputSchema = McpToolSchemas.ExecutePlanArgumentSchema,
         OutputSchema = McpToolOutputSchemas.ExecuteOutputSchema,
         // Write tool: it submits server-side work. Idempotent because it honors
@@ -74,6 +80,73 @@ internal sealed class ExecutePlanTool : IMcpTool
         McpTelemetry.EnrichActivity("ExecutePlan");
         McpLog.ToolInvoked(_logger, ToolName, WorkflowFamily);
 
+        var (principal, plan, idempotencyKey) = await PrepareAsync(httpContext, arguments, cancellationToken)
+            .ConfigureAwait(false);
+        var jobRecord = await _jobService
+            .SubmitJobAsync(plan, idempotencyKey, principal, SubmissionMetadata, cancellationToken)
+            .ConfigureAwait(false);
+
+        // When the call is part of a streamable-HTTP session
+        // and the server-initiated stream is on, stream the job's progress to the
+        // session's GET /mcp SSE channel. The stream is off by default, and a
+        // job-store poll then has no channel that can deliver the frames.
+        // Resolved leniently so a lightweight test host
+        // (no session services registered) keeps working.
+        StartProgressStreaming(httpContext, jobRecord.OperationId, principal);
+
+        var output = new McpExecuteOutput
+        {
+            JobId = jobRecord.OperationId,
+            Status = jobRecord.Status.ToString(),
+            CreatedAt = jobRecord.CreatedAt,
+            ResourceUri = McpResourceUris.JobUri(jobRecord.OperationId)
+        };
+
+        return McpToolHelpers.SuccessResult(output, McpJsonContext.Default.McpExecuteOutput);
+    }
+
+    public async Task<McpToolsCallResult> ProposeAsync(
+        HttpContext httpContext,
+        JsonElement? arguments,
+        CancellationToken cancellationToken)
+    {
+        McpTelemetry.EnrichActivity("ProposePlan");
+        McpLog.ToolInvoked(_logger, ToolName, WorkflowFamily);
+
+        var (principal, plan, idempotencyKey) = await PrepareAsync(httpContext, arguments, cancellationToken)
+            .ConfigureAwait(false);
+        var proposal = await _jobService
+            .ProposeJobAsync(
+                new GeoprocessingJobProposalRequest
+                {
+                    Plan = plan,
+                    IdempotencyKey = idempotencyKey,
+                    ProtocolMetadata = SubmissionMetadata,
+                },
+                principal,
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        return McpApprovalProposals.Result(new McpProposalReceipt
+        {
+            ProposalId = proposal.ProposalId,
+            PolicyRef = proposal.PolicyRef,
+            Summary = DescribePlan(plan),
+            NextStep = $"Read {McpResourceUris.ProposalUri(proposal.ProposalId)} until status is Succeeded; its "
+                + "executionOperationId is the jobId to poll with honua://jobs/{jobId}. " + McpApprovalProposals.Unresolved,
+        });
+    }
+
+    private static string DescribePlan(AnalysisPlan plan)
+        => $"Run plan '{plan.PlanId}': "
+            + string.Join(", ", plan.Steps.Select(step => $"{step.StepId} ({step.ProcessId ?? step.Kind.ToString()})"))
+            + ".";
+
+    private async Task<(ClaimsPrincipal Principal, AnalysisPlan Plan, string? IdempotencyKey)> PrepareAsync(
+        HttpContext httpContext,
+        JsonElement? arguments,
+        CancellationToken cancellationToken)
+    {
         await McpCentralApprovalGate.EnsureToolAuthorizedAsync(httpContext, this, cancellationToken)
             .ConfigureAwait(false);
         var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
@@ -104,35 +177,10 @@ internal sealed class ExecutePlanTool : IMcpTool
             ? null
             : argument.IdempotencyKey;
 
-        var metadata = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["submittedVia"] = ProtocolMetadataSource
-        };
-
-        var jobRecord = await _jobService
-            .SubmitJobAsync(plan, idempotencyKey, principal, metadata, cancellationToken)
-            .ConfigureAwait(false);
-
-        // When the call is part of a streamable-HTTP session
-        // and the server-initiated stream is on, stream the job's progress to the
-        // session's GET /mcp SSE channel. The stream is off by default, and a
-        // job-store poll then has no channel that can deliver the frames.
-        // Resolved leniently so a lightweight test host
-        // (no session services registered) keeps working.
-        StartProgressStreaming(httpContext, jobRecord.OperationId, principal);
-
-        var output = new McpExecuteOutput
-        {
-            JobId = jobRecord.OperationId,
-            Status = jobRecord.Status.ToString(),
-            CreatedAt = jobRecord.CreatedAt,
-            ResourceUri = McpResourceUris.JobUri(jobRecord.OperationId)
-        };
-
-        return McpToolHelpers.SuccessResult(output, McpJsonContext.Default.McpExecuteOutput);
+        return (principal, plan, idempotencyKey);
     }
 
-    private static void StartProgressStreaming(HttpContext httpContext, string jobId, System.Security.Claims.ClaimsPrincipal principal)
+    private static void StartProgressStreaming(HttpContext httpContext, string jobId, ClaimsPrincipal principal)
     {
         var sessionId = httpContext.Request.Headers[McpSessionManager.SessionHeaderName].ToString();
         if (string.IsNullOrEmpty(sessionId))

@@ -1,0 +1,108 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Text.Json;
+using Honua.Core.Features.Operations.Abstractions;
+using Honua.Core.Features.Operations.Domain;
+using Honua.Geoprocessing;
+using Honua.Ai.Protocols.Mcp.Models;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Honua.Ai.Protocols.Mcp.Tools;
+
+internal sealed record McpToolCallProposal
+{
+    public required IMcpApprovedReplayTool Tool { get; init; }
+
+    public required JsonElement? Arguments { get; init; }
+
+    public required string NextStep { get; init; }
+}
+
+// An agent's call to a state-changing tool is filed as one proposal holding the tool name and its
+// exact arguments. After a person approves it, the approval request replays that call once, under
+// the approving person's authority, so what runs is exactly what was approved.
+internal static class McpApprovedToolCall
+{
+    public const string OperationId = "agent.tool-call";
+
+    public const string ToolNameParameter = "toolName";
+
+    public const string ArgumentsParameter = "arguments";
+
+    private const string ApprovedReplayItemKey = "honua.mcp.approved-tool-call";
+
+    private const string ProposingItemKey = "honua.mcp.proposing-tool-call";
+
+    private const string AuthorizationOutcome = "tool-authorized";
+
+    public static bool IsApprovedReplay(HttpContext httpContext)
+        => httpContext.Items.ContainsKey(ApprovedReplayItemKey);
+
+    public static IDisposable BeginApprovedReplay(HttpContext httpContext, string proposalId)
+    {
+        httpContext.Items[ApprovedReplayItemKey] = proposalId;
+        return new ItemScope(httpContext, ApprovedReplayItemKey);
+    }
+
+    // A proposal is filed only from the tool's own proposal path, after the tool has checked the
+    // caller and the target; submitting the operation any other way is refused.
+    public static bool IsProposingFromTool(HttpContext httpContext, string toolName)
+        => httpContext.Items.TryGetValue(ProposingItemKey, out var proposing)
+            && string.Equals(proposing as string, toolName, StringComparison.Ordinal);
+
+    public static string CanonicalArguments(JsonElement? arguments)
+        => arguments is { ValueKind: JsonValueKind.Object } value
+            ? JsonSerializer.Serialize(value, McpJsonContext.Default.JsonElement)
+            : "{}";
+
+    public static async Task<McpToolsCallResult> ProposeAsync(
+        HttpContext httpContext,
+        McpToolCallProposal proposal,
+        CancellationToken cancellationToken)
+    {
+        var invoker = httpContext.RequestServices.GetService<IOperationInvoker>()
+            ?? throw new GeoprocessingPreconditionFailedException(
+                "The approval lane is unavailable in this composition, so the call cannot be proposed.");
+        var arguments = CanonicalArguments(proposal.Arguments);
+        var request = new OperationRequest
+        {
+            OperationId = OperationId,
+            Parameters = new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                [ToolNameParameter] = proposal.Tool.Name,
+                [ArgumentsParameter] = arguments,
+            },
+        };
+        OperationHandle handle;
+        httpContext.Items[ProposingItemKey] = proposal.Tool.Name;
+        using (new ItemScope(httpContext, ProposingItemKey))
+        {
+            handle = await invoker
+                .SubmitAsync(request, PublishServiceTool.PolicyContext(httpContext, AuthorizationOutcome), cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        if (handle.Status != OperationHandleStatus.RequiresApproval || string.IsNullOrWhiteSpace(handle.ProposalId))
+        {
+            throw new GeoprocessingApprovalRequiredException(
+                $"operator.agent.mcp.{proposal.Tool.Name}",
+                handle.Reason ?? "The call could not be filed as a proposal for human approval.");
+        }
+
+        return McpApprovalProposals.Result(new McpProposalReceipt
+        {
+            ProposalId = handle.ProposalId,
+            Summary = Describe(proposal.Tool.Name, arguments),
+            NextStep = proposal.NextStep + " " + McpApprovalProposals.Unresolved,
+        });
+    }
+
+    public static string Describe(string toolName, string canonicalArguments)
+        => $"Run {toolName} with arguments {canonicalArguments}.";
+
+    private sealed class ItemScope(HttpContext httpContext, string key) : IDisposable
+    {
+        public void Dispose() => httpContext.Items.Remove(key);
+    }
+}

@@ -42,6 +42,7 @@ public static class AgentApprovalRule
         "dataset.stage.discard",
         StudioDraftMutationContext.PublicationOperationId,
         "studio.content.rollback",
+        "agent.tool-call",
     };
 
     // Authoring inside an unpublished Studio draft. These change no access, publication or live content,

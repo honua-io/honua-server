@@ -30,10 +30,11 @@ const canonicalExecutionPath = '/ogc/processes/processes/honua-geoprocessing/exe
 
 async function requireAgentExecutionApproval(client, plan) {
   const result = await client.callTool({ name: 'honua_execute_plan', arguments: { plan, idempotencyKey: plan.planId } }, undefined, { timeout: 5_000 });
-  if (result.isError !== true) throw new JobJourneyFailure('agent-execution-not-gated');
-  const refusal = payload(result);
-  if (refusal.approvalRequired !== true || refusal.policyRef !== agentExecutionPolicyRef) throw new JobJourneyFailure('agent-execution-not-gated');
-  return refusal.policyRef;
+  const proposal = payload(result);
+  if (result.isError === true || proposal.jobId !== undefined || proposal.status !== 'AwaitingApproval'
+    || proposal.requiresApproval !== true || typeof proposal.proposalId !== 'string'
+    || proposal.policyRef !== agentExecutionPolicyRef) throw new JobJourneyFailure('agent-execution-not-gated');
+  return proposal.policyRef;
 }
 
 async function submitAsPerson({ owner, apiKey, plan }) {

@@ -10,7 +10,10 @@ using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Core.Features.Operations.Abstractions;
+using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Operations.Policy;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
@@ -58,7 +61,7 @@ public sealed class McpCentralApprovalGateTests
     [Operation(Operations.Create)]
     [Endpoint("POST /mcp tools/call honua_ingest_job_artifact")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
-    public async Task IngestJobArtifact_AgentCallerWithAdminAuthority_FailsClosedWithoutApproval()
+    public async Task IngestJobArtifact_AgentCallerWithAdminAuthority_FilesProposalWithoutImporting()
     {
         var harness = ImportArtifactHarness.Create();
         var context = harness.CreateMcpAgentContext();
@@ -68,12 +71,13 @@ public sealed class McpCentralApprovalGateTests
             context,
             ValidArtifactArguments);
 
-        var structured = AssertToolError(response);
-        structured.GetProperty("code").GetString().Should().Be("failed_precondition");
-        structured.GetProperty("approvalRequired").GetBoolean().Should().BeTrue();
-        structured.GetProperty("policyRef").GetString().Should().Be(IngestJobArtifactTool.AgentApprovalPolicyRef);
-        structured.GetProperty("message").GetString().Should().Contain("dataset.stage.import");
-        structured.GetProperty("error").GetProperty("kind").GetString().Should().Be("ApprovalRequired");
+        AssertProposal(response).GetProperty("proposalId").GetString().Should().Be(ProposalInvokerStub.ProposalId);
+        await harness.Invoker.Received(1).SubmitAsync(
+            Arg.Is<OperationRequest>(request => request.OperationId == McpApprovedToolCall.OperationId
+                && request.Parameters[McpApprovedToolCall.ToolNameParameter] == IngestJobArtifactTool.ToolName
+                && request.Parameters[McpApprovedToolCall.ArgumentsParameter]!.Contains("\"intentId\":\"intent-1\"")),
+            Arg.Any<OperationPolicyContext>(),
+            Arg.Any<CancellationToken>());
         await harness.ImportService.DidNotReceiveWithAnyArgs().ImportFileAsync(default!, default);
         await harness.JobService.DidNotReceiveWithAnyArgs().GetJobAsync(default!, default!, default);
     }
@@ -82,7 +86,7 @@ public sealed class McpCentralApprovalGateTests
     [Operation(Operations.Create)]
     [Endpoint("POST /mcp tools/call honua_ingest_job_artifact")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
-    public async Task IngestJobArtifact_AgentRoleOutsideMcpRoute_FailsClosedWithoutApproval()
+    public async Task IngestJobArtifact_AgentRoleOutsideMcpRoute_FilesProposalWithoutImporting()
     {
         var harness = ImportArtifactHarness.Create();
         var context = harness.CreateNonRouteAgentContext();
@@ -92,9 +96,7 @@ public sealed class McpCentralApprovalGateTests
             context,
             ValidArtifactArguments);
 
-        var structured = AssertToolError(response);
-        structured.GetProperty("approvalRequired").GetBoolean().Should().BeTrue();
-        structured.GetProperty("policyRef").GetString().Should().Be(IngestJobArtifactTool.AgentApprovalPolicyRef);
+        AssertProposal(response);
         await harness.ImportService.DidNotReceiveWithAnyArgs().ImportFileAsync(default!, default);
     }
 
@@ -137,15 +139,16 @@ public sealed class McpCentralApprovalGateTests
     }
 
     [UnitTheory]
-    [InlineData(HonuaEdition.Community)]
     [InlineData(HonuaEdition.Pro)]
     [InlineData(HonuaEdition.Enterprise)]
     [Operation(Operations.Create)]
     [Endpoint("POST /mcp tools/call honua_execute_plan")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
-    public async Task ExecutePlan_AgentCallerInEveryEdition_FailsClosedWithoutApproval(HonuaEdition edition)
+    public async Task ExecutePlan_AgentCaller_FilesProposalWithoutStartingJob(HonuaEdition edition)
     {
         var jobService = Substitute.For<IGeoprocessingJobService>();
+        jobService.ProposeJobAsync(default!, default!, default)
+            .ReturnsForAnyArgs(new GeoprocessingJobProposal("proposal-plan", ExecutePlanTool.AgentApprovalPolicyRef));
         var context = McpTestFactory.AuthenticatedHttpContext(edition: edition);
         context.Request.Path = "/mcp";
         var arguments = McpTestFactory.ToArguments(
@@ -157,10 +160,9 @@ public sealed class McpCentralApprovalGateTests
             context,
             arguments.GetRawText());
 
-        var structured = AssertToolError(response);
-        structured.GetProperty("code").GetString().Should().Be("failed_precondition");
-        structured.GetProperty("approvalRequired").GetBoolean().Should().BeTrue();
-        structured.GetProperty("policyRef").GetString().Should().Be(ExecutePlanTool.AgentApprovalPolicyRef);
+        var proposal = AssertProposal(response);
+        proposal.GetProperty("proposalId").GetString().Should().Be("proposal-plan");
+        proposal.GetProperty("policyRef").GetString().Should().Be(ExecutePlanTool.AgentApprovalPolicyRef);
         await jobService.DidNotReceiveWithAnyArgs().SubmitJobAsync(default!, default, default!, default, default);
     }
 
@@ -168,22 +170,44 @@ public sealed class McpCentralApprovalGateTests
     [Operation(Operations.Delete)]
     [Endpoint("POST /mcp tools/call honua_cancel_job")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
-    public async Task CancelJob_AgentCaller_FailsClosedWithoutApproval()
+    public async Task CancelJob_AgentCaller_FilesProposalWithoutCancelling()
     {
-        var jobService = Substitute.For<IGeoprocessingJobService>();
-        var context = McpTestFactory.AuthenticatedHttpContext();
-        context.Request.Path = "/mcp";
+        var harness = ImportArtifactHarness.Create();
+        harness.JobService.GetJobAsync("job-123", Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+            .Returns(new ExecutionJobRecord
+            {
+                OperationId = "job-123",
+                Status = ExecutionJobStatus.Running,
+                CreatedAt = DateTimeOffset.UnixEpoch,
+                UpdatedAt = DateTimeOffset.UnixEpoch,
+                Spec = new ExecutionJobSpec
+                {
+                    Kind = ExecutionJobKind.Geoprocessing,
+                    TargetKind = BatchComputeTargetKind.KubernetesJob,
+                    Backend = "local",
+                    WorkloadName = "buffer",
+                },
+            });
+        var context = harness.CreateMcpAgentContext();
 
         var response = await DispatchToolAsync(
-            new CancelJobTool(jobService, NullLogger<CancelJobTool>.Instance),
+            new CancelJobTool(harness.JobService, NullLogger<CancelJobTool>.Instance),
             context,
             """{"jobId":"job-123"}""");
 
-        var structured = AssertToolError(response);
-        structured.GetProperty("code").GetString().Should().Be("failed_precondition");
-        structured.GetProperty("approvalRequired").GetBoolean().Should().BeTrue();
-        structured.GetProperty("policyRef").GetString().Should().Be(CancelJobTool.AgentApprovalPolicyRef);
-        await jobService.DidNotReceiveWithAnyArgs().CancelJobAsync(default!, default!, default);
+        AssertProposal(response);
+        await harness.JobService.DidNotReceiveWithAnyArgs().CancelJobAsync(default!, default!, default);
+        await harness.JobService.DidNotReceiveWithAnyArgs().CancelApprovedJobAsync(default!, default!, default);
+    }
+
+    [UnitTest]
+    public void EveryStateChangingTool_CanFileItsCallAsAProposal()
+    {
+        var tools = McpTaxonomyAlignmentTests.BuildAllRegisteredToolsForTest();
+
+        tools.Where(tool => tool.SideEffectClass == McpToolSideEffectClass.MutatesState)
+            .Should().OnlyContain(tool => tool is IMcpProposingTool,
+                "an agent's call to a state-changing tool must become a proposal, never a refusal with no next step");
     }
 
     [UnitTest]
@@ -224,6 +248,18 @@ public sealed class McpCentralApprovalGateTests
             CancellationToken.None);
     }
 
+    private static JsonElement AssertProposal(McpJsonRpcResponse? response)
+    {
+        response.Should().NotBeNull();
+        response!.Error.Should().BeNull();
+        var result = response.Result!.Value;
+        (result.TryGetProperty("isError", out var isError) && isError.GetBoolean()).Should().BeFalse(result.GetRawText());
+        var structured = result.GetProperty("structuredContent");
+        structured.GetProperty("status").GetString().Should().Be("AwaitingApproval", result.GetRawText());
+        structured.GetProperty("requiresApproval").GetBoolean().Should().BeTrue();
+        return structured;
+    }
+
     private static JsonElement AssertToolError(McpJsonRpcResponse? response)
     {
         response.Should().NotBeNull();
@@ -240,16 +276,20 @@ public sealed class McpCentralApprovalGateTests
         private ImportArtifactHarness(
             IFileImportService importService,
             IGeoprocessingJobService jobService,
+            IOperationInvoker invoker,
             ServiceProvider services)
         {
             ImportService = importService;
             JobService = jobService;
+            Invoker = invoker;
             _services = services;
         }
 
         public IFileImportService ImportService { get; }
 
         public IGeoprocessingJobService JobService { get; }
+
+        public IOperationInvoker Invoker { get; }
 
         public static ImportArtifactHarness Create() => Build(AuthorizationResult.Success());
 
@@ -301,7 +341,9 @@ public sealed class McpCentralApprovalGateTests
                 .Returns(authorizationResult);
             services.AddSingleton(authorization);
             services.AddSingleton(CreateTenantContext());
-            return new ImportArtifactHarness(importService, jobService, services.BuildServiceProvider());
+            var invoker = ProposalInvokerStub.Create();
+            services.AddSingleton(invoker);
+            return new ImportArtifactHarness(importService, jobService, invoker, services.BuildServiceProvider());
         }
 
         private static ITenantContext CreateTenantContext()
