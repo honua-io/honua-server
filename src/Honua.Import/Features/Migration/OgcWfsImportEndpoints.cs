@@ -163,7 +163,7 @@ internal static partial class OgcWfsImportEndpoints
         if (!result.Success)
         {
             await Results.Json(result, OgcWfsImportJsonContext.Default.OgcWfsImportResult,
-                    statusCode: result.ErrorCode == ImportTableOwnershipException.Code
+                    statusCode: result.ErrorCode is ImportTableOwnershipException.Code or ImportFailureCodes.TargetHasDependencies
                         ? StatusCodes.Status409Conflict
                         : StatusCodes.Status502BadGateway)
                 .ExecuteAsync(context).ConfigureAwait(false);

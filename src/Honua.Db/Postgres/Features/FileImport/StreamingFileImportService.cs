@@ -237,7 +237,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                     format ?? SupportedFileFormat.GeoJson,
                     cloudErrorMessage,
                     stopwatch.Elapsed,
-                    warnings);
+                    warnings,
+                    ImportFailureCodes.ServerFault);
             }
 
             fileStream = downloadStream;
@@ -614,7 +615,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                     format.Value,
                     errorMessage,
                     stopwatch.Elapsed,
-                    warnings);
+                    warnings,
+                    validationErrors: rowIssues);
                 return result;
             }
 
@@ -630,7 +632,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                         errorMessage,
                         stopwatch.Elapsed,
                         warnings,
-                        ImportValidationErrorCodes.AllRowsFailed);
+                        ImportValidationErrorCodes.AllRowsFailed,
+                        rowIssues);
                 }
                 else
                 {
@@ -748,12 +751,12 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 stopwatch.Elapsed, warnings, ImportValidationErrorCodes.TargetExists);
             return result;
         }
-        catch (InvalidDataException ex)
+        catch (Exception ex) when (IsUnreadableSource(ex))
         {
             // Preserve the specific message (e.g. "Row X in row group Y contains
             // invalid WKB geometry data") after stripping unsafe environment details.
             ImportLog.ImportFailedWithException(_logger, ex, jobId, request.TableName);
-            errorMessage = SanitizeInvalidDataMessage(ex);
+            errorMessage = UnreadableSourceMessage(ex);
             result = ImportResult.CreateFailure(
                 request.TableName,
                 format ?? SupportedFileFormat.GeoJson,
@@ -797,7 +800,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 format ?? SupportedFileFormat.GeoJson,
                 errorMessage,
                 stopwatch.Elapsed,
-                warnings);
+                warnings,
+                ImportFailureCodes.ServerFault);
             return result;
         }
         finally
@@ -864,9 +868,6 @@ internal sealed partial class StreamingFileImportService : IFileImportService
         "2200H" => "the table's feature id sequence reached its limit of 2147483647; replace the table or import into a new one",
         _ => "an unexpected database error occurred",
     };
-
-    private static string SanitizeInvalidDataMessage(InvalidDataException exception)
-        => SanitizeImportValidationMessage(exception);
 
     private static string SanitizeImportValidationMessage(Exception exception)
     {
