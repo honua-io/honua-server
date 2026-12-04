@@ -22,6 +22,7 @@ using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
+using Honua.Core.Features.Geometry.Services;
 using Honua.Db.Postgres.Features.Migration;
 using Honua.Db.Postgres.Features.FileImport;
 
@@ -482,18 +483,19 @@ internal sealed partial class StreamingFileImportService
             throw new ImportGeometryTooLargeException(sizeResult.Message ?? "Geometry exceeds import size limit.");
         }
 
-        if (_limits.ValidateGeometry)
+        // Mixed vertex dimensions would store NaN elevations, so they are refused even when the
+        // optional validation pass is off.
+        var validationError = VertexDimensions.MixesZ(geometry) ? VertexDimensions.MixedZMessage
+            : _limits.ValidateGeometry ? ValidateGeometry(geometry)
+            : null;
+        if (validationError != null)
         {
-            var validationError = ValidateGeometry(geometry);
-            if (validationError != null)
+            if (_limits.SkipInvalidGeometry)
             {
-                if (_limits.SkipInvalidGeometry)
-                {
-                    return WkbGateResult.Skip(repairTally);
-                }
-
-                throw new InvalidOperationException($"Geometry validation failed: {validationError}");
+                return WkbGateResult.Skip(repairTally);
             }
+
+            throw new InvalidOperationException($"Geometry validation failed: {validationError}");
         }
 
         // Shared topology validity gate: mirrors the edit paths' GeometryValidationOptions
