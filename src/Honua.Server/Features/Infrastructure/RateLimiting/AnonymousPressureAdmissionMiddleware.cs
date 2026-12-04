@@ -29,8 +29,11 @@ internal sealed class AnonymousPressureAdmissionMiddleware(RequestDelegate next)
 
         var pressure = gate.GetPressure();
         return IsUnderPressure(pressure)
-            ? BackpressureResponseWriter.WriteAsync(
-                context, BackpressureKind.Saturated, Random.Shared.Next(MinRetryAfterSeconds, MaxRetryAfterSeconds + 1))
+            ? BackpressureResponseWriter.WriteAsync(context, new BackpressureResponse
+            {
+                Kind = BackpressureKind.Saturated,
+                RetryAfterSeconds = Random.Shared.Next(MinRetryAfterSeconds, MaxRetryAfterSeconds + 1),
+            })
             : next(context);
     }
 

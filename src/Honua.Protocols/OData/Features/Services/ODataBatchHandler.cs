@@ -17,8 +17,6 @@ namespace Honua.Protocols.OData.Services;
 
 internal sealed partial class ODataBatchHandler
 {
-    private const string NonAtomicGroupKey = "__non-atomic__";
-    private const string AtomicGroupPrefix = "atomic:";
     private const string AbsoluteBatchRequestUrlMessage = "Absolute batch request URLs are not supported.";
     private const string ODataProtocol = "OData";
 
@@ -61,134 +59,136 @@ internal sealed partial class ODataBatchHandler
         MetadataV2Service? Service,
         IFeatureReader Reader);
 
+    private sealed record BatchRun(HttpContext Context, string BaseUrl)
+    {
+        public List<ODataBatchResponseItem> Responses { get; } = [];
+
+        public Dictionary<string, ODataBatchResponseItem> ResponsesById { get; } = new(StringComparer.Ordinal);
+
+        public void Record(ODataBatchResponseItem response)
+        {
+            Responses.Add(response);
+            ResponsesById[response.Id] = response;
+        }
+    }
+
+    private sealed record BatchSegment(string? AtomicityGroup, ImmutableArray<ODataBatchRequestItem> Requests)
+    {
+        public bool GroupIsSplit { get; init; }
+    }
+
+    // Both batch formats run requests in request order: a multipart batch requires it, and a JSON
+    // batch only lets dependsOn name preceding requests and keeps each atomicity group adjacent.
     public async Task<ODataBatchResponse> ProcessBatchAsync(
         HttpContext context,
         ODataBatchRequest batchRequest,
         string baseUrl,
         CancellationToken cancellationToken)
     {
-        var responses = new List<ODataBatchResponseItem>();
-
-        // Group requests by atomicity group while preserving first-seen ordering.
-        var groupOrder = new List<string>();
-        var groupMap = new Dictionary<string, List<ODataBatchRequestItem>>(StringComparer.Ordinal);
-
-        foreach (var request in batchRequest.Requests)
+        var run = new BatchRun(context, baseUrl);
+        foreach (var segment in SplitIntoSegments(batchRequest.Requests))
         {
-            var groupKey = request.AtomicityGroup == null
-                ? NonAtomicGroupKey
-                : $"{AtomicGroupPrefix}{request.AtomicityGroup}";
-
-            if (!groupMap.TryGetValue(groupKey, out var groupList))
+            if (segment.AtomicityGroup is null)
             {
-                groupList = new List<ODataBatchRequestItem>();
-                groupMap[groupKey] = groupList;
-                groupOrder.Add(groupKey);
-            }
-
-            groupList.Add(request);
-        }
-
-        foreach (var groupKey in groupOrder)
-        {
-            var groupRequests = groupMap[groupKey].ToImmutableArray();
-            var isAtomicGroup = groupKey.StartsWith(AtomicGroupPrefix, StringComparison.Ordinal);
-            var responsesById = new Dictionary<string, ODataBatchResponseItem>(StringComparer.Ordinal);
-
-            if (isAtomicGroup)
-            {
-                if (HasDependencies(groupRequests))
-                {
-                    responses.AddRange(CreateAtomicDependencyErrors(groupRequests));
-                    continue;
-                }
-
-                // Process atomic group - all succeed or all fail
-                var groupResponses = await ProcessAtomicGroupAsync(
-                    context,
-                    groupRequests,
-                    baseUrl,
-                    cancellationToken);
-                responses.AddRange(groupResponses);
+                await ProcessNonAtomicSegmentAsync(run, segment.Requests, cancellationToken);
                 continue;
             }
 
-            var dependencyOrder = OrderRequestsByDependencies(groupRequests);
-            if (dependencyOrder.ErrorsById.Count > 0)
+            var groupResponses = await ProcessAtomicSegmentAsync(run, segment, cancellationToken);
+            foreach (var response in groupResponses)
             {
-                foreach (var request in groupRequests.DistinctBy(
-                             static request => request.Id,
-                             StringComparer.Ordinal))
-                {
-                    switch (dependencyOrder.ErrorsById.TryGetValue(request.Id, out var dependencyError))
-                    {
-                        case true:
-                            responses.Add(dependencyError);
-                            responsesById[request.Id] = dependencyError;
-                            break;
-                    }
-                }
-            }
-
-            // Process individual requests in dependency order
-            foreach (var request in dependencyOrder.OrderedRequests)
-            {
-                if (request.DependsOn is { Length: > 0 })
-                {
-                    string? failedDependency = null;
-                    var dependencyIndex = 0;
-                    while (dependencyIndex < request.DependsOn.Length)
-                    {
-                        var dependency = request.DependsOn[dependencyIndex];
-                        if (responsesById.TryGetValue(dependency, out var dependencyResponse) &&
-                            dependencyResponse.Status >= 400)
-                        {
-                            failedDependency = dependency;
-                            break;
-                        }
-
-                        dependencyIndex++;
-                    }
-
-                    if (!string.IsNullOrWhiteSpace(failedDependency))
-                    {
-                        var dependencyFailed = CreateErrorResponse(
-                            request.Id,
-                            424,
-                            "DependencyFailed",
-                            $"Request depends on failed request id '{failedDependency}'.");
-                        responses.Add(dependencyFailed);
-                        responsesById[request.Id] = dependencyFailed;
-                        continue;
-                    }
-                }
-
-                if (!TryResolveContentIdReferences(request, responsesById, out var resolvedRequest, out var resolutionError))
-                {
-                    var failedResolution = CreateErrorResponse(
-                        request.Id,
-                        400,
-                        "InvalidRequest",
-                        resolutionError ?? "Invalid Content-ID reference.");
-                    responses.Add(failedResolution);
-                    responsesById[request.Id] = failedResolution;
-                    continue;
-                }
-
-                var response = await ProcessSingleRequestAsync(
-                    context,
-                    resolvedRequest,
-                    baseUrl,
-                    cancellationToken);
-                responses.Add(response);
-                responsesById[request.Id] = response;
+                run.Record(response with { AtomicityGroup = segment.AtomicityGroup });
             }
         }
 
         return new ODataBatchResponse
         {
-            Responses = responses.ToArray()
+            Responses = run.Responses.ToArray()
         };
+    }
+
+    // A group split by other requests is refused whole, before any of its parts run.
+    private static List<BatchSegment> SplitIntoSegments(ImmutableArray<ODataBatchRequestItem> requests)
+    {
+        var segments = new List<BatchSegment>();
+        foreach (var request in requests)
+        {
+            if (segments.Count > 0 && segments[^1].AtomicityGroup == request.AtomicityGroup)
+            {
+                segments[^1] = segments[^1] with { Requests = segments[^1].Requests.Add(request) };
+                continue;
+            }
+
+            segments.Add(new BatchSegment(request.AtomicityGroup, [request]));
+        }
+
+        var splitGroups = segments.Where(static segment => segment.AtomicityGroup is not null)
+            .GroupBy(static segment => segment.AtomicityGroup, StringComparer.Ordinal)
+            .Where(static group => group.Count() > 1)
+            .Select(static group => group.Key)
+            .ToHashSet(StringComparer.Ordinal);
+        return [.. segments.Select(segment => segment with
+        {
+            GroupIsSplit = segment.AtomicityGroup is { } group && splitGroups.Contains(group),
+        })];
+    }
+
+    private async Task<ImmutableArray<ODataBatchResponseItem>> ProcessAtomicSegmentAsync(
+        BatchRun run, BatchSegment segment, CancellationToken cancellationToken)
+    {
+        if (segment.GroupIsSplit)
+        {
+            return [.. segment.Requests.Select(request => CreateErrorResponse(
+                request.Id, 400, "InvalidRequest", $"Requests in atomicity group '{segment.AtomicityGroup}' must be adjacent."))];
+        }
+
+        return HasDependencies(segment.Requests)
+            ? [.. CreateAtomicDependencyErrors(segment.Requests)]
+            : await ProcessAtomicGroupAsync(run.Context, segment.Requests, run.BaseUrl, cancellationToken);
+    }
+
+    private async Task ProcessNonAtomicSegmentAsync(
+        BatchRun run, ImmutableArray<ODataBatchRequestItem> requests, CancellationToken cancellationToken)
+    {
+        var dependencyOrder = OrderRequestsByDependencies(requests, run.ResponsesById);
+        foreach (var request in requests.DistinctBy(static request => request.Id, StringComparer.Ordinal))
+        {
+            if (dependencyOrder.ErrorsById.TryGetValue(request.Id, out var dependencyError))
+            {
+                run.Record(dependencyError);
+            }
+        }
+
+        foreach (var request in dependencyOrder.OrderedRequests)
+        {
+            run.Record(await ProcessOrderedRequestAsync(run, request, cancellationToken));
+        }
+    }
+
+    private async Task<ODataBatchResponseItem> ProcessOrderedRequestAsync(
+        BatchRun run, ODataBatchRequestItem request, CancellationToken cancellationToken)
+    {
+        var failedDependency = request.DependsOn?.FirstOrDefault(dependency =>
+            run.ResponsesById.TryGetValue(dependency, out var dependencyResponse) && dependencyResponse.Status >= 400);
+        if (!string.IsNullOrWhiteSpace(failedDependency))
+        {
+            return CreateErrorResponse(
+                request.Id,
+                424,
+                "DependencyFailed",
+                $"Request depends on failed request id '{failedDependency}'.");
+        }
+
+        if (!TryResolveContentIdReferences(request, run.ResponsesById, out var resolvedRequest, out var resolutionError))
+        {
+            return CreateErrorResponse(
+                request.Id,
+                400,
+                "InvalidRequest",
+                resolutionError ?? "Invalid Content-ID reference.");
+        }
+
+        return await ProcessSingleRequestAsync(run.Context, resolvedRequest, run.BaseUrl, cancellationToken);
     }
 
     private static partial class Log

@@ -4,6 +4,7 @@
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
+using Honua.Core.Features.Shared.Services;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Middleware;
@@ -1548,7 +1549,7 @@ internal static class Wfs20DispatcherEndpoint
         var buffer = new PooledByteBuffer();
         try
         {
-            using (var writer = XmlWriter.Create(buffer, settings))
+            using (var writer = OutputXmlWriter.Open(buffer, settings))
             {
                 WriteCapabilitiesDocument(writer, capabilities);
             }
@@ -1638,7 +1639,7 @@ internal static class Wfs20DispatcherEndpoint
             return;
         }
 
-        writer.WriteElementString(localName, Wfs20Utilities.OwsNamespace, OgcClassicRequestHelpers.SanitizeXmlText(value));
+        writer.WriteElementString(localName, Wfs20Utilities.OwsNamespace, value);
     }
 
     private static void WriteServiceIdentification(XmlWriter writer, ServiceIdentification? identification)
@@ -1838,10 +1839,10 @@ internal static class Wfs20DispatcherEndpoint
         {
             writer.WriteStartElement(string.Empty, "FeatureType", Wfs20Utilities.WfsNamespace);
             writer.WriteElementString(string.Empty, "Name", Wfs20Utilities.WfsNamespace, featureType.Name);
-            writer.WriteElementString(string.Empty, "Title", Wfs20Utilities.WfsNamespace, OgcClassicRequestHelpers.SanitizeXmlText(featureType.Title));
+            writer.WriteElementString(string.Empty, "Title", Wfs20Utilities.WfsNamespace, featureType.Title);
             if (featureType.Abstract is not null)
             {
-                writer.WriteElementString(string.Empty, "Abstract", Wfs20Utilities.WfsNamespace, OgcClassicRequestHelpers.SanitizeXmlText(featureType.Abstract));
+                writer.WriteElementString(string.Empty, "Abstract", Wfs20Utilities.WfsNamespace, featureType.Abstract);
             }
 
             if (featureType.Keywords is { Length: > 0 })

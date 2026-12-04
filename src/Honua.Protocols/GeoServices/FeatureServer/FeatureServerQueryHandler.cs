@@ -183,10 +183,13 @@ internal sealed partial class FeatureServerQueryHandler(
                 $"Layer {layerId} is not bound to feature storage."));
         }
 
+        // Queries read the caller's view of the layer: a masked field is treated like a hidden one everywhere below.
+        var callerResource = await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource, cancellationToken)
+            .ConfigureAwait(false);
         return (new QueryLayerContext(
             service,
             publication,
-            resource,
+            callerResource,
             publication.LayerIndex ?? layerId,
             storageLayerId.Value), null);
     }
@@ -373,9 +376,7 @@ internal sealed partial class FeatureServerQueryHandler(
         {
             FeatureServerLog.QueryFailed(_logger, serviceId, layerId, ex.Message, ex);
             HonuaTelemetry.RecordException(featureActivity, ex);
-            return ExceptionMapper.IsRetryableServiceUnavailable(ex)
-                ? (null, StandardErrorHelpers.CreateFromException(context, ex))
-                : (null, StandardErrorHelpers.CreateInternalServerError(context, "Query execution failed"));
+            return (null, StandardErrorHelpers.CreateReadFailure(context, ex, "Query execution failed"));
         }
         finally
         {
@@ -695,13 +696,6 @@ internal sealed partial class FeatureServerQueryHandler(
                     }
 
                     groupByFields = parsedGroupBy;
-                }
-
-                var statisticsAccessError = await ValidateStatisticsFieldAccessAsync(
-                    context, queryLayer.Resource, statisticsDefs, groupByFields, cancellationToken).ConfigureAwait(false);
-                if (statisticsAccessError != null)
-                {
-                    return StandardErrorHelpers.CreateBadRequest(context, "Invalid statistics fields", [statisticsAccessError]);
                 }
 
                 ImmutableArray<HavingCondition>? havingConditions = null;
@@ -1392,9 +1386,7 @@ internal sealed partial class FeatureServerQueryHandler(
                 return _streamingResult;
             }
 
-            return ExceptionMapper.IsRetryableServiceUnavailable(ex)
-                ? StandardErrorHelpers.CreateFromException(context, ex)
-                : StandardErrorHelpers.CreateInternalServerError(context, "Query execution failed");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "Query execution failed");
         }
         finally
         {
@@ -1917,7 +1909,7 @@ internal sealed partial class FeatureServerQueryHandler(
     private static bool ShouldUseInternalObjectIdsFastPath(MetadataV2Object resource)
         => GeoServicesObjectIdFieldResolver.ResolveObjectIdField(resource) is null;
 
-    private static bool TryCreateObjectIdsExpression(
+    internal static bool TryCreateObjectIdsExpression(
         MetadataV2Object resource,
         IReadOnlyCollection<long> objectIds,
         out FilterExpression expression)
@@ -2026,13 +2018,6 @@ internal sealed partial class FeatureServerQueryHandler(
                 }
 
                 groupByFields = parsedGroupBy;
-            }
-
-            var statisticsAccessError = await ValidateStatisticsFieldAccessAsync(
-                context, queryLayer.Resource, statisticsDefs, groupByFields, cancellationToken).ConfigureAwait(false);
-            if (statisticsAccessError != null)
-            {
-                throw new ArgumentException(statisticsAccessError);
             }
 
             ImmutableArray<HavingCondition>? havingConditions = null;
@@ -2823,27 +2808,18 @@ internal sealed partial class FeatureServerQueryHandler(
         return false;
     }
 
-    private static async Task<string?> ValidateStatisticsFieldAccessAsync(
-        HttpContext context,
-        MetadataV2Object resource,
-        ImmutableArray<StatisticDefinition> statistics,
-        ImmutableArray<string>? groupByFields,
-        CancellationToken cancellationToken)
+    private static string StatisticsObjectIdField(MetadataV2Object resource)
     {
-        // Hidden fields are absent from public query fields. Apply the same boundary
-        // to aggregates, and resolve request-scoped masks before emitting alias schema.
-        var unavailableFields = resource.SchemaFields.Where(field => field.Hidden)
-            .Select(field => field.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var maskSource = context.RequestServices.GetService<IFieldMaskSource>();
-        if (maskSource != null)
-        {
-            unavailableFields.UnionWith(await maskSource.ResolveAsync(resource, cancellationToken).ConfigureAwait(false));
-        }
+        var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
+        return string.IsNullOrWhiteSpace(objectIdFieldName) ? FieldNames.ObjectId : objectIdFieldName;
+    }
 
-        var unavailable = statistics.Select(statistic => statistic.OnStatisticField)
-            .Concat(groupByFields ?? ImmutableArray<string>.Empty)
-            .FirstOrDefault(unavailableFields.Contains);
-        return unavailable == null ? null : $"Field '{unavailable}' is not available for statistics.";
+    // The object ID may be aggregated even when the schema does not list it, unless it is hidden from the caller.
+    // Counting rows (count on "*") reads no object ID value, so it stays available either way.
+    private static string? AggregatableObjectIdField(MetadataV2Object resource)
+    {
+        var objectIdFieldName = StatisticsObjectIdField(resource);
+        return resource.IsHiddenSchemaField(objectIdFieldName) ? null : objectIdFieldName;
     }
 
     internal static QueryResponse BuildStatisticsResponse(
@@ -2957,22 +2933,19 @@ internal sealed partial class FeatureServerQueryHandler(
 
             var defs = new List<StatisticDefinition>();
             var fieldNames = new HashSet<string>(
-                resource.SchemaFields.Select(f => f.Name),
+                resource.VisibleSchemaFields().Select(f => f.Name),
                 StringComparer.OrdinalIgnoreCase);
             var fieldTypes = new Dictionary<string, MetadataV2FieldType>(StringComparer.OrdinalIgnoreCase);
-            foreach (var schemaField in resource.SchemaFields)
+            foreach (var schemaField in resource.VisibleSchemaFields())
             {
                 fieldTypes[schemaField.Name] = schemaField.Type;
             }
 
-            // Also allow the layer's resolved OID field
-            var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
-            if (string.IsNullOrWhiteSpace(objectIdFieldName))
+            var objectIdFieldName = StatisticsObjectIdField(resource);
+            if (AggregatableObjectIdField(resource) is { } aggregatableObjectId)
             {
-                objectIdFieldName = FieldNames.ObjectId;
+                fieldNames.Add(aggregatableObjectId);
             }
-
-            fieldNames.Add(objectIdFieldName);
 
             foreach (var element in document.RootElement.EnumerateArray())
             {
@@ -3015,12 +2988,13 @@ internal sealed partial class FeatureServerQueryHandler(
                 // DuckDB and Databricks quote OnStatisticField verbatim, and their
                 // primary key defaults to "id" (or a custom column), so the canonical
                 // name "objectid" is not a column on those layers.
-                if (statisticType == StatisticType.Count && onField == "*")
+                var countsRows = statisticType == StatisticType.Count && onField == "*";
+                if (countsRows)
                 {
                     onField = objectIdFieldName;
                 }
 
-                if (!fieldNames.Contains(onField))
+                if (!countsRows && !fieldNames.Contains(onField))
                 {
                     error = $"Field '{onField}' does not exist on the layer.";
                     return false;
@@ -3086,7 +3060,7 @@ internal sealed partial class FeatureServerQueryHandler(
         conditions = default;
 
         var fieldTypes = new Dictionary<string, MetadataV2FieldType>(StringComparer.OrdinalIgnoreCase);
-        foreach (var field in resource.SchemaFields)
+        foreach (var field in resource.VisibleSchemaFields())
         {
             fieldTypes[field.Name] = field.Type;
         }
@@ -3115,15 +3089,9 @@ internal sealed partial class FeatureServerQueryHandler(
                 return false;
             }
 
-            var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
-            if (string.IsNullOrWhiteSpace(objectIdFieldName))
-            {
-                objectIdFieldName = FieldNames.ObjectId;
-            }
-
             var field = match.Groups["field"].Value;
             if (!fieldTypes.ContainsKey(field) &&
-                !string.Equals(field, objectIdFieldName, StringComparison.OrdinalIgnoreCase))
+                !string.Equals(field, AggregatableObjectIdField(resource), StringComparison.OrdinalIgnoreCase))
             {
                 error = $"Field '{field}' referenced in having does not exist on the layer.";
                 return false;
@@ -3370,18 +3338,13 @@ internal sealed partial class FeatureServerQueryHandler(
             return false;
         }
 
-        var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
-        if (string.IsNullOrWhiteSpace(objectIdFieldName))
-        {
-            objectIdFieldName = FieldNames.ObjectId;
-        }
-
         var fieldNames = new HashSet<string>(
-            resource.SchemaFields.Select(f => f.Name),
-            StringComparer.OrdinalIgnoreCase)
+            resource.VisibleSchemaFields().Select(f => f.Name),
+            StringComparer.OrdinalIgnoreCase);
+        if (AggregatableObjectIdField(resource) is { } objectIdFieldName)
         {
-            objectIdFieldName
-        };
+            fieldNames.Add(objectIdFieldName);
+        }
 
         var missingField = parsed.FirstOrDefault(field => !fieldNames.Contains(field));
         if (missingField != null)

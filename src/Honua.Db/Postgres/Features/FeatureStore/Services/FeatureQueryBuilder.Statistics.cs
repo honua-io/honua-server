@@ -132,7 +132,8 @@ internal sealed partial class FeatureQueryBuilder
         string fieldExpr,
         MetadataV2FieldType? fieldType = null)
     {
-        var numericExpr = $"({fieldExpr})::numeric";
+        var finiteValue = IsFractionalFieldType(fieldType) ? BuildFiniteNumericExpression(fieldExpr) : null;
+        var numericExpr = finiteValue ?? $"({fieldExpr})::numeric";
         var orderedExpr = IsNumericFieldType(fieldType)
             ? numericExpr
             : IsTemporalFieldType(fieldType)
@@ -140,7 +141,7 @@ internal sealed partial class FeatureQueryBuilder
                 : fieldExpr;
         var aggregate = statisticType switch
         {
-            StatisticType.Count => $"COUNT({fieldExpr})",
+            StatisticType.Count => $"COUNT({finiteValue ?? fieldExpr})",
             StatisticType.Sum => $"SUM({numericExpr})",
             StatisticType.Min => $"MIN({orderedExpr})",
             StatisticType.Max => $"MAX({orderedExpr})",
@@ -149,11 +150,26 @@ internal sealed partial class FeatureQueryBuilder
             StatisticType.Var => $"VAR_SAMP({numericExpr})",
             _ => throw new ArgumentOutOfRangeException(nameof(statisticType), statisticType, "Unsupported statistic type")
         };
-        // Statistics responses carry doubles; gRPC, the lossless exact-value surface, has no aggregates.
-        return fieldType == MetadataV2FieldType.Decimal && statisticType != StatisticType.Count
+        return AsStatisticsResult(aggregate, statisticType, fieldType);
+    }
+
+    // Fractional values are aggregated as numeric, which holds every value a double or a numeric
+    // column can and has its own NaN and infinities: those are left out the way NULL is, and the
+    // sum carries no binary rounding.
+    internal static string BuildFiniteNumericExpression(string valueExpression)
+    {
+        var value = $"({valueExpression})::numeric";
+        return $"CASE WHEN {value} IN ('NaN', 'Infinity', '-Infinity') THEN NULL ELSE {value} END";
+    }
+
+    // Statistics responses carry doubles; a fractional aggregate is converted once, after aggregation.
+    internal static string AsStatisticsResult(string aggregate, StatisticType statisticType, MetadataV2FieldType? fieldType)
+        => IsFractionalFieldType(fieldType) && statisticType != StatisticType.Count
             ? $"({aggregate})::double precision"
             : aggregate;
-    }
+
+    internal static bool IsFractionalFieldType(MetadataV2FieldType? fieldType)
+        => fieldType is MetadataV2FieldType.Float or MetadataV2FieldType.Double or MetadataV2FieldType.Decimal;
 
     private static bool IsNumericFieldType(MetadataV2FieldType? fieldType)
     {

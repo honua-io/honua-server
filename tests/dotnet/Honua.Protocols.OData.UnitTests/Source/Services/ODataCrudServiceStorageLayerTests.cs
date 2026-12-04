@@ -18,6 +18,7 @@ using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Xunit;
+using static Honua.Protocols.OData.Tests.Services.ODataCrudServiceFixture;
 
 namespace Honua.Protocols.OData.Tests.Services;
 
@@ -134,11 +135,11 @@ public sealed class ODataCrudServiceStorageLayerTests
     public async Task CreateFeatureAsync_WhenInsertFails_StaysAnError()
     {
         var reader = Substitute.For<IFeatureReader>();
-        var service = CreateCommittedService(reader, FeatureEditResult.Success(
+        var service = CreateCommittedService(reader, new StubFeatureWriter(FeatureEditResult.Success(
             createdCount: 0,
             updatedCount: 0,
             deletedCount: 0,
-            createResults: ImmutableArray.Create(EditOperationResult.Failure("constraint"))));
+            createResults: ImmutableArray.Create(EditOperationResult.Failure("constraint")))));
 
         var result = await service.CreateFeatureAsync(new ODataCreateRequest(RouteLayerId, new ParsedFeaturePayload { Attributes = new Dictionary<string, object?> { ["name"] = "Canonical City" } }, "https://example.test", StorageLayerId, CreateNamedResource(), reader), CancellationToken.None);
 
@@ -153,50 +154,13 @@ public sealed class ODataCrudServiceStorageLayerTests
     {
         var reader = Substitute.For<IFeatureReader>();
         configureReader(reader);
-        var service = CreateCommittedService(reader, FeatureEditResult.Success(
+        var service = CreateCommittedService(reader, new StubFeatureWriter(FeatureEditResult.Success(
             createdCount: 1,
             updatedCount: 0,
             deletedCount: 0,
-            createResults: ImmutableArray.Create(EditOperationResult.Success(77))));
+            createResults: ImmutableArray.Create(EditOperationResult.Success(77)))));
         return await service.CreateFeatureAsync(new ODataCreateRequest(RouteLayerId, new ParsedFeaturePayload { Attributes = new Dictionary<string, object?> { ["name"] = "Canonical City" } }, "https://example.test", StorageLayerId, CreateNamedResource(), reader), CancellationToken.None);
     }
-
-    private static ODataCrudService CreateCommittedService(IFeatureReader reader, FeatureEditResult editResult)
-    {
-        var adapter = Substitute.For<IEditParameterAdapter<ODataEditRequest>>();
-        adapter.ProtocolName.Returns("OData");
-        var editRequest = UnifiedEditRequest.WithCreates(ImmutableArray<EditFeature>.Empty);
-        adapter.ConvertAsync(Arg.Any<ODataEditRequest>(), Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
-            .Returns(EditAdapterResult.Success(editRequest, EditTransaction.CreateSimple("tx", "OData", editRequest)));
-
-        // EditTransaction is a record struct. NSubstitute's Arg.Any<EditTransaction>()
-        // formats a default value, and that value's uninitialized edit list throws.
-        var processor = new AcceptingEditProcessor();
-
-        var writer = new StubFeatureWriter(editResult);
-
-        // ComputeETag(ReadOnlySpan<byte>) cannot be substituted. The create path
-        // hashes the serialized payload with that overload after the insert commits.
-        IETagService etag = new FixedETagService();
-
-        var dependencies = new ODataCrudDependencies(
-            Substitute.For<IResourceValidator>(),
-            reader,
-            writer,
-            Substitute.For<IGeometryService>(),
-            Substitute.For<ICrsRegistry>(),
-            etag,
-            new FeatureMutationValidator(Substitute.For<IGeometryValidator>()),
-            adapter,
-            processor);
-        return new ODataCrudService(dependencies, NullLogger<ODataCrudLog>.Instance);
-    }
-
-    private static MetadataV2Object CreateNamedResource()
-        => CreateResource() with
-        {
-            SchemaFields = [new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Editable = true, Nullable = true }],
-        };
 
     private static ODataCrudService CreateService(IFeatureReader reader)
     {
@@ -222,87 +186,5 @@ public sealed class ODataCrudServiceStorageLayerTests
             Substitute.For<IEditProcessor>());
 
         return new ODataCrudService(dependencies, NullLogger<ODataCrudLog>.Instance);
-    }
-
-    private static MetadataV2Object CreateResource()
-        => new()
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = "resource.aliased", Name = "aliased" },
-            Type = MetadataV2ObjectType.FeatureDataset,
-            Spatial = new MetadataV2ObjectSpatial
-            {
-                GeometryType = MetadataV2GeometryType.Point,
-                SpatialReference = MetadataV2SpatialReference.Wgs84
-            },
-            SchemaFields =
-            [
-                new MetadataV2Field
-                {
-                    Name = "objectid",
-                    Type = MetadataV2FieldType.Integer,
-                    Nullable = false,
-                    SemanticRoles = ["id.primary"]
-                }
-            ]
-        };
-
-    private sealed class FixedETagService : IETagService
-    {
-        public string ComputeETag<T>(T obj, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> jsonTypeInfo)
-            => "\"etag\"";
-
-        public string ComputeETag(ReadOnlySpan<byte> data) => "\"etag\"";
-
-        public string ComputeETag(string content) => "\"etag\"";
-
-        public bool IsModified(string? ifNoneMatch, string currentETag) => true;
-
-        public bool MatchesPrecondition(string? ifMatch, string currentETag) => true;
-
-        public void SetCacheHeaders(Microsoft.AspNetCore.Http.HttpResponse response, string etag, DateTimeOffset? lastModified = null)
-        {
-        }
-    }
-
-    private sealed class StubFeatureWriter(FeatureEditResult result) : IFeatureWriter
-    {
-        public Task<FeatureEditResult> ApplyEditsAsync(
-            int layerId,
-            FeatureEditBatch editBatch,
-            CancellationToken cancellationToken = default)
-            => Task.FromResult(result);
-
-        public Task<Feature> CreateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<Feature> UpdateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<bool> DeleteAsync(int layerId, long featureId, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-    }
-
-    private sealed class AcceptingEditProcessor : IEditProcessor
-    {
-        public EditValidationResult ValidateEdit(UnifiedEditRequest editRequest, MetadataV2Object resource)
-            => EditValidationResult.Success();
-
-        public UnifiedEditRequest OptimizeEdit(UnifiedEditRequest editRequest, MetadataV2Object resource)
-            => editRequest;
-
-        public FeatureEditBatch ToFeatureEditBatch(UnifiedEditRequest editRequest, MetadataV2Object resource)
-            => FeatureEditBatch.Create(creates: ImmutableArray.Create(Feature.Create(0, null)));
-
-        public TransactionValidationResult ValidateTransaction(EditTransaction transaction, MetadataV2Object resource)
-            => TransactionValidationResult.Success();
-
-        public EditExecutionStrategy DetermineExecutionStrategy(UnifiedEditRequest editRequest, MetadataV2Object resource)
-            => new();
-
-        public Task<EditPerformanceEstimate> EstimatePerformanceAsync(
-            UnifiedEditRequest editRequest,
-            MetadataV2Object resource,
-            CancellationToken cancellationToken)
-            => Task.FromResult(new EditPerformanceEstimate());
     }
 }

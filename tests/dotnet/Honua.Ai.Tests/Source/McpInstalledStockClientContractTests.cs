@@ -52,7 +52,7 @@ public sealed partial class McpConnectionDiscoveryIntegrationTests
     private WebAppFixture CreateInspectorFixture() =>
         CreateStockFixture().OverrideConfiguration(new Dictionary<string, string?>
         {
-            ["RateLimiting:Enabled"] = "true"
+            ["RateLimiting:General:Enabled"] = "true"
         });
 
     private static async Task<ProcessStartInfo> PrepareContractProcessAsync(string kind, HttpClient admin)

@@ -13,18 +13,6 @@ internal static class FileUploadSecurity
 
     public const int MaxSecurityScanSize = 10 * 1024 * 1024;
 
-    private static readonly FrozenDictionary<string, byte[]> _maliciousSignatures = new Dictionary<string, byte[]>(
-        StringComparer.Ordinal)
-    {
-        // PE executables
-        ["PE"] = new byte[] { 0x4D, 0x5A }, // MZ header
-        ["ELF"] = new byte[] { 0x7F, 0x45, 0x4C, 0x46 }, // ELF header
-        // Script files that could be dangerous
-        ["PS1"] = System.Text.Encoding.ASCII.GetBytes("#!/"),
-        ["BAT"] = System.Text.Encoding.ASCII.GetBytes("@echo"),
-        ["VBS"] = System.Text.Encoding.ASCII.GetBytes("Dim "),
-    }.ToFrozenDictionary(StringComparer.Ordinal);
-
     private static readonly FrozenSet<string> _allowedMimeTypes = new[]
         {
             // Geospatial formats
@@ -310,9 +298,10 @@ internal static class FileUploadSecurity
                     return FileValidationResult.Invalid("File appears to be empty or cannot be read.");
                 }
 
-                if (_maliciousSignatures.Values.Any(signature => ByteArrayStartsWith(buffer.AsSpan(0, bytesRead), signature)))
+                var signatureResult = UploadContentSignature.Validate(buffer.AsSpan(0, bytesRead), fileName);
+                if (!signatureResult.IsValid)
                 {
-                    return FileValidationResult.Invalid("File contains a potentially malicious signature.");
+                    return signatureResult;
                 }
             }
             finally
@@ -438,20 +427,6 @@ internal static class FileUploadSecurity
         }
 
         return Math.Min(fileLength, limit);
-    }
-
-    private static bool ByteArrayStartsWith(ReadOnlySpan<byte> array, ReadOnlySpan<byte> pattern)
-    {
-        if (array.Length < pattern.Length)
-            return false;
-
-        for (int i = 0; i < pattern.Length; i++)
-        {
-            if (array[i] != pattern[i])
-                return false;
-        }
-
-        return true;
     }
 
     private static bool IsTextFile(string extension)

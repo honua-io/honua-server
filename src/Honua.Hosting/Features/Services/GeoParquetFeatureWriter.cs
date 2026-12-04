@@ -355,7 +355,8 @@ public static partial class GeoParquetFeatureWriter
         {
             var includeAllFields = outFields == null || outFields.Length == 0 ||
                                   (outFields.Length == 1 && outFields[0].Equals("*", StringComparison.Ordinal));
-            foreach (var (name, type) in runtimeFields)
+            // A row's own object id is written to the object id column, not repeated as an attribute.
+            foreach (var (name, type) in runtimeFields.Where(field => !field.name.Equals(objectIdFieldName, StringComparison.OrdinalIgnoreCase)))
             {
                 if (includeAllFields || outFields!.Contains(name, StringComparer.OrdinalIgnoreCase))
                 {

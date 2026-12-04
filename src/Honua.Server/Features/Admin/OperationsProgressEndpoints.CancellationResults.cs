@@ -75,7 +75,7 @@ internal static partial class OperationsProgressEndpoints
                 progressStore, cancelledJob, TimeSpan.FromDays(7), cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
-        if (cancelOutcome.Job is { Spec.Kind: ExecutionJobKind.GeoServerImport or ExecutionJobKind.GeoservicesImport } cancelledImport)
+        if (cancelOutcome.Job is { Spec.Kind: ExecutionJobKind.GeoServerImport or ExecutionJobKind.GeoservicesImport or ExecutionJobKind.TileCachePackageImport } cancelledImport)
         {
             var progressStore = httpContext.RequestServices.GetRequiredService<IUniversalProgressStore>();
             await MarkUnclaimedProgressCancelledAsync(progressStore, cancelledImport, cancellationToken).ConfigureAwait(false);

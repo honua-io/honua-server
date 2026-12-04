@@ -759,8 +759,12 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
         return await command.ExecuteScalarAsync() as string;
     }
 
-    private async Task<ImportedTable> ImportAsync(string logicalName, string fileName, byte[] bytes)
+    private Task<ImportedTable> ImportAsync(string logicalName, string fileName, byte[] bytes)
+        => ImportAsync(new ImportSource(logicalName, fileName, bytes), 4326);
+
+    private async Task<ImportedTable> ImportAsync(ImportSource source, int targetSrid)
     {
+        var (logicalName, fileName, bytes) = source;
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(ImportTypedColumnTests));
         await InstallImportFunctionsAsync();
         var provider = new TestConnectionProvider(fixture.DataSource, schema);
@@ -780,11 +784,13 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
             TableName = logicalName,
             TargetSchema = schema,
             SourceSrid = 4326,
-            TargetSrid = 4326
+            TargetSrid = targetSrid
         });
         result.Success.Should().BeTrue(result.ErrorMessage);
         return new ImportedTable(schema, result.PhysicalTableName!, result);
     }
+
+    private sealed record ImportSource(string LogicalName, string FileName, byte[] Bytes);
 
     private static async Task<ImportResult> ImportIntoAsync(
         StreamingFileImportService service,

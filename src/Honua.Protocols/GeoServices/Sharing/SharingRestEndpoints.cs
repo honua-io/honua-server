@@ -14,12 +14,14 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Portal.Abstractions;
 using Honua.Core.Features.Portal.Domain;
+using Honua.Core.Features.Shared.Services;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Licensing;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.RateLimiting;
 using Honua.Infrastructure.Security;
 using Honua.Routing.Features.Routing.Abstractions;
 using Honua.Routing.Features.Routing.Domain;
@@ -58,6 +60,7 @@ public static class SharingRestEndpoints
         endpoints.MapPost("/sharing/rest/generateToken", HandleGenerateTokenAsync)
             .WithMetadata(CredentialResponseCacheMetadata.Instance)
             .WithDisplayName("ArcGIS Portal Generate Token")
+            .WithMetadata(new RateLimitAttribute(EndpointThrottle.PortalToken))
             .WithName("SharingRestGenerateTokenPost")
             .WithSummary("Issue an ArcGIS-compatible portal token")
             .WithDescription("Issues an opaque bearer token bound to either the supplied referer (client=referer) or the request's client IP (client=ip / client=requestip) for the configured TTL.")
@@ -72,6 +75,7 @@ public static class SharingRestEndpoints
         endpoints.MapGet("/sharing/rest/generateToken", HandleGenerateTokenAsync)
             .WithMetadata(CredentialResponseCacheMetadata.Instance)
             .WithDisplayName("ArcGIS Portal Generate Token (GET)")
+            .WithMetadata(new RateLimitAttribute(EndpointThrottle.PortalToken))
             .WithName("SharingRestGenerateTokenGet")
             .WithSummary("Issue an ArcGIS-compatible portal token (query-string credentials refused by default)")
             .WithDescription(
@@ -244,7 +248,7 @@ public static class SharingRestEndpoints
             document.Add(new XElement("Secure", baseUrl));
         }
 
-        return Results.Content(document.ToString(SaveOptions.DisableFormatting), "application/xml", Encoding.UTF8);
+        return Results.Content(OutputXmlWriter.Serialize(document), "application/xml", Encoding.UTF8);
     }
 
     internal static async Task<IResult> HandleGenerateTokenAsync(

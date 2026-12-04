@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Protocols.Stac.Services;
@@ -27,7 +28,8 @@ internal static class StacCollectionsCacheHelper
                     .Append(':').Append(entry.Service.Metadata.Id)
                     .Append(':').Append(entry.Service.Metadata.Generation.GetValueOrDefault())
                     .Append(':').Append(entry.Resource.Metadata.Id)
-                    .Append(':').Append(entry.Resource.Metadata.Generation.GetValueOrDefault());
+                    .Append(':').Append(entry.Resource.Metadata.Generation.GetValueOrDefault())
+                    .Append(':').Append(entry.Resource.HiddenSchemaFieldsKey());
             }
 
             return MetadataDocumentByteCache.HashKey(sb);
@@ -52,7 +54,8 @@ internal static class StacCollectionsCacheHelper
                 .Append(':').Append(entry.Service.Metadata.Id)
                 .Append(':').Append(entry.Service.Metadata.Generation.GetValueOrDefault())
                 .Append(':').Append(entry.Resource.Metadata.Id)
-                .Append(':').Append(entry.Resource.Metadata.Generation.GetValueOrDefault());
+                .Append(':').Append(entry.Resource.Metadata.Generation.GetValueOrDefault())
+                .Append(':').Append(entry.Resource.HiddenSchemaFieldsKey());
 
             return MetadataDocumentByteCache.HashKey(sb);
         }

@@ -518,7 +518,7 @@ internal sealed partial class ODataAggregationHandler
         }
 
         value = GetNumericValue(fieldValue);
-        return true;
+        return double.IsFinite(value);
     }
 
     private static List<double> GetFieldValues(List<Feature> features, string field)
@@ -534,7 +534,8 @@ internal sealed partial class ODataAggregationHandler
         values.AddRange(features
             .Select(f => GetFieldValue(f, field))
             .Where(value => value != null)
-            .Select(GetNumericValue));
+            .Select(GetNumericValue)
+            .Where(double.IsFinite));
 
         return values;
     }

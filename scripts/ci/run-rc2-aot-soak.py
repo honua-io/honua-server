@@ -40,7 +40,7 @@ def main() -> int:
     options = ContainerOptions(
         boot_timeout=90,
         environment=(
-            "RateLimiting__Enabled=false",
+            "RateLimiting__General__Enabled=false",
             "Limits__Connections__AnonymousPressureAdmissionEnabled=false",
             f"HONUA_ADMIN_PASSWORD=SoakAdmin-{os.environ['GITHUB_RUN_ID']}-Aa1!",
         ),

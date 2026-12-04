@@ -8,6 +8,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Internal;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Services;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Features.Shared.Models;
 using Microsoft.Data.Sqlite;
@@ -391,6 +392,7 @@ internal static class GeoPackageExportWriter
             ExportFieldType.DateTime => FormatDateTime(value),
             ExportFieldType.Date => FormatDate(value),
             ExportFieldType.Time when value is TimeSpan ts => ts.ToString(@"hh\:mm\:ss", CultureInfo.InvariantCulture),
+            _ when value is string text => OutputText.ForText(text),
             _ => value
         };
     }

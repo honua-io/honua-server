@@ -175,7 +175,8 @@ public sealed class CoordinatedReleaseHumanApprovalTests
         var verify = () => host.Authority.VerifyGateAsync(
             operation, operation.CoordinatedRelease.CurrentStep, OperationHumanApprovalTestHost.Approval(human), default);
 
-        await verify.Should().ThrowAsync<HumanApprovalRequiredException>();
+        await verify.Should().ThrowAsync<SecondApproverRequiredException>();
+        host.AuditLog.ShouldHaveRecordedDenial(operation.OperationId, "second_approver_required");
     }
 
     [UnitTest]
@@ -200,6 +201,7 @@ public sealed class CoordinatedReleaseHumanApprovalTests
             OperationHumanApprovalTestHost.Approval(human), default);
 
         await verify.Should().ThrowAsync<HumanApprovalRequiredException>();
+        host.AuditLog.ShouldHaveRecordedDenial(operation.OperationId, "human_session_required");
     }
 
     private static WorkflowOperationRecord ChangedWorkflow(WorkflowOperationRecord operation, string change)
