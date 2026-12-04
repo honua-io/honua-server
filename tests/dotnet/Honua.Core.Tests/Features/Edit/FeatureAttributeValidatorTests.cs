@@ -65,6 +65,20 @@ public sealed class FeatureAttributeValidatorTests
         result.Value!["value"].Should().Be(text);
     }
 
+    [UnitTheory]
+    [InlineData("1.10")]
+    [InlineData("12345678901234567890.5")]
+    [InlineData("{\"a\":1.10,\"a\":[null]}")]
+    public void JsonField_KeepsTheJsonElementAsSent(string json)
+    {
+        var result = FeatureAttributeValidator.Validate(Resource(MetadataV2FieldType.Json), new Dictionary<string, object?>
+        {
+            ["value"] = JsonElement.Parse(json),
+        });
+        result.IsValid.Should().BeTrue(result.ErrorMessage);
+        JsonSerializer.Serialize(result.Value!["value"]).Should().Be(json);
+    }
+
     [UnitTest]
     public void ReservedAttributes_AcceptOnlyTheExactReservedNames()
     {

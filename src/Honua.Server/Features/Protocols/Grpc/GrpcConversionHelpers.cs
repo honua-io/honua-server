@@ -318,6 +318,11 @@ internal static partial class GrpcConversionHelpers
             throw new RpcException(new Status(StatusCode.FailedPrecondition, "Stored exact value does not match its declared type."));
         }
 
+        if (value is not null && fieldType == MetadataV2FieldType.Json)
+        {
+            return new Proto.AttributeValue { JsonValue = GrpcJsonText.From(value) };
+        }
+
         var av = new Proto.AttributeValue();
         switch (value)
         {
@@ -485,6 +490,7 @@ internal static partial class GrpcConversionHelpers
             Proto.AttributeValue.ValueOneofCase.TimestampOffsetValue
                 => GrpcTypedValues.ExactTimestampOffset(value.TimestampOffsetValue),
             Proto.AttributeValue.ValueOneofCase.DecimalValue => GrpcTypedValues.ExactDecimal(value.DecimalValue),
+            Proto.AttributeValue.ValueOneofCase.JsonValue => new GrpcExactValue(MetadataV2FieldType.Json, value.JsonValue),
             _ => null
         };
     }

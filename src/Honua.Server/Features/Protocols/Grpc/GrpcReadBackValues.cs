@@ -20,6 +20,11 @@ internal static class GrpcReadBackValues
         ImmutableDictionary<string, object?>.Builder? converted = null;
         foreach (var (name, value) in attributes)
         {
+            if (value is InvalidJsonText)
+            {
+                return ValidationResult<ImmutableDictionary<string, object?>>.Failure($"Field '{name}' must hold exactly one JSON value.");
+            }
+
             if (value is not (long or int) || !IsDateField(resource, name))
             {
                 continue;

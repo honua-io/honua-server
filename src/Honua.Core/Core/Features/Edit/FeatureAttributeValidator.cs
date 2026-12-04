@@ -75,7 +75,10 @@ public static partial class FeatureAttributeValidator
                 _errors.Add($"Field '{field.Name}' is not editable.");
                 return;
             }
-            var normalizedValue = NormalizeAttributeValue(rawValue);
+            // A JSON field stores the element as sent, so its numbers keep their digits.
+            var normalizedValue = field.Type == MetadataV2FieldType.Json && rawValue is JsonElement
+                ? rawValue
+                : NormalizeAttributeValue(rawValue);
             if (_options.Coercion == ExactValueCoercion.CanonicalText)
             {
                 normalizedValue = CoerceExactNumber(field, rawValue, normalizedValue);
