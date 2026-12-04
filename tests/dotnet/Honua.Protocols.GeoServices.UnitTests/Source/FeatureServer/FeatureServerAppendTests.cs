@@ -339,6 +339,20 @@ public sealed class FeatureServerAppendTests
         updates[0].Attributes["gid"].Should().Be(15L);
     }
 
+    [UnitTheory]
+    [InlineData(true, "1")]
+    [InlineData(false, "0")]
+    [InlineData(true, "\"TRUE\"")]
+    public async Task LoadAppendUpsertMatches_BooleanKeyInAnotherSpelling_UpdatesTheStoredRow(bool storedValue, string incomingJson)
+    {
+        using var incoming = JsonDocument.Parse(incomingJson);
+
+        var updates = await UpsertUpdatesAsync(MetadataV2FieldType.Boolean, storedValue, incoming.RootElement.Clone());
+
+        updates.Should().ContainSingle();
+        updates[0].Attributes["gid"].Should().Be(15L);
+    }
+
     [UnitTest]
     public async Task LoadAppendUpsertMatches_DecimalNumberKey_MatchesStoredTextOfAnotherScale()
     {
