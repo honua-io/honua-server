@@ -8,13 +8,14 @@ namespace Honua.Core.Geometries;
 
 // Web Mercator covers longitude -180..180 and latitude ±85.0511°; projecting anything beyond that wraps a shape the
 // long way round or sends it to hundreds of millions of metres. Before geographic geometry is projected to it, the
-// parts beyond ±180° longitude are split at the antimeridian and moved into range, and what lies beyond the
-// latitude limit is clipped off. A geometry with nothing left inside the range cannot be stored.
+// parts beyond ±180° longitude are moved into range, edges crossing the antimeridian are cut there, and what lies
+// beyond the latitude limit is clipped off. A geometry with nothing left inside the range cannot be stored.
 public static class WebMercatorRange
 {
     public const double MaxLatitude = 85.05112877980659;
     private const double HalfTurn = 180;
     private const double FullTurn = 360;
+    private const double Pole = 90;
 
     public static bool Applies(int sourceSrid, int targetSrid)
         => GeographicSridClassifier.IsGeographicSrid(sourceSrid) && SpatialReferenceExtensions.IsWebMercatorSrid(targetSrid);
@@ -23,16 +24,37 @@ public static class WebMercatorRange
     public static Geometry Fit(Geometry geometry)
     {
         ArgumentNullException.ThrowIfNull(geometry);
-        var envelope = geometry.EnvelopeInternal;
-        if (geometry.IsEmpty || (envelope.MinX >= -HalfTurn && envelope.MaxX <= HalfTurn
-            && envelope.MinY >= -MaxLatitude && envelope.MaxY <= MaxLatitude))
+        if (geometry.IsEmpty || InRange(geometry.EnvelopeInternal))
         {
             return geometry;
         }
 
-        var range = Band(geometry.Factory, 0);
-        var fitted = SameDimension(Wrapped(geometry).Intersection(range), geometry.Dimension);
+        if (geometry.OgcGeometryType == OgcGeometryType.GeometryCollection)
+        {
+            return FitMembers((GeometryCollection)geometry);
+        }
+
+        var wrapped = Wrapped(geometry);
+        wrapped.SRID = geometry.SRID;
+        var latitudeRange = Box(geometry.Factory, 0, MaxLatitude);
+        var fitted = SameDimension(AntimeridianCutter.Cut(wrapped).Intersection(latitudeRange), geometry.Dimension);
         fitted.SRID = geometry.SRID;
+        return fitted;
+    }
+
+    private static bool InRange(Envelope envelope)
+        => envelope.MinX >= -HalfTurn && envelope.MaxX <= HalfTurn && envelope.MinY >= -MaxLatitude && envelope.MaxY <= MaxLatitude;
+
+    private static Geometry FitMembers(GeometryCollection collection)
+    {
+        var members = Enumerable.Range(0, collection.NumGeometries).Select(index =>
+        {
+            var member = collection.GetGeometryN(index).Copy();
+            member.SRID = collection.SRID;
+            return Fit(member);
+        }).Where(member => !member.IsEmpty);
+        var fitted = collection.Factory.BuildGeometry([.. members]);
+        fitted.SRID = collection.SRID;
         return fitted;
     }
 
@@ -41,12 +63,22 @@ public static class WebMercatorRange
         var envelope = geometry.EnvelopeInternal;
         if (envelope.MinX >= -HalfTurn && envelope.MaxX <= HalfTurn)
         {
-            return geometry;
+            return geometry.Copy();
         }
 
-        var turns = Enumerable.Range(-1, 3).Select(turn => Shifted(geometry.Intersection(Band(geometry.Factory, turn)), turn));
-        return geometry.Factory.BuildGeometry([.. turns.Where(part => !part.IsEmpty)]).Union();
+        var parts = Enumerable.Range(-1, 3).SelectMany(turn =>
+            Components(geometry.Intersection(Box(geometry.Factory, turn, Pole)))
+                .Where(part => turn == 0 || BeyondSeam(part, turn))
+                .Select(part => Shifted(part, turn)));
+        return geometry.Factory.BuildGeometry([.. parts]).Union();
     }
+
+    private static IEnumerable<Geometry> Components(Geometry geometry)
+        => Enumerable.Range(0, geometry.NumGeometries).Select(geometry.GetGeometryN).Where(part => !part.IsEmpty);
+
+    // A part lying on the seam itself also falls in the central band; only parts reaching past it are moved.
+    private static bool BeyondSeam(Geometry part, int turn)
+        => turn > 0 ? part.EnvelopeInternal.MaxX > HalfTurn : part.EnvelopeInternal.MinX < -HalfTurn;
 
     private static Geometry Shifted(Geometry part, int turn)
     {
@@ -55,21 +87,16 @@ public static class WebMercatorRange
         return shifted;
     }
 
-    private static Polygon Band(GeometryFactory factory, int turn)
+    private static Polygon Box(GeometryFactory factory, int turn, double latitude)
     {
         var west = (turn * FullTurn) - HalfTurn;
         var east = (turn * FullTurn) + HalfTurn;
-        var south = turn == 0 ? -MaxLatitude : -90;
-        var north = turn == 0 ? MaxLatitude : 90;
-        return factory.CreatePolygon([new(west, south), new(east, south), new(east, north), new(west, north), new(west, south)]);
+        return factory.CreatePolygon([new(west, -latitude), new(east, -latitude), new(east, latitude), new(west, latitude), new(west, -latitude)]);
     }
 
     private static Geometry SameDimension(Geometry geometry, Dimension dimension)
     {
-        var parts = Enumerable.Range(0, geometry.NumGeometries)
-            .Select(geometry.GetGeometryN)
-            .Where(part => part.Dimension == dimension && !part.IsEmpty)
-            .ToArray();
+        var parts = Components(geometry).Where(part => part.Dimension == dimension).ToArray();
         return parts.Length == geometry.NumGeometries ? geometry : geometry.Factory.BuildGeometry(parts);
     }
 

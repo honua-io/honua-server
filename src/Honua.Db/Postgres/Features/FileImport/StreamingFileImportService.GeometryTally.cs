@@ -47,13 +47,14 @@ internal sealed partial class StreamingFileImportService
             var fitted = WebMercatorRange.Fit(geometry);
             if (fitted.IsEmpty)
             {
-                OutsideWebMercator++;
                 return null;
             }
 
             FittedToWebMercator += ReferenceEquals(fitted, geometry) ? 0 : 1;
             return fitted;
         }
+
+        public void CountOutsideTargetRange() => OutsideWebMercator++;
 
         public IEnumerable<string> Warnings()
         {

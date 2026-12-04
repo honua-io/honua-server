@@ -597,11 +597,9 @@ internal sealed partial class StreamingFileImportService
             }
         }
 
-        if (repairTally.FitToTargetRange(geometry, targetSrid) is not { } inRange)
+        if (FitToTargetRange(geometry, repairTally, targetSrid) is not { } inRange)
         {
-            return _limits.SkipInvalidGeometry
-                ? new WkbGateResult(null, true)
-                : throw new InvalidOperationException("Geometry lies entirely outside the target projection's range.");
+            return new WkbGateResult(null, true);
         }
 
         geometry = inRange;
@@ -658,6 +656,26 @@ internal sealed partial class StreamingFileImportService
         }
 
         return new WkbGateResult(wkb, false);
+    }
+
+    // The geometry fitted to the target projection's range; null when nothing of it can be represented and the row is skipped.
+    private NetTopologySuite.Geometries.Geometry? FitToTargetRange(
+        NetTopologySuite.Geometries.Geometry geometry,
+        GeometryRepairTally repairTally,
+        int targetSrid)
+    {
+        if (repairTally.FitToTargetRange(geometry, targetSrid) is { } inRange)
+        {
+            return inRange;
+        }
+
+        if (!_limits.SkipInvalidGeometry)
+        {
+            throw new InvalidOperationException("Geometry lies entirely outside the target projection's range.");
+        }
+
+        repairTally.CountOutsideTargetRange();
+        return null;
     }
 
     private static WKBWriter SelectWkbWriter(
