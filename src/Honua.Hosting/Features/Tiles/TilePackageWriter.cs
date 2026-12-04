@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO.Compression;
 using System.Text;
 using System.Xml;
+using Honua.Core.Features.Shared.Services;
 
 namespace Honua.Infrastructure.Tiles;
 
@@ -96,7 +97,7 @@ internal static class TilePackageWriter
             OmitXmlDeclaration = false
         };
 
-        using var writer = XmlWriter.Create(builder, settings);
+        using var writer = OutputXmlWriter.Open(builder, settings);
         writer.WriteStartDocument();
         writer.WriteStartElement("CacheInfo");
         writer.WriteAttributeString("xsi", "type", "http://www.w3.org/2001/XMLSchema-instance", "typens:CacheInfo");
@@ -163,7 +164,7 @@ internal static class TilePackageWriter
             OmitXmlDeclaration = false
         };
 
-        using var writer = XmlWriter.Create(builder, settings);
+        using var writer = OutputXmlWriter.Open(builder, settings);
         writer.WriteStartDocument();
         writer.WriteStartElement("EnvelopeN");
         writer.WriteAttributeString("xsi", "type", "http://www.w3.org/2001/XMLSchema-instance", "typens:EnvelopeN");

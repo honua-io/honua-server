@@ -3,6 +3,7 @@
 
 using System.Xml.Linq;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Shared.Services;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.Infrastructure.Services;
 
@@ -270,6 +271,6 @@ internal sealed partial class Wfs20Handler
             .Any(receipt => receipt.Attribute("committed")?.Value != "true");
         response.Add(new XElement(wfs + "TransactionResult",
             new XElement(wfs + "Status", new XElement(wfs + (hasFailure ? "PARTIAL" : "SUCCESS")))));
-        return response.ToString(SaveOptions.DisableFormatting);
+        return OutputXmlWriter.Serialize(response);
     }
 }
