@@ -119,7 +119,7 @@ internal sealed partial class StreamingFileImportService
         {
             var previousType = batch.DirectGuard is null
                 ? null
-                : await PrepareDirectWriteAsync(transaction!, batch, cancellationToken);
+                : await PrepareDirectWriteAsync(transaction!, batch with { Features = GateSurvivors(batch.Features, geometryResults) }, cancellationToken);
             if (useSavepoints)
             {
                 await transaction!.SaveAsync("import_batch_fast", cancellationToken);
@@ -417,6 +417,10 @@ internal sealed partial class StreamingFileImportService
 
         return (imported, failed);
     }
+
+    // Rows the geometry gate skips are never written, so the checks against the live table ignore them.
+    private static List<IFeature> GateSurvivors(List<IFeature> features, Lazy<WkbGateResult>[] geometryResults)
+        => [.. features.Where((_, index) => !geometryResults[index].Value.Skipped)];
 
     private static string BuildPropertiesJson(IFeature feature)
     {

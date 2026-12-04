@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Configuration;
 using Honua.Core.Features.Import.Domain;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -63,6 +64,27 @@ public sealed partial class ImportTypedColumnTests
         appended.ErrorMessage.Should().Contain("the file holds polygons, but the dataset holds points")
             .And.NotContain("SQL state");
         (await ScalarAsync(target, "SELECT count(*)::text FROM {0}")).Should().Be("2");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    public async Task ImportFileAsync_UpsertWithAnInvalidPolygonTheGateSkips_WritesThePointsAndSkipsOnlyThePolygon()
+    {
+        var target = await CreateAppendTargetAsync(new AppendTargetSource("direct_gate", "places.geojson", WholeNumberPopulation)
+        {
+            Limits = new ImportLimits { GeometryValidityMode = ValidationMode.Strict, SkipInvalidGeometry = true }
+        });
+        const string pointAndBowtie = """
+            {"type":"FeatureCollection","features":[
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[3,4]},"properties":{"name":"base-3","pop":3}},
+              {"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[0,0],[2,2],[2,0],[0,2],[0,0]]]},"properties":{"name":"bowtie","pop":"many"}}]}
+            """;
+
+        var upserted = await target.LoadAsync(ImportLoadMode.Upsert, "next.geojson", pointAndBowtie);
+
+        upserted.Success.Should().BeTrue(upserted.ErrorMessage);
+        upserted.FailedFeatures.Should().Be(1, "only the invalid polygon is skipped");
+        (await ScalarAsync(target, "SELECT string_agg(name, ',' ORDER BY name) FROM {0}")).Should().Be("base-1,base-2,base-3");
     }
 
     [IntegrationTest]

@@ -111,6 +111,7 @@ public sealed partial class ImportTypedColumnTests
                 new FileFormatDetectionService(NullLogger<FileFormatDetectionService>.Instance),
                 new NoopPerformanceMonitor(),
                 NullLogger<StreamingFileImportService>.Instance,
+                limits: source.Limits,
                 schemaConfiguration: schemas),
             schema,
             logicalName);
@@ -132,6 +133,8 @@ public sealed partial class ImportTypedColumnTests
     private sealed record AppendTargetSource(string LogicalName, string FileName, string Content)
     {
         public string? MetadataCatalogSql { get; init; }
+
+        public ImportLimits? Limits { get; init; }
     }
 
     private sealed record AppendTarget(StreamingFileImportService Service, string Schema, string LogicalName)
