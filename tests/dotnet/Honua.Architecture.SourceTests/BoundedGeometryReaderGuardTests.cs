@@ -14,6 +14,7 @@ public sealed partial class BoundedGeometryReaderGuardTests
     {
         "src/Honua.Geometry/Queries/Filters/FilterParserGeometryGuard.cs",
         "src/Honua.Hosting/Features/Services/GeometryService.cs",
+        "src/Honua.Core/Core/Features/Geometry/Services/VertexDimensions.cs",
     };
 
     private static readonly HashSet<string> LegacyBaseline = new(StringComparer.Ordinal)

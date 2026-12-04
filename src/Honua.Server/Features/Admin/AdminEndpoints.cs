@@ -187,7 +187,10 @@ internal static class AdminEndpoints
 
             var response = new TableDiscoveryResponse
             {
-                Tables = tables
+                Tables = tables,
+                HiddenSchemas = await tableDiscoveryService.DiscoverHiddenSpatialSchemasAsync(
+                    connectionString,
+                    context.RequestAborted)
             };
 
             AdminLog.TableDiscoverySuccessful(logger, tables.Count, id);

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Net;
 using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
@@ -13,6 +14,8 @@ namespace Honua.FileStorage;
 internal sealed class AwsObjectStoreConnector(AwsObjectStoreClientFactory clients) : IObjectStoreConnector
 {
     internal const int PageSize = 200;
+
+    internal const int TestListSize = 10;
 
     // Header sniffing is bounded: at most this many objects per page, each read with a ranged GET.
     internal const int MaxSniffedObjects = 25;
@@ -34,20 +37,52 @@ internal sealed class AwsObjectStoreConnector(AwsObjectStoreClientFactory client
                 return Unhealthy($"The bucket is in {actualRegion}, not {connection.Region}.");
             }
 
-            await RunAsync(lease, connection, client => client.ListObjectsV2Async(
+            var listing = await RunAsync(lease, connection, client => client.ListObjectsV2Async(
                 new ListObjectsV2Request
                 {
                     BucketName = connection.Bucket,
                     ExpectedBucketOwner = connection.ExpectedBucketOwner,
                     Prefix = connection.Prefix,
-                    MaxKeys = 1,
+                    MaxKeys = TestListSize,
                 },
                 cancellationToken)).ConfigureAwait(false);
-            return new ObjectStorageTestResult { IsHealthy = true, Message = "Connected. The role can list the connection prefix." };
+            var sample = (listing.S3Objects ?? []).FirstOrDefault(item =>
+                item.Size > 0 && ObjectStoragePolicy.IsKeyUnderPrefix(connection.Prefix, item.Key));
+            return sample is null
+                ? new ObjectStorageTestResult { IsHealthy = true, Message = "Connected. The role can list the connection prefix; read access is not verified because no object with content was found to read." }
+                : await TestReadAsync(new SniffTarget(lease.Client, connection.Bucket, connection.ExpectedBucketOwner), sample.Key, cancellationToken).ConfigureAwait(false);
         }
         catch (ImportObjectStoreException ex)
         {
             return Unhealthy(ex.Message);
+        }
+    }
+
+    // One byte of a listed object proves the session can read, including decrypting an SSE-KMS object.
+    private static async Task<ObjectStorageTestResult> TestReadAsync(SniffTarget target, string key, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var response = await target.Client.GetObjectAsync(new GetObjectRequest
+            {
+                BucketName = target.Bucket,
+                ExpectedBucketOwner = target.ExpectedBucketOwner,
+                Key = key,
+                ByteRange = new ByteRange(0, 0),
+            }, cancellationToken).ConfigureAwait(false);
+            return new ObjectStorageTestResult { IsHealthy = true, Message = "Connected. The role can list the connection prefix and read its objects." };
+        }
+        catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.Forbidden)
+        {
+            return Unhealthy($"The role can list the connection prefix but cannot read '{key}'. {AwsObjectStoreErrors.ReadDenialCause(ex)}");
+        }
+        catch (AmazonS3Exception ex)
+        {
+            return Unhealthy($"Reading '{key}' failed with {ex.ErrorCode ?? ex.StatusCode.ToString()}. Try again later.");
+        }
+        catch (AmazonClientException)
+        {
+            return Unhealthy("Object storage could not be reached. Try again later.");
         }
     }
 
@@ -64,6 +99,7 @@ internal sealed class AwsObjectStoreConnector(AwsObjectStoreClientFactory client
                 Prefix = request.Prefix,
                 Delimiter = "/",
                 MaxKeys = PageSize,
+                ContinuationToken = request.ContinuationToken,
             },
             cancellationToken)).ConfigureAwait(false);
 
@@ -84,6 +120,7 @@ internal sealed class AwsObjectStoreConnector(AwsObjectStoreClientFactory client
                 LastModified = item.LastModified is { } modified ? new DateTimeOffset(DateTime.SpecifyKind(modified, DateTimeKind.Utc)) : null,
             }).ToList(),
             Truncated = page.IsTruncated == true,
+            NextContinuationToken = page.IsTruncated == true ? page.NextContinuationToken : null,
         };
     }
 

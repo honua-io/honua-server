@@ -44,7 +44,7 @@ internal sealed partial class AwsImportObjectStoreReader(
         }
         catch (AmazonS3Exception ex)
         {
-            throw MapS3(ex, location);
+            throw await MapHeadFailureAsync(ex, new HeadTarget(lease.Client, location), cancellationToken).ConfigureAwait(false);
         }
         catch (AmazonClientException)
         {
@@ -103,9 +103,47 @@ internal sealed partial class AwsImportObjectStoreReader(
             return ImportObjectStoreException.NotFound("The object was not found.");
         }
 
-        return AwsObjectStoreErrors.IsRequesterPaysSignal(exception)
-            ? ImportObjectStoreException.RequesterPays()
-            : ImportObjectStoreException.Forbidden("The connection cannot read the object.");
+        if (AwsObjectStoreErrors.IsRequesterPaysSignal(exception))
+        {
+            return ImportObjectStoreException.RequesterPays();
+        }
+
+        return ImportObjectStoreException.Forbidden(AwsObjectStoreErrors.IsKmsDenial(exception)
+            ? "The connection cannot read the object. " + AwsObjectStoreErrors.ReadDenialCause(exception)
+            : "The connection cannot read the object.");
+    }
+
+    private sealed record HeadTarget(IAmazonS3 Client, ImportObjectLocation Location);
+
+    // A session allowed to list only its prefix gets 403, not 404, for a missing key; the listing tells them apart.
+    private async Task<ImportObjectStoreException> MapHeadFailureAsync(
+        AmazonS3Exception exception, HeadTarget target, CancellationToken cancellationToken)
+    {
+        var mapped = MapS3(exception, target.Location);
+        return mapped.Code == ImportObjectStoreProblems.Forbidden
+               && !AwsObjectStoreErrors.IsKmsDenial(exception)
+               && await IsMissingAsync(target.Client, target.Location, cancellationToken).ConfigureAwait(false)
+            ? ImportObjectStoreException.NotFound("The object was not found.")
+            : mapped;
+    }
+
+    private static async Task<bool> IsMissingAsync(IAmazonS3 client, ImportObjectLocation location, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var listing = await client.ListObjectsV2Async(new ListObjectsV2Request
+            {
+                BucketName = location.Bucket,
+                ExpectedBucketOwner = location.Connection.ExpectedBucketOwner,
+                Prefix = location.Key,
+                MaxKeys = 1,
+            }, cancellationToken).ConfigureAwait(false);
+            return !(listing.S3Objects ?? []).Exists(item => string.Equals(item.Key, location.Key, StringComparison.Ordinal));
+        }
+        catch (Exception ex) when (ex is AmazonS3Exception or AmazonClientException)
+        {
+            return false;
+        }
     }
 
     private sealed class ResponseBody : Stream

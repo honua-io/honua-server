@@ -587,7 +587,7 @@ public class RasterImportEndpointTests : IAsyncLifetime
         return rasterImportService;
     }
 
-    private static byte[] CreateMinimalGeoTiffBytes()
+    internal static byte[] CreateMinimalGeoTiffBytes()
     {
         // TIFF little-endian header: "II" + version 42
         return

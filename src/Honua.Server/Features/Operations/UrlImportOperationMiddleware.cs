@@ -48,17 +48,14 @@ internal sealed class UrlImportOperationMiddleware(RequestDelegate next)
             return;
         }
 
-        ImportUrlImportRequest? input;
-        try
+        var body = await ImportRequestFields.ReadJsonAsync(context, ImportJsonContext.Default.ImportUrlImportRequest, cancellationToken).ConfigureAwait(false);
+        if (body.Error is not null)
         {
-            input = await JsonSerializer.DeserializeAsync(context.Request.Body, ImportJsonContext.Default.ImportUrlImportRequest, cancellationToken).ConfigureAwait(false);
-        }
-        catch (JsonException)
-        {
-            await ProblemAsync(context, StatusCodes.Status400BadRequest, "A valid URL import request is required.").ConfigureAwait(false);
+            await ProblemAsync(context, StatusCodes.Status400BadRequest, body.Error).ConfigureAwait(false);
             return;
         }
-        if (input is null || string.IsNullOrWhiteSpace(input.SourceUrl) || string.IsNullOrWhiteSpace(input.TableName))
+        var input = body.Value!;
+        if (string.IsNullOrWhiteSpace(input.SourceUrl) || string.IsNullOrWhiteSpace(input.TableName))
         {
             await ProblemAsync(context, StatusCodes.Status400BadRequest, "SourceUrl and TableName are required.").ConfigureAwait(false);
             return;

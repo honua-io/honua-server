@@ -551,15 +551,13 @@ internal static partial class OgcRecordsEndpoints
         var selfHref = $"{baseUrl}/ogc/records/collections/{CatalogCollectionId}/items/{Uri.EscapeDataString($"service:{serviceMetadata.Name}")}";
         links.Add(Link.Create(selfHref, RelationTypes.Self, MediaTypes.GeoJson, serviceMetadata.Title ?? service.EffectivePublicName));
         links.AddRange(OgcRecordMetadataFormats.AlternateLinks(selfHref, DescribedItemKind.Service));
-        if (IsProtocolEnabled(service, FeatureServerProtocolName))
+        var accessPoints = new List<OgcRecordAccessPoint>();
+        foreach (var protocol in new[] { FeatureServerProtocolName, MapServerProtocolName }.Where(name => IsProtocolEnabled(service, name)))
         {
-            links.Add(Link.Create($"{servicePath}/FeatureServer", RelationTypes.Alternate, MediaTypes.Json, "FeatureServer"));
+            accessPoints.Add(EsriRestAccessPoint($"{servicePath}/{protocol}", protocol));
         }
 
-        if (IsProtocolEnabled(service, MapServerProtocolName))
-        {
-            links.Add(Link.Create($"{servicePath}/MapServer", RelationTypes.Alternate, MediaTypes.Json, "MapServer"));
-        }
+        links.AddRange(accessPoints.Select(point => point.ToLink()));
 
         var layerIds = visiblePublications
             .Select(static item => item.Publication.Metadata.Id)
@@ -567,7 +565,7 @@ internal static partial class OgcRecordsEndpoints
             .Order(StringComparer.Ordinal)
             .ToImmutableArray();
 
-        var descriptive = DescriptiveMetadataResolver.ForService(snapshot.Graph, service);
+        var descriptive = OgcRecordAccessPoint.Describe(DescriptiveMetadataResolver.ForService(snapshot.Graph, service), accessPoints, bbox);
         links.AddRange(OgcRecordDescriptive.GovernanceLinks(descriptive));
         var properties = OgcRecordDescriptive.Apply(new OgcRecordProperties
         {
@@ -602,6 +600,15 @@ internal static partial class OgcRecordsEndpoints
         };
     }
 
+    private static OgcRecordAccessPoint EsriRestAccessPoint(string href, string title) => new()
+    {
+        Href = href,
+        Rel = RelationTypes.Alternate,
+        Protocol = OgcRecordAccessPoint.EsriRestProtocol,
+        MediaType = MediaTypes.Json,
+        Title = title,
+    };
+
     private static CatalogRecord CreateResourceRecord(
         MetadataV2Object resource,
         MetadataV2Layer publication,
@@ -619,25 +626,30 @@ internal static partial class OgcRecordsEndpoints
         links.Add(Link.Create(selfHref, RelationTypes.Self, MediaTypes.GeoJson, resource.Metadata.Name));
         links.AddRange(OgcRecordMetadataFormats.AlternateLinks(selfHref, DescribedItemKind.Dataset));
 
+        var accessPoints = new List<OgcRecordAccessPoint>();
         if (IsProtocolEnabled(service, OgcFeaturesProtocolName))
         {
-            links.Add(Link.Create($"{baseUrl}/ogc/features/collections/{collectionId}", RelationTypes.Alternate, MediaTypes.Json, "OGC API Features collection"));
-            links.Add(Link.Create($"{baseUrl}/ogc/features/collections/{collectionId}/items", RelationTypes.Data, MediaTypes.GeoJson, "OGC API Features items"));
+            var collectionHref = $"{baseUrl}/ogc/features/collections/{collectionId}";
+            accessPoints.Add(new() { Href = collectionHref, Rel = RelationTypes.Alternate, Protocol = OgcRecordAccessPoint.OgcApiFeaturesProtocol, MediaType = MediaTypes.Json, Title = "OGC API Features collection" });
+            accessPoints.Add(new() { Href = $"{collectionHref}/items", Rel = RelationTypes.Data, Protocol = OgcRecordAccessPoint.OgcApiFeaturesProtocol, MediaType = MediaTypes.GeoJson, Title = "OGC API Features items" });
         }
 
         if (IsProtocolEnabled(service, StacProtocolName))
         {
-            links.Add(Link.Create($"{baseUrl}/stac/collections/{collectionId}", RelationTypes.Alternate, MediaTypes.Json, "STAC collection"));
+            accessPoints.Add(new() { Href = $"{baseUrl}/stac/collections/{collectionId}", Rel = RelationTypes.Alternate, Protocol = OgcRecordAccessPoint.StacProtocol, MediaType = MediaTypes.Json, Title = "STAC collection" });
         }
 
         if (service is { } featureServerService &&
             IsProtocolEnabled(featureServerService, FeatureServerProtocolName) &&
             publication.LayerIndex is int serviceLayerIndex)
         {
-            links.Add(Link.Create($"{baseUrl}{GeoServicesServiceUrls.CanonicalPath(snapshot.Graph, featureServerService)}/FeatureServer/{serviceLayerIndex}", RelationTypes.Alternate, MediaTypes.Json, "FeatureServer layer"));
+            accessPoints.Add(EsriRestAccessPoint(
+                $"{baseUrl}{GeoServicesServiceUrls.CanonicalPath(snapshot.Graph, featureServerService)}/FeatureServer/{serviceLayerIndex}", "FeatureServer layer"));
         }
 
-        var descriptive = DescriptiveMetadataResolver.ForDataset(snapshot.Graph, new(resource, service, publication));
+        links.AddRange(accessPoints.Select(point => point.ToLink()));
+        var descriptive = OgcRecordAccessPoint.Describe(
+            DescriptiveMetadataResolver.ForDataset(snapshot.Graph, new(resource, service, publication)), accessPoints, bbox);
         links.AddRange(OgcRecordDescriptive.GovernanceLinks(descriptive));
         var properties = OgcRecordDescriptive.Apply(new OgcRecordProperties
         {
