@@ -369,13 +369,14 @@ internal sealed partial class StreamingFileImportService
     }
 
     private ImportPublishedGeometryGuard.StagedGeometry ReplacementContract(StagingPromotion promotion, string? liveGeometryType)
-        => new(_schemaConfiguration.MetadataSchema, promotion.Schema, promotion.Table, promotion.StagingTable)
+        => new(new(_schemaConfiguration.MetadataSchema, promotion.Schema, promotion.Table), promotion.StagingTable)
         {
-            LiveGeometryType = liveGeometryType
+            LiveGeometryType = liveGeometryType,
+            ReplacementSrid = promotion.StorageSrid
         };
 
     private ImportPublishedGeometryGuard.StagedGeometry AppendContract(StagedAppend append, string? liveGeometryType)
-        => new(_schemaConfiguration.MetadataSchema, append.Schema, append.LiveTable, append.StagingTable)
+        => new(new(_schemaConfiguration.MetadataSchema, append.Schema, append.LiveTable), append.StagingTable)
         {
             LiveGeometryType = liveGeometryType
         };

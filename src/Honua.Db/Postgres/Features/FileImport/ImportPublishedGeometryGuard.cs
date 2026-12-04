@@ -1,19 +1,23 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using Honua.Core.Queries.Filters;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FileImport;
 
 // Staged rows are checked against the dataset's geometry contract before they reach the live table.
-// A dataset keeps its geometry kind across append and replace; a change is refused with both kinds and
-// the published layers named, and nothing is written.
+// A dataset keeps its geometry kind across append and replace; a replace under published layers also
+// keeps their coordinate system, because the layers would otherwise describe the new coordinates with
+// the old one. Either change is refused with the difference and the layers named; nothing is written.
 internal static class ImportPublishedGeometryGuard
 {
-    internal sealed record StagedGeometry(string MetadataSchema, string Schema, string Table, string StagingTable)
+    internal sealed record StagedGeometry(PublishedImportLayers.Table Live, string StagingTable)
     {
         internal string? LiveGeometryType { get; init; }
+
+        internal int? ReplacementSrid { get; init; }
     }
 
     public static async Task ThrowIfContractChangesAsync(
@@ -21,8 +25,7 @@ internal static class ImportPublishedGeometryGuard
         StagedGeometry staged,
         CancellationToken cancellationToken)
     {
-        var layers = await PublishedImportLayers.ReadAsync(
-            transaction, new(staged.MetadataSchema, staged.Schema, staged.Table), cancellationToken).ConfigureAwait(false);
+        var layers = await PublishedImportLayers.ReadAsync(transaction, staged.Live, cancellationToken).ConfigureAwait(false);
         var problems = new List<string>();
         if (staged.LiveGeometryType is { } liveType)
         {
@@ -30,19 +33,28 @@ internal static class ImportPublishedGeometryGuard
             var foreign = stagedFamilies.Where(family => family != Family(liveType)).ToArray();
             if (foreign.Length > 0)
             {
-                problems.Add($"the file holds {string.Join(" and ", foreign.Select(Plural))}, but the dataset holds {Plural(Family(liveType))}");
+                problems.Add($"the file holds {string.Join(" and ", foreign.Select(Plural))}, but the dataset holds {Plural(Family(liveType))}{Published(layers)}");
             }
+        }
+
+        if (staged.ReplacementSrid is { } srid)
+        {
+            problems.AddRange(layers
+                .Where(layer => layer.Srid != srid)
+                .Select(layer => string.Create(CultureInfo.InvariantCulture,
+                    $"layer '{layer.Name}': coordinate system changes from EPSG:{layer.Srid} to EPSG:{srid}")));
         }
 
         if (problems.Count > 0)
         {
             throw new InvalidDataException(
-                "Nothing was changed because " + string.Join("; ", problems) + Published(layers)
-                + ". Import a file with the same geometry kind, or import it as a new dataset.");
+                $"The {(staged.ReplacementSrid is null ? "appended" : "replacement")} file does not match the dataset, so the existing table was kept. "
+                + string.Join("; ", problems)
+                + ". Import a file with the same geometry kind and target coordinate system, or import it as a new dataset.");
         }
     }
 
-    private static string Published(IReadOnlyList<PublishedImportLayers.Layer> layers)
+    private static string Published(List<PublishedImportLayers.Layer> layers)
         => layers.Count == 0
             ? string.Empty
             : $" (published as {string.Join(", ", layers.Select(layer => $"'{layer.Name}'"))})";
@@ -50,12 +62,13 @@ internal static class ImportPublishedGeometryGuard
     private static async Task<List<string>> ReadStagedFamiliesAsync(
         NpgsqlTransaction transaction, StagedGeometry staged, CancellationToken cancellationToken)
     {
-        var stagingTable = $"{SqlIdentifier.QuoteIdentifier(staged.Schema)}.{SqlIdentifier.QuoteIdentifier(staged.StagingTable)}";
+        var stagingTable = $"{SqlIdentifier.QuoteIdentifier(staged.Live.Schema)}.{SqlIdentifier.QuoteIdentifier(staged.StagingTable)}";
         await using var command = new NpgsqlCommand($"""
             SELECT DISTINCT CASE ST_GeometryType(geometry)
                 WHEN 'ST_Point' THEN 'POINT' WHEN 'ST_MultiPoint' THEN 'POINT'
                 WHEN 'ST_LineString' THEN 'LINESTRING' WHEN 'ST_MultiLineString' THEN 'LINESTRING'
                 WHEN 'ST_Polygon' THEN 'POLYGON' WHEN 'ST_MultiPolygon' THEN 'POLYGON'
+                WHEN 'ST_GeometryCollection' THEN 'GEOMETRYCOLLECTION'
                 ELSE 'OTHER' END
             FROM {stagingTable}
             WHERE geometry IS NOT NULL;
@@ -78,6 +91,7 @@ internal static class ImportPublishedGeometryGuard
         "POINT" => "points",
         "LINESTRING" => "lines",
         "POLYGON" => "polygons",
+        "GEOMETRYCOLLECTION" => "geometry collections",
         _ => "mixed geometry"
     };
 }

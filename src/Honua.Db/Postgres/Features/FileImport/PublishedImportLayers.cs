@@ -6,12 +6,16 @@ using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FileImport;
 
-// The layers published directly from an imported table. Without the metadata catalog there are none.
+// The layers published from an imported table, directly or through its geometry-family views. A layer
+// without a stored coordinate system serves the catalog default, EPSG:4326. Without the metadata
+// catalog there are none.
 internal static class PublishedImportLayers
 {
     internal sealed record Table(string MetadataSchema, string Schema, string Name);
 
-    internal sealed record Layer(string Name, int Srid);
+    internal sealed record Layer(string Name, int Srid, bool BoundToTable);
+
+    private const int CatalogDefaultSrid = 4326;
 
     public static async Task<List<Layer>> ReadAsync(
         NpgsqlTransaction transaction, Table table, CancellationToken cancellationToken)
@@ -28,19 +32,24 @@ internal static class PublishedImportLayers
         }
 
         await using var command = new NpgsqlCommand($"""
-            SELECT layer_name, COALESCE(NULLIF(storage_srid, 0), NULLIF(srid, 0), 0)
+            SELECT layer_name, COALESCE(NULLIF(storage_srid, 0), NULLIF(srid, 0), @defaultSrid), table_name = @table
             FROM {layersTable}
             WHERE table_schema = @schema
-              AND table_name = @table
+              AND table_name = ANY(@tables)
               AND COALESCE(storage_options ->> 'managedStore', 'false') <> 'true'
             ORDER BY layer_name;
             """, transaction.Connection, transaction);
         command.Parameters.AddWithValue("@schema", table.Schema);
         command.Parameters.AddWithValue("@table", table.Name);
+        command.Parameters.AddWithValue("@tables", GeometryFamilyViews.Families
+            .Select(family => GeometryFamilyViews.ViewName(table.Name, family))
+            .Prepend(table.Name)
+            .ToArray());
+        command.Parameters.AddWithValue("@defaultSrid", CatalogDefaultSrid);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            layers.Add(new Layer(reader.GetString(0), reader.GetInt32(1)));
+            layers.Add(new Layer(reader.GetString(0), reader.GetInt32(1), reader.GetBoolean(2)));
         }
 
         return layers;
