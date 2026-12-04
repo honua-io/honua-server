@@ -311,7 +311,8 @@ public partial class StreamingImportTests : IAsyncLifetime
             FileName = "sample.gpx"
         };
         content.Add(fileContent);
-        content.Add(new StringContent("gpx_waypoints_table"), "TableName");
+        using var tableName = new StringContent("gpx_waypoints_table");
+        content.Add(tableName, "TableName");
         content.Add(new StringContent("true"), "OverwriteExisting");
 
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
