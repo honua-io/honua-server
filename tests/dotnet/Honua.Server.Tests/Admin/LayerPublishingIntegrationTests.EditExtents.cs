@@ -37,6 +37,26 @@ public sealed partial class LayerPublishingIntegrationTests
         served.Should().OnlyContain(extent => extent.Covers(10, 20), DescribeExtents(served));
     }
 
+    [IntegrationTest]
+    [Protocol(TestProtocols.FeatureServer, TestProtocols.OgcApiFeatures)]
+    [Operation(Operations.Delete)]
+    [Operation(Operations.GetMetadata)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}")]
+    public async Task ApplyEdits_DeletingTheSeedFeature_ShrinksTheServedExtent()
+    {
+        await PublishEditableCopyAsync();
+        var seedId = await ReadOnlyObjectIdAsync();
+        await AddFeatureAsync("""{"attributes":{"name":"Far","population":1},"geometry":{"x":10,"y":20}}""");
+        await RefreshAndReadServedExtentsAsync();
+
+        await DeleteFeatureAsync(seedId);
+
+        var served = await RefreshAndReadServedExtentsAsync();
+        served.Should().OnlyContain(extent => !extent.Covers(1, 1), DescribeExtents(served));
+    }
+
     private async Task PublishEditableCopyAsync(string[]? fields = null)
     {
         TrackPublishedLayer(await PublishLayerAsync(new PublishLayerRequest
@@ -60,6 +80,19 @@ public sealed partial class LayerPublishingIntegrationTests
         var added = result.GetProperty("addResults")[0];
         added.GetProperty("success").GetBoolean().Should().BeTrue(result.GetRawText());
         return added.GetProperty("objectId").GetInt64();
+    }
+
+    private async Task<long> ReadOnlyObjectIdAsync()
+    {
+        var query = await ReadJsonAsync(
+            $"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}/query?f=json&where=1%3D1&returnIdsOnly=true");
+        return query.GetProperty("objectIds").EnumerateArray().Single().GetInt64();
+    }
+
+    private async Task DeleteFeatureAsync(long objectId)
+    {
+        var result = await ApplyEditsAsync("deletes", objectId.ToString(CultureInfo.InvariantCulture));
+        result.GetProperty("deleteResults")[0].GetProperty("success").GetBoolean().Should().BeTrue(result.GetRawText());
     }
 
     private async Task<JsonElement> ApplyEditsAsync(string operation, string payload)
