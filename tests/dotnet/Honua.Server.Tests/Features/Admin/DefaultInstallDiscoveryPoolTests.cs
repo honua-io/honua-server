@@ -6,6 +6,7 @@ using Honua.Core.Features.Admin.Abstractions;
 using Honua.Db.Postgres;
 using Honua.Db.Postgres.Features.Admin;
 using Honua.Server.Startup;
+using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,6 +17,7 @@ namespace Honua.Server.Tests.Features.Admin;
 // Browsing the server's own database leases from the serving pool, so it must finish even when
 // that pool has room for only a few connections at a time.
 [Collection("Database.CoreFeatureStore")]
+[Protocol(TestProtocols.Admin)]
 public sealed class DefaultInstallDiscoveryPoolTests : IAsyncLifetime
 {
     private DefaultInstallDatabase _database = null!;

@@ -13,6 +13,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Honua.Server.Tests.Features.Admin;
 
 [Collection("Database.CoreFeatureStore")]
+[Protocol(TestProtocols.Admin)]
 public sealed class ServerOwnedTableGuardTests : IAsyncLifetime
 {
     private DefaultInstallDatabase _database = null!;

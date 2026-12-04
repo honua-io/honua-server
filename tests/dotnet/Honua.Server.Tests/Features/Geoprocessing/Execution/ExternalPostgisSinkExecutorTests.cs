@@ -137,6 +137,7 @@ public sealed class ExternalPostgisSinkExecutorTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.ProcessExecution)]
+    [Endpoint("POST /geospatial.v1.ProcessService/ExecutePlan")]
     public async Task ExecuteAsync_ServerOwnedTargetTable_RefusesAsInvalidInputBeforeWriting()
     {
         var resolver = Substitute.For<ISecureConnectionResolver>();
