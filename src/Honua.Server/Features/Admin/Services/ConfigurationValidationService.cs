@@ -7,6 +7,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.Capabilities;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
+using Honua.Infrastructure.RateLimiting;
 using Honua.Server.Startup;
 
 namespace Honua.Server.Features.Admin.Services;
@@ -114,6 +115,8 @@ internal static class ConfigurationValidationService
         LogConfigurationSummary(configuration, logger);
 
         ValidateSecretReferences(configuration, errors, warnings, isRelaxedEnvironment);
+
+        warnings.AddRange(RemovedRateLimitSettings.Describe(configuration));
 
         // Log warnings
         foreach (var warning in warnings)

@@ -351,9 +351,9 @@ internal static partial class RasterImportEndpoints
         }
 
         var boundary = HeaderUtilities.RemoveQuotes(mediaType.Boundary).Value;
-        if (string.IsNullOrWhiteSpace(boundary))
+        if (!MultipartBodyFailure.IsUsableBoundary(boundary))
         {
-            return RasterImportParseResult.Failure("Multipart request is missing a boundary.", StatusCodes.Status400BadRequest);
+            return RasterImportParseResult.Failure(MultipartBodyFailure.InvalidBoundaryMessage, StatusCodes.Status400BadRequest);
         }
 
         var reader = new MultipartReader(boundary, context.Request.Body);
@@ -493,6 +493,11 @@ internal static partial class RasterImportEndpoints
         {
             MultipartParsingHelpers.TryDeleteFile(stagedFilePath);
             return RasterImportParseResult.Failure(InvalidRasterImportRequestMessage, StatusCodes.Status400BadRequest);
+        }
+        catch (IOException ex) when (MultipartBodyFailure.IsMalformedBody(ex))
+        {
+            MultipartParsingHelpers.TryDeleteFile(stagedFilePath);
+            return RasterImportParseResult.Failure(MultipartBodyFailure.MessageFor(ex), MultipartBodyFailure.StatusCodeFor(ex));
         }
         catch
         {

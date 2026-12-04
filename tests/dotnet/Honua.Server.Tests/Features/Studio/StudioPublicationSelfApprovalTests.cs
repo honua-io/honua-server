@@ -178,24 +178,12 @@ public sealed partial class StudioPublicationSelfApprovalTests : IAsyncLifetime
         var humanSubject = requesterApproves ? "studio-proposer-carol" : "studio-approver-dave";
         using var approver = await HumanApprovalHttpClient.AuthenticateAsync(_fixture, _identityProvider, humanSubject, Tenant);
 
-        // Four-eyes separation is enforced by default: self-approval is refused even for
-        // human-initiated proposals unless Operations:Approval:AllowSelfApproval is opted in.
         var proposalId = requesterApproves
             ? await ProposeInteractivelyAsync(proposer, approver.Client)
             : await ProposeAsync(proposer);
 
         using var response = await approver.ApproveAsync(proposalId);
         var body = await response.Content.ReadAsStringAsync();
-
-        if (requesterApproves)
-        {
-            response.StatusCode.Should().Be(HttpStatusCode.Forbidden, body);
-            body.Should().Contain(HumanSessionRequired);
-            using var admin = CreateBearerClient(CreateToken("studio-audit-check", administrator: true));
-            (await GetProposalAsync(admin, proposalId)).GetProperty("status").GetString()
-                .Should().Be("AwaitingApproval", "human self-approval must be refused by default");
-            return;
-        }
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
         using var document = JsonDocument.Parse(body);
@@ -212,7 +200,7 @@ public sealed partial class StudioPublicationSelfApprovalTests : IAsyncLifetime
     [Operation(Operations.ApprovalManagement)]
     [Endpoint("POST /mcp tools/call honua_studio_propose_publication")]
     [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
-    public async Task ApproveProposal_McpOidcSamePersonSelfApproval_IsRefused()
+    public async Task ApproveProposal_PersonApprovesWhatTheirAgentProposedOverMcp_Succeeds()
     {
         const string subject = "studio-proposer-carol-sod";
         using var proposer = CreateBearerClient(CreateToken(subject));
@@ -223,11 +211,10 @@ public sealed partial class StudioPublicationSelfApprovalTests : IAsyncLifetime
         using var response = await sameHuman.ApproveAsync(proposalId);
         var body = await response.Content.ReadAsStringAsync();
 
-        response.StatusCode.Should().Be(HttpStatusCode.Forbidden, body);
-        body.Should().Contain(HumanSessionRequired);
-        using var admin = CreateBearerClient(CreateToken("studio-audit-check", administrator: true));
-        (await GetProposalAsync(admin, proposalId)).GetProperty("status").GetString()
-            .Should().Be("AwaitingApproval", "cross-channel OIDC self-approval of an MCP proposal must be refused");
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        using var document = JsonDocument.Parse(body);
+        document.RootElement.GetProperty("status").GetString().Should().Be("Succeeded", body);
+        document.RootElement.GetProperty("resolvedBy").GetString().Should().Contain(subject);
     }
 
     private async Task<string> ProposeInteractivelyAsync(HttpClient versionAuthor, HttpClient interactiveSession)

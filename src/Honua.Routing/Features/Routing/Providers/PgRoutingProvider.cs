@@ -660,12 +660,21 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                     ranked = ranked.Take(k);
                 }
 
+                var rankedPairs = ranked.ToList();
+                var lengths = await OneToManyLengthAsync(
+                    session,
+                    new OneToManyPaths(dataset, edgesSql, originVid.Value)
+                    {
+                        Targets = rankedPairs.Select(pair => destVertices[pair.DestinationId].VertexId!.Value).Distinct().ToArray(),
+                    },
+                    cancellationToken).ConfigureAwait(false);
                 var rank = 1;
-                foreach (var (destinationId, cost) in ranked)
+                foreach (var (destinationId, cost) in rankedPairs)
                 {
                     // Emit the impedance in travel-time minutes (OdLine.TotalCostMinutes).
                     var costMinutes = RoutingCostUnitConverter.CostToMinutes(cost, _costUnit);
-                    lines.Add(new OdLine(originId, destinationId, rank, costMinutes, 0));
+                    var lengthMeters = lengths.GetValueOrDefault(destVertices[destinationId].VertexId!.Value);
+                    lines.Add(new OdLine(originId, destinationId, rank, costMinutes, lengthMeters));
                     rank++;
                 }
             }
@@ -935,6 +944,48 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
         }
 
         return costs;
+    }
+
+    private sealed record OneToManyPaths(NetworkDataset Dataset, string EdgesSql, long SourceVertex)
+    {
+        public required long[] Targets { get; init; }
+    }
+
+    // Sums the geodesic length of the edges on each least-cost path, the same paths
+    // pgr_dijkstraCost ranks; a destination at the source vertex has length 0.
+    private static async Task<IReadOnlyDictionary<long, double>> OneToManyLengthAsync(
+        IDatabaseSession session,
+        OneToManyPaths paths,
+        CancellationToken cancellationToken)
+    {
+        var targets = paths.Targets.Where(vertex => vertex != paths.SourceVertex).ToArray();
+        var lengths = new Dictionary<long, double>();
+        if (targets.Length == 0)
+        {
+            return lengths;
+        }
+
+        var sql = $"""
+            SELECT path.end_vid, COALESCE(SUM(ST_Length(edge.the_geom::geography)), 0) AS length_m
+            FROM pgr_dijkstra(@edges_sql, @source, @targets, directed => true) AS path
+            JOIN {paths.Dataset.EdgeTable} edge ON edge.gid = path.edge
+            GROUP BY path.end_vid;
+            """;
+        await foreach (var row in session.QueryAsync(
+                           sql,
+                           static row => (EndVid: row.GetFieldValue<long>(0), Length: row.GetFieldValue<double>(1)),
+                           new Dictionary<string, object?>
+                           {
+                               ["edges_sql"] = paths.EdgesSql,
+                               ["source"] = paths.SourceVertex,
+                               ["targets"] = targets,
+                           },
+                           cancellationToken).ConfigureAwait(false))
+        {
+            lengths[row.EndVid] = row.Length;
+        }
+
+        return lengths;
     }
 
     private static async Task<long?> SnapToNearestVertexAsync(

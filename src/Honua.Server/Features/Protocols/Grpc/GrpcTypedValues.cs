@@ -24,6 +24,14 @@ internal static class GrpcTypedValues
     public static decimal ParseDecimal(string value)
         => PreserveRangeFailure(() => ExactAttributeValues.ParseDecimal(value));
 
+    public static DateTime FromEpochMilliseconds(long milliseconds)
+        => ExactAttributeValues.ToUtcInstant(milliseconds)
+            ?? throw new ArgumentException(EpochRangeMessage("datetime_value"));
+
+    public static string EpochRangeMessage(string subject)
+        => string.Create(CultureInfo.InvariantCulture,
+            $"{subject} must be epoch milliseconds between {ExactAttributeValues.MinEpochMilliseconds} and {ExactAttributeValues.MaxUtcEpochMilliseconds}.");
+
     private static T PreserveRangeFailure<T>(Func<T> parse)
     {
         try

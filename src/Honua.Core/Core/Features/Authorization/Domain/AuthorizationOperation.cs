@@ -55,9 +55,8 @@ public static class AuthorizationOperationExtensions
             return true;
         }
 
-        // Read/Query are synonyms: a "read" grant covers a Query request and a
-        // "query" grant covers a Read request.
-        if (IsReadSynonym(requested) && IsReadSynonymString(grant))
+        // Read/Query are synonyms, and permission to query a layer includes reading its metadata.
+        if (IsImpliedByQuery(requested) && IsReadSynonymString(grant))
         {
             return true;
         }
@@ -65,8 +64,8 @@ public static class AuthorizationOperationExtensions
         return string.Equals(grant, requested.ToWireName(), StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool IsReadSynonym(AuthorizationOperation operation)
-        => operation is AuthorizationOperation.Query or AuthorizationOperation.Read;
+    private static bool IsImpliedByQuery(AuthorizationOperation operation)
+        => operation is AuthorizationOperation.Query or AuthorizationOperation.Read or AuthorizationOperation.Metadata;
 
     private static bool IsReadSynonymString(string operation)
         => string.Equals(operation, "read", StringComparison.OrdinalIgnoreCase)
