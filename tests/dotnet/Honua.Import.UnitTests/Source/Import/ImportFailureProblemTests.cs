@@ -18,6 +18,7 @@ public sealed class ImportFailureProblemTests
     [InlineData(ImportTableOwnershipException.Code, 409)]
     [InlineData(ImportValidationErrorCodes.TargetExists, 409)]
     [InlineData(ImportFailureCodes.TargetHasDependencies, 409)]
+    [InlineData(ImportFailureCodes.TargetIdsExhausted, 409)]
     [InlineData(ImportFailureCodes.ServerFault, 500)]
     public void FailedImport_MapsItsErrorCodeToTheProblemStatus(string? errorCode, int expectedStatus)
     {
