@@ -663,7 +663,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return "NULL";
         }
 
-        var geometryExpression = $"{_geometryColumn}::geometry";
+        var geometryExpression = FiniteGeometrySql.NullIfNonFinite($"{_geometryColumn}::geometry");
         var outputSrid = query.OutputSrid ?? _advertisedSrid;
         if (outputSrid != _storageSrid)
         {
