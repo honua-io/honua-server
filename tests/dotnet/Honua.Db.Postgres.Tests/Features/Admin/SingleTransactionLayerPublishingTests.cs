@@ -193,9 +193,33 @@ public sealed class SingleTransactionLayerPublishingTests(PostgresFixture fixtur
         (await CatalogTransactionAsync()).Should().Be(await LayerTransactionAsync(
             "SELECT xmin::text FROM honua.layer_fields WHERE layer_id = @layerId AND field_name = 'name'", layerId));
 
+        await AddParcelOutsideTheExtentAsync();
         await publisher.RefreshLayerExtentsAsync(ConnectionString(), _serviceName);
         (await CatalogTransactionAsync()).Should().Be(await LayerTransactionAsync(layerRow, layerId));
     }
+
+    [IntegrationTest]
+    public async Task RefreshLayerExtentsAsync_ExtentUnchanged_WritesNothing()
+    {
+        var (publisher, _) = CreatePublisher();
+        var layerId = (await publisher.PublishLayerAsync(ConnectionString(), ParcelsRequest())).StorageLayerId;
+        const string layerRow = "SELECT xmin::text FROM honua.layers WHERE layer_id = @layerId";
+        var layerTransactionBefore = await LayerTransactionAsync(layerRow, layerId);
+        var catalogTransactionBefore = await CatalogTransactionAsync();
+        var generationBefore = await ReadConfigurationGenerationAsync();
+
+        var result = await publisher.RefreshLayerExtentsAsync(ConnectionString(), _serviceName);
+
+        result!.LayersWithExtent.Should().Be(1);
+        (await LayerTransactionAsync(layerRow, layerId)).Should().Be(layerTransactionBefore);
+        (await CatalogTransactionAsync()).Should().Be(catalogTransactionBefore);
+        (await ReadConfigurationGenerationAsync()).Should().Be(generationBefore);
+    }
+
+    private Task AddParcelOutsideTheExtentAsync()
+        => fixture.ExecuteAsync($"""
+            INSERT INTO "{_schema}".parcels VALUES (3, 'Parcel C', ST_SetSRID(ST_MakePoint(-157.800, 21.400), 4326));
+            """);
 
     private Task<string?> LayerTransactionAsync(string sql, int layerId)
         => ReadScalarStringAsync(sql, command => command.Parameters.AddWithValue("layerId", layerId));
