@@ -615,7 +615,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                     format.Value,
                     errorMessage,
                     stopwatch.Elapsed,
-                    warnings);
+                    warnings,
+                    validationErrors: rowIssues);
                 return result;
             }
 
@@ -631,7 +632,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                         errorMessage,
                         stopwatch.Elapsed,
                         warnings,
-                        ImportValidationErrorCodes.AllRowsFailed);
+                        ImportValidationErrorCodes.AllRowsFailed,
+                        rowIssues);
                 }
                 else
                 {
