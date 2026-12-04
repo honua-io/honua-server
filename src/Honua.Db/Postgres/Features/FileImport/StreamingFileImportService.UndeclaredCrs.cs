@@ -30,6 +30,45 @@ internal sealed partial class StreamingFileImportService
         public string? RefusalMessage { get; init; }
     }
 
+    private sealed record SourceCrsInputs(ImportRequest Request, SupportedFileFormat Format, Stream Stream)
+    {
+        public int? DetectedSrid { get; init; }
+
+        public ShapefileScratch? Shapefile { get; init; }
+
+        public required string[] Warnings { get; init; }
+    }
+
+    private sealed record SourceCrsResolution(int? Srid, string[] Warnings, string RefusalMessage);
+
+    // Formats whose reader or CRS check reads the source more than once.
+    private static bool NeedsSeekableSource(SupportedFileFormat format)
+        => format is SupportedFileFormat.FlatGeobuf or SupportedFileFormat.GeoJson or SupportedFileFormat.GeoServicesJson
+            or SupportedFileFormat.Csv or SupportedFileFormat.Wkt or SupportedFileFormat.Gml;
+
+    private static async Task<SourceCrsResolution> ResolveSourceCrsAsync(SourceCrsInputs inputs, CancellationToken cancellationToken)
+    {
+        if (DescribeSourceSridIgnoredForGeocoding(inputs.Format, inputs.Request) is { } geocodedWarning)
+        {
+            return new SourceCrsResolution(WorldGeodeticSrid, [.. inputs.Warnings, geocodedWarning], string.Empty);
+        }
+
+        var sourceSrid = inputs.Request.SourceSrid ?? inputs.DetectedSrid;
+        if (sourceSrid.HasValue)
+        {
+            return new SourceCrsResolution(sourceSrid, inputs.Warnings, string.Empty);
+        }
+
+        if (!CanDefaultUndeclaredCrs(inputs.Format))
+        {
+            return new SourceCrsResolution(null, inputs.Warnings, DescribeMissingSourceCrs(inputs.Format, inputs.Shapefile));
+        }
+
+        var undeclared = await DecideUndeclaredCrsAsync(new(inputs.Stream, inputs.Format, inputs.Request.CsvOptions), cancellationToken);
+        string[] warnings = undeclared.Warning is null ? inputs.Warnings : [.. inputs.Warnings, undeclared.Warning];
+        return new SourceCrsResolution(undeclared.Srid, warnings, undeclared.RefusalMessage ?? DescribeMissingSourceCrs(inputs.Format, inputs.Shapefile));
+    }
+
     // Text and GML files often carry plain longitude/latitude without naming a CRS. Those default to WGS 84
     // with a warning; coordinates that cannot be degrees stay refused, because a projected CRS is never guessed.
     private static bool CanDefaultUndeclaredCrs(SupportedFileFormat format)
