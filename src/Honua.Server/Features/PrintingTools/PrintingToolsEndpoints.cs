@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.MultiTenancy;
@@ -394,7 +395,7 @@ internal static partial class PrintingToolsEndpoints
                 RasterRenderCapacityLimiter.CapacityExceededMessage,
                 RasterRenderCapacityLimiter.RetryAfterSeconds);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not (OperationCanceledException or SourceSchemaDriftException))
         {
             PrintingToolsLog.ExecuteFailed(req.Logger, req.TemplateName, req.Format, ex.Message, ex);
             return StandardErrorHelpers.CreateInternalServerError(context,

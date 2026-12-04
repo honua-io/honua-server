@@ -32,14 +32,21 @@ public sealed class SourceSchemaDriftException : Exception
         var message = drift switch
         {
             { SourceMissing: true } =>
-                $"Layer '{drift.LayerName}' cannot be read: its source table no longer exists. An administrator must restore the table or republish the layer.",
+                $"Layer '{drift.LayerName}' cannot be read: its source table no longer exists. An administrator must restore the table or delete the layer.",
             { Columns.Count: 0 } =>
-                $"Layer '{drift.LayerName}' cannot be read: its source table no longer matches the published columns. An administrator must restore the source or republish the layer.",
+                $"Layer '{drift.LayerName}' cannot be read: its source table no longer matches the published columns. An administrator must restore the source or refresh the layer.",
             _ =>
-                $"Layer '{drift.LayerName}' cannot be read: its source table no longer has the published {Describe(drift.Columns)}, or its type changed. An administrator must restore the column or republish the layer.",
+                $"Layer '{drift.LayerName}' cannot be read: its source table no longer has the published {Describe(drift.Columns)}, or its type changed. An administrator must restore the column or refresh the layer.",
         };
         return new SourceSchemaDriftException(message, innerException) { LayerName = drift.LayerName, Columns = drift.Columns };
     }
+
+    public static SourceSchemaDriftException ForMissingKeys(string layerName, string keyColumn)
+        => new($"Layer '{layerName}' cannot be read: its source table has rows with no value in the key column '{keyColumn}'. An administrator must give those rows a key, or delete the layer and publish it again with another key column.")
+        {
+            LayerName = layerName,
+            Columns = [keyColumn],
+        };
 
     private static string Describe(IReadOnlyList<string> columns)
         => columns.Count == 1

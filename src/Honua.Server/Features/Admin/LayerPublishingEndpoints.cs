@@ -628,9 +628,7 @@ internal static class LayerPublishingEndpoints
                 return TypedResults.NotFound(ApiResponse<object>.Failure("Published layer not found."));
             }
 
-            return Results.Json(
-                ApiResponse<MaterializedFeatureRefreshResult>.CreateSuccess(result),
-                LayerPublishingJsonContext.Default.ApiResponseMaterializedFeatureRefreshResult);
+            return await RefreshedLayerResultAsync(context, result).ConfigureAwait(false);
         }
         catch (LayerPublishingException ex) when (ex.ErrorKind == LayerPublishingErrorKind.NotFound)
         {
@@ -668,6 +666,20 @@ internal static class LayerPublishingEndpoints
         {
             return TypedResults.Forbid();
         }
+    }
+
+    // Only a refresh that finished resyncs the layer, so the recorded source change is cleared after it, through the
+    // log the failing reads wrote it to.
+    private static async Task<IResult> RefreshedLayerResultAsync(HttpContext context, MaterializedFeatureRefreshResult result)
+    {
+        if (context.RequestServices.GetService<ILayerSourceChangeLog>() is { } sourceChanges)
+        {
+            await sourceChanges.ClearAsync(result.StorageLayerId, context.RequestAborted).ConfigureAwait(false);
+        }
+
+        return Results.Json(
+            ApiResponse<MaterializedFeatureRefreshResult>.CreateSuccess(result),
+            LayerPublishingJsonContext.Default.ApiResponseMaterializedFeatureRefreshResult);
     }
 
     private static async Task<Results<Ok<ApiResponse<PublishedLayerSummary>>, NotFound<ApiResponse<object>>, BadRequest<ApiResponse<object>>, Conflict<ApiResponse<object>>, ProblemHttpResult, ForbidHttpResult>>

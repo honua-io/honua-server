@@ -5,12 +5,14 @@ using System.Collections.Immutable;
 using System.Data.Common;
 using FluentAssertions;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
+using Honua.Db.Postgres.Features.Admin;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.TestKit;
@@ -65,6 +67,33 @@ public sealed class PostgresStorageMappedFeatureReaderSchemaDriftIntegrationTest
         drift.Message.Should().Contain("tenant").And.NotContain("secret");
     }
 
+    [IntegrationTest]
+    public async Task Query_ChangedSource_RecordsMaskedColumnsForAdministratorsOnly()
+    {
+        var changes = Substitute.For<ILayerSourceChangeLog>();
+        var read = () => CreateReader(changes).QueryAsync(1, new FeatureQuery { Limit = 10 });
+
+        var drift = (await read.Should().ThrowAsync<SourceSchemaDriftException>()).Which;
+        drift.Message.Should().NotContain("secret");
+        await changes.Received(1).RecordAsync(
+            Arg.Is<LayerSourceChange>(change => change.StorageLayerId == 7
+                && change.Columns.Contains("tenant") && change.Columns.Contains("secret")),
+            Arg.Any<CancellationToken>());
+    }
+
+    [IntegrationTest]
+    public async Task Query_ChangedSourceWithOneConnectionSlot_RecordsTheChangeWithoutWaitingForASecondSlot()
+    {
+        _provider.GetConnectionString().Returns(fixture.ConnectionString);
+        var changes = new PostgresLayerSourceChangeLog(_provider, "honua");
+        var layerId = Random.Shared.Next(1_000_000, int.MaxValue);
+        var read = () => CreateReader(changes, layerId).QueryAsync(1, new FeatureQuery { Limit = 10 });
+
+        await read.Should().ThrowAsync<SourceSchemaDriftException>();
+        (await changes.FindAsync(layerId, CancellationToken.None))!.Columns.Should().Contain("tenant");
+        await changes.ClearAsync(layerId, CancellationToken.None);
+    }
+
     private async Task<DbConnection> OpenOnlySlotAsync(CancellationToken cancellationToken)
     {
         if (!await _onlySlot.WaitAsync(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false))
@@ -76,7 +105,7 @@ public sealed class PostgresStorageMappedFeatureReaderSchemaDriftIntegrationTest
         return new SemaphoreReleasingConnection(connection, () => _onlySlot.Release());
     }
 
-    private PostgresStorageMappedFeatureReader CreateReader() => new(
+    private PostgresStorageMappedFeatureReader CreateReader(ILayerSourceChangeLog? changes = null, int storageLayerId = 7) => new(
         _provider,
         new DefaultObjectPoolProvider().Create(new DefaultPooledObjectPolicy<Dictionary<string, object?>>()),
         new MetadataV2Object
@@ -91,5 +120,8 @@ public sealed class PostgresStorageMappedFeatureReaderSchemaDriftIntegrationTest
             ]
         },
         new FeatureStorageMapping("points", SchemaName: _schema, PrimaryKeyColumn: "id", GeometryColumn: "geom", StorageSrid: 4326),
-        connection: null, connectionEncryptionService: null, rlsFilterSource: _rows, fieldMaskSource: _masks);
+        connection: null, connectionEncryptionService: null, rlsFilterSource: _rows, fieldMaskSource: _masks)
+    {
+        SourceChanges = changes is null ? null : new(changes, storageLayerId),
+    };
 }

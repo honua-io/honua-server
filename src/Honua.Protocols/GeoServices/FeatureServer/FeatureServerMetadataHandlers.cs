@@ -331,7 +331,7 @@ internal static partial class FeatureServerEndpoints
                         Resource = resource,
                         MetadataResource = metadataResource,
                         ExtrusionInfo = extrusionInfo,
-                        FeatureReader = featureReader,
+                        Services = context.RequestServices,
                         CancellationToken = cancellationToken
                     })).ConfigureAwait(false);
 
@@ -367,7 +367,7 @@ internal static partial class FeatureServerEndpoints
         internal required MetadataV2Object Resource { get; init; }
         internal required MetadataV2Object MetadataResource { get; init; }
         internal required FeatureServerExtrusionInfo? ExtrusionInfo { get; init; }
-        internal required IFeatureReader FeatureReader { get; init; }
+        internal required IServiceProvider Services { get; init; }
         internal required CancellationToken CancellationToken { get; init; }
     }
 
@@ -435,7 +435,9 @@ internal static partial class FeatureServerEndpoints
                 var timeInfo = GeoServicesWithheldFields.WithoutWithheldTimeFields(
                     input.SchemaResource,
                     await BuildTimeInfoV2Async(
-                        args.Resource, input.Publication, input.Snapshot, args.FeatureReader, args.CancellationToken).ConfigureAwait(false));
+                        new MetadataV2ServiceLayerTriple(input.Service, input.Publication, args.Resource) { Snapshot = input.Snapshot },
+                        args.Services,
+                        args.CancellationToken).ConfigureAwait(false));
                 var drawingInfo = GeoServicesWithheldFields.WithoutWithheldReferences(
                     ResolveDrawingInfoV2(args.Resource, input.Snapshot), input.SchemaResource)
                     ?? BuildDefaultDrawingInfoV2(args.Resource);
