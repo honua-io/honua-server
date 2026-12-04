@@ -27,14 +27,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
     }
 
     private static async Task<string> ValidateManagedCopyTargetAsync(
-        NpgsqlConnection source, IReadOnlyList<LayerFieldInsert> fields,
-        ManagedCopyTargetIdentity target, CancellationToken cancellationToken)
+        NpgsqlConnection source, ManagedCopyTargetIdentity target, CancellationToken cancellationToken)
     {
-        if (fields.Any(field => field.Name.Equals(ManagedSourceIdField, StringComparison.OrdinalIgnoreCase)))
-        {
-            throw new LayerPublishingException(LayerPublishingErrorKind.Validation,
-                $"The field '{ManagedSourceIdField}' is reserved for managed-copy identity mapping.");
-        }
         if (!string.Equals(source.Host, target.Host, StringComparison.OrdinalIgnoreCase) ||
             source.Port != target.Port || !string.Equals(source.Database, target.Database, StringComparison.Ordinal))
         {
