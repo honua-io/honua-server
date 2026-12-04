@@ -245,7 +245,8 @@ public sealed class OgcWcsImportServiceTests
 
         var record = result.Records.Should().ContainSingle().Subject;
         record.Action.Should().Be("failed");
-        record.ErrorMessage.Should().Be("Failed to download or import coverage.");
+        record.ErrorMessage.Should().Be("The source service answered HTTP 500 for the coverage.");
+        record.FailureKind.Should().Be(CoverageImportFailureKinds.SourceUnavailable);
         handler.RequestCount.Should().Be(1);
     }
 

@@ -311,6 +311,17 @@ public sealed partial class OgcCoverageImportService
         var layerId = target.LayerId!.Value;
         var warnings = new List<string>();
         string? stagedFile = null;
+        var failed = new OgcCoverageImportRecord
+        {
+            SourceCoverageId = sourceCoverageId,
+            TargetCoverageName = targetName,
+            OutputFormat = classification.OutputFormat,
+            Classification = classification.Severity,
+            Action = "failed",
+            DeclaredCrs = declaredCrs,
+            DeclaredBands = declaredBands,
+            TargetLayerId = layerId,
+        };
 
         try
         {
@@ -353,35 +364,21 @@ public sealed partial class OgcCoverageImportService
 
             if (!importResult.Success)
             {
-                return new OgcCoverageImportRecord
+                return failed with
                 {
-                    SourceCoverageId = sourceCoverageId,
-                    TargetCoverageName = targetName,
-                    OutputFormat = classification.OutputFormat,
-                    Classification = classification.Severity,
-                    Action = "failed",
-                    DeclaredCrs = declaredCrs,
-                    DeclaredBands = declaredBands,
                     ByteCount = byteCount,
-                    TargetLayerId = layerId,
                     Warnings = importResult.Warnings.Concat(warnings).ToArray(),
-                    ErrorMessage = importResult.ErrorMessage
+                    ErrorMessage = importResult.ErrorMessage,
+                    FailureKind = CoverageImportFailureKinds.UnimportableData
                 };
             }
 
             warnings.AddRange(importResult.Warnings);
-            return new OgcCoverageImportRecord
+            return failed with
             {
-                SourceCoverageId = sourceCoverageId,
-                TargetCoverageName = targetName,
-                OutputFormat = classification.OutputFormat,
-                Classification = classification.Severity,
                 Action = "imported",
-                DeclaredCrs = declaredCrs,
-                DeclaredBands = declaredBands,
                 ByteCount = byteCount,
                 RasterId = importResult.RasterId,
-                TargetLayerId = layerId,
                 Warnings = warnings.ToArray()
             };
         }
@@ -389,21 +386,10 @@ public sealed partial class OgcCoverageImportService
         {
             throw;
         }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException)
+        catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or IOException or InvalidDataException)
         {
             Log.CoverageDownloadFailed(_logger, sourceCoverageId, ex);
-            return new OgcCoverageImportRecord
-            {
-                SourceCoverageId = sourceCoverageId,
-                TargetCoverageName = targetName,
-                OutputFormat = classification.OutputFormat,
-                Classification = classification.Severity,
-                Action = "failed",
-                DeclaredCrs = declaredCrs,
-                DeclaredBands = declaredBands,
-                TargetLayerId = layerId,
-                ErrorMessage = "Failed to download or import coverage."
-            };
+            return failed with { FailureKind = FailureKindOf(ex), ErrorMessage = FailureMessage(ex, request.TimeoutSeconds) };
         }
         finally
         {

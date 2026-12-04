@@ -49,4 +49,6 @@ public sealed record OgcCoverageImportRecord
     public string[] Warnings { get; init; } = [];
 
     public string? ErrorMessage { get; init; }
+
+    public string? FailureKind { get; init; }
 }
