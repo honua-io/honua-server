@@ -9,7 +9,9 @@ public enum ProgressCompareAndSetOutcome
 
     NotFound,
 
-    StatusMismatch
+    StatusMismatch,
+
+    LeaseLost
 }
 
 public sealed record ProgressCompareAndSetResult
@@ -21,6 +23,8 @@ public sealed record ProgressCompareAndSetResult
     public static ProgressCompareAndSetResult Updated { get; } = new() { Outcome = ProgressCompareAndSetOutcome.Updated };
 
     public static ProgressCompareAndSetResult NotFound { get; } = new() { Outcome = ProgressCompareAndSetOutcome.NotFound };
+
+    public static ProgressCompareAndSetResult LeaseLost { get; } = new() { Outcome = ProgressCompareAndSetOutcome.LeaseLost };
 
     public static ProgressCompareAndSetResult StatusMismatch(IOperationProgress currentProgress)
         => new() { Outcome = ProgressCompareAndSetOutcome.StatusMismatch, CurrentProgress = currentProgress };

@@ -40,7 +40,6 @@ internal sealed partial class HonuaFeatureService
         IReadOnlyDictionary<long, Feature> storedRows)
     {
         var batch = prepared.Batch;
-        ValidateUniqueUpdateTargets(batch);
         storedRows = ValidationSnapshots(storedRows);
 
         var httpContext = call.Context.GetHttpContext();
@@ -102,11 +101,12 @@ internal sealed partial class HonuaFeatureService
     private static Dictionary<long, Feature> ValidationSnapshots(IReadOnlyDictionary<long, Feature> storedRows)
         => storedRows.ToDictionary(static pair => pair.Key, static pair => FeatureEditGate.ValidationSnapshot(pair.Value));
 
-    private static void ValidateUniqueUpdateTargets(FeatureEditBatch batch)
+    private static void ValidateUniqueUpdateTargets(FeatureEditBatch batch, HashSet<int> invalidUpdates)
     {
         // Every update is validated against its stored snapshot. Reject repeated targets rather
         // than letting independently valid partial updates combine into an invalid stored row.
-        if (batch.Updates.Select(static feature => feature.Id).Distinct().Count() != batch.Updates.Length)
+        var targets = batch.Updates.Where((_, index) => !invalidUpdates.Contains(index)).Select(static feature => feature.Id).ToList();
+        if (targets.Distinct().Count() != targets.Count)
         {
             throw new RpcException(new Status(StatusCode.InvalidArgument, "An edit batch cannot update the same feature more than once."));
         }

@@ -204,10 +204,7 @@ public sealed partial class GrpcGlobalIdEditTests : IDisposable
 
         var response = await _sut.ApplyEdits(DeleteRequest(), CallContext("delete"));
 
-        var written = (FeatureEditBatch)_featureWriter.ReceivedCalls()
-            .Single(call => call.GetMethodInfo().Name == nameof(IFeatureWriter.ApplyEditsAsync))
-            .GetArguments()[1]!;
-        written.Deletes.Should().Equal(ResolvedObjectId);
+        WrittenBatch().Deletes.Should().Equal(ResolvedObjectId);
         response.DeleteResults.Should().ContainSingle().Which.GlobalId.Should().Be(GlobalId);
     }
 

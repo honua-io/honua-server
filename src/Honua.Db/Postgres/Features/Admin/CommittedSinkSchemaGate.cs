@@ -22,6 +22,13 @@ internal static class CommittedSinkSchemaGate
             schema is not null && SchemaSearchPath.IsValidIdentifier(schema));
     }
 
+    // The schema decides this, not the table, so the answer names the setting instead of saying the table is missing.
+    internal static string RefusalMessage(PostgresSchemaConfiguration configuration, string schema, string table)
+        => ImportTargetSchemaPolicy.IsReserved(schema, configuration.MetadataSchemas)
+            ? $"Table '{table}' cannot be published: schema '{schema}' is reserved for the database system or this server's metadata."
+            : $"Table '{table}' cannot be published: schema '{schema}' is not one of this server's operational schemas. "
+                + $"Add it to {ImportTargetSchemaPolicy.OperationalSchemasConfigurationKey}.";
+
     internal static IReadOnlyList<string> DiscoverySchemas(
         PostgresSchemaConfiguration configuration,
         string? currentSchema,

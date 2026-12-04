@@ -856,6 +856,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
         "23502" => "a required value was missing",
         "23503" => "a referenced record was missing",
         "22P02" or "22P04" or "22023" => "the data could not be parsed for the target columns",
+        "2200H" => "the table's feature id sequence reached its limit of 2147483647; replace the table or import into a new one",
         _ => "an unexpected database error occurred",
     };
 
