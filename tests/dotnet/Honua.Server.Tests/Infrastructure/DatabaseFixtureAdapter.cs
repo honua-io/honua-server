@@ -6,7 +6,7 @@ using Npgsql;
 
 namespace Honua.Server.Tests.Infrastructure;
 
-public sealed class DatabaseFixtureAdapter : IDatabaseFixture
+public class DatabaseFixtureAdapter : IDatabaseFixture
 {
     private readonly PostgresFixture _postgresFixture;
 
@@ -15,14 +15,15 @@ public sealed class DatabaseFixtureAdapter : IDatabaseFixture
         _postgresFixture = new PostgresFixture();
     }
 
+    public PostgresFixture Postgres => _postgresFixture;
+
     public NpgsqlDataSource DataSource => _postgresFixture.DataSource;
 
     public string ConnectionString => _postgresFixture.ConnectionString;
 
-    public async Task InitializeAsync()
-    {
-        await _postgresFixture.InitializeAsync();
-    }
+    public Task InitializeAsync() => InitializeAsync(_postgresFixture);
+
+    protected virtual Task InitializeAsync(PostgresFixture postgres) => postgres.InitializeAsync();
 
     public async Task DisposeAsync()
     {

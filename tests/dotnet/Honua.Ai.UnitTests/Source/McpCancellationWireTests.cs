@@ -16,6 +16,10 @@ namespace Honua.Server.Tests.Features.Protocols.Mcp;
 
 public sealed class McpCancellationWireTests
 {
+    // Bounds a wait for an event the handler raises; it only stops a hung test, so it allows for a
+    // loaded build host instead of asserting how fast the event arrives.
+    private static readonly TimeSpan HandlerEventWait = TimeSpan.FromSeconds(30);
+
     [UnitTest]
     public async Task ActualPostDispatcher_ValidCancellationReachesHandler_WithoutAbortingOriginalRequest()
     {
@@ -34,7 +38,7 @@ public sealed class McpCancellationWireTests
         var running = McpEndpointExtensions.HandlePostAsync(original, CancellationToken.None);
         try
         {
-            await source.Entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await source.Entered.Task.WaitAsync(HandlerEventWait);
             Assert.False(running.IsCompleted);
 
             // Id-bearing notifications stay malformed; invalid target ids and
@@ -60,7 +64,7 @@ public sealed class McpCancellationWireTests
             var cancel = Context("""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}""");
             await McpEndpointExtensions.HandlePostAsync(cancel, CancellationToken.None);
             Assert.Equal(StatusCodes.Status202Accepted, cancel.Response.StatusCode);
-            await running.WaitAsync(TimeSpan.FromSeconds(3));
+            await running.WaitAsync(HandlerEventWait);
             Assert.True(source.Stopped.Task.IsCompletedSuccessfully);
             Assert.False(original.RequestAborted.IsCancellationRequested);
             using var response = Read(original);
@@ -71,7 +75,7 @@ public sealed class McpCancellationWireTests
         finally
         {
             source.Release.TrySetResult();
-            await running.WaitAsync(TimeSpan.FromSeconds(3));
+            await running.WaitAsync(HandlerEventWait);
         }
 
         DefaultHttpContext Context(string body)

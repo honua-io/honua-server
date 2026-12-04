@@ -33,6 +33,26 @@ public sealed class AppendResponse
 
     [JsonPropertyName("numFeaturesFailed")]
     public int NumFeaturesFailed { get; set; }
+
+    [JsonPropertyName("errors")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<AppendFeatureError>? Errors { get; set; }
+}
+
+public sealed class AppendFeatureError
+{
+    [JsonPropertyName("index")]
+    public int Index { get; set; }
+
+    [JsonPropertyName("objectId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ObjectId { get; set; }
+
+    [JsonPropertyName("code")]
+    public int Code { get; set; }
+
+    [JsonPropertyName("description")]
+    public string Description { get; set; } = string.Empty;
 }
 
 public sealed class CalculateRequest

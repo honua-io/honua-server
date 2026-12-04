@@ -219,17 +219,7 @@ internal static partial class MapServerEndpoints
 
                 var maskedFields = await ResolveFindMaskedFieldsAsync(
                     fieldMaskSource, layer.Resource, cancellationToken).ConfigureAwait(false);
-                // An omitted searchFields searches every public string field except those
-                // masked for this caller. Naming a masked field explicitly is a 400: the
-                // store would otherwise reject the whole request.
-                if (searchFieldNames is { Count: > 0 } &&
-                    TryFindExplicitMaskedSearchField(layer.Resource, searchFieldNames, maskedFields, out var maskedSearchField))
-                {
-                    return StandardErrorHelpers.CreateBadRequest(
-                        context,
-                        $"Field '{maskedSearchField}' is not available for search.");
-                }
-
+                // A masked search field is skipped exactly like a field the layer does not have.
                 var fieldsToSearch = ResolveSearchFields(layer.Resource, searchFieldNames, maskedFields);
                 if (fieldsToSearch.Length == 0)
                 {
@@ -240,7 +230,7 @@ internal static partial class MapServerEndpoints
                 var layerDef = CombineDefinitionExpressions(layer.DefinitionExpression, rawLayerDef);
 
                 var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(layer.Resource);
-                var displayField = ResolveDisplayField(layer.Resource, objectIdField);
+                var displayField = ResolveDisplayField(layer.Resource.WithSchemaFieldsHidden(maskedFields), objectIdField);
                 // esriFieldTypeDate attributes must serialize as epoch-ms integers uniformly,
                 // matching the MapServer identify and FeatureServer query paths (a date field
                 // searched via searchFields would otherwise leak its raw stored shape).
@@ -466,18 +456,10 @@ internal static partial class MapServerEndpoints
         MetadataV2Object resource,
         HashSet<string>? requestedFields,
         HashSet<string> maskedFields)
-    {
-        if (requestedFields is { Count: > 0 })
-        {
-            return resource.VisibleSchemaFields()
-                .Where(f => f.Type == MetadataV2FieldType.String && requestedFields.Contains(f.Name))
-                .ToArray();
-        }
-
-        return resource.VisibleSchemaFields()
-            .Where(f => f.Type == MetadataV2FieldType.String && !maskedFields.Contains(f.Name))
+        => resource.VisibleSchemaFields()
+            .Where(f => f.Type == MetadataV2FieldType.String && !maskedFields.Contains(f.Name)
+                && (requestedFields is not { Count: > 0 } || requestedFields.Contains(f.Name)))
             .ToArray();
-    }
 
     private static async Task<HashSet<string>> ResolveFindMaskedFieldsAsync(
         IFieldMaskSource? fieldMaskSource,
@@ -493,27 +475,6 @@ internal static partial class MapServerEndpoints
         return masked.IsDefaultOrEmpty
             ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             : masked.ToHashSet(StringComparer.OrdinalIgnoreCase);
-    }
-
-    private static bool TryFindExplicitMaskedSearchField(
-        MetadataV2Object resource,
-        HashSet<string> requestedFields,
-        HashSet<string> maskedFields,
-        out string fieldName)
-    {
-        foreach (var field in resource.SchemaFields)
-        {
-            if (field.Hidden || !requestedFields.Contains(field.Name) || !maskedFields.Contains(field.Name))
-            {
-                continue;
-            }
-
-            fieldName = field.Name;
-            return true;
-        }
-
-        fieldName = string.Empty;
-        return false;
     }
 
     private static List<FindLayerDescriptor> ResolveFindLayers(
