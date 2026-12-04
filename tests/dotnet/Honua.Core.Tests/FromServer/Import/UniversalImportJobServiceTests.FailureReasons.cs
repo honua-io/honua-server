@@ -16,7 +16,7 @@ public sealed partial class UniversalImportJobServiceTests
     private const string KnownReason = "Import failed: the stated reason (SQL state 00000).";
 
     [UnitTheory]
-    [InlineData(ImportValidationErrorCodes.IdLimitReached, KnownReason)]
+    [InlineData(ImportFailureCodes.TargetIdsExhausted, KnownReason)]
     [InlineData(ImportValidationErrorCodes.DuplicateKey, KnownReason)]
     [InlineData(ImportValidationErrorCodes.TargetSchemaNotOperational, KnownReason)]
     [InlineData("import.something_unexpected", BackgroundImportFailure.GenericMessage)]
