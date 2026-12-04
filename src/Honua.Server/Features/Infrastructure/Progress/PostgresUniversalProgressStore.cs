@@ -5,6 +5,7 @@ using Honua.ControlPlane;
 using Honua.Core.Exceptions;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Migration;
 using Npgsql;
@@ -45,12 +46,16 @@ internal sealed class PostgresUniversalProgressStore(JobStoreDatabase database) 
 
         var updated = await WriteAsync(
             $"UPDATE {_progress} SET {SnapshotAssignments} WHERE {LiveOperation} AND status = @guard",
-            new SnapshotWrite(write.OperationId, write.Progress, write.Ttl ?? _defaultLifetime) { ExecutionFence = write.ExecutionFence },
+            new SnapshotWrite(write.OperationId, write.Progress, write.Ttl ?? _defaultLifetime)
+            {
+                ExecutionFence = write.ExecutionFence,
+                LeaseFence = write.LeaseFence,
+            },
             expectedStatus.ToString(),
             cancellationToken).ConfigureAwait(false);
         return updated
             ? ProgressCompareAndSetResult.Updated
-            : await DescribeRefusalAsync(write.OperationId, cancellationToken).ConfigureAwait(false);
+            : await DescribeFencedRefusalAsync(write, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<ProgressCompareAndSetResult> TryReplaceProgressAsync(OperationProgressWrite write, IOperationProgress? expectedProgress, CancellationToken cancellationToken = default)
@@ -192,9 +197,13 @@ internal sealed class PostgresUniversalProgressStore(JobStoreDatabase database) 
         => database.ExecuteAsync(
             async (connection, _, token) =>
             {
-                await using var transaction = write.ExecutionFence is not null
+                await using var transaction = write.ExecutionFence is not null || write.LeaseFence is not null
                     ? await connection.BeginTransactionAsync(token).ConfigureAwait(false) : null;
                 await LockExecutionFenceAsync(new(connection, transaction), write, token).ConfigureAwait(false);
+                if (write.LeaseFence is { } claim && !await HoldsLeaseAsync(new(connection, transaction), claim, token).ConfigureAwait(false))
+                {
+                    return false;
+                }
 
                 await using var command = new NpgsqlCommand(statement, connection, transaction);
                 var parameters = command.Parameters;
@@ -238,6 +247,28 @@ internal sealed class PostgresUniversalProgressStore(JobStoreDatabase database) 
         {
             throw new OperationCanceledException("The execution attempt no longer owns this import's progress.");
         }
+    }
+
+    // Locks the lease row, so the lease cannot change hands before the write commits.
+    private async Task<bool> HoldsLeaseAsync(SnapshotTransaction snapshot, LeaseClaim claim, CancellationToken cancellationToken)
+    {
+        await using var lease = new NpgsqlCommand(
+            $"SELECT 1 FROM {database.Table("leases")} WHERE lease_key = @lease_key AND owner_id = @owner_id AND expires_at > now() FOR UPDATE",
+            snapshot.Connection, snapshot.Transaction);
+        lease.Parameters.AddWithValue("lease_key", claim.LeaseKey);
+        lease.Parameters.AddWithValue("owner_id", claim.OwnerId);
+        return await lease.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not null;
+    }
+
+    private async Task<ProgressCompareAndSetResult> DescribeFencedRefusalAsync(OperationProgressWrite write, CancellationToken cancellationToken)
+    {
+        var leaseLost = write.LeaseFence is { } claim && !await database.ExecuteAsync(
+            (connection, _, token) => HoldsLeaseAsync(new(connection, null), claim, token),
+            StatementRepeat.SafeToRepeat,
+            cancellationToken).ConfigureAwait(false);
+        return leaseLost
+            ? ProgressCompareAndSetResult.LeaseLost
+            : await DescribeRefusalAsync(write.OperationId, cancellationToken).ConfigureAwait(false);
     }
 
     private sealed record SnapshotTransaction(NpgsqlConnection Connection, NpgsqlTransaction? Transaction);
@@ -290,6 +321,7 @@ internal sealed class PostgresUniversalProgressStore(JobStoreDatabase database) 
     private readonly record struct SnapshotWrite(string OperationId, IOperationProgress Progress, TimeSpan Lifetime)
     {
         public ProgressExecutionFence? ExecutionFence { get; init; }
+        public LeaseClaim? LeaseFence { get; init; }
         public StatementRepeat Repeat { get; init; } = StatementRepeat.NotAfterSend;
     }
 }

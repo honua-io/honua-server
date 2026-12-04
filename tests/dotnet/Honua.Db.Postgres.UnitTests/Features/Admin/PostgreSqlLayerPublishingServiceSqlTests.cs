@@ -26,7 +26,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
     [InlineData("pg_catalog")]
     [InlineData("information_schema")]
     [InlineData("unlisted")]
-    public async Task ValidateTableForPublishAsync_NonOperationalSchema_ReturnsNotFoundWithoutIntrospection(string schema)
+    public async Task ValidateTableForPublishAsync_NonOperationalSchema_IsRefusedWithoutIntrospection(string schema)
     {
         var discovery = new Mock<ITableDiscoveryService>(MockBehavior.Strict);
         var service = new PostgreSqlLayerPublishingService(discovery.Object,
@@ -34,7 +34,8 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
         var result = await service.ValidateTableForPublishAsync("not a connection string",
             new TablePublishValidationRequest { Schema = schema, Table = "source" });
         Assert.False(result.IsValid);
-        Assert.Contains(result.Checks, check => check.Code == "source-table" && check.Message.Contains("was not found", StringComparison.Ordinal));
+        Assert.Contains(result.Checks, check => check.Code == "source-table" && check.Message.Contains($"schema '{schema}'", StringComparison.Ordinal)
+            && check.Message.Contains("cannot be published", StringComparison.Ordinal));
         discovery.VerifyNoOtherCalls();
     }
 
