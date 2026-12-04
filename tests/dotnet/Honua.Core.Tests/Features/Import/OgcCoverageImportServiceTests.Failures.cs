@@ -15,7 +15,7 @@ public sealed partial class OgcCoverageImportServiceTests
     [Fact]
     public async Task ImportAsync_EmptyCoverageResponse_IsUnimportableData()
     {
-        var handler = new CountingHandler(() => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) });
+        using var handler = new CountingHandler(() => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) });
         var service = CreateService(handler, new Mock<IRasterImportService>(MockBehavior.Strict).Object);
 
         var record = (await service.ImportAsync(ApplyRequest(timeoutSeconds: 120))).Records.Should().ContainSingle().Subject;
