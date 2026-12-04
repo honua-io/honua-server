@@ -14,7 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
 
-internal sealed class PublishResultTool : IMcpTool, IMcpInputRequiredTool
+internal sealed class PublishResultTool : IMcpApprovedReplayTool, IMcpInputRequiredTool
 {
     public const string ToolName = "honua_publish_result";
 
@@ -61,10 +61,14 @@ internal sealed class PublishResultTool : IMcpTool, IMcpInputRequiredTool
             + "Chain: run honua_execute_plan → poll honua://jobs/{id} until terminal → call honua_publish_result "
             + "with sourceId set to that job id → the returned serviceId + serviceLayerIndex chain straight into "
             + "honua_query_features and honua_render_map. "
-            + "Supported artifact kinds are FeatureLayer and Table (vector/tabular datasets the job materialized "
-            + "into a table); Scalar, Raster, File, Report, Map, and AppBundle artifacts are not publishable and "
-            + "return a structured error. Large artifacts are promoted by reference — the tool publishes the "
-            + "materialized table, never the artifact bytes, so payload size is irrelevant. "
+            + "Supported artifact kinds are FeatureLayer and Table; Scalar, Raster, File, Report, Map, and AppBundle "
+            + "artifacts are not publishable and return a structured error. A result the job wrote to a table is "
+            + "published from that table. A result held in the job record (such as a built-in buffer or overlay) is "
+            + "first loaded into a new server-owned table in the producer's CRS; an agent's call for such a result "
+            + "returns a proposalId (status AwaitingApproval) and nothing is created until one person approves it in "
+            + "Console Approvals — read honua://proposals/{proposalId} until Succeeded, then use its resourceIds "
+            + "serviceName and serviceLayerIndex. The published layer requires sign-in, and a result computed from a "
+            + "layer that not every signed-in user may read is refused. "
             + "Publishing routes through the same operator-approval gate as honua_publish_service: the result is a "
             + "structured operation handle — Completed carries serviceId + serviceLayerIndex + serviceUri + metadataRevision; "
             + "RequiresApproval carries the approval lane to wait on; Queued carries the durable job id; Denied "
@@ -136,6 +140,29 @@ internal sealed class PublishResultTool : IMcpTool, IMcpInputRequiredTool
         }
 
         var artifact = SelectArtifact(package, argument.ArtifactId);
+        if (!IsMaterialized(artifact) && PublishResultMaterializer.IsInlineArtifact(artifact))
+        {
+            var source = new PublishResultSource
+            {
+                JobId = sourceId,
+                ResultPackageId = package.ResultPackageId,
+                Artifact = artifact,
+                ConnectionId = argument.ConnectionId,
+            };
+            var materialized = await MaterializeOnApprovalAsync(httpContext, source, cancellationToken).ConfigureAwait(false);
+            if (materialized is null)
+            {
+                argument.ArtifactId = artifact.ArtifactId;
+                argument.ConnectionId = await PublishResultMaterializer
+                    .ResolveConnectionIdAsync(httpContext.RequestServices, argument.ConnectionId, cancellationToken)
+                    .ConfigureAwait(false);
+                var bound = JsonSerializer.SerializeToElement(argument, McpJsonContext.Default.McpPublishResultArgument);
+                return await ProposeAsync(httpContext, bound, cancellationToken).ConfigureAwait(false);
+            }
+
+            artifact = materialized;
+        }
+
         var (connectionId, schema, table) = RequireMaterializedTable(artifact);
 
         var invoker = httpContext.RequestServices.GetService<IOperationInvoker>();
@@ -153,6 +180,55 @@ internal sealed class PublishResultTool : IMcpTool, IMcpInputRequiredTool
         return ApprovalContinuation.TryRequest(httpContext, handle)
             ?? PublishResponse(handle, sourceId, artifact.ArtifactId);
     }
+
+    // An agent's request to publish a result held in the job record is filed as one proposal;
+    // the table is created and published only when a person approves it.
+    public Task<McpToolsCallResult> ProposeAsync(
+        HttpContext httpContext,
+        JsonElement? arguments,
+        CancellationToken cancellationToken)
+        => McpApprovedToolCall.ProposeAsync(
+            httpContext,
+            new McpToolCallProposal
+            {
+                Tool = this,
+                Arguments = arguments,
+                NextStep = "Read the proposal until it is Succeeded; its resourceIds carry serviceName and serviceLayerIndex "
+                    + "for honua_query_features and honua_render_map.",
+            },
+            cancellationToken);
+
+    // Null means an agent's request that waits for a person's approval; nothing is created yet.
+    private async Task<ArtifactRef?> MaterializeOnApprovalAsync(
+        HttpContext httpContext,
+        PublishResultSource source,
+        CancellationToken cancellationToken)
+    {
+        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
+        var job = await _jobService.GetJobAsync(source.JobId, principal, cancellationToken).ConfigureAwait(false);
+        await PublishResultMaterializer.EnsureAudienceNotWidenedAsync(httpContext, job, cancellationToken).ConfigureAwait(false);
+        if (AgentPrincipal.IsAgent(httpContext) && !McpApprovedToolCall.IsApprovedReplay(httpContext))
+        {
+            return null;
+        }
+
+        var table = await PublishResultMaterializer.MaterializeAsync(httpContext, source, cancellationToken).ConfigureAwait(false);
+        var metadata = new Dictionary<string, string>(source.Artifact.Metadata, StringComparer.Ordinal)
+        {
+            [MetadataKeys.ConnectionId] = table.ConnectionId,
+            [MetadataKeys.Schema] = table.Schema,
+            [MetadataKeys.Table] = table.Table,
+            [MetadataKeys.GeometryColumn] = IngestDatasetTool.ImportedGeometryColumn,
+            [MetadataKeys.PrimaryKey] = IngestDatasetTool.ImportedPrimaryKey,
+            [MetadataKeys.Srid] = table.Srid.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        };
+        return source.Artifact with { Metadata = metadata };
+    }
+
+    private static bool IsMaterialized(ArtifactRef artifact)
+        => TryGetMetadata(artifact, MetadataKeys.ConnectionId, out _)
+            && TryGetMetadata(artifact, MetadataKeys.Schema, out _)
+            && TryGetMetadata(artifact, MetadataKeys.Table, out _);
 
     private static ArtifactRef SelectArtifact(AnalysisResultPackage package, string? artifactId)
     {

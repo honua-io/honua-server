@@ -34,6 +34,27 @@ public static class CatalogConnectionDiscovery
         }
     }
 
+    public static async Task<bool> IsCatalogConnectionAsync(
+        IServiceProvider services,
+        string? connectionString,
+        Guid connectionId,
+        CancellationToken cancellationToken)
+    {
+        var resolver = services.GetService<ISecureConnectionResolver>();
+        var registry = services.GetService<ISecureConnectionRegistry>();
+        var matcher = services.GetService<ICatalogConnectionIdentityMatcher>();
+        if (resolver is null || registry is null || matcher is null || string.IsNullOrWhiteSpace(connectionString))
+        {
+            return false;
+        }
+
+        var connection = await registry.GetConnectionAsync(connectionId, cancellationToken).ConfigureAwait(false);
+        return connection is { IsActive: true }
+            && !string.IsNullOrWhiteSpace(connection.Name)
+            && await new RegistrationScanner(resolver, registry, matcher)
+                .MatchesAsync(connection, connectionString, cancellationToken).ConfigureAwait(false);
+    }
+
     private sealed class RegistrationScanner(
         ISecureConnectionResolver resolver,
         ISecureConnectionRegistry registry,
@@ -63,7 +84,7 @@ public static class CatalogConnectionDiscovery
             return new CatalogConnectionMatch(match, false);
         }
 
-        private async Task<bool> MatchesAsync(DataConnection connection, string connectionString, CancellationToken token)
+        public async Task<bool> MatchesAsync(DataConnection connection, string connectionString, CancellationToken token)
         {
             try
             {

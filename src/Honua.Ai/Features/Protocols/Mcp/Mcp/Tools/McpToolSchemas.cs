@@ -156,6 +156,10 @@ internal static class McpToolSchemas
               "type": "string",
               "description": "Published layer display name; omitted: artifact label."
             },
+            "connectionId": {
+              "type": "string",
+              "description": "Registered connection to the catalog database for a result held in the job record; needed only when more than one is registered."
+            },
             "targetKind": {
               "type": "string",
               "enum": ["published_service", "deployment"],
