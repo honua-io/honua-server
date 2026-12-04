@@ -13,16 +13,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
 {
     private sealed record WidenedField(int LayerId, string FieldName, MetadataV2FieldType Type);
 
-    private async Task FollowWidenedSourceColumnsAsync(
-        string connectionString,
-        IReadOnlyList<MaterializeRefreshMetadata> layers,
-        CancellationToken cancellationToken)
+    private async Task FollowWidenedSourceColumnsAsync(SourceRefresh refresh, CancellationToken cancellationToken)
     {
-        int[] layerIds = [.. layers.Where(static layer => !layer.IsManagedStore).Select(static layer => layer.LayerId)];
-        await using var connection = new NpgsqlConnection(connectionString);
+        await using var connection = new NpgsqlConnection(refresh.ConnectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        var widened = await ReadWidenedFieldsAsync(transaction, layerIds, cancellationToken).ConfigureAwait(false);
+        var widened = await ReadWidenedFieldsAsync(transaction, refresh.SourceLayerIds, cancellationToken).ConfigureAwait(false);
         if (widened.Count == 0)
         {
             return;
@@ -42,8 +38,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
             .ConfigureAwait(false);
-        var snapshot = await RetryMetadataGraphConflictAsync(() => SyncWidenedFieldsIntoV2GraphAsync(
-                widened, sharedMetadataTransaction, cancellationToken))
+        var snapshot = await RetryMetadataGraphConflictAsync(() => SyncLayerFieldsIntoV2GraphAsync(
+                new LayerFieldsChange(
+                    refresh,
+                    widened.Select(static field => field.LayerId).ToHashSet(),
+                    (layerId, fields) => WithWidenedTypes(fields, widened, layerId)),
+                sharedMetadataTransaction,
+                cancellationToken))
             .ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         await NotifyMetadataTransactionCommittedAsync(snapshot, cancellationToken).ConfigureAwait(false);
@@ -83,41 +84,6 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private static bool IsWholeNumber(string publishedType)
         => Enum.TryParse<MetadataV2FieldType>(publishedType, ignoreCase: true, out var type)
            && type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger;
-
-    private async Task<MetadataV2GraphSnapshot?> SyncWidenedFieldsIntoV2GraphAsync(
-        IReadOnlyList<WidenedField> widened,
-        NpgsqlTransaction? sharedMetadataTransaction,
-        CancellationToken cancellationToken)
-    {
-        var snapshot = await LoadExtentWriteBaseAsync(sharedMetadataTransaction, cancellationToken).ConfigureAwait(false);
-        if (snapshot is null)
-        {
-            return null;
-        }
-
-        var graph = snapshot.Graph;
-        var resourceLayers = graph.StorageBindings
-            .Where(binding => binding.StorageLayerId is { } layerId && widened.Any(field => field.LayerId == layerId))
-            .GroupBy(binding => binding.ResourceId, StringComparer.Ordinal)
-            .ToDictionary(group => group.Key, group => group.First().StorageLayerId!.Value, StringComparer.Ordinal);
-        if (resourceLayers.Count == 0)
-        {
-            return null;
-        }
-
-        var updated = graph with
-        {
-            Revision = Math.Max(graph.Revision + 1, 1),
-            GeneratedAt = DateTimeOffset.UtcNow,
-            Resources = [.. graph.Resources.Select(resource => resourceLayers.TryGetValue(resource.Metadata.Id, out var layerId)
-                ? resource with { SchemaFields = WithWidenedTypes(resource.SchemaFields, widened, layerId) }
-                : resource)]
-        };
-        var mutation = await PersistMetadataV2MutationAsync(
-                new MetadataV2GraphChange(graph, updated, snapshot.Etag), sharedMetadataTransaction, cancellationToken)
-            .ConfigureAwait(false);
-        return mutation.PendingCommitSnapshot;
-    }
 
     private static IReadOnlyList<MetadataV2Field> WithWidenedTypes(
         IReadOnlyList<MetadataV2Field> fields, IReadOnlyList<WidenedField> widened, int layerId)

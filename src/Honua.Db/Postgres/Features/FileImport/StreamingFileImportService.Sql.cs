@@ -334,6 +334,8 @@ internal sealed partial class StreamingFileImportService
                         StagingTable = promotion.StagingTable
                     },
                     cancellationToken);
+                await ImportPublishedGeometryGuard.ThrowIfContractChangesAsync(
+                    transaction, ReplacementContract(promotion, previousType), cancellationToken);
                 familyViews = await SwapIntoTargetAsync(transaction, promotion, cancellationToken);
             }
 
@@ -376,6 +378,19 @@ internal sealed partial class StreamingFileImportService
             => ExpectedIdentity ?? throw new InvalidDataException("Import target identity is not available for append.");
     }
 
+    private ImportPublishedGeometryGuard.StagedGeometry ReplacementContract(StagingPromotion promotion, string? liveGeometryType)
+        => new(new(_schemaConfiguration.MetadataSchema, promotion.Schema, promotion.Table), promotion.StagingTable)
+        {
+            LiveGeometryType = liveGeometryType,
+            ReplacementSrid = promotion.StorageSrid
+        };
+
+    private ImportPublishedGeometryGuard.StagedGeometry AppendContract(StagedAppend append, string? liveGeometryType)
+        => new(new(_schemaConfiguration.MetadataSchema, append.Schema, append.LiveTable), append.StagingTable)
+        {
+            LiveGeometryType = liveGeometryType
+        };
+
     private static async Task InsertStagedRowsAsync(
         NpgsqlTransaction transaction, StagedAppend append, CancellationToken cancellationToken)
     {
@@ -399,6 +414,8 @@ internal sealed partial class StreamingFileImportService
                 transaction, new(schemaName, liveTableName, stagingTableName), cancellationToken);
             var previousType = await ReadImportedGeometryTypeAsync(
                 connection, transaction, schemaName, liveTableName, cancellationToken);
+            await ImportPublishedGeometryGuard.ThrowIfContractChangesAsync(
+                transaction, AppendContract(append, previousType), cancellationToken);
             if (previousType is not null)
             {
                 await ClearImportedGeometryTypeAsync(

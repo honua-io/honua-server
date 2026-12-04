@@ -7,6 +7,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Tiles;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
@@ -86,6 +87,8 @@ internal static class TileJsonEndpoints
         var styleUrl = BaseUrlResolver.PreserveToken(context.Request,
             $"{baseUrl}/api/styles/{Uri.EscapeDataString(publication.Metadata.Id)}.json");
 
+        var callerResource = await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource, cancellationToken)
+            .ConfigureAwait(false);
         var title = resource.Metadata.Title ?? resource.Metadata.Name;
         var description = resource.Metadata.Description;
 
@@ -100,7 +103,7 @@ internal static class TileJsonEndpoints
             MaxZoom = maxZoom,
             Bounds = bounds,
             Center = center,
-            VectorLayers = [BuildVectorLayer(resource, title, description, minZoom, maxZoom)],
+            VectorLayers = [BuildVectorLayer(callerResource, title, description, minZoom, maxZoom)],
             Style = styleUrl
         };
 
