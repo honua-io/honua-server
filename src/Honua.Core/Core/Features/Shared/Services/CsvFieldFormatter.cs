@@ -13,7 +13,8 @@ public static class CsvFieldFormatter
             return string.Empty;
         if (value.Length == 0)
             return "\"\"";
-        var field = IsPotentialSpreadsheetFormula(value) ? string.Concat("'", value) : value;
+        var text = OutputText.ForText(value);
+        var field = IsPotentialSpreadsheetFormula(text) ? string.Concat("'", text) : text;
         if (field.AsSpan().IndexOfAny(',', '"', '\n') >= 0 || field.Contains('\r'))
             return string.Concat("\"", field.Replace("\"", "\"\"", StringComparison.Ordinal), "\"");
         return field;

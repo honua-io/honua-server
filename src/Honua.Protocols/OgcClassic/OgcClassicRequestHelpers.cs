@@ -2,10 +2,9 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
-using System.Text;
-using System.Xml;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Services;
 using Honua.Infrastructure.Helpers;
 
 namespace Honua.Protocols.Ogc.Classic;
@@ -158,32 +157,5 @@ internal static class OgcClassicRequestHelpers
 
     // Catalog text is also served as JSON and may contain characters XML 1.0 cannot represent.
     // Normalize only at the XML boundary, preserving valid Unicode (including surrogate pairs).
-    internal static string SanitizeXmlText(string value)
-    {
-        var result = new StringBuilder(value.Length);
-        Span<char> buffer = stackalloc char[2];
-        foreach (var rune in value.EnumerateRunes())
-        {
-            if (rune.IsBmp && !XmlConvert.IsXmlChar((char)rune.Value))
-            {
-                result.Append('\uFFFD');
-            }
-            else
-            {
-                var length = rune.EncodeToUtf16(buffer);
-                result.Append(buffer[..length]);
-            }
-        }
-        return result.ToString();
-    }
-
-    internal static string EscapeXml(string value)
-    {
-        return SanitizeXmlText(value)
-            .Replace("&", "&amp;", StringComparison.Ordinal)
-            .Replace("<", "&lt;", StringComparison.Ordinal)
-            .Replace(">", "&gt;", StringComparison.Ordinal)
-            .Replace("\"", "&quot;", StringComparison.Ordinal)
-            .Replace("'", "&apos;", StringComparison.Ordinal);
-    }
+    internal static string EscapeXml(string value) => OutputText.EscapeXml(value);
 }

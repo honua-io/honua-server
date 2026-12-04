@@ -1282,7 +1282,7 @@ internal sealed partial class Wfs20Handler
 
         return geometryGml.Replace(
             $"srsName=\"{FormatCrs(SpatialReference.WGS84.Wkid)}\"",
-            $"srsName=\"{System.Security.SecurityElement.Escape(
+            $"srsName=\"{OutputText.EscapeXml(
                 IsCrs84Request(requestedSrsName) ? requestedSrsName : Crs84Urn)}\"",
             StringComparison.Ordinal);
     }
@@ -1636,7 +1636,7 @@ internal sealed partial class Wfs20Handler
     internal static string WriteXmlDocument(Action<XmlWriter> writeAction)
     {
         using var stream = new MemoryStream();
-        using var writer = XmlWriter.Create(stream, CreateXmlDocumentSettings());
+        using var writer = OutputXmlWriter.Open(stream, CreateXmlDocumentSettings());
         writeAction(writer);
         writer.Flush();
         return Encoding.UTF8.GetString(stream.ToArray());
@@ -1649,7 +1649,7 @@ internal sealed partial class Wfs20Handler
         var buffer = new PooledByteBuffer();
         try
         {
-            using (var writer = XmlWriter.Create(buffer, CreateXmlDocumentSettings()))
+            using (var writer = OutputXmlWriter.Open(buffer, CreateXmlDocumentSettings()))
             {
                 writeAction(writer);
                 writer.Flush();
