@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
@@ -35,9 +34,10 @@ public sealed class CandidateODataDeltaCertificationTests
     {
         var imageReference = Environment.GetEnvironmentVariable(CandidateImageEnvVar);
         Skip.If(string.IsNullOrWhiteSpace(imageReference), $"Set {CandidateImageEnvVar} to run the exact-candidate OData delta lane.");
-        Skip.IfNot(await Docker.IsAvailableAsync(), "Docker is not available for the exact-candidate OData delta lane.");
+        Skip.IfNot(await CandidateDocker.IsAvailableAsync(), "Docker is not available for the exact-candidate OData delta lane.");
 
-        var image = await Docker.ResolveImageAsync(imageReference!);
+        var candidate = await CandidateDocker.ResolveImageAsync(imageReference!);
+        var image = new ImageIdentity(candidate.Reference, candidate.Id, candidate.RepoDigests);
         await using var env = await CandidateODataEnvironment.StartAsync(image, _output);
 
         var state = new Dictionary<long, string>();
@@ -268,10 +268,10 @@ public sealed class CandidateODataDeltaCertificationTests
             var postgresContainerName = $"honua-cod-pg-{suffix}";
             var candidateContainerName = $"honua-cod-server-{suffix}";
 
-            await Docker.RunCheckedAsync(["network", "create", networkName]);
+            await CandidateDocker.RunCheckedAsync(["network", "create", networkName]);
             try
             {
-                await Docker.RunCheckedAsync(
+                await CandidateDocker.RunCheckedAsync(
                 [
                     "run", "-d", "--name", postgresContainerName, "--network", networkName,
                     "-p", "127.0.0.1:0:5432",
@@ -279,7 +279,7 @@ public sealed class CandidateODataDeltaCertificationTests
                     PostgresImage
                 ]);
                 await WaitForPgReadyAsync(postgresContainerName);
-                var hostPort = await Docker.MappedHostPortAsync(postgresContainerName, 5432);
+                var hostPort = await CandidateDocker.MappedHostPortAsync(postgresContainerName, 5432);
                 var postgresConnectionStringFromHost =
                     $"Host=127.0.0.1;Port={hostPort.ToString(CultureInfo.InvariantCulture)};Database=honua;Username=honua;Password={DatabasePassword}";
 
@@ -294,7 +294,7 @@ public sealed class CandidateODataDeltaCertificationTests
                 // against the live database, which the running candidate resolves on its very next
                 // request with no restart or cache-invalidation race.
                 var candidateHostPort = LoopbackTcpPort.GetFree();
-                await Docker.RunCheckedAsync(
+                await CandidateDocker.RunCheckedAsync(
                 [
                     "run", "-d", "--name", candidateContainerName, "--network", networkName,
                     "-p", $"127.0.0.1:{candidateHostPort.ToString(CultureInfo.InvariantCulture)}:{CandidateContainerPort.ToString(CultureInfo.InvariantCulture)}",
@@ -325,9 +325,9 @@ public sealed class CandidateODataDeltaCertificationTests
             }
             catch
             {
-                await Docker.RunAsync(["rm", "-f", candidateContainerName]);
-                await Docker.RunAsync(["rm", "-f", postgresContainerName]);
-                await Docker.RunAsync(["network", "rm", networkName]);
+                await CandidateDocker.RunAsync(["rm", "-f", candidateContainerName]);
+                await CandidateDocker.RunAsync(["rm", "-f", postgresContainerName]);
+                await CandidateDocker.RunAsync(["network", "rm", networkName]);
                 throw;
             }
         }
@@ -391,7 +391,7 @@ public sealed class CandidateODataDeltaCertificationTests
         public async Task RestartCandidateAsync()
         {
             _output.WriteLine($"Restarting the candidate container '{_candidateContainerName}'.");
-            await Docker.RunCheckedAsync(["restart", _candidateContainerName]);
+            await CandidateDocker.RunCheckedAsync(["restart", _candidateContainerName]);
             await WaitForCandidateReadyAsync();
         }
 
@@ -447,7 +447,7 @@ public sealed class CandidateODataDeltaCertificationTests
                 // pg_isready over TCP, not the default local socket: the image's init phase answers
                 // on the unix socket before the final server the harness connects to is listening,
                 // and the container restarts once after initdb.
-                var (exitCode, _, _) = await Docker.RunAsync(["exec", containerName, "pg_isready", "-h", "127.0.0.1", "-U", "honua", "-d", "honua"]);
+                var (exitCode, _, _) = await CandidateDocker.RunAsync(["exec", containerName, "pg_isready", "-h", "127.0.0.1", "-U", "honua", "-d", "honua"]);
                 if (exitCode == 0)
                 {
                     return;
@@ -515,9 +515,9 @@ public sealed class CandidateODataDeltaCertificationTests
         public async ValueTask DisposeAsync()
         {
             HttpClient.Dispose();
-            await Docker.RunAsync(["rm", "-f", _candidateContainerName]);
-            await Docker.RunAsync(["rm", "-f", _postgresContainerName]);
-            await Docker.RunAsync(["network", "rm", _networkName]);
+            await CandidateDocker.RunAsync(["rm", "-f", _candidateContainerName]);
+            await CandidateDocker.RunAsync(["rm", "-f", _postgresContainerName]);
+            await CandidateDocker.RunAsync(["network", "rm", _networkName]);
         }
     }
 
@@ -541,95 +541,4 @@ public sealed class CandidateODataDeltaCertificationTests
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         WriteIndented = true
     };
-
-    private static class Docker
-    {
-        public static async Task<bool> IsAvailableAsync()
-        {
-            try
-            {
-                var (exitCode, _, _) = await RunAsync(["version", "--format", "{{.Server.Version}}"]);
-                return exitCode == 0;
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                return false;
-            }
-        }
-
-        public static async Task<ImageIdentity> ResolveImageAsync(string reference)
-        {
-            var (exitCode, stdout, _) = await RunAsync(["image", "inspect", "-f", "{{.Id}}|{{join .RepoDigests \",\"}}", reference]);
-            if (exitCode != 0)
-            {
-                await RunCheckedAsync(["pull", "-q", reference]);
-                (exitCode, stdout, _) = await RunAsync(["image", "inspect", "-f", "{{.Id}}|{{join .RepoDigests \",\"}}", reference]);
-            }
-
-            exitCode.Should().Be(0, $"image '{reference}' must be resolvable to an immutable id");
-            var parts = stdout.Trim().Split('|');
-            return new ImageIdentity(
-                reference,
-                parts[0],
-                parts.Length > 1 ? parts[1].Split(',', StringSplitOptions.RemoveEmptyEntries) : []);
-        }
-
-        public static async Task<int> MappedHostPortAsync(string containerName, int containerPort)
-        {
-            var (exitCode, stdout, stderr) = await RunAsync(["port", containerName, containerPort.ToString(CultureInfo.InvariantCulture)]);
-            exitCode.Should().Be(0, $"container '{containerName}' must publish port {containerPort.ToString(CultureInfo.InvariantCulture)}: {stderr}");
-            var mapping = stdout.Trim().Split('\n')[0];
-            var port = mapping[(mapping.LastIndexOf(':') + 1)..];
-            return int.Parse(port, CultureInfo.InvariantCulture);
-        }
-
-        public static async Task RunCheckedAsync(IReadOnlyList<string> arguments)
-        {
-            var (exitCode, _, stderr) = await RunAsync(arguments);
-            if (exitCode != 0)
-            {
-                throw new InvalidOperationException($"docker {arguments[0]} failed (exit {exitCode.ToString(CultureInfo.InvariantCulture)}): {stderr.Trim()}");
-            }
-        }
-
-        public static async Task<(int ExitCode, string StandardOutput, string StandardError)> RunAsync(IReadOnlyList<string> arguments)
-        {
-            var startInfo = new ProcessStartInfo
-            {
-                FileName = "docker",
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            foreach (var argument in arguments)
-            {
-                startInfo.ArgumentList.Add(argument);
-            }
-
-            using var process = new Process { StartInfo = startInfo };
-            var stdout = new StringBuilder();
-            var stderr = new StringBuilder();
-            process.OutputDataReceived += (_, e) =>
-            {
-                if (e.Data is not null)
-                {
-                    stdout.AppendLine(e.Data);
-                }
-            };
-            process.ErrorDataReceived += (_, e) =>
-            {
-                if (e.Data is not null)
-                {
-                    stderr.AppendLine(e.Data);
-                }
-            };
-
-            process.Start();
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
-            await process.WaitForExitAsync();
-            return (process.ExitCode, stdout.ToString(), stderr.ToString());
-        }
-    }
 }

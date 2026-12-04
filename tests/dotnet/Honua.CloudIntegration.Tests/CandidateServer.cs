@@ -13,6 +13,15 @@ namespace Honua.CloudIntegration.Tests;
 
 internal sealed record CandidateImageIdentity(string Reference, string Id, IReadOnlyList<string> RepoDigests, string Revision, string Compilation);
 
+internal sealed record CandidateContainerNames(string Network, string Server, string Postgres)
+{
+    public static CandidateContainerNames Create()
+    {
+        var network = $"honua-mk-{Guid.NewGuid().ToString("N")[..8]}";
+        return new CandidateContainerNames(network, $"{network}-server", $"{network}-pg");
+    }
+}
+
 internal sealed class CandidateServer : IAsyncDisposable
 {
     internal const string BootstrapPassword = "Managed-Key-4571!bootstrap";
@@ -28,56 +37,29 @@ internal sealed class CandidateServer : IAsyncDisposable
     private const string PostgresImage = "postgis/postgis:18-3.6";
     internal const string DatabasePassword = "managed-key-4571";
 
-    private readonly string _network;
-    private readonly string _serverName;
-    private readonly string[] _containers;
+    private readonly CandidateContainerNames _names;
+    private readonly int _port;
 
-    private CandidateServer(string network, string serverName, string[] containers, int port)
+    private CandidateServer(CandidateContainerNames names, int port)
     {
-        _network = network;
-        _serverName = serverName;
-        _containers = containers;
+        _names = names;
+        _port = port;
         BaseUrl = $"http://127.0.0.1:{port.ToString(CultureInfo.InvariantCulture)}";
     }
 
     public string BaseUrl { get; }
 
-    public string DatabaseHost => _containers[1];
+    public string DatabaseHost => _names.Postgres;
 
     public static async Task<CandidateServer> StartAsync(CandidateImageIdentity image, ITestOutputHelper output)
     {
-        var suffix = Guid.NewGuid().ToString("N")[..8];
-        var network = $"honua-mk-{suffix}";
-        var postgres = $"{network}-pg";
-        var serverName = $"{network}-server";
-        var port = LoopbackTcpPort.GetFree();
-        var server = new CandidateServer(network, serverName, [serverName, postgres], port);
+        var server = new CandidateServer(CandidateContainerNames.Create(), LoopbackTcpPort.GetFree());
         try
         {
-            await CandidateDocker.RunCheckedAsync(["network", "create", network]);
-            await CandidateDocker.RunCheckedAsync(
-            [
-                "run", "-d", "--name", postgres, "--network", network,
-                "-e", "POSTGRES_USER=honua", "-e", $"POSTGRES_PASSWORD={DatabasePassword}", "-e", "POSTGRES_DB=honua",
-                PostgresImage
-            ]);
-            await WaitForPostgresAsync(postgres);
-
-            await CandidateDocker.RunCheckedAsync(
-            [
-                "run", "-d", "--name", serverName, "--network", network,
-                "-p", $"127.0.0.1:{port.ToString(CultureInfo.InvariantCulture)}:8080",
-                "-e", $"ASPNETCORE_ENVIRONMENT={Environment}",
-                "-e", $"ConnectionStrings__DefaultConnection=Host={postgres};Database=honua;Username=honua;Password={DatabasePassword}",
-                "-e", $"HONUA_ADMIN_PASSWORD={BootstrapPassword}",
-                "-e", KeyRingSecretSetting,
-                "-e", DeniedRequestsAllowedBeforeLockout,
-                "-e", "HostValidation__AllowedHosts__0=127.0.0.1",
-                "-e", "HostValidation__AllowedHosts__1=localhost",
-                "-e", "Security__ConnectionEncryption__MasterKey=managed-key-4571-master-key-0123456789abcdef",
-                "-e", "Security__ConnectionEncryption__Salt=bWFuYWdlZC1rZXktNDU3MS1zYWx0",
-                image.Reference
-            ]);
+            await CandidateDocker.RunCheckedAsync(["network", "create", server._names.Network]);
+            await CandidateDocker.RunCheckedAsync(server.PostgresRunArguments());
+            await WaitForPostgresAsync(server._names.Postgres);
+            await CandidateDocker.RunCheckedAsync(server.ServerRunArguments(image));
             await server.WaitForReadyAsync();
             output.WriteLine($"Candidate {image.Reference} ({image.Id}, revision {image.Revision}) ready at {server.BaseUrl}.");
             return server;
@@ -92,7 +74,7 @@ internal sealed class CandidateServer : IAsyncDisposable
 
     public async Task RestartAsync()
     {
-        await CandidateDocker.RunCheckedAsync(["restart", _serverName]);
+        await CandidateDocker.RunCheckedAsync(["restart", _names.Server]);
         await WaitForReadyAsync();
     }
 
@@ -110,13 +92,42 @@ internal sealed class CandidateServer : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await CandidateDocker.RunAsync(["rm", "-f", .. _containers]);
-        await CandidateDocker.RunAsync(["network", "rm", _network]);
+        await CandidateDocker.RunAsync(["rm", "-f", _names.Server, _names.Postgres]);
+        await CandidateDocker.RunAsync(["network", "rm", _names.Network]);
     }
 
+    private string[] PostgresRunArguments() =>
+    [
+        "run", "-d", "--name", _names.Postgres, "--network", _names.Network,
+        "-e", "POSTGRES_USER=honua", "-e", $"POSTGRES_PASSWORD={DatabasePassword}", "-e", "POSTGRES_DB=honua",
+        PostgresImage
+    ];
+
+    private string[] ServerRunArguments(CandidateImageIdentity image) =>
+    [
+        "run", "-d", "--name", _names.Server, "--network", _names.Network,
+        "-p", $"127.0.0.1:{_port.ToString(CultureInfo.InvariantCulture)}:8080",
+        "-e", $"ASPNETCORE_ENVIRONMENT={Environment}",
+        "-e", $"ConnectionStrings__DefaultConnection=Host={_names.Postgres};Database=honua;Username=honua;Password={DatabasePassword}",
+        "-e", $"HONUA_ADMIN_PASSWORD={BootstrapPassword}",
+        "-e", KeyRingSecretSetting,
+        "-e", DeniedRequestsAllowedBeforeLockout,
+        "-e", "HostValidation__AllowedHosts__0=127.0.0.1",
+        "-e", "HostValidation__AllowedHosts__1=localhost",
+        "-e", "Security__ConnectionEncryption__MasterKey=managed-key-4571-master-key-0123456789abcdef",
+        "-e", "Security__ConnectionEncryption__Salt=bWFuYWdlZC1rZXktNDU3MS1zYWx0",
+        image.Reference
+    ];
+
+    // A failed `docker logs` must fail the caller: an empty or error-only log would hide what it is searched for.
     private async Task<string> LogsAsync()
     {
-        var (_, stdout, stderr) = await CandidateDocker.RunAsync(["logs", _serverName]);
+        var (exitCode, stdout, stderr) = await CandidateDocker.RunAsync(["logs", _names.Server]);
+        if (exitCode != 0)
+        {
+            throw new InvalidOperationException($"docker logs {_names.Server} failed (exit {exitCode.ToString(CultureInfo.InvariantCulture)}): {stderr.Trim()}");
+        }
+
         return stdout + stderr;
     }
 
@@ -142,7 +153,7 @@ internal sealed class CandidateServer : IAsyncDisposable
             await Task.Delay(TimeSpan.FromSeconds(1));
         }
 
-        throw new TimeoutException($"Candidate server '{_serverName}' did not become ready: {await LogsAsync()}");
+        throw new TimeoutException($"Candidate server '{_names.Server}' did not become ready: {await LogsAsync()}");
     }
 
     private static async Task WaitForPostgresAsync(string name)
@@ -173,19 +184,32 @@ internal sealed class CandidateServer : IAsyncDisposable
 
 internal static class CandidateDocker
 {
+    private const string ImageFormat =
+        "{{.Id}}|{{join .RepoDigests \",\"}}|{{index .Config.Labels \"org.opencontainers.image.revision\"}}|{{index .Config.Labels \"honua.runtime.compilation\"}}";
+
+    public static async Task<bool> IsAvailableAsync()
+        => (await RunAsync(["version", "--format", "{{.Server.Version}}"])).ExitCode == 0;
+
     public static async Task<CandidateImageIdentity> ResolveImageAsync(string reference)
     {
-        const string Format = "{{.Id}}|{{join .RepoDigests \",\"}}|{{index .Config.Labels \"org.opencontainers.image.revision\"}}|{{index .Config.Labels \"honua.runtime.compilation\"}}";
-        var (exitCode, stdout, _) = await RunAsync(["image", "inspect", "-f", Format, reference]);
+        var (exitCode, stdout, _) = await RunAsync(["image", "inspect", "-f", ImageFormat, reference]);
         if (exitCode != 0)
         {
             await RunCheckedAsync(["pull", "-q", reference]);
-            (exitCode, stdout, _) = await RunAsync(["image", "inspect", "-f", Format, reference]);
+            (exitCode, stdout, _) = await RunAsync(["image", "inspect", "-f", ImageFormat, reference]);
         }
 
         exitCode.Should().Be(0, $"image '{reference}' must resolve to an immutable id");
         var parts = stdout.Trim().Split('|');
         return new CandidateImageIdentity(reference, parts[0], parts[1].Split(',', StringSplitOptions.RemoveEmptyEntries), parts[2], parts[3]);
+    }
+
+    public static async Task<int> MappedHostPortAsync(string containerName, int containerPort)
+    {
+        var (exitCode, stdout, stderr) = await RunAsync(["port", containerName, containerPort.ToString(CultureInfo.InvariantCulture)]);
+        exitCode.Should().Be(0, $"container '{containerName}' must publish port {containerPort.ToString(CultureInfo.InvariantCulture)}: {stderr}");
+        var mapping = stdout.Trim().Split('\n')[0];
+        return int.Parse(mapping[(mapping.LastIndexOf(':') + 1)..], CultureInfo.InvariantCulture);
     }
 
     public static async Task RunCheckedAsync(IReadOnlyList<string> arguments)
@@ -198,6 +222,28 @@ internal static class CandidateDocker
     }
 
     public static async Task<(int ExitCode, string StandardOutput, string StandardError)> RunAsync(IReadOnlyList<string> arguments)
+    {
+        using var process = new Process { StartInfo = StartInfoFor(arguments) };
+        var stdout = new StringBuilder();
+        var stderr = new StringBuilder();
+        process.OutputDataReceived += (_, e) => AppendLine(stdout, e.Data);
+        process.ErrorDataReceived += (_, e) => AppendLine(stderr, e.Data);
+        try
+        {
+            process.Start();
+        }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            return (-1, string.Empty, ex.Message);
+        }
+
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        await process.WaitForExitAsync();
+        return (process.ExitCode, stdout.ToString(), stderr.ToString());
+    }
+
+    private static ProcessStartInfo StartInfoFor(IReadOnlyList<string> arguments)
     {
         var startInfo = new ProcessStartInfo
         {
@@ -212,36 +258,14 @@ internal static class CandidateDocker
             startInfo.ArgumentList.Add(argument);
         }
 
-        using var process = new Process { StartInfo = startInfo };
-        var stdout = new StringBuilder();
-        var stderr = new StringBuilder();
-        process.OutputDataReceived += (_, e) =>
-        {
-            if (e.Data is not null)
-            {
-                stdout.AppendLine(e.Data);
-            }
-        };
-        process.ErrorDataReceived += (_, e) =>
-        {
-            if (e.Data is not null)
-            {
-                stderr.AppendLine(e.Data);
-            }
-        };
+        return startInfo;
+    }
 
-        try
+    private static void AppendLine(StringBuilder buffer, string? line)
+    {
+        if (line is not null)
         {
-            process.Start();
+            buffer.AppendLine(line);
         }
-        catch (System.ComponentModel.Win32Exception ex)
-        {
-            return (-1, string.Empty, ex.Message);
-        }
-
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-        await process.WaitForExitAsync();
-        return (process.ExitCode, stdout.ToString(), stderr.ToString());
     }
 }

@@ -1,10 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Diagnostics;
 using System.Globalization;
 using System.Net;
-using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Xunit;
@@ -70,9 +68,9 @@ public sealed class CandidateOgcCoveragesDiscoveryCertificationTests
     {
         var candidateReference = Environment.GetEnvironmentVariable(CandidateImageEnvVar);
         Skip.If(string.IsNullOrWhiteSpace(candidateReference), $"Set {CandidateImageEnvVar} to run the exact-candidate coverages discovery replay.");
-        Skip.IfNot((await Docker.RunAsync(["version", "--format", "{{.Server.Version}}"])).ExitCode == 0, "Docker is not available.");
+        Skip.IfNot((await CandidateDocker.RunAsync(["version", "--format", "{{.Server.Version}}"])).ExitCode == 0, "Docker is not available.");
 
-        var image = await Docker.ResolveImageAsync(candidateReference!);
+        var image = await CandidateDocker.ResolveImageAsync(candidateReference!);
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var network = $"honua-cov4564-{suffix}";
         var postgres = $"{network}-pg";
@@ -83,8 +81,8 @@ public sealed class CandidateOgcCoveragesDiscoveryCertificationTests
 
         try
         {
-            await Docker.RunCheckedAsync(["network", "create", network]);
-            await Docker.RunCheckedAsync(
+            await CandidateDocker.RunCheckedAsync(["network", "create", network]);
+            await CandidateDocker.RunCheckedAsync(
             [
                 "run", "-d", "--name", postgres, "--network", network,
                 "-e", "POSTGRES_USER=postgres", "-e", $"POSTGRES_PASSWORD={DatabasePassword}", "-e", "POSTGRES_DB=honua",
@@ -98,7 +96,7 @@ public sealed class CandidateOgcCoveragesDiscoveryCertificationTests
                 "CREATE EXTENSION IF NOT EXISTS postgis; CREATE EXTENSION IF NOT EXISTS postgis_raster; " +
                 "CREATE EXTENSION IF NOT EXISTS unaccent; CREATE EXTENSION IF NOT EXISTS pgcrypto;");
 
-            await Docker.RunCheckedAsync(
+            await CandidateDocker.RunCheckedAsync(
             [
                 "run", "-d", "--name", server, "--network", network,
                 "-p", $"127.0.0.1:{port.ToString(CultureInfo.InvariantCulture)}:{ReplicaContainerPort.ToString(CultureInfo.InvariantCulture)}",
@@ -131,7 +129,7 @@ public sealed class CandidateOgcCoveragesDiscoveryCertificationTests
                     "FROM honua.metadata_v2_current c JOIN honua.metadata_v2_snapshots s USING (environment, revision)"))
                 .Should().Be("0", "only an empty boot-time activation may be replaced by the V1 catalog compilation");
             await PsqlAsync(postgres, "DELETE FROM honua.metadata_v2_current; DELETE FROM honua.metadata_v2_snapshots;");
-            await Docker.RunCheckedAsync(["restart", server]);
+            await CandidateDocker.RunCheckedAsync(["restart", server]);
             (await WaitForReadyAsync(anonymous, baseUrl)).Should().BeTrue("the candidate must restart ready over the seeded catalog");
             (await PsqlScalarAsync(postgres, "SELECT count(*) FROM honua.metadata_v2_current"))
                 .Should().Be("0", "the served graph is the server's compilation of the V1 catalog, not an activated snapshot");
@@ -187,16 +185,16 @@ public sealed class CandidateOgcCoveragesDiscoveryCertificationTests
         {
             if (!passed)
             {
-                var (_, logs, errors) = await Docker.RunAsync(["logs", "--tail", "60", server]);
+                var (_, logs, errors) = await CandidateDocker.RunAsync(["logs", "--tail", "60", server]);
                 _output.WriteLine(logs + errors);
             }
 
             foreach (var container in new[] { server, postgres })
             {
-                await Docker.RunAsync(["rm", "-f", container]);
+                await CandidateDocker.RunAsync(["rm", "-f", container]);
             }
 
-            await Docker.RunAsync(["network", "rm", network]);
+            await CandidateDocker.RunAsync(["network", "rm", network]);
         }
     }
 
@@ -268,7 +266,7 @@ public sealed class CandidateOgcCoveragesDiscoveryCertificationTests
         while (DateTimeOffset.UtcNow < deadline)
         {
             // pg_isready over TCP: the image's init phase answers on the unix socket before the final server.
-            var (exitCode, _, _) = await Docker.RunAsync(["exec", name, "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "honua"]);
+            var (exitCode, _, _) = await CandidateDocker.RunAsync(["exec", name, "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "honua"]);
             if (exitCode == 0)
             {
                 return;
@@ -281,18 +279,18 @@ public sealed class CandidateOgcCoveragesDiscoveryCertificationTests
     }
 
     private static Task PsqlAsync(string container, string sql)
-        => Docker.RunCheckedAsync(["exec", container, "psql", "-h", "127.0.0.1", "-U", "postgres", "-d", "honua", "-v", "ON_ERROR_STOP=1", "-q", "-c", sql]);
+        => CandidateDocker.RunCheckedAsync(["exec", container, "psql", "-h", "127.0.0.1", "-U", "postgres", "-d", "honua", "-v", "ON_ERROR_STOP=1", "-q", "-c", sql]);
 
     private static async Task<string> PsqlScalarAsync(string container, string sql)
     {
-        var (exitCode, stdout, stderr) = await Docker.RunAsync(
+        var (exitCode, stdout, stderr) = await CandidateDocker.RunAsync(
             ["exec", container, "psql", "-h", "127.0.0.1", "-U", "postgres", "-d", "honua", "-v", "ON_ERROR_STOP=1", "-tA", "-c", sql]);
         exitCode.Should().Be(0, stderr);
         return stdout.Trim();
     }
 
     private async Task WriteReceiptAsync(
-        ImageIdentity image,
+        CandidateImageIdentity image,
         string[] anonymousIds,
         string[] adminIds,
         IReadOnlyDictionary<string, int> accessChecks)
@@ -322,78 +320,5 @@ public sealed class CandidateOgcCoveragesDiscoveryCertificationTests
 
         Directory.CreateDirectory(directory);
         await File.WriteAllTextAsync(Path.Join(directory, "ogc-coverages-discovery-identity.json"), receipt);
-    }
-
-    private sealed record ImageIdentity(string Reference, string Id, IReadOnlyList<string> RepoDigests, string Revision);
-
-    private static class Docker
-    {
-        public static async Task<ImageIdentity> ResolveImageAsync(string reference)
-        {
-            const string Format = "{{.Id}}|{{join .RepoDigests \",\"}}|{{index .Config.Labels \"org.opencontainers.image.revision\"}}";
-            var (exitCode, stdout, _) = await RunAsync(["image", "inspect", "-f", Format, reference]);
-            if (exitCode != 0)
-            {
-                await RunCheckedAsync(["pull", "-q", reference]);
-                (exitCode, stdout, _) = await RunAsync(["image", "inspect", "-f", Format, reference]);
-            }
-
-            exitCode.Should().Be(0, $"image '{reference}' must be resolvable to an immutable id");
-            var parts = stdout.Trim().Split('|');
-            return new ImageIdentity(
-                reference,
-                parts[0],
-                parts.Length > 1 ? parts[1].Split(',', StringSplitOptions.RemoveEmptyEntries) : [],
-                parts.Length > 2 ? parts[2] : string.Empty);
-        }
-
-        public static async Task RunCheckedAsync(IReadOnlyList<string> arguments)
-        {
-            var (exitCode, _, stderr) = await RunAsync(arguments);
-            if (exitCode != 0)
-            {
-                throw new InvalidOperationException($"docker {arguments[0]} failed (exit {exitCode.ToString(CultureInfo.InvariantCulture)}): {stderr.Trim()}");
-            }
-        }
-
-        public static async Task<(int ExitCode, string StandardOutput, string StandardError)> RunAsync(IReadOnlyList<string> arguments)
-        {
-            var startInfo = new ProcessStartInfo
-            {
-                FileName = "docker",
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            foreach (var argument in arguments)
-            {
-                startInfo.ArgumentList.Add(argument);
-            }
-
-            using var process = new Process { StartInfo = startInfo };
-            var stdout = new StringBuilder();
-            var stderr = new StringBuilder();
-            process.OutputDataReceived += (_, e) =>
-            {
-                if (e.Data is not null)
-                {
-                    stdout.AppendLine(e.Data);
-                }
-            };
-            process.ErrorDataReceived += (_, e) =>
-            {
-                if (e.Data is not null)
-                {
-                    stderr.AppendLine(e.Data);
-                }
-            };
-
-            process.Start();
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
-            await process.WaitForExitAsync();
-            return (process.ExitCode, stdout.ToString(), stderr.ToString());
-        }
     }
 }

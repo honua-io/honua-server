@@ -47,8 +47,9 @@ public sealed class AotSuppressionAuditTests
     public void ShippedProjects_NoWarn_SuppressesNoTrimOrAotCode()
     {
         var suppressing = Directory.EnumerateFiles(RepositoryPaths.Resolve("src"), "*.csproj", SearchOption.AllDirectories)
-            .Where(path => (GetPropertyValue(XDocument.Load(path), "NoWarn") ?? string.Empty)
-                .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(path => XDocument.Load(path).Descendants()
+                .Where(element => element.Name.LocalName == "NoWarn")
+                .SelectMany(element => element.Value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 .Any(code => code.StartsWith("IL2", StringComparison.OrdinalIgnoreCase)
                     || code.StartsWith("IL3", StringComparison.OrdinalIgnoreCase)))
             .Select(path => Path.GetRelativePath(RepositoryPaths.Resolve("src"), path));

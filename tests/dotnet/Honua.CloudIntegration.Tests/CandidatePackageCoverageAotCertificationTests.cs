@@ -27,6 +27,7 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
         "AQMAAAABAAAABQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAkQAAAAAAAAAAAAAAAAAAAJEAAAAAAAAAkQAAAAAAAAAAAAAAAAAAAJEAAAAAAAAAAAAAAAAAAAAAA";
     private const string ConsolePath = "/api/v1/console";
     private static readonly TimeSpan JobDeadline = TimeSpan.FromMinutes(4);
+    private static readonly string FixturePath = Path.Join(AppContext.BaseDirectory, "TestData", "independent-v1.0.parquet");
 
     [SkippableFact]
     public async Task NativeOnlyPaths_OnProductionNativeAotCandidate_ImportExportEncodeAndMeasure()
@@ -43,8 +44,8 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
         await RecordAsync(failures, "geoparquet-import-and-export", () => ImportThenExportGeoParquetAsync(api, server));
         await RecordAsync(failures, "geoprocessing-geojson-output", () => ConvertPointToGeoJsonAsync(api));
         await RecordAsync(failures, "workflow-geometry-binding", () => RunWiredWorkflowAsync(api, server));
-        await RecordAsync(failures, "planar-measures-projected", () => MeasurePlanarAsync(api, "3857"));
-        await RecordAsync(failures, "planar-measures-geographic", () => MeasurePlanarAsync(api, "4326"));
+        await RecordAsync(failures, "planar-measures-projected", () => MeasurePlanarAsync(api, PlanarExpectation.ProjectedMeters));
+        await RecordAsync(failures, "planar-measures-geographic", () => MeasurePlanarAsync(api, PlanarExpectation.GeographicDegrees));
 
         var reflectionFailures = await server.CountLogOccurrencesAsync(ReflectionDisabledMessage);
         image.Compilation.Should().Be("native-aot", "only a native image proves the trimmed package paths");
@@ -74,14 +75,21 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
         var (status, bytes) = await api.GetBytesAsync(
             $"/api/v1/admin/services/{layer.ServiceName}/layers/{layer.LayerIndex}/export?format=geoparquet");
         status.Should().Be(HttpStatusCode.OK, Encoding.UTF8.GetString(bytes.AsSpan(0, Math.Min(bytes.Length, 2000))));
-        bytes.Length.Should().BeGreaterThan(8);
-        Encoding.ASCII.GetString(bytes, 0, 4).Should().Be("PAR1", "a GeoParquet export starts with the Parquet magic");
-        Encoding.ASCII.GetString(bytes, bytes.Length - 4, 4).Should().Be("PAR1", "a complete Parquet file ends with the magic");
+        var fixtureRows = await ParquetRowCountAsync(await File.ReadAllBytesAsync(FixturePath));
+        fixtureRows.Should().BePositive();
+        (await ParquetRowCountAsync(bytes)).Should().Be(fixtureRows, "the export must carry every imported row");
+    }
+
+    private static async Task<long> ParquetRowCountAsync(byte[] file)
+    {
+        using var stream = new MemoryStream(file);
+        using var reader = await Parquet.ParquetReader.CreateAsync(stream);
+        return reader.Metadata!.NumRows;
     }
 
     private static async Task<(string Schema, string Table)> ImportGeoParquetAsync(AdminApi api)
     {
-        var fixture = await File.ReadAllBytesAsync(Path.Join(AppContext.BaseDirectory, "TestData", "independent-v1.0.parquet"));
+        var fixture = await File.ReadAllBytesAsync(FixturePath);
         using var upload = new MultipartFormDataContent();
         using var file = new ByteArrayContent(fixture);
         using var tableName = new StringContent("aot_smoke_geoparquet");
@@ -93,7 +101,7 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
         upload.Add(targetSrid, "TargetSrid");
         upload.Add(overwrite, "OverwriteExisting");
 
-        var body = await api.ExpectAsync(HttpMethod.Post, "/api/v1/admin/import/upload", upload, HttpStatusCode.OK);
+        var body = await api.PostAsync("/api/v1/admin/import/upload", upload, HttpStatusCode.OK);
         var result = JsonNode.Parse(body)!;
         result["success"]!.GetValue<bool>().Should().BeTrue(body);
         result["featureCount"]!.GetValue<int>().Should().Be(1, body);
@@ -113,14 +121,14 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
             ["sslRequired"] = false,
             ["sslMode"] = "Disable"
         };
-        var body = await api.ExpectAsync(HttpMethod.Post, "/api/v1/admin/connections", AdminApi.Json(request), HttpStatusCode.Created);
+        var body = await api.PostAsync("/api/v1/admin/connections", AdminApi.Json(request), HttpStatusCode.Created);
         return FindString(JsonNode.Parse(body)!, "connectionId") ?? throw new InvalidOperationException($"No connectionId in {body}");
     }
 
     private static async Task<(string ServiceName, int LayerIndex)> PublishImportedTableAsync(
         AdminApi api, string connectionId, (string Schema, string Table) imported)
     {
-        var tables = JsonNode.Parse(await api.ExpectAsync(HttpMethod.Get, $"/api/v1/admin/connections/{connectionId}/tables", null, HttpStatusCode.OK))!;
+        var tables = JsonNode.Parse(await api.GetAsync($"/api/v1/admin/connections/{connectionId}/tables", HttpStatusCode.OK))!;
         var table = tables["tables"]!.AsArray().Single(candidate =>
             candidate!["schema"]!.GetValue<string>() == imported.Schema && candidate["table"]!.GetValue<string>() == imported.Table)!;
         var serviceName = $"aot_smoke_{Guid.NewGuid():N}"[..24];
@@ -135,7 +143,7 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
             ["srid"] = table["srid"]!.DeepClone(),
             ["enabled"] = true
         };
-        var body = await api.ExpectAsync(HttpMethod.Post, $"/api/v1/admin/connections/{connectionId}/layers", AdminApi.Json(request), HttpStatusCode.Created);
+        var body = await api.PostAsync($"/api/v1/admin/connections/{connectionId}/layers", AdminApi.Json(request), HttpStatusCode.Created);
         var layer = JsonNode.Parse(body)!["data"]!;
         return (serviceName, layer["serviceLayerIndex"]!.GetValue<int>());
     }
@@ -145,27 +153,45 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
         var results = await ExecuteProcessAsync(
             api, "conversion.geometry-format", new JsonObject { ["geometry"] = PointWkbBase64, ["target"] = "geojson" });
         var encoded = FindString(results, "value") ?? throw new InvalidOperationException($"No encoded geometry in {results}");
-        FindString(JsonNode.Parse(encoded)!, "type").Should().Be("Point", "the GeoJSON writer must encode the geometry: {0}", results);
+        var geometry = JsonNode.Parse(encoded)!;
+        geometry["type"]!.GetValue<string>().Should().Be("Point", "the GeoJSON writer must encode the geometry: {0}", results);
+        geometry["coordinates"]!.AsArray().Select(axis => axis!.GetValue<double>()).Should().Equal([0d, 0d], "the point is the origin: {0}", results);
     }
 
-    private static async Task MeasurePlanarAsync(AdminApi api, string srid)
+    private static async Task MeasurePlanarAsync(AdminApi api, PlanarExpectation expected)
+    {
+        await AssertBufferRingAsync(api, expected.Srid);
+
+        var length = await ExecuteProcessAsync(api, "geometry.length", new JsonObject { ["wkb"] = LineWkbBase64, ["srid"] = expected.Srid });
+        MeasuredValue(length).Should().Be(10d, "the line runs 10 CRS units: {0}", length);
+        MeasuredUnit(length).Should().Be(expected.LengthUnit, "SRID {0} reports length in {1}", expected.Srid, expected.LengthUnit);
+
+        var area = await ExecuteProcessAsync(api, "geometry.area", new JsonObject { ["wkb"] = SquareWkbBase64, ["srid"] = expected.Srid });
+        MeasuredValue(area).Should().Be(100d, "the square is 10 by 10 CRS units: {0}", area);
+        MeasuredUnit(area).Should().Be(expected.AreaUnit, "SRID {0} reports area in {1}", expected.Srid, expected.AreaUnit);
+    }
+
+    private static async Task AssertBufferRingAsync(AdminApi api, string srid)
     {
         var buffered = await ExecuteProcessAsync(
             api, "geometry.buffer", new JsonObject { ["wkb"] = PointWkbBase64, ["srid"] = srid, ["distance"] = "10" });
-        var firstVertex = buffered["outputFeatureLayer"]?["value"]?["geometry"]?["coordinates"]?[0]?[0]
+        var ring = buffered["outputFeatureLayer"]?["value"]?["geometry"]?["coordinates"]?[0]?.AsArray()
             ?? throw new InvalidOperationException($"No buffer ring in {buffered}");
-        firstVertex[0]!.GetValue<double>().Should().Be(10d, "a buffer of 10 CRS units around the origin starts at x=10: {0}", buffered);
-
-        var length = await ExecuteProcessAsync(api, "geometry.length", new JsonObject { ["wkb"] = LineWkbBase64, ["srid"] = srid });
-        MeasuredValue(length).Should().Be(10d, "the line runs 10 CRS units: {0}", length);
-
-        var area = await ExecuteProcessAsync(api, "geometry.area", new JsonObject { ["wkb"] = SquareWkbBase64, ["srid"] = srid });
-        MeasuredValue(area).Should().Be(100d, "the square is 10 by 10 CRS units: {0}", area);
+        var vertices = ring.Select(vertex => (X: vertex![0]!.GetValue<double>(), Y: vertex[1]!.GetValue<double>())).ToList();
+        vertices.Should().HaveCountGreaterThan(8, "a buffered point is a closed polygon ring: {0}", buffered);
+        vertices[0].Should().Be(vertices[^1], "the ring must close: {0}", buffered);
+        vertices[0].X.Should().Be(10d, "a buffer of 10 CRS units around the origin starts at x=10: {0}", buffered);
+        vertices.Should().OnlyContain(vertex => Math.Abs(Math.Sqrt((vertex.X * vertex.X) + (vertex.Y * vertex.Y)) - 10d) < 1e-9,
+            "every vertex lies 10 CRS units from the origin: {0}", buffered);
     }
 
     private static double MeasuredValue(JsonNode results)
         => results["outputScalar"]?["value"]?["value"]?.GetValue<double>()
             ?? throw new InvalidOperationException($"No measured value in {results}");
+
+    private static string MeasuredUnit(JsonNode results)
+        => results["outputScalar"]?["value"]?["unit"]?.GetValue<string>()
+            ?? throw new InvalidOperationException($"No measured unit in {results}");
 
     private static async Task<JsonNode> ExecuteProcessAsync(AdminApi api, string processId, JsonObject inputs)
     {
@@ -174,7 +200,7 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
         submitted.Status.Should().Be(HttpStatusCode.Created, submitted.Body);
         var jobId = FindString(JsonNode.Parse(submitted.Body)!, "jobID") ?? throw new InvalidOperationException($"No jobID in {submitted.Body}");
         await WaitForOgcJobAsync(api, jobId);
-        return JsonNode.Parse(await api.ExpectAsync(HttpMethod.Get, $"/ogc/processes/jobs/{jobId}/results", null, HttpStatusCode.OK))!;
+        return JsonNode.Parse(await api.GetAsync($"/ogc/processes/jobs/{jobId}/results", HttpStatusCode.OK))!;
     }
 
     private static async Task WaitForOgcJobAsync(AdminApi api, string jobId)
@@ -182,7 +208,7 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
         var deadline = DateTimeOffset.UtcNow + JobDeadline;
         while (DateTimeOffset.UtcNow < deadline)
         {
-            var body = await api.ExpectAsync(HttpMethod.Get, $"/ogc/processes/jobs/{jobId}", null, HttpStatusCode.OK);
+            var body = await api.GetAsync($"/ogc/processes/jobs/{jobId}", HttpStatusCode.OK);
             var status = JsonNode.Parse(body)!["status"]?.GetValue<string>();
             if (status is "successful")
             {
@@ -206,9 +232,9 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
             ["graph"] = WiredBufferAreaGraph(),
             ["metadata"] = new JsonObject()
         };
-        var created = JsonNode.Parse(await api.ExpectAsync(HttpMethod.Post, $"{ConsolePath}/workflow-packages", AdminApi.Json(package), HttpStatusCode.Created))!;
+        var created = JsonNode.Parse(await api.PostAsync($"{ConsolePath}/workflow-packages", AdminApi.Json(package), HttpStatusCode.Created))!;
         var packageId = created["data"]!["packageId"]!.GetValue<string>();
-        var version = JsonNode.Parse(await api.ExpectAsync(HttpMethod.Post, $"{ConsolePath}/workflow-packages/{packageId}/versions", null, HttpStatusCode.Created))!;
+        var version = JsonNode.Parse(await api.PostAsync($"{ConsolePath}/workflow-packages/{packageId}/versions", null, HttpStatusCode.Created))!;
         var publish = new JsonObject
         {
             ["publicationId"] = "pub-aot-smoke-wired",
@@ -216,7 +242,7 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
             ["schedule"] = new JsonObject { ["cronExpression"] = "* * * * *", ["timeZone"] = "UTC", ["enabled"] = true },
             ["enabled"] = true
         };
-        await api.ExpectAsync(HttpMethod.Post, $"{ConsolePath}/workflow-packages/{packageId}/versions/{version["data"]!["version"]}/publish", AdminApi.Json(publish), HttpStatusCode.OK);
+        await api.PostAsync($"{ConsolePath}/workflow-packages/{packageId}/versions/{version["data"]!["version"]}/publish", AdminApi.Json(publish), HttpStatusCode.OK);
 
         var run = await WaitForFinishedWorkflowRunAsync(server);
         FindString(JsonNode.Parse(run)!, "status").Should().BeOneOf(
@@ -283,12 +309,11 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
             return SendAsync(request);
         }
 
-        public async Task<string> ExpectAsync(HttpMethod method, string path, HttpContent? content, HttpStatusCode expected)
-        {
-            var (status, body) = await SendAsync(Authorized(method, path, content));
-            status.Should().Be(expected, $"{method} {path} answered: {body}");
-            return body;
-        }
+        public Task<string> GetAsync(string path, HttpStatusCode expected)
+            => ExpectAsync(Authorized(HttpMethod.Get, path, null), expected);
+
+        public Task<string> PostAsync(string path, HttpContent? content, HttpStatusCode expected)
+            => ExpectAsync(Authorized(HttpMethod.Post, path, content), expected);
 
         public async Task<(HttpStatusCode Status, byte[] Body)> GetBytesAsync(string path)
         {
@@ -298,6 +323,14 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
         }
 
         public void Dispose() => _client.Dispose();
+
+        private async Task<string> ExpectAsync(HttpRequestMessage request, HttpStatusCode expected)
+        {
+            var description = $"{request.Method} {request.RequestUri}";
+            var (status, body) = await SendAsync(request);
+            status.Should().Be(expected, $"{description} answered: {body}");
+            return body;
+        }
 
         private async Task<(HttpStatusCode Status, string Body)> SendAsync(HttpRequestMessage request)
         {
@@ -314,5 +347,12 @@ public sealed class CandidatePackageCoverageAotCertificationTests(ITestOutputHel
             request.Headers.Add("X-API-Key", CandidateServer.BootstrapPassword);
             return request;
         }
+    }
+
+    private sealed record PlanarExpectation(string Srid, string LengthUnit, string AreaUnit)
+    {
+        public static PlanarExpectation ProjectedMeters { get; } = new("3857", "meters", "square-meters");
+
+        public static PlanarExpectation GeographicDegrees { get; } = new("4326", "input-crs-units", "input-crs-units-squared");
     }
 }
