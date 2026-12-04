@@ -284,6 +284,7 @@ internal sealed partial class StreamingFileImportService
                 var replacementBlocked = loadMode == ImportLoadMode.Replace && hadExistingTarget && totalFailed > 0;
                 var stagesIntoSibling = loadMode is ImportLoadMode.Replace or ImportLoadMode.CreateOnly || appendUsesStaging;
                 IReadOnlyList<ImportTypedColumn> typedColumns = [];
+                IReadOnlyList<string> appendFitWarnings = [];
                 if (stagesIntoSibling)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -326,17 +327,17 @@ internal sealed partial class StreamingFileImportService
                     }
                     else
                     {
-                        await AppendStagingIntoTargetAsync(
+                        appendFitWarnings = await AppendStagingIntoTargetAsync(
                             connection,
-                            targetSchema,
-                            allowedTableName,
-                            loadTableName,
-                            totalImported,
-                            request.CommitParticipant,
-                            request.TargetSrid!.Value,
-                            coordinateEpoch,
-                            target.LiveIdentity,
-                            !hadExistingTarget,
+                            new StagedAppend(targetSchema, allowedTableName, loadTableName)
+                            {
+                                FeatureCount = totalImported,
+                                CommitParticipant = request.CommitParticipant,
+                                StorageSrid = request.TargetSrid!.Value,
+                                CoordinateEpoch = coordinateEpoch,
+                                ExpectedIdentity = target.LiveIdentity,
+                                IsNewTarget = !hadExistingTarget
+                            },
                             CancellationToken.None);
                         dataCommitted = true;
                     }
@@ -351,6 +352,7 @@ internal sealed partial class StreamingFileImportService
                 var completionWarningsBuilder = new List<string>(warnings.Length + 2);
                 completionWarningsBuilder.AddRange(warnings);
                 completionWarningsBuilder.AddRange(hiddenSourceWarnings.Values);
+                completionWarningsBuilder.AddRange(appendFitWarnings);
                 if (csvGeometryDiagnostics is { UnparseableGeometryRows: > 0 })
                 {
                     completionWarningsBuilder.Add(string.Format(

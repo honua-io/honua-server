@@ -14,6 +14,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Shared.Services;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Authentication;
@@ -199,7 +200,7 @@ internal static partial class MapServerEndpoints
             var totalPlacemarkCount = 0;
 
             using var stream = new MemoryStream();
-            using (var writer = XmlWriter.Create(stream, settings))
+            using (var writer = OutputXmlWriter.Open(stream, settings))
             {
                 writer.WriteStartDocument();
                 writer.WriteStartElement("kml", "http://www.opengis.net/kml/2.2");
