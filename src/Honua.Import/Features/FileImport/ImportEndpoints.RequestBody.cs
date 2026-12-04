@@ -11,6 +11,8 @@ namespace Honua.Import.FileImport;
 
 internal static partial class ImportEndpoints
 {
+    internal const string BareShapefileMessage = "Shapefile uploads must be a .zip containing .shp and .dbf files.";
+
     private static async Task<IFormCollection?> TryReadPreviewFormAsync(HttpContext context, CancellationToken cancellationToken)
     {
         if (!context.Request.HasFormContentType)
@@ -58,8 +60,7 @@ internal static partial class ImportEndpoints
             ?? throw new ImportSourceRejectedException($"Unsupported file format: {Path.GetExtension(safeFileName)}");
         if (!importService.Limits.FitsInMemoryBoundReader(format, sizeBytes))
         {
-            throw ImportSourceRejectedException.TooLarge(
-                $"{format} files are parsed whole in memory and are limited to {importService.Limits.MaxMemoryBytes:N0} bytes. Convert the file to GeoJSON, GeoPackage or another streaming format.");
+            throw ImportSourceRejectedException.TooLarge(importService.Limits.InMemoryLimitMessage(format));
         }
     }
 }

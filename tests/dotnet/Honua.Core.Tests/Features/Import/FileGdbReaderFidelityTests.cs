@@ -3,6 +3,7 @@
 
 using System.IO.Compression;
 using FluentAssertions;
+using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.FileImport.Services.FileGdb;
 using Honua.TestKit.Attributes;
 using NetTopologySuite.Geometries;
@@ -57,6 +58,36 @@ public sealed class FileGdbReaderFidelityTests
         var geometry = reader.ReadGeometry(Blob(50u, SquareBody));
 
         geometry.Should().BeOfType<LineString>().Which.NumPoints.Should().Be(4);
+    }
+
+    [UnitTheory]
+    [InlineData(5u, 8)]
+    [InlineData(1u, 0)]
+    public void ReadGeometry_ShapeCutShort_IsUnreadableInsteadOfNull(uint typeCode, int bodyLength)
+    {
+        var reader = new GdbGeometryReader(new GeometryFactory(), UnitScale);
+
+        var read = () => reader.ReadGeometry(Blob(typeCode, SquareBody[..bodyLength]));
+
+        read.Should().Throw<UnreadableGeometryException>();
+    }
+
+    [UnitTest]
+    public void ReadGeometry_ZValuesCutShort_IsUnreadableInsteadOfZeroFilled()
+    {
+        var reader = new GdbGeometryReader(new GeometryFactory(), UnitScale);
+
+        var read = () => reader.ReadGeometry(Blob(51u | HasZFlag, [.. SquareBody, .. SquareZValues[..2]]));
+
+        read.Should().Throw<UnreadableGeometryException>();
+    }
+
+    [UnitTest]
+    public void ReadGeometry_NullShape_StaysNull()
+    {
+        var reader = new GdbGeometryReader(new GeometryFactory(), UnitScale);
+
+        reader.ReadGeometry(Blob(0u, [])).Should().BeNull();
     }
 
     [UnitTest]

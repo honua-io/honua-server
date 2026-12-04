@@ -6,6 +6,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Server.Features.Admin.Models;
+using Honua.Server.Tests.Import;
 using Honua.TestKit.Attributes;
 using Npgsql;
 
@@ -208,20 +209,26 @@ public sealed partial class LayerPublishingIntegrationTests
 
     private async Task<ImportResult> UploadImportAsync(ImportUpload request)
     {
-        using var upload = new MultipartFormDataContent();
-        using var fileContent = new StringContent(request.Source);
-        using var tableNameContent = new StringContent(request.TableName);
-        using var targetSridContent = new StringContent(request.TargetSrid);
-        using var sourceSridContent = new StringContent("4326");
-        using var overwriteContent = new StringContent(request.Replace ? "true" : "false");
-        upload.Add(fileContent, "File", request.FileName);
-        upload.Add(tableNameContent, "TableName");
-        upload.Add(targetSridContent, "TargetSrid");
-        upload.Add(sourceSridContent, "SourceSrid");
-        upload.Add(overwriteContent, "OverwriteExisting");
+        using var upload = ImportForm(request);
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", upload);
         var payload = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
         return JsonSerializer.Deserialize<ImportResult>(payload, _jsonOptions)!;
     }
+
+    private async Task<ImportFailureBody> UploadRefusedImportAsync(ImportUpload request)
+    {
+        using var upload = ImportForm(request);
+        using var response = await _client.PostAsync("/api/v1/admin/import/upload", upload);
+        return await ImportFailureBody.ReadAsync(response, HttpStatusCode.UnprocessableEntity);
+    }
+
+    private static MultipartFormDataContent ImportForm(ImportUpload request)
+        => UploadRequestTestHost.Form(
+            request.FileName,
+            request.Source,
+            ("TableName", request.TableName),
+            ("TargetSrid", request.TargetSrid),
+            ("SourceSrid", "4326"),
+            ("OverwriteExisting", request.Replace ? "true" : "false"));
 }

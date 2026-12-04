@@ -134,8 +134,8 @@ public sealed class CogRegistrationTileTests
                 bound.StatusCode.Should().Be(HttpStatusCode.OK);
             }
 
-            // Service C now also publishes index 1. The registration row carries no service id,
-            // so neither A nor C may be handed the COG (the cross-service disclosure case).
+            // Service C now also publishes storage layer 2. The registration row carries no
+            // service id, so neither A nor C may be handed the COG.
             graph.SetGraph(CreateGraph(withCollision: true).Build(), etag: "\"cog-index-collision\"");
 
             using var formerOwner = await fixture.Client.GetAsync("/rest/services/imagery-a/ImageServer/tile/8/0/0?format=png");
@@ -155,7 +155,7 @@ public sealed class CogRegistrationTileTests
     {
         var builder = new TestMetadataV2GraphBuilder()
             .AddResource("resource-a", "imagery-a", MetadataV2ObjectType.RasterDataset)
-            .AddStorageBinding("binding-a", "resource-a", "rasters:42", storageLayerId: 42)
+            .AddStorageBinding("binding-a", "resource-a", "rasters:2", storageLayerId: 2)
             .AddService("service-a", "imagery-a", protocols: [ServiceProtocols.ImageServer])
             .AddPublication("publication-a", "service-a", "resource-a", layerIndex: 1,
                 storageBindingId: "binding-a", publicationType: MetadataV2LayerType.EsriImageLayer)
@@ -166,11 +166,9 @@ public sealed class CogRegistrationTileTests
                 storageBindingId: "binding-b", publicationType: MetadataV2LayerType.EsriImageLayer);
         return withCollision
             ? builder
-                .AddResource("resource-c", "imagery-c", MetadataV2ObjectType.RasterDataset)
-                .AddStorageBinding("binding-c", "resource-c", "rasters:7", storageLayerId: 7)
                 .AddService("service-c", "imagery-c", protocols: [ServiceProtocols.ImageServer])
-                .AddPublication("publication-c", "service-c", "resource-c", layerIndex: 1,
-                    storageBindingId: "binding-c", publicationType: MetadataV2LayerType.EsriImageLayer)
+                .AddPublication("publication-c", "service-c", "resource-a", layerIndex: 0,
+                    storageBindingId: "binding-a", publicationType: MetadataV2LayerType.EsriImageLayer)
             : builder;
     }
 
@@ -206,7 +204,7 @@ public sealed class CogRegistrationTileTests
     {
         using var registration = await fixture.Client.PostAsJsonAsync("/api/v1/admin/cloud-rasters", new
         {
-            layerId = 1,
+            layerId = 2,
             name = "bound-cog",
             provider = "AwsS3",
             bucket = "bucket",
