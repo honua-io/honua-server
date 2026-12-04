@@ -41,6 +41,26 @@ public sealed record FeatureStorageMapping(
             && string.Equals(LayerDiscriminatorColumn, "layer_id", StringComparison.OrdinalIgnoreCase)
             && LayerDiscriminatorValue.HasValue);
 
+    // Read by the server's own store: not published from a customer source and not reached through a data connection.
+    public static bool IsServerManagedTable(MetadataV2Object resource, MetadataV2StorageBinding binding)
+    {
+        ArgumentNullException.ThrowIfNull(binding);
+        if (!string.IsNullOrWhiteSpace(binding.ConnectionId))
+        {
+            return false;
+        }
+
+        try
+        {
+            var mapping = FromMetadata(resource, binding);
+            return !mapping.IsSourceBacked;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
     public string QualifiedName
     {
         get

@@ -13,26 +13,12 @@ public sealed record GeometryValidationResult
 
     public ImmutableList<ValidationIssue> Warnings { get; init; } = ImmutableList<ValidationIssue>.Empty;
 
-    public byte[]? RepairedWkb { get; init; }
-
-    public bool WasRepaired => RepairedWkb != null;
-
-    // A repair can change the geometry type, so a layer that declares one type must check the result again.
-    public bool GeometryTypeChanged { get; init; }
-
     public GeometryStats? Stats { get; init; }
 
     public static GeometryValidationResult Success(GeometryStats? stats = null) => new()
     {
         IsValid = true,
         Stats = stats
-    };
-
-    public static GeometryValidationResult SuccessWithRepair(byte[] repairedWkb, IEnumerable<ValidationIssue>? warnings = null) => new()
-    {
-        IsValid = true,
-        RepairedWkb = repairedWkb,
-        Warnings = warnings?.ToImmutableList() ?? ImmutableList<ValidationIssue>.Empty
     };
 
     public static GeometryValidationResult Failure(params ValidationIssue[] errors) => new()

@@ -54,7 +54,7 @@ internal static class CogArtifactEndpoints
     {
         if (request is null || request.LayerId < 0)
         {
-            return StandardErrorHelpers.CreateBadRequest(context, "layerId must be a non-negative publication layer index.");
+            return StandardErrorHelpers.CreateBadRequest(context, "layerId must be a non-negative storage layer id.");
         }
 
         var source = await service.ResolveSourceAsync(request.LayerId, cancellationToken).ConfigureAwait(false);

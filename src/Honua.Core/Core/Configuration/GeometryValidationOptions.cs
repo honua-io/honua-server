@@ -27,7 +27,8 @@ public sealed class GeometryValidationOptions
 
     public bool EnableAutoRepair { get; set; } = true;
 
-    public ValidationMode Mode { get; set; } = ValidationMode.Repair;
+    // For edits, Accept skips the topology check; any other mode refuses invalid geometry, because edits are never repaired.
+    public ValidationMode Mode { get; set; } = ValidationMode.Strict;
 
     public TimeSpan ValidationTimeout { get; set; } = TimeSpan.FromSeconds(30);
 

@@ -672,8 +672,14 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return "NULL";
         }
 
-        var geometryExpression = $"{_geometryColumn}::geometry";
+        var column = $"{_geometryColumn}::geometry";
         var outputSrid = query.OutputSrid ?? _advertisedSrid;
+        var projectsGeographicStorage = GeographicSridClassifier.IsGeographicSrid(_storageSrid)
+            && !GeographicSridClassifier.IsGeographicSrid(outputSrid)
+            && !SpatialReferenceExtensions.IsWebMercatorSrid(outputSrid);
+        var geometryExpression = projectsGeographicStorage
+            ? FiniteGeometrySql.NullIfNonFiniteOrOutsideGeographicRange(column)
+            : FiniteGeometrySql.NullIfNonFinite(column);
         if (outputSrid != _storageSrid)
         {
             geometryExpression = DatumTransformSql.BuildTransformExpression(

@@ -42,8 +42,11 @@ internal static partial class MapServerEndpoints
         int PublicLayerId,
         int StorageLayerId,
         string Name,
-        MetadataV2Object Resource,
-        string? DefinitionExpression);
+        MetadataV2ServiceLayerTriple Source,
+        string? DefinitionExpression)
+    {
+        public MetadataV2Object Resource => Source.Resource;
+    }
 
     private static async Task<IResult> HandleGenerateKml(HttpContext context)
     {
@@ -166,9 +169,7 @@ internal static partial class MapServerEndpoints
             activity?.SetTag(HonuaTelemetry.Tags.Operation, "generateKml");
             activity?.SetTag("honua.mapserver.output_format", outputFormat);
 
-            var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
             var filterExpressionService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
-            var kmlFeatureStore = featureReader as IKmlFeatureStore;
             var wkbReader = new WKBReader();
 
             var (resolvedLayers, renderLayerError) = ResolveGenerateKmlLayers(
@@ -254,10 +255,12 @@ internal static partial class MapServerEndpoints
                     var displayField = ResolveDisplayField(resource, objectIdField);
                     var hiddenFields = resource.HiddenSchemaFieldNames();
 
+                    var featureReader = await ResolveLayerReaderAsync(context, renderLayer.Source, cancellationToken);
+
                     writer.WriteStartElement("Folder");
                     writer.WriteElementString("name", renderLayer.Name);
 
-                    if (kmlFeatureStore is not null)
+                    if (featureReader is IKmlFeatureStore kmlFeatureStore)
                     {
                         var queryResult = await kmlFeatureStore.QueryKmlAsync(renderLayer.StorageLayerId, featureQuery, cancellationToken);
                         totalFeatureCount += queryResult.Items.Length;
@@ -369,7 +372,7 @@ internal static partial class MapServerEndpoints
                 string.IsNullOrWhiteSpace(layerName)
                     ? publicLayerId.ToString(CultureInfo.InvariantCulture)
                     : layerName,
-                resource,
+                ToLayerSource(service, snapshot, (publication, resource, storageLayerId)),
                 null));
         }
 
