@@ -112,8 +112,7 @@ public sealed class FeatureServerAppendTests
         var (adds, updates) = FeatureServerEndpoints.PartitionAppendFeatures(
             [existing, missing],
             matches,
-            new AppendMatchField("code"),
-            "objectid");
+            new AppendMatchField("code") { ObjectIdFieldName = "objectid" });
 
         adds.Should().ContainSingle();
         adds[0].Attributes["code"].Should().Be("b");
@@ -260,8 +259,7 @@ public sealed class FeatureServerAppendTests
         var (adds, updates) = FeatureServerEndpoints.PartitionAppendFeatures(
             [incomingFeature],
             matches!,
-            new AppendMatchField("observed", MetadataV2FieldType.DateTime),
-            "gid");
+            new AppendMatchField("observed", MetadataV2FieldType.DateTime) { ObjectIdFieldName = "gid" });
 
         adds.Should().BeEmpty();
         updates.Should().ContainSingle();
@@ -298,8 +296,7 @@ public sealed class FeatureServerAppendTests
         var (_, updates) = FeatureServerEndpoints.PartitionAppendFeatures(
             [incomingFeature],
             matches!,
-            new AppendMatchField("observed", MetadataV2FieldType.Date),
-            "gid");
+            new AppendMatchField("observed", MetadataV2FieldType.Date) { ObjectIdFieldName = "gid" });
 
         updates.Should().ContainSingle();
         updates[0].Attributes["gid"].Should().Be(15L);
@@ -382,7 +379,7 @@ public sealed class FeatureServerAppendTests
             reader, AcceptingFilter(resource), resource, 4, [incomingFeature], "observed", CancellationToken.None);
 
         error.Should().BeNull();
-        return FeatureServerEndpoints.PartitionAppendFeatures([incomingFeature], matches!, new AppendMatchField("observed", fieldType), "gid").Updates;
+        return FeatureServerEndpoints.PartitionAppendFeatures([incomingFeature], matches!, new AppendMatchField("observed", fieldType) { ObjectIdFieldName = "gid" }).Updates;
     }
 
     [UnitTest]

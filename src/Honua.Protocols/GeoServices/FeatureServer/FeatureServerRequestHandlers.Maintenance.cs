@@ -316,8 +316,10 @@ internal static partial class FeatureServerEndpoints
             partition = PartitionAppendFeatures(
                 features,
                 matches ?? new Dictionary<string, long>(StringComparer.Ordinal),
-                new AppendMatchField(appendOptions.UpsertMatchingField, matchingField?.Type ?? MetadataV2FieldType.String),
-                GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource));
+                new AppendMatchField(appendOptions.UpsertMatchingField, matchingField?.Type ?? MetadataV2FieldType.String)
+                {
+                    ObjectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource),
+                });
         }
 
         var editsHandler = context.RequestServices.GetRequiredService<FeatureServerEditsHandler>();

@@ -249,8 +249,7 @@ internal static partial class FeatureServerEndpoints
     internal static AppendPartition PartitionAppendFeatures(
         IReadOnlyList<GeoServicesFeature> features,
         IReadOnlyDictionary<string, long> existingObjectIdByKey,
-        AppendMatchField matchingField,
-        string objectIdFieldName)
+        AppendMatchField matchingField)
     {
         var addPositions = new List<int>();
         var updatePositions = new List<int>();
@@ -263,7 +262,7 @@ internal static partial class FeatureServerEndpoints
                 && existingObjectIdByKey.TryGetValue(key, out var objectId))
             {
                 updatePositions.Add(position);
-                updates.Add(StampAppendObjectId(feature, objectIdFieldName, objectId));
+                updates.Add(StampAppendObjectId(feature, matchingField.ObjectIdFieldName, objectId));
                 continue;
             }
 

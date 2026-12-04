@@ -17,4 +17,7 @@ internal sealed record AppendPartition(GeoServicesFeature[] Adds, GeoServicesFea
         => new(features, []) { AddPositions = [.. Enumerable.Range(0, features.Length)] };
 }
 
-internal sealed record AppendMatchField(string Name, MetadataV2FieldType Type = MetadataV2FieldType.String);
+internal sealed record AppendMatchField(string Name, MetadataV2FieldType Type = MetadataV2FieldType.String)
+{
+    public required string ObjectIdFieldName { get; init; }
+}
