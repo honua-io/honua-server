@@ -34,12 +34,33 @@ public sealed record FeatureStorageMapping(
     public const string ManagedFeaturesTableName = "features";
 
     // A managed write against a layer published over an arbitrary source table is not readable back, so the protocols must refuse it.
-    public bool SupportsManagedWrites =>
-        !IsSourceBacked
-        || (ManagedFeaturesTableName.Equals(TableName, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(AttributesColumn, "attributes", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(LayerDiscriminatorColumn, "layer_id", StringComparison.OrdinalIgnoreCase)
-            && LayerDiscriminatorValue.HasValue);
+    public bool SupportsManagedWrites => !IsSourceBacked || HasManagedFeaturesShape;
+
+    private bool HasManagedFeaturesShape =>
+        ManagedFeaturesTableName.Equals(TableName, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(AttributesColumn, "attributes", StringComparison.OrdinalIgnoreCase)
+        && string.Equals(LayerDiscriminatorColumn, "layer_id", StringComparison.OrdinalIgnoreCase)
+        && LayerDiscriminatorValue.HasValue;
+
+    // The server's own features table, reached through the server's connection rather than a data connection.
+    public static bool IsServerManagedTable(MetadataV2Object resource, MetadataV2StorageBinding binding)
+    {
+        ArgumentNullException.ThrowIfNull(binding);
+        if (!string.IsNullOrWhiteSpace(binding.ConnectionId))
+        {
+            return false;
+        }
+
+        try
+        {
+            var mapping = FromMetadata(resource, binding);
+            return !mapping.IsSourceBacked && mapping.HasManagedFeaturesShape;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
 
     public string QualifiedName
     {

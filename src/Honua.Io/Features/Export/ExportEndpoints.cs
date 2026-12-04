@@ -162,6 +162,21 @@ internal static partial class ExportEndpoints
         }
 
         var query = ApplyOutputFieldProjection(countQuery, selectedFields, outFields);
+        var sourceReader = await ExportLayerReader.ResolveSourceReaderAsync(httpContext.RequestServices, triple, cancellationToken);
+        if (sourceReader is not null)
+        {
+            if (sourceReader is not IStreamingFeatureStore sourceStream)
+            {
+                return ProblemDetailsHelpers.CreateAdminProblem(
+                    StatusCodes.Status400BadRequest,
+                    ProblemDetailsHelpers.GetTitle(StatusCodes.Status400BadRequest),
+                    ExportLayerReader.UnsupportedProviderMessage);
+            }
+
+            featureReader = sourceReader;
+            streamingStore = sourceStream;
+        }
+
         var count = await CountFeaturesAsync(featureReader,
             new(storageLayerId, countQuery, cancellationToken)
             {
@@ -208,6 +223,7 @@ internal static partial class ExportEndpoints
                 query, selectedFields, outputSrid, count, geometryType, submitter)
             {
                 ServiceLayerIndex = serviceLayerIndex,
+                StorageBindingId = ExportLayerReader.ResolveStorageBindingId(triple),
                 GeoParquetSpatial = builtInFormat == BuiltInExportFormat.GeoParquet ? resource.Spatial : null
             };
 
@@ -251,10 +267,11 @@ internal static partial class ExportEndpoints
         }
 
         // Sync path — stream directly
-        var features = streamingStore.StreamFeaturesAsync(storageLayerId, query, cancellationToken);
-
         try
         {
+            var features = await ExportFeatureStream.ReadFirstRowAsync(
+                streamingStore.StreamFeaturesAsync(storageLayerId, query, cancellationToken), cancellationToken).ConfigureAwait(false);
+
             // CSV is dispatched through the IFeatureOutputFormat contract: the built-in
             // CsvOutputFormat implements the same seam a plugin format does, keeping the extension
             // point load-bearing. Shapefile/GeoPackage keep their bespoke (CRS/.prj, temp-file)
@@ -696,5 +713,6 @@ internal sealed record ExportJob(
     JobSecurityContext? Submitter = null)
 {
     public required int ServiceLayerIndex { get; init; }
+    public string? StorageBindingId { get; init; }
     public MetadataV2ObjectSpatial? GeoParquetSpatial { get; init; }
 }

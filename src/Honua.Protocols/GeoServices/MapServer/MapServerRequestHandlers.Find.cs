@@ -41,7 +41,10 @@ internal static partial class MapServerEndpoints
         int StorageLayerId,
         string Name,
         MetadataV2Object Resource,
-        string? DefinitionExpression);
+        string? DefinitionExpression)
+    {
+        public required MetadataV2ServiceLayerTriple Source { get; init; }
+    }
 
     private static async Task<IResult> HandleFind(HttpContext context)
     {
@@ -182,7 +185,6 @@ internal static partial class MapServerEndpoints
             MapServerLog.FindRequested(logger, serviceId, searchText);
             var stopwatch = Stopwatch.StartNew();
 
-            var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
             var geometryConverter = context.RequestServices.GetRequiredService<IGeometryConverter>();
             var filterExpressionService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
             var fieldMaskSource = context.RequestServices.GetService<IFieldMaskSource>();
@@ -271,6 +273,7 @@ internal static partial class MapServerEndpoints
                 ImmutableArray<OrderByClause> stableOrderBy =
                     [new OrderByClause(stableOrderField?.Name ?? objectIdField, ascending: true, stableOrderField?.Type)];
 
+                var featureReader = await ResolveLayerReaderAsync(context, layer.Source, cancellationToken);
                 while (results.Count < maxFindResults)
                 {
                     var featureQuery = new FeatureQuery
@@ -423,7 +426,14 @@ internal static partial class MapServerEndpoints
                     ? publicLayerId.ToString(CultureInfo.InvariantCulture)
                     : layerName,
                 resource,
-                null));
+                null)
+            {
+                Source = new MetadataV2ServiceLayerTriple(service, publication, resource)
+                {
+                    StorageLayerId = storageLayerId,
+                    Snapshot = snapshot
+                }
+            });
         }
 
         return [.. descriptors.OrderBy(static layer => layer.PublicLayerId)];

@@ -61,7 +61,10 @@ internal static partial class MapServerEndpoints
         int PublicLayerId,
         int StorageLayerId,
         string Name,
-        MetadataV2Object Resource);
+        MetadataV2Object Resource)
+    {
+        public required MetadataV2ServiceLayerTriple Source { get; init; }
+    }
 
     private sealed record IdentifyRenderLayer(
         IdentifyLayerDescriptor Layer,
@@ -282,7 +285,6 @@ internal static partial class MapServerEndpoints
 
             var stopwatch = Stopwatch.StartNew();
 
-            var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
             var geometryConverter = context.RequestServices.GetRequiredService<IGeometryConverter>();
             var filterExpressionService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
             var maxIdentifyResults = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Query.MaxRecordCount;
@@ -395,6 +397,7 @@ internal static partial class MapServerEndpoints
                     SqlFilter = sqlFilter
                 };
 
+                var featureReader = await ResolveLayerReaderAsync(context, layer.Source, cancellationToken);
                 var queryResult = await featureReader.QueryAsync(layer.StorageLayerId, featureQuery, cancellationToken);
 
                 if (queryResult.Items.Length == 0)
@@ -433,7 +436,7 @@ internal static partial class MapServerEndpoints
                     }
 
                     joinLookup = await DynamicJoinLookup.BuildAsync(
-                        featureReader,
+                        await ResolveLayerReaderAsync(context, rightLayer!.Source, cancellationToken),
                         rightLayer!.StorageLayerId,
                         rightLayer.Resource.HiddenSchemaFieldNames(),
                         join.RightKey,
@@ -897,7 +900,14 @@ internal static partial class MapServerEndpoints
                 string.IsNullOrWhiteSpace(layerName)
                     ? publicLayerId.ToString(CultureInfo.InvariantCulture)
                     : layerName,
-                resource));
+                resource)
+            {
+                Source = new MetadataV2ServiceLayerTriple(service, publication, resource)
+                {
+                    StorageLayerId = storageLayerId,
+                    Snapshot = snapshot
+                }
+            });
         }
 
         return [.. descriptors.OrderBy(static layer => layer.PublicLayerId)];
