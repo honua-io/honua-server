@@ -9,9 +9,9 @@ using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
-// A source table can change after it was published. When a read fails the way such a change makes it fail,
-// the published columns are compared with the table as it is now, and a drift becomes an error that names the
-// layer and the columns instead of an unexplained server error.
+// When a read fails with an error that a source schema mismatch produces, the published columns are compared
+// with the source table's current catalog entry, and a mismatch becomes an error that names the layer and the
+// columns the caller may see.
 internal sealed partial class PostgresStorageMappedFeatureReader
 {
     private static readonly HashSet<string> _schemaDriftSqlStates =

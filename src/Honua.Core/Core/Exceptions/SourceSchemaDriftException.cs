@@ -3,9 +3,9 @@
 
 namespace Honua.Core.Exceptions;
 
-// A layer served from a customer's table cannot be read because that table no longer matches what was
-// published: a column was dropped, renamed or retyped, or the table itself is gone. The message names the
-// layer and the columns the caller may see, so it is safe to return to clients; only republishing or restoring the source fixes it.
+// Thrown when a layer served from a customer's table cannot be read because the table differs from the
+// layer's published schema: a published column is missing or has another type, or the table is missing.
+// The message names the layer and the columns the caller may see, so it is safe to return to clients.
 public sealed class SourceSchemaDriftException : Exception
 {
     public SourceSchemaDriftException()

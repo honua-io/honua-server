@@ -222,21 +222,26 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         {
             // Initialization owns every partial resource until it returns the session.
             // Failures, including cancellation before the verdict, release the full lease.
-            try
-            {
-                await session.DisposeQueryAsync().ConfigureAwait(false);
-                if (exception is PostgresException postgres)
-                {
-                    var probe = new SchemaDriftProbe(session.Connection.Connection, session.Connection.Transaction);
-                    await ThrowIfSchemaDriftAsync(postgres, probe, cancellationToken).ConfigureAwait(false);
-                }
-            }
-            finally
-            {
-                await session.DisposeAsync().ConfigureAwait(false);
-            }
-
+            await ReleaseFailedSessionAsync(session, exception, cancellationToken).ConfigureAwait(false);
             throw;
+        }
+    }
+
+    // The drift check reads the catalogs on the session's own connection before the lease is returned.
+    private async Task ReleaseFailedSessionAsync(FeatureReadSession session, Exception failure, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await session.DisposeQueryAsync().ConfigureAwait(false);
+            if (failure is PostgresException postgres)
+            {
+                var probe = new SchemaDriftProbe(session.Connection.Connection, session.Connection.Transaction);
+                await ThrowIfSchemaDriftAsync(postgres, probe, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            await session.DisposeAsync().ConfigureAwait(false);
         }
     }
 

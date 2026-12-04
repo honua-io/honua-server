@@ -44,12 +44,7 @@ internal sealed partial class AwsImportObjectStoreReader(
         }
         catch (AmazonS3Exception ex)
         {
-            var mapped = MapS3(ex, location);
-            throw mapped.Code == ImportObjectStoreProblems.Forbidden
-                   && !AwsObjectStoreErrors.IsKmsDenial(ex)
-                   && await IsMissingAsync(lease.Client, location, cancellationToken).ConfigureAwait(false)
-                ? ImportObjectStoreException.NotFound("The object was not found.")
-                : mapped;
+            throw await MapHeadFailureAsync(ex, new HeadTarget(lease.Client, location), cancellationToken).ConfigureAwait(false);
         }
         catch (AmazonClientException)
         {
@@ -118,7 +113,20 @@ internal sealed partial class AwsImportObjectStoreReader(
             : "The connection cannot read the object.");
     }
 
+    private sealed record HeadTarget(IAmazonS3 Client, ImportObjectLocation Location);
+
     // A session allowed to list only its prefix gets 403, not 404, for a missing key; the listing tells them apart.
+    private async Task<ImportObjectStoreException> MapHeadFailureAsync(
+        AmazonS3Exception exception, HeadTarget target, CancellationToken cancellationToken)
+    {
+        var mapped = MapS3(exception, target.Location);
+        return mapped.Code == ImportObjectStoreProblems.Forbidden
+               && !AwsObjectStoreErrors.IsKmsDenial(exception)
+               && await IsMissingAsync(target.Client, target.Location, cancellationToken).ConfigureAwait(false)
+            ? ImportObjectStoreException.NotFound("The object was not found.")
+            : mapped;
+    }
+
     private static async Task<bool> IsMissingAsync(IAmazonS3 client, ImportObjectLocation location, CancellationToken cancellationToken)
     {
         try
