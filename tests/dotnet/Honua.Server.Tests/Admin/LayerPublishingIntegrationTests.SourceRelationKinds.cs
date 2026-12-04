@@ -16,6 +16,7 @@ public sealed partial class LayerPublishingIntegrationTests
     [InlineData("VIEW", "id")]
     [InlineData("MATERIALIZED VIEW", null)]
     [InlineData("PARTITIONED TABLE", null)]
+    [InlineData("TABLE WITHOUT PRIMARY KEY", null)]
     [Protocol(TestProtocols.Admin, TestProtocols.OgcApiFeatures)]
     [Operation(Operations.Query)]
     [Operation(Operations.Create)]
@@ -136,6 +137,10 @@ public sealed partial class LayerPublishingIntegrationTests
             CREATE TABLE public.{relation}_low PARTITION OF public.{relation} FOR VALUES FROM (0) TO (1000);
             INSERT INTO public.{relation} VALUES (1, 'first', ST_SetSRID(ST_Point(1, 1), 4326));
             """,
+        "TABLE WITHOUT PRIMARY KEY" => $"""
+            CREATE TABLE public.{relation} (id integer NOT NULL, name text UNIQUE, geom geometry(Point, 4326));
+            INSERT INTO public.{relation} VALUES (1, 'first', ST_SetSRID(ST_Point(1, 1), 4326));
+            """,
         _ => $"""
             CREATE TABLE public.{relation}_base (id integer PRIMARY KEY, name text, geom geometry(Point, 4326));
             INSERT INTO public.{relation}_base VALUES (1, 'first', ST_SetSRID(ST_Point(1, 1), 4326));
@@ -144,7 +149,7 @@ public sealed partial class LayerPublishingIntegrationTests
             """,
     };
 
-    private static string DropSourceRelationDdl(string relationKind, string relation) => relationKind == "PARTITIONED TABLE"
+    private static string DropSourceRelationDdl(string relationKind, string relation) => relationKind.Contains("TABLE", StringComparison.Ordinal)
         ? $"DROP TABLE IF EXISTS public.{relation};"
         : $"DROP {relationKind} IF EXISTS public.{relation}; DROP TABLE IF EXISTS public.{relation}_base;";
 }

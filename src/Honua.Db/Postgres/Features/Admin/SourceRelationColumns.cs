@@ -12,7 +12,8 @@ internal sealed record SourceRelationName(string Schema, string Table);
 // geometry_columns lists (tables, views, materialized views, foreign and partitioned tables);
 // information_schema.columns omits materialized views. data_type and character_maximum_length follow the
 // information_schema definitions. A relation without a primary key reports its first single-column, total,
-// plain unique index as its key, which is how a materialized view is usually keyed.
+// plain unique index on an integer column as its key (publishing accepts only integer keys), which is how a
+// materialized view is usually keyed.
 internal static class SourceRelationColumns
 {
     private const string Sql = """
@@ -49,7 +50,10 @@ internal static class SourceRelationColumns
             WHERE i.indrelid = c.oid
               AND i.indisvalid
               AND (i.indisprimary
-                   OR (i.indisunique AND i.indnkeyatts = 1 AND i.indpred IS NULL AND i.indexprs IS NULL))
+                   OR (i.indisunique AND i.indnkeyatts = 1 AND i.indpred IS NULL AND i.indexprs IS NULL
+                       AND (SELECT k.atttypid FROM pg_catalog.pg_attribute AS k
+                            WHERE k.attrelid = c.oid AND k.attnum = i.indkey[0])
+                           IN ('int2'::regtype, 'int4'::regtype, 'int8'::regtype)))
             ORDER BY i.indisprimary DESC, i.indexrelid
             LIMIT 1) AS relation_key ON true
         WHERE n.nspname = @schema
