@@ -51,6 +51,31 @@ public partial class StreamingImportTests
     }
 
     [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/upload")]
+    [Endpoint("GET /api/v1/admin/import/jobs/{jobId}")]
+    public async Task BackgroundImport_AfterTheIdSequenceReachedItsLimit_ShowsTheLimitOnTheJob()
+    {
+        var logical = $"seq_job_{Guid.NewGuid():N}"[..24];
+        (await UploadPointsAsync(logical, ["a"])).Success.Should().BeTrue();
+        await ExecuteImportSchemaSqlAsync(
+            $"SELECT setval(pg_get_serial_sequence('{ImportDataSchema}.imported_{logical}', 'id'), 2147483646);");
+        using var upload = PointsUpload(logical, ["b", "c"], ("ForceBackground", "true"));
+        var jobId = await QueueBackgroundImportAsync(_client, upload);
+        try
+        {
+            var progress = await WaitForImportStatusAsync(_client, jobId, IsFinished);
+
+            progress.Status.Should().Be(ImportStatus.Failed);
+            progress.ErrorCode.Should().Be(ImportValidationErrorCodes.IdLimitReached);
+            progress.ErrorMessage.Should().Contain("2147483647");
+        }
+        finally
+        {
+            await ForgetImportJobAsync(_fixture, jobId);
+        }
+    }
+
+    [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/jobs/{jobId}/cancel")]
     public async Task CancelImportJob_AfterTheJobFinished_AnswersConflictWithItsFinalStatus()
     {
