@@ -20,7 +20,7 @@ internal static class FiniteGeometrySql
     // vertex, so any non-finite ordinate makes the sum non-finite, and a non-finite sum times zero is
     // NaN. A point's own ordinates and a multipoint's centroid cover the shapes without length. An
     // empty geometry sums to NULL and is kept.
-    private static string IsFinite(string column)
+    public static string IsFinite(string column)
         => $"COALESCE((ST_3DPerimeter({column}) + ST_3DLength({column}) "
             + $"+ ST_XMin({column}) + ST_XMax({column}) + ST_YMin({column}) + ST_YMax({column}) "
             + $"+ ST_ZMin({column}) + ST_ZMax({column}) "

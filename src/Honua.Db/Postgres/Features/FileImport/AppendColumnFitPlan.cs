@@ -13,6 +13,7 @@ namespace Honua.Db.Postgres.Features.FileImport;
 internal sealed class AppendColumnFitPlan
 {
     private readonly List<string> _refusals = [];
+    private readonly List<string> _widenings = [];
 
     private AppendColumnFitPlan()
     {
@@ -44,6 +45,21 @@ internal sealed class AppendColumnFitPlan
         }
     }
 
+    // A direct write cannot widen a column, so values that would widen one are refused too.
+    public void ThrowIfDirectWriteRefused()
+    {
+        if (_refusals.Count + _widenings.Count > 0)
+        {
+            throw new InvalidDataException(
+                "The import stopped before writing these rows because some values do not fit the existing columns: "
+                + string.Join("; ", _refusals.Concat(_widenings))
+                + ". Correct those values, or replace the dataset so the column types follow the new file."
+                + (_widenings.Count > 0
+                    ? " Appending the rows instead changes a whole-number column to decimal numbers when every value stays exact."
+                    : string.Empty));
+        }
+    }
+
     private void Add(AppendColumnFit fit)
     {
         if (fit.MissingMarkers > 0)
@@ -57,18 +73,20 @@ internal sealed class AppendColumnFitPlan
             return;
         }
 
+        var examples = string.Join(", ", fit.Examples.Select(example => string.Create(
+            CultureInfo.InvariantCulture, $"'{example.Value}' (feature {example.Feature})")));
+        var refusal = string.Create(CultureInfo.InvariantCulture,
+            $"column '{fit.Column}' holds {Describe(fit.PostgresType)}, and {fit.Misfits} value(s) do not fit, first {examples}");
         if (WidensToDecimal(fit))
         {
+            _widenings.Add(refusal);
             ColumnsToWidenToDecimal.Add(fit.Column);
             Warnings.Add(string.Create(CultureInfo.InvariantCulture,
                 $"Column '{fit.Column}' now holds decimal numbers instead of whole numbers, because {fit.Misfits} appended value(s) such as '{fit.Examples[0].Value}' are not whole numbers; published layers follow."));
             return;
         }
 
-        var examples = string.Join(", ", fit.Examples.Select(example => string.Create(
-            CultureInfo.InvariantCulture, $"'{example.Value}' (feature {example.Feature})")));
-        _refusals.Add(string.Create(CultureInfo.InvariantCulture,
-            $"column '{fit.Column}' holds {Describe(fit.PostgresType)}, and {fit.Misfits} value(s) do not fit, first {examples}"));
+        _refusals.Add(refusal);
     }
 
     private static bool WidensToDecimal(AppendColumnFit fit)
