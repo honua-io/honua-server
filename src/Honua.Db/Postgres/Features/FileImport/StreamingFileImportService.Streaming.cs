@@ -275,6 +275,8 @@ internal sealed partial class StreamingFileImportService
                 var replacementBlocked = loadMode == ImportLoadMode.Replace && hadExistingTarget && totalFailed > 0;
                 var stagesIntoSibling = loadMode is ImportLoadMode.Replace or ImportLoadMode.CreateOnly || appendUsesStaging;
                 IReadOnlyList<ImportTypedColumn> typedColumns = [];
+                IReadOnlyList<string> appendFitWarnings = [];
+                ImportAddedColumns.AppendedTable? appendedTable = null;
                 if (stagesIntoSibling)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -317,17 +319,19 @@ internal sealed partial class StreamingFileImportService
                     }
                     else
                     {
-                        await AppendStagingIntoTargetAsync(
+                        appendedTable = hadExistingTarget ? await ImportAddedColumns.ReadBeforeAppendAsync(
+                            connection, new(_schemaConfiguration.MetadataSchema, targetSchema, allowedTableName), cancellationToken) : null;
+                        appendFitWarnings = await AppendStagingIntoTargetAsync(
                             connection,
-                            targetSchema,
-                            allowedTableName,
-                            loadTableName,
-                            totalImported,
-                            request.CommitParticipant,
-                            request.TargetSrid!.Value,
-                            coordinateEpoch,
-                            target.LiveIdentity,
-                            !hadExistingTarget,
+                            new StagedAppend(targetSchema, allowedTableName, loadTableName)
+                            {
+                                FeatureCount = totalImported,
+                                CommitParticipant = request.CommitParticipant,
+                                StorageSrid = request.TargetSrid!.Value,
+                                CoordinateEpoch = coordinateEpoch,
+                                ExpectedIdentity = target.LiveIdentity,
+                                IsNewTarget = !hadExistingTarget
+                            },
                             CancellationToken.None);
                         dataCommitted = true;
                     }
@@ -342,6 +346,7 @@ internal sealed partial class StreamingFileImportService
                 var completionWarningsBuilder = new List<string>(warnings.Length + 2);
                 completionWarningsBuilder.AddRange(warnings);
                 completionWarningsBuilder.AddRange(hiddenSourceWarnings.Values);
+                completionWarningsBuilder.AddRange(appendFitWarnings);
                 if (csvGeometryDiagnostics is { UnparseableGeometryRows: > 0 })
                 {
                     completionWarningsBuilder.Add(string.Format(
@@ -404,6 +409,7 @@ internal sealed partial class StreamingFileImportService
                             allowedTableName,
                             typedColumnInference.Resolve(),
                             CancellationToken.None);
+                        await ImportAddedColumns.MarkIfPublishedAsync(connection, appendedTable, CancellationToken.None);
                     }
 
                     try

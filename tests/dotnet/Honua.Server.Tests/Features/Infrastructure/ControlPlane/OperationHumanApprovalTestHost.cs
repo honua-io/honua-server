@@ -2,7 +2,10 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Security.Claims;
+using System.Text.Json;
+using FluentAssertions;
 using Honua.ControlPlane;
+using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
@@ -64,10 +67,12 @@ internal sealed class OperationHumanApprovalTestHost : IDisposable
             AuthenticationExtensions.AdminApprovePolicy, policy => policy.RequireRole("admin")));
         services.AddSingleton(sharedSessions ?? new InMemorySecurityTokenStore());
         services.AddSingleton<OperationHumanApprovalAuthority>();
+        services.AddScoped<IAuditLog>(_ => AuditLog);
         _services = services.BuildServiceProvider();
     }
 
     public ApprovalTestClock Clock { get; }
+    public RecordingApprovalAuditLog AuditLog { get; } = new();
     public IPermissionResolver Permissions { get; }
     public HttpContext Context => _requests.HttpContext!;
     public OperationHumanApprovalAuthority Authority => _services.GetRequiredService<OperationHumanApprovalAuthority>();
@@ -222,4 +227,24 @@ internal sealed record OperationHumanApprovalTestOptions
     public string Audience { get; init; } = "https://server.example.com";
     public IPrincipalMembershipSource? Memberships { get; init; }
     public bool? AllowSelfApproval { get; init; }
+}
+
+internal sealed class RecordingApprovalAuditLog : IAuditLog
+{
+    public List<AuditEvent> Events { get; } = [];
+
+    public Task<string?> RecordAsync(AuditEvent auditEvent, CancellationToken cancellationToken = default)
+    {
+        Events.Add(auditEvent);
+        return Task.FromResult<string?>("receipt");
+    }
+
+    public void ShouldHaveRecordedDenial(string workflowId, string reason)
+    {
+        var denial = Events.Should().ContainSingle(audit => audit.Action == "operation.approval_denied").Which;
+        denial.ResourceId.Should().Be(workflowId);
+        denial.Outcome.Should().Be(AuditOutcome.Denied);
+        using var details = JsonDocument.Parse(denial.Details!);
+        details.RootElement.GetProperty("reason").GetString().Should().Be(reason);
+    }
 }

@@ -8,6 +8,7 @@ using System.Xml;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Shared.Services;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Protocols.GeoServices.ImageServer.Services;
@@ -172,7 +173,7 @@ internal sealed class ImageServerKmlHandler
             Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
         };
 
-        using (var writer = XmlWriter.Create(stream, settings))
+        using (var writer = OutputXmlWriter.Open(stream, settings))
         {
             writer.WriteStartDocument();
             writer.WriteStartElement("kml", KmlNamespace);

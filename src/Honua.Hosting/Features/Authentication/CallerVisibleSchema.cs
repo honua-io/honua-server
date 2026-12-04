@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Honua.Infrastructure.Authentication;
 
 // The schema a caller may see: the caller's masked fields are marked hidden, so every listing that omits hidden fields omits them too.
+// A relationship joins on its key fields, so it is withdrawn when the caller may not see the key on either side.
 internal static class CallerVisibleSchema
 {
     public static async Task<MetadataV2Object> HideMaskedFieldsAsync(
@@ -16,6 +18,13 @@ internal static class CallerVisibleSchema
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(resource);
+        var visible = await HideCallerMasksAsync(context, resource, cancellationToken).ConfigureAwait(false);
+        return await WithoutRelationshipsOnHiddenKeysAsync(context, visible, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<MetadataV2Object> HideCallerMasksAsync(
+        HttpContext context, MetadataV2Object resource, CancellationToken cancellationToken)
+    {
         if (context.RequestServices.GetService<IFieldMaskSource>() is not { } masks)
         {
             return resource;
@@ -23,5 +32,44 @@ internal static class CallerVisibleSchema
 
         var masked = await masks.ResolveAsync(resource, cancellationToken).ConfigureAwait(false);
         return resource.WithSchemaFieldsHidden(masked);
+    }
+
+    private static async Task<MetadataV2Object> WithoutRelationshipsOnHiddenKeysAsync(
+        HttpContext context, MetadataV2Object resource, CancellationToken cancellationToken)
+    {
+        if (resource.Relationships.Count == 0)
+        {
+            return resource;
+        }
+
+        var visible = new List<MetadataV2Relationship>(resource.Relationships.Count);
+        foreach (var relationship in resource.Relationships)
+        {
+            if (!resource.IsHiddenSchemaField(relationship.OriginField)
+                && !await IsHiddenOnRelatedResourceAsync(context, relationship, cancellationToken).ConfigureAwait(false))
+            {
+                visible.Add(relationship);
+            }
+        }
+
+        return visible.Count == resource.Relationships.Count ? resource : resource with { Relationships = visible };
+    }
+
+    private static async Task<bool> IsHiddenOnRelatedResourceAsync(
+        HttpContext context, MetadataV2Relationship relationship, CancellationToken cancellationToken)
+    {
+        if (context.RequestServices.GetService<IMetadataV2GraphProvider>() is not { } graph)
+        {
+            return false;
+        }
+
+        var snapshot = await graph.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        if (!snapshot.Index.ResourcesById.TryGetValue(relationship.RelatedResourceId, out var related))
+        {
+            return false;
+        }
+
+        var visibleRelated = await HideCallerMasksAsync(context, related, cancellationToken).ConfigureAwait(false);
+        return visibleRelated.IsHiddenSchemaField(relationship.DestinationField);
     }
 }

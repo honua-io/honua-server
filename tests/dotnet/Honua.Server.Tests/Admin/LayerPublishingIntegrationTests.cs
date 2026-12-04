@@ -3209,7 +3209,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
 
         var sql = string.Join(
             '\n',
-            tables.Select(name => $"DROP TABLE IF EXISTS {_importedTableSchema}.{name};"));
+            tables.Select(name => $"DROP TABLE IF EXISTS {_importedTableSchema}.{name} CASCADE;"));
         await _fixture.Postgres.ExecuteDdlUnderLockAsync(sql);
     }
 

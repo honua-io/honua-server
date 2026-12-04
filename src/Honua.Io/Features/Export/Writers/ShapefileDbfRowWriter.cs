@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Services;
 using Honua.Infrastructure.Helpers;
 using NetTopologySuite.IO.Esri.Dbf.Fields;
 
@@ -110,7 +111,7 @@ internal sealed class ShapefileDbfRowWriter(ExportField[] fields, Dictionary<str
             return null;
         }
 
-        var fitted = FitDbfText(text);
+        var fitted = FitDbfText(OutputText.ForText(text));
         if (fitted.Length != text.Length)
         {
             Count(_truncatedTextRows, fieldName);
