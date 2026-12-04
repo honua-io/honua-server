@@ -565,7 +565,8 @@ internal static partial class FeatureServerEndpoints
             SpatialReferenceSrid = resource.ReadSrid(),
             VersionContext = versionContext is { IsDefault: false } ? versionContext : null
         };
-        var (query, whereError) = ApplyCalculateWhereFilter(context, resource, (whereClause, baseQuery));
+        var (query, whereError) = ApplyCalculateWhereFilter(
+            context, resource.WithSchemaFieldsHidden(unavailableFields), (whereClause, baseQuery));
         if (whereError is not null)
         {
             return whereError;

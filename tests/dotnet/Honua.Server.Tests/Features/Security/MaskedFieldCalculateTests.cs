@@ -22,20 +22,31 @@ public sealed class MaskedFieldCalculateTests(MaskedFieldCalculateTests.Editable
     [InlineData("""[{"field":"{field}","sqlExpression":"name"}]""")]
     [InlineData("""[{"field":"name","sqlExpression":"{field}"}]""")]
     public Task Calculate_NamingAMaskedField_ReadsAsUnknownField(string calcExpression)
-        => MaskedFieldWordingTests.ShouldReadAsUnknownAsync(CalculateAsync, calcExpression);
+        => MaskedFieldWordingTests.ShouldReadAsUnknownAsync(
+            expression => CalculateAsync(new("1=0", expression)), calcExpression);
 
-    private async Task<string> CalculateAsync(string calcExpression)
+    [IntegrationTest]
+    [Protocol(TestProtocols.FeatureServer)]
+    [Operation(Operations.Calculate)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/calculate")]
+    public Task Calculate_WhereNamingAMaskedField_ReadsAsUnknownField()
+        => MaskedFieldWordingTests.ShouldReadAsUnknownAsync(
+            where => CalculateAsync(new(where, """[{"field":"name","sqlExpression":"name"}]""")), "{field} IS NULL");
+
+    private async Task<string> CalculateAsync(CalculateRequest request)
     {
         using var content = new FormUrlEncodedContent(new Dictionary<string, string>
         {
-            ["where"] = "1=0",
-            ["calcExpression"] = calcExpression,
+            ["where"] = request.Where,
+            ["calcExpression"] = request.CalcExpression,
             ["f"] = "json",
         });
         using var response = await host.App.Client.PostAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/0/calculate", content);
         return await response.Content.ReadAsStringAsync();
     }
+
+    private sealed record CalculateRequest(string Where, string CalcExpression);
 
     public sealed class EditableHost : IAsyncLifetime
     {
