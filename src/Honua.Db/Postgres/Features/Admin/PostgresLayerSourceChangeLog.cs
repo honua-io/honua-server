@@ -64,9 +64,12 @@ internal sealed class PostgresLayerSourceChangeLog(IAdoNetDatabaseConnectionProv
         };
     }
 
+    // The failing read that records a change still holds its admission slot, so the record is written on a direct
+    // connection: waiting for a second slot would stall the read whenever every slot is taken.
     private async Task InsertAsync(LayerSourceChange change, CancellationToken cancellationToken)
     {
-        await using var connection = await connections.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = new NpgsqlConnection(connections.GetConnectionString());
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(
             $"""
             INSERT INTO {_table} (layer_id, changed_columns, source_missing)

@@ -21,12 +21,13 @@ public sealed class PostgresLayerSourceChangeLogIntegrationTests(PostgresFixture
     public async Task Record_RepeatedForARecordedLayer_WritesOnceUntilCleared()
     {
         _provider.OpenConnectionAsync(Arg.Any<CancellationToken>()).Returns(call => OpenAsync(call.Arg<CancellationToken>()));
+        _provider.GetConnectionString().Returns(fixture.ConnectionString);
         var log = new PostgresLayerSourceChangeLog(_provider, "honua");
         var change = new LayerSourceChange(Random.Shared.Next(1_000_000, int.MaxValue), ["population"]);
 
         await log.RecordAsync(change, CancellationToken.None);
         await log.RecordAsync(change, CancellationToken.None);
-        _ = _provider.Received(1).OpenConnectionAsync(Arg.Any<CancellationToken>());
+        _provider.Received(1).GetConnectionString();
         await log.ClearAsync(change.StorageLayerId, CancellationToken.None);
         await log.RecordAsync(change with { Columns = ["name"] }, CancellationToken.None);
 
