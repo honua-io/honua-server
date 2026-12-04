@@ -1,0 +1,165 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using Honua.Core.Features.Admin.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Db.Postgres.Features.FeatureStore.Services;
+using Honua.Db.Postgres.Features.Infrastructure;
+using Npgsql;
+
+namespace Honua.Db.Postgres.Features.Admin;
+
+// One way to bring stored layer and service extents, and the metadata graph every protocol reads,
+// in line with the data: an operator refresh and the edit pass both recompute through
+// RefreshServiceLayerExtentsAsync. The edit pass reads the feature change log, so no edit
+// transaction scans a table or locks the layer catalog row.
+internal sealed partial class PostgreSqlLayerPublishingService
+{
+    private const string EditedExtentRefreshLockKey = "honua.layer_extent_refresh";
+
+    private string ExtentRefreshCursorTable => SchemaSearchPath.QualifyTable("layer_extent_refresh_cursor", MetadataSchemaName);
+
+    private sealed record ServiceLayerExtentRefresh(string ServiceName, IReadOnlyCollection<int> LayerIds, Guid? ConnectionId);
+
+    public async Task<IReadOnlyList<LayerExtentRefreshResult>> RefreshEditedLayerExtentsAsync(
+        string connectionString,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+        await using var passConnection = new NpgsqlConnection(connectionString);
+        await passConnection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        if (!await TryClaimEditedExtentRefreshAsync(passConnection, cancellationToken).ConfigureAwait(false))
+        {
+            return [];
+        }
+
+        try
+        {
+            var horizon = await FeatureChangePrefix.SettleAndReadHorizonAsync(passConnection, cancellationToken).ConfigureAwait(false);
+            var results = new List<LayerExtentRefreshResult>();
+            foreach (var (serviceName, layerIds) in await ReadEditedLayersByServiceAsync(passConnection, horizon, cancellationToken)
+                         .ConfigureAwait(false))
+            {
+                results.Add(await RefreshServiceInOwnTransactionAsync(
+                        passConnection, new ServiceLayerExtentRefresh(serviceName, layerIds, ConnectionId: null), cancellationToken)
+                    .ConfigureAwait(false));
+            }
+
+            await AdvanceEditedExtentCursorAsync(passConnection, horizon, cancellationToken).ConfigureAwait(false);
+            return results;
+        }
+        finally
+        {
+            await ReleaseEditedExtentRefreshAsync(passConnection).ConfigureAwait(false);
+        }
+    }
+
+    // Each service commits and publishes its graph change before the next one reads the graph.
+    private async Task<LayerExtentRefreshResult> RefreshServiceInOwnTransactionAsync(
+        NpgsqlConnection connection,
+        ServiceLayerExtentRefresh refresh,
+        CancellationToken cancellationToken)
+    {
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var (result, snapshot) = await RefreshServiceLayerExtentsAsync(transaction, refresh, cancellationToken).ConfigureAwait(false);
+        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+        await NotifyMetadataTransactionCommittedAsync(snapshot, cancellationToken).ConfigureAwait(false);
+        return result;
+    }
+
+    private async Task<(LayerExtentRefreshResult Result, MetadataV2GraphSnapshot? Snapshot)> RefreshServiceLayerExtentsAsync(
+        NpgsqlTransaction transaction,
+        ServiceLayerExtentRefresh refresh,
+        CancellationToken cancellationToken)
+    {
+        var connection = transaction.Connection!;
+        var layerIds = refresh.LayerIds.ToHashSet();
+        var storageScope = await ResolveLayerStorageScopeAsync(connection, transaction, layerIds, refresh.ConnectionId, cancellationToken)
+            .ConfigureAwait(false);
+        await ValidateTenantAccessAsync(refresh.ServiceName, layerIds, storageScope, cancellationToken).ConfigureAwait(false);
+
+        var layers = new List<LayerExtentRefreshLayerResult>(layerIds.Count);
+        var refreshedExtents = new Dictionary<int, LayerExtentInsert?>(layerIds.Count);
+        foreach (var layerId in refresh.LayerIds)
+        {
+            if (await RefreshLayerExtentAsync(connection, transaction, layerId, cancellationToken).ConfigureAwait(false) is { } layerResult)
+            {
+                layers.Add(layerResult.Public);
+                refreshedExtents[layerId] = layerResult.Extent;
+            }
+        }
+
+        await UpdateServiceExtentAsync(connection, transaction, refresh.ServiceName, cancellationToken).ConfigureAwait(false);
+        var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
+            .ConfigureAwait(false);
+        var snapshot = await SyncRefreshedExtentsIntoV2GraphAsync(
+                new ExtentRefreshChange(refreshedExtents, storageScope), sharedMetadataTransaction, cancellationToken)
+            .ConfigureAwait(false);
+        var layersWithExtent = layers.Count(layer => layer.HasExtent);
+        var result = new LayerExtentRefreshResult
+        {
+            ServiceName = refresh.ServiceName,
+            RefreshedLayerCount = layers.Count,
+            LayersWithExtent = layersWithExtent,
+            LayersWithoutExtent = layers.Count - layersWithExtent,
+            ServiceExtentUpdated = true,
+            Layers = layers
+        };
+        return (result, snapshot);
+    }
+
+    // One task refreshes at a time; a task that finds the lock taken leaves the same changes to the holder.
+    private static async Task<bool> TryClaimEditedExtentRefreshAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("SELECT pg_try_advisory_lock(hashtext(@key))", connection);
+        command.Parameters.AddWithValue("@key", EditedExtentRefreshLockKey);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
+    }
+
+    private static async Task ReleaseEditedExtentRefreshAsync(NpgsqlConnection connection)
+    {
+        await using var command = new NpgsqlCommand("SELECT pg_advisory_unlock(hashtext(@key))", connection);
+        command.Parameters.AddWithValue("@key", EditedExtentRefreshLockKey);
+        await command.ExecuteScalarAsync(CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private async Task<Dictionary<string, List<int>>> ReadEditedLayersByServiceAsync(
+        NpgsqlConnection connection,
+        long horizon,
+        CancellationToken cancellationToken)
+    {
+        var sql = $"""
+            SELECT DISTINCT link.service_name, link.layer_id
+            FROM honua.feature_changes change
+            INNER JOIN {ServiceLayersTable} link ON link.layer_id = change.layer_id
+            WHERE change.generation > (SELECT generation FROM {ExtentRefreshCursorTable})
+              AND change.generation <= @horizon
+            ORDER BY link.service_name, link.layer_id;
+            """;
+        await using var command = new NpgsqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@horizon", horizon);
+        var layersByService = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var serviceName = reader.GetString(0);
+            if (!layersByService.TryGetValue(serviceName, out var layerIds))
+            {
+                layerIds = [];
+                layersByService[serviceName] = layerIds;
+            }
+
+            layerIds.Add(reader.GetInt32(1));
+        }
+
+        return layersByService;
+    }
+
+    private async Task AdvanceEditedExtentCursorAsync(NpgsqlConnection connection, long horizon, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            $"UPDATE {ExtentRefreshCursorTable} SET generation = GREATEST(generation, @horizon)", connection);
+        command.Parameters.AddWithValue("@horizon", horizon);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+}

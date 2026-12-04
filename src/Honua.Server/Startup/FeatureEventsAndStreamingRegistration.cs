@@ -10,6 +10,7 @@ using Honua.Infrastructure.Abstractions;
 using Honua.Infrastructure.Events.Outbox;
 using Honua.Infrastructure.Events;
 using Honua.Infrastructure.Extensions;
+using Honua.Server.Features.Admin;
 using Honua.Server.Features.Realtime;
 using Honua.Server.Features.Streaming.Conformance;
 using Honua.Server.Features.Streaming;
@@ -157,6 +158,7 @@ internal static class FeatureEventsAndStreamingRegistration
         if (ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(configuration))
         {
             services.AddHostedService(FeatureStreamRealtimeRelay.Create);
+            services.AddHostedService<EditedLayerExtentRefreshService>();
         }
 
         // Controlled-conformance mutation workflow. Options are bound and validated
