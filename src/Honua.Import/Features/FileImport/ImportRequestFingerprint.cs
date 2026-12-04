@@ -6,6 +6,7 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Honua.Core.Features.Authorization.Domain;
 
 namespace Honua.Import.FileImport;
 
@@ -38,54 +39,23 @@ internal static class ImportRequestFingerprint
         context.Request.EnableBuffering();
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         AppendField(hash, context.Request.QueryString.Value);
+        string body;
+        using (var reader = new StreamReader(context.Request.Body, Encoding.UTF8, leaveOpen: true))
+        {
+            body = await reader.ReadToEndAsync(context.RequestAborted).ConfigureAwait(false);
+        }
+
         try
         {
-            using var document = await JsonDocument.ParseAsync(context.Request.Body, cancellationToken: context.RequestAborted).ConfigureAwait(false);
-            var canonical = new ArrayBufferWriter<byte>();
-            using (var writer = new Utf8JsonWriter(canonical))
-            {
-                WriteCanonical(writer, document.RootElement);
-            }
-
-            hash.AppendData(canonical.WrittenSpan);
+            AppendField(hash, JobSecurityContextDigest.CanonicalJson(body));
         }
         catch (JsonException)
         {
-            context.Request.Body.Position = 0;
-            await AppendStreamAsync(hash, context.Request.Body, context.RequestAborted).ConfigureAwait(false);
+            AppendField(hash, body);
         }
 
         context.Request.Body.Position = 0;
         return Convert.ToHexStringLower(hash.GetHashAndReset());
-    }
-
-    private static void WriteCanonical(Utf8JsonWriter writer, JsonElement element)
-    {
-        switch (element.ValueKind)
-        {
-            case JsonValueKind.Object:
-                writer.WriteStartObject();
-                foreach (var property in element.EnumerateObject().OrderBy(static property => property.Name, StringComparer.Ordinal))
-                {
-                    writer.WritePropertyName(property.Name);
-                    WriteCanonical(writer, property.Value);
-                }
-
-                writer.WriteEndObject();
-                break;
-            case JsonValueKind.Array:
-                writer.WriteStartArray();
-                foreach (var item in element.EnumerateArray())
-                {
-                    WriteCanonical(writer, item);
-                }
-
-                writer.WriteEndArray();
-                break;
-            default:
-                element.WriteTo(writer);
-                break;
-        }
     }
 
     private static void AppendField(IncrementalHash hash, string? value)
