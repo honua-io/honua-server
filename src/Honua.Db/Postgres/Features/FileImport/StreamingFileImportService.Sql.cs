@@ -479,6 +479,23 @@ internal sealed partial class StreamingFileImportService
             && marker == ImportTableOwnership.Marker;
     }
 
+    private static async Task<bool> HasImporterLayoutAsync(
+        NpgsqlTransaction transaction, (string Schema, string Table) target, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = @schema_name AND table_name = @table_name
+                  AND column_name = 'properties' AND data_type = 'jsonb')
+            """,
+            transaction.Connection,
+            transaction);
+        command.Parameters.AddWithValue("schema_name", target.Schema);
+        command.Parameters.AddWithValue("table_name", target.Table);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
+    }
+
     private static async Task DropStagingTableAsync(
         NpgsqlConnection connection,
         string schemaName,

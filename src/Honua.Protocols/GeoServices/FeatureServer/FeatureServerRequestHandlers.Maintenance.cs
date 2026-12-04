@@ -246,8 +246,7 @@ internal static partial class FeatureServerEndpoints
             return versionError;
         }
 
-        GeoServicesFeature[] updates = [];
-        var adds = features;
+        var partition = AppendPartition.AddsOnly(features);
         if (appendOptions.Upsert)
         {
             if (string.IsNullOrWhiteSpace(appendOptions.UpsertMatchingField))
@@ -314,40 +313,29 @@ internal static partial class FeatureServerEndpoints
 
             var matchingField = resource.SchemaFields.FirstOrDefault(field =>
                 field.Name.Equals(appendOptions.UpsertMatchingField, StringComparison.OrdinalIgnoreCase));
-            var partition = PartitionAppendFeatures(
+            partition = PartitionAppendFeatures(
                 features,
                 matches ?? new Dictionary<string, long>(StringComparer.Ordinal),
-                appendOptions.UpsertMatchingField,
-                GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource),
-                matchingField?.Type ?? MetadataV2FieldType.String);
-            adds = partition.Adds;
-            updates = partition.Updates;
+                new AppendMatchField(appendOptions.UpsertMatchingField, matchingField?.Type ?? MetadataV2FieldType.String)
+                {
+                    ObjectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource),
+                });
         }
 
         var editsHandler = context.RequestServices.GetRequiredService<FeatureServerEditsHandler>();
         var limitsOptions = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>();
 
-        var request = CreateAppendApplyEditsRequest(adds, updates, appendOptions.RollbackOnFailure, gdbVersion);
+        var request = CreateAppendApplyEditsRequest(partition.Adds, partition.Updates, appendOptions.RollbackOnFailure, gdbVersion);
         var result = await editsHandler.HandleApplyEditsAsync(
             serviceId, layerId, request, limitsOptions.Value.Edits, cancellationToken: cancellationToken);
 
-        // Map ApplyEditsResponse to AppendResponse
         if (result is Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<ApplyEditsResponse> jsonResult &&
             jsonResult.Value != null)
         {
-            var editsResponse = jsonResult.Value;
-            var appended = (editsResponse.AddResults?.Count(r => r.Success) ?? 0)
-                + (editsResponse.UpdateResults?.Count(r => r.Success) ?? 0);
-            var failed = (editsResponse.AddResults?.Count(r => !r.Success) ?? 0)
-                + (editsResponse.UpdateResults?.Count(r => !r.Success) ?? 0);
-
-            var response = new AppendResponse
-            {
-                Success = editsResponse.Success,
-                NumFeaturesAppended = appended,
-                NumFeaturesFailed = failed
-            };
-            return Results.Json(response, FeatureServerJsonContext.Default.AppendResponse, contentType: "application/json");
+            return Results.Json(
+                CreateAppendResponse(jsonResult.Value, partition),
+                FeatureServerJsonContext.Default.AppendResponse,
+                contentType: "application/json");
         }
 
         // If the edit handler returned a non-JSON error response, pass it through
