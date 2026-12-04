@@ -696,12 +696,19 @@ internal sealed partial class Wfs20Handler
             return;
         }
 
+        // An empty geometry is written like a missing one: the feature carries no geometry property.
+        var geometry = LegacyWkbReader.Read(feature.Geometry);
+        if (geometry.IsEmpty)
+        {
+            return;
+        }
+
         var geometryField = plan.Descriptor.Resource.FindPrimaryGeometryField();
         writer.WriteStartElement(
             geometryField is null ? plan.Descriptor.NamespacePrefix : GetFieldNamespacePrefix(plan.Descriptor, geometryField),
             XmlConvert.EncodeLocalName(geometryPropertyName),
             geometryField is null ? plan.Descriptor.NamespaceUri : GetFieldNamespaceUri(plan.Descriptor, geometryField));
-        WriteLegacyGeometry(writer, version, plan, feature.Geometry);
+        WriteLegacyGeometry(writer, version, plan, geometry);
         writer.WriteEndElement();
     }
 
@@ -733,9 +740,8 @@ internal sealed partial class Wfs20Handler
     private static string GetFieldNamespaceUri(WfsFeatureTypeDescriptor descriptor, MetadataV2Field field)
         => descriptor.Declared.IsGmlField(field.Name) ? GmlLegacyNamespace : descriptor.NamespaceUri;
 
-    private static void WriteLegacyGeometry(XmlWriter writer, string version, LayerQueryPlan plan, byte[] geometryWkb)
+    private static void WriteLegacyGeometry(XmlWriter writer, string version, LayerQueryPlan plan, Geometry geometry)
     {
-        var geometry = LegacyWkbReader.Read(geometryWkb);
         var outputSrid = plan.Query.OutputSrid ??
             plan.Query.SpatialReferenceSrid ??
             plan.Descriptor.Resource.ReadSrid() ??
@@ -767,6 +773,11 @@ internal sealed partial class Wfs20Handler
 
         // A fresh reader: NTS WKBReader is not safe to share across requests.
         var geometry = new WKBReader().Read(geometryWkb);
+        if (geometry.IsEmpty)
+        {
+            return null;
+        }
+
         var outputSrid = plan.Query.OutputSrid ??
             plan.Query.SpatialReferenceSrid ??
             plan.Descriptor.Resource.ReadSrid() ??
