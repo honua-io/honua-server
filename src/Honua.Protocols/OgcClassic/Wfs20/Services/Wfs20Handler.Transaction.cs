@@ -17,6 +17,7 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Geometry.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Abstractions;
@@ -855,9 +856,9 @@ internal sealed partial class Wfs20Handler
         // The shared feature writer currently replaces both geometry and attributes; it
         // does not carry EditUpdateMode through to the provider. Materialize the merged
         // row here so a property-only WFS-T update cannot clear omitted fields or geometry.
-        // As with OGC API Features and OData PATCH, only the submitted changes are
-        // validated; untouched stored values are carried through unchanged.
-        var sanitizedChanges = EditorTrackingBatch.OmitClientValues(resource, changes.Attributes);
+        // Only the submitted changes are checked against the update contract (read-only
+        // fields); untouched stored values are carried through unchanged.
+        var sanitizedChanges = UpdateEchoes.Omit(resource, changes.Attributes, existing.Attributes);
         var validatedChanges = RequireValidAttributes(_mutationValidator.ValidateAttributes(
             resource,
             sanitizedChanges,
@@ -1618,6 +1619,11 @@ internal sealed partial class Wfs20Handler
 
         var defaultSrid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
         var geometry = ParseTransactionGeometry(geometryElement, defaultSrid, actionSrsName);
+        if (VertexDimensions.MixesZ(geometry))
+        {
+            throw new ArgumentException(VertexDimensions.MixedZMessage);
+        }
+
         if (geometry.SRID != defaultSrid)
         {
             var coordinates = geometry.Coordinates;

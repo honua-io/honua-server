@@ -9,9 +9,7 @@ namespace Honua.Protocols.Ogc.Api.Features.Services;
 
 internal static class OgcFeatureEditFailureMapper
 {
-    internal const string ConflictMessage = "The operation conflicted with existing data.";
-    internal const string InvalidDataMessage = "Invalid feature data.";
-    internal const string GeometryRequiredMessage = "Geometry is required for create operation on a spatial layer";
+    internal const string InvalidDataMessage = EditOperationFailureStatus.InvalidDataMessage;
 
     internal static IResult ToResult(HttpContext context, EditOperationResult result, string serverDetail)
     {
@@ -28,43 +26,5 @@ internal static class OgcFeatureEditFailureMapper
     }
 
     internal static int DetermineStatus(EditOperationResult editResult)
-    {
-        if (string.Equals(editResult.ErrorMessage, "Operation rolled back.", StringComparison.Ordinal))
-        {
-            return 424;
-        }
-
-        // A rule or plugin refused the row; its wording must not be read as another status.
-        if (editResult.ErrorCode == FeatureEditGate.RejectedErrorCode)
-        {
-            return 400;
-        }
-
-        if (Contains(editResult.ErrorMessage, "not found"))
-        {
-            return 404;
-        }
-
-        if (string.Equals(editResult.ErrorMessage, ConflictMessage, StringComparison.Ordinal))
-        {
-            return 409;
-        }
-
-        if (string.Equals(editResult.ErrorMessage, InvalidDataMessage, StringComparison.Ordinal) ||
-            string.Equals(editResult.ErrorMessage, GeometryRequiredMessage, StringComparison.Ordinal))
-        {
-            return 400;
-        }
-
-        if (editResult.ErrorCode == EditOperationResult.NotPermittedErrorCode)
-        {
-            return 403;
-        }
-
-        return editResult.ErrorCode >= 500 ? 500 : 400;
-    }
-
-    private static bool Contains(string? message, string fragment)
-        => !string.IsNullOrWhiteSpace(message) &&
-           message.Contains(fragment, StringComparison.OrdinalIgnoreCase);
+        => EditOperationFailureStatus.Of(editResult);
 }

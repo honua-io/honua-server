@@ -43,6 +43,8 @@ public sealed partial class ImportTypedColumnTests
         var imported = await ImportAsync("shp_bowtie", "bowtie.zip", zip);
 
         imported.Result.RepairedGeometryCount.Should().Be(1);
+        imported.Result.Warnings.Should().Contain(warning => warning.StartsWith("1 feature(s) had invalid geometry that was repaired", StringComparison.Ordinal)
+            && warning.Contains("holes were cut from the area they lie in", StringComparison.Ordinal));
         await using var connection = await fixture.DataSource.OpenConnectionAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = $"SELECT ST_Area(geometry) FROM \"{imported.Schema}\".\"{imported.Table}\"";

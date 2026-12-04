@@ -48,4 +48,12 @@ public sealed class CsvFieldFormatterTests
     {
         CsvFieldFormatter.Escape(null).Should().BeEmpty();
     }
+
+    [UnitTheory]
+    [InlineData('\u0000')]
+    [InlineData('\uD800')]
+    public void Escape_TextWithNulOrUnpairedSurrogate_WritesTheReplacementCharacter(char unencodable)
+    {
+        CsvFieldFormatter.Escape($"a{unencodable}b").Should().Be("a\uFFFDb");
+    }
 }

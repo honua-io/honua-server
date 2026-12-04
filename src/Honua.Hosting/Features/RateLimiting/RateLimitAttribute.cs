@@ -3,6 +3,7 @@
 
 namespace Honua.Infrastructure.RateLimiting;
 
+// A fixed per-caller ceiling, or a named throttle whose ceiling comes from RateLimiting:Throttles.
 [AttributeUsage(AttributeTargets.Method)]
 internal sealed class RateLimitAttribute : Attribute
 {
@@ -11,5 +12,12 @@ internal sealed class RateLimitAttribute : Attribute
         RequestsPerMinute = requestsPerMinute;
     }
 
+    public RateLimitAttribute(EndpointThrottle throttle)
+    {
+        Throttle = throttle;
+    }
+
     public int RequestsPerMinute { get; }
+
+    public EndpointThrottle? Throttle { get; }
 }

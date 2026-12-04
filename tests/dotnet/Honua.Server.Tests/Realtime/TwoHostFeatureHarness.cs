@@ -33,10 +33,7 @@ internal static class TwoHostFeatureHarness
             // so the object store is configured but never reached (as in the multi-node startup tests).
             ["FileStorage:Provider"] = "AwsS3",
             ["FileStorage:AwsS3:BucketName"] = "honua-two-host-realtime",
-            ["FileStorage:AwsS3:Region"] = "us-west-2",
-            // One admin key writes every edit across the whole run, and limiter state can outlive
-            // a host; keep the limiter on but sized above the offered rate.
-            ["RateLimiting:GlobalRequestsPerMinute"] = "100000"
+            ["FileStorage:AwsS3:Region"] = "us-west-2"
         };
         foreach (var (key, value) in overrides ?? new Dictionary<string, string?>())
         {

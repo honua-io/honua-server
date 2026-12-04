@@ -152,11 +152,14 @@ internal sealed partial class ODataBatchHandler
             ? new Dictionary<string, object?>(existing.Value.Attributes, StringComparer.OrdinalIgnoreCase)
             : new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
 
-        if (payload.Attributes.Count > 0)
+        var submittedAttributes = existing.HasValue
+            ? UpdateEchoes.Omit(layer.Resource, payload.Attributes, existing.Value.Attributes)
+            : payload.Attributes;
+        if (submittedAttributes.Count > 0)
         {
             var attributesResult = _mutationValidator.ValidateAttributes(
                 layer.Resource,
-                payload.Attributes,
+                submittedAttributes,
                 ValidationExtensions.AttributeValidationMode.Strict,
                 isUpdate: existing.HasValue || objectId.HasValue);
             if (!attributesResult.IsValid)
