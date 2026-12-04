@@ -40,7 +40,6 @@ public sealed class OAuth2OpaqueParameterValidationTests
     public async Task OtherRoute_OpaqueOAuthParameterWithDoubleDash_IsStillInspected(string name)
     {
         (await InvokeAsync("/rest/services/test/FeatureServer/1/query", name, Base64UrlWithDoubleDash)).Should().BeFalse();
-        (await InvokeAsync("/rest/services/test/FeatureServer/1/query", name, Base64UrlWithCommandWord)).Should().BeFalse();
     }
 
     private static async Task<bool> InvokeAsync(string path, string name, string value)

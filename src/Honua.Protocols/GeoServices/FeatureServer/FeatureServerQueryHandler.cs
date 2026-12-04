@@ -995,6 +995,11 @@ internal sealed partial class FeatureServerQueryHandler(
                 && !validatedParams.ReturnDistance
                 && !hasUnknownRequestedFields
                 && !validatedParams.ReturnDistinctValues);
+            var fileRequest = new UnpagedFileRequest { Layer = queryLayer, ServiceId = serviceId, Query = query, RequestedParams = queryParams, Format = format };
+            if (await RefuseUnpagedFileAsync(context, fileRequest, cancellationToken).ConfigureAwait(false) is { } refusedFile)
+            {
+                return refusedFile;
+            }
 
             if (!useStreaming)
             {
@@ -1196,6 +1201,10 @@ internal sealed partial class FeatureServerQueryHandler(
                         offset: providerAppliesDistinct ? null : query.Offset,
                         limit: query.Limit,
                         scanTruncated: distinctScanTruncated);
+                    if (RefuseDistinctFile(context, fileRequest, result) is { } refusedDistinctFile)
+                    {
+                        return refusedDistinctFile;
+                    }
                 }
 
                 (object? formattedResponse, string? contentType) = await _queryServices.FormatQueryResultAsync(
@@ -1520,7 +1529,9 @@ internal sealed partial class FeatureServerQueryHandler(
 
             if (queryLimits.MaxBboxAreaSqKm > 0)
             {
-                var areaLimitResult = ValidateBboxAreaLimit(parsedGeometry, queryGeometrySpatialReference, queryLimits.MaxBboxAreaSqKm);
+                var areaSpatialReference = await WithRegistryLinearUnitAsync(queryGeometrySpatialReference, inputSrid.Value, cancellationToken)
+                    .ConfigureAwait(false);
+                var areaLimitResult = ValidateBboxAreaLimit(parsedGeometry, areaSpatialReference, queryLimits.MaxBboxAreaSqKm);
                 if (!areaLimitResult.IsValid)
                 {
                     return (null, null, StandardErrorHelpers.CreateBadRequest(context,
@@ -2357,9 +2368,11 @@ internal sealed partial class FeatureServerQueryHandler(
             return ValidationResult.Success();
         }
 
-        if (!TryCalculateBoundingBoxAreaSqKm(minX, minY, maxX, maxY, spatialReference, out var bboxAreaSqKm, out var areaError))
+        var envelope = new QueryEnvelope { MinX = minX, MinY = minY, MaxX = maxX, MaxY = maxY };
+        if (QueryEnvelopeArea.AreaSqKm(envelope, spatialReference) is not { } bboxAreaSqKm)
         {
-            return ValidationResult.Failure(areaError!);
+            return ValidationResult.Failure(
+                $"Geometry bounding box area limit cannot be evaluated for projected SRID {spatialReference.Wkid} because its linear units are unknown. Specify geometry in a geographic CRS or provide WKT for the projected CRS.");
         }
 
         if (bboxAreaSqKm <= maxBboxAreaSqKm)
@@ -2368,7 +2381,7 @@ internal sealed partial class FeatureServerQueryHandler(
         }
 
         return ValidationResult.Failure(
-            $"Geometry bounding box area ({bboxAreaSqKm.ToString("F2", CultureInfo.InvariantCulture)} sq km) exceeds maximum allowed area ({maxBboxAreaSqKm.ToString("F2", CultureInfo.InvariantCulture)} sq km).");
+            $"Geometry bounding box area ({bboxAreaSqKm.ToString("F2", CultureInfo.InvariantCulture)} sq km) exceeds maximum allowed area ({maxBboxAreaSqKm.ToString("F2", CultureInfo.InvariantCulture)} sq km). The limit is set by Limits:Query:MaxBboxAreaSqKm; 0 turns the check off.");
     }
 
     private static ValidationResult ValidateGeometryCoordinates(
@@ -2738,80 +2751,22 @@ internal sealed partial class FeatureServerQueryHandler(
         };
     }
 
-    private static bool TryCalculateBoundingBoxAreaSqKm(
-        double minX,
-        double minY,
-        double maxX,
-        double maxY,
+    // A projected CRS named only by WKID carries no unit; the server's CRS definition supplies it.
+    // Only projected definitions are used, so geographic classification stays as the request gave it.
+    private async Task<SpatialReference> WithRegistryLinearUnitAsync(
         SpatialReference spatialReference,
-        out double areaSqKm,
-        out string? errorMessage)
+        int srid,
+        CancellationToken cancellationToken)
     {
-        areaSqKm = 0;
-        errorMessage = null;
-
-        if (spatialReference.IsGeographic)
+        if (spatialReference.IsGeographic || !string.IsNullOrWhiteSpace(spatialReference.Wkt))
         {
-            areaSqKm = CalculateGeographicAreaSqKm(minX, minY, maxX, maxY);
-            return true;
+            return spatialReference;
         }
 
-        if (!TryResolveProjectedMetersPerUnit(spatialReference, out var metersPerUnit))
-        {
-            errorMessage =
-                $"Geometry bounding box area limit cannot be evaluated for projected SRID {spatialReference.Wkid} because its linear units are unknown. Specify geometry in a geographic CRS or provide WKT for the projected CRS.";
-            return false;
-        }
-
-        var width = Math.Abs(maxX - minX);
-        var height = Math.Abs(maxY - minY);
-        areaSqKm = width * height * metersPerUnit * metersPerUnit / 1_000_000.0;
-        return true;
-    }
-
-    private static double CalculateGeographicAreaSqKm(double minLon, double minLat, double maxLon, double maxLat)
-    {
-        const double earthRadiusKm = 6371.0088;
-
-        var normalizedMinLat = Math.Clamp(minLat, -90.0, 90.0);
-        var normalizedMaxLat = Math.Clamp(maxLat, -90.0, 90.0);
-        var minLatRad = DegreesToRadians(Math.Min(normalizedMinLat, normalizedMaxLat));
-        var maxLatRad = DegreesToRadians(Math.Max(normalizedMinLat, normalizedMaxLat));
-
-        var longitudeSpan = maxLon >= minLon
-            ? maxLon - minLon
-            : (360.0 - minLon) + maxLon;
-        longitudeSpan = Math.Clamp(Math.Abs(longitudeSpan), 0.0, 360.0);
-        var longitudeSpanRad = DegreesToRadians(longitudeSpan);
-
-        var sphericalBand = Math.Abs(Math.Sin(maxLatRad) - Math.Sin(minLatRad));
-        return earthRadiusKm * earthRadiusKm * sphericalBand * longitudeSpanRad;
-    }
-
-    private static double DegreesToRadians(double degrees) => degrees * Math.PI / 180.0;
-
-    private static bool TryResolveProjectedMetersPerUnit(SpatialReference spatialReference, out double metersPerUnit)
-    {
-        metersPerUnit = 0;
-
-        if (spatialReference.IsGeographic)
-        {
-            return false;
-        }
-
-        if (spatialReference.Wkid == SpatialReference.WebMercator.Wkid)
-        {
-            metersPerUnit = 1.0;
-            return true;
-        }
-
-        if (CrsLinearUnitFactor.LinearUnitFromWkt(spatialReference.Wkt) is not { } fromWkt)
-        {
-            return false;
-        }
-
-        metersPerUnit = fromWkt;
-        return true;
+        var definition = await _queryServices.ResolveCrsDefinitionAsync(srid, cancellationToken).ConfigureAwait(false);
+        return definition is { IsGeographic: false, Wkt: { Length: > 0 } wkt }
+            ? SpatialReference.Create(srid, latestWkid: null, vcsWkid: null, latestVcsWkid: null, wkt)
+            : spatialReference;
     }
 
     // Parameters that change *result semantics* — rejecting them is correct because

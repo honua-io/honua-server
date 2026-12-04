@@ -130,6 +130,14 @@ Operations__Policy__Rules__0__ApprovalLane=publish-review
 
 To run a pure fail-closed policy instead, set `Operations__Policy__BuiltInProductionRules=false` and allow each caller with your own rules. The startup check that `Enabled` is `true` and `DefaultDecision` is not `Allow` applies either way.
 
+### Approval
+
+A proposal needs one yes from a person signed in to Console with a live browser session (password or OIDC) and the approval permission. That person may be the one who requested the change, including through an agent acting for them. Agents, API keys, bearer tokens and other non-interactive callers can never approve, their own proposals included. Each approval records who approved and whether they also requested the change.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `Operations__Approval__AllowSelfApproval` | `true` | Set `false` to require two people: the requester's own approval is then refused with a message asking for another approver. An empty value counts as unset; any other value than `true` or `false` refuses self-approval. |
+
 ## Licensing
 
 | Variable | Default | Purpose |
@@ -208,13 +216,16 @@ With a system database, MCP session records are shared through the `mcp_sessions
 | `Import__ObjectStore__ForcePathStyle` | `false` (on when `ServiceUrl` is set) | Path-style addressing for the customer-bucket client. |
 | `Import__Limits__MaxObjectStoreImportBytes` | 50 GiB | Largest `s3://` object the import will accept. Published as `maxObjectStoreImportBytes` on `GET /api/v1/admin/import/limits`. An object above this size is refused before any byte is read. |
 | `Limits__Imports__MaxPreviewSize` | `10485760` (10 MiB) | Max file size for import preview. |
-| `Limits__Imports__MaxSyncImportSize` | `52428800` (50 MiB) | Max file size for general synchronous imports; direct PostGIS raster uploads use the lower of this value and the fixed 50 MiB serving-process ceiling. |
-| `Limits__Imports__MaxImportSize` | `524288000` (500 MiB) | Max file size for any import. |
+| `Import__Limits__BackgroundJobThresholdBytes` | `10485760` (10 MiB) | Largest vector upload or URL import that runs within the request. Larger files return `202 Accepted` and run as a background job. |
+| `Limits__Imports__MaxSyncImportSize` | `52428800` (50 MiB) | Max file size for direct PostGIS raster uploads, which use the lower of this value and the fixed 50 MiB serving-process ceiling. |
+| `Limits__Imports__MaxImportSize` | `524288000` (500 MiB) | Max file size for any upload or URL import; larger files are refused with `413`. |
 | `Limits__Imports__MaxPreviewFeatures` | `100` | Max features returned by a preview. |
 | `Limits__Imports__BatchSize` | `1000` | Insert batch size for import writes. |
 | `LayerPublishing__MaterializationTimeoutSeconds` | `300` | PostgreSQL budget, in seconds (1–3600), for the canonical snapshot copy made when a layer is published or its snapshot is refreshed, such as automatic publication after a large import. It is a wall-clock and command budget for that copy only; ordinary query timeouts are unchanged and caller cancellation still applies. Expiry rolls the publication back, keeps the imported table, and reports the import as needing review. Out-of-range values fail at startup. |
 | `LayerPublishing__AsyncPublishRowThreshold` | `10000` | Nonnegative integer row threshold for a pollable publication job. Only sources strictly above the threshold queue: equality stays synchronous; zero queues every nonempty source. This changes operation observation, not its success criteria. Invalid values fail at startup. |
 | `LayerPublishing__MaterializationBatchSize` | `5000` | Positive integer row count per keyset snapshot statement within the publication transaction. Larger batches can increase memory use and lock pressure. Invalid values fail at startup. |
+| `LayerPublishing__ValidationSampleRows` | `100000` | Positive integer. Publish validation checks geometry validity, geometry types, SRIDs and row counts on at most this many source rows, so a large table never needs a full scan to publish. A larger source reports a `sampled-scan` warning. |
+| `LayerPublishing__ValidationTimeoutSeconds` | `20` | Seconds (1–3600) each publish validation scan and key uniqueness check may run. A geometry scan that runs out of time is a `geometry-scan` warning; a key uniqueness check that runs out of time refuses the key, because it is unproven. |
 | `Migration__AllowedServiceHostSuffixes__N` | — (unset) | Optional remote GIS migration/import source allowlist. Each entry matches the exact host or its subdomains. Unset permits any otherwise-safe public host; an explicitly empty array rejects all hosts. |
 | `Limits__MaxUploadSizeBytes` | `104857600` (100 MiB) | General upload ceiling. |
 | `Limits__GeoParquet__MaxRowsPerBatch` | `1024` | Maximum rows per Arrow batch. A query response starts one Parquet row group per batch. |
@@ -223,12 +234,12 @@ With a system database, MCP session records are shared through the `mcp_sessions
 | `Limits__GeoParquet__MaxScratchBytes` | `536870912` (512 MiB) | Combined disk ceiling for streaming Hilbert feature/index scratch files and encoded output (including simultaneous spools during schema upgrades). Streaming Hilbert exports spill to disk; `MaxEstimatedInputBytes` bounds their in-memory batch estimate rather than cumulative input. Scratch files are private and deleted on close. |
 | `Limits__GeoParquet__MaxResponseBytes` | `67108864` (64 MiB) | Encoded HTTP GeoParquet payload ceiling, including footer. Query responses ignore `MaxArtifactBytes`. |
 | `Limits__GeoParquet__RowsPerRowGroup` | unset | Stored-artifact row-group length. Unset uses 16384. Values outside 1–150000 fail startup. HTTP GeoParquet responses ignore this and keep one row group per batch. |
-| `Limits__GeoParquet__MaxArtifactBytes` | unset | Byte cap for a stored GeoParquet artifact. Unset uses `MaxResponseBytes`. It does not raise the HTTP response cap. |
+| `Limits__GeoParquet__MaxArtifactBytes` | unset | Byte cap for a stored GeoParquet artifact. Unset: an Export capture uses `MaxResponseBytes` and a background layer export uses `MaxScratchBytes`. It does not raise the HTTP response cap. A background export that hits a limit fails with the setting name and its value. |
 | `Limits__Query__MaxRecordCount` | `10000` | Max features per query response. |
 | `Limits__Query__DefaultRecordCount` | `1000` | Default page size when the client does not specify one. |
 | `Limits__Query__MaxOffset` | `1000000` | Max pagination offset. |
 | `Limits__Query__QueryTimeout` | `00:00:30` | Per-query timeout. |
-| `Limits__Query__MaxBboxAreaSqKm` | `100000` | Max bounding-box query area. |
+| `Limits__Query__MaxBboxAreaSqKm` | `0` (off) | Max ground area (km²) of a FeatureServer or MapServer query geometry's envelope. Off by default, because zoomed-out maps of global layers send whole-world envelopes and record limits, paging and the query timeout already bound query cost. Set it to refuse very large spatial sweeps; `100000000` admits every state and national extent and refuses hemisphere and whole-world envelopes. |
 | `Limits__Query__MaxMapLayersPerRequest` | `50` | Max layer tokens in one WMS GetMap/GetFeatureInfo `LAYERS` or `QUERY_LAYERS` list; larger lists are rejected with `InvalidParameterValue`. MapServer `dynamicLayers` entries and WFS 2.0 GetFeature queries (query × type name) use the same limit, raised to the service's own published layer count when that is larger; over-long requests get HTTP 400. |
 | `Limits__Replica__MaxChangesPerLayer` | `50000` | Max adds, updates, or deletes per layer in one offline replica response. Larger backlogs are delivered in consecutive generation windows (`exceededTransferLimit: true`), never rejected. |
 | `Limits__Geometry__MaxVerticesPerGeometry` | `50000` | Max vertices accepted per geometry. Also the most vertices a Geometry Service request may add to one geometry (`densify`, shape-preserving measurement). |
@@ -334,7 +345,7 @@ Geoprocessing job admission and executor guardrails:
 | `Geoprocessing__Executors__MaxArtifactBytes` | `52428800` (50 MiB) | Max single artifact payload a built-in executor publishes. |
 | `Geoprocessing__Executors__OutputRootDirectory` | OS temp dir | Root for file-sink outputs; traversal outside is rejected. |
 | `Geoprocessing__Executors__ResultRetention` | `7.00:00:00` | How long a finished job's results stay available, measured from completion. Also the TTL of the durable result package. After it elapses, results requests return not-found while the job status record may still be readable. |
-| `Geoprocessing__OutputStaging__Enabled` | `false` | Stage outputs above the inline ceiling as referenced objects instead of failing or inlining them. |
+| `Geoprocessing__OutputStaging__Enabled` | `false` | Stage outputs above 1 MiB as referenced objects. Without staging, managed feature outputs stay inline up to `MaxInlineArtifactBytes` and larger ones fail. |
 | `Geoprocessing__OutputStaging__Provider` | `local` | `local` (shared persistent volume, see [output persistence](../../guides/gp-output-store-attestation.md)) or `object-storage` (the `FileStorage` bucket; required when instances do not share a disk). |
 | `Geoprocessing__OutputStaging__KeyPrefix` | `gp/outputs` | Key prefix of staged outputs. With `object-storage` it must start with the file storage key prefix when one is set. |
 | `Geoprocessing__OutputStaging__StoreReference` | `gp-outputs` | Opaque store identity recorded on output descriptors; identical on every instance. |

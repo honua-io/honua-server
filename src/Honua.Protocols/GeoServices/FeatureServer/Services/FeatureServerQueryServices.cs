@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 
 namespace Honua.Protocols.GeoServices.FeatureServer.Services;
@@ -34,6 +35,9 @@ internal sealed class FeatureServerQueryServices(
 
     public Task<int> ResolveGeodeticBaseSridAsync(int srid, CancellationToken cancellationToken = default)
         => _spatialReferenceResolver.ResolveGeodeticBaseSridAsync(srid, cancellationToken);
+
+    public ValueTask<CrsDefinition?> ResolveCrsDefinitionAsync(int srid, CancellationToken cancellationToken = default)
+        => _spatialReferenceResolver.ResolveCrsDefinitionAsync(srid, cancellationToken);
 
     public ValueTask<(object Response, string ContentType)> FormatQueryResultAsync(
         QueryResult<Feature> result,

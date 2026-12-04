@@ -4,6 +4,7 @@
 using Honua.Core.Features.SpatialAnalytics.Domain;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
+using NetTopologySuite.Geometries.Utilities;
 using NetTopologySuite.Index.Strtree;
 using NetTopologySuite.Operation.Distance;
 using NtsEnvelope = NetTopologySuite.Geometries.Envelope;
@@ -16,6 +17,13 @@ internal static class SpatialJoinSupport
     internal const string JoinCountAttribute = "JOIN_COUNT";
 
     internal const long DefaultMaxCarriedMatchValues = 20_000_000L;
+
+    private const double MinimumLongitudeGroundScale = 1e-6;
+
+    // WGS 84 bounds rounded down: a degree of latitude is shortest at the equator (110 574 m) and a
+    // degree of longitude spans at least 111 319 m times the cosine of its latitude.
+    private const double MinimumMetersPerDegreeOfLatitude = 110_570;
+    private const double EquatorialMetersPerDegreeOfLongitude = 111_319;
 
     internal static STRtree<IFeature> BuildIndex(
         IReadOnlyList<IFeature> joinFeatures,
@@ -240,21 +248,63 @@ internal static class SpatialJoinSupport
     }
 
     private static bool IsWithinGeodesicMeters(NtsGeometry first, NtsGeometry second, double distanceMeters)
+        => GeodesicDistanceMeters(first, second) <= distanceMeters;
+
+    // Ellipsoidal distance between the closest points of two WGS 84 geometries; 0 when they touch.
+    internal static double GeodesicDistanceMeters(NtsGeometry first, NtsGeometry second)
     {
         if (first.Intersects(second))
         {
-            return true;
+            return 0;
         }
 
-        var nearest = DistanceOp.NearestPoints(first, second);
+        // A degree of longitude shrinks with latitude, so the nearest pair is chosen with longitude
+        // scaled to ground length; picking it in raw degrees can measure a farther member instead.
+        var longitudeScale = LongitudeGroundScale(first, second);
+        var toGround = AffineTransformation.ScaleInstance(longitudeScale, 1);
+        var nearest = DistanceOp.NearestPoints(toGround.Transform(first), toGround.Transform(second));
         if (nearest is null || nearest.Length < 2)
         {
-            return false;
+            return double.PositiveInfinity;
         }
 
         var meters = GeodesicGeometryOperations.ComputeEllipsoidalDistanceMeters(
-            nearest[0].Y, nearest[0].X,
-            nearest[1].Y, nearest[1].X);
-        return double.IsFinite(meters) && meters <= distanceMeters;
+            nearest[0].Y, nearest[0].X / longitudeScale,
+            nearest[1].Y, nearest[1].X / longitudeScale);
+        return double.IsFinite(meters) ? meters : double.PositiveInfinity;
+    }
+
+    // The index ranks in degrees, which do not order ground distance, so the planar nearest only
+    // bounds the search: its ellipsoidal distance, turned into degrees with the shortest degree of
+    // latitude and the shortest degree of longitude in the band, encloses every closer feature.
+    internal static IFeature? NearestOnGround(STRtree<IFeature> index, NtsGeometry geometry)
+    {
+        var planar = index.NearestNeighbour(geometry.EnvelopeInternal, new Feature(geometry, null), FeatureDistance.Instance);
+        if (planar?.Geometry is not { IsEmpty: false } planarGeometry)
+        {
+            return null;
+        }
+
+        var reachMeters = GeodesicDistanceMeters(geometry, planarGeometry);
+        if (!double.IsFinite(reachMeters))
+        {
+            return planar;
+        }
+
+        var search = geometry.EnvelopeInternal.Copy();
+        var latitudeReach = reachMeters / MinimumMetersPerDegreeOfLatitude;
+        var polewardLatitude = Math.Min(Math.Max(Math.Abs(search.MinY - latitudeReach), Math.Abs(search.MaxY + latitudeReach)), 90.0);
+        var longitudeScale = Math.Max(Math.Cos(polewardLatitude * Math.PI / 180.0), MinimumLongitudeGroundScale);
+        search.ExpandBy(reachMeters / (EquatorialMetersPerDegreeOfLongitude * longitudeScale), latitudeReach);
+        return index.Query(search)
+            .Where(candidate => candidate.Geometry is { IsEmpty: false })
+            .MinBy(candidate => GeodesicDistanceMeters(geometry, candidate.Geometry));
+    }
+
+    private static double LongitudeGroundScale(NtsGeometry first, NtsGeometry second)
+    {
+        var extent = first.EnvelopeInternal.Copy();
+        extent.ExpandToInclude(second.EnvelopeInternal);
+        return Math.Max(Math.Cos(extent.Centre.Y * Math.PI / 180.0), MinimumLongitudeGroundScale);
     }
 }

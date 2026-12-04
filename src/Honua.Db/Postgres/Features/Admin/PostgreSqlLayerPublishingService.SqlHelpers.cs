@@ -83,31 +83,42 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return schema;
     }
 
-    private static string BuildAttributesExpression(IReadOnlyList<ColumnInfo> attributeColumns)
+    // A snapshot keys each value by the field name the layer publishes, read from its source column.
+    private sealed record SnapshotAttribute(string FieldName, string SourceColumn);
+
+    private static List<SnapshotAttribute> SnapshotAttributesFor(
+        IEnumerable<ColumnInfo> columns, IReadOnlyList<LayerFieldInsert> fields)
+        => columns.Select(column => new SnapshotAttribute(
+                fields.FirstOrDefault(field => string.Equals(field.SourceColumn, column.Name, StringComparison.Ordinal))?.Name
+                    ?? column.Name,
+                column.Name))
+            .ToList();
+
+    private static string BuildAttributesExpression(IReadOnlyList<SnapshotAttribute> attributes)
     {
-        if (attributeColumns.Count == 0)
+        if (attributes.Count == 0)
         {
             return "'{}'::jsonb";
         }
 
-        if (attributeColumns.Count <= MaxJsonbBuildObjectPairs)
+        if (attributes.Count <= MaxJsonbBuildObjectPairs)
         {
-            return BuildAttributesExpressionChunk(attributeColumns);
+            return BuildAttributesExpressionChunk(attributes);
         }
 
-        var chunks = attributeColumns
+        var chunks = attributes
             .Chunk(MaxJsonbBuildObjectPairs)
             .Select(BuildAttributesExpressionChunk);
         return string.Join(" || ", chunks);
     }
 
-    private static string BuildAttributesExpressionChunk(IReadOnlyList<ColumnInfo> attributeColumns)
+    private static string BuildAttributesExpressionChunk(IReadOnlyList<SnapshotAttribute> attributes)
     {
-        var parts = new List<string>(attributeColumns.Count * 2);
-        foreach (var column in attributeColumns)
+        var parts = new List<string>(attributes.Count * 2);
+        foreach (var attribute in attributes)
         {
-            parts.Add(QuoteLiteral(column.Name));
-            parts.Add($"src.{SqlIdentifier.QuoteIdentifier(column.Name)}");
+            parts.Add(QuoteLiteral(attribute.FieldName));
+            parts.Add($"src.{SqlIdentifier.QuoteIdentifier(attribute.SourceColumn)}");
         }
 
         return $"jsonb_build_object({string.Join(", ", parts)})";

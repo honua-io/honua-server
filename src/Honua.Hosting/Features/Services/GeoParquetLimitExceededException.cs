@@ -11,4 +11,13 @@ public sealed class GeoParquetLimitExceededException : InvalidOperationException
     public GeoParquetLimitExceededException() : base(ClientMessage)
     {
     }
+
+    public GeoParquetLimitExceededException(GeoParquetLimitBreach breach) : base(ClientMessage)
+    {
+        Breach = breach;
+    }
+
+    public GeoParquetLimitBreach? Breach { get; }
 }
+
+public sealed record GeoParquetLimitBreach(string Setting, long Bytes);

@@ -179,14 +179,14 @@ internal static partial class GeoJsonFeatureBaseBuilder
 
         if (schema.DateOnlyFields.Contains(fieldName))
         {
-            return TryCoerceDate(value, out var utc)
+            return StoredTemporalValues.ToUtcInstant(value) is { } utc
                 ? utc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
                 : value;
         }
 
         if (schema.DateTimeFields.Contains(fieldName))
         {
-            return TryCoerceDate(value, out var utc)
+            return StoredTemporalValues.ToUtcInstant(value) is { } utc
                 ? TemporalExtentHelpers.FormatOgcTemporalValue(utc)
                 : value;
         }
@@ -216,70 +216,6 @@ internal static partial class GeoJsonFeatureBaseBuilder
         }
 
         return ExactAttributeValues.ToFiniteDouble(text) ?? value;
-    }
-
-    private static bool TryCoerceDate(object value, out DateTimeOffset utc)
-    {
-        switch (value)
-        {
-            case DateTimeOffset dto:
-                utc = dto.ToUniversalTime();
-                return true;
-            case DateTime dt:
-                utc = new DateTimeOffset(DateTime.SpecifyKind(dt, DateTimeKind.Utc));
-                return true;
-            case DateOnly d:
-                utc = new DateTimeOffset(d.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
-                return true;
-            case long epochMs:
-                utc = DateTimeOffset.FromUnixTimeMilliseconds(epochMs);
-                return true;
-            case int epochMsInt:
-                utc = DateTimeOffset.FromUnixTimeMilliseconds(epochMsInt);
-                return true;
-            case double epochMsDouble:
-                utc = DateTimeOffset.FromUnixTimeMilliseconds((long)epochMsDouble);
-                return true;
-            case string text:
-                return TryParseDateText(text, out utc);
-            case JsonElement element when element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out var jsonEpoch):
-                utc = DateTimeOffset.FromUnixTimeMilliseconds(jsonEpoch);
-                return true;
-            case JsonElement element when element.ValueKind == JsonValueKind.String:
-                return TryParseDateText(element.GetString() ?? string.Empty, out utc);
-            default:
-                utc = default;
-                return false;
-        }
-    }
-
-    private static bool TryParseDateText(string text, out DateTimeOffset utc)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            utc = default;
-            return false;
-        }
-
-        // Esri may persist a date as epoch-milliseconds rendered as text.
-        if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var epochMs))
-        {
-            utc = DateTimeOffset.FromUnixTimeMilliseconds(epochMs);
-            return true;
-        }
-
-        if (DateTimeOffset.TryParse(
-            text,
-            CultureInfo.InvariantCulture,
-            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-            out var parsed))
-        {
-            utc = parsed;
-            return true;
-        }
-
-        utc = default;
-        return false;
     }
 
     private static object ResolveId(

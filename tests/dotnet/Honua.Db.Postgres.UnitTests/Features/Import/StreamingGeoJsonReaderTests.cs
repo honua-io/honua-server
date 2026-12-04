@@ -4,6 +4,7 @@
 using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.Import.Domain;
+using Honua.TestKit.Attributes;
 using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Db.Postgres.Features.Migration;
@@ -175,6 +176,22 @@ public sealed class StreamingGeoJsonReaderTests
         var act = () => reader.ValidateAsync(stream);
         await act.Should().ThrowAsync<InvalidDataException>().WithMessage("*preflight memory budget*");
         stream.BytesRead.Should().Be(budget);
+        stream.Position.Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task ValidateAsync_SeekableFileLargerThanMemoryLimit_ValidatesByStreaming()
+    {
+        var features = string.Join(",", Enumerable.Range(1, 200).Select(index =>
+            $$$"""{"type":"Feature","geometry":{"type":"Point","coordinates":[{{{index}}},1]},"properties":{"n":{{{index}}}}}"""));
+        var bytes = Encoding.UTF8.GetBytes($$"""{"type":"FeatureCollection","features":[{{features}}]}""");
+        var limits = new ImportLimits { MaxMemoryBytes = bytes.Length / 4, StreamBufferSize = 1024 };
+        await using var stream = new MemoryStream(bytes);
+
+        var result = await new StreamingGeoJsonReader(limits).ValidateAsync(stream);
+
+        result.IsValid.Should().BeTrue();
+        result.FeatureCount.Should().Be(200);
         stream.Position.Should().Be(0);
     }
 

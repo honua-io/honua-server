@@ -229,14 +229,6 @@ internal sealed partial class StreamingGeoJsonReader
             if (stream.CanSeek)
             {
                 stream.Position = 0;
-                if (stream.Length > _limits.MaxMemoryBytes)
-                {
-                    validation.Issues.Add(ImportValidationIssue.Create(
-                        ImportValidationErrorCodes.GeoJsonValidationTooLarge,
-                        $"GeoJSON preflight validation is limited to {_limits.MaxMemoryBytes:N0} bytes.",
-                        field: "file"));
-                    return new GeoJsonValidationResult(0, validation.Issues);
-                }
             }
 
             // Retain only an incomplete token or feature to avoid source-sized arrays in the shared pool.
@@ -975,6 +967,14 @@ internal sealed partial class StreamingGeoJsonReader
         return coordinates;
     }
 
+    // A number that does not survive a double, such as a 20-digit ID, a 19-digit decimal or a value beyond the
+    // double range, keeps its exact text, so two distinct values never become equal.
+    private static object GetNonIntegerNumber(JsonElement element)
+    {
+        var text = element.GetRawText();
+        return element.TryGetDouble(out var number) && ExactNumberText.SurvivesDouble(text, number) ? number : text;
+    }
+
     private static object? GetPropertyValue(JsonElement element)
     {
         return element.ValueKind switch
@@ -982,7 +982,7 @@ internal sealed partial class StreamingGeoJsonReader
             JsonValueKind.String => element.GetString(),
             // Box the integer before the conditional can promote it to double and
             // round values beyond 2^53. This path also handles top-level feature IDs.
-            JsonValueKind.Number => element.TryGetInt64(out var longVal) ? (object)longVal : element.GetDouble(),
+            JsonValueKind.Number => element.TryGetInt64(out var longVal) ? (object)longVal : GetNonIntegerNumber(element),
             JsonValueKind.True => true,
             JsonValueKind.False => false,
             JsonValueKind.Null => null,

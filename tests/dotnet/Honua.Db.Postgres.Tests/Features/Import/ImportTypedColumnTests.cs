@@ -891,19 +891,20 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
     }
 
     private static byte[] CreateShapefileZip()
+        => CreateShapefileZip(
+        [
+            new Feature(
+                new GeometryFactory(new PrecisionModel(), 4326).CreatePoint(new Coordinate(-122.4, 37.8)),
+                new AttributesTable { { "name", "Alpha" }, { "population", 10 } })
+        ]);
+
+    private static byte[] CreateShapefileZip(IReadOnlyList<IFeature> features)
     {
         var tempDir = Path.Join(Path.GetTempPath(), $"honua-typed-shp-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
         try
         {
             var shpPath = Path.Join(tempDir, "sample.shp");
-            var geometryFactory = new GeometryFactory(new PrecisionModel(), 4326);
-            var features = new List<IFeature>
-            {
-                new Feature(
-                    geometryFactory.CreatePoint(new Coordinate(-122.4, 37.8)),
-                    new AttributesTable { { "name", "Alpha" }, { "population", 10 } })
-            };
             const string projection = "GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\",SPHEROID[\"WGS 84\",6378137,298.257223563]],PRIMEM[\"Greenwich\",0],UNIT[\"degree\",0.0174532925199433]]";
             Shapefile.WriteAllFeatures(features, shpPath, projection, Encoding.UTF8);
 

@@ -61,7 +61,7 @@ public sealed partial class ExportJobTests(DatabaseFixtureAdapter database) : IC
         nodes.ObservedSubmitter.Should().BeEquivalentTo(job.Submitter, "the worker runs the export as its submitter");
         var progress = await nodes.Progress.GetProgressAsync<ExportProgress>(job.JobId);
         progress!.Status.Should().Be(OperationStatus.Completed);
-        progress.DownloadUrl.Should().Be("https://example.test/export.csv");
+        progress.ArtifactFileId.Should().Be("export-file");
         (await harness.Queue.GetQueueDepthAsync()).Should().Be(0);
     }
 

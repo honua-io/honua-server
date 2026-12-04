@@ -624,6 +624,44 @@ public sealed partial class FeatureServerQueryExecutorTests
         attributes.TryGetProperty("OBJECTID", out _).Should().BeFalse();
     }
 
+    [UnitTest]
+    public async Task StreamQueryAsync_BooleanAttributes_WriteTheDeclaredSmallInteger()
+    {
+        var featureReader = Substitute.For<IFeatureReader>();
+        var streamingStore = Substitute.For<IStreamingFeatureStore>();
+        streamingStore.StreamFeaturesAsync(7, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(_ => (IAsyncEnumerable<Feature>)StreamFeatures(
+            [
+                Feature.Create(1, geometry: null, ImmutableDictionary<string, object?>.Empty
+                    .Add("objectid", 1L).Add("active", true).Add("vacant", JsonElement.Parse("false")))
+            ]));
+        var resource = CreateResource(
+            "test-layer",
+            MetadataV2GeometryType.None,
+            null,
+            new MetadataV2Field { Name = FieldNames.ObjectId, Type = MetadataV2FieldType.Integer, Nullable = false },
+            new MetadataV2Field { Name = "active", Type = MetadataV2FieldType.Boolean },
+            new MetadataV2Field { Name = "vacant", Type = MetadataV2FieldType.Boolean });
+        var service = CreateService();
+        var context = CreateHttpContext();
+
+        await CreateSut(featureReader, streamingStore).StreamQueryAsync(
+            service,
+            resource,
+            CreatePublication(service, resource),
+            7,
+            new FeatureQuery { Limit = 1 },
+            new QueryParameters { F = "json", ReturnGeometry = false },
+            outputSrid: null,
+            context: context,
+            cancellationToken: CancellationToken.None);
+
+        using var document = JsonDocument.Parse(await ReadResponseAsync(context));
+        var attributes = document.RootElement.GetProperty("features")[0].GetProperty("attributes");
+        attributes.GetProperty("active").GetInt32().Should().Be(1);
+        attributes.GetProperty("vacant").GetInt32().Should().Be(0);
+    }
+
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
     public async Task StreamQueryAsync_WithOutputSrid_SetsTopLevelSpatialReferenceOnly()

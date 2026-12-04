@@ -6,8 +6,6 @@ using System.Globalization;
 using Microsoft.Data.Sqlite;
 using NetTopologySuite.Features;
 using NetTopologySuite.IO;
-using NetTopologySuite.IO.Esri;
-using NetTopologySuite.IO.Esri.Shapefiles.Readers;
 using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
@@ -28,36 +26,10 @@ internal sealed partial class StreamingFileImportService
     private static readonly string[] GeoPackageTimestampFormats =
         ["yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", "yyyy-MM-dd'T'HH:mm:ssK"];
 
-    private static async IAsyncEnumerable<IFeature> ReadShapefileStreamingAsync(
+    private static IAsyncEnumerable<IFeature> ReadShapefileStreamingAsync(
         ShapefileScratch shapefile,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        var options = new ShapefileReaderOptions
-        {
-            GeometryBuilderMode = GeometryBuilderMode.QuickFixInvalidShapes,
-            Encoding = shapefile.TextEncoding.Encoding
-        };
-
-        using var reader = Shapefile.OpenRead(shapefile.ShpPath, options);
-        var recordIndex = 0;
-
-        while (reader.Read(out var deleted, out var feature))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            if (deleted || feature == null)
-            {
-                continue;
-            }
-
-            yield return feature;
-
-            if (++recordIndex % 256 == 0)
-            {
-                await Task.Yield();
-            }
-        }
-    }
+        CancellationToken cancellationToken)
+        => ShapefileFeatureReader.ReadAsync(shapefile.ShpPath, shapefile.TextEncoding.Encoding, cancellationToken);
 
     private async IAsyncEnumerable<IFeature> ReadGeoPackageStreamingAsync(
         Stream stream,
@@ -115,9 +87,9 @@ internal sealed partial class StreamingFileImportService
     {
         if (layers.Count == 0)
             throw new InvalidDataException("GeoPackage does not contain any feature layers.");
-        // Names come from the uploaded file; list only the ones this importer can read, which are also bounded.
+        // Names come from the uploaded file; list only bounded, printable ones.
         var layerNames = string.Join(", ", layers.Take(MaxListedGeoPackageLayers).Select(layer =>
-                GeoPackageTableNameRegex().IsMatch(layer.TableName) ? layer.TableName : "[unsupported layer name]"))
+                IsListableGeoPackageLayerName(layer.TableName) ? layer.TableName : "[unlisted layer name]"))
             + (layers.Count > MaxListedGeoPackageLayers ? $" and {layers.Count - MaxListedGeoPackageLayers} more" : string.Empty);
         if (sourceLayer is { Length: > MaxGeoPackageLayerNameLength })
             throw new InvalidDataException($"sourceLayer must be at most {MaxGeoPackageLayerNameLength} characters. The GeoPackage's layers are: {layerNames}.");
@@ -139,11 +111,6 @@ internal sealed partial class StreamingFileImportService
         GeoPackageLayerInfo layer,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        if (!GeoPackageTableNameRegex().IsMatch(layer.TableName))
-        {
-            throw new InvalidOperationException("GeoPackage contains table name with unsupported characters.");
-        }
-
         await using var connection = await OpenGeoPackageReadOnlyAsync(filePath, cancellationToken);
 
         var ordinaryColumns = await RequireGeoPackageTableAsync(connection, layer.TableName, cancellationToken);

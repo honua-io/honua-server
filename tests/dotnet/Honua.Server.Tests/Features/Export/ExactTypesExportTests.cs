@@ -32,8 +32,10 @@ public sealed class ExactTypesExportTests
     [UnitTest]
     public void Shapefile_DecimalTextInDoubleColumn_StoresInvariantDouble()
     {
-        Invoke(typeof(ShapefileExportWriter), "NormalizeDbfValue", "1234.5", ExportFieldType.Double)
-            .Should().Be(1234.5d);
+        var amount = new ExportField("amount", ExportFieldType.Double, true);
+        var row = new ShapefileDbfRowWriter([amount], new Dictionary<string, string> { ["amount"] = "amount" });
+
+        row.ToDbfValue(amount, "1234.5").Should().Be(1234.5d);
     }
 
     private static object? Invoke(Type type, string method, params object?[] arguments)

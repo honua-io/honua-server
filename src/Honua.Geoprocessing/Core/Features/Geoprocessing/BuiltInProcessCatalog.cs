@@ -63,9 +63,9 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             [
                 Param("wkb", "Input Geometry", "Geometry to buffer as base64-encoded WKB.", ProcessParameterValueType.Wkb, required: true),
                 Param("srid", "Spatial Reference", "SRID of the input geometry.", ProcessParameterValueType.Srid, required: true),
-                Param("distance", "Buffer Distance", "Buffer distance in the input geometry's coordinate units (planar) or in the requested linear unit when geodesic=true. Must be a finite number greater than zero.", ProcessParameterValueType.FloatingPoint, required: true),
-                Param("geodesic", "Geodesic", "Use geodesic buffering on geographic coordinates instead of planar CRS-unit buffering.", ProcessParameterValueType.Flag, defaultValue: "false"),
-                Param("unit", "Distance Unit", "Optional linear unit for geodesic buffering (meters, kilometers, feet, yards, miles, nautical-miles).", ProcessParameterValueType.Text),
+                Param("distance", "Buffer Distance", "Buffer distance in the requested linear unit (default meters), converted to the CRS's own linear unit for planar buffering. A planar buffer on a geographic CRS uses degrees. Must be a finite number greater than zero.", ProcessParameterValueType.FloatingPoint, required: true),
+                Param("geodesic", "Geodesic", "Buffer on the WGS84 ellipsoid when true, for any input CRS; projected input is transformed to WGS84 for the buffer and the result is returned in the input CRS.", ProcessParameterValueType.Flag, defaultValue: "false"),
+                Param("unit", "Distance Unit", "Linear unit of the distance (meters, kilometers, feet, yards, miles, nautical-miles). Defaults to meters.", ProcessParameterValueType.Text),
             ],
             OutputArtifactKinds = [ArtifactKind.FeatureLayer]
         },
@@ -176,8 +176,8 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             [
                 Param("wkb", "Input Geometry", "Polygon geometry as base64-encoded WKB.", ProcessParameterValueType.Wkb, required: true),
                 Param("srid", "Spatial Reference", "SRID of the input geometry.", ProcessParameterValueType.Srid, required: true),
-                Param("geodesic", "Geodesic", "Compute geodesic area on the WGS84 ellipsoid when true.", ProcessParameterValueType.Flag, defaultValue: "false"),
-                Param("unit", "Area Unit", "Optional output area unit for geodesic calculations (square-meters, square-kilometers, hectares, acres, square-feet, square-miles).", ProcessParameterValueType.Text),
+                Param("geodesic", "Geodesic", "Compute area on the WGS84 ellipsoid when true, for any input CRS. When false, area is planar in the input CRS.", ProcessParameterValueType.Flag, defaultValue: "false"),
+                Param("unit", "Area Unit", "Output area unit (square-meters, square-kilometers, hectares, acres, square-feet, square-miles). Defaults to square-meters. Planar area on a geographic CRS is reported in square degrees (input-crs-units-squared).", ProcessParameterValueType.Text),
             ],
             OutputArtifactKinds = [ArtifactKind.Scalar]
         },
@@ -191,8 +191,8 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             [
                 Param("wkb", "Input Geometry", "Line geometry as base64-encoded WKB.", ProcessParameterValueType.Wkb, required: true),
                 Param("srid", "Spatial Reference", "SRID of the input geometry.", ProcessParameterValueType.Srid, required: true),
-                Param("geodesic", "Geodesic", "Compute geodesic length on the WGS84 ellipsoid when true.", ProcessParameterValueType.Flag, defaultValue: "false"),
-                Param("unit", "Length Unit", "Optional output linear unit for geodesic calculations (meters, kilometers, feet, yards, miles, nautical-miles).", ProcessParameterValueType.Text),
+                Param("geodesic", "Geodesic", "Compute length on the WGS84 ellipsoid when true, for any input CRS. When false, length is planar in the input CRS.", ProcessParameterValueType.Flag, defaultValue: "false"),
+                Param("unit", "Length Unit", "Output linear unit (meters, kilometers, feet, yards, miles, nautical-miles). Defaults to meters. Planar length on a geographic CRS is reported in degrees (input-crs-units).", ProcessParameterValueType.Text),
             ],
             OutputArtifactKinds = [ArtifactKind.Scalar]
         },
@@ -288,7 +288,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("joinWhere", "Join Where", "ArcGIS SQL filter applied to the join layer before matching and before the vertex and topology budgets are charged (for example \"sfha_tf = 'T'\"). 'where' filters the target layer only.", ProcessParameterValueType.Text),
                 Param("predicate", "Predicate", "Spatial predicate evaluating join-vs-target. Allowed values: intersects (default), contains (the join geometry contains the target — point-in-polygon), within (the target contains the join geometry), dwithin.", ProcessParameterValueType.Text,
                     allowedValues: ProcessValueDomains.SpatialJoinPredicate),
-                Param("distance", "Distance", "Distance threshold in meters. Must be > 0. Required when predicate is dwithin. For geographic layers the geometry is transformed to EPSG:3857 (Web Mercator) so the threshold is evaluated in meters there; those distances overstate ground distance by 1/cos(latitude) (~2x at 60°N).", ProcessParameterValueType.FloatingPoint),
+                Param("distance", "Distance", "Distance threshold in meters on the WGS84 ellipsoid, for geographic and projected layers alike (a projected layer is transformed to longitude/latitude for the test), matching the synchronous spatial-join endpoint. Must be > 0. Required when predicate is dwithin.", ProcessParameterValueType.FloatingPoint),
                 Param("carryFields", "Carry Fields", "Comma-separated join-layer columns whose matched values are emitted as arrays on each target feature.", ProcessParameterValueType.Text),
                 Param("outStatistics", "Out Statistics", "GeoServices statistics payload aggregated over the matched join rows for each target feature.", ProcessParameterValueType.Text),
                 .. SharedAnalyticsFilterParameters,
@@ -332,17 +332,17 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         {
             ProcessId = "analytics.buffer-aggregate-managed",
             Title = "Buffer Aggregate (Managed)",
-            Description = "Job-executable, managed (NetTopologySuite) buffer-and-dissolve over an inline FeatureCollection. Distinct from analytics.buffer-aggregate, which runs only synchronously through the layer-scoped PostGIS SpatialAnalytics protocol and is NOT job-dispatchable; this id is the workflow/codemod-reachable counterpart. Buffers every input feature by 'distance' in the supplied unit, then optionally dissolves the result into one feature per groupByFields group via CascadedPolygonUnion. Each emitted feature carries a COUNT attribute. Distance is normalised to CRS units after applying the unit factor (meters/kilometers/feet/miles) — geodesic conversion is not performed.",
+            Description = "Job-executable, managed (NetTopologySuite) buffer-and-dissolve over an inline FeatureCollection. Distinct from analytics.buffer-aggregate, which runs only synchronously through the layer-scoped PostGIS SpatialAnalytics protocol and is NOT job-dispatchable; this id is the workflow/codemod-reachable counterpart. Buffers every input feature by 'distance' in the supplied unit, then optionally dissolves the result into one feature per groupByFields group via CascadedPolygonUnion. Each emitted feature carries a COUNT attribute. Distance is converted to meters with the unit factor (meters/kilometers/feet/miles), then to the linear unit of 'sourceCrs' when it is a projected CRS; a geographic 'sourceCrs' (or geodesic=true) buffers on the WGS84 ellipsoid.",
             Category = "analytics",
             Parameters =
             [
                 Param("input", "Input Features", "Input FeatureCollection as a data:application/geo+json;base64 data URI.", ProcessParameterValueType.Text, required: true, acceptsGeoJsonDataUri: true),
-                Param("distance", "Distance", "Buffer distance in the supplied unit. Must be a finite non-negative number. The unit factor converts the value to meters, which are then applied as planar CRS units to the supplied geometries — only meaningful when those geometries are in a metric projected CRS.", ProcessParameterValueType.FloatingPoint, required: true),
-                Param("unit", "Unit", "Distance unit. Allowed values: meters (default), kilometers, feet, miles. The chosen unit is converted to meters and applied as planar CRS units; geographic (degree) inputs are unsupported (a meters-as-degrees buffer is meaningless) — project to a metric CRS first. No geodesic conversion is performed.", ProcessParameterValueType.Text, defaultValue: "meters",
+                Param("distance", "Distance", "Buffer distance in the supplied unit. Must be a finite non-negative number. Without 'sourceCrs' the value in meters is applied as planar CRS units, which is only meaningful for a metric projected CRS; declare 'sourceCrs' for feet or geographic input.", ProcessParameterValueType.FloatingPoint, required: true),
+                Param("unit", "Unit", "Distance unit. Allowed values: meters (default), kilometers, feet, miles.", ProcessParameterValueType.Text, defaultValue: "meters",
                     allowedValues: ProcessValueDomains.BufferAggregateUnit),
                 Param("dissolve", "Dissolve", "Dissolve buffered geometries per group (true) or emit one buffered feature per input (false). Defaults to true.", ProcessParameterValueType.Flag, defaultValue: "true"),
                 Param("groupByFields", "Group By Fields", "Comma-separated attribute names used to group dissolved buffers; one feature is emitted per group. When empty, all inputs dissolve into a single feature.", ProcessParameterValueType.Text),
-                Param("sourceCrs", "Source CRS", "Optional EPSG code / identifier (e.g. EPSG:3857) declaring the CRS of the input geometries. When supplied and geographic (e.g. 4326), a non-zero linear buffer is rejected because a meters-as-degrees buffer is meaningless — reproject to a projected/metric CRS first.", ProcessParameterValueType.Text),
+                Param("sourceCrs", "Source CRS", "Optional EPSG code / identifier (e.g. EPSG:2227) declaring the CRS of the input geometries. A projected CRS converts the distance to its linear unit (feet for State Plane feet zones); a geographic CRS (e.g. 4326) buffers geodesically in meters. geodesic=true with a projected sourceCrs is rejected.", ProcessParameterValueType.Text),
             ],
             OutputArtifactKinds = [ArtifactKind.FeatureLayer]
         },
@@ -384,18 +384,18 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         {
             ProcessId = "enrichment.enrich",
             Title = "Enrich Features",
-            Description = "Asynchronous batch counterpart of the synchronous POST /api/enrich endpoint (#2283). Resolves a managed/configured enrichment dataset by datasetId and enriches the target features with the dataset's carried attributes and aggregates through the shared managed spatial-join computation (JOIN_COUNT plus carried-attribute arrays and field:stat aggregates; targets are preserved one-to-one), or annotates each target with its single nearest dataset feature (method=nearest-neighbor, NEAR_DIST in planar CRS units). Targets come from EITHER a registered catalog layer (layerId, with optional where/bbox windowing) OR a staged inline FeatureCollection (input data URI). The dataset's minimum edition tier and the shared analytics.spatial-join entitlement are enforced at execution; the published FeatureCollection artifact carries the dataset id and attribution as foreign members. Both layers are streamed in EPSG:4326 and the artifact is published in EPSG:4326, so a cross-SRID pair is never joined on incomparable ordinates and the GeoJSON output is valid WGS 84 (RFC 7946). Distances ('distance', NEAR_DIST) are therefore evaluated in degrees — geodesic conversion is not performed, matching the other managed analytics executors; the synchronous endpoint's meters semantics do not apply on this managed path.",
+            Description = "Asynchronous batch counterpart of the synchronous POST /api/enrich endpoint (#2283). Resolves a managed/configured enrichment dataset by datasetId and enriches the target features with the dataset's carried attributes and aggregates through the shared managed spatial-join computation (JOIN_COUNT plus carried-attribute arrays and field:stat aggregates; targets are preserved one-to-one), or annotates each target with its single nearest dataset feature (method=nearest-neighbor, NEAR_DIST in metres). Targets come from EITHER a registered catalog layer (layerId, with optional where/bbox windowing) OR a staged inline FeatureCollection (input data URI). The dataset's minimum edition tier and the shared analytics.spatial-join entitlement are enforced at execution; the published FeatureCollection artifact carries the dataset id and attribution as foreign members. Both layers are streamed in EPSG:4326 and the artifact is published in EPSG:4326, so a cross-SRID pair is never joined on incomparable ordinates and the GeoJSON output is valid WGS 84 (RFC 7946). Distances ('distance', NEAR_DIST) are geodesic metres on the WGS 84 ellipsoid, as on the synchronous endpoint.",
             Category = "enrichment",
             Parameters =
             [
                 Param("datasetId", "Enrichment Dataset", "Identifier of the managed enrichment dataset (slug) or configuration key, resolved through the same merged catalog as POST /api/enrich.", ProcessParameterValueType.Text, required: true, isAuthorizationSelector: true),
                 Param("layerId", "Source Layer", "Identifier of the registered source layer whose features are enriched. Supply EXACTLY ONE of 'layerId' or 'input'.", ProcessParameterValueType.LayerId),
                 Param("input", "Staged Source Features", "Staged source FeatureCollection as a data:application/geo+json;base64 data URI. Supply EXACTLY ONE of 'layerId' or 'input'.", ProcessParameterValueType.Text, acceptsGeoJsonDataUri: true),
-                Param("method", "Method", "Enrichment method vocabulary mirroring POST /api/enrich: intersects (default), point-in-polygon (dataset feature contains the target), within (target contains the dataset feature), within-distance (requires 'distance'), nearest-neighbor (annotates the closest dataset feature with NEAR_DIST). Takes precedence over 'predicate'.", ProcessParameterValueType.Text,
+                Param("method", "Method", "Enrichment method vocabulary mirroring POST /api/enrich: intersects (default), point-in-polygon (dataset feature contains the target), within (target contains the dataset feature), within-distance (requires 'distance'), nearest-neighbor (annotates the closest dataset feature with NEAR_DIST in metres). Takes precedence over 'predicate'.", ProcessParameterValueType.Text,
                     allowedValues: ProcessValueDomains.EnrichmentMethod),
                 Param("predicate", "Predicate", "Raw spatial predicate override. Allowed values: intersects, contains, within, dwithin. Falls back to the dataset default when neither 'method' nor this is supplied.", ProcessParameterValueType.Text,
                     allowedValues: ProcessValueDomains.EnrichmentPredicate),
-                Param("distance", "Distance", "Within-distance threshold in the CRS units of the layer geometries. Must be a finite positive number. Required when the effective method/predicate is within-distance/dwithin; the dataset's meters-based default distance is NOT inherited on this managed path.", ProcessParameterValueType.FloatingPoint),
+                Param("distance", "Distance", "Within-distance threshold in metres, measured on the WGS 84 ellipsoid. Must be a finite positive number. Required when the effective method/predicate is within-distance/dwithin; the dataset's default distance is not inherited.", ProcessParameterValueType.FloatingPoint),
                 Param("outputFields", "Output Fields", "Comma-separated dataset attributes carried onto each enriched feature. Defaults to the dataset's declared attributes.", ProcessParameterValueType.Text),
                 Param("aggregates", "Aggregates", "Semicolon-separated 'field:stat' aggregates computed over the matched dataset features (join methods only). Supported stats: count (emitted as JOIN_COUNT), sum, mean, min, max, stddev on numeric dataset fields.", ProcessParameterValueType.Text),
                 Param("where", "Where", "ArcGIS SQL filter applied to the source layer. Valid ONLY with the 'layerId' source — a staged 'input' FeatureCollection is enriched verbatim, so supplying this alongside 'input' is rejected rather than silently ignored.", ProcessParameterValueType.Text),
@@ -433,7 +433,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         {
             ProcessId = "overlay.intersect",
             Title = "Intersect (Layer-Aware)",
-            Description = "Emits the pairwise geometric intersection of every input feature with every overlapping overlay feature, carrying input attributes and merging overlay attributes (colliding overlay keys prefixed OVERLAY_). Layer-aware counterpart of geometry.intersect and the Esri Intersect_analysis parity op. Both layers are supplied inline as data:application/geo+json;base64 data URIs.",
+            Description = "Emits the pairwise geometric intersection of every input feature with every overlapping overlay feature, carrying input attributes and merging overlay attributes (colliding overlay keys prefixed OVERLAY_). Polygons that only share an edge or corner produce no feature. Layer-aware counterpart of geometry.intersect and the Esri Intersect_analysis parity op. Both layers are supplied inline as data:application/geo+json;base64 data URIs.",
             Category = "overlay",
             Parameters =
             [
@@ -1693,7 +1693,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("connectionName", "Secure Connection Name", "Registered secure connection name for the external PostGIS database. Either connectionName or connectionId is required.", ProcessParameterValueType.Text),
                 Param("connectionId", "Secure Connection Id", "Registered secure connection id for the external PostGIS database. Either connectionName or connectionId is required.", ProcessParameterValueType.Text),
                 Param("table", "Table", "Destination table name (created if missing). Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text, required: true),
-                Param("targetSrid", "Target SRID", "Geometry SRID for the destination column.", ProcessParameterValueType.Srid, required: true),
+                Param("targetSrid", "Target SRID", "SRID of the destination geometry column; features are transformed into it from the SRID they carry.", ProcessParameterValueType.Srid, required: true),
                 Param("schema", "Schema", "Destination schema. Defaults to public. Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text, defaultValue: "public"),
                 Param("geometryColumn", "Geometry Column", "Destination geometry column. Defaults to geom. Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text, defaultValue: "geom"),
                 Param("batchSize", "Batch Size", "Insert batch size. Defaults to 1000.", ProcessParameterValueType.WholeNumber, defaultValue: "1000"),
@@ -1705,19 +1705,19 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         {
             ProcessId = "sink.honua-layer",
             Title = "Honua Catalog Layer Sink",
-            Description = "Loads the input FeatureCollection into a named layer in the Honua catalog database via the catalog data source. Supports append/replace/upsert load modes; every row's attributes JSONB carries a reserved __pipeline_batch_id key for soft-delete rollback. Requires a configured catalog database — fails closed in lean, database-free deployments. Managed Npgsql + WKB — no GDAL.",
+            Description = "Loads the input FeatureCollection into a table in the Honua catalog database. Fields are written by name to the destination's typed columns; a field with no matching column, or a value that does not fit its column type, fails the load naming the field. A table with an attributes JSONB column keeps every field there instead. Geometry is transformed from the SRID the features carry into the destination's SRID. A missing table is created with one typed column per field and a generated id key (honua_id when the features carry their own id) and is not published: publish it as a layer to serve it. Supports append/replace/upsert load modes; a repeated batchId does not load twice. Requires a configured catalog database — fails closed in lean, database-free deployments. Managed Npgsql + WKB — no GDAL.",
             Category = "sink",
             ExecutionTier = ProcessExecutionTier.Mutating,
             Parameters =
             [
                 Param("input", "Input Features", "Input FeatureCollection as a data:application/geo+json;base64 data URI.", ProcessParameterValueType.Text, required: true, acceptsGeoJsonDataUri: true),
-                Param("layer", "Layer Name", "Destination layer/table name in the catalog (created if missing). Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text, required: true),
-                Param("targetSrid", "Target SRID", "Geometry SRID for the destination column.", ProcessParameterValueType.Srid, required: true),
+                Param("layer", "Layer Name", "Destination table name in the catalog database, usually the table behind an existing layer. Created if missing. Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text, required: true),
+                Param("targetSrid", "Target SRID", "SRID of the destination geometry; features are transformed into it. Defaults to the destination's SRID; required when the table is created.", ProcessParameterValueType.Srid),
                 Param("loadMode", "Load Mode", "How incoming rows reconcile with existing rows: append, replace, or upsert. Defaults to append.", ProcessParameterValueType.Text, defaultValue: "append"),
                 Param("keyFields", "Key Fields", "Comma-separated attribute names identifying a row for upsert. Required when loadMode is upsert.", ProcessParameterValueType.Text),
                 Param("schema", "Schema", "Destination schema. Defaults to public. Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text, defaultValue: "public"),
-                Param("geometryColumn", "Geometry Column", "Destination geometry column. Defaults to geom. Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text, defaultValue: "geom"),
-                Param("batchId", "Batch Id", "Run batch id tagged on every row. Defaults to the operation id.", ProcessParameterValueType.Text),
+                Param("geometryColumn", "Geometry Column", "Destination geometry column. Defaults to the destination's only geometry column, or geom for a new table. Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text),
+                Param("batchId", "Batch Id", "Identifies this load so a retried load is not applied twice. Defaults to the operation id.", ProcessParameterValueType.Text),
             ],
             OutputArtifactKinds = [ArtifactKind.FeatureLayer]
         },

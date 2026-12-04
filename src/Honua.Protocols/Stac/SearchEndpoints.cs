@@ -1336,18 +1336,6 @@ internal static partial class SearchEndpoints
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
-        if (selected.Length == 0 && !includeAll)
-        {
-            error = null;
-            outFields = ImmutableArray<string>.Empty;
-            projection = new StacFieldProjection(
-                new HashSet<string>(StringComparer.OrdinalIgnoreCase),
-                isIncludeMode,
-                includedTopLevelFields,
-                excludedTopLevelFields);
-            return true;
-        }
-
         var temporalFields = resource.ReadTemporalFields();
         var timeField = temporalFields.StartTimeField;
         var endTimeField = temporalFields.EndTimeField;
@@ -1395,15 +1383,13 @@ internal static partial class SearchEndpoints
             }
         }
 
-        ReadOnlySpan<string> itemIdCandidates = ["stac_id", "item_id", "id"];
         if (!requiresUnprojectedAttributes)
         {
-            foreach (var candidate in itemIdCandidates)
+            foreach (var idField in ItemIdFieldsReadByTheMapper(resource))
             {
-                if (availableFields.ContainsKey(candidate) &&
-                    !queryFields.Contains(candidate, StringComparer.OrdinalIgnoreCase))
+                if (!queryFields.Contains(idField.Name, StringComparer.OrdinalIgnoreCase))
                 {
-                    queryFields = queryFields.Add(candidate);
+                    queryFields = queryFields.Add(idField.Name);
                 }
             }
         }
@@ -1424,6 +1410,23 @@ internal static partial class SearchEndpoints
             excludedTopLevelFields);
         error = null;
         return true;
+    }
+
+    // The item mapper reads a declared item id field, and its links use the declared primary id;
+    // an undeclared identity falls back to the feature's own object id, which every read returns.
+    private static IEnumerable<MetadataV2Field> ItemIdFieldsReadByTheMapper(MetadataV2Object resource)
+    {
+        var itemIdentity = StacItemIdentity.Resolve(resource);
+        if (itemIdentity is { IsDeclaredIdentity: true, Field: { } declared })
+        {
+            yield return declared;
+        }
+
+        if (resource.FindPrimaryIdField() is { } primary
+            && primary.SemanticRoles.Contains("id.primary", StringComparer.OrdinalIgnoreCase))
+        {
+            yield return primary;
+        }
     }
 
     private static StacItem ApplyFieldProjection(StacItem item, StacFieldProjection? projection)

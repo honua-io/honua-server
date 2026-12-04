@@ -15,7 +15,7 @@ internal static class DataStoreBuildPolicy
         ISecureConnectionRegistry registry, IMetadataV2GraphProvider graphProvider)
     {
         var securedConnections = await registry.GetAllConnectionsAsync().ConfigureAwait(false);
-        foreach (var connection in securedConnections)
+        foreach (var connection in securedConnections.Where(connection => connection.IsActive))
         {
             DataStoreProviderPolicy.EnsurePostgisProvider(connection.Provider);
         }
