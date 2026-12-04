@@ -74,15 +74,15 @@ internal sealed class CogTileEndpointService
         }
 
         var registration = await _store.GetAsync(route.Id, cancellationToken).ConfigureAwait(false);
-        if (registration is null || !await HasServablePublicationAsync(registration.LayerId, cancellationToken).ConfigureAwait(false))
+        var publication = registration is null
+            ? null
+            : await ResolvePublicationAsync(registration.LayerId, cancellationToken).ConfigureAwait(false);
+        if (registration is null || publication is not { } target)
         {
             return StandardErrorHelpers.CreateNotFound(route.Context, "Cloud raster not found.");
         }
 
-        var denied = await LayerIndexPublicationAuthorizer.AuthorizeQueryAsync(
-                route.Context,
-                new LayerIndexAuthContext(_graphProvider, _layerAccessAuthorizer, registration.LayerId),
-                cancellationToken)
+        var denied = await LayerIndexPublicationAuthorizer.AuthorizeEachQueryAsync(route.Context, target, cancellationToken)
             .ConfigureAwait(false);
         if (denied is not null)
         {
@@ -100,10 +100,14 @@ internal sealed class CogTileEndpointService
             .ConfigureAwait(false);
     }
 
-    private async Task<bool> HasServablePublicationAsync(int storageLayerId, CancellationToken cancellationToken)
+    // The publication is resolved and authorized from one snapshot, so a publication added in
+    // between cannot widen access.
+    private async Task<PublicationAuthTarget?> ResolvePublicationAsync(int storageLayerId, CancellationToken cancellationToken)
     {
         var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        return CogPublicationBinding.Resolve(snapshot, storageLayerId) is not null;
+        return CogPublicationBinding.Resolve(snapshot, storageLayerId) is { } publication
+            ? new PublicationAuthTarget(snapshot, _layerAccessAuthorizer, [publication])
+            : null;
     }
 
     private async Task<IResult> ResolveAdmittedTileAsync(
