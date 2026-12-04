@@ -11,7 +11,18 @@ using Xunit.Abstractions;
 
 namespace Honua.CloudIntegration.Tests;
 
-internal sealed record CandidateImageIdentity(string Reference, string Id, IReadOnlyList<string> RepoDigests, string Revision, string Compilation);
+internal sealed record CandidateImageIdentity
+{
+    public required string Reference { get; init; }
+
+    public required string Id { get; init; }
+
+    public required IReadOnlyList<string> RepoDigests { get; init; }
+
+    public required string Revision { get; init; }
+
+    public required string Compilation { get; init; }
+}
 
 internal sealed record CandidateContainerNames(string Network, string Server, string Postgres)
 {
@@ -201,7 +212,14 @@ internal static class CandidateDocker
 
         exitCode.Should().Be(0, $"image '{reference}' must resolve to an immutable id");
         var parts = stdout.Trim().Split('|');
-        return new CandidateImageIdentity(reference, parts[0], parts[1].Split(',', StringSplitOptions.RemoveEmptyEntries), parts[2], parts[3]);
+        return new CandidateImageIdentity
+        {
+            Reference = reference,
+            Id = parts[0],
+            RepoDigests = parts[1].Split(',', StringSplitOptions.RemoveEmptyEntries),
+            Revision = parts[2],
+            Compilation = parts[3],
+        };
     }
 
     public static async Task<int> MappedHostPortAsync(string containerName, int containerPort)

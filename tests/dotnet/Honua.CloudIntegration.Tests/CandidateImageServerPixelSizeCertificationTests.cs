@@ -7,6 +7,8 @@ using System.Text.Json;
 using FluentAssertions;
 using Xunit;
 using Xunit.Abstractions;
+using Docker = Honua.CloudIntegration.Tests.CandidateDocker;
+using ImageIdentity = Honua.CloudIntegration.Tests.CandidateImageIdentity;
 
 namespace Honua.CloudIntegration.Tests;
 
@@ -76,9 +78,9 @@ public sealed class CandidateImageServerPixelSizeCertificationTests
     {
         var candidateReference = Environment.GetEnvironmentVariable(CandidateImageEnvVar);
         Skip.If(string.IsNullOrWhiteSpace(candidateReference), $"Set {CandidateImageEnvVar} to run the exact-candidate ImageServer pixel size replay.");
-        Skip.IfNot((await CandidateDocker.RunAsync(["version", "--format", "{{.Server.Version}}"])).ExitCode == 0, "Docker is not available.");
+        Skip.IfNot((await Docker.RunAsync(["version", "--format", "{{.Server.Version}}"])).ExitCode == 0, "Docker is not available.");
 
-        var image = await CandidateDocker.ResolveImageAsync(candidateReference!);
+        var image = await Docker.ResolveImageAsync(candidateReference!);
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var network = $"honua-px4562-{suffix}";
         var postgres = $"{network}-pg";
@@ -89,8 +91,8 @@ public sealed class CandidateImageServerPixelSizeCertificationTests
 
         try
         {
-            await CandidateDocker.RunCheckedAsync(["network", "create", network]);
-            await CandidateDocker.RunCheckedAsync(
+            await Docker.RunCheckedAsync(["network", "create", network]);
+            await Docker.RunCheckedAsync(
             [
                 "run", "-d", "--name", postgres, "--network", network,
                 "-e", "POSTGRES_USER=postgres", "-e", $"POSTGRES_PASSWORD={DatabasePassword}", "-e", "POSTGRES_DB=honua",
@@ -102,7 +104,7 @@ public sealed class CandidateImageServerPixelSizeCertificationTests
                 "CREATE EXTENSION IF NOT EXISTS postgis; CREATE EXTENSION IF NOT EXISTS postgis_raster; " +
                 "CREATE EXTENSION IF NOT EXISTS unaccent; CREATE EXTENSION IF NOT EXISTS pgcrypto;");
 
-            await CandidateDocker.RunCheckedAsync(
+            await Docker.RunCheckedAsync(
             [
                 "run", "-d", "--name", server, "--network", network,
                 "-p", $"127.0.0.1:{port.ToString(CultureInfo.InvariantCulture)}:{ReplicaContainerPort.ToString(CultureInfo.InvariantCulture)}",
@@ -133,7 +135,7 @@ public sealed class CandidateImageServerPixelSizeCertificationTests
                     "FROM honua.metadata_v2_current c JOIN honua.metadata_v2_snapshots s USING (environment, revision)"))
                 .Should().Be("0", "only an empty boot-time activation may be replaced by the V1 catalog compilation");
             await PsqlAsync(postgres, "DELETE FROM honua.metadata_v2_current; DELETE FROM honua.metadata_v2_snapshots;");
-            await CandidateDocker.RunCheckedAsync(["restart", server]);
+            await Docker.RunCheckedAsync(["restart", server]);
             (await WaitForReadyAsync(client, baseUrl)).Should().BeTrue("the candidate must restart ready over the seeded catalog");
 
             var observations = new List<LayerObservation>();
@@ -155,16 +157,16 @@ public sealed class CandidateImageServerPixelSizeCertificationTests
         {
             if (!passed)
             {
-                var (_, logs, errors) = await CandidateDocker.RunAsync(["logs", "--tail", "60", server]);
+                var (_, logs, errors) = await Docker.RunAsync(["logs", "--tail", "60", server]);
                 _output.WriteLine(logs + errors);
             }
 
             foreach (var container in new[] { server, postgres })
             {
-                await CandidateDocker.RunAsync(["rm", "-f", container]);
+                await Docker.RunAsync(["rm", "-f", container]);
             }
 
-            await CandidateDocker.RunAsync(["network", "rm", network]);
+            await Docker.RunAsync(["network", "rm", network]);
         }
     }
 
@@ -286,7 +288,7 @@ public sealed class CandidateImageServerPixelSizeCertificationTests
         while (DateTimeOffset.UtcNow < deadline)
         {
             // pg_isready over TCP: the image's init phase answers on the unix socket before the final server.
-            var (exitCode, _, _) = await CandidateDocker.RunAsync(["exec", name, "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "honua"]);
+            var (exitCode, _, _) = await Docker.RunAsync(["exec", name, "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "honua"]);
             if (exitCode == 0)
             {
                 return;
@@ -299,17 +301,17 @@ public sealed class CandidateImageServerPixelSizeCertificationTests
     }
 
     private static Task PsqlAsync(string container, string sql)
-        => CandidateDocker.RunCheckedAsync(["exec", container, "psql", "-h", "127.0.0.1", "-U", "postgres", "-d", "honua", "-v", "ON_ERROR_STOP=1", "-q", "-c", sql]);
+        => Docker.RunCheckedAsync(["exec", container, "psql", "-h", "127.0.0.1", "-U", "postgres", "-d", "honua", "-v", "ON_ERROR_STOP=1", "-q", "-c", sql]);
 
     private static async Task<string> PsqlScalarAsync(string container, string sql)
     {
-        var (exitCode, stdout, stderr) = await CandidateDocker.RunAsync(
+        var (exitCode, stdout, stderr) = await Docker.RunAsync(
             ["exec", container, "psql", "-h", "127.0.0.1", "-U", "postgres", "-d", "honua", "-v", "ON_ERROR_STOP=1", "-tA", "-c", sql]);
         exitCode.Should().Be(0, stderr);
         return stdout.Trim();
     }
 
-    private async Task WriteReceiptAsync(CandidateImageIdentity image, IReadOnlyList<LayerObservation> observations)
+    private async Task WriteReceiptAsync(ImageIdentity image, IReadOnlyList<LayerObservation> observations)
     {
         var receipt = JsonSerializer.Serialize(
             new Dictionary<string, object?>

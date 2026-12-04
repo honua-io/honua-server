@@ -12,6 +12,7 @@ using Xunit;
 using Xunit.Abstractions;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
+using Docker = Honua.CloudIntegration.Tests.CandidateDocker;
 
 namespace Honua.CloudIntegration.Tests;
 
@@ -34,9 +35,9 @@ public sealed class CandidateODataDeltaCertificationTests
     {
         var imageReference = Environment.GetEnvironmentVariable(CandidateImageEnvVar);
         Skip.If(string.IsNullOrWhiteSpace(imageReference), $"Set {CandidateImageEnvVar} to run the exact-candidate OData delta lane.");
-        Skip.IfNot(await CandidateDocker.IsAvailableAsync(), "Docker is not available for the exact-candidate OData delta lane.");
+        Skip.IfNot(await Docker.IsAvailableAsync(), "Docker is not available for the exact-candidate OData delta lane.");
 
-        var candidate = await CandidateDocker.ResolveImageAsync(imageReference!);
+        var candidate = await Docker.ResolveImageAsync(imageReference!);
         var image = new ImageIdentity(candidate.Reference, candidate.Id, candidate.RepoDigests);
         await using var env = await CandidateODataEnvironment.StartAsync(image, _output);
 
@@ -268,10 +269,10 @@ public sealed class CandidateODataDeltaCertificationTests
             var postgresContainerName = $"honua-cod-pg-{suffix}";
             var candidateContainerName = $"honua-cod-server-{suffix}";
 
-            await CandidateDocker.RunCheckedAsync(["network", "create", networkName]);
+            await Docker.RunCheckedAsync(["network", "create", networkName]);
             try
             {
-                await CandidateDocker.RunCheckedAsync(
+                await Docker.RunCheckedAsync(
                 [
                     "run", "-d", "--name", postgresContainerName, "--network", networkName,
                     "-p", "127.0.0.1:0:5432",
@@ -279,7 +280,7 @@ public sealed class CandidateODataDeltaCertificationTests
                     PostgresImage
                 ]);
                 await WaitForPgReadyAsync(postgresContainerName);
-                var hostPort = await CandidateDocker.MappedHostPortAsync(postgresContainerName, 5432);
+                var hostPort = await Docker.MappedHostPortAsync(postgresContainerName, 5432);
                 var postgresConnectionStringFromHost =
                     $"Host=127.0.0.1;Port={hostPort.ToString(CultureInfo.InvariantCulture)};Database=honua;Username=honua;Password={DatabasePassword}";
 
@@ -294,7 +295,7 @@ public sealed class CandidateODataDeltaCertificationTests
                 // against the live database, which the running candidate resolves on its very next
                 // request with no restart or cache-invalidation race.
                 var candidateHostPort = LoopbackTcpPort.GetFree();
-                await CandidateDocker.RunCheckedAsync(
+                await Docker.RunCheckedAsync(
                 [
                     "run", "-d", "--name", candidateContainerName, "--network", networkName,
                     "-p", $"127.0.0.1:{candidateHostPort.ToString(CultureInfo.InvariantCulture)}:{CandidateContainerPort.ToString(CultureInfo.InvariantCulture)}",
@@ -325,9 +326,9 @@ public sealed class CandidateODataDeltaCertificationTests
             }
             catch
             {
-                await CandidateDocker.RunAsync(["rm", "-f", candidateContainerName]);
-                await CandidateDocker.RunAsync(["rm", "-f", postgresContainerName]);
-                await CandidateDocker.RunAsync(["network", "rm", networkName]);
+                await Docker.RunAsync(["rm", "-f", candidateContainerName]);
+                await Docker.RunAsync(["rm", "-f", postgresContainerName]);
+                await Docker.RunAsync(["network", "rm", networkName]);
                 throw;
             }
         }
@@ -391,7 +392,7 @@ public sealed class CandidateODataDeltaCertificationTests
         public async Task RestartCandidateAsync()
         {
             _output.WriteLine($"Restarting the candidate container '{_candidateContainerName}'.");
-            await CandidateDocker.RunCheckedAsync(["restart", _candidateContainerName]);
+            await Docker.RunCheckedAsync(["restart", _candidateContainerName]);
             await WaitForCandidateReadyAsync();
         }
 
@@ -447,7 +448,7 @@ public sealed class CandidateODataDeltaCertificationTests
                 // pg_isready over TCP, not the default local socket: the image's init phase answers
                 // on the unix socket before the final server the harness connects to is listening,
                 // and the container restarts once after initdb.
-                var (exitCode, _, _) = await CandidateDocker.RunAsync(["exec", containerName, "pg_isready", "-h", "127.0.0.1", "-U", "honua", "-d", "honua"]);
+                var (exitCode, _, _) = await Docker.RunAsync(["exec", containerName, "pg_isready", "-h", "127.0.0.1", "-U", "honua", "-d", "honua"]);
                 if (exitCode == 0)
                 {
                     return;
@@ -515,9 +516,9 @@ public sealed class CandidateODataDeltaCertificationTests
         public async ValueTask DisposeAsync()
         {
             HttpClient.Dispose();
-            await CandidateDocker.RunAsync(["rm", "-f", _candidateContainerName]);
-            await CandidateDocker.RunAsync(["rm", "-f", _postgresContainerName]);
-            await CandidateDocker.RunAsync(["network", "rm", _networkName]);
+            await Docker.RunAsync(["rm", "-f", _candidateContainerName]);
+            await Docker.RunAsync(["rm", "-f", _postgresContainerName]);
+            await Docker.RunAsync(["network", "rm", _networkName]);
         }
     }
 

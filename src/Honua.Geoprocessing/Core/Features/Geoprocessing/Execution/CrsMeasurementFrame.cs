@@ -11,19 +11,24 @@ namespace Honua.Geoprocessing.Execution;
 // A class rather than a struct: on the Native AOT image a struct returned through this async resolution chain arrives corrupted.
 internal sealed class CrsUnits
 {
-    private CrsUnits(bool isGeographic, double metersPerUnit)
+    private CrsUnits()
     {
-        IsGeographic = isGeographic;
+        IsGeographic = true;
+        MetersPerUnit = double.NaN;
+    }
+
+    private CrsUnits(double metersPerUnit)
+    {
         MetersPerUnit = metersPerUnit;
     }
 
-    public static CrsUnits Geographic { get; } = new(isGeographic: true, metersPerUnit: double.NaN);
+    public static CrsUnits Geographic { get; } = new();
 
     public bool IsGeographic { get; }
 
     public double MetersPerUnit { get; }
 
-    public static CrsUnits Projected(double metersPerUnit) => new(isGeographic: false, metersPerUnit);
+    public static CrsUnits Projected(double metersPerUnit) => new(metersPerUnit);
 }
 
 internal sealed class GeometryMeasure
