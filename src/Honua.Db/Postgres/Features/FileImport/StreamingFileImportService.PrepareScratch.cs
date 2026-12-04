@@ -448,7 +448,10 @@ internal sealed partial class StreamingFileImportService
             maxTotalBytes = maxEntryBytes;
         }
 
-        return new ArchiveExtractionBudget(maxTotalBytes, maxEntryBytes, maxCompressionRatio);
+        return new ArchiveExtractionBudget(maxTotalBytes, maxEntryBytes, maxCompressionRatio)
+        {
+            RatioCheckedEntryBytes = Math.Max(0, _limits.MinArchiveRatioCheckedBytes)
+        };
     }
 
     internal static string CombineScratchComponentPath(string scratchDir, string componentName)
@@ -511,8 +514,7 @@ internal sealed partial class StreamingFileImportService
                 throw new InvalidDataException($"Archive entry '{entry.FullName}' has invalid compressed size.");
             }
 
-            var compressionRatio = (double)entry.Length / entry.CompressedLength;
-            if (compressionRatio > extractionBudget.MaxCompressionRatio)
+            if (extractionBudget.ExceedsCompressionRatio(entry.Length, entry.CompressedLength))
             {
                 throw new InvalidDataException(
                     $"Archive entry '{entry.FullName}' exceeds maximum compression ratio ({extractionBudget.MaxCompressionRatio:N0}).");
@@ -577,7 +579,7 @@ internal sealed partial class StreamingFileImportService
             throw new InvalidDataException($"Archive entry '{request.EntryName}' has invalid compressed size.");
         }
 
-        if (entryExtractedBytes > budget.MaxCompressionRatio * request.CompressedLength)
+        if (budget.ExceedsCompressionRatio(entryExtractedBytes, request.CompressedLength))
         {
             throw new InvalidDataException(
                 $"Archive entry '{request.EntryName}' exceeds maximum compression ratio ({budget.MaxCompressionRatio:N0}).");

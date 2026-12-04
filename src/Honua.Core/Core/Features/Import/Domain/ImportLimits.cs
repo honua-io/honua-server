@@ -51,6 +51,10 @@ public sealed record ImportLimits
 
     public double MaxArchiveCompressionRatio { get; init; } = 200;
 
+    // Mostly blank attribute tables (ArcGIS writes 254-wide text fields) compress far beyond the ratio
+    // a bomb check allows. Smaller entries are bounded by the entry and total extraction caps instead.
+    public long MinArchiveRatioCheckedBytes { get; init; } = FileSizeConstants.OneHundredMB;
+
     public int MaxArchiveEntries { get; init; } = 10_000;
 
     public int MaxConcurrentBackgroundJobs { get; init; } = 2;
