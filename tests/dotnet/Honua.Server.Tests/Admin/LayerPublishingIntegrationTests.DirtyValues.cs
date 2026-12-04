@@ -1,0 +1,270 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.IO.Compression;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Xml.Linq;
+using FluentAssertions;
+using Honua.Server.Features.Admin.Models;
+using Honua.TestKit.Attributes;
+using Honua.Tests.ParquetUnitSupport;
+
+namespace Honua.Server.Tests.Admin;
+
+public sealed partial class LayerPublishingIntegrationTests
+{
+    private const string ControlCharacterName = "Bad\u0001Value";
+    private const string ReplacedControlCharacterName = "Bad\uFFFDValue";
+
+    [IntegrationTheory]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /api/v1/admin/services/{serviceId}/layers/{layerIndex}/export")]
+    [InlineData("id")]
+    [InlineData("gid")]
+    [InlineData("fid")]
+    [InlineData("objectid")]
+    public async Task Export_GeoParquetOfSourceBackedLayer_AnyKeyColumnName_WritesEveryRowWithOneObjectIdColumn(string keyColumn)
+    {
+        await UseServerFeatureStoreConnectionAsync();
+        var rename = keyColumn == "id" ? string.Empty : $"ALTER TABLE public.{_tableName} RENAME COLUMN id TO {keyColumn};";
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
+            {rename}
+            INSERT INTO public.{_tableName} (name, population, geom) VALUES ('Second', 200, ST_SetSRID(ST_Point(2, 2), 4326));
+            """);
+        await PublishDirtyLayerAsync([keyColumn, "name", "population"], keyColumn);
+
+        using var response = await _client.GetAsync(
+            $"/api/v1/admin/services/{_serviceName}/layers/{_layerIndex}/export?format=geoparquet");
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, Encoding.UTF8.GetString(bytes));
+        using var reader = ArrowParquetTestReader.Open(bytes);
+        reader.ParquetReader.FileMetaData.NumRows.Should().Be(2);
+        reader.Schema.FieldsList.Count(field => field.Name.Equals("objectid", StringComparison.OrdinalIgnoreCase))
+            .Should().Be(1);
+    }
+
+    [IntegrationTheory]
+    [Operation(Operations.Query)]
+    [Protocol(TestProtocols.FeatureServer)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    [InlineData("reading", 2, 4.0, 1.5, 2.5)]
+    [InlineData("amount", 3, 1e40, 2.0, 1e40)]
+    public async Task Statistics_NaNOrHugeNumeric_ReturnDefinedFiguresWithNaNLeftOut(
+        string field, long count, double sum, double min, double max)
+    {
+        await PublishStatisticsLayerAsync();
+
+        var figures = await ReadFeatureServerStatisticsAsync(field, groupBy: null);
+
+        var row = figures.Should().ContainSingle().Subject;
+        row.GetProperty("n").GetInt64().Should().Be(count);
+        row.GetProperty("total").GetDouble().Should().BeApproximately(sum, Math.Abs(sum) * 1e-9);
+        row.GetProperty("low").GetDouble().Should().BeApproximately(min, Math.Abs(min) * 1e-9);
+        row.GetProperty("high").GetDouble().Should().BeApproximately(max, Math.Abs(max) * 1e-9);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Protocol(TestProtocols.FeatureServer)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    public async Task GroupedStatistics_GroupHoldingOnlyNaN_ReportsNoValues()
+    {
+        await PublishStatisticsLayerAsync();
+
+        var figures = await ReadFeatureServerStatisticsAsync("reading", groupBy: "name");
+
+        figures.Should().HaveCount(3);
+        var nanOnly = figures.Single(row => row.GetProperty("name").GetString() == "Second");
+        nanOnly.GetProperty("n").GetInt64().Should().Be(0);
+        nanOnly.GetProperty("total").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Protocol(TestProtocols.OgcApiFeatures)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/aggregate")]
+    public async Task Aggregate_NaNOrHugeNumeric_ReturnsEveryFigure()
+    {
+        await PublishStatisticsLayerAsync();
+        const string request = """
+            {"figures":{
+              "readingSum":{"kind":"sum","field":"reading"},
+              "readingMean":{"kind":"mean","field":"reading"},
+              "amountMax":{"kind":"max","field":"amount"},
+              "amountSum":{"kind":"sum","field":"amount"}
+            }}
+            """;
+
+        using var response = await _client.PostAsync(
+            $"/ogc/features/collections/{_layerId}/aggregate",
+            new StringContent(request, Encoding.UTF8, "application/json"));
+        var payload = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
+        using var document = JsonDocument.Parse(payload);
+        var figures = document.RootElement.GetProperty("figures");
+        foreach (var name in new[] { "readingSum", "readingMean", "amountMax", "amountSum" })
+        {
+            figures.GetProperty(name).GetProperty("status").GetString().Should().Be("ok", payload);
+        }
+
+        figures.GetProperty("readingSum").GetProperty("value").GetDouble().Should().Be(4.0);
+        figures.GetProperty("readingMean").GetProperty("value").GetDouble().Should().Be(2.0);
+        figures.GetProperty("amountMax").GetProperty("value").GetDouble().Should().BeApproximately(1e40, 1e31);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Protocol(TestProtocols.ODataV4)]
+    [Endpoint("GET /odata/Features({layerId})")]
+    public async Task ODataApply_NaNOrHugeNumeric_ReturnsDefinedAggregates()
+    {
+        await PublishStatisticsLayerAsync();
+
+        using var response = await _client.GetAsync(
+            $"/odata/Features({_layerId})/$apply?$apply={Uri.EscapeDataString("aggregate(reading with sum as readingSum, amount with max as amountMax)")}");
+        var payload = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
+        using var document = JsonDocument.Parse(payload);
+        var row = document.RootElement.GetProperty("value").EnumerateArray().Should().ContainSingle().Subject;
+        row.GetProperty("readingSum").GetDouble().Should().Be(4.0);
+        row.GetProperty("amountMax").GetDouble().Should().BeApproximately(1e40, 1e31);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Protocol(TestProtocols.OgcApiFeatures)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task OgcGml_TextWithControlCharacter_IsWellFormedWithTheCharacterReplaced()
+    {
+        await PublishControlCharacterLayerAsync();
+
+        using var response = await _client.GetAsync($"/ogc/features/collections/{_layerId}/items?f=gml&limit=10");
+        var payload = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
+        AssertXmlCarriesReplacedName(XDocument.Parse(payload));
+    }
+
+    [IntegrationTheory]
+    [Operation(Operations.Query)]
+    [Protocol(TestProtocols.Wfs20, TestProtocols.Wfs11, TestProtocols.Wfs10)]
+    [Endpoint("GET /wfs")]
+    [InlineData("2.0.0", "TYPENAMES")]
+    [InlineData("1.1.0", "TYPENAME")]
+    [InlineData("1.0.0", "TYPENAME")]
+    public async Task WfsGml_TextWithControlCharacter_IsWellFormedWithTheCharacterReplaced(string version, string typeNameParameter)
+    {
+        await PublishControlCharacterLayerAsync();
+        var typeName = await GetAdvertisedWfsTypeNameAsync(_layerId!.Value);
+
+        using var response = await _client.GetAsync(
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION={version}&{typeNameParameter}={Uri.EscapeDataString(typeName)}&MAXFEATURES=10");
+        var payload = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
+        AssertXmlCarriesReplacedName(XDocument.Parse(payload));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Protocol(TestProtocols.MapServer)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/generateKml")]
+    public async Task GenerateKml_TextWithControlCharacter_IsWellFormedWithTheCharacterReplaced()
+    {
+        await PublishControlCharacterLayerAsync();
+
+        using var response = await _client.GetAsync(
+            $"/rest/services/{_serviceName}/MapServer/generateKml?docName=dirty&layers={_layerIndex}&f=kml");
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, Encoding.UTF8.GetString(bytes));
+        response.Content.Headers.ContentType?.MediaType.Should().NotContain("json");
+        AssertXmlCarriesReplacedName(XDocument.Parse(KmlText(bytes)));
+    }
+
+    private async Task PublishStatisticsLayerAsync()
+    {
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
+            ALTER TABLE public.{_tableName} ADD COLUMN reading double precision, ADD COLUMN amount numeric;
+            UPDATE public.{_tableName} SET reading = 1.5, amount = 2;
+            INSERT INTO public.{_tableName} (name, population, geom, reading, amount) VALUES
+              ('Second', 200, ST_SetSRID(ST_Point(2, 2), 4326), 'NaN', 1e40),
+              ('Third', 300, ST_SetSRID(ST_Point(3, 3), 4326), 2.5, 3);
+            """);
+        await PublishDirtyLayerAsync(["id", "name", "population", "reading", "amount"]);
+    }
+
+    private async Task PublishControlCharacterLayerAsync()
+    {
+        await UseServerFeatureStoreConnectionAsync();
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync(
+            $"UPDATE public.{_tableName} SET name = 'Bad' || chr(1) || 'Value';");
+        await PublishDirtyLayerAsync(_idNamePopulationFields, storageMode: "managed");
+    }
+
+    private async Task PublishDirtyLayerAsync(string[] fields, string primaryKey = "id", string? storageMode = null)
+    {
+        var published = await PublishLayerAsync(new PublishLayerRequest
+        {
+            Schema = _schema,
+            Table = _tableName,
+            LayerName = $"Layer {_tableName}",
+            GeometryColumn = "geom",
+            GeometryType = "Point",
+            Srid = 4326,
+            PrimaryKey = primaryKey,
+            Fields = fields,
+            ServiceName = _serviceName,
+            Enabled = true,
+            StorageMode = storageMode
+        });
+        TrackPublishedLayer(published);
+    }
+
+    private async Task<List<JsonElement>> ReadFeatureServerStatisticsAsync(string field, string? groupBy)
+    {
+        var statistics = JsonSerializer.Serialize(new[]
+        {
+            new { statisticType = "count", onStatisticField = field, outStatisticFieldName = "n" },
+            new { statisticType = "sum", onStatisticField = field, outStatisticFieldName = "total" },
+            new { statisticType = "min", onStatisticField = field, outStatisticFieldName = "low" },
+            new { statisticType = "max", onStatisticField = field, outStatisticFieldName = "high" },
+            new { statisticType = "avg", onStatisticField = field, outStatisticFieldName = "mean" }
+        });
+        var grouping = groupBy is null ? string.Empty : $"&groupByFieldsForStatistics={groupBy}";
+        using var response = await _client.GetAsync(
+            $"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}/query?f=json&where=1%3D1{grouping}&outStatistics={Uri.EscapeDataString(statistics)}");
+        var payload = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
+        using var document = JsonDocument.Parse(payload);
+        document.RootElement.TryGetProperty("error", out _).Should().BeFalse(payload);
+        return document.RootElement.GetProperty("features").EnumerateArray()
+            .Select(feature => feature.GetProperty("attributes").Clone())
+            .ToList();
+    }
+
+    private static void AssertXmlCarriesReplacedName(XDocument document)
+    {
+        var texts = document.Descendants().Where(element => !element.HasElements).Select(element => element.Value).ToList();
+        texts.Should().Contain(ReplacedControlCharacterName);
+        texts.Should().NotContain(text => text.Contains(ControlCharacterName, StringComparison.Ordinal));
+    }
+
+    private static string KmlText(byte[] bytes)
+    {
+        if (bytes is not [(byte)'P', (byte)'K', ..])
+        {
+            return Encoding.UTF8.GetString(bytes);
+        }
+
+        using var archive = new ZipArchive(new MemoryStream(bytes), ZipArchiveMode.Read);
+        var entry = archive.Entries.First(candidate => candidate.FullName.EndsWith(".kml", StringComparison.OrdinalIgnoreCase));
+        using var reader = new StreamReader(entry.Open(), Encoding.UTF8);
+        return reader.ReadToEnd();
+    }
+}
