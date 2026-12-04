@@ -3,44 +3,17 @@
 
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Services;
 
 namespace Honua.Protocols.GeoServices;
 
 internal static class GeoServicesObjectIdFieldResolver
 {
-    // A nonnumeric primary key may use a numeric objectid surrogate, but never an unrelated id or fid attribute.
     public static string ResolveObjectIdFieldName(MetadataV2Object resource)
-        => ResolveObjectIdField(resource)?.Name ?? FieldNames.ObjectId;
+        => MetadataV2ObjectIdField.ResolveName(resource);
 
     public static MetadataV2Field? ResolveObjectIdField(MetadataV2Object resource)
-    {
-        ArgumentNullException.ThrowIfNull(resource);
-
-        var primary = resource.SchemaFields.FirstOrDefault(field =>
-            field.SemanticRoles.Any(role => role.Equals("id.primary", StringComparison.OrdinalIgnoreCase)));
-        if (primary is not null && IsObjectIdCompatible(primary))
-        {
-            return primary;
-        }
-
-        var surrogate = FindNumericV2Field(resource, FieldNames.ObjectId);
-        if (primary is not null)
-        {
-            return surrogate;
-        }
-
-        return surrogate ?? FindNumericV2Field(resource, "id") ?? FindNumericV2Field(resource, "fid");
-    }
-
-    private static MetadataV2Field? FindNumericV2Field(MetadataV2Object resource, string fieldName)
-        => resource.SchemaFields.FirstOrDefault(field =>
-            field.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase) &&
-            IsObjectIdCompatible(field));
-
-    private static bool IsObjectIdCompatible(MetadataV2Field field)
-        => field.Type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger;
+        => MetadataV2ObjectIdField.Resolve(resource);
 
     public static long ResolveObjectIdValue(Feature feature, string objectIdFieldName)
         => GeoParquetFeatureWriter.ResolveObjectIdValue(feature, objectIdFieldName);

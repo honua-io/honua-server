@@ -11,7 +11,7 @@ namespace Honua.Db.Postgres.Features.FileImport;
 // A dataset keeps its geometry kind across append and replace; a replace under published layers also
 // keeps their coordinate system and every field they serve, because the layers would otherwise describe
 // the new rows with the old contract. Any such change is refused with the difference and the layers
-// named; nothing is written.
+// named; nothing is written. Direct writes are held to the kind and coordinate system the live table declares.
 internal static class ImportPublishedGeometryGuard
 {
     internal sealed record StagedGeometry(PublishedImportLayers.Table Live, string StagingTable)
@@ -31,11 +31,7 @@ internal static class ImportPublishedGeometryGuard
         if (staged.LiveGeometryType is { } liveType)
         {
             var stagedFamilies = await ReadStagedFamiliesAsync(transaction, staged, cancellationToken).ConfigureAwait(false);
-            var foreign = stagedFamilies.Where(family => family != Family(liveType)).ToArray();
-            if (foreign.Length > 0)
-            {
-                problems.Add($"the file holds {string.Join(" and ", foreign.Select(Plural))}, but the dataset holds {Plural(Family(liveType))}{Published(layers)}");
-            }
+            problems.AddRange(GeometryKindProblem(stagedFamilies, liveType, layers));
         }
 
         if (staged.ReplacementSrid is { } srid && layers.Count > 0)
@@ -48,13 +44,76 @@ internal static class ImportPublishedGeometryGuard
                 .ConfigureAwait(false));
         }
 
+        ThrowIfAny(problems, staged.ReplacementSrid is null ? "appended" : "replacement");
+    }
+
+    // A direct write checks each batch against the geometry kind and coordinate system the live
+    // table declares, through a column type or an import constraint, before writing it.
+    public static async Task ThrowIfDirectWriteDoesNotFitAsync(
+        NpgsqlTransaction transaction,
+        DirectWrite write,
+        CancellationToken cancellationToken)
+    {
+        if (await ReadDeclaredGeometryAsync(transaction, write.Live, cancellationToken).ConfigureAwait(false) is not { } declared)
+        {
+            return;
+        }
+
+        var problems = new List<string>();
+        if (DeclaresOneKind(declared.Type) && write.Families.Any(family => family != Family(declared.Type)))
+        {
+            var layers = await PublishedImportLayers.ReadAsync(transaction, write.Live, cancellationToken).ConfigureAwait(false);
+            problems.AddRange(GeometryKindProblem(write.Families, declared.Type, layers));
+        }
+
+        if (declared.Srid != 0 && declared.Srid != write.Srid)
+        {
+            problems.Add(string.Create(CultureInfo.InvariantCulture,
+                $"the file is stored in EPSG:{write.Srid}, but the dataset holds EPSG:{declared.Srid}"));
+        }
+
+        ThrowIfAny(problems, "imported");
+    }
+
+    internal sealed record DirectWrite(PublishedImportLayers.Table Live, IReadOnlyList<string> Families, int Srid);
+
+    private sealed record DeclaredGeometry(string Type, int Srid);
+
+    private static void ThrowIfAny(List<string> problems, string fileRole)
+    {
         if (problems.Count > 0)
         {
             throw new InvalidDataException(
-                $"The {(staged.ReplacementSrid is null ? "appended" : "replacement")} file does not match the dataset, so the existing table was kept. "
+                $"The {fileRole} file does not match the dataset, so the existing table was kept. "
                 + string.Join("; ", problems)
                 + ". Import a file with the same geometry kind, target coordinate system and published fields, or import it as a new dataset.");
         }
+    }
+
+    private static IEnumerable<string> GeometryKindProblem(
+        IReadOnlyCollection<string> fileFamilies, string liveType, List<PublishedImportLayers.Layer> layers)
+    {
+        var foreign = fileFamilies.Distinct().Where(family => family != Family(liveType)).ToArray();
+        return foreign.Length == 0
+            ? []
+            : [$"the file holds {string.Join(" and ", foreign.Select(Plural))}, but the dataset holds {Plural(Family(liveType))}{Published(layers)}"];
+    }
+
+    private static bool DeclaresOneKind(string type) => Family(type) is "POINT" or "LINESTRING" or "POLYGON";
+
+    private static async Task<DeclaredGeometry?> ReadDeclaredGeometryAsync(
+        NpgsqlTransaction transaction, PublishedImportLayers.Table live, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("""
+            SELECT upper(type), srid FROM geometry_columns
+            WHERE f_table_schema = @schema AND f_table_name = @table AND f_geometry_column = 'geometry'
+            """, transaction.Connection, transaction);
+        command.Parameters.AddWithValue("@schema", live.Schema);
+        command.Parameters.AddWithValue("@table", live.Name);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
+            ? new DeclaredGeometry(reader.GetString(0), reader.GetInt32(1))
+            : null;
     }
 
     private static string Published(List<PublishedImportLayers.Layer> layers)
@@ -87,7 +146,8 @@ internal static class ImportPublishedGeometryGuard
         return families;
     }
 
-    private static string Family(string geometryType) => geometryType.Replace("MULTI", string.Empty, StringComparison.Ordinal);
+    private static string Family(string geometryType)
+        => geometryType.Replace("MULTI", string.Empty, StringComparison.Ordinal).TrimEnd('M');
 
     private static string Plural(string family) => family switch
     {

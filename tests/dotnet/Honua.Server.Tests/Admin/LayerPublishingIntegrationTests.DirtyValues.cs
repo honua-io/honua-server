@@ -33,7 +33,7 @@ public sealed partial class LayerPublishingIntegrationTests
             {rename}
             INSERT INTO public.{_tableName} (name, population, geom) VALUES ('Second', 200, ST_SetSRID(ST_Point(2, 2), 4326));
             """);
-        await PublishDirtyLayerAsync([keyColumn, "name", "population"], keyColumn);
+        await PublishDirtyLayerAsync(new([keyColumn, "name", "population"]) { PrimaryKey = keyColumn });
 
         using var response = await _client.GetAsync(
             $"/api/v1/admin/services/{_serviceName}/layers/{_layerIndex}/export?format=geoparquet");
@@ -209,7 +209,7 @@ public sealed partial class LayerPublishingIntegrationTests
               ('Second', 200, ST_SetSRID(ST_Point(2, 2), 4326), 'NaN', 1e40, 'NaN'),
               ('Third', 300, ST_SetSRID(ST_Point(3, 3), 4326), 2.5, 3, 0.2);
             """);
-        await PublishDirtyLayerAsync(["id", "name", "population", "reading", "amount", "price"], storageMode: storageMode);
+        await PublishDirtyLayerAsync(new(["id", "name", "population", "reading", "amount", "price"]) { StorageMode = storageMode });
     }
 
     private async Task PublishControlCharacterLayerAsync()
@@ -217,24 +217,25 @@ public sealed partial class LayerPublishingIntegrationTests
         await UseServerFeatureStoreConnectionAsync();
         await _fixture.Postgres.ExecuteDdlUnderLockAsync(
             $"UPDATE public.{_tableName} SET name = 'Bad' || chr(1) || 'Value';");
-        await PublishDirtyLayerAsync(_idNamePopulationFields, storageMode: "managed");
+        await PublishDirtyLayerAsync(new(_idNamePopulationFields) { StorageMode = "managed" });
     }
 
-    private async Task PublishDirtyLayerAsync(string[] fields, string primaryKey = "id", string? storageMode = null)
+    private async Task PublishDirtyLayerAsync(DirtyLayer layer)
     {
+        var hasGeometry = layer.GeometryColumn is not null;
         var published = await PublishLayerAsync(new PublishLayerRequest
         {
             Schema = _schema,
             Table = _tableName,
             LayerName = $"Layer {_tableName}",
-            GeometryColumn = "geom",
-            GeometryType = "Point",
-            Srid = 4326,
-            PrimaryKey = primaryKey,
-            Fields = fields,
+            GeometryColumn = layer.GeometryColumn,
+            GeometryType = hasGeometry ? "Point" : null,
+            Srid = hasGeometry ? 4326 : null,
+            PrimaryKey = layer.PrimaryKey,
+            Fields = layer.Fields,
             ServiceName = _serviceName,
             Enabled = true,
-            StorageMode = storageMode
+            StorageMode = layer.StorageMode
         });
         TrackPublishedLayer(published);
     }
@@ -284,4 +285,13 @@ public sealed partial class LayerPublishingIntegrationTests
     public sealed record StatisticsCase(string Field, string StorageMode, StatisticsFigures Expected);
 
     public sealed record StatisticsFigures(long Count, double Sum, double Min, double Max);
+
+    private sealed record DirtyLayer(string[] Fields)
+    {
+        public string PrimaryKey { get; init; } = "id";
+
+        public string? StorageMode { get; init; }
+
+        public string? GeometryColumn { get; init; } = "geom";
+    }
 }

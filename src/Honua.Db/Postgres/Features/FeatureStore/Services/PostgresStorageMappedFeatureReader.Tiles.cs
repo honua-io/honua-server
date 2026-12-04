@@ -245,7 +245,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
 
         AppendFilter(sql, spec.EffectiveQuery);
         sql.Append(CultureInfo.InvariantCulture,
-            $" {BuildWhereJoiner(sql)} {geom.Geometry} && {geom.EnvelopeForFilter} AND ST_Intersects({geom.Geometry}, {geom.EnvelopeForFilter})");
+            $" {BuildWhereJoiner(sql)} {geom.Geometry} && {geom.EnvelopeForFilter} AND ST_Intersects({geom.Geometry}, {geom.EnvelopeForFilter})"
+            + $" AND {FiniteGeometrySql.IsFinite(geom.Geometry)}");
 
         if (req.TileLimits.MaxFeaturesPerTile > 0)
         {

@@ -309,7 +309,7 @@ public sealed class FeatureServerMaintenanceTests : IClassFixture<FeatureServerM
         });
         var sourceResponse = await PostCalculateAsync(fixture, sourceExpression, $"objectid = {objectId}");
         var sourceBody = await sourceResponse.Content.ReadAsStringAsync();
-        sourceBody.Should().Contain("not available for calculate");
+        sourceBody.Should().Contain("secret").And.Contain("does not exist in layer");
         (await fixture.ReadStoredFeatureNameAsync(WebAppFixture.TestLayerId, objectId))
             .Should().Be(originalName);
 
@@ -319,7 +319,7 @@ public sealed class FeatureServerMaintenanceTests : IClassFixture<FeatureServerM
         });
         var targetResponse = await PostCalculateAsync(fixture, targetExpression, $"objectid = {objectId}");
         var targetBody = await targetResponse.Content.ReadAsStringAsync();
-        targetBody.Should().Contain("not available for calculate");
+        targetBody.Should().Contain("secret").And.Contain("does not exist in layer");
         (await fixture.ReadStoredFeatureNameAsync(WebAppFixture.TestLayerId, objectId))
             .Should().Be(originalName);
     }
