@@ -52,7 +52,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFlatGeobufFe
             return null;
         }
 
-        var sql = BuildEncodedBinarySelect("ST_AsGeobuf", includeIndex: false, query);
+        var sql = BuildEncodedBinarySelect(FeatureQueryEncoding.GeobufEncoder, includeIndex: false, query);
         return await ExecuteEncodedBinaryQueryAsync(sql, cancellationToken).ConfigureAwait(false);
     }
 
@@ -76,7 +76,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFlatGeobufFe
     private SqlBuilder BuildEncodedBinarySelect(string encoderFunction, bool includeIndex, FeatureQuery query)
     {
         var sql = new SqlBuilder();
-        var geometryExpression = BuildGeometryExpression(query);
+        var geometryExpression = encoderFunction == FeatureQueryEncoding.GeobufEncoder
+            ? FeatureQueryEncoding.GeobufGeometry(BuildGeometryExpression(query))
+            : BuildGeometryExpression(query);
         var indexArgument = includeIndex ? ", true" : string.Empty;
 
         sql.Append(CultureInfo.InvariantCulture, $"SELECT {encoderFunction}(q{indexArgument}, '{FeatureQueryEncoding.GeometryColumn}') FROM (SELECT ");
