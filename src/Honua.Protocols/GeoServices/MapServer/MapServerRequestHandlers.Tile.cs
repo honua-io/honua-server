@@ -85,7 +85,7 @@ internal static partial class MapServerEndpoints
                 context,
                 publishedLayers.Select(static layer => layer.Resource),
                 service,
-                AuthorizationOperation.Export,
+                AuthorizationOperation.Query,
                 cancellationToken).ConfigureAwait(false);
             var accessError = access.RequireAny(publishedLayers.Select(static layer => layer.Resource));
             if (accessError != null)

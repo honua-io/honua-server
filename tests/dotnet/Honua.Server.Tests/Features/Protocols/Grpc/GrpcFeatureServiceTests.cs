@@ -688,7 +688,7 @@ public sealed partial class GrpcFeatureServiceTests
             .ValidateServiceLayerV2Async("test", 0, Arg.Any<CancellationToken>())
             .Returns(ResourceValidationResult.Success(CreateTriple(_testService, polygon)));
 
-        var request = new Proto.ApplyEditsRequest { ServiceId = "test", LayerId = 0 };
+        var request = new Proto.ApplyEditsRequest { ServiceId = "test", LayerId = 0, RollbackOnFailure = true };
         request.Adds.Add(new Proto.Feature
         {
             Attributes = { ["name"] = new Proto.AttributeValue { StringValue = "point" } },
@@ -713,7 +713,7 @@ public sealed partial class GrpcFeatureServiceTests
     [Operation(Operations.ApplyEdits)]
     public async Task ApplyEdits_UnknownOrInvalidAttribute_IsRejected()
     {
-        var unknown = new Proto.ApplyEditsRequest { ServiceId = "test", LayerId = 0 };
+        var unknown = new Proto.ApplyEditsRequest { ServiceId = "test", LayerId = 0, RollbackOnFailure = true };
         unknown.Adds.Add(new Proto.Feature
         {
             Attributes = { ["not_a_field"] = new Proto.AttributeValue { StringValue = "nope" } },
@@ -724,7 +724,7 @@ public sealed partial class GrpcFeatureServiceTests
         unknownException.Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
         unknownException.Which.Status.Detail.Should().Contain("not_a_field");
 
-        var invalid = new Proto.ApplyEditsRequest { ServiceId = "test", LayerId = 0 };
+        var invalid = new Proto.ApplyEditsRequest { ServiceId = "test", LayerId = 0, RollbackOnFailure = true };
         invalid.Adds.Add(new Proto.Feature
         {
             Attributes = { ["name"] = new Proto.AttributeValue { Int32Value = 7 } },

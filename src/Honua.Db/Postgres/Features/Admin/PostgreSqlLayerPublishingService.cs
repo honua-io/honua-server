@@ -336,7 +336,8 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             .ConfigureAwait(false);
         ThrowIfPublishValidationFailed(validation, request.CreateEditableCopy);
 
-        var tableInfo = await ResolveTableInfoForValidationAsync(connection, schema, table, cancellationToken)
+        var sourceLookup = new PostGisTableLookup { Schema = schema, Table = table, GeometryColumn = request.GeometryColumn };
+        var tableInfo = await ResolveTableInfoForValidationAsync(connection, sourceLookup, cancellationToken)
             ?? throw new LayerPublishingException(
                 LayerPublishingErrorKind.NotFound,
                 $"Table '{schema}.{table}' was not found.");
@@ -379,12 +380,13 @@ internal sealed partial class PostgreSqlLayerPublishingService(
 
         var serviceSrid = await ResolveExistingServiceSridAsync(connection, serviceName, cancellationToken)
             .ConfigureAwait(false);
-        var srid = serviceSrid ?? request.Srid ?? tableInfo.Srid ?? 4326;
+        var sourceSrid = validation.SourceSrid is > 0 ? validation.SourceSrid : null;
+        var srid = serviceSrid ?? request.Srid ?? sourceSrid ?? 4326;
         if (srid <= 0)
         {
             srid = 4326;
         }
-        var storageSrid = tableInfo.Srid is > 0 ? tableInfo.Srid.Value : srid;
+        var storageSrid = sourceSrid ?? srid;
 
         var columns = tableInfo.Columns;
         if (columns.Count == 0)
@@ -479,7 +481,8 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 await using var transaction = await connection.BeginTransactionAsync(
                     System.Data.IsolationLevel.RepeatableRead, cancellationToken);
                 await ImportedDatasetSpatialMetadata.LockRelationAsync(connection, transaction, schema, effectiveTable, cancellationToken);
-                var protectedTable = await ResolveTableInfoForValidationAsync(connection, schema, effectiveTable, cancellationToken, transaction);
+                var protectedTable = await ResolveTableInfoForValidationAsync(
+                    connection, sourceLookup with { Table = effectiveTable, Transaction = transaction }, cancellationToken);
                 if (protectedTable is null || protectedTable.GeometryColumn != tableInfo.GeometryColumn ||
                     protectedTable.GeometryType != tableInfo.GeometryType || protectedTable.Srid != tableInfo.Srid ||
                     protectedTable.Columns.Count != columns.Count ||
@@ -794,7 +797,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
 
     private async Task<TablePublishValidationResult> ValidateTableForPublishCoreAsync(
         string connectionString, TablePublishValidationRequest request, CancellationToken cancellationToken,
-        NpgsqlConnection? existingConnection = null, NpgsqlTransaction? transaction = null)
+        NpgsqlConnection? existingConnection = null)
     {
         var schema = request.Schema?.Trim() ?? string.Empty;
         var table = request.Table?.Trim() ?? string.Empty;
@@ -827,7 +830,10 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         {
             await connection.OpenAsync(cancellationToken);
         }
-        var tableInfo = await ResolveTableInfoForValidationAsync(connection, schema, table, cancellationToken, transaction)
+        var tableInfo = await ResolveTableInfoForValidationAsync(
+                connection,
+                new PostGisTableLookup { Schema = schema, Table = table, GeometryColumn = request.GeometryColumn },
+                cancellationToken)
             .ConfigureAwait(false);
         if (tableInfo == null)
         {
@@ -859,37 +865,30 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             request.PrimaryKey,
             request.ManagedStore,
             checks);
-        var serviceSrid = await ResolveExistingServiceSridAsync(connection, serviceName, cancellationToken, transaction)
+        var inspection = new SourceRowInspection
+        {
+            Connection = connection,
+            Source = new PostGisTableLookup { Schema = schema, Table = table, GeometryColumn = geometryColumn },
+            TableInfo = tableInfo,
+            Request = request,
+            Checks = checks
+        };
+        await AddSourceKeyCheckAsync(inspection, primaryKeyName, cancellationToken).ConfigureAwait(false);
+        var serviceSrid = await ResolveExistingServiceSridAsync(connection, serviceName, cancellationToken)
             .ConfigureAwait(false);
-        var targetSrid = string.IsNullOrWhiteSpace(geometryColumn)
-            ? null
-            : ResolveTargetSridForValidation(tableInfo.Srid, serviceSrid, request.TargetSrid, checks);
-
         GeometryHealth? geometryHealth = null;
         long? nonSpatialRowCount = null;
         if (!string.IsNullOrWhiteSpace(geometryColumn) &&
             geometryColumn!.Equals(tableInfo.GeometryColumn, StringComparison.OrdinalIgnoreCase))
         {
-            geometryHealth = await InspectGeometryHealthAsync(
-                    connection,
-                    schema,
-                    table,
-                    geometryColumn!,
-                    cancellationToken,
-                    transaction)
-                .ConfigureAwait(false);
-            AddGeometryHealthChecks(geometryHealth, checks, request.AllowEmptyTable);
-            SelectGeometryFamily(geometryHealth, checks, request.ManagedStore ? null : MixedGeometryFamily(request.GeometryType));
+            geometryHealth = await InspectSpatialRowsAsync(inspection, cancellationToken).ConfigureAwait(false);
         }
         else if (string.IsNullOrWhiteSpace(geometryColumn))
         {
-            await using var countCommand = new NpgsqlCommand(
-                $"SELECT COUNT(*) FROM {SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(table)}", connection, transaction);
-            nonSpatialRowCount = (long)(await countCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
-            checks.Add(nonSpatialRowCount == 0 && !request.AllowEmptyTable
-                ? Error("feature-count", "Source table is empty.")
-                : Pass("feature-count", $"Source table contains {nonSpatialRowCount} row(s)."));
+            nonSpatialRowCount = await InspectNonSpatialRowsAsync(inspection, cancellationToken).ConfigureAwait(false);
         }
+
+        var (sourceSrid, targetSrid) = ResolveValidationSrids(inspection, geometryHealth, serviceSrid);
 
         // A managed-store publication is an independent copy of the source rows, so an existing
         // layer over the same table is not a conflict.
@@ -900,7 +899,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 ? MixedGeometryFamily(request.GeometryType)
                 : null;
             var layerTable = publishedFamily is null ? table : GeometryFamilyViews.ViewName(table, publishedFamily);
-            await AddExistingLayerCheckAsync(connection, schema, layerTable, checks, cancellationToken, transaction)
+            await AddExistingLayerCheckAsync(connection, schema, layerTable, checks, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -913,7 +912,10 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 geometryType,
                 primaryKeyName,
                 serviceSrid,
-                targetSrid),
+                targetSrid)
+            {
+                SourceSrid = string.IsNullOrWhiteSpace(geometryColumn) ? tableInfo.Srid : sourceSrid
+            },
             geometryHealth,
             checks,
             nonSpatialRowCount);
@@ -1163,6 +1165,12 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             Level = LogLevel.Warning,
             Message = "Layer {LayerId} snapshot progress was not recorded")]
         public static partial void SnapshotProgressFailed(ILogger logger, int layerId, Exception exception);
+
+        [LoggerMessage(
+            EventId = 8208,
+            Level = LogLevel.Warning,
+            Message = "Source scan for publish validation stopped after {TimeoutSeconds} seconds")]
+        public static partial void SourceScanTimedOut(ILogger logger, int timeoutSeconds);
     }
 
     private sealed record LayerFieldInsert(
@@ -1236,7 +1244,10 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         string? GeometryType,
         string? PrimaryKey,
         int? ServiceSrid,
-        int? TargetSrid);
+        int? TargetSrid)
+    {
+        public int? SourceSrid { get; init; }
+    }
 
     internal sealed record MetadataV2GraphMutation(
         MetadataV2Graph PreviousGraph,

@@ -100,6 +100,38 @@ public sealed class ExternalPostgisSinkExecutorTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.TestInfrastructure)]
+    public async Task ExecuteAsync_TargetSridDiffersFromInput_StoresTransformedCoordinates()
+    {
+        var resolver = Substitute.For<ISecureConnectionResolver>();
+        resolver.ResolveConnectionStringAsync("external-target", Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(_fixture.ConnectionString));
+        var executor = new ExternalPostgisSinkExecutor(Options(), resolver);
+        var input = BuildInputUri(new Feature(
+            new GeometryFactory(new PrecisionModel(), 4326).CreatePoint(new Coordinate(13.405, 52.52)),
+            new AttributesTable { { "name", "berlin" } }));
+
+        var result = await executor.ExecuteAsync(
+            Record(("input", input), ("connectionName", "external-target"), ("schema", _schemaName),
+                ("table", "mercator_out"), ("targetSrid", "3857")),
+            Substitute.For<IJobExecutionContext>(),
+            CancellationToken.None);
+
+        Assert.Equal(ExecutionJobStatus.Succeeded, result.Status);
+        const double earthRadius = 6378137.0;
+        var expectedX = earthRadius * 13.405 * Math.PI / 180.0;
+        var expectedY = earthRadius * Math.Log(Math.Tan(Math.PI / 4.0 + 52.52 * Math.PI / 360.0));
+        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+        await using var read = new NpgsqlCommand(
+            $"SELECT ST_X(geom), ST_Y(geom), ST_SRID(geom) FROM \"{_schemaName}\".mercator_out", connection);
+        await using var reader = await read.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(expectedX, reader.GetDouble(0), 0.01);
+        Assert.Equal(expectedY, reader.GetDouble(1), 0.01);
+        Assert.Equal(3857, reader.GetInt32(2));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
     public async Task ExecuteAsync_IdempotentBatches_PreserveAllRowsAcrossReplayWithDifferentBatchSize()
     {
         await using var connection = await _fixture.DataSource.OpenConnectionAsync();

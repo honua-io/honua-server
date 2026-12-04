@@ -83,9 +83,9 @@ enrichment-local job lifecycle:
   result is published in EPSG:4326, so a cross-SRID pair is never joined on
   incomparable ordinates and the GeoJSON output is valid WGS 84 (RFC 7946).
   `bbox` is likewise EPSG:4326. Within-distance thresholds and `NEAR_DIST` are
-  therefore in degrees (managed NTS join, no geodesic conversion) — the sync
-  endpoint's `distanceMeters` semantics do not apply, so supply `distance`
-  explicitly in degrees.
+  geodesic metres on the WGS 84 ellipsoid, as on the sync endpoint. The
+  dataset's `distanceMeters` default is not inherited, so supply `distance`
+  explicitly.
 - **Bounded input**: `maxInputFeatures` (default 250000) caps each layer read
   while streaming, so an oversized selection fails fast with an actionable error
   instead of exhausting worker memory. The value is clamped to an operator

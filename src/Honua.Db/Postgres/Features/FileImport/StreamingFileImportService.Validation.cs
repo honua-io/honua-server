@@ -184,23 +184,9 @@ internal sealed partial class StreamingFileImportService
 
     private static void ValidateTableName(string tableName)
     {
-        if (string.IsNullOrWhiteSpace(tableName))
-            throw new ArgumentException("Table name cannot be null or empty", nameof(tableName));
-
-        if (tableName.Length > 63)
-            throw new ArgumentException("Table name exceeds PostgreSQL identifier limit of 63 characters", nameof(tableName));
-
-        if (!System.Text.RegularExpressions.Regex.IsMatch(tableName, @"^[a-zA-Z][a-zA-Z0-9_]*$"))
-            throw new ArgumentException("Table name must start with a letter and contain only letters, digits, and underscores", nameof(tableName));
-
-        var keywords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        if (ImportTableNameRule.FindViolation(tableName) is { } violation)
         {
-            "SELECT", "INSERT", "UPDATE", "DELETE", "DROP", "CREATE", "ALTER", "TABLE", "INDEX", "VIEW", "DATABASE", "SCHEMA"
-        };
-
-        if (keywords.Contains(tableName))
-            throw new ArgumentException(
-                string.Format(System.Globalization.CultureInfo.InvariantCulture, "Table name '{0}' conflicts with SQL keywords", tableName),
-                nameof(tableName));
+            throw new ArgumentException(violation, nameof(tableName));
+        }
     }
 }

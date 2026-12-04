@@ -19,6 +19,8 @@ public sealed class TestMetadataV2GraphProvider : IMetadataV2GraphStore
     private MetadataV2GraphSnapshot _baseline;
     private MetadataV2Graph? _activateAfterNextRead;
 
+    public bool ValidatesSaves { get; set; }
+
     public TestMetadataV2GraphProvider(MetadataV2Graph graph, string? etag = null)
     {
         ArgumentNullException.ThrowIfNull(graph);
@@ -101,6 +103,11 @@ public sealed class TestMetadataV2GraphProvider : IMetadataV2GraphStore
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(graph);
+        if (ValidatesSaves && MetadataV2GraphValidator.Validate(graph) is { IsValid: false } validation)
+        {
+            throw new MetadataV2GraphValidationException(validation.Errors);
+        }
+
         var current = CurrentSnapshot();
         if (expectedEtag is not null &&
             !string.Equals(expectedEtag, current.Etag, StringComparison.Ordinal))
