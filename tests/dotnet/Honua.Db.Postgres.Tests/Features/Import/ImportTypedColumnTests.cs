@@ -790,7 +790,8 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
             TableName = upload.LogicalName,
             TargetSchema = schema,
             SourceSrid = upload.SourceSrid,
-            TargetSrid = upload.TargetSrid ?? upload.SourceSrid
+            TargetSrid = upload.TargetSrid ?? upload.SourceSrid,
+            CsvOptions = upload.CsvOptions
         });
         return new ImportedTable(schema, result.PhysicalTableName ?? string.Empty, result);
     }
@@ -800,6 +801,8 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
         public int? SourceSrid { get; init; } = 4326;
 
         public int? TargetSrid { get; init; }
+
+        public CsvImportOptions? CsvOptions { get; init; }
     }
 
     private static async Task<ImportResult> ImportIntoAsync(

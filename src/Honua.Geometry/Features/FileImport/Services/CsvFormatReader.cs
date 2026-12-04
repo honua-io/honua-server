@@ -25,6 +25,7 @@ internal static class CsvFormatReader
 {
     internal const int MaxRecordSizeBytes = 10 * 1024 * 1024;
     private const int DelimiterProbeRecordCount = 5;
+    private const int WorldGeodeticSrid = 4326;
     private static readonly char[] _candidateDelimiters = [',', '\t', ';', '|'];
     private static readonly FrozenSet<string> _wktColumnNames = new[]
         {
@@ -144,10 +145,8 @@ internal static class CsvFormatReader
 
         string[]? headers = null;
         CsvColumnMapping mapping = default;
-        // Coordinate columns carry no CRS of their own, so their points stay without an SRID for the import's
-        // source CRS to apply; geocoded points are WGS 84.
-        var geometryFactory = new GeometryFactory(new PrecisionModel(), 0);
-        var geocodedPointFactory = new GeometryFactory(new PrecisionModel(), 4326);
+        var geometryFactory = new GeometryFactory(new PrecisionModel(), options?.CoordinateColumnSrid ?? WorldGeodeticSrid);
+        var geocodedPointFactory = new GeometryFactory(new PrecisionModel(), WorldGeodeticSrid);
         var wktReader = new WKTReader();
         var wkbReader = GeometryValueParser.CreateWkbReader();
         var sampleRecords = await ReadSampleRecordsAsync(lineReader, cancellationToken);

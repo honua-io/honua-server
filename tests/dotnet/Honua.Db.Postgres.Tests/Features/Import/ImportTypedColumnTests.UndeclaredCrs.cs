@@ -74,6 +74,36 @@ public sealed partial class ImportTypedColumnTests
 
     [IntegrationTest]
     [Operation(Operations.Import)]
+    public async Task ImportFileAsync_CoordinateRowsBesideEwktRows_AreNotLabelledWithTheEwktSrid()
+    {
+        const string csv = "name,wkt,lon,lat\nA,SRID=2193;POINT (1740000 5420000),,\nB,,174,-41\n";
+
+        var imported = await TryImportAsync(new ImportSource("ewkt_and_columns", "mixed.csv", Encoding.UTF8.GetBytes(csv)) { SourceSrid = null });
+
+        imported.Result.Success.Should().BeFalse();
+        imported.Result.ErrorCode.Should().Be(ImportValidationErrorCodes.SourceSridHeterogeneous);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    public async Task ImportFileAsync_GeocodedAddressesWithAProjectedSourceSrid_StayInWgs84WithAWarning()
+    {
+        var options = new CsvImportOptions
+        {
+            AddressColumn = "address",
+            AddressGeocoder = (_, _) => Task.FromResult<CsvGeocodedAddress?>(new CsvGeocodedAddress(-157.8, 21.3)),
+        };
+        var csv = Encoding.UTF8.GetBytes("name,address\nA,Honolulu Hale\n");
+
+        var imported = await TryImportAsync(new ImportSource("geocoded", "sites.csv", csv) { SourceSrid = 3857, TargetSrid = 4326, CsvOptions = options });
+
+        imported.Result.Success.Should().BeTrue(imported.Result.ErrorMessage);
+        imported.Result.Warnings.Should().Contain(warning => warning.StartsWith("sourceSrid 3857 does not apply to geocoded addresses", StringComparison.Ordinal));
+        (await ReadPointsAsync(imported)).Should().Equal((-157.8, 21.3));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
     public async Task ImportFileAsync_GmlWithEnvelopeCrsOnly_StoresLongitudeFirst()
     {
         const string gml = """

@@ -105,6 +105,18 @@ internal sealed partial class StreamingFileImportService
         return new CoordinateScan(geometryCount, null);
     }
 
+    // Geocoders answer in WGS 84, so addresses are placed in EPSG:4326 whatever sourceSrid says; storing them
+    // under a projected sourceSrid would label degrees as metres or feet.
+    private static string? DescribeSourceSridIgnoredForGeocoding(SupportedFileFormat format, ImportRequest request)
+        => format == SupportedFileFormat.Csv
+            && request.CsvOptions?.AddressColumn is not null
+            && request.SourceSrid is { } requested
+            && requested != WorldGeodeticSrid
+                ? FormattableString.Invariant(
+                    $"sourceSrid {requested} does not apply to geocoded addresses: the geocoder answers in WGS 84, ")
+                    + "so the addresses were placed in EPSG:4326."
+                : null;
+
     private static string DescribeMissingSourceCrs(SupportedFileFormat format, ShapefileScratch? shapefile)
     {
         var prjPath = shapefile is null ? null : Path.ChangeExtension(shapefile.ShpPath, ".prj");

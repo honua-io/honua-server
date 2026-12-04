@@ -477,6 +477,12 @@ internal sealed partial class StreamingFileImportService : IFileImportService
             }
 
             var sourceSrid = request.SourceSrid ?? detectedSrid;
+            if (DescribeSourceSridIgnoredForGeocoding(format.Value, request) is { } geocodedWarning)
+            {
+                sourceSrid = WorldGeodeticSrid;
+                warnings = [.. warnings, geocodedWarning];
+            }
+
             UndeclaredCrsDecision? undeclaredCrs = null;
             if (!sourceSrid.HasValue && CanDefaultUndeclaredCrs(format.Value))
             {
