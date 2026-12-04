@@ -52,7 +52,7 @@ public sealed partial class FormSubmissionServiceTests
         var store = new FakeFormPackageStore(allowedOperations: [operation]);
         var writer = new FakeFeatureWriter();
         var reader = ReaderWithOwner("another-user");
-        var service = CreateService(store, writer, featureReader: reader, ownerPolicy: EnabledOwnerPolicy);
+        var service = CreateService(store, writer, new() { FeatureReader = reader, OwnerPolicy = EnabledOwnerPolicy });
         var context = CreateContext(CreateSubmission($"other-{operation}", operation, targetFeatureId: 101), requestServices);
 
         var result = await service.SubmitAsync(context, store.PackageVersion.FormId);
@@ -75,7 +75,7 @@ public sealed partial class FormSubmissionServiceTests
         var store = new FakeFormPackageStore(allowedOperations: [FormSubmissionOperations.Update]);
         var writer = new FakeFeatureWriter();
         var reader = ReaderWithOwner("another-user");
-        var service = CreateService(store, writer, featureReader: reader, ownerPolicy: EnabledOwnerPolicy);
+        var service = CreateService(store, writer, new() { FeatureReader = reader, OwnerPolicy = EnabledOwnerPolicy });
         var request = CreateSubmission("owner-denial-replay", FormSubmissionOperations.Update, targetFeatureId: 101);
         var firstContext = CreateContext(request, requestServices);
 
@@ -111,7 +111,7 @@ public sealed partial class FormSubmissionServiceTests
                 : FeatureEditResult.Success(0, 0, 1)
         };
         var reader = ReaderWithOwner("field-user");
-        var service = CreateService(store, writer, featureReader: reader, ownerPolicy: EnabledOwnerPolicy);
+        var service = CreateService(store, writer, new() { FeatureReader = reader, OwnerPolicy = EnabledOwnerPolicy });
         var context = CreateContext(CreateSubmission($"owner-{operation}", operation, targetFeatureId: 101), requestServices);
 
         var result = await service.SubmitAsync(context, store.PackageVersion.FormId);
@@ -136,7 +136,7 @@ public sealed partial class FormSubmissionServiceTests
         var reader = ReaderWithOwner("another-user");
         var adminStore = new FakeFormPackageStore(allowedOperations: [FormSubmissionOperations.Update]);
         var adminWriter = new FakeFeatureWriter();
-        var adminService = CreateService(adminStore, adminWriter, featureReader: reader, ownerPolicy: EnabledOwnerPolicy);
+        var adminService = CreateService(adminStore, adminWriter, new() { FeatureReader = reader, OwnerPolicy = EnabledOwnerPolicy });
         var adminContext = CreateContext(CreateSubmission("admin-update", FormSubmissionOperations.Update, targetFeatureId: 101), requestServices);
         adminContext.User = new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim(ClaimTypes.NameIdentifier, "form-admin"), new Claim("roles", "admin")], "test"));
@@ -151,8 +151,10 @@ public sealed partial class FormSubmissionServiceTests
 
         var disabledStore = new FakeFormPackageStore(allowedOperations: [FormSubmissionOperations.Update]);
         var disabledWriter = new FakeFeatureWriter();
-        var disabledService = CreateService(disabledStore, disabledWriter, featureReader: reader,
-            ownerPolicy: EnabledOwnerPolicy with { Enabled = false });
+        var disabledService = CreateService(
+            disabledStore,
+            disabledWriter,
+            new() { FeatureReader = reader, OwnerPolicy = EnabledOwnerPolicy with { Enabled = false } });
         var disabledContext = CreateContext(CreateSubmission("disabled-update", FormSubmissionOperations.Update, targetFeatureId: 101), requestServices);
 
         var disabledResult = await disabledService.SubmitAsync(disabledContext, disabledStore.PackageVersion.FormId);
@@ -172,7 +174,7 @@ public sealed partial class FormSubmissionServiceTests
         var store = new FakeFormPackageStore();
         var writer = new FakeFeatureWriter();
         var reader = ReaderWithOwner("another-user");
-        var service = CreateService(store, writer, featureReader: reader, ownerPolicy: EnabledOwnerPolicy);
+        var service = CreateService(store, writer, new() { FeatureReader = reader, OwnerPolicy = EnabledOwnerPolicy });
         var context = CreateContext(CreateSubmission("owner-create"), requestServices);
 
         var result = await service.SubmitAsync(context, store.PackageVersion.FormId);
@@ -245,7 +247,7 @@ public sealed partial class FormSubmissionServiceTests
             Result = FeatureEditResult.Rollback(updateResults: ImmutableArray.Create(EditOperationResult.Failure("conflict", objectId: 101)))
         };
         var attachmentStore = new RecordingAttachmentStore();
-        var service = CreateService(store, writer, attachmentStore);
+        var service = CreateService(store, writer, new() { AttachmentStore = attachmentStore });
         var context = CreateMultipartContext(
             CreateSubmission(
                 "edit-fail-attachment-1",
@@ -308,7 +310,7 @@ public sealed partial class FormSubmissionServiceTests
             attachmentFieldRequired: false);
         var writer = new FakeFeatureWriter();
         var attachmentStore = new RecordingAttachmentStore();
-        var service = CreateService(store, writer, attachmentStore);
+        var service = CreateService(store, writer, new() { AttachmentStore = attachmentStore });
         var context = CreateMultipartContext(
             CreateSubmission("duplicate-part-1", includeAttachment: true),
             requestServices,
@@ -342,7 +344,7 @@ public sealed partial class FormSubmissionServiceTests
             fieldAttachmentMaxCount: 2);
         var writer = new FakeFeatureWriter();
         var attachmentStore = new RecordingAttachmentStore();
-        var service = CreateService(store, writer, attachmentStore);
+        var service = CreateService(store, writer, new() { AttachmentStore = attachmentStore });
         var request = CreateSubmission(
             "underreported-total-1",
             attachments:
@@ -395,7 +397,7 @@ public sealed partial class FormSubmissionServiceTests
             attachmentFieldRequired: false);
         var writer = new FakeFeatureWriter();
         var attachmentStore = new RecordingAttachmentStore();
-        var service = CreateService(store, writer, attachmentStore);
+        var service = CreateService(store, writer, new() { AttachmentStore = attachmentStore });
         var request = CreateSubmission(
             "unsafe-descriptor-name-1",
             attachments:
@@ -434,7 +436,7 @@ public sealed partial class FormSubmissionServiceTests
             fieldAttachmentMaxCount: 2);
         var writer = new FakeFeatureWriter();
         var attachmentStore = new RecordingAttachmentStore();
-        var service = CreateService(store, writer, attachmentStore);
+        var service = CreateService(store, writer, new() { AttachmentStore = attachmentStore });
         var request = CreateSubmission(
             "duplicate-client-attachment-id-1",
             attachments:
@@ -537,7 +539,7 @@ public sealed partial class FormSubmissionServiceTests
         {
             OnUpload = () => throw new OperationCanceledException("Attachment timed out.")
         };
-        var service = CreateService(store, writer, attachments);
+        var service = CreateService(store, writer, new() { AttachmentStore = attachments });
         var request = CreateSubmission("attachment-timeout", includeAttachment: true);
         var context = CreateMultipartContext(request, requestServices, CreateFormFile());
 
@@ -651,7 +653,7 @@ public sealed partial class FormSubmissionServiceTests
             attachmentFieldRequired: true);
         var writer = new FakeFeatureWriter();
         var attachmentStore = new RecordingAttachmentStore();
-        var service = CreateService(store, writer, attachmentStore);
+        var service = CreateService(store, writer, new() { AttachmentStore = attachmentStore });
         var context = CreateMultipartContext(
             CreateSubmission(
                 "delete-attachment-1",
@@ -672,23 +674,32 @@ public sealed partial class FormSubmissionServiceTests
         attachmentStore.UploadCalls.Should().Be(0);
     }
 
+    private sealed record ServiceDependencies
+    {
+        public IAttachmentStore? AttachmentStore { get; init; }
+
+        public IFeatureReader? FeatureReader { get; init; }
+
+        public MetadataV2OwnerEditPolicy? OwnerPolicy { get; init; }
+
+        public MetadataV2ObjectEditing? Editing { get; init; }
+    }
+
     private static FormSubmissionService CreateService(
         FakeFormPackageStore store,
         FakeFeatureWriter writer,
-        IAttachmentStore? attachmentStore = null,
-        IFeatureReader? featureReader = null,
-        MetadataV2OwnerEditPolicy? ownerPolicy = null,
-        MetadataV2ObjectEditing? editing = null)
+        ServiceDependencies? dependencies = null)
     {
-        var targetMetadataResolver = new FormTargetMetadataResolver(CreateMetadataProvider(ownerPolicy, editing));
+        var targetMetadataResolver = new FormTargetMetadataResolver(
+            CreateMetadataProvider(dependencies?.OwnerPolicy, dependencies?.Editing));
         return new FormSubmissionService(
             store,
             new FormPackageValidator(targetMetadataResolver, Options.Create(CreateLimitsOptions())),
             targetMetadataResolver,
             new PassThroughEditProcessor(),
-            featureReader ?? Substitute.For<IFeatureReader>(),
+            dependencies?.FeatureReader ?? Substitute.For<IFeatureReader>(),
             writer,
-            attachmentStore ?? new RecordingAttachmentStore(),
+            dependencies?.AttachmentStore ?? new RecordingAttachmentStore(),
             Options.Create(CreateLimitsOptions()),
             Options.Create(new FileUploadSecurityOptions()),
             NullAuditLog.Instance,

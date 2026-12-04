@@ -17,7 +17,7 @@ public sealed partial class FormSubmissionServiceTests
         var store = new FakeFormPackageStore();
         var writer = new FakeFeatureWriter();
         var editing = new MetadataV2ObjectEditing { GlobalIdField = "globalid" };
-        var service = CreateService(store, writer, editing: editing);
+        var service = CreateService(store, writer, new() { Editing = editing });
         var context = CreateContext(CreateSubmission("globalid-create"), requestServices);
 
         var result = await service.SubmitAsync(context, store.PackageVersion.FormId);
