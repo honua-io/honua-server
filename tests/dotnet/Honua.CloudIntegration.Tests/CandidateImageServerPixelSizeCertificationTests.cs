@@ -108,13 +108,9 @@ public sealed class CandidateImageServerPixelSizeCertificationTests
             [
                 "run", "-d", "--name", server, "--network", network,
                 "-p", $"127.0.0.1:{port.ToString(CultureInfo.InvariantCulture)}:{ReplicaContainerPort.ToString(CultureInfo.InvariantCulture)}",
-                "-e", "ASPNETCORE_ENVIRONMENT=Production",
                 "-e", $"PUBLIC_BASE_URL={baseUrl}",
-                "-e", $"ConnectionStrings__DefaultConnection=Host={postgres};Database=honua;Username=postgres;Password={DatabasePassword}",
-                "-e", $"HONUA_ADMIN_PASSWORD={AdminPassword}",
-                "-e", CandidateServer.KeyRingSecretSetting,
-                "-e", "HostValidation__AllowedHosts__0=127.0.0.1",
-                "-e", "HostValidation__AllowedHosts__1=localhost",
+                .. CandidateServer.ProductionSettings(
+                    $"Host={postgres};Database=honua;Username=postgres;Password={DatabasePassword}", AdminPassword),
                 "-e", "Security__ConnectionEncryption__MasterKey=pixelsize-4562-candidate-master-key-0123456789abcdef",
                 "-e", "Security__ConnectionEncryption__Salt=cGl4ZWxzaXplLTQ1NjItY2FuZGlkYXRlLXNhbHQ=",
                 image.Reference

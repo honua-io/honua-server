@@ -107,6 +107,17 @@ internal sealed class CandidateServer : IAsyncDisposable
         await CandidateDocker.RunAsync(["network", "rm", _names.Network]);
     }
 
+    // The settings every Production candidate needs to start and answer on loopback.
+    internal static string[] ProductionSettings(string connectionString, string adminPassword) =>
+    [
+        "-e", $"ASPNETCORE_ENVIRONMENT={Environment}",
+        "-e", $"ConnectionStrings__DefaultConnection={connectionString}",
+        "-e", $"HONUA_ADMIN_PASSWORD={adminPassword}",
+        "-e", KeyRingSecretSetting,
+        "-e", "HostValidation__AllowedHosts__0=127.0.0.1",
+        "-e", "HostValidation__AllowedHosts__1=localhost",
+    ];
+
     private string[] PostgresRunArguments() =>
     [
         "run", "-d", "--name", _names.Postgres, "--network", _names.Network,
@@ -118,13 +129,8 @@ internal sealed class CandidateServer : IAsyncDisposable
     [
         "run", "-d", "--name", _names.Server, "--network", _names.Network,
         "-p", $"127.0.0.1:{_port.ToString(CultureInfo.InvariantCulture)}:8080",
-        "-e", $"ASPNETCORE_ENVIRONMENT={Environment}",
-        "-e", $"ConnectionStrings__DefaultConnection=Host={_names.Postgres};Database=honua;Username=honua;Password={DatabasePassword}",
-        "-e", $"HONUA_ADMIN_PASSWORD={BootstrapPassword}",
-        "-e", KeyRingSecretSetting,
+        .. ProductionSettings($"Host={_names.Postgres};Database=honua;Username=honua;Password={DatabasePassword}", BootstrapPassword),
         "-e", DeniedRequestsAllowedBeforeLockout,
-        "-e", "HostValidation__AllowedHosts__0=127.0.0.1",
-        "-e", "HostValidation__AllowedHosts__1=localhost",
         "-e", "Security__ConnectionEncryption__MasterKey=managed-key-4571-master-key-0123456789abcdef",
         "-e", "Security__ConnectionEncryption__Salt=bWFuYWdlZC1rZXktNDU3MS1zYWx0",
         image.Reference
