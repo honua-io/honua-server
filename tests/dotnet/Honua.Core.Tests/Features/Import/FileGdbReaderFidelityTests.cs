@@ -73,6 +73,16 @@ public sealed class FileGdbReaderFidelityTests
     }
 
     [UnitTest]
+    public void ReadGeometry_ZValuesCutShort_IsUnreadableInsteadOfZeroFilled()
+    {
+        var reader = new GdbGeometryReader(new GeometryFactory(), UnitScale);
+
+        var read = () => reader.ReadGeometry(Blob(51u | HasZFlag, [.. SquareBody, .. SquareZValues[..2]]));
+
+        read.Should().Throw<UnreadableGeometryException>();
+    }
+
+    [UnitTest]
     public void ReadGeometry_NullShape_StaysNull()
     {
         var reader = new GdbGeometryReader(new GeometryFactory(), UnitScale);

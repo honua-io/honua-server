@@ -329,7 +329,7 @@ internal sealed class GdbGeometryReader
         {
             if (offset >= blob.Length)
             {
-                break;
+                throw new InvalidDataException("the geometry ends before all of its Z values");
             }
 
             var dz = GdbVarInt.ReadVarInt(blob, ref offset);
@@ -357,7 +357,7 @@ internal sealed class GdbGeometryReader
         {
             if (offset >= blob.Length)
             {
-                break;
+                throw new InvalidDataException("the geometry ends before all of its M values");
             }
 
             var dm = GdbVarInt.ReadVarInt(blob, ref offset);

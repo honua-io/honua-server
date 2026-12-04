@@ -329,6 +329,11 @@ internal static class FileGdbReader
         if (geomFieldIndex >= 0)
         {
             var geomFieldName = fields[geomFieldIndex].Name;
+            if (row.TryGetValue(geomFieldName, out var truncated) && truncated is GdbTruncatedGeometry)
+            {
+                throw new UnreadableGeometryException(GdbTruncatedGeometry.Reason);
+            }
+
             if (row.TryGetValue(geomFieldName, out var geomObj) && geomObj is byte[] geomBlob)
             {
                 geometry = geomReader.ReadGeometry(geomBlob);
