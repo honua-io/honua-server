@@ -354,20 +354,35 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private static MetadataV2FieldType MapPostgresType(string dataType)
         => PublishFieldTypePolicy.MapPostgresType(dataType);
 
-    // Re-types the attribute fields the policy publishes exactly; every other field is unchanged.
-    // Source columns keep their physical names; a field whose column name no protocol can
-    // express (a space, hyphen, dot or leading digit) publishes under a unique identifier and
-    // records the column it reads.
-    private static List<LayerFieldInsert> WithExpressibleFieldNames(
-        List<LayerFieldInsert> fields, string primaryKeyColumn)
+    // Source columns keep their physical names. A field whose column name no protocol can express
+    // (a space, hyphen, dot or leading digit) publishes under a unique identifier, and a field named
+    // like one the publication reserves publishes as source_<name> and is reported. Either way the
+    // field records the column it reads.
+    private static PublishedFieldNames WithPublishableFieldNames(
+        List<LayerFieldInsert> fields, string primaryKeyColumn, IReadOnlyCollection<string> reservedNames)
     {
         var taken = fields.Select(static field => field.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return fields.Select(field => SqlIdentifier.IsUnicodeIdentifier(field.Name)
-                || field.Type is MetadataV2FieldType.Geometry
-                || field.Name.Equals(primaryKeyColumn, StringComparison.OrdinalIgnoreCase)
+        var warnings = new List<string>();
+        var named = fields.Select(field =>
+        {
+            if (field.Type is MetadataV2FieldType.Geometry
+                || field.Name.Equals(primaryKeyColumn, StringComparison.OrdinalIgnoreCase))
+            {
+                return field;
+            }
+
+            if (reservedNames.Contains(field.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                var published = ClaimFieldName(ReservedNameAliasPrefix + field.Name, taken);
+                warnings.Add(ReservedNameWarning(field.Name, published));
+                return field with { Name = published, SourceColumn = field.Name };
+            }
+
+            return SqlIdentifier.IsUnicodeIdentifier(field.Name)
                 ? field
-                : field with { Name = ClaimFieldName(SqlIdentifier.ToUnicodeIdentifier(field.Name), taken), SourceColumn = field.Name })
-            .ToList();
+                : field with { Name = ClaimFieldName(SqlIdentifier.ToUnicodeIdentifier(field.Name), taken), SourceColumn = field.Name };
+        }).ToList();
+        return new PublishedFieldNames(named, warnings);
     }
 
     private static string ClaimFieldName(string candidate, HashSet<string> taken)

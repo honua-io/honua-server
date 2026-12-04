@@ -445,14 +445,10 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 : BuildLayerFields(selectedColumns, primaryKeyColumn!, geometryColumn, request.FieldDomains),
             selectedColumns,
             PublishFieldTypePolicy.ForPublish(request, primaryKeyColumn?.Name));
-        if (!isManagedStore || request.CreateEditableCopy)
-        {
-            fields = WithExpressibleFieldNames(fields, primaryKeyColumn!.Name);
-        }
-        var reservedRenames = request.CreateEditableCopy
-            ? WithUnreservedManagedCopyNames(fields, primaryKeyColumn!.Name)
+        var publishedNames = !isManagedStore || request.CreateEditableCopy
+            ? WithPublishableFieldNames(fields, primaryKeyColumn!.Name, ReservedNamesFor(request, primaryKeyColumn.Name))
             : null;
-        fields = reservedRenames?.Fields ?? fields;
+        fields = publishedNames?.Fields ?? fields;
         var snapshotAttributes = SnapshotAttributesFor(
             isManagedStore && !request.CreateEditableCopy
                 ? SelectManagedAttributeColumns(selectedColumns, primaryKeyColumn, geometryColumn)
@@ -657,7 +653,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                     MetadataRevision = metadataMutation?.PersistedGraph.Revision,
                     StorageMode = storage.IsManagedStore ? ManagedStorageModeName : SourceStorageModeName,
                     Capabilities = publicationCapabilities,
-                    Warnings = reservedRenames?.Warnings
+                    Warnings = publishedNames?.Warnings is { Count: > 0 } warnings ? warnings : null
                 };
             }
             catch (MetadataV2GraphConcurrencyException) when (request.ExpectedMetadataRevision is not null)
