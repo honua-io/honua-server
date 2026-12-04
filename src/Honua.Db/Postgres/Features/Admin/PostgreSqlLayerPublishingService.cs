@@ -876,7 +876,8 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             Source = new PostGisTableLookup { Schema = schema, Table = table, GeometryColumn = geometryColumn },
             TableInfo = tableInfo,
             Request = request,
-            Checks = checks
+            Checks = checks,
+            PrimaryKeyName = primaryKeyName
         };
         await AddSourceKeyCheckAsync(inspection, primaryKeyName, cancellationToken).ConfigureAwait(false);
         var serviceSrid = await ResolveExistingServiceSridAsync(connection, serviceName, cancellationToken)
