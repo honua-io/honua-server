@@ -154,6 +154,19 @@ public sealed class GrpcEditAttributeRoundTripTests : IDisposable
             .Which.Attributes["label"].Should().Be("kept");
     }
 
+    [UnitTest]
+    [Endpoint(Endpoint)]
+    public async Task ApplyEdits_OutOfRangeDatetimeWithoutRollback_FailsOnlyThatRow()
+    {
+        var outOfRange = Add("at", new Proto.AttributeValue { DatetimeValue = long.MaxValue });
+
+        var response = await Harness().Service.ApplyEdits(PerRow(adds: [Valid("first"), outOfRange]), Context());
+
+        response.AddResults.Select(static result => result.Success).Should().Equal(true, false);
+        response.AddResults[1].Error.Message.Should().Contain("'at'");
+        _written.Should().ContainSingle().Which.Creates.Should().ContainSingle();
+    }
+
     private static Proto.Feature Valid(string label)
         => Add("label", new Proto.AttributeValue { StringValue = label });
 
