@@ -50,27 +50,24 @@ internal sealed class AgentToolCallReplayAuthority(IServiceProvider services, Op
             : await PolicyRefusalAsync(descriptor, cancellationToken).ConfigureAwait(false);
     }
 
-    // Evaluated as the agent, the built-in agent rule turns an allowed change into the one approval this call
-    // already has, and so hides a deployment rule asking for its own approval; the second evaluation, without
-    // the agent role, shows that rule.
+    // Evaluated for execution, the built-in agent rule turns an allowed change into the one approval this call
+    // already has, which also hides a deployment rule asking for its own approval. The policy keeps the
+    // configured decision for a preview, so a preview of the same request, with the proposer's own roles,
+    // shows that rule.
     private async Task<string?> PolicyRefusalAsync(OperationDescriptor descriptor, CancellationToken cancellationToken)
     {
         var policy = services.GetRequiredService<IOperationPolicyDecisionPoint>();
         var request = new OperationRequest { OperationId = descriptor.OperationId };
-        var asAgent = await policy.EvaluateAsync(descriptor, request, proposer, cancellationToken).ConfigureAwait(false);
-        if (asAgent.Kind is PolicyDecisionKind.Deny or PolicyDecisionKind.DryRunFirst)
+        var execution = await policy.EvaluateAsync(descriptor, request, proposer, cancellationToken).ConfigureAwait(false);
+        if (execution.Kind is PolicyDecisionKind.Deny or PolicyDecisionKind.DryRunFirst)
         {
-            return $"the deployment's policy decides {asAgent.Kind}: {asAgent.Reason}";
+            return $"the deployment's policy decides {execution.Kind}: {execution.Reason}";
         }
 
-        var deploymentRule = await policy.EvaluateAsync(descriptor, request, WithoutAgentRole(), cancellationToken).ConfigureAwait(false);
-        return deploymentRule.Kind == PolicyDecisionKind.Allow
+        var configured = await policy.EvaluateAsync(descriptor, request with { DryRun = true }, proposer, cancellationToken)
+            .ConfigureAwait(false);
+        return configured.Kind == PolicyDecisionKind.Allow
             ? null
-            : $"the deployment's policy decides {deploymentRule.Kind}: {deploymentRule.Reason}";
+            : $"the deployment's policy decides {configured.Kind}: {configured.Reason}";
     }
-
-    private OperationPolicyContext WithoutAgentRole() => proposer with
-    {
-        Roles = [.. proposer.Roles.Where(role => !string.Equals(role, AgentApprovalRule.AgentRole, StringComparison.OrdinalIgnoreCase))],
-    };
 }

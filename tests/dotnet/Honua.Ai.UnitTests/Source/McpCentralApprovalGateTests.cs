@@ -25,6 +25,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 
 namespace Honua.Server.Tests.Features.Protocols.Mcp;
 
@@ -79,7 +80,26 @@ public sealed class McpCentralApprovalGateTests
             Arg.Any<OperationPolicyContext>(),
             Arg.Any<CancellationToken>());
         await harness.ImportService.DidNotReceiveWithAnyArgs().ImportFileAsync(default!, default);
-        await harness.JobService.DidNotReceiveWithAnyArgs().GetJobAsync(default!, default!, default);
+        await harness.JobService.Received(1).GetJobAsync("job-1", Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /mcp tools/call honua_ingest_job_artifact")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task IngestJobArtifact_AgentWhoCannotReadTheSourceJob_IsRefusedWithoutProposal()
+    {
+        var harness = ImportArtifactHarness.Create();
+        harness.JobService.GetJobAsync("job-1", Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new GeoprocessingAuthorizationException(requiresAuthentication: false));
+
+        var response = await DispatchToolAsync(
+            new IngestJobArtifactTool(NullLogger<IngestJobArtifactTool>.Instance),
+            harness.CreateMcpAgentContext(),
+            ValidArtifactArguments);
+
+        AssertToolError(response).GetProperty("code").GetString().Should().Be("permission_denied");
+        await harness.Invoker.DidNotReceiveWithAnyArgs().SubmitAsync(default!, default!, default);
     }
 
     [UnitTest]

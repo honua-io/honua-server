@@ -164,16 +164,39 @@ public sealed class AgentAnalysisToLayerJourneyTests
     [SecurityTest]
     public async Task IngestDataset_WhereOperatorsDenyImports_ApprovingTheToolCallImportsNothing()
     {
-        await using var host = await AgentJourneyHost.StartAsync(new Dictionary<string, string>
-        {
-            ["Operations:Policy:Enabled"] = "true",
-            ["Operations:Policy:Rules:0:OperationId"] = StagedImportOperation.ImportOperationId,
-            ["Operations:Policy:Rules:0:Decision"] = "Deny",
-            ["Operations:Policy:Rules:0:Reason"] = "imports are closed",
-        });
-        using var agent = await HumanApprovedOperation.CreateProposerClientAsync(host.Fixture);
-        var datasetName = $"deniedingest{Guid.NewGuid():N}";
-        var proposalId = await ProposeIngestAsync(new McpJsonRpcClient(agent), datasetName);
+        await using var host = await AgentJourneyHost.StartAsync(ImportPolicy("Deny"));
+        using var proposer = await HumanApprovedOperation.CreateProposerClientAsync(host.Fixture);
+
+        await AssertApprovedIngestRefusedAsync(host, proposer);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    [Endpoint("POST /mcp")]
+    [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    [SecurityTest]
+    public async Task IngestDataset_WhereOperatorsRequireTheirOwnApprovalForAgentImports_ApprovingTheToolCallImportsNothing()
+    {
+        await using var host = await AgentJourneyHost.StartAsync(
+            new Dictionary<string, string>(ImportPolicy("RequireApproval")) { ["Operations:Policy:Rules:0:Role"] = "agent" });
+        using var agent = await HumanApprovedOperation.CreateAgentClientAsync(host.Fixture);
+
+        await AssertApprovedIngestRefusedAsync(host, agent);
+    }
+
+    private static Dictionary<string, string> ImportPolicy(string decision) => new()
+    {
+        ["Operations:Policy:Enabled"] = "true",
+        ["Operations:Policy:Rules:0:OperationId"] = StagedImportOperation.ImportOperationId,
+        ["Operations:Policy:Rules:0:Decision"] = decision,
+        ["Operations:Policy:Rules:0:Reason"] = "operators govern imports",
+    };
+
+    private static async Task AssertApprovedIngestRefusedAsync(AgentJourneyHost host, HttpClient proposer)
+    {
+        var datasetName = $"governedingest{Guid.NewGuid():N}";
+        var proposalId = await ProposeIngestAsync(new McpJsonRpcClient(proposer), datasetName);
 
         await host.ApproveRefusedAsync(proposalId, StagedImportOperation.ImportOperationId);
 

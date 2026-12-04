@@ -70,7 +70,9 @@ internal sealed class IngestJobArtifactTool(ILogger<IngestJobArtifactTool> logge
 
         await McpCentralApprovalGate.EnsureToolAuthorizedAsync(httpContext, this, cancellationToken)
             .ConfigureAwait(false);
-        RequireServerJobArtifact(McpToolHelpers.ParseArguments(arguments, McpJsonContext.Default.McpIngestJobArtifactArgument));
+        var argument = McpToolHelpers.ParseArguments(arguments, McpJsonContext.Default.McpIngestJobArtifactArgument);
+        RequireServerJobArtifact(argument);
+        await RequireSourceJobReadAsync(httpContext, argument, cancellationToken).ConfigureAwait(false);
         return await McpApprovedToolCall.ProposeAsync(
             httpContext,
             new McpToolCallProposal
@@ -181,6 +183,18 @@ internal sealed class IngestJobArtifactTool(ILogger<IngestJobArtifactTool> logge
     }
 
     private readonly record struct CatalogConnectionMatch(string? ConnectionId, bool Ambiguous);
+
+    // The approved replay runs as the approving person, so the agent's own read access to the source job is
+    // checked when it proposes.
+    private static async Task RequireSourceJobReadAsync(
+        HttpContext httpContext,
+        McpIngestJobArtifactArgument argument,
+        CancellationToken cancellationToken)
+    {
+        var jobs = httpContext.RequestServices.GetRequiredService<IGeoprocessingJobService>();
+        _ = await jobs.GetJobAsync(argument.JobId ?? string.Empty, McpAuthorizationHelper.EnsurePrincipal(httpContext), cancellationToken)
+            .ConfigureAwait(false);
+    }
 
     private static void RequireServerJobArtifact(McpIngestJobArtifactArgument argument)
     {
