@@ -53,7 +53,10 @@ internal sealed class AppendColumnFitPlan
             throw new InvalidDataException(
                 "The import stopped before writing these rows because some values do not fit the existing columns: "
                 + string.Join("; ", _refusals.Concat(_widenings))
-                + ". Correct those values, or replace the dataset so the column types follow the new file.");
+                + ". Correct those values, or replace the dataset so the column types follow the new file."
+                + (_widenings.Count > 0
+                    ? " Appending the rows instead changes a whole-number column to decimal numbers when every value stays exact."
+                    : string.Empty));
         }
     }
 
