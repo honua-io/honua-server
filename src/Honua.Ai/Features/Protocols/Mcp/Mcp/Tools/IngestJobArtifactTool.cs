@@ -25,6 +25,8 @@ internal sealed class IngestJobArtifactTool(ILogger<IngestJobArtifactTool> logge
 
     public string Name => ToolName;
 
+    public IReadOnlyList<ReplayedOperation> ReplayedOperations { get; } = [ReplayedOperation.DatasetImport];
+
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
 
     public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.MutatesState;

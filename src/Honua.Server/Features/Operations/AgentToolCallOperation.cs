@@ -107,6 +107,7 @@ internal sealed class AgentToolCallExecutor(IServiceProvider services)
         AgentToolCallOutcome outcome;
         try
         {
+            await new AgentToolCallReplayAuthority(services, context).EnsurePermittedAsync(tool, cancellationToken).ConfigureAwait(false);
             outcome = await ReplayAsync(httpContext, new ApprovedToolCall(tool, arguments, context.ApprovedProposalId), cancellationToken)
                 .ConfigureAwait(false);
         }

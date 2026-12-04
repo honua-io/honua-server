@@ -9,13 +9,18 @@ using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.Operations.Abstractions;
+using Honua.Core.Features.Operations.Domain;
+using Honua.Geoprocessing;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
 using Honua.TestKit.Helpers;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace Honua.Server.Tests.Features.OperationsToolset;
 
@@ -46,15 +51,7 @@ public sealed class AgentAnalysisToLayerJourneyTests
         using var agent = await HumanApprovedOperation.CreateProposerClientAsync(host.Fixture);
         var mcp = new McpJsonRpcClient(agent);
 
-        var proposed = await mcp.CallToolAsync("honua_execute_plan", JsonElement.Parse(
-            $$"""{"plan":{{BufferPlan}},"idempotencyKey":"agent-journey-buffer"}"""));
-        AgentJourneyAssertions.ShouldBeProposal(proposed);
-        var executeProposalId = proposed.GetProperty("proposalId").GetString()!;
-        (await host.CountJobsAsync()).Should().Be(0, "a proposal must not start the job");
-
-        await host.ApproveAsync(executeProposalId);
-        var jobId = await mcp.ReadApprovedJobIdAsync(executeProposalId);
-        (await mcp.WaitForJobAsync(jobId)).Should().Be("Succeeded");
+        var jobId = await RunApprovedBufferAsync(host, mcp);
 
         var publish = await mcp.CallToolAsync("honua_publish_result", JsonElement.Parse(
             $$"""{"sourceId":"{{jobId}}","layerName":"Agent buffer","serviceName":"agent-buffer-{{Guid.NewGuid():N}}","connectionId":"{{host.CatalogConnection}}"}"""));
@@ -108,18 +105,103 @@ public sealed class AgentAnalysisToLayerJourneyTests
         await using var host = await AgentJourneyHost.StartAsync();
         using var agent = await HumanApprovedOperation.CreateProposerClientAsync(host.Fixture);
         var mcp = new McpJsonRpcClient(agent);
-        var geoJson = JsonSerializer.Serialize(
-            """{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"Honolulu"},"geometry":{"type":"Point","coordinates":[-157.86,21.31]}}]}""");
-
-        var ingest = await mcp.CallToolAsync("honua_ingest_dataset", JsonElement.Parse(
-            $$"""{"format":"geojson","data":{{geoJson}},"datasetName":"agentingest{{Guid.NewGuid():N}}"}"""));
-        AgentJourneyAssertions.ShouldBeProposal(ingest);
-        var proposalId = ingest.GetProperty("proposalId").GetString()!;
+        var proposalId = await ProposeIngestAsync(mcp, $"agentingest{Guid.NewGuid():N}");
 
         await host.ApproveCompletedAsync(proposalId);
         var result = await mcp.ReadApprovedResourceIdsAsync(proposalId);
         result.Should().ContainKey("table");
         result["rowCount"].Should().Be("1");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    [Endpoint("POST /mcp")]
+    [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    [SecurityTest]
+    public async Task IngestDataset_ApprovedForAnAgentWhoseCeilingExcludesImport_IsRefusedAndWritesNoTable()
+    {
+        await using var host = await AgentJourneyHost.StartAsync();
+        using var agent = await HumanApprovedOperation.CreateAgentClientAsync(host.Fixture);
+        var datasetName = $"agentingest{Guid.NewGuid():N}";
+        var proposalId = await ProposeIngestAsync(new McpJsonRpcClient(agent), datasetName);
+        await host.LimitProposerAsync(proposalId, ["agent.tool-call"]);
+
+        await host.ApproveRefusedAsync(proposalId, StagedImportOperation.ImportOperationId);
+
+        (await host.CountTablesNamedAsync(datasetName)).Should().Be(0, "a refused replay writes nothing");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /mcp")]
+    [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    [SecurityTest]
+    public async Task PublishResult_ApprovedForAnAgentWhoseCeilingExcludesPublish_IsRefusedBeforeAnyImport()
+    {
+        await using var host = await AgentJourneyHost.StartAsync();
+        using var agent = await HumanApprovedOperation.CreateAgentClientAsync(host.Fixture);
+        var mcp = new McpJsonRpcClient(agent);
+        var jobId = await RunApprovedBufferAsync(host, mcp);
+        var publish = await mcp.CallToolAsync("honua_publish_result", JsonElement.Parse(
+            $$"""{"sourceId":"{{jobId}}","layerName":"Buffer","serviceName":"ceiling-buffer-{{Guid.NewGuid():N}}","connectionId":"{{host.CatalogConnection}}"}"""));
+        AgentJourneyAssertions.ShouldBeProposal(publish);
+        var proposalId = publish.GetProperty("proposalId").GetString()!;
+        await host.LimitProposerAsync(proposalId, ["agent.tool-call", StagedImportOperation.ImportOperationId]);
+        var importsBefore = await host.CountResultImportsAsync();
+
+        await host.ApproveRefusedAsync(proposalId, "service.publish");
+
+        (await host.CountResultImportsAsync()).Should().Be(importsBefore, "no result table is imported before the checks pass");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    [Endpoint("POST /mcp")]
+    [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    [SecurityTest]
+    public async Task IngestDataset_WhereOperatorsDenyImports_ApprovingTheToolCallImportsNothing()
+    {
+        await using var host = await AgentJourneyHost.StartAsync(new Dictionary<string, string>
+        {
+            ["Operations:Policy:Enabled"] = "true",
+            ["Operations:Policy:Rules:0:OperationId"] = StagedImportOperation.ImportOperationId,
+            ["Operations:Policy:Rules:0:Decision"] = "Deny",
+            ["Operations:Policy:Rules:0:Reason"] = "imports are closed",
+        });
+        using var agent = await HumanApprovedOperation.CreateProposerClientAsync(host.Fixture);
+        var datasetName = $"deniedingest{Guid.NewGuid():N}";
+        var proposalId = await ProposeIngestAsync(new McpJsonRpcClient(agent), datasetName);
+
+        await host.ApproveRefusedAsync(proposalId, StagedImportOperation.ImportOperationId);
+
+        (await host.CountTablesNamedAsync(datasetName)).Should().Be(0, "approving the tool call cannot bypass the deployment's policy");
+    }
+
+    private static async Task<string> RunApprovedBufferAsync(AgentJourneyHost host, McpJsonRpcClient mcp)
+    {
+        var proposed = await mcp.CallToolAsync("honua_execute_plan", JsonElement.Parse(
+            $$"""{"plan":{{BufferPlan}},"idempotencyKey":"agent-journey-buffer-{{Guid.NewGuid():N}}"}"""));
+        AgentJourneyAssertions.ShouldBeProposal(proposed);
+        var executeProposalId = proposed.GetProperty("proposalId").GetString()!;
+        (await host.CountJobsAsync()).Should().Be(0, "a proposal must not start the job");
+
+        await host.ApproveAsync(executeProposalId);
+        var jobId = await mcp.ReadApprovedJobIdAsync(executeProposalId);
+        (await mcp.WaitForJobAsync(jobId)).Should().Be("Succeeded");
+        return jobId;
+    }
+
+    private static async Task<string> ProposeIngestAsync(McpJsonRpcClient mcp, string datasetName)
+    {
+        var geoJson = JsonSerializer.Serialize(
+            """{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"Honolulu"},"geometry":{"type":"Point","coordinates":[-157.86,21.31]}}]}""");
+        var ingest = await mcp.CallToolAsync("honua_ingest_dataset", JsonElement.Parse(
+            $$"""{"format":"geojson","data":{{geoJson}},"datasetName":"{{datasetName}}"}"""));
+        AgentJourneyAssertions.ShouldBeProposal(ingest);
+        return ingest.GetProperty("proposalId").GetString()!;
     }
 
     private static (double Longitude, double Latitude) FirstVertex(JsonElement coordinates)
@@ -176,12 +258,19 @@ internal sealed class AgentJourneyHost : IAsyncDisposable
 
     public Guid CatalogConnection { get; }
 
-    public static async Task<AgentJourneyHost> StartAsync()
+    public static Task<AgentJourneyHost> StartAsync() => StartAsync(new Dictionary<string, string>());
+
+    public static async Task<AgentJourneyHost> StartAsync(IReadOnlyDictionary<string, string> settings)
     {
         var fixture = new WebAppFixture().WithProductionJobSubstrate()
             .WithTestLicense(HonuaEdition.Pro)
             .ConfigureWebHost(builder =>
             {
+                foreach (var (key, value) in settings)
+                {
+                    builder.UseSetting(key, value);
+                }
+
                 builder.UseSetting("Public:BaseUrl", "http://localhost");
                 builder.UseSetting("Licensing:DevGrantEdition", "Pro");
                 builder.UseSetting("HONUA_DEV_AUTH", "false");
@@ -216,6 +305,48 @@ internal sealed class AgentJourneyHost : IAsyncDisposable
         var status = await HumanApprovedOperation.ApproveAsync(Fixture, proposalId);
         var proposal = await Fixture.Services.GetRequiredService<IOperationProposalStore>().GetAsync(proposalId);
         status.Should().Be("Succeeded", JsonSerializer.Serialize(proposal));
+    }
+
+    public async Task ApproveRefusedAsync(string proposalId, string refusedOperationId)
+    {
+        var status = await HumanApprovedOperation.ApproveAsync(Fixture, proposalId);
+        var proposal = JsonSerializer.Serialize(
+            await Fixture.Services.GetRequiredService<IOperationProposalStore>().GetAsync(proposalId));
+        status.Should().Be("Failed", proposal);
+        proposal.Should().Contain(refusedOperationId, "the refusal names the operation the agent may not run");
+    }
+
+    // Narrows the proposing agent to the listed operations after it proposed, before anyone approves.
+    public async Task LimitProposerAsync(string proposalId, IReadOnlyList<string> allowedOperationIds)
+    {
+        var proposal = await Fixture.Services.GetRequiredService<IOperationProposalStore>().GetAsync(proposalId);
+        await Fixture.Services.GetRequiredService<IAgentAuthorityStore>().SetAsync(new AgentAuthorityCeiling
+        {
+            TenantId = proposal!.TenantId,
+            PrincipalId = proposal.RequestedBy!,
+            AllowedOperationIds = allowedOperationIds,
+            MaximumBlastRadius = Enum.GetValues<OperationBlastRadiusClass>().Max(),
+            MaximumSideEffect = Enum.GetValues<OperationSideEffectClass>().Max(),
+        });
+    }
+
+    public Task<long> CountTablesNamedAsync(string name)
+        => CountAsync("SELECT count(*) FROM information_schema.tables WHERE table_name ILIKE '%' || @name || '%'",
+            new NpgsqlParameter("name", name));
+
+    public Task<long> CountResultImportsAsync()
+    {
+        var schema = Fixture.Services.GetRequiredService<IConfiguration>()["Database:Schema"] ?? "honua";
+        return CountAsync($"SELECT count(*) FROM \"{schema}\".job_artifact_import_receipt");
+    }
+
+    private async Task<long> CountAsync(string sql, params NpgsqlParameter[] parameters)
+    {
+        await using var connection = new NpgsqlConnection(Fixture.Postgres.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        command.Parameters.AddRange(parameters);
+        return (long)(await command.ExecuteScalarAsync())!;
     }
 
     public async Task<string> ReadLayerAnonymouslyAsync(PublishedLayer layer)

@@ -11,10 +11,16 @@ namespace Honua.TestKit;
 
 internal static class HumanApprovedOperation
 {
-    internal static async Task<HttpClient> CreateProposerClientAsync(WebAppFixture fixture)
+    internal static Task<HttpClient> CreateProposerClientAsync(WebAppFixture fixture)
+        => CreateKeyClientAsync(fixture, ["admin:write"]);
+
+    internal static Task<HttpClient> CreateAgentClientAsync(WebAppFixture fixture)
+        => CreateKeyClientAsync(fixture, ["admin:write", "agent"]);
+
+    private static async Task<HttpClient> CreateKeyClientAsync(WebAppFixture fixture, string[] permissions)
     {
         var keys = fixture.Services.GetRequiredService<IAdminApiKeyStore>();
-        var key = await keys.CreateAsync($"approval-proposer-{Guid.NewGuid():N}", ["admin:write"],
+        var key = await keys.CreateAsync($"approval-proposer-{Guid.NewGuid():N}", permissions,
             DateTimeOffset.UtcNow.AddMinutes(30), "approval-contract-test", CancellationToken.None);
         var client = fixture.CreateClient();
         client.DefaultRequestHeaders.Add("X-API-Key", key.Key);

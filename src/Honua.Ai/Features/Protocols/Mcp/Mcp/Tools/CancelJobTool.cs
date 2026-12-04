@@ -28,6 +28,8 @@ internal sealed class CancelJobTool : IMcpApprovedReplayTool
 
     public string Name => ToolName;
 
+    public IReadOnlyList<ReplayedOperation> ReplayedOperations { get; } = [ReplayedOperation.JobControl];
+
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
 
     public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.MutatesState;

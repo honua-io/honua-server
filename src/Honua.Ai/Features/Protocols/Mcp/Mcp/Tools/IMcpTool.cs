@@ -57,4 +57,7 @@ internal interface IMcpProposingTool : IMcpTool
 
 // A tool whose agent call is filed as an agent.tool-call proposal and, once a person approves it,
 // replayed with the same arguments on the approving person's request.
-internal interface IMcpApprovedReplayTool : IMcpProposingTool;
+internal interface IMcpApprovedReplayTool : IMcpProposingTool
+{
+    IReadOnlyList<ReplayedOperation> ReplayedOperations { get; }
+}
