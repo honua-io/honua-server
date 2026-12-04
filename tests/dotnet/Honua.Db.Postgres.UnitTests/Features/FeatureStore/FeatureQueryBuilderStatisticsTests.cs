@@ -13,15 +13,18 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 [global::Xunit.Trait("Tier", "Fast")]
 public sealed class FeatureQueryBuilderStatisticsTests
 {
+    private const string FiniteExactValue =
+        "CASE WHEN (attributes->>'exact_value')::double precision IN ('NaN', 'Infinity', '-Infinity') THEN NULL ELSE (attributes->>'exact_value')::double precision END";
+
     [Theory]
-    [InlineData(StatisticType.Sum, "SUM((attributes->>'exact_value')::numeric))::double precision")]
-    [InlineData(StatisticType.Max, "MAX((attributes->>'exact_value')::numeric))::double precision")]
-    [InlineData(StatisticType.Count, "COUNT(attributes->>'exact_value')")]
-    public void BuildStatisticsQuery_ExactDecimal_AggregatesAsDouble(StatisticType statisticType, string expected)
+    [InlineData(StatisticType.Sum, "SUM")]
+    [InlineData(StatisticType.Max, "MAX")]
+    [InlineData(StatisticType.Count, "COUNT")]
+    public void BuildStatisticsQuery_ExactDecimal_AggregatesFiniteDoubles(StatisticType statisticType, string aggregate)
     {
         var sql = CreateQueryBuilder().BuildStatisticsQuery(1, ExactQuery(statisticType, MetadataV2FieldType.Decimal)).Sql;
 
-        sql.Should().Contain(expected);
+        sql.Should().Contain($"{aggregate}({FiniteExactValue})");
     }
 
     [Fact]
