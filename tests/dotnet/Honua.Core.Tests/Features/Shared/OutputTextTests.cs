@@ -112,6 +112,6 @@ public sealed class OutputTextTests
     {
         var json = JsonSerializer.Serialize(new Dictionary<string, string> { ["name"] = "a\u0000b" + LoneHighSurrogate + "c" });
 
-        JsonDocument.Parse(json).RootElement.GetProperty("name").GetString().Should().Be("a\u0000b\uFFFDc");
+        JsonElement.Parse(json).GetProperty("name").GetString().Should().Be("a\u0000b\uFFFDc");
     }
 }

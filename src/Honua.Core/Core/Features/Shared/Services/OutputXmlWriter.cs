@@ -156,15 +156,12 @@ public sealed class OutputXmlWriter : XmlWriter
 
     public override string? LookupPrefix(string ns) => _inner.LookupPrefix(ns);
 
-    protected override void Dispose(bool disposing)
+    // Disposing closes the writer while it is open; WriteState follows the inner writer.
+    public override void Close() => _inner.Close();
+
+    protected override async ValueTask DisposeAsyncCore()
     {
-        if (disposing)
-        {
-            _inner.Dispose();
-        }
-
-        base.Dispose(disposing);
+        await _inner.DisposeAsync().ConfigureAwait(false);
+        await base.DisposeAsyncCore().ConfigureAwait(false);
     }
-
-    protected override ValueTask DisposeAsyncCore() => _inner.DisposeAsync();
 }

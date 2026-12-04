@@ -8,8 +8,8 @@ using System.Xml;
 
 namespace Honua.Core.Features.Shared.Services;
 
-// The one rule for text values an output format cannot carry: each such character is replaced
-// with U+FFFD, so the document stays valid and the reader can see where a value was changed.
+// The one rule for text values an output format cannot carry: each such character is written
+// as U+FFFD, so the document stays valid and marks where a character could not be carried.
 public static class OutputText
 {
     public const char Replacement = '\uFFFD';
