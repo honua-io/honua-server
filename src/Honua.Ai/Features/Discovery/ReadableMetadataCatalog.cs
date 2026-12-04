@@ -31,7 +31,8 @@ internal static class ReadableMetadataCatalog
                     context, resource!, service, AuthorizationOperation.Metadata, cancellationToken).ConfigureAwait(false);
                 if (decision.IsAllowed)
                 {
-                    publications.Add(new ReadableMetadataPublication(service, publication, resource!));
+                    publications.Add(new ReadableMetadataPublication(service, publication,
+                        await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource!, cancellationToken).ConfigureAwait(false)));
                 }
             }
         }

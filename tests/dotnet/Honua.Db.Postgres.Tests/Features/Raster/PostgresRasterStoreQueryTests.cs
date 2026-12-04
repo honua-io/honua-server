@@ -188,6 +188,7 @@ public sealed class PostgresRasterStoreQueryTests(PostgresFixture fixture)
         try
         {
             await CreateRasterTableAsync(schemaName);
+            await CreateRasterStatisticsTableAsync(schemaName);
             var rasterId = await InsertImageServerProbeRasterAsync(schemaName);
             var store = new PostgresRasterStore(
                 new FixtureConnectionProvider(fixture.DataSource),
@@ -293,6 +294,7 @@ public sealed class PostgresRasterStoreQueryTests(PostgresFixture fixture)
         try
         {
             await CreateRasterTableAsync(schemaName);
+            await CreateRasterStatisticsTableAsync(schemaName);
             var rasterId = await InsertImageServerProbeRasterAsync(schemaName);
             await using (var connection = await fixture.GetConnectionAsync(schemaName))
             await using (var command = connection.CreateCommand())
@@ -427,6 +429,7 @@ public sealed class PostgresRasterStoreQueryTests(PostgresFixture fixture)
         try
         {
             await CreateRasterTableAsync(schemaName);
+            await CreateRasterStatisticsTableAsync(schemaName);
             var rasterId = await InsertImageServerProbeRasterAsync(schemaName);
             var connectionString = new NpgsqlConnectionStringBuilder(fixture.ConnectionString)
             {
@@ -1590,7 +1593,9 @@ public sealed class PostgresRasterStoreQueryTests(PostgresFixture fixture)
                 mean_value DOUBLE PRECISION,
                 std_dev DOUBLE PRECISION,
                 valid_pixel_count BIGINT,
-                nodata_pixel_count BIGINT
+                nodata_pixel_count BIGINT,
+                computed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CONSTRAINT raster_statistics_unique_band UNIQUE (raster_data_id, band_number)
             );
             """;
         await command.ExecuteNonQueryAsync();

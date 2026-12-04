@@ -161,14 +161,16 @@ public sealed partial class CopyFeaturesExecutionProofTests : IAsyncLifetime
         target.Metadata.Annotations["gp.processId"].Should().Be("data-management.copy-features");
         snapshot.Index.ResourcesByStorageLayerId[_sourceId].Should().BeEquivalentTo(_sourceResource);
         await AssertRows(targetId, expectedIds, advertisedSrid);
-        // The oracle is the literal fixture, never the copy's own output or a snapshot.
-        await AssertRows(_sourceId, [11, 13, 15]);
+        // The oracle is the literal fixture, never the copy's own output or a snapshot. The source
+        // is served in its advertised SRID, which is the SRID the copy writes.
+        await AssertRows(_sourceId, [11, 13, 15], advertisedSrid);
     }
 
-    private async Task AssertRows(int layerId, long[] expectedIds, int storedSrid = 4326)
+    private async Task AssertRows(int layerId, long[] expectedIds, int servedSrid = 4326)
     {
         var snapshot = await _fixture.GetService<IMetadataV2GraphProvider>().GetCurrentAsync();
         var resource = snapshot.Index.ResourcesByStorageLayerId[layerId];
+        resource.ReadSrid().Should().Be(servedSrid, "the coordinates below are checked in the SRID the layer advertises");
         var publication = snapshot.Graph.Publications.First(p => p.ResourceId == resource.Metadata.Id && snapshot.IsRoutable(p));
         var reader = await _fixture.GetService<FeatureProviderQueryRouter>().ResolveReaderAsync(snapshot,
             snapshot.Index.ServicesById[publication.ServiceId], resource, publication, layerId, FeatureProviderReadOperation.Query);
@@ -193,7 +195,7 @@ public sealed partial class CopyFeaturesExecutionProofTests : IAsyncLifetime
             row.Attributes["note"].Should().Be(expected.Item3);
             var geometry = new WKBReader().Read(row.Geometry!);
             geometry.GeometryType.Should().Be("Point");
-            if (storedSrid == 3857)
+            if (servedSrid == 3857)
             {
                 const double radius = 6378137;
                 geometry.Coordinate.X.Should().BeApproximately(radius * expected.Item4 * Math.PI / 180, 0.001);
