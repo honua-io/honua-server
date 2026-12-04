@@ -11,11 +11,10 @@
 // partial holds the storage descriptor, the managed field projection and the publish-time
 // capability contract that ties edit tokens to managed storage.
 
-using System.Data.Common;
-using System.Globalization;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Admin;
@@ -28,21 +27,6 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private const string ManagedGeometryColumn = "geometry";
     private const string ManagedLayerDiscriminatorColumn = "layer_id";
 
-    // Identifies the relation a features-table name resolves to on a connection: the
-    // database, the server instance (postmaster start time), the relation itself and the
-    // schema it lives in.
-    private const string ManagedStoreIdentitySql = """
-        SELECT
-            database.oid::bigint,
-            pg_postmaster_start_time(),
-            to_regclass(@managedTable)::oid::bigint,
-            (SELECT namespace.nspname
-             FROM pg_catalog.pg_class AS relation
-             JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
-             WHERE relation.oid = to_regclass(@managedTable))
-        FROM pg_database AS database
-        WHERE database.datname = current_database();
-        """;
     private const string SourceStorageModeName = "source";
     private const string ManagedStorageModeName = "managed";
     private const string QueryCapability = "Query";
@@ -207,42 +191,24 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return primaryKeyName;
     }
 
-    // Schema is where the server's own connection resolves the features table. Another role
-    // on the same database can have a different search path, so the publishing connection
-    // must check that exact table rather than resolve the bare name again.
-    private sealed record ManagedStoreIdentitySnapshot(string? Value, string? Schema = null);
-
+    // Another role on the same database can have a different search path, so the publishing
+    // connection must check the exact table the server resolved rather than resolve the bare
+    // name again.
     private string ResolveManagedStoreTableName(string? serverSchema = null)
-        => (_configuredFeatureSchema ?? serverSchema) is { } schema
-            ? $"{SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(ManagedFeaturesTableName)}"
-            : ManagedFeaturesTableName;
+        => ServerFeatureTable.Qualify(_configuredFeatureSchema ?? serverSchema);
 
-    private async Task<ManagedStoreIdentitySnapshot> CaptureManagedStoreIdentityAsync(CancellationToken cancellationToken)
-    {
-        if (_featureStoreConnections is null)
-        {
-            return new ManagedStoreIdentitySnapshot(null);
-        }
-        var serverConnection = await _featureStoreConnections.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using (serverConnection.ConfigureAwait(false))
-        {
-            await using var command = serverConnection.CreateCommand();
-            command.CommandText = ManagedStoreIdentitySql;
-            var parameter = command.CreateParameter();
-            parameter.ParameterName = "managedTable";
-            parameter.Value = ResolveManagedStoreTableName();
-            command.Parameters.Add(parameter);
-            return await ReadManagedStoreIdentityAsync(command, cancellationToken).ConfigureAwait(false);
-        }
-    }
+    private async Task<ServerFeatureTableIdentity> CaptureManagedStoreIdentityAsync(CancellationToken cancellationToken)
+        => _serverFeatureTable is null
+            ? new ServerFeatureTableIdentity(null)
+            : await _serverFeatureTable.CaptureAsync(cancellationToken).ConfigureAwait(false);
 
     private async Task VerifyManagedStoreConnectionAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction? transaction,
         CancellationToken cancellationToken,
-        ManagedStoreIdentitySnapshot? capturedIdentity = null)
+        ServerFeatureTableIdentity? capturedIdentity = null)
     {
-        if (_featureStoreConnections is null)
+        if (_serverFeatureTable is null)
         {
             return;
         }
@@ -250,10 +216,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var serverIdentity = capturedIdentity ?? await CaptureManagedStoreIdentityAsync(cancellationToken).ConfigureAwait(false);
 
         string? publishIdentity;
-        await using (var command = new NpgsqlCommand(ManagedStoreIdentitySql, connection, transaction))
+        await using (var command = new NpgsqlCommand(ServerFeatureTable.IdentitySql, connection, transaction))
         {
-            command.Parameters.AddWithValue("managedTable", ResolveManagedStoreTableName(serverIdentity.Schema));
-            publishIdentity = (await ReadManagedStoreIdentityAsync(command, cancellationToken).ConfigureAwait(false)).Value;
+            command.Parameters.AddWithValue("table", ResolveManagedStoreTableName(serverIdentity.Schema));
+            publishIdentity = (await ServerFeatureTable.ReadIdentityAsync(command, cancellationToken).ConfigureAwait(false)).Value;
         }
 
         if (publishIdentity is null || !string.Equals(publishIdentity, serverIdentity.Value, StringComparison.Ordinal))
@@ -262,23 +228,6 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 LayerPublishingErrorKind.Validation,
                 "storageMode managed needs a connection to the server's own feature database; this connection does not reach the managed features table the server writes.");
         }
-    }
-
-    private static async Task<ManagedStoreIdentitySnapshot> ReadManagedStoreIdentityAsync(
-        DbCommand command,
-        CancellationToken cancellationToken)
-    {
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) || reader.IsDBNull(2))
-        {
-            return new ManagedStoreIdentitySnapshot(null);
-        }
-
-        return new ManagedStoreIdentitySnapshot(
-            string.Create(
-                CultureInfo.InvariantCulture,
-                $"{reader.GetInt64(0)}:{reader.GetFieldValue<DateTime>(1):O}:{reader.GetInt64(2)}"),
-            reader.GetString(3));
     }
 
     private sealed record PublishedLayerStorage(

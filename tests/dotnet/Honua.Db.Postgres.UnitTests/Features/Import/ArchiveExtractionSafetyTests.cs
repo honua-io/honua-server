@@ -22,6 +22,7 @@ public sealed class ArchiveExtractionSafetyTests
         var limits = new ImportLimits
         {
             MaxArchiveCompressionRatio = 10,
+            MinArchiveRatioCheckedBytes = 0,
             MaxArchiveEntryBytes = 10 * 1024 * 1024,
             MaxArchiveExtractedBytes = 20 * 1024 * 1024
         };

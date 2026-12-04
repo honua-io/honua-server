@@ -12,6 +12,7 @@
 using System.Globalization;
 using System.Text;
 using Honua.Core.Features.Admin.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 using Npgsql;
@@ -98,6 +99,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             return null;
         }
+        await RefuseServerFeatureTableAsync(connection, lookup, cancellationToken).ConfigureAwait(false);
         try
         {
             if (_tableDiscoveryService is PostgreSqlTableDiscoveryService postgresDiscovery)
@@ -118,6 +120,19 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             Log.TableDiscoveryFailed(_logger, ex);
             throw new LayerPublishingException(LayerPublishingErrorKind.Unknown, "Failed to discover tables for publishing.");
+        }
+    }
+
+    private async Task RefuseServerFeatureTableAsync(
+        NpgsqlConnection connection, PostGisTableLookup lookup, CancellationToken cancellationToken)
+    {
+        if (_serverFeatureTable is not null
+            && await _serverFeatureTable.IsServerTableAsync(
+                connection, new DatabaseTableName(lookup.Schema, lookup.Table), cancellationToken).ConfigureAwait(false))
+        {
+            throw new LayerPublishingException(
+                LayerPublishingErrorKind.Validation,
+                $"'{lookup.Schema}.{lookup.Table}' is a server-owned table and cannot be published as a source.");
         }
     }
 

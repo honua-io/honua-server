@@ -82,7 +82,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         _rasterSensorMetadataTable = SchemaSearchPath.QualifyTable("raster_sensor_metadata", schemaName);
         _rasterOverviewsTable = SchemaSearchPath.QualifyTable("raster_overviews", schemaName);
         _rasterFootprintsTable = SchemaSearchPath.QualifyTable("raster_footprints", schemaName);
-        _featuresTable = SchemaSearchPath.QualifyTable(DatabaseSchema.FeaturesTable, schemaName);
+        _featuresTable = DatabaseSchema.GetFeaturesTableName(schemaName);
     }
 
     public async Task<RasterInfo?> GetRasterInfoAsync(int layerId, long rasterId, CancellationToken cancellationToken = default)

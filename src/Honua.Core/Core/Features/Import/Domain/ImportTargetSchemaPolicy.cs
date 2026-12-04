@@ -12,6 +12,8 @@ public static class ImportTargetSchemaPolicy
 
     public const string DefaultOperationalSchema = "honua_data";
 
+    public const string RasterFunctionSchema = "honua_raster";
+
     public const string MetadataSchemaConfigurationKey = "Database:Schema";
 
     public const string DefaultOperationalSchemaConfigurationKey = "Database:DefaultOperationalSchema";
@@ -36,7 +38,8 @@ public static class ImportTargetSchemaPolicy
         // PostgreSQL reserves the pg_ prefix for system schemas (pg_catalog, pg_toast, pg_temp_N).
         if (candidate.StartsWith("pg_", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(candidate, "information_schema", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(candidate, DefaultMetadataSchema, StringComparison.OrdinalIgnoreCase))
+            string.Equals(candidate, DefaultMetadataSchema, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(candidate, RasterFunctionSchema, StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
