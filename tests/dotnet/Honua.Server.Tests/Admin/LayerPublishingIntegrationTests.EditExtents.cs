@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Infrastructure.Middleware;
@@ -33,6 +34,28 @@ public sealed partial class LayerPublishingIntegrationTests
 
         await AddFeatureAsync("""{"attributes":{"name":"Far","population":1},"geometry":{"x":10,"y":20}}""");
 
+        var served = await RefreshAndReadServedExtentsAsync();
+        served.Should().OnlyContain(extent => extent.Covers(10, 20), DescribeExtents(served));
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.FeatureServer, TestProtocols.OgcApiFeatures)]
+    [Operation(Operations.Create)]
+    [Operation(Operations.GetMetadata)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/items")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}")]
+    [Endpoint("GET /stac/collections/{collectionId}")]
+    public async Task OgcCreateItem_FarAwayFeature_EveryProtocolServesTheWidenedExtent()
+    {
+        await PublishEditableCopyAsync();
+        using var body = new StringContent(
+            """{"type":"Feature","geometry":{"type":"Point","coordinates":[10,20]},"properties":{"name":"Far","population":1}}""",
+            Encoding.UTF8, "application/geo+json");
+
+        using var created = await _client.PostAsync($"/ogc/features/collections/{_layerId}/items", body);
+
+        created.StatusCode.Should().Be(HttpStatusCode.Created, await created.Content.ReadAsStringAsync());
         var served = await RefreshAndReadServedExtentsAsync();
         served.Should().OnlyContain(extent => extent.Covers(10, 20), DescribeExtents(served));
     }
