@@ -143,6 +143,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await RequireUniqueSourceKeyAsync(
+                connection,
+                new SourceKeyCandidate(metadata.Schema, metadata.Table, metadata.PrimaryKeyColumn),
+                cancellationToken)
+            .ConfigureAwait(false);
         // Keep delete-and-copy atomic, with one source snapshot across all pages.
         await using var transaction = await connection.BeginTransactionAsync(
             System.Data.IsolationLevel.RepeatableRead, cancellationToken).ConfigureAwait(false);
@@ -252,7 +257,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 table_name,
                 geometry_column,
                 COALESCE(NULLIF(srid, 0), NULLIF(storage_srid, 0), @catalogSrid) AS layer_srid,
-                COALESCE(storage_options ->> 'managedStore', 'false') = 'true' AS managed_store
+                COALESCE(storage_options ->> 'managedStore', 'false') = 'true' AS managed_store,
+                primary_key_column
             FROM {LayersTable}
             WHERE layer_id = @layerId
               AND COALESCE(storage_options->>'managedCopy', 'false') <> 'true';
@@ -298,7 +304,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 table_name,
                 geometry_column,
                 COALESCE(NULLIF(srid, 0), NULLIF(storage_srid, 0), @catalogSrid) AS layer_srid,
-                COALESCE(storage_options ->> 'managedStore', 'false') = 'true' AS managed_store
+                COALESCE(storage_options ->> 'managedStore', 'false') = 'true' AS managed_store,
+                primary_key_column
             FROM {LayersTable}
             WHERE (
                 table_name = @table
@@ -379,7 +386,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
             reader.GetString(4),
             reader.GetInt32(5),
             reader.GetBoolean(6),
-            []);
+            [])
+        {
+            PrimaryKeyColumn = reader.IsDBNull(7) ? null : reader.GetString(7)
+        };
     }
 
     private async Task<IReadOnlyList<string>> ReadLayerFieldNamesAsync(
@@ -414,5 +424,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
         string GeometryColumn,
         int Srid,
         bool IsManagedStore,
-        IReadOnlyList<string> FieldNames);
+        IReadOnlyList<string> FieldNames)
+    {
+        public string? PrimaryKeyColumn { get; init; }
+    }
 }

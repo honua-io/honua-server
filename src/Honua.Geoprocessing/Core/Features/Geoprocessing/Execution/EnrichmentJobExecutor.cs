@@ -38,7 +38,7 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
 
     private const string HonuaLayerSourceId = "source.honua-layer";
 
-    // Both layers are pinned to EPSG:4326 because GeoJSON is WGS 84, so distances are in degrees with no geodesic conversion.
+    // Both layers are pinned to EPSG:4326 because GeoJSON is WGS 84; distances are geodesic metres on the WGS 84 ellipsoid.
     private const int JoinSrid = 4326;
 
     private const int DefaultMaxInputFeatures = 250_000;
@@ -494,10 +494,8 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
         }
 
         var distance = 0d;
-        // The within-distance threshold is evaluated in the CRS units of the layer
-        // geometries (no geodesic conversion on this managed path), so the sync
-        // endpoint's meters-based dataset default is deliberately NOT inherited —
-        // callers must state the threshold explicitly.
+        // The within-distance threshold is geodesic metres. The dataset's default distance is
+        // not inherited: callers state the threshold explicitly.
         if (!nearest
             && predicate == SpatialJoinPredicate.DWithin
             && (!inputs.TryGet("distance", out var distanceRaw)
@@ -506,7 +504,7 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
                 || distance <= 0))
         {
             throw new TransformInputException(
-                "the within-distance method requires a finite positive 'distance' threshold in CRS units");
+                "the within-distance method requires a finite positive 'distance' threshold in metres");
         }
 
 
@@ -626,9 +624,9 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
     }
 
     // nearest-neighbor: annotate the target with the single closest dataset
-    // feature's carried attributes plus NEAR_DIST (planar CRS-unit distance,
-    // matching the proximity tool pack). JOIN_COUNT is 1 when a neighbour exists
-    // and 0 otherwise so the output stays shape-compatible with the join methods.
+    // feature's carried attributes plus NEAR_DIST in geodesic metres, the unit of the
+    // within-distance threshold. JOIN_COUNT is 1 when a neighbour exists and 0 otherwise
+    // so the output stays shape-compatible with the join methods.
     private static Feature AnnotateNearest(
         IFeature target,
         STRtree<IFeature> nearestIndex,
@@ -642,16 +640,10 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
         var geometry = target.Geometry;
         if (geometry is not null && !geometry.IsEmpty && nearestIndex.Count > 0)
         {
-            nearestFeature = nearestIndex.NearestNeighbour(
-                geometry.EnvelopeInternal, target, SpatialJoinSupport.FeatureDistance.Instance);
-            var nearestGeometry = nearestFeature?.Geometry;
-            if (nearestGeometry is null || nearestGeometry.IsEmpty)
+            nearestFeature = SpatialJoinSupport.NearestOnGround(nearestIndex, geometry);
+            if (nearestFeature is not null)
             {
-                nearestFeature = null;
-            }
-            else
-            {
-                bestDistance = geometry.Distance(nearestGeometry);
+                bestDistance = SpatialJoinSupport.GeodesicDistanceMeters(geometry, nearestFeature.Geometry);
             }
         }
 

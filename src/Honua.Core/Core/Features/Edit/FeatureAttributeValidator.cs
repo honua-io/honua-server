@@ -149,7 +149,8 @@ public static partial class FeatureAttributeValidator
             return dict.ToDictionary(kvp => kvp.Key, kvp => NormalizeAttributeValue(kvp.Value));
         }
 
-        if (value is System.Collections.IEnumerable enumerable && value is not string)
+        // Binary values stay byte arrays: the Binary field type accepts them as they are.
+        if (value is System.Collections.IEnumerable enumerable && value is not (string or byte[]))
         {
             var list = new List<object?>();
             foreach (var item in enumerable)
