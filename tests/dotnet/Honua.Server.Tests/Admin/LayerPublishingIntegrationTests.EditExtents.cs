@@ -80,6 +80,31 @@ public sealed partial class LayerPublishingIntegrationTests
         served.Should().OnlyContain(extent => !extent.Covers(1, 1), DescribeExtents(served));
     }
 
+    [IntegrationTest]
+    [Protocol(TestProtocols.FeatureServer)]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
+    public async Task ApplyEdits_OnTenantOwnedService_WidensItsCatalogExtent()
+    {
+        await PublishEditableCopyAsync();
+        await AddFeatureAsync("""{"attributes":{"name":"Far","population":1},"geometry":{"x":10,"y":20}}""");
+        var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
+        await SaveMetadataGraphAsync(graph with
+        {
+            Revision = graph.Revision + 1,
+            Services = graph.Services.Select(candidate => candidate.Metadata.Name == _serviceName
+                ? candidate with { Metadata = candidate.Metadata with { Tenant = "foreign" } } : candidate).ToArray()
+        });
+
+        await RunEditedExtentPassAsync();
+
+        var refreshed = _fixture.GetCurrentV2GraphSnapshot().Graph;
+        var binding = refreshed.StorageBindings.Single(candidate => candidate.StorageLayerId == _layerId);
+        var bbox = refreshed.Resources.Single(resource => resource.Metadata.Id == binding.ResourceId).Spatial!.Bbox!;
+        new ServedExtent("Catalog resource", [bbox.West, bbox.South, bbox.East, bbox.North]).Covers(10, 20)
+            .Should().BeTrue("the edit pass refreshes layers of every tenant");
+    }
+
     private async Task PublishEditableCopyAsync(string[]? fields = null)
     {
         TrackPublishedLayer(await PublishLayerAsync(new PublishLayerRequest
@@ -131,13 +156,15 @@ public sealed partial class LayerPublishingIntegrationTests
     // One edited-extent pass in this test's schema, then the extents every protocol serves.
     private async Task<IReadOnlyList<ServedExtent>> RefreshAndReadServedExtentsAsync()
     {
-        _ = new SchemaContext { CurrentSchema = _fixture.CurrentSchema };
-        using (var pass = ActivatorUtilities.CreateInstance<EditedLayerExtentRefreshService>(_fixture.Services))
-        {
-            await pass.RefreshOnceAsync(CancellationToken.None);
-        }
-
+        await RunEditedExtentPassAsync();
         return await ReadServedExtentsAsync();
+    }
+
+    private async Task RunEditedExtentPassAsync()
+    {
+        _ = new SchemaContext { CurrentSchema = _fixture.CurrentSchema };
+        using var pass = ActivatorUtilities.CreateInstance<EditedLayerExtentRefreshService>(_fixture.Services);
+        await pass.RefreshOnceAsync(CancellationToken.None);
     }
 
     private async Task<IReadOnlyList<ServedExtent>> ReadServedExtentsAsync()

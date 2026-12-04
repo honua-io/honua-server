@@ -19,14 +19,20 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     private string ExtentRefreshCursorTable => SchemaSearchPath.QualifyTable("layer_extent_refresh_cursor", MetadataSchemaName);
 
-    private sealed record ServiceLayerExtentRefresh(string ServiceName, IReadOnlyCollection<int> LayerIds, Guid? ConnectionId);
+    // VerifyAccess re-checks the caller against the graph the extents are written into; the edit pass
+    // acts for the server and leaves it unset.
+    private sealed record ServiceLayerExtentRefresh(string ServiceName, IReadOnlyCollection<int> LayerIds, LayerStorageScope StorageScope)
+    {
+        public Action<MetadataV2Graph>? VerifyAccess { get; init; }
+    }
 
     public async Task<IReadOnlyList<LayerExtentRefreshResult>> RefreshEditedLayerExtentsAsync(
         string connectionString,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        await using var passConnection = new NpgsqlConnection(connectionString);
+        // Unpooled and unmultiplexed: the session lock lives on one backend and ends with it.
+        await using var passConnection = new NpgsqlConnection(PostgresSessionLockConnections.BuildUnpooledConnectionString(connectionString));
         await passConnection.OpenAsync(cancellationToken).ConfigureAwait(false);
         if (!await TryClaimEditedExtentRefreshAsync(passConnection, cancellationToken).ConfigureAwait(false))
         {
@@ -37,11 +43,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             var horizon = await FeatureChangePrefix.SettleAndReadHorizonAsync(passConnection, cancellationToken).ConfigureAwait(false);
             var results = new List<LayerExtentRefreshResult>();
-            foreach (var (serviceName, layerIds) in await ReadEditedLayersByServiceAsync(passConnection, horizon, cancellationToken)
+            foreach (var editedService in await ReadEditedLayersByServiceAsync(passConnection, horizon, cancellationToken)
                          .ConfigureAwait(false))
             {
-                results.Add(await RefreshServiceInOwnTransactionAsync(
-                        passConnection, new ServiceLayerExtentRefresh(serviceName, layerIds, ConnectionId: null), cancellationToken)
+                results.Add(await RefreshServiceInOwnTransactionAsync(passConnection, editedService, cancellationToken)
                     .ConfigureAwait(false));
             }
 
@@ -55,13 +60,19 @@ internal sealed partial class PostgreSqlLayerPublishingService
     }
 
     // Each service commits and publishes its graph change before the next one reads the graph.
+    // The pass acts for the server, not for a caller, so it refreshes every tenant's layers.
     private async Task<LayerExtentRefreshResult> RefreshServiceInOwnTransactionAsync(
         NpgsqlConnection connection,
-        ServiceLayerExtentRefresh refresh,
+        KeyValuePair<string, List<int>> editedService,
         CancellationToken cancellationToken)
     {
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        var (result, snapshot) = await RefreshServiceLayerExtentsAsync(transaction, refresh, cancellationToken).ConfigureAwait(false);
+        var storageScope = await ResolveLayerStorageScopeAsync(
+                connection, transaction, editedService.Value.ToHashSet(), connectionId: null, cancellationToken)
+            .ConfigureAwait(false);
+        var (result, snapshot) = await RefreshServiceLayerExtentsAsync(
+                transaction, new ServiceLayerExtentRefresh(editedService.Key, editedService.Value, storageScope), cancellationToken)
+            .ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         await NotifyMetadataTransactionCommittedAsync(snapshot, cancellationToken).ConfigureAwait(false);
         return result;
@@ -73,14 +84,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
         CancellationToken cancellationToken)
     {
         var connection = transaction.Connection!;
-        var layerIds = refresh.LayerIds.ToHashSet();
-        var storageScope = await ResolveLayerStorageScopeAsync(connection, transaction, layerIds, refresh.ConnectionId, cancellationToken)
-            .ConfigureAwait(false);
-        await ValidateTenantAccessAsync(refresh.ServiceName, layerIds, storageScope, cancellationToken).ConfigureAwait(false);
-
-        var layers = new List<LayerExtentRefreshLayerResult>(layerIds.Count);
-        var refreshedExtents = new Dictionary<int, LayerExtentInsert?>(layerIds.Count);
-        foreach (var layerId in refresh.LayerIds)
+        var layers = new List<LayerExtentRefreshLayerResult>(refresh.LayerIds.Count);
+        var refreshedExtents = new Dictionary<int, LayerExtentInsert?>(refresh.LayerIds.Count);
+        // Ascending order, so concurrent refreshes take the layer row locks in the same order.
+        foreach (var layerId in refresh.LayerIds.Order())
         {
             if (await RefreshLayerExtentAsync(connection, transaction, layerId, cancellationToken).ConfigureAwait(false) is { } layerResult)
             {
@@ -93,7 +100,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
             .ConfigureAwait(false);
         var snapshot = await SyncRefreshedExtentsIntoV2GraphAsync(
-                new ExtentRefreshChange(refreshedExtents, storageScope), sharedMetadataTransaction, cancellationToken)
+                new ExtentRefreshChange(refreshedExtents, refresh.StorageScope) { VerifyAccess = refresh.VerifyAccess }, sharedMetadataTransaction, cancellationToken)
             .ConfigureAwait(false);
         var layersWithExtent = layers.Count(layer => layer.HasExtent);
         var result = new LayerExtentRefreshResult

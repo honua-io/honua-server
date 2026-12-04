@@ -834,7 +834,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
     }
 
-    private sealed record ExtentRefreshChange(Dictionary<int, LayerExtentInsert?> Extents, LayerStorageScope StorageScope);
+    private sealed record ExtentRefreshChange(Dictionary<int, LayerExtentInsert?> Extents, LayerStorageScope StorageScope)
+    {
+        public Action<MetadataV2Graph>? VerifyAccess { get; init; }
+    }
 
     private Task<MetadataV2GraphSnapshot?> SyncRefreshedExtentsIntoV2GraphAsync(
         ExtentRefreshChange change,
@@ -862,7 +865,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
 
         var graph = snapshot.Graph;
-        ValidateTenantAccess(graph, serviceName: null, change.Extents.Keys.ToHashSet(), _tenantContext?.TenantId, change.StorageScope);
+        change.VerifyAccess?.Invoke(graph);
         var extentByResourceId = MapRefreshedExtentsToResources(graph, change);
         if (extentByResourceId.Count == 0)
         {

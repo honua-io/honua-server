@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Admin.Abstractions;
+using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 
 namespace Honua.Server.Features.Admin;
@@ -41,14 +42,31 @@ internal sealed partial class EditedLayerExtentRefreshService(
             .ConfigureAwait(false);
         foreach (var service in refreshed)
         {
+            await EvictServiceCatalogAsync(services, service, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    // The extents are already committed, so one service's failed eviction must not skip the rest.
+    private async Task EvictServiceCatalogAsync(
+        IServiceProvider services, LayerExtentRefreshResult service, CancellationToken cancellationToken)
+    {
+        try
+        {
             await ServiceCatalogCacheEviction.EvictAsync(
                     services,
                     new ServiceCatalogChange(service.ServiceName, service.Layers.Select(layer => layer.StorageLayerId)),
                     cancellationToken)
                 .ConfigureAwait(false);
         }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogEvictionFailed(logger, service.ServiceName, ex);
+        }
     }
 
     [LoggerMessage(EventId = 9917, Level = LogLevel.Warning, Message = "Refreshing layer extents after feature edits failed")]
     private static partial void LogRefreshFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 9918, Level = LogLevel.Warning, Message = "Evicting cached catalog responses for service {ServiceName} after an extent refresh failed")]
+    private static partial void LogEvictionFailed(ILogger logger, string serviceName, Exception exception);
 }
