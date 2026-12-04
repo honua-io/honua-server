@@ -35,7 +35,10 @@ public sealed partial class LayerPublishJobTests
                 .SubmitAsync(Connection, Guid.NewGuid(), DomainRequest(), "roads", CancellationToken.None));
 
         Assert.Equal(LayerPublishingErrorKind.Conflict, conflict.ErrorKind);
-        Assert.Equal("Layer already exists for table 'public.roads'.", conflict.Message);
+        Assert.Equal(
+            "Layer 42 already publishes 'public.roads'. Refresh it to pick up source changes "
+                + "(POST /api/v1/admin/connections/{id}/layers/42/features/refresh) or delete it to publish again.",
+            conflict.Message);
         await queue.DidNotReceive().EnqueueAsync(Arg.Any<string>(), Arg.Any<OperationPriority>(), Arg.Any<CancellationToken>());
     }
 

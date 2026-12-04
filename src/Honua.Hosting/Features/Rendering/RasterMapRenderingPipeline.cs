@@ -14,6 +14,7 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Styling.Domain;
 using Honua.Core.Features.Tiles;
+using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
@@ -87,7 +88,10 @@ internal static partial class RasterMapRenderingPipeline
         string? StableOrderField = null,
         MetadataV2FieldType? StableOrderFieldType = null,
         ImmutableArray<string>? EnforcedMaskedFields = null,
-        MetadataV2Object? Resource = null);
+        MetadataV2Object? Resource = null)
+    {
+        public MetadataV2ServiceLayerTriple? Source { get; init; }
+    }
 
     internal static RenderLayerDescriptor CreateRenderLayerDescriptorFromV2(
         int layerId,
@@ -237,7 +241,6 @@ internal static partial class RasterMapRenderingPipeline
             return RasterTileRenderResult.Success(emptyImage, 0);
         }
 
-        var featureReader = services.GetRequiredService<IFeatureReader>();
         var styleCatalog = services.GetRequiredService<ILayerStyleCatalog>();
         var styleSources = new RasterStyleSources(styleCatalog, services.GetService<IGeoServicesStyleConverter>());
 
@@ -318,7 +321,7 @@ internal static partial class RasterMapRenderingPipeline
                 new RasterLayerDraw
                 {
                     Canvas = canvas,
-                    Reader = featureReader,
+                    Reader = await LayerFeatureReaders.ResolveAsync(services, layer.Source, cancellationToken).ConfigureAwait(false),
                     LayerId = layer.LayerId,
                     GeometryType = layer.GeometryType,
                     StylePlan = stylePlan,

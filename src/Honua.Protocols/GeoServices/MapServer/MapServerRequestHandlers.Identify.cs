@@ -8,6 +8,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -403,7 +404,7 @@ internal static partial class MapServerEndpoints
                     SqlFilter = sqlFilter
                 };
 
-                var featureReader = await ResolveLayerReaderAsync(context, layer.Source, cancellationToken);
+                var featureReader = await LayerFeatureReaders.ResolveAsync(context.RequestServices, layer.Source, cancellationToken);
                 var queryResult = await featureReader.QueryAsync(layer.StorageLayerId, featureQuery, cancellationToken);
 
                 if (queryResult.Items.Length == 0)
@@ -442,7 +443,7 @@ internal static partial class MapServerEndpoints
                     }
 
                     joinLookup = await DynamicJoinLookup.BuildAsync(
-                        await ResolveLayerReaderAsync(context, rightLayer!.Source, cancellationToken),
+                        await LayerFeatureReaders.ResolveAsync(context.RequestServices, rightLayer!.Source, cancellationToken),
                         rightLayer!.StorageLayerId,
                         rightLayer.Resource.HiddenSchemaFieldNames(),
                         join.RightKey,
