@@ -196,17 +196,26 @@ internal sealed record AgentToolCallOutcome(IReadOnlyDictionary<string, string> 
             return new AgentToolCallOutcome(values, null);
         }
 
-        foreach (var property in structured.EnumerateObject())
+        AddScalars(values, structured);
+        if (structured.TryGetProperty("details", out var details) && details.ValueKind == JsonValueKind.Object)
         {
-            if (property.Value.ValueKind is JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False)
-            {
-                values[property.Name] = property.Value.ValueKind == JsonValueKind.String
-                    ? property.Value.GetString()!
-                    : property.Value.GetRawText();
-            }
+            AddScalars(values, details);
         }
 
         return new AgentToolCallOutcome(values, values.GetValueOrDefault("message"));
+    }
+
+    private static void AddScalars(Dictionary<string, string> values, JsonElement source)
+    {
+        foreach (var property in source.EnumerateObject())
+        {
+            if (property.Value.ValueKind is JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False)
+            {
+                values.TryAdd(property.Name, property.Value.ValueKind == JsonValueKind.String
+                    ? property.Value.GetString()!
+                    : property.Value.GetRawText());
+            }
+        }
     }
 }
 

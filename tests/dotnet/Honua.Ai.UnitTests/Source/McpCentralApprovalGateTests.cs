@@ -273,23 +273,13 @@ public sealed class McpCentralApprovalGateTests
     {
         private readonly ServiceProvider _services;
 
-        private ImportArtifactHarness(
-            IFileImportService importService,
-            IGeoprocessingJobService jobService,
-            IOperationInvoker invoker,
-            ServiceProvider services)
-        {
-            ImportService = importService;
-            JobService = jobService;
-            Invoker = invoker;
-            _services = services;
-        }
+        private ImportArtifactHarness(ServiceProvider services) => _services = services;
 
-        public IFileImportService ImportService { get; }
+        public IFileImportService ImportService => _services.GetRequiredService<IFileImportService>();
 
-        public IGeoprocessingJobService JobService { get; }
+        public IGeoprocessingJobService JobService => _services.GetRequiredService<IGeoprocessingJobService>();
 
-        public IOperationInvoker Invoker { get; }
+        public IOperationInvoker Invoker => _services.GetRequiredService<IOperationInvoker>();
 
         public static ImportArtifactHarness Create() => Build(AuthorizationResult.Success());
 
@@ -329,11 +319,9 @@ public sealed class McpCentralApprovalGateTests
 
         private static ImportArtifactHarness Build(AuthorizationResult authorizationResult)
         {
-            var importService = Substitute.For<IFileImportService>();
-            var jobService = Substitute.For<IGeoprocessingJobService>();
             var services = new ServiceCollection();
-            services.AddSingleton(importService);
-            services.AddSingleton(jobService);
+            services.AddSingleton(Substitute.For<IFileImportService>());
+            services.AddSingleton(Substitute.For<IGeoprocessingJobService>());
             services.AddSingleton(Substitute.For<IServerJobArtifactImportLedger>());
 
             var authorization = Substitute.For<IAuthorizationService>();
@@ -341,9 +329,8 @@ public sealed class McpCentralApprovalGateTests
                 .Returns(authorizationResult);
             services.AddSingleton(authorization);
             services.AddSingleton(CreateTenantContext());
-            var invoker = ProposalInvokerStub.Create();
-            services.AddSingleton(invoker);
-            return new ImportArtifactHarness(importService, jobService, invoker, services.BuildServiceProvider());
+            services.AddSingleton(ProposalInvokerStub.Create());
+            return new ImportArtifactHarness(services.BuildServiceProvider());
         }
 
         private static ITenantContext CreateTenantContext()

@@ -61,28 +61,9 @@ internal static class McpApprovedToolCall
         McpToolCallProposal proposal,
         CancellationToken cancellationToken)
     {
-        var invoker = httpContext.RequestServices.GetService<IOperationInvoker>()
-            ?? throw new GeoprocessingPreconditionFailedException(
-                "The approval lane is unavailable in this composition, so the call cannot be proposed.");
         var arguments = CanonicalArguments(proposal.Arguments);
-        var request = new OperationRequest
-        {
-            OperationId = OperationId,
-            Parameters = new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                [ToolNameParameter] = proposal.Tool.Name,
-                [ArgumentsParameter] = arguments,
-            },
-        };
-        OperationHandle handle;
-        httpContext.Items[ProposingItemKey] = proposal.Tool.Name;
-        using (new ItemScope(httpContext, ProposingItemKey))
-        {
-            handle = await invoker
-                .SubmitAsync(request, PublishServiceTool.PolicyContext(httpContext, AuthorizationOutcome), cancellationToken)
-                .ConfigureAwait(false);
-        }
-
+        var handle = await SubmitProposalAsync(httpContext, new ProposedCall(proposal.Tool.Name, arguments), cancellationToken)
+            .ConfigureAwait(false);
         if (handle.Status != OperationHandleStatus.RequiresApproval || string.IsNullOrWhiteSpace(handle.ProposalId))
         {
             throw new GeoprocessingApprovalRequiredException(
@@ -96,6 +77,34 @@ internal static class McpApprovedToolCall
             Summary = Describe(proposal.Tool.Name, arguments),
             NextStep = proposal.NextStep + " " + McpApprovalProposals.Unresolved,
         });
+    }
+
+    private sealed record ProposedCall(string ToolName, string Arguments);
+
+    private static async Task<OperationHandle> SubmitProposalAsync(
+        HttpContext httpContext,
+        ProposedCall call,
+        CancellationToken cancellationToken)
+    {
+        var invoker = httpContext.RequestServices.GetService<IOperationInvoker>()
+            ?? throw new GeoprocessingPreconditionFailedException(
+                "The approval lane is unavailable in this composition, so the call cannot be proposed.");
+        var request = new OperationRequest
+        {
+            OperationId = OperationId,
+            Parameters = new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                [ToolNameParameter] = call.ToolName,
+                [ArgumentsParameter] = call.Arguments,
+            },
+        };
+        httpContext.Items[ProposingItemKey] = call.ToolName;
+        using (new ItemScope(httpContext, ProposingItemKey))
+        {
+            return await invoker
+                .SubmitAsync(request, PublishServiceTool.PolicyContext(httpContext, AuthorizationOutcome), cancellationToken)
+                .ConfigureAwait(false);
+        }
     }
 
     public static string Describe(string toolName, string canonicalArguments)
