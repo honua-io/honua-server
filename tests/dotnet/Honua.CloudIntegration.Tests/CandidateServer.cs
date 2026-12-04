@@ -17,6 +17,9 @@ internal sealed class CandidateServer : IAsyncDisposable
     internal const string BootstrapPassword = "Managed-Key-4571!bootstrap";
     internal const string Environment = "Production";
 
+    // Production refuses to start without operation key-ring protection; a random secret stands in for a mounted certificate.
+    internal const string KeyRingSecretSetting = "Operations__SecretChannel__KeyRingSecret=candidate-certification-key-ring-secret-0123456789abcdef";
+
     private const string PostgresImage = "postgis/postgis:18-3.6";
     internal const string DatabasePassword = "managed-key-4571";
 
@@ -62,6 +65,7 @@ internal sealed class CandidateServer : IAsyncDisposable
                 "-e", $"ASPNETCORE_ENVIRONMENT={Environment}",
                 "-e", $"ConnectionStrings__DefaultConnection=Host={postgres};Database=honua;Username=honua;Password={DatabasePassword}",
                 "-e", $"HONUA_ADMIN_PASSWORD={BootstrapPassword}",
+                "-e", KeyRingSecretSetting,
                 "-e", "HostValidation__AllowedHosts__0=127.0.0.1",
                 "-e", "HostValidation__AllowedHosts__1=localhost",
                 "-e", "Security__ConnectionEncryption__MasterKey=managed-key-4571-master-key-0123456789abcdef",

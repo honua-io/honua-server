@@ -106,6 +106,7 @@ public sealed class CandidateOgcCoveragesDiscoveryCertificationTests
                 "-e", $"PUBLIC_BASE_URL={baseUrl}",
                 "-e", $"ConnectionStrings__DefaultConnection=Host={postgres};Database=honua;Username=postgres;Password={DatabasePassword}",
                 "-e", $"HONUA_ADMIN_PASSWORD={AdminPassword}",
+                "-e", CandidateServer.KeyRingSecretSetting,
                 "-e", "HostValidation__AllowedHosts__0=127.0.0.1",
                 "-e", "HostValidation__AllowedHosts__1=localhost",
                 "-e", "Security__ConnectionEncryption__MasterKey=coverages-4564-candidate-master-key-0123456789abcdef",

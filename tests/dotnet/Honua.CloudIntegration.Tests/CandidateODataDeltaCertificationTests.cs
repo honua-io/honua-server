@@ -301,6 +301,7 @@ public sealed class CandidateODataDeltaCertificationTests
                     "-e", "ASPNETCORE_ENVIRONMENT=Production",
                     "-e", $"ConnectionStrings__DefaultConnection=Host={postgresContainerName};Port=5432;Database=honua;Username=honua;Password={DatabasePassword}",
                     "-e", "HONUA_ADMIN_PASSWORD=Candidate-3872-Odata-Delta!admin",
+                    "-e", CandidateServer.KeyRingSecretSetting,
                     "-e", "Security__ConnectionEncryption__MasterKey=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
                     "-e", "HostValidation__AllowedHosts__0=127.0.0.1",
                     "-e", "HostValidation__AllowedHosts__1=localhost",
