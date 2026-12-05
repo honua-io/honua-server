@@ -41,7 +41,13 @@ its keys cannot be read.
 | `Operations__SecretChannel__KeyRingSecret`, or `Operations__SecretChannel__KeyRingCertificatePath` (or `Operations__SecretChannel__KeyRingCertificatePkcs12`) with `Operations__SecretChannel__KeyRingCertificatePassword` | The operation key ring stored in the database, which protects saved sign-in providers, rate-limit policies, job secrets and recorded approvals |
 
 Keep these in your secret manager, not in the backup manifest. A Compose install keeps them in
-`.env` and `secrets/`: back those up privately with the database dumps.
+`.env` and `secrets/` (the quick start writes the key-ring secret to `.env` as
+`HONUA_KEY_RING_SECRET`): back those up privately with the database dumps.
+
+Startup decrypts one stored connection and refuses to start, naming
+`Security:ConnectionEncryption:MasterKey` and `Security:ConnectionEncryption:Salt`, when the
+configured key and salt cannot read it. Restore the key and salt that match the database; do not
+generate new ones.
 
 Application replicas are replaceable only when their durable bytes live on the
 declared persistent stores. Inventory container-local uploads/outputs before
