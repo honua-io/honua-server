@@ -19,9 +19,11 @@ internal static class ImportRequester
             ["fileName"] = request.FileName,
             ["dataset"] = ImportAuditRecord.DatasetName(request.TargetSchema, request.TableName),
         };
+        var actor = CanonicalSecurityActor.Resolve(context.User);
         return request with
         {
-            RequestedBy = CanonicalSecurityActor.Resolve(context.User)?.ActorId,
+            RequestedBy = actor?.ActorId,
+            RequestedByType = actor is null ? null : AuditContextResolver.ActorTypeFor(actor.AuthenticationScheme),
             RequestedByName = AuditActorIdentity.DisplayName(context.User),
             RequestedBySubject = AuditActorIdentity.Subject(context.User),
         };

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Import.Domain;
 
 namespace Honua.Import.FileImport.Durable;
@@ -31,6 +32,7 @@ internal static class FileImportJobParameters
     public const string AuditId = "import.audit_id";
     public const string ProposalId = "import.proposal_id";
     public const string RequestedBy = "import.requested_by";
+    public const string RequestedByType = "import.requested_by_type";
     public const string RequestedByName = "import.requested_by_name";
     public const string RequestedBySubject = "import.requested_by_subject";
 
@@ -101,6 +103,7 @@ internal static class FileImportJobParameters
         AddIfPresent(parameters, AuditId, request.AuditId);
         AddIfPresent(parameters, ProposalId, request.ProposalId);
         AddIfPresent(parameters, RequestedBy, request.RequestedBy);
+        AddIfPresent(parameters, RequestedByType, request.RequestedByType?.ToString());
         AddIfPresent(parameters, RequestedByName, request.RequestedByName);
         AddIfPresent(parameters, RequestedBySubject, request.RequestedBySubject);
         return parameters;
@@ -188,6 +191,9 @@ internal static class FileImportJobParameters
             AuditId = Get(parameters, AuditId),
             ProposalId = Get(parameters, ProposalId),
             RequestedBy = Get(parameters, RequestedBy),
+            RequestedByType = Enum.TryParse<AuditActorType>(Get(parameters, RequestedByType), out var requestedByType)
+                ? requestedByType
+                : null,
             RequestedByName = Get(parameters, RequestedByName),
             RequestedBySubject = Get(parameters, RequestedBySubject),
         };

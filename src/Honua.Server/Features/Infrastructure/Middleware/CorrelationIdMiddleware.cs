@@ -148,8 +148,7 @@ internal sealed class CorrelationIdMiddleware(
     {
         var protocol = RequestTelemetryClassifier.ResolveProtocol(context.Request.Path);
         if (string.IsNullOrWhiteSpace(protocol) ||
-            Array.IndexOf(HonuaTelemetry.Protocols.NonServingPlane, protocol) >= 0 ||
-            !ServingLatencySampling.Counts(context, findingsOptions.CurrentValue))
+            Array.IndexOf(HonuaTelemetry.Protocols.NonServingPlane, protocol) >= 0)
         {
             return;
         }
@@ -160,7 +159,12 @@ internal sealed class CorrelationIdMiddleware(
         // gRPC answers HTTP 200 for failed calls; the classifier maps grpc-status to the HTTP
         // equivalent so gRPC errors count as errors in the histogram and the ops-health reservoir.
         var statusCode = RequestTelemetryClassifier.ResolveServingStatusCode(context, protocol);
-        HonuaTelemetry.RecordServingRequest(protocol, operation, statusCode, elapsedMs);
+        HonuaTelemetry.RecordServingRequest(
+            protocol,
+            operation,
+            statusCode,
+            elapsedMs,
+            isLatencySample: ServingLatencySampling.Counts(context, findingsOptions.CurrentValue));
     }
 
     private static bool TryGetRouteValue(

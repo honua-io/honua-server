@@ -52,32 +52,41 @@ public sealed class ServingLatencySamplingTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
-    public async Task Middleware_FreshStartWithProbesStreamAndSlowFirstRequests_RecordsNoServingSample()
+    public async Task Middleware_FreshStartWithProbesStreamAndSlowFirstRequests_CountsVolumeButTakesNoLatencySample()
     {
         var operation = $"fresh-start-{Guid.NewGuid():N}";
         await using var app = await StartAppAsync(operation, warmUpMinutes: 120);
         using var client = app.GetTestClient();
         using var metrics = new ServingSamples(operation);
+        ResetLatencyReservoir();
 
         await GetAllAsync(client, "/healthz/ready", "/api/v1/admin/live");
         await GetAllAsync(client, Enumerable.Repeat("/api/v1/admin/slow", 5).ToArray());
 
-        Assert.Empty(metrics.Samples);
+        Assert.Equal(6, metrics.Samples.Count);
+        Assert.Equal(0, LatencySampleCount());
     }
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
-    public async Task Middleware_AfterWarmUp_RecordsRequestsButNotTheEventStream()
+    public async Task Middleware_AfterWarmUp_TakesLatencySamplesButNotFromTheEventStream()
     {
         var operation = $"warm-{Guid.NewGuid():N}";
         await using var app = await StartAppAsync(operation, warmUpMinutes: 0);
         using var client = app.GetTestClient();
         using var metrics = new ServingSamples(operation);
+        ResetLatencyReservoir();
 
         await GetAllAsync(client, "/api/v1/admin/live", "/api/v1/admin/slow");
 
-        Assert.Single(metrics.Samples);
+        Assert.Equal(2, metrics.Samples.Count);
+        Assert.Equal(1, LatencySampleCount());
     }
+
+    private static void ResetLatencyReservoir() => HonuaTelemetry.ConfigureServingLatency(TimeSpan.FromMinutes(5), 4096);
+
+    private static long LatencySampleCount()
+        => HonuaTelemetry.GetServingLatencySnapshot().Protocols.Sum(protocol => protocol.RequestCount);
 
     private static async Task GetAllAsync(HttpClient client, params string[] paths)
     {

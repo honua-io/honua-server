@@ -33,6 +33,7 @@ public sealed class ImportReportAuditTests
         audit.Action.Should().Be(ImportAuditRecord.Completed);
         audit.Outcome.Should().Be(AuditOutcome.Success);
         audit.Actor.Should().Be("oidc:subject:https%3A%2F%2Flogin.example.org%2F:auth0%7C65f0c1");
+        audit.ActorType.Should().Be(AuditActorType.UserId);
         audit.ResourceId.Should().Be("honua_data.parcels");
         using var details = JsonDocument.Parse(audit.Details);
         details.RootElement.GetProperty("fileName").GetString().Should().Be("parcels.csv");
@@ -57,6 +58,21 @@ public sealed class ImportReportAuditTests
         var audit = _audited.Should().ContainSingle().Subject;
         audit.Action.Should().Be(ImportAuditRecord.Failed);
         audit.Outcome.Should().Be(AuditOutcome.Failure);
+    }
+
+    [UnitTest]
+    public async Task ImportFileAsync_StartedWithAnApiKey_AuditsTheApiKeyActor()
+    {
+        var importer = CreateImporter();
+        ImportsEightRowsAndRejectsTwo(importer.Inner);
+
+        await importer.Reporting.ImportFileAsync(
+            Request() with { RequestedBy = "api-key:7f3a", RequestedByType = AuditActorType.ApiKey },
+            progress: null);
+
+        var audit = _audited.Should().ContainSingle().Subject;
+        audit.Actor.Should().Be("api-key:7f3a");
+        audit.ActorType.Should().Be(AuditActorType.ApiKey);
     }
 
     private (IFileImportService Inner, IFileImportService Reporting) CreateImporter()
@@ -97,6 +113,7 @@ public sealed class ImportReportAuditTests
         TableName = "parcels",
         TargetSchema = "honua_data",
         RequestedBy = "oidc:subject:https%3A%2F%2Flogin.example.org%2F:auth0%7C65f0c1",
+        RequestedByType = AuditActorType.UserId,
         RequestedByName = "Leilani Kahale",
         RequestedBySubject = "auth0|65f0c1",
     };

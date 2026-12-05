@@ -12,6 +12,7 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
 
@@ -162,7 +163,10 @@ public class DatabasePerformanceEndpointsTests : IClassFixture<WebAppFixture>
         using var document = JsonDocument.Parse(await cacheResponse.Content.ReadAsStringAsync());
         var root = document.RootElement;
         root.GetProperty("hitRatio").GetDouble().Should().BeApproximately(expectedHitRatio, 0.000001);
-        root.GetProperty("isHealthy").GetBoolean().Should().Be(expectedHitRatio >= 0.8);
+        var expectedLookups = expectedHits + expectedMisses;
+        var minLookups = scope.ServiceProvider.GetRequiredService<IOptionsMonitor<OpsFindingsOptions>>().CurrentValue.CacheHitRatioMinLookups;
+        root.GetProperty("lookups").GetInt64().Should().Be(expectedLookups);
+        root.GetProperty("isHealthy").GetBoolean().Should().Be(expectedLookups < minLookups || expectedHitRatio >= 0.8);
     }
 
     [IntegrationTest]

@@ -24,7 +24,7 @@ public static class ImportAuditRecord
         Timestamp = report.FinishedAt ?? TimeProvider.System.GetUtcNow(),
         EventType = AuditEventType.AdminAction,
         Actor = request.RequestedBy ?? AuditEvent.AnonymousActor,
-        ActorType = request.RequestedBy is null ? AuditActorType.Anonymous : AuditActorType.UserId,
+        ActorType = request.RequestedBy is null ? AuditActorType.Anonymous : request.RequestedByType ?? AuditActorType.UserId,
         ResourceType = "dataset",
         ResourceId = DatasetName(report.Dataset.Schema, report.Dataset.Table),
         Action = ActionFor(report.Outcome),
