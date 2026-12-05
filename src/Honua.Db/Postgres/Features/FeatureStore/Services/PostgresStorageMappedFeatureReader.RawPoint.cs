@@ -5,7 +5,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
-using Honua.Db.Postgres.Features.Infrastructure.Caching;
+using Honua.Core.Queries.Filters;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
@@ -26,7 +26,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
 
         query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
         var probeLimit = query.Limit is > 0 and < int.MaxValue;
-        var features = await ReadRawPointsAsync(query, probeLimit, cancellationToken).ConfigureAwait(false);
+        var sql = BuildRawPointSelect(query, probeLimit);
+        var features = await ReadRawPointsAsync(query, sql, cancellationToken).ConfigureAwait(false);
         if (features.Count == 0)
         {
             return PagedQueryResult<RawGeoServicesFeature>.Empty();
@@ -42,84 +43,47 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
     }
 
     private async Task<List<RawGeoServicesFeature>> ReadRawPointsAsync(
-        FeatureQuery query, bool probeLimit, CancellationToken cancellationToken)
+        FeatureQuery query, SqlBuilder sql, CancellationToken cancellationToken)
     {
         var features = new List<RawGeoServicesFeature>(
             query.Limit is > 0 and < int.MaxValue ? query.Limit.Value + 1 : 16);
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        if (query.PreferNativePointAttributes &&
-            (connection.Transaction is not null || System.Transactions.Transaction.Current is not null))
-        {
-            // A stale result descriptor would abort the caller's transaction.
-            query = query with { PreferNativePointAttributes = false };
-        }
-
-        var sql = BuildRawPointSelect(query, probeLimit);
-        const string operation = "storage_mapped_raw_points";
         // Eligibility uses the caller's page size, not the probe row. A caller-owned
         // transaction would retain SET LOCAL beyond this page, so it keeps one command.
         if (connection.Transaction is null && ShouldUseSerialSpatialPlan(query))
         {
-            for (var attempt = 0; ; attempt++)
+            await using var batch = CreateSerialSpatialReadBatch(connection, sql);
+            await using var scoped = await batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (!await scoped.NextResultAsync(cancellationToken).ConfigureAwait(false))
             {
-                try
-                {
-                    await using var batch = CreateSerialSpatialReadBatch(connection, sql);
-                    await using var reader = await batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-                    if (!await reader.NextResultAsync(cancellationToken).ConfigureAwait(false))
-                    {
-                        throw new InvalidOperationException("The scoped planner batch did not return raw point results.");
-                    }
-
-                    await AddRawPointsAsync(sql, reader, features, cancellationToken).ConfigureAwait(false);
-                    if (attempt > 0)
-                    {
-                        PostgresCachedPlanHealer.RecordHealOutcome(operation, "healed");
-                    }
-
-                    return features;
-                }
-                catch (PostgresException exception) when (attempt == 0 && sql.NativeAttributeNames.Length > 0 &&
-                    features.Count == 0 && !cancellationToken.IsCancellationRequested && CanHealStorageMappedSelect(connection, exception))
-                {
-                    // Only a top-level plan revalidation failure precedes row execution.
-                    // The failed batch has been disposed, including its implicit transaction.
-                    cancellationToken.ThrowIfCancellationRequested();
-                    PostgresCachedPlanHealer.HealConnection(connection.Connection, _planHealContext, operation);
-                    sql = BuildRawPointSelect(query with { PreferNativePointAttributes = false }, probeLimit);
-                }
-                catch (Exception exception) when (attempt > 0 && exception is not OutOfMemoryException)
-                {
-                    PostgresCachedPlanHealer.RecordHealOutcome(operation, "retry_failed");
-                    throw;
-                }
+                throw new InvalidOperationException("The scoped planner batch did not return raw point results.");
             }
+
+            await AddRawPointsAsync(scoped, features, cancellationToken).ConfigureAwait(false);
+            return features;
         }
 
-        var readRequest = CreateCachedPlanReadRequest(connection, sql, operation);
+        var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_raw_points");
         await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
-        await AddRawPointsAsync(sql, ownedReader.Reader, features, cancellationToken).ConfigureAwait(false);
+        await AddRawPointsAsync(ownedReader.Reader, features, cancellationToken).ConfigureAwait(false);
         return features;
     }
 
     private async Task AddRawPointsAsync(
-        SqlBuilder sql, NpgsqlDataReader reader, List<RawGeoServicesFeature> features, CancellationToken cancellationToken)
+        NpgsqlDataReader reader, List<RawGeoServicesFeature> features, CancellationToken cancellationToken)
     {
-        var native = BindNativeAttributeDecoder(sql, reader);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            features.Add(ReadRawPoint(reader, native));
+            features.Add(ReadRawPoint(reader));
         }
     }
 
     private SqlBuilder BuildRawPointSelect(FeatureQuery query, bool probeLimit)
     {
         var sql = new SqlBuilder();
-        // Five fixed columns leave room for at most 1659 additional result columns.
-        var native = query.PreferNativePointAttributes ? BuildNativeAttributesProjection(query, sql, maxNativeFields: 1659) : null;
         var attributesSelect = query.ExcludeAttributes
             ? "NULL::text"
-            : $"({native ?? BuildAttributesJsonbExpression(query, sql)})::text";
+            : $"({BuildRawPointAttributesExpression(query, sql)})::text";
         var publicIdSelect = BuildRawPointPublicIdSelect(query, sql);
         var geometryExpression = BuildGeometryExpression(query);
         var xSelect = _geometryColumn == null
@@ -134,7 +98,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
                    {publicIdSelect} AS public_id,
                    {attributesSelect} AS attributes,
                    {xSelect} AS x,
-                   {ySelect} AS y{BuildNativeAttributeSelect(sql)}
+                   {ySelect} AS y
             """);
 
         if (query.Limit.HasValue || query.Offset.HasValue || IsNearestNeighborQuery(query))
@@ -150,6 +114,27 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         }
 
         return sql;
+    }
+
+    private string BuildRawPointAttributesExpression(FeatureQuery query, SqlBuilder sql)
+    {
+        if (!query.PreferRecordPointAttributes || !string.IsNullOrWhiteSpace(_mapping.AttributesColumn))
+        {
+            return BuildAttributesJsonbExpression(query, sql);
+        }
+
+        var fields = ResolveAttributeFields(query);
+        // A record cannot preserve an overlong alias or more than 1600 attributes.
+        // The key/value builder can also handle duplicate field names without ambiguity.
+        if (fields.Length is 0 or > 1600 || fields.Any(field => !SqlIdentifier.IsQuotableIdentifier(field.Name)) ||
+            fields.Select(field => field.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != fields.Length)
+        {
+            return BuildAttributesJsonbExpression(query, sql);
+        }
+
+        var columns = string.Join(", ", fields.Select(field =>
+            $"{ColumnValueExpression(field)} AS {SqlIdentifier.QuoteIdentifier(field.Name)}"));
+        return $"(SELECT pg_catalog.to_jsonb(__honua_properties.*) FROM (SELECT {columns}) AS __honua_properties)";
     }
 
     // The GeoServices writer emits a null public id as the numeric object id. A public id that
@@ -177,21 +162,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         return $"to_jsonb({ResolveColumnExpression(name, sql)})::text";
     }
 
-    private RawGeoServicesFeature ReadRawPoint(NpgsqlDataReader reader, NativeAttributeDecoder? native)
+    private RawGeoServicesFeature ReadRawPoint(NpgsqlDataReader reader)
     {
         var id = ReadKey(reader);
         var publicIdJson = reader.IsDBNull(1) ? null : reader.GetString(1);
-        var attributesJson = native?.HasJsonFallback == false || reader.IsDBNull(2) ? null : reader.GetString(2);
+        var attributesJson = reader.IsDBNull(2) ? null : reader.GetString(2);
         double? x = reader.IsDBNull(3) ? null : reader.GetDouble(3);
         double? y = reader.IsDBNull(4) ? null : reader.GetDouble(4);
-        var feature = RawGeoServicesFeature.Create(id, publicIdJson, attributesJson, x, y);
-        if (native is null)
-        {
-            return feature;
-        }
-
-        var attributes = new Dictionary<string, object?>(reader.FieldCount - native.FirstOrdinal, StringComparer.OrdinalIgnoreCase);
-        native.ReadInto(reader, attributes);
-        return feature with { NativeAttributes = attributes };
+        return RawGeoServicesFeature.Create(id, publicIdJson, attributesJson, x, y);
     }
 }

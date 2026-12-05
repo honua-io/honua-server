@@ -6,6 +6,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.TestKit.Attributes;
@@ -62,30 +63,81 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
     }
 
     [IntegrationTest]
-    public async Task QueryGeoServicesRawPointPageAsync_NativePropertiesHonorProjectionAndMasks()
+    public async Task QueryGeoServicesRawPointPageAsync_RecordPropertiesHonorProjectionAndMasks()
     {
         var raw = CreateReader().Should().BeAssignableTo<IPagedRawGeoServicesFeatureStore>().Subject;
         var page = await raw.QueryGeoServicesRawPointPageAsync(1, new FeatureQuery
         {
-            PreferNativePointAttributes = true,
+            PreferRecordPointAttributes = true,
             OutFields = ["name", "population"],
             EnforcedMaskedFields = ["population"],
             Limit = 1
         });
 
         var feature = page.Items.Should().ContainSingle().Subject;
-        var attributes = feature.NativeAttributes!;
-        attributes.Keys.Should().Equal("name");
-        attributes["name"].Should().Be("Honolulu");
-        feature.AttributesJson.Should().BeNull();
+        using var attributes = JsonDocument.Parse(feature.AttributesJson!);
+        attributes.RootElement.EnumerateObject().Select(property => property.Name).Should().Equal("name");
+        attributes.RootElement.GetProperty("name").GetString().Should().Be("Honolulu");
         page.HasMoreResults.Should().BeTrue();
+    }
+
+    [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_RecordPreservesCanonicalJsonAndTextOnlyTypes()
+    {
+        await _fixture.ExecuteAsync($$"""
+            CREATE TYPE {{_schema}}.text_only;
+            CREATE FUNCTION {{_schema}}.text_onlyin(cstring) RETURNS {{_schema}}.text_only AS 'textin' LANGUAGE internal IMMUTABLE STRICT;
+            CREATE FUNCTION {{_schema}}.text_onlyout({{_schema}}.text_only) RETURNS cstring AS 'textout' LANGUAGE internal IMMUTABLE STRICT;
+            CREATE TYPE {{_schema}}.text_only (INPUT={{_schema}}.text_onlyin, OUTPUT={{_schema}}.text_onlyout, INTERNALLENGTH=variable, STORAGE=extended);
+            ALTER TABLE {{_schema}}.cities ADD padded char(5), ADD precise numeric, ADD nested json, ADD custom {{_schema}}.text_only;
+            UPDATE {{_schema}}.cities SET padded='x', precise=12345678901234567890.0012300,
+                nested='{"k":1,"k":2,"n":1e3}', custom='text-only' WHERE objectid=1;
+            """);
+        var raw = CreateReader(additionalFields:
+        [
+            new() { Name = "Padded label", SourceColumn = "padded", Type = MetadataV2FieldType.String },
+            new() { Name = "precise", Type = MetadataV2FieldType.Decimal },
+            new() { Name = "nested", Type = MetadataV2FieldType.Json },
+            new() { Name = "custom", Type = MetadataV2FieldType.String }
+        ]);
+        var query = new FeatureQuery { Limit = 100 };
+        var baseline = await raw.QueryGeoServicesRawPointPageAsync(1, query);
+        var candidate = await raw.QueryGeoServicesRawPointPageAsync(1, query with { PreferRecordPointAttributes = true });
+        candidate.Items.Should().Equal(baseline.Items);
+        using var document = JsonDocument.Parse(candidate.Items[0].AttributesJson!);
+        var properties = document.RootElement;
+        properties.GetProperty("Padded label").GetString().Should().Be("x    ");
+        properties.GetProperty("precise").GetString().Should().Be("12345678901234567890.0012300");
+        properties.GetProperty("nested").GetProperty("k").GetInt32().Should().Be(2);
+        properties.GetProperty("nested").GetProperty("n").GetInt32().Should().Be(1000);
+        properties.GetProperty("custom").GetString().Should().Be("text-only");
+        using var nullDocument = JsonDocument.Parse(candidate.Items[1].AttributesJson!);
+        nullDocument.RootElement.GetProperty("custom").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_LongAndCaseVariantAliasesRetainPublishedKeys()
+    {
+        var longName = new string('é', 35);
+        var raw = CreateReader(additionalFields:
+        [
+            new() { Name = longName, SourceColumn = "name", Type = MetadataV2FieldType.String },
+            new() { Name = "NAME", SourceColumn = "population", Type = MetadataV2FieldType.Integer }
+        ]);
+        var query = new FeatureQuery { Limit = 1 };
+        var baseline = await raw.QueryGeoServicesRawPointPageAsync(1, query);
+        var candidate = await raw.QueryGeoServicesRawPointPageAsync(1, query with { PreferRecordPointAttributes = true });
+        candidate.Items.Should().Equal(baseline.Items);
+        using var document = JsonDocument.Parse(candidate.Items[0].AttributesJson!);
+        document.RootElement.GetProperty(longName).GetString().Should().Be("Honolulu");
+        document.RootElement.GetProperty("NAME").GetInt32().Should().Be(350000);
     }
 
     [Theory]
     [InlineData("scoped")]
     [InlineData("borrowed")]
     [InlineData("ambient")]
-    public async Task QueryGeoServicesRawPointPageAsync_PreparedNativeBboxSurvivesSourceTypeChange(string transactionMode)
+    public async Task QueryGeoServicesRawPointPageAsync_PreparedRecordBboxSurvivesSourceTypeChange(string transactionMode)
     {
         var settings = NativeAutoPrepareSettings();
         settings.NoResetOnClose = true;
@@ -93,7 +145,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         var raw = CreateReader(connectionProvider: connections, preferSerialPlan: true, sourceBacked: true);
         var query = new FeatureQuery
         {
-            PreferNativePointAttributes = true,
+            PreferRecordPointAttributes = true,
             Limit = 100,
             SpatialFilter = new SpatialFilter
             {
@@ -109,16 +161,15 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         for (var i = 0; i < 6; i++)
         {
             var page = await raw.QueryGeoServicesRawPointPageAsync(1, query);
-            page.Items[0].NativeAttributes.Should().NotBeNull();
+            page.Items.Select(item => item.Id).Should().Equal(1, 2);
         }
-        await AssertNativeAutoPreparedAsync(settings.ConnectionString);
+        await AssertNativeAutoPreparedAsync(settings.ConnectionString, projectionMarker: "pg_catalog.to_jsonb(__honua_properties.*)");
         await _fixture.ExecuteAsync($"ALTER TABLE {_schema}.cities ALTER COLUMN population TYPE bigint USING population::bigint + 2147483648;");
 
         async Task ReadStablePageAsync()
         {
             var page = await raw.QueryGeoServicesRawPointPageAsync(1, query);
             page.Items.Select(item => item.Id).Should().Equal(1, 2);
-            page.Items[0].NativeAttributes.Should().BeNull();
             using var document = JsonDocument.Parse(page.Items[0].AttributesJson!);
             document.RootElement.GetProperty("population").GetInt64().Should().Be(2147833648L);
             await using var lease = await connections.OpenNpgsqlConnectionAsync();
@@ -154,7 +205,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
 
         var page = await raw.QueryGeoServicesRawPointPageAsync(1, new FeatureQuery
         {
-            PreferNativePointAttributes = true,
+            PreferRecordPointAttributes = true,
             Limit = 10,
             ObjectIds = ImmutableArray.Create(1L),
         });

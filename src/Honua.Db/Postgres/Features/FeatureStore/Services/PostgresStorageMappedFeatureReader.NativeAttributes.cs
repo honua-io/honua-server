@@ -13,7 +13,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private const string NativeAttributeAliasPrefix = "__honua_native_attribute_";
     private const string EmptyNativeAttributeJson = "'{}'::jsonb";
 
-    private string? BuildNativeAttributesProjection(FeatureQuery query, SqlBuilder sql, int maxNativeFields = 1660)
+    private string? BuildNativeAttributesProjection(FeatureQuery query, SqlBuilder sql)
     {
         // DISTINCT's existing text equality/order and JSONB storage keep their
         // canonical projection. Native values only come from physical columns.
@@ -36,7 +36,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         // PostgreSQL limits a result target list to 1664 columns; reserve the
         // feature header and optional distance column, then use JSON for wider
         // projections rather than introduce a new query failure.
-        if (nativeFields.Length == 0 || nativeFields.Length > maxNativeFields)
+        if (nativeFields.Length is 0 or > 1660)
         {
             return null;
         }

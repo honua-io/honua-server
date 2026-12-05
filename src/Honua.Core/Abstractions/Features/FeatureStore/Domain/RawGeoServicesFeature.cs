@@ -11,9 +11,6 @@ public readonly record struct RawGeoServicesFeature
 
     public string? AttributesJson { get; init; }
 
-    // Present only for consumers that request native fields. AttributesJson holds the remaining fields.
-    public IReadOnlyDictionary<string, object?>? NativeAttributes { get; init; }
-
     public double? X { get; init; }
 
     public double? Y { get; init; }
