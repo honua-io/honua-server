@@ -207,7 +207,7 @@ internal sealed partial class FeatureQueryBuilder
     // cast on epoch-ms text raises SQLSTATE 22008 (HTTP 500) — the same hazard the
     // CQL2 filter translator already guards via BuildEpochAwareTemporalCast. Detect the
     // numeric form and convert via to_timestamp; otherwise cast the ISO text.
-    private static string BuildEpochAwareOrderByCast(string attributeValue, string castType)
+    internal static string BuildEpochAwareOrderByCast(string attributeValue, string castType)
     {
         var nullSafe = $"NULLIF({attributeValue}, '')";
         var timestamp = $"CASE WHEN {nullSafe} ~ '^-?[0-9]+$' " +

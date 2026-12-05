@@ -504,16 +504,6 @@ internal static partial class OgcRecordsEndpoints
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToArray()
             };
-            // A public service name can collapse several protocol-specific service rows. Reading the
-            // temporal value from the first one alone would let a datetime query exclude the merged
-            // record even though a sibling was updated inside the interval, and the answer would
-            // vary with publication ordering — so take the latest across the group.
-            var mergedModified = visiblePublications
-                .Select(tuple => ResolveModified(tuple.Service.Metadata))
-                .Where(value => value.HasValue)
-                .DefaultIfEmpty(null)
-                .Max();
-
             // Transform each resource before combining extents from different CRSs.
             foreach (var publication in visiblePublications)
             {
@@ -527,7 +517,7 @@ internal static partial class OgcRecordsEndpoints
                     .Select(item => (recordPublications[item.Resource!.Metadata.Id], item.Resource)).ToArray()!,
                 snapshot,
                 baseUrl,
-                mergedModified,
+                OgcRecordTime.Union(visiblePublications.Select(publication => publication.Resource!.Temporal?.Extent)),
                 CombineBboxes(visiblePublications.Select(p => resourceBboxes[p.Resource!.Metadata.Id]))));
         }
 
@@ -541,7 +531,7 @@ internal static partial class OgcRecordsEndpoints
         (MetadataV2Layer Publication, MetadataV2Object? Resource)[] visiblePublications,
         MetadataV2GraphSnapshot snapshot,
         string baseUrl,
-        DateTimeOffset? modified,
+        MetadataV2TimeRange? time,
         ImmutableArray<double>? bbox)
     {
         var serviceMetadata = service.Metadata
@@ -579,13 +569,14 @@ internal static partial class OgcRecordsEndpoints
             new OgcRecordFeature
             {
                 Id = $"service:{serviceMetadata.Name}",
+                Time = OgcRecordTime.ToRecordTime(time),
                 Geometry = CreateExtentGeometry(bbox),
                 Bbox = bbox,
                 Properties = properties,
                 Links = links.ToImmutable()
             },
             bbox,
-            Modified: modified,
+            Time: time,
             ExternalIds: [serviceMetadata.Name],
             SearchText: BuildSearchText(
                 [
@@ -593,6 +584,8 @@ internal static partial class OgcRecordsEndpoints
                     serviceMetadata.Name,
                     serviceMetadata.Title,
                     serviceMetadata.Description,
+                    .. descriptive.Keywords,
+                    .. descriptive.Themes,
                     .. OgcRecordCustomFields.SearchValues(descriptive.CustomFields)
                 ]))
         {
@@ -663,13 +656,14 @@ internal static partial class OgcRecordsEndpoints
             new OgcRecordFeature
             {
                 Id = $"layer:{publicationId}",
+                Time = OgcRecordTime.ToRecordTime(descriptive.TemporalExtent),
                 Geometry = CreateExtentGeometry(bbox),
                 Bbox = bbox,
                 Properties = properties,
                 Links = links.ToImmutable()
             },
             bbox,
-            Modified: ResolveModified(resource.Metadata),
+            Time: descriptive.TemporalExtent,
             ExternalIds: [publicationId, resource.Metadata.Name],
             SearchText: BuildSearchText(
                 [
@@ -678,6 +672,8 @@ internal static partial class OgcRecordsEndpoints
                     resource.Metadata.Name,
                     properties.Title,
                     properties.Description,
+                    .. descriptive.Keywords,
+                    .. descriptive.Themes,
                     .. OgcRecordCustomFields.SearchValues(descriptive.CustomFields)
                 ]))
         {
@@ -713,9 +709,6 @@ internal static partial class OgcRecordsEndpoints
 
     private static string BuildSearchText(params string?[] segments)
         => string.Join(' ', segments.Where(segment => !string.IsNullOrWhiteSpace(segment)));
-
-    private static DateTimeOffset? ResolveModified(MetadataV2ObjectMetadata metadata)
-        => metadata.UpdatedAt ?? metadata.CreatedAt;
 
     private static IEnumerable<CatalogRecord> ApplyFilters(
         IEnumerable<CatalogRecord> records,
@@ -765,13 +758,8 @@ internal static partial class OgcRecordsEndpoints
                 continue;
             }
 
-            // A record with no temporal value carries no instant to test against the datetime
-            // filter. These catalog records currently always have a null Modified, so the old
-            // "drop when Modified is null" rule made every datetime query (even an open ../..)
-            // return zero results. Only exclude records whose known temporal value
-            // falls outside the requested interval; records without a temporal value are not
-            // constrained by datetime.
-            if (datetime is not null && record.Modified is not null && !datetime.Contains(record.Modified.Value))
+            // A record whose data has no known time span is not constrained by datetime.
+            if (datetime is not null && OgcRecordTime.IsKnown(record.Time) && !datetime.Intersects(record.Time!))
             {
                 continue;
             }
@@ -1029,7 +1017,7 @@ internal static partial class OgcRecordsEndpoints
     private sealed record CatalogRecord(
         OgcRecordFeature Feature,
         ImmutableArray<double>? Bbox,
-        DateTimeOffset? Modified,
+        MetadataV2TimeRange? Time,
         string[] ExternalIds,
         string SearchText)
     {
@@ -1041,7 +1029,8 @@ internal static partial class OgcRecordsEndpoints
 
     internal sealed record DateTimeFilter(DateTimeOffset? Start, DateTimeOffset? End)
     {
-        public bool Contains(DateTimeOffset value)
-            => (Start is null || value >= Start.Value) && (End is null || value <= End.Value);
+        public bool Intersects(MetadataV2TimeRange span)
+            => (End is null || span.Start is null || span.Start.Value <= End.Value) &&
+               (Start is null || span.End is null || span.End.Value >= Start.Value);
     }
 }

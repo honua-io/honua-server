@@ -80,7 +80,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
         var method = serviceType.GetMethod("UpsertPublishedLayerMetadataV2Async", BindingFlags.Instance | BindingFlags.NonPublic)!;
 
         await (Task)method.Invoke(service,
-            ["default", request, 1, storage, "objectid", "geometry", "Point", 4326, null, fields, null,
+            ["default", request, 1, storage, "objectid", "geometry", "Point", 4326, null, fields, EmptyDataExtent(serviceType),
                 new[] { "Query" }, new PostgreSqlLayerPublishingService.PublicationScope(null, null), false, null, CancellationToken.None])!;
 
         saved.Should().NotBeNull();
@@ -513,9 +513,12 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
             ["geometry", MetadataV2FieldType.Geometry, null, true, null, null, null]), 1);
         var method = serviceType.GetMethod("UpsertPublishedLayerMetadataV2Async", BindingFlags.Instance | BindingFlags.NonPublic)!;
         await (Task)method.Invoke(service,
-            ["default", request, 1, storage, "objectid", "geometry", "Point", 4326, null, fields, null,
+            ["default", request, 1, storage, "objectid", "geometry", "Point", 4326, null, fields, EmptyDataExtent(serviceType),
                 new[] { "Query" }, new PostgreSqlLayerPublishingService.PublicationScope(null, null), false, null, CancellationToken.None])!;
     }
+
+    private static object EmptyDataExtent(Type serviceType)
+        => Activator.CreateInstance(serviceType.GetNestedType("LayerDataExtent", BindingFlags.NonPublic)!, [null, null])!;
 
     private static async Task InvokeExtentSyncAsync(
         PostgreSqlLayerPublishingService service,
