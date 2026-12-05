@@ -8,6 +8,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.TestKit.Attributes;
 using Npgsql;
@@ -177,7 +178,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
     }
 
     private static async Task AssertRecordPageAfterTypeChangeAsync(
-        IPagedRawGeoServicesFeatureStore raw, FeatureQuery query, FixtureConnectionProvider connections)
+        PostgresStorageMappedFeatureReader raw, FeatureQuery query, FixtureConnectionProvider connections)
     {
         var page = await raw.QueryGeoServicesRawPointPageAsync(1, query);
         page.Items.Select(item => item.Id).Should().Equal(1, 2);
