@@ -81,8 +81,9 @@ internal sealed partial class HonuaLayerDagSource : IDagFeatureSource
             query = await ApplyCanonicalSelectionAsync(request, resource, query, cancellationToken).ConfigureAwait(false);
         }
 
-        // Per-feature WKB -> GeoJSON conversion via the shared managed NTS reader/writer.
-        var wkbReader = new WKBReader();
+        // Coordinates arrive in the requested output CRS, otherwise in the layer's storage CRS.
+        var coordinateSrid = request.OutputSrid ?? query.SpatialReferenceSrid;
+        var wkbReader = new WKBReader { HandleSRID = true };
         var geoJsonWriter = new GeoJsonWriter();
 
         await foreach (var feature in UnsupportedWhereSelection.Explain(
@@ -94,18 +95,21 @@ internal sealed partial class HonuaLayerDagSource : IDagFeatureSource
             cancellationToken.ThrowIfCancellationRequested();
 
             string? geometryGeoJson = null;
+            var geometrySrid = coordinateSrid;
             if (feature.Geometry is { Length: > 0 } wkb)
             {
                 var geometry = wkbReader.Read(wkb);
                 if (geometry is not null && !geometry.IsEmpty)
                 {
                     geometryGeoJson = geoJsonWriter.Write(geometry);
+                    geometrySrid = geometry.SRID > 0 ? geometry.SRID : coordinateSrid;
                 }
             }
 
             yield return new DagSourceFeature
             {
                 GeometryGeoJson = geometryGeoJson,
+                Srid = geometrySrid,
                 Attributes = feature.Attributes
             };
         }

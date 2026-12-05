@@ -10,6 +10,7 @@ using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.Migration.Services;
+using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.Migration;
 using Microsoft.Extensions.Logging;
 
@@ -90,7 +91,7 @@ internal sealed partial class GeoServicesFeatureServerDagSource : IDagFeatureSou
             foreach (var feature in result.Features)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                yield return ProjectFeature(feature);
+                yield return ProjectFeature(feature, ResponseSrid(result.SpatialReferenceWkid ?? request.OutputSrid));
             }
 
             offset += result.Features.Length;
@@ -128,7 +129,7 @@ internal sealed partial class GeoServicesFeatureServerDagSource : IDagFeatureSou
 
     private static string EscapeSqlLiteral(string value) => value.Replace("'", "''", StringComparison.Ordinal);
 
-    private static DagSourceFeature ProjectFeature(GeoServicesSourceFeature feature)
+    private static DagSourceFeature ProjectFeature(GeoServicesSourceFeature feature, int? responseSrid)
     {
         var attributes = new Dictionary<string, object?>(StringComparer.Ordinal);
         if (feature.Attributes is { } source)
@@ -148,9 +149,13 @@ internal sealed partial class GeoServicesFeatureServerDagSource : IDagFeatureSou
         return new DagSourceFeature
         {
             GeometryGeoJson = geometryGeoJson,
+            Srid = responseSrid,
             Attributes = attributes
         };
     }
+
+    private static int? ResponseSrid(int? wkid)
+        => wkid is { } value ? SpatialReferenceExtensions.NormalizeWebMercatorSrid(value) : null;
 
     private static object? ConvertScalar(JsonElement value) => value.ValueKind switch
     {
