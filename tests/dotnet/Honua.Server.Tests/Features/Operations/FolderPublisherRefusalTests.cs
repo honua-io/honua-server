@@ -7,12 +7,15 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
+using Honua.Infrastructure.Security;
 using Honua.Server.Features.Operations;
 using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.OperationsToolset;
@@ -110,7 +113,7 @@ public sealed partial class FolderOperationIntegrationTests
         Parameters = parameters
     };
 
-    private static OperationGatewayRequest ProposalRequest(Microsoft.AspNetCore.Http.HttpContext context, AdminApiOperationApprovalPayload payload) => new()
+    private static OperationGatewayRequest ProposalRequest(HttpContext context, AdminApiOperationApprovalPayload payload) => new()
     {
         OperationId = payload.OperationId,
         Kind = OperationClass.AdminConfigChange,
@@ -125,7 +128,7 @@ public sealed partial class FolderOperationIntegrationTests
     };
 
     // The requester holds catalog publish rights through an operator role but is not an administrator.
-    private async Task WithCatalogPublisherAsync(AdminApiOperationApprovalPayload payload, Func<Microsoft.AspNetCore.Http.HttpContext, Task> action)
+    private async Task WithCatalogPublisherAsync(AdminApiOperationApprovalPayload payload, Func<HttpContext, Task> action)
     {
         using var scope = _fixture.Services.CreateScope();
         var roles = scope.ServiceProvider.GetRequiredService<IRoleStore>();
