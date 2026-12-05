@@ -47,7 +47,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     {
         public NpgsqlConnectionLease Lease { get; } = new(owner.Connection, transaction);
 
-        public Task CommitAsync(CancellationToken cancellationToken) => transaction.CommitAsync(cancellationToken);
+        public Task CommitAsync(CancellationToken cancellationToken) => transaction.CommitSafelyAsync(cancellationToken);
 
         public async ValueTask DisposeAsync()
         {

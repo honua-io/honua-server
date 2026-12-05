@@ -163,7 +163,7 @@ public sealed class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifetime
                         THEN ST_SetSRID(ST_MakePoint(-170 + (g % 200) * 0.01, -80 + (g / 200) * 0.01), 4326)
                         ELSE ST_SetSRID(ST_MakePoint(-170 + ((g - 50000) % 100) * 3.4, -80 + ((g - 50000) / 100) * 1.6), 4326)
                    END,
-                   '{{}}'::jsonb
+                   jsonb_build_object()
             FROM generate_series(1, 60000) AS g;
             INSERT INTO {_schema}.dense_features (objectid, geom)
             SELECT objectid, geometry FROM {_schema}.features;

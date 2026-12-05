@@ -182,7 +182,7 @@ internal sealed partial class FeatureDataAccess
 
         if (budgetTransaction is not null)
         {
-            await budgetTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            await budgetTransaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 
