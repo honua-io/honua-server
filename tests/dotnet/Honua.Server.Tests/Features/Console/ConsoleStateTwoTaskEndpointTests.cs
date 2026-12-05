@@ -15,6 +15,7 @@ using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Honua.Server.Tests.Features.Console;
 
@@ -112,7 +113,8 @@ public sealed class ConsoleStateTwoTaskEndpointTests : IAsyncLifetime
                 builder.UseSetting("HONUA_DEV_AUTH", "false");
                 builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);
             })
-            .ConfigureServices(services => services.AddDataProtection().PersistKeysToFileSystem(keyRing).SetApplicationName("Honua.Server"));
+            .ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<IDataProtectionProvider>(
+                _ => DataProtectionProvider.Create(keyRing, builder => builder.SetApplicationName("Honua.Server")))));
 
     private static HttpClient Admin(WebAppFixture host)
         => host.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
