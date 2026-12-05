@@ -109,7 +109,7 @@ internal sealed partial class OutputCacheInvalidationService
 
     private async Task<string[]> CdnPathsForEditedLayerAsync(string? serviceId, int layerId, CancellationToken cancellationToken)
     {
-        var (catalogServices, storageLayerIds) = await ResolveCatalogEditTargetsAsync(serviceId, layerId, cancellationToken).ConfigureAwait(false);
+        var (catalogServices, servicePaths, storageLayerIds) = await ResolveCatalogEditTargetsAsync(serviceId, layerId, cancellationToken).ConfigureAwait(false);
         if (_cdnInvalidation is { TagsEnabled: true })
         {
             var serviceNames = CombineServiceNames(serviceId, catalogServices);
@@ -131,6 +131,7 @@ internal sealed partial class OutputCacheInvalidationService
                 layerId,
                 string.IsNullOrWhiteSpace(serviceId) ? resolvedServiceIds : [.. resolvedServiceIds, serviceId.Trim()]),
             StringComparer.Ordinal);
+        pathInvalidations.UnionWith(CdnPaths.ForServicePaths(servicePaths));
         foreach (var storageLayerId in storageLayerIds.Where(id => id != layerId))
         {
             pathInvalidations.Add($"/tiles/{storageLayerId}/*");
@@ -151,8 +152,8 @@ internal sealed partial class OutputCacheInvalidationService
         return [.. names];
     }
 
-    // A response is tagged with the name its service is published under, and storage-keyed tiles use the resolved storage layer id.
-    private async Task<(string[] ServiceNames, int[] StorageLayerIds)> ResolveCatalogEditTargetsAsync(
+    // A response is tagged with the name its service is published under, its path is the folder and public name clients are handed, and storage-keyed tiles use the resolved storage layer id.
+    private async Task<(string[] ServiceNames, string[] ServicePaths, int[] StorageLayerIds)> ResolveCatalogEditTargetsAsync(
         string? serviceId,
         int layerId,
         CancellationToken cancellationToken)
@@ -162,7 +163,7 @@ internal sealed partial class OutputCacheInvalidationService
             using var scope = _scopeFactory.CreateScope();
             if (scope.ServiceProvider.GetService<IMetadataV2GraphProvider>() is not { } graphProvider)
             {
-                return ([], []);
+                return ([], [], []);
             }
 
             var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
@@ -171,11 +172,11 @@ internal sealed partial class OutputCacheInvalidationService
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             LogResolveLayerServicesFailed(_logger, layerId, ex);
-            return ([], []);
+            return ([], [], []);
         }
     }
 
-    private static (string[] ServiceNames, int[] StorageLayerIds) ResolveEditTargetsFromSnapshot(
+    private static (string[] ServiceNames, string[] ServicePaths, int[] StorageLayerIds) ResolveEditTargetsFromSnapshot(
         MetadataV2GraphSnapshot snapshot,
         string? editedService,
         int layerId)
@@ -184,9 +185,11 @@ internal sealed partial class OutputCacheInvalidationService
             ? ResolvePublicationsForUnscopedLayerId(snapshot, layerId)
             : ResolvePublicationsForScopedLayer(snapshot, editedService, layerId);
 
-        var serviceNames = publications
+        var services = publications
             .Select(publication => snapshot.Index.ServicesById.GetValueOrDefault(publication.ServiceId))
             .OfType<MetadataV2Service>()
+            .ToArray();
+        var serviceNames = services
             .SelectMany(static service => new[] { service.Metadata.Name, service.EffectivePublicName })
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
@@ -195,6 +198,10 @@ internal sealed partial class OutputCacheInvalidationService
             .OfType<int>()
             .Distinct()
             .ToArray();
-        return (serviceNames, storageLayerIds);
+        var servicePaths = services
+            .Select(service => MetadataV2ServicePaths.GeoServicesPath(snapshot.Graph, service))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        return (serviceNames, servicePaths, storageLayerIds);
     }
 }

@@ -131,6 +131,23 @@ public sealed partial class CdnCacheTagTests
     }
 
     [UnitTest]
+    public async Task InvalidateEditedLayerAsync_TagsDisabledServiceInAFolder_PurgesTheFolderAndPublicNamePath()
+    {
+        var graph = TwoServicesWithLayerZero();
+        graph = graph with
+        {
+            Folders = [new MetadataV2Folder { Metadata = new() { Id = "folder-planning", Name = "Planning" } }],
+            Services = [.. graph.Services.Select(service => service.Metadata.Name == "parcels" ? service with { FolderId = "folder-planning" } : service)],
+        };
+        var invalidation = Invalidation(Service(new SharedLeases(_time), new SharedCacheOptions()), graph);
+
+        await invalidation.InvalidateEditedLayerAsync("parcels", 0, CancellationToken.None);
+
+        _cloudFront.Accepted.Should().ContainSingle().Which.Should().Contain(
+            ["/rest/services/Planning/parcels-public/*", "/rest/services/planning/parcels-public/*"]);
+    }
+
+    [UnitTest]
     public async Task InvalidateEditedStorageLayerAsync_TagsDisabled_PreservesTheFullPurgeFallback()
     {
         var invalidation = Invalidation(Service(new SharedLeases(_time), new SharedCacheOptions()), PublishedStorageLayers());
