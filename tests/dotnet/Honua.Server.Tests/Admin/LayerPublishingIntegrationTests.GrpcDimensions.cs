@@ -147,7 +147,7 @@ public sealed partial class LayerPublishingIntegrationTests
                 vertex.X, vertex.Y, vertex.HasZ ? vertex.Z : double.NaN, vertex.HasM ? vertex.M : double.NaN)))];
 
     // A managed copy stores polygons as MultiPolygon.
-    private static IEnumerable<Proto.LinearRing> PolygonRings(Proto.Geometry geometry)
+    private static IEnumerable<Proto.CoordinateSequence> PolygonRings(Proto.Geometry geometry)
         => geometry.ShapeCase == Proto.Geometry.ShapeOneofCase.MultiPolygon
             ? geometry.MultiPolygon.Polygons.SelectMany(static polygon => polygon.Rings)
             : geometry.Polygon.Rings;
