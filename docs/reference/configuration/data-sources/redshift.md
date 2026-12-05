@@ -96,9 +96,9 @@ The binding's `options` map the columns:
 
 | Option | Value |
 |---|---|
-| `primaryKeyColumn` | The key column. Defaults to the resource's ID field. |
+| `primaryKeyColumn` | The key column. Defaults to the resource's ID field, then `OBJECTID`. |
 | `geometryColumn` | The geometry column. Defaults to the resource's primary geometry field. |
-| `storageSrid` | The stored SRID. Defaults to the resource's storage CRS. |
+| `storageSrid` (or `srid`) | The stored SRID. Defaults to the resource's storage CRS, then the resource's SRID. |
 | `geometryType` | `geometry` (default) or `geography`; see below. |
 
 The `geometryType` option accepts:

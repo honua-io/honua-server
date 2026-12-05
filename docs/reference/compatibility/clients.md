@@ -16,7 +16,7 @@ tests, not certifications: Honua makes no certification claim for any client.
 |---|---|---|---|
 | ArcGIS Pro | GeoServices REST FeatureServer, MapServer | 3.4.0 (2026-04-02 evidence) | [Connect a desktop client](../../guides/connect/geoservices-desktop-clients.md) |
 | QGIS | OGC API Features, WFS 2.0, WMS, WMTS | 3.40.0 (manual smoke) + nightly automated PyQGIS runs | [Connect QGIS](../../guides/connect/qgis.md) |
-| MapLibre GL JS | Vector tiles (MVT), TileJSON, auto-generated styles | 4.7.1 baseline; retested on every CI run at the installed version | [Publish tiles](../../guides/publish/publish-tiles.md) |
+| MapLibre GL JS | Vector tiles (MVT), TileJSON, auto-generated styles | 4.7.1 baseline; retested automatically at the installed version | [Publish tiles](../../guides/publish/publish-tiles.md) |
 | Esri Leaflet | FeatureServer, MapServer | 3.0.19 (lockfile-resolved, automated Playwright suite) | Automated browser suite |
 | CesiumJS | WMS, WMTS, OGC API Tiles, OGC API Maps (imagery providers), hosted 3D Tiles | Automated Playwright suite; version not pinned in the evidence matrix | [Publish 3D scenes](../../guides/publish/publish-3d-scenes.md) |
 | Power BI Desktop | OData v4 | 2.142.1053.0 (2026-04-02 evidence) | [Connect Excel and Power BI](../../guides/connect/excel-power-bi.md) |
@@ -29,7 +29,7 @@ tests, not certifications: Honua makes no certification claim for any client.
 
 Desktop GeoServices REST client, QGIS (manual lane), Power BI, and Excel evidence is the 2026-04-02
 test snapshot; the PyQGIS, MapLibre, Esri Leaflet, and Cesium lanes are
-retested automatically on every run.
+retested automatically in CI and nightly runs.
 
 ## Policies on resources sharing managed storage
 

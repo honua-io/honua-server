@@ -79,7 +79,7 @@ Provider capabilities and versions: [data sources](data-sources/README.md).
 | `SecurityHeaders__EnableHsts` | `true` (`false` in Development/Test) | Emit HSTS headers. |
 | `SecurityHeaders__HstsMaxAge` | `63072000` | HSTS max-age in seconds (2 years; minimum `86400` when HSTS is enabled). |
 | `SecurityHeaders__HstsIncludeSubdomains` | `true` | Add `includeSubDomains` to the HSTS header, so browsers also require HTTPS on every subdomain of the host. |
-| `SecurityHeaders__HstsPreload` | `true` in Production | Add `preload` to the HSTS header. Preload asks browsers to hard-code HTTPS for the whole registrable domain and is slow to undo; set `false` unless you own the apex domain and have decided to submit it to the preload list. |
+| `SecurityHeaders__HstsPreload` | `true` in Production | Add `preload` to this host's HSTS header. The token only takes effect once the registrable (apex) domain is submitted to the browsers' preload list, which then hard-codes HTTPS for that domain and its subdomains and is slow to undo; set `false` unless you own the apex domain and intend to submit it. |
 | `Honua__SceneAccessSigning__SigningKey` | — | HMAC-SHA256 key for protected 3D Tiles scene access envelopes; required when any scene has an `AccessPolicy`. |
 | `Honua__SceneAccessSigning__TokenTtlMinutes` | `15` | Scene access token lifetime. |
 | `Honua__SceneAccessSigning__RefreshAfterFractionOfTtl` | `0.5` | Fraction of the TTL after which clients should refresh. |
@@ -272,8 +272,8 @@ The effective import limits are also served at `GET /api/v1/admin/import/limits`
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `Observability__Prometheus__Path` | `/metrics` | Native Prometheus scrape endpoint path. Metrics are always collected and the endpoint is always mapped; it requires the `Admin` policy. Health probes (`/healthz/live`, `/healthz/ready`) are always registered. |
-| `Tracing__Enabled` | `true` | OpenTelemetry distributed tracing. Spans are exported once `OTEL_EXPORTER_OTLP_ENDPOINT` is set; set `false` to turn tracing off. |
-| `Tracing__SamplingRatio` | `1.0` | Fraction of traces sampled, from `0.0` to `1.0`. |
+| `Tracing__Enabled` | `true` | OpenTelemetry distributed tracing. Spans are exported once `Tracing__OtlpEndpoint` or, failing that, `OTEL_EXPORTER_OTLP_ENDPOINT` is set; set `false` to turn tracing off. |
+| `Tracing__SamplingRatio` | `1.0` | Fraction of root traces sampled, from `0.0` to `1.0`, when adaptive sampling is not configured; child spans follow their parent's decision. |
 
 ## CORS
 
@@ -282,7 +282,7 @@ The effective import limits are also served at `GET /api/v1/admin/import/limits`
 | `Cors__AllowedOrigins__N` | — (none) | Allowed origin, one index per origin. |
 | `Cors__AllowCredentials` | `false` | Allow credentialed cross-origin requests. |
 
-Each `Cors__AllowedOrigins__N` entry is either an exact origin or a subdomain wildcard:
+Outside Development, each `Cors__AllowedOrigins__N` entry is either an exact origin or a subdomain wildcard (Development reads `Cors__DevelopmentOrigins__N` instead). Each entry is checked on its own, so a valid entry still allows its origins when another entry is ignored:
 
 - **Exact origin**, such as `https://app.example.com` or `https://app.example.com:8443`: an absolute URL, matched case-insensitively against the browser's `Origin` header, so scheme, host and port must all agree.
 - **Subdomain wildcard**: `*.example.com`, `https://*.example.com` or `http://*.example.com`. It matches any host that ends in `.example.com` on any port, but not `example.com` itself; with a scheme it also requires that scheme.

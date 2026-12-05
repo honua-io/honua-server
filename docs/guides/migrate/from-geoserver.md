@@ -10,7 +10,7 @@ GeoServer import is a Preview capability in Honua 2026.1.
 
 Use `honua-migrate` to scan a GeoServer catalog, complete a server-validated dry-run plan, apply the reviewed catalog with explicit acknowledgement, and monitor the resulting Honua job.
 
-**Prerequisites:** a running Honua server ([quickstart](../../get-started/quickstart.md)), admin credentials ([authentication](../secure/authentication.md)), a Honua Enterprise license with the `import.geoserver` entitlement, the `honua-migrate` CLI version 0.10.1 (below), durable jobs, and GeoServer REST credentials.
+**Prerequisites:** a running Honua server ([quickstart](../../get-started/quickstart.md)), admin credentials ([authentication](../secure/authentication.md)), the `import.geoserver` entitlement (an Enterprise license, or `Licensing__Mode=Disabled`), the `honua-migrate` CLI version 0.10.1 (below), durable jobs, and GeoServer REST credentials.
 
 Install the CLI from its 0.10.1 release; the package index still serves 0.9.1. pipx keeps the CLI isolated, which avoids the [console-script collision](https://github.com/honua-io/honua-migrate/blob/trunk/docs/console-script-collision.md) with `honua-sdk`'s legacy launcher:
 
@@ -102,7 +102,7 @@ honua-migrate services geoserver resume \
   --output geoserver-terminal.json
 ```
 
-`status`, `list`, and `resume` are read-only. `resume` polls only the existing job and never creates a replacement. List all jobs with `honua-migrate services geoserver list --honua-url "$HONUA_URL" --honua-api-key-ref env:HONUA_API_KEY`, and cancel only with `honua-migrate services geoserver cancel` and the explicit `--acknowledge-cancel` flag.
+`status`, `list`, and `resume` are read-only. `resume` polls only the existing job and never creates a replacement. List active jobs with `honua-migrate services geoserver list --honua-url "$HONUA_URL" --honua-api-key-ref env:HONUA_API_KEY`, and cancel only with `honua-migrate services geoserver cancel` and the explicit `--acknowledge-cancel` flag.
 
 ## 5. Reconcile and repoint clients
 

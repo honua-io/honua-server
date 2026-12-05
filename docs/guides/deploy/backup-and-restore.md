@@ -231,8 +231,8 @@ the names in your stack's outputs.
 - Record the `DatabaseInstanceIdentifier`, `FilesBucketName`, `JobOutputsBucketName` and
   `BackupVaultName` outputs, the secret and key ARNs, and the database engine version.
 - Keep the operation key-ring secret (the `OperationKeyRingSecretArn` or
-  `OperationKeyRingCertificateArn` output) with the database backups: a restored database cannot
-  start without it. Preserve the connection-encryption secret with the database as well.
+  `OperationKeyRingCertificateArn` output) with the database backups: Honua cannot start against a
+  restored database without it. Preserve the connection-encryption secret with the database as well.
 - A restore from before a database master password rotation keeps the old password.
 
 **Restore the database**
