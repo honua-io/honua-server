@@ -174,6 +174,133 @@ def prepare_receipt(manifest: dict, project: str) -> dict:
     return receipt
 
 
+class IsolatedInstall:
+    def __init__(self, work: Path, receipt: dict):
+        self.work = work
+        self.receipt = receipt
+        # Compose host configuration must not select an unrelated stack or image.
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.startswith(("COMPOSE_", "HONUA_")) and key != "POSTGRES_PASSWORD"}
+        self.env.update(COMPOSE_PROJECT_NAME=receipt["project"], COMPOSE_FILE=str(work / "compose.yaml"))
+        self.env_file: dict[str, str] = {}
+
+    def redact(self, text: str) -> str:
+        for key, value in self.env_file.items():
+            if ("PASSWORD" in key or "KEY" in key) and value:
+                text = text.replace(value, "[REDACTED]")
+        # The documented secrets live in their own files, never in .env.
+        secrets_dir = self.work / "secrets"
+        if secrets_dir.is_dir():
+            for path in secrets_dir.iterdir():
+                try:
+                    value = path.read_text().strip() if path.is_file() and path.suffix != ".pfx" else ""
+                except (OSError, UnicodeDecodeError):
+                    value = ""
+                if len(value) >= 6:
+                    text = text.replace(value, "[REDACTED]")
+        return text
+
+    def run(self, command: list[str], timeout: int = 300) -> str:
+        result = subprocess.run(command, cwd=self.work, env=self.env, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+        if result.returncode:
+            raise RuntimeError(self.redact(result.stdout + result.stderr))
+        return result.stdout
+
+    def pull_public_image(self) -> None:
+        self.run(["docker", "info"])
+        self.run(["docker", "compose", "version"])
+        context = json.loads(self.run(["docker", "context", "inspect"]))[0]
+        endpoint = context["Endpoints"]["docker"]["Host"]
+        if not endpoint.startswith("unix://") or not self.env.get("DOCKER_HOST", endpoint).startswith("unix://"):
+            raise RuntimeError("This local Linux proof requires a local Unix-socket Docker daemon")
+        if not self.env.get("DOCKER_CONTEXT"):
+            endpoint = self.env.get("DOCKER_HOST", endpoint)
+        self.env.pop("DOCKER_CONTEXT", None)
+        self.env["DOCKER_HOST"] = endpoint
+        # An empty config proves public access even on a logged-in workstation.
+        anonymous = self.work / "anonymous-docker"
+        anonymous.mkdir()
+        host_platform = "linux/arm64" if platform.machine().lower() in ("aarch64", "arm64") else "linux/amd64"
+        image = self.receipt["pulledImage"]
+        self.run(["docker", "--config", str(anonymous), "pull", "--platform", host_platform, image], 600)
+        self.receipt["anonymousPull"] = True
+        self.receipt["repoDigests"] = json.loads(self.run(
+            ["docker", "image", "inspect", image, "--format", "{{json .RepoDigests}}"]))
+
+    def start(self, source: Path, blocks: dict[str, str]) -> str:
+        def shell(name: str) -> None:
+            print(f"Running documented block: {name}", flush=True)
+            self.run(["bash", "-euo", "pipefail", "-c", blocks[name]])
+
+        stage_compose(self.work, blocks["compose"], source)
+        shell("secrets")
+        dotenv = self.work / ".env"
+        self.env_file.update(line.split("=", 1) for line in dotenv.read_text().splitlines())
+        # The documented .env names the release channel. Compose pulls that
+        # tag, which is unpublished until promotion, so the proof substitutes
+        # the qualified preview after the documented secrets block has run.
+        image = self.receipt["pulledImage"]
+        if image != self.receipt["image"]:
+            self.env_file["HONUA_IMAGE"] = image
+        http, grpc = free_ports()
+        self.env_file.update(COMPOSE_PROJECT_NAME=self.receipt["project"],
+                             HONUA_HTTP_PORT=str(http), HONUA_GRPC_PORT=str(grpc))
+        dotenv.write_text("".join(f"{key}={value}\n" for key, value in self.env_file.items()))
+        dotenv.chmod(0o600)
+        shell("keyring")
+        shell("start")
+        base = f"http://localhost:{http}"
+        wait_ready(base)
+        return base
+
+    def verify_publication(self, base: str, blocks: dict[str, str]) -> None:
+        layer_id, _ = publish_sample(self.work, blocks, self.run)
+        self.receipt["publishQuery"] = True
+        key = (self.work / "secrets/honua_admin_password").read_text().strip()
+        self.receipt["geoservicesLayerId"] = verify_geoservices_layer(base, key)
+        self.run(["docker", "compose", "restart", "honua", "postgres"])
+        wait_ready(base)
+        # Query the persisted layer through the published SDK, without seed,
+        # registration or publication again. No duplicate installation recipe.
+        readback = self.run([str(self.work / ".venv/bin/python"), "-c", """
+import json, sys
+from honua_sdk import HonuaClient
+env = dict(line.strip().split('=', 1) for line in open('.env') if '=' in line)
+key = open('secrets/honua_admin_password').read().strip()
+with HonuaClient('http://localhost:' + env['HONUA_HTTP_PORT'], api_key=key) as client:
+    print(json.dumps(client.query_features('quickstart', int(sys.argv[1]), out_fields=['id', 'name'], return_geometry=True)['features']))
+""", layer_id])
+        verify_features(json.loads(readback))
+        self.receipt.update(restartReadback=True, layerId=int(layer_id), passed=True)
+
+    def cleanup(self) -> None:
+        # Only this random project's resources; never prune shared Docker state.
+        if (self.work / "compose.yaml").exists() and (self.work / ".env").exists():
+            try:
+                self.run(["docker", "compose", "down", "--volumes", "--remove-orphans"])
+                self.receipt["cleanup"] = True
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                self.receipt.update(cleanup=False, passed=False, cleanupError=self.redact(str(error)))
+
+
+def replay_install(install: IsolatedInstall, manifest: dict, historical_root: Path | None) -> None:
+    try:
+        if historical_root is None and (historical := historical_procedure_sha(manifest)):
+            historical_root = install.work / "historical-source"
+            fetch_historical_procedure(historical, historical_root)
+        source = procedure_root(manifest, historical_root)
+        blocks = public_blocks(source / "docs/get-started/quickstart.md")
+        install.pull_public_image()
+        base = install.start(source, blocks)
+        install.verify_publication(base, blocks)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        install.receipt["error"] = install.redact(str(error))
+        print("Public install failed: " + install.receipt["error"], flush=True)
+    finally:
+        install.cleanup()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--historical-procedure-root", type=Path)
@@ -182,8 +309,6 @@ def main() -> int:
     if problems:
         raise ValueError("\n".join(problems))
     manifest = json.loads((ROOT / MANIFEST).read_text())
-    documented = manifest["serverImage"]
-    image = image_to_pull(manifest)
     for command in ("docker", "python", "openssl", "bash"):
         if not shutil.which(command):
             raise RuntimeError(f"Missing quickstart prerequisite: {command}")
@@ -192,113 +317,10 @@ def main() -> int:
     project = "honua-docs-" + uuid.uuid4().hex[:12]
     receipt = prepare_receipt(manifest, project)
     with tempfile.TemporaryDirectory(prefix="public-install-", dir=artifacts) as directory:
-        work = Path(directory)
-        env = os.environ.copy()
-        # Compose host configuration must not select an unrelated stack or image.
-        for key in tuple(env):
-            if key.startswith(("COMPOSE_", "HONUA_")) or key == "POSTGRES_PASSWORD":
-                del env[key]
-        env.update(COMPOSE_PROJECT_NAME=project, COMPOSE_FILE=str(work / "compose.yaml"))
-        env_file: dict[str, str] = {}
-
-        def redact(text: str) -> str:
-            for key, value in env_file.items():
-                if ("PASSWORD" in key or "KEY" in key) and value:
-                    text = text.replace(value, "[REDACTED]")
-            # The documented secrets live in their own files, never in .env.
-            secrets_dir = work / "secrets"
-            if secrets_dir.is_dir():
-                for path in secrets_dir.iterdir():
-                    try:
-                        value = path.read_text().strip() if path.is_file() and path.suffix != ".pfx" else ""
-                    except (OSError, UnicodeDecodeError):
-                        value = ""
-                    if len(value) >= 6:
-                        text = text.replace(value, "[REDACTED]")
-            return text
-
-        def run(command: list[str], timeout: int = 300) -> str:
-            result = subprocess.run(command, cwd=work, env=env, text=True,
-                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
-            if result.returncode:
-                raise RuntimeError(redact(result.stdout + result.stderr))
-            return result.stdout
-
-        def shell(name: str, timeout: int = 300) -> str:
-            print(f"Running documented block: {name}", flush=True)
-            return run(["bash", "-euo", "pipefail", "-c", blocks[name]], timeout)
-
-        compose = ["docker", "compose"]
+        install = IsolatedInstall(Path(directory), receipt)
         try:
-            historical_root = args.historical_procedure_root
-            if historical_root is None and (historical := historical_procedure_sha(manifest)):
-                historical_root = work / "historical-source"
-                fetch_historical_procedure(historical, historical_root)
-            source = procedure_root(manifest, historical_root)
-            blocks = public_blocks(source / "docs/get-started/quickstart.md")
-            run(["docker", "info"])
-            run(compose + ["version"])
-            context = json.loads(run(["docker", "context", "inspect"]))[0]
-            endpoint = context["Endpoints"]["docker"]["Host"]
-            if not endpoint.startswith("unix://") or not env.get("DOCKER_HOST", endpoint).startswith("unix://"):
-                raise RuntimeError("This local Linux proof requires a local Unix-socket Docker daemon")
-            if not env.get("DOCKER_CONTEXT"):
-                endpoint = env.get("DOCKER_HOST", endpoint)
-            env.pop("DOCKER_CONTEXT", None)
-            env["DOCKER_HOST"] = endpoint
-            # An empty config proves public access even on a logged-in workstation.
-            anonymous = work / "anonymous-docker"
-            anonymous.mkdir()
-            host_platform = "linux/arm64" if platform.machine().lower() in ("aarch64", "arm64") else "linux/amd64"
-            run(["docker", "--config", str(anonymous), "pull", "--platform", host_platform, image], 600)
-            receipt["anonymousPull"] = True
-            receipt["repoDigests"] = json.loads(run(
-                ["docker", "image", "inspect", image, "--format", "{{json .RepoDigests}}"]))
-            stage_compose(work, blocks["compose"], source)
-            shell("secrets")
-            env_file.update(line.split("=", 1) for line in (work / ".env").read_text().splitlines())
-            # The documented .env names the release channel. Compose pulls that
-            # tag, which is unpublished until promotion, so the proof substitutes
-            # the qualified preview after the documented secrets block has run.
-            if image != documented:
-                env_file["HONUA_IMAGE"] = image
-            http, grpc = free_ports()
-            env_file.update(COMPOSE_PROJECT_NAME=project, HONUA_HTTP_PORT=str(http), HONUA_GRPC_PORT=str(grpc))
-            (work / ".env").write_text("".join(f"{key}={value}\n" for key, value in env_file.items()))
-            (work / ".env").chmod(0o600)
-            shell("keyring")
-            shell("start")
-            base = f"http://localhost:{http}"
-            wait_ready(base)
-            layer_id, _ = publish_sample(work, blocks, run)
-            receipt["publishQuery"] = True
-            key = (work / "secrets/honua_admin_password").read_text().strip()
-            receipt["geoservicesLayerId"] = verify_geoservices_layer(base, key)
-            run(compose + ["restart", "honua", "postgres"])
-            wait_ready(base)
-            # Query the persisted layer through the published SDK, without seed,
-            # registration or publication again. No duplicate installation recipe.
-            readback = run([str(work / ".venv/bin/python"), "-c", """
-import json, sys
-from honua_sdk import HonuaClient
-env = dict(line.strip().split('=', 1) for line in open('.env') if '=' in line)
-key = open('secrets/honua_admin_password').read().strip()
-with HonuaClient('http://localhost:' + env['HONUA_HTTP_PORT'], api_key=key) as client:
-    print(json.dumps(client.query_features('quickstart', int(sys.argv[1]), out_fields=['id', 'name'], return_geometry=True)['features']))
-""", layer_id])
-            verify_features(json.loads(readback))
-            receipt.update(restartReadback=True, layerId=int(layer_id), passed=True)
-        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-            receipt["error"] = redact(str(error))
-            print("Public install failed: " + receipt["error"], flush=True)
+            replay_install(install, manifest, args.historical_procedure_root)
         finally:
-            # Only this random project's resources; never prune shared Docker state.
-            if (work / "compose.yaml").exists() and (work / ".env").exists():
-                try:
-                    run(compose + ["down", "--volumes", "--remove-orphans"])
-                    receipt["cleanup"] = True
-                except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-                    receipt.update(cleanup=False, passed=False, cleanupError=redact(str(error)))
             (artifacts / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print("Public install proof: " + ("passed" if receipt["passed"] else "failed"))
     return 0 if receipt["passed"] else 1
