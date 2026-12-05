@@ -232,13 +232,14 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         var bufferParam = sql.AddParameter(req.TileOptions.TileBuffer);
         var attributes = geom.Step.OmitAttributes ? null : BuildAttributesJsonbExpression(spec.EffectiveQuery, sql);
         var geomSql = MvtTileBudget.EncodeGeometry(geom.GeometryForTile, geom.OriginalGeometryForTile, new(geom.TileEnvelope, extentParam, bufferParam));
+        var objectIdType = spec.EffectiveQuery.TileObjectIdAsText ? "text" : "bigint";
         var attrColumn = attributes is null ? string.Empty : $",\n                        {attributes} AS attributes";
 
         sql.Append(CultureInfo.InvariantCulture, $"""
             SELECT ST_AsMVT(tile, 'layer', {extentParam}, 'geom')
             FROM (
                 SELECT
-                    {_primaryKeyColumn}::bigint AS objectid{attrColumn},
+                    {_primaryKeyColumn}::{objectIdType} AS objectid{attrColumn},
                     {geomSql} AS geom
                 FROM {BuildFeatureSource(spec.EffectiveQuery, sql)}
             """);

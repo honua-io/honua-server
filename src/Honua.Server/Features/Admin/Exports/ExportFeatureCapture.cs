@@ -78,7 +78,7 @@ internal sealed class ExportFeatureCapture
     private static void RequireUniqueIdentity(IEnumerable<Feature> features, ExportFields fields)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var isObjectId = string.Equals(fields.IdentityField, fields.ObjectIdField, StringComparison.OrdinalIgnoreCase);
+        var isObjectId = fields.UsesObjectIdIdentity;
         foreach (var feature in features)
         {
             var value = isObjectId
@@ -102,7 +102,7 @@ internal sealed class ExportFeatureCapture
             Features, resource, new GeoParquetStreamEncodingOptions
             {
                 ObjectIdFieldName = fields.ObjectIdField,
-                WriteObjectIdAsText = string.Equals(fields.IdentityField, fields.ObjectIdField, StringComparison.OrdinalIgnoreCase),
+                WriteObjectIdAsText = fields.UsesObjectIdIdentity,
                 ReturnGeometry = true,
                 OutputSrid = SpatialReference.WGS84.Wkid,
                 GeometryLimits = limits.Geometry,

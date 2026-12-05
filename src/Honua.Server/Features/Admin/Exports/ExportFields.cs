@@ -24,6 +24,8 @@ internal sealed record ExportFields
 
     public required string IdentityField { get; init; }
 
+    public bool UsesObjectIdIdentity => string.Equals(IdentityField, ObjectIdField, StringComparison.OrdinalIgnoreCase);
+
     public required bool Stable { get; init; }
 
     // Column names the GeoParquet writer owns; a field with one of them would be renamed.

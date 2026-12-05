@@ -11,6 +11,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Exports;
 using Honua.Core.Features.Styling.Abstractions;
+using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Progress;
 using Honua.Infrastructure.Services;
@@ -113,7 +114,9 @@ internal sealed partial class TileOperationExecutionCore
         var parquet = capture.EncodeGeoParquet(context.Source.Resource, context.Fields, limits, extensions);
         var inputs = new PMTilesBuildInputs(extensions, [.. context.Fields.Hidden, .. capture.UndeclaredAttributes], UnbudgetedTileLimits())
         {
-            CapturedBounds = capture.Bounds
+            CapturedBounds = capture.Bounds,
+            ObjectIdAsText = context.Fields.UsesObjectIdIdentity &&
+                string.Equals(context.Fields.ObjectIdField, FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase)
         };
         var build = await BuildPMTilesArchiveAsync(
             TileCacheExecutionSpecBuilder.ExportOperation, progress, CapturedTileRequest(request, capture.Bounds),

@@ -37,6 +37,8 @@ public readonly record struct FeatureQuery
 
     public bool ExcludeAttributes { get; init; }
 
+    public bool TileObjectIdAsText { get; init; }
+
     public SpatialFilter? SpatialFilter { get; init; }
 
     public MetadataV2GeometryType? GeometryType { get; init; }

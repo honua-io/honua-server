@@ -5,6 +5,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Apache.Arrow;
+using Apache.Arrow.Types;
 using FluentAssertions;
 using Honua.Tests.ParquetUnitSupport;
 using Microsoft.AspNetCore.Hosting;
@@ -22,6 +24,7 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
+using Honua.TestKit.Formats;
 using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -176,9 +179,42 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
         var descriptor = await ReadCollectionAsync(published.CollectionKey);
         descriptor.SourceLayer.Service.Should().Be(serviceId);
         var parquet = await ReadBytesAsync(ArtifactKey(published, descriptor.Artifacts.Geoparquet.Href));
+        var archive = await ReadBytesAsync(ArtifactKey(published, descriptor.Artifacts.Pmtiles.Href));
+
+        var parquetIds = await ReadParquetIdentitiesAsync(parquet, descriptor.Identity.GeoparquetColumn);
+        var tile = MvtTileDecoder.Decode(ReadOnlyTile(archive));
+        var tileIds = tile.Layer("layer").Features
+            .Select(feature => feature.Attributes[descriptor.Identity.PmtilesProperty].Should().BeOfType<string>().Which)
+            .ToArray();
+        tileIds.Should().NotBeEmpty().And.OnlyHaveUniqueItems().And.BeSubsetOf(parquetIds);
+        parquetIds.Should().HaveCount(checked((int)descriptor.Capture.FeatureCount)).And.OnlyHaveUniqueItems();
+    }
+
+    private static async Task<IReadOnlyList<string>> ReadParquetIdentitiesAsync(byte[] parquet, string field)
+    {
         using var reader = ArrowParquetTestReader.Open(parquet);
-        reader.Schema.FieldsList.Single(field => field.Name == descriptor.Identity.Field)
-            .DataType.Should().BeOfType<Apache.Arrow.Types.StringType>();
+        reader.Schema.FieldsList.Single(column => column.Name == field).DataType.Should().BeOfType<StringType>();
+        using var batches = reader.GetRecordBatchReader();
+        var ids = new List<string>();
+        while (await batches.ReadNextRecordBatchAsync() is { } batch)
+        {
+            using (batch)
+            {
+                var values = (StringArray)batch.Column(field);
+                ids.AddRange(Enumerable.Range(0, values.Length).Select(index => values.GetString(index)!));
+            }
+        }
+
+        return ids;
+    }
+
+    private static byte[] ReadOnlyTile(byte[] archive)
+    {
+        var header = PMTilesHeader.ReadFrom(archive);
+        var root = archive.AsSpan(checked((int)header.RootDirectoryOffset), checked((int)header.RootDirectoryLength));
+        var entry = PMTilesDirectory.DeserializeEntries(PMTilesDirectory.Decompress(root.ToArray(), header.InternalCompression)).Single();
+        var payload = archive.AsSpan(checked((int)(header.TileDataOffset + entry.Offset)), checked((int)entry.Length));
+        return PMTilesDirectory.Decompress(payload.ToArray(), header.TileCompression);
     }
 
     [IntegrationTest]

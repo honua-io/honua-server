@@ -777,10 +777,15 @@ internal sealed partial class TileOperationExecutionCore
         await WriteProgressAsync(current, cancellationToken).ConfigureAwait(false);
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var resource = ResolveArchiveResource(snapshot, request, layerId);
+        var resource = tileSources[layerId].Resource ?? ResolveArchiveResource(snapshot, request, layerId);
         var tileQuery = inputs is null
             ? HiddenFieldMask(tileSources[layerId].Resource ?? resource)
-            : new FeatureQuery { EnforcedMaskedFields = inputs.MaskedFields, EnforcedSqlFilter = inputs.Filter };
+            : new FeatureQuery
+            {
+                EnforcedMaskedFields = inputs.MaskedFields,
+                EnforcedSqlFilter = inputs.Filter,
+                TileObjectIdAsText = inputs.ObjectIdAsText
+            };
         var tileLimits = inputs?.Limits ?? _tileLimits;
 
         var writer = new PMTilesWriter(tileCompression: tileCompression);
@@ -868,6 +873,10 @@ internal sealed partial class TileOperationExecutionCore
 
         var layerName = resource?.Metadata.Title ?? resource?.Metadata.Name ?? $"Layer {layerId}";
         var vectorFields = BuildVectorFields(resource);
+        if (inputs?.ObjectIdAsText == true)
+        {
+            vectorFields[FieldNames.ObjectId] = "string";
+        }
 
         var metadata = new PMTilesArchiveMetadata
         {
@@ -1279,6 +1288,7 @@ internal sealed partial class TileOperationExecutionCore
     {
         public SqlFragment? Filter { get; init; }
         public double[]? CapturedBounds { get; init; }
+        public bool ObjectIdAsText { get; init; }
     }
 
     private sealed record PMTilesBuildResult
