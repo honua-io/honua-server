@@ -220,7 +220,7 @@ public sealed class OgcFeaturesGeometryServicesTests
         fromCw.CoordinatesJson.Should().Be("[[[20.0,10.0],[20.0,15.0],[30.0,15.0],[30.0,10.0],[20.0,10.0]]]");
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData(AxisOrder.EastNorth, ByteOrder.BigEndian)]
     [InlineData(AxisOrder.NorthEast, ByteOrder.LittleEndian)]
     public void TryWriteWkbPoint_MatchesMaterializedRoundingAndAxisOrder(AxisOrder axisOrder, ByteOrder byteOrder)
@@ -240,7 +240,7 @@ public sealed class OgcFeaturesGeometryServicesTests
             .Should().Equal(expected.RootElement.EnumerateArray().Select(c => c.GetDouble()));
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("POINT Z (1 2 3)")]
     [InlineData("POINT M (1 2 3)")]
     [InlineData("POINT ZM (1 2 3 4)")]

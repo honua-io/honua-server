@@ -134,7 +134,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         document.RootElement.GetProperty("NAME").GetInt32().Should().Be(350000);
     }
 
-    [Theory]
+    [IntegrationTheory]
     [InlineData("scoped")]
     [InlineData("borrowed")]
     [InlineData("ambient")]
