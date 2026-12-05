@@ -64,11 +64,34 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                    StringComparison.OrdinalIgnoreCase);
     }
 
-    private static NpgsqlBatch CreateSerialSpatialReadBatch(NpgsqlConnection connection, SqlBuilder sql) =>
-        CreateScopedPlannerReadBatch(connection, sql,
-            "SELECT set_config('max_parallel_workers_per_gather', '0', true)");
+    private const string SerialSpatialPlanSettings =
+        "SELECT pg_catalog.set_config('max_parallel_workers_per_gather', '0', true)";
 
-    private static NpgsqlBatch CreateScopedPlannerReadBatch(NpgsqlConnection connection, SqlBuilder sql, string settingSql)
+    private sealed record ScopedPlannerStatement(string Settings, string SelectPrefix);
+
+    private static readonly ScopedPlannerStatement SerialSpatialPlan = new(SerialSpatialPlanSettings, "SELECT ALL");
+
+    // Keep forced-custom samples out of the prepared cost history shared by other page sizes.
+    private static readonly ScopedPlannerStatement CustomPointViewportPlan = new(
+        SerialSpatialPlanSettings + ", pg_catalog.set_config('plan_cache_mode', 'force_custom_plan', true)",
+        "SELECT ALL /* honua:custom-point-viewport */");
+
+    private static NpgsqlBatch CreateSerialSpatialReadBatch(NpgsqlConnection connection, SqlBuilder sql) =>
+        CreateScopedPlannerReadBatch(connection, sql, SerialSpatialPlan);
+
+    // For a first 100-point viewport page the best access path depends on the actual
+    // bounds. PostgreSQL can otherwise reuse a generic prepared plan for very
+    // different extents on the same connection. Replanning costs CPU, so it is opt-in.
+    private NpgsqlBatch CreateRawPointSpatialReadBatch(NpgsqlConnection connection, SqlBuilder sql, FeatureQuery query)
+    {
+        var customPlan = ForceCustomPlanForPointViewports && query.Limit == 100 && query.Offset.GetValueOrDefault() == 0 &&
+            string.IsNullOrWhiteSpace(query.Where) && query.SqlFilter is null && query.EnforcedSqlFilter is null &&
+            query.TextSearch is null && query.TemporalFilter is null && query.ObjectIds is null && query.TopFilter is null;
+        return CreateScopedPlannerReadBatch(connection, sql, customPlan ? CustomPointViewportPlan : SerialSpatialPlan);
+    }
+
+    private static NpgsqlBatch CreateScopedPlannerReadBatch(
+        NpgsqlConnection connection, SqlBuilder sql, ScopedPlannerStatement plan)
     {
         var commandText = sql.ToString();
         PostgresSqlSafety.ValidateReadOnlySingleStatement(commandText);
@@ -77,10 +100,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             throw new InvalidOperationException("The scoped planner query must begin with SELECT.");
         }
 
-        // ALL is the default SELECT modifier. It preserves the query while
-        // giving auto-preparation a distinct identity. Tuned and ordinary reads
-        // retain separate generic plans on the same pooled connection.
-        var queryCommand = new NpgsqlBatchCommand("SELECT ALL" + commandText["SELECT".Length..]);
+        var queryCommand = new NpgsqlBatchCommand(plan.SelectPrefix + commandText["SELECT".Length..]);
         foreach (var parameter in sql.Parameters)
         {
             queryCommand.Parameters.AddWithValue(FeatureDataAccess.NormalizeParameterValue(parameter));
@@ -90,7 +110,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         // including cancellation, SQL errors and reader disposal. Error barriers
         // would introduce transaction boundaries between these two statements.
         var batch = new NpgsqlBatch(connection) { EnableErrorBarriers = false };
-        batch.BatchCommands.Add(new NpgsqlBatchCommand(settingSql));
+        batch.BatchCommands.Add(new NpgsqlBatchCommand(plan.Settings));
         batch.BatchCommands.Add(queryCommand);
         return batch;
     }

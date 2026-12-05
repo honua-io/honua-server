@@ -18,6 +18,34 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
 public sealed class OgcFeaturesRawGeoJsonTests
 {
     [Fact]
+    public void WriteDirectFeatureId_AsProvided_PreservesBooleanId()
+    {
+        var feature = SerializeBooleanId(OgcFeaturesQueryHandler.FeatureIdFormat.AsProvided);
+        feature.GetProperty("id").GetBoolean().Should().BeTrue();
+    }
+
+    [Fact]
+    public void WriteDirectFeatureId_StringOrInteger_OmitsBooleanId()
+    {
+        var feature = SerializeBooleanId(OgcFeaturesQueryHandler.FeatureIdFormat.StringOrInteger);
+        feature.TryGetProperty("id", out _).Should().BeFalse();
+    }
+
+    private static JsonElement SerializeBooleanId(OgcFeaturesQueryHandler.FeatureIdFormat format)
+    {
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            OgcFeaturesQueryHandler.WriteDirectFeatureId(writer, true, format);
+            writer.WriteEndObject();
+        }
+
+        using var document = JsonDocument.Parse(buffer.ToArray());
+        return document.RootElement.Clone();
+    }
+
+    [Fact]
     public void FeatureCollectionTimeStamp_UsesFixedWidthRfc3339UtcSerialization()
     {
         var value = new DateTimeOffset(2026, 8, 30, 12, 34, 56, TimeSpan.FromHours(-10))

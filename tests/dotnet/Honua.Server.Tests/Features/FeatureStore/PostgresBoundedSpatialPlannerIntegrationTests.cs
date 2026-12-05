@@ -51,7 +51,8 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
                 (2, ST_SetSRID(ST_MakePoint(1,1),4326), 'two', 'hidden-two'),
                 (3, ST_SetSRID(ST_MakePoint(50,50),4326), 'outside', 'hidden-three');
             CREATE VIEW {{_schema}}.observed AS
-                SELECT *, current_setting('max_parallel_workers_per_gather') AS planner_setting
+                SELECT *, current_setting('max_parallel_workers_per_gather') AS planner_setting,
+                       current_setting('plan_cache_mode') AS plan_mode
                 FROM {{_schema}}.points;
             """);
         var builder = new NpgsqlDataSourceBuilder(new NpgsqlConnectionStringBuilder(fixture.ConnectionString)
@@ -93,7 +94,7 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
     [InlineData(true, "0")]
     public async Task QueryPage_EligibleBbox_AppliesOnlyOptedInPlannerSetting(bool enabled, string expected)
     {
-        var result = await CreateReader(enabled).QueryPageAsync(1, Bbox());
+        var result = await CreateReader(new ReaderSettings { Enabled = enabled }).QueryPageAsync(1, Bbox());
         result.Items.Select(feature => feature.Id).Should().Equal(1L, 2L);
         result.Items.Select(Setting).Should().OnlyContain(value => value == expected);
         await AssertPoolSettingAsync();
@@ -105,7 +106,7 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
     public async Task QueryPage_NormalizedPrimaryIdOrder_PreservesPlannerEligibility(bool enabled, string expected)
     {
         var resource = CreateResource(MetadataV2GeometryType.Point);
-        var reader = CreateReader(enabled);
+        var reader = CreateReader(new ReaderSettings { Enabled = enabled });
         var processor = new QueryProcessor(Substitute.For<IFilterExpressionTranslator>(), reader,
             NullLogger<QueryProcessor>.Instance);
         var normalized = processor.OptimizeQuery(new UnifiedQuery
@@ -147,7 +148,7 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
         services.AddScoped(registered => new CachingDatabaseConnectionProvider(
             _source, registered.GetRequiredService<ILogger<CachingDatabaseConnectionProvider>>(),
             concurrencyGate: registered.GetRequiredService<QueryConcurrencyGate>()));
-        services.AddRefactoredFeatureStore(_schema, preferSerialBoundedSpatialReads: enabled);
+        services.AddRefactoredFeatureStore(_schema, new PostgresFeaturePlannerOptions { PreferSerialBoundedSpatialReads = enabled });
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         await using var scope = provider.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<IFeatureDataProvider>();
@@ -197,8 +198,11 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
             "include-null-geometry" => Bbox() with { IncludeNullGeometry = true },
             _ => Bbox()
         };
-        var reader = CreateReader(sourceBacked: shape != "non-source-mapping",
-            geometryType: shape == "unknown-geometry-type" ? MetadataV2GeometryType.None : MetadataV2GeometryType.Point);
+        var reader = CreateReader(new ReaderSettings
+        {
+            SourceBacked = shape != "non-source-mapping",
+            GeometryType = shape == "unknown-geometry-type" ? MetadataV2GeometryType.None : MetadataV2GeometryType.Point
+        });
         var result = await reader.QueryPageAsync(1, query);
         result.Items.Should().NotBeEmpty();
         result.Items.Select(Setting).Should().OnlyContain(value => value == "2");
@@ -226,7 +230,7 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
     public async Task QueryPage_BorrowedMutationTransaction_RetainsSettingUntilOuterTransactionEnds(bool commit)
     {
         var provider = new SourceProvider(_source);
-        var reader = CreateReader(provider: provider);
+        var reader = CreateReader(new ReaderSettings { Provider = provider });
         var processId = await ReadPoolProcessIdAsync();
         await PostgresMutationTransaction.ExecuteAsync(provider, async () =>
         {
@@ -248,8 +252,8 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
     public async Task QueryPage_ProjectedReprojectedSecuredPage_PreservesRowsGeometryMasksAndPaging()
     {
         var query = Bbox() with { Limit = 1, OutputSrid = 3857, OutFields = ["id", "label", "secret"] };
-        var ordinary = await CreateReader(enabled: false, secured: true).QueryPageAsync(1, query);
-        var scoped = await CreateReader(secured: true).QueryPageAsync(1, query);
+        var ordinary = await CreateReader(new ReaderSettings { Enabled = false, Secured = true }).QueryPageAsync(1, query);
+        var scoped = await CreateReader(new ReaderSettings { Secured = true }).QueryPageAsync(1, query);
         scoped.Items.Should().BeEquivalentTo(ordinary.Items, options => options.WithStrictOrdering());
         scoped.HasMoreResults.Should().Be(ordinary.HasMoreResults).And.BeFalse();
         scoped.Items.Should().ContainSingle().Which.Id.Should().Be(2);
@@ -261,7 +265,7 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
     public async Task QueryPage_FirstPageProbe_PreservesHasMoreAndRequestedPageSize()
     {
         var query = Bbox() with { Limit = 1 };
-        var ordinary = await CreateReader(enabled: false).QueryPageAsync(1, query);
+        var ordinary = await CreateReader(new ReaderSettings { Enabled = false }).QueryPageAsync(1, query);
         var scoped = await CreateReader().QueryPageAsync(1, query);
         scoped.Items.Select(feature => feature.Id).Should().Equal(ordinary.Items.Select(feature => feature.Id));
         scoped.Items.Should().ContainSingle().Which.Id.Should().Be(1);
@@ -310,15 +314,26 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
         await AssertPoolSettingAsync(processId);
     }
 
-    [IntegrationTest]
-    public async Task QueryPage_Cancellation_RestoresSettingOnSamePooledBackend()
+    [IntegrationTheory]
+    [InlineData(PageRead.Feature)]
+    [InlineData(PageRead.RawPoint)]
+    [InlineData(PageRead.CustomPointViewport)]
+    public async Task QueryPage_Cancellation_RestoresSettingOnSamePooledBackend(PageRead read)
     {
         var processId = await ReadPoolProcessIdAsync();
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        var pending = CreateReader().QueryPageAsync(1, Bbox() with
-        {
-            SqlFilter = new SqlFragment("pg_sleep(@p0) IS NULL", [30d])
-        }, cancellation.Token);
+        // Delay the read inside the view so the caller's query stays eligible for
+        // the first-page raw-point plan while we cancel the in-flight statement.
+        await fixture.ExecuteDdlUnderLockAsync($$"""
+            CREATE OR REPLACE VIEW {{_schema}}.observed AS
+                SELECT p.*, current_setting('max_parallel_workers_per_gather') AS planner_setting,
+                       current_setting('plan_cache_mode') AS plan_mode
+                FROM {{_schema}}.points AS p CROSS JOIN pg_sleep(30);
+            """);
+        var reader = CreateReader(new ReaderSettings { ForceCustomPlan = read == PageRead.CustomPointViewport });
+        Task pending = read != PageRead.Feature
+            ? reader.QueryGeoServicesRawPointPageAsync(1, Bbox(), cancellation.Token)
+            : reader.QueryPageAsync(1, Bbox(), cancellation.Token);
         try
         {
             await using var observer = await fixture.DataSource.OpenConnectionAsync();
@@ -363,7 +378,7 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
     {
         for (var attempt = 0; attempt < 6; attempt++)
         {
-            var ordinary = await CreateReader(enabled: false).QueryPageAsync(1, Bbox());
+            var ordinary = await CreateReader(new ReaderSettings { Enabled = false }).QueryPageAsync(1, Bbox());
             var scoped = await CreateReader().QueryPageAsync(1, Bbox());
             ordinary.Items.Select(Setting).Should().OnlyContain(value => value == "2");
             scoped.Items.Select(Setting).Should().OnlyContain(value => value == "0");
@@ -390,7 +405,7 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
     public async Task ConcurrentMixedReads_AutoPreparation_DoesNotLeakPlannerSettingBetweenQueries()
     {
         var scopedReader = CreateReader();
-        var ordinaryReader = CreateReader(enabled: false);
+        var ordinaryReader = CreateReader(new ReaderSettings { Enabled = false });
         await Task.WhenAll(Enumerable.Range(0, 24).Select(async index =>
         {
             if (index % 3 == 0)
@@ -408,22 +423,36 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
         await AssertPoolSettingAsync();
     }
 
-    private PostgresStorageMappedFeatureReader CreateReader(bool enabled = true, bool sourceBacked = true,
-        MetadataV2GeometryType geometryType = MetadataV2GeometryType.Point, bool secured = false,
-        IAdoNetDatabaseConnectionProvider? provider = null)
+    public enum PageRead { Feature, RawPoint, CustomPointViewport }
+
+    private sealed class ReaderSettings
     {
-        var resource = CreateResource(geometryType);
+        internal bool Enabled { get; init; } = true;
+        internal bool ForceCustomPlan { get; init; }
+        internal bool SourceBacked { get; init; } = true;
+        internal MetadataV2GeometryType GeometryType { get; init; } = MetadataV2GeometryType.Point;
+        internal bool Secured { get; init; }
+        internal IAdoNetDatabaseConnectionProvider? Provider { get; init; }
+    }
+
+    private PostgresStorageMappedFeatureReader CreateReader(ReaderSettings? settings = null)
+    {
+        settings ??= new ReaderSettings();
+        var resource = CreateResource(settings.GeometryType);
         var rls = Substitute.For<IRowLevelSecurityFilterSource>();
         rls.ResolveAsync(resource, Arg.Any<CancellationToken>()).Returns(new SqlFragment("\"id\" > @p0", [1]));
         var masks = Substitute.For<IFieldMaskSource>();
         masks.ResolveAsync(resource, Arg.Any<CancellationToken>()).Returns(["secret"]);
-        return new PostgresStorageMappedFeatureReader(provider ?? new SourceProvider(_source),
+        return new PostgresStorageMappedFeatureReader(settings.Provider ?? new SourceProvider(_source),
             new DefaultObjectPoolProvider().Create(new Honua.Core.Features.Infrastructure.ServiceRegistration.DictionaryPooledObjectPolicy()),
             resource,
-            CreateMapping(sourceBacked),
+            CreateMapping(settings.SourceBacked),
             connection: null, connectionEncryptionService: null,
-            rlsFilterSource: secured ? rls : null, fieldMaskSource: secured ? masks : null,
-            preferSerialBoundedSpatialReads: enabled);
+            rlsFilterSource: settings.Secured ? rls : null, fieldMaskSource: settings.Secured ? masks : null,
+            preferSerialBoundedSpatialReads: settings.Enabled)
+        {
+            ForceCustomPlanForPointViewports = settings.ForceCustomPlan
+        };
     }
 
     private static MetadataV2Object CreateResource(MetadataV2GeometryType geometryType) =>
@@ -438,7 +467,8 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
                 new() { Name = "geom", Type = MetadataV2FieldType.Geometry, SemanticRoles = ["geometry.primary"] },
                 new() { Name = "label", Type = MetadataV2FieldType.String },
                 new() { Name = "secret", Type = MetadataV2FieldType.String },
-                new() { Name = "planner_setting", Type = MetadataV2FieldType.String }
+                new() { Name = "planner_setting", Type = MetadataV2FieldType.String },
+                new() { Name = "plan_mode", Type = MetadataV2FieldType.String }
             ]
         };
 
@@ -483,6 +513,8 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
 
         await using var command = new NpgsqlCommand("SHOW max_parallel_workers_per_gather", connection);
         (await command.ExecuteScalarAsync()).Should().Be("2");
+        command.CommandText = "SHOW plan_cache_mode";
+        (await command.ExecuteScalarAsync()).Should().Be("auto");
     }
 
     private sealed class SourceProvider(NpgsqlDataSource source) : IAdoNetDatabaseConnectionProvider
