@@ -118,9 +118,9 @@ public sealed class CogEncodedTileTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void EncodePng_Uint16NoData_PreservesValuesByteOrderAndTransparency(bool littleEndian)
+    public void EncodePng_Uint16NoData_StretchesValidSamplesAndKeepsNoDataTransparent(bool littleEndian)
     {
-        // Independent numeric fixture: 0, 258, 65535 (nodata), 4096.
+        // Independent numeric fixture: 0, 258, 65535 (nodata), 4096. The valid range is 0..4096.
         byte[] samples = littleEndian ? [0, 0, 2, 1, 255, 255, 0, 16] : [0, 0, 1, 2, 255, 255, 16, 0];
         var metadata = new CogMetadata(2, 2, 1, "uint16", 3857, "NONE", 2, 2, [],
             new RasterExtent { XMin = 0, YMin = 0, XMax = 2, YMax = 2 },
@@ -128,8 +128,30 @@ public sealed class CogEncodedTileTests
         var png = CogTileEncoder.EncodePng(samples, metadata);
         png.Should().NotBeNull();
         var chunks = ReadPngChunks(png!);
-        chunks["tRNS"].Should().Equal(255, 255);
-        InflateSamples(chunks["IDAT"], 4, 2).Should().Equal(0, 0, 1, 2, 255, 255, 16, 0);
+        chunks["IHDR"][8..10].Should().Equal(8, 6);
+        InflateSamples(chunks["IDAT"], 8, 2).Should().Equal(
+            0, 0, 0, 255, 16, 16, 16, 255,
+            0, 0, 0, 0, 255, 255, 255, 255);
+    }
+
+    [UnitTest]
+    public void DecodeToRgba8888_Uint16ElevationRange_IsNotNearBlack()
+    {
+        const int size = 16;
+        var samples = new byte[size * size * 2];
+        for (var i = 0; i < size * size; i++)
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(samples.AsSpan(i * 2), (ushort)(i * 3000 / (size * size - 1)));
+        }
+        var metadata = new CogMetadata(size, size, 1, "uint16", 3857, "LZW", size, size, [],
+            new RasterExtent { XMin = 0, YMin = 0, XMax = size, YMax = size },
+            BitsPerSample: 16);
+
+        var rgba = CogTileEncoder.DecodeToRgba8888(samples, metadata);
+
+        rgba.Should().NotBeNull();
+        var meanBrightness = Enumerable.Range(0, size * size).Average(pixel => rgba![pixel * 4]);
+        meanBrightness.Should().BeGreaterThan(64, "values 0-3000 of 65535 must be stretched, not kept as their high byte");
     }
 
     [Fact]
