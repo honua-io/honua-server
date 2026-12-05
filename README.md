@@ -40,6 +40,7 @@ The bootstrap generates per-install datastore passwords in a private `.env` file
 
 **Pre-built image** (PostGIS in a second container):
 
+<!-- docs-validation:readme.prebuilt mode=run -->
 ```bash
 # Generate these once and keep them: every later start needs the same values.
 HONUA_DB_PASSWORD="$(openssl rand -hex 24)"

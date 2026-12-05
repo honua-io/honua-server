@@ -701,12 +701,19 @@ jobs:
         timeout-minutes: 20
         run: python3 scripts/docs-validation/validate_public_install.py
 
+      - name: Prove the README pre-built image start
+        if: steps.public-install.outputs.smoke == 'true'
+        timeout-minutes: 15
+        run: python3 scripts/docs-validation/validate_readme_image.py
+
       - name: Upload public installation evidence
         if: always() && steps.public-install.outputs.smoke == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: docs-public-install
-          path: artifacts/docs-validation/public-install/receipt.json
+          path: |
+            artifacts/docs-validation/public-install/receipt.json
+            artifacts/docs-validation/readme-image/receipt.json
           if-no-files-found: warn
           retention-days: 14
 

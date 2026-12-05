@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import install_artifacts as artifacts
 import validate_public_install as public
+import validate_readme_image as readme
 
 
 class ArtifactTests(unittest.TestCase):
@@ -162,6 +163,28 @@ class ArtifactTests(unittest.TestCase):
         self.assertEqual("python publish-quickstart.py", public.public_blocks()["query"])
 
 
+class ReadmeStartTests(unittest.TestCase):
+    def test_readme_start_runs_isolated_and_detached(self):
+        start = readme.StartCommand(readme.readme_start(), "fixture", (18080, 18081))
+        self.assertIn("docker network create honua-readme-fixture\n", start.script)
+        self.assertIn("docker run -d --name honua-server-fixture ", start.script)
+        self.assertIn("Host=honua-postgis-fixture;", start.script)
+        self.assertIn("127.0.0.1:18080:8080", start.script)
+        self.assertNotIn("--network honua ", start.script)
+        self.assertEqual("http://127.0.0.1:18080", start.base_url)
+
+    def test_changed_readme_start_asks_for_a_harness_review(self):
+        with self.assertRaisesRegex(ValueError, "review this proof"):
+            readme.StartCommand("docker run --name honua-server img\n", "fixture", (1, 2))
+
+    def test_missing_annotation_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            page = Path(directory) / "README.md"
+            page.write_text("```bash\ndocker run img\n```\n")
+            with self.assertRaisesRegex(ValueError, "readme.prebuilt"):
+                readme.readme_start(page)
+
+
 class RoutingTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -215,6 +238,24 @@ class RoutingTests(unittest.TestCase):
         file.write_text("# proof changed\n")
         self.commit()
         self.assertTrue(artifacts.needs_smoke(self.base, self.root))
+
+    def test_readme_start_edit_runs_docker(self):
+        readme_page = self.root / artifacts.README
+        readme_page.write_text("<!-- docs-validation:readme.prebuilt mode=run -->\n```bash\ndocker run img\n```\n")
+        self.commit()
+        base = self.git("rev-parse", "HEAD")
+        readme_page.write_text(readme_page.read_text().replace("img", "img:next"))
+        self.commit()
+        self.assertTrue(artifacts.needs_smoke(base, self.root))
+
+    def test_other_readme_edit_skips_docker(self):
+        readme_page = self.root / artifacts.README
+        readme_page.write_text("<!-- docs-validation:readme.prebuilt mode=run -->\n```bash\ndocker run img\n```\n")
+        self.commit()
+        base = self.git("rev-parse", "HEAD")
+        readme_page.write_text(readme_page.read_text() + "\n```bash\nmake\n```\n")
+        self.commit()
+        self.assertFalse(artifacts.needs_smoke(base, self.root))
 
     def test_missing_base_does_not_skip_proof(self):
         with self.assertRaises(subprocess.CalledProcessError):
