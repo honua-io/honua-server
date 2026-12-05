@@ -64,6 +64,17 @@ def main() -> int:
     assert malformed.returncode == 1 and "invalid wire-reference" in malformed.stderr
     stale = case("# Page\n\nNo raw HTTP remains.\n", allowed)
     assert stale.returncode == 1 and "stale wire-reference" in stale.stderr
+    admin_header = case('# Page\n\n```python\nheaders={"X-API-Key": os.environ["HONUA_ADMIN_PASSWORD"]}\n```\n')
+    assert admin_header.returncode == 1 and "sends HONUA_ADMIN_PASSWORD over HTTP" in admin_header.stderr
+    empty_grants = case('# Page\n\n```json\n{"name": "viewer", "permissions": []}\n```\n')
+    assert empty_grants.returncode == 1 and "no permissions" in empty_grants.stderr
+    existing_snippet = '# Page\n\n```json\n{"permissions": []}\n```\n'
+    unchanged_page = case(existing_snippet, base_markdown=existing_snippet, path="docs/guides/other.md")
+    assert unchanged_page.returncode == 1 and "docs/guides/other.md:4" in unchanged_page.stderr
+    prose_only = case("# Page\n\nSend the admin password in `X-API-Key` (`HONUA_ADMIN_PASSWORD`).\n")
+    assert prose_only.returncode == 0, prose_only.stderr
+    scoped = case('# Page\n\n```json\n{"name": "viewer", "permissions": ["read:parcels/*"]}\n```\n')
+    assert scoped.returncode == 0, scoped.stderr
     print("documentation example surface gate tests passed")
     return 0
 

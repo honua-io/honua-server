@@ -38,8 +38,6 @@ internal static class ConfigurationValidationService
         ValidateDeploymentDependencies(configuration, deploymentMode, errors);
 
         // Check feature flags and log their status
-        LogFeatureStatus(configuration, logger, "HONUA_OBSERVABILITY", "Observability");
-        LogFeatureStatus(configuration, logger, "HONUA_OPENTELEMETRY", "OpenTelemetry tracing");
         LogFeatureStatus(configuration, logger, "HONUA_SKIP_MIGRATIONS", "Skip migrations");
 
         // Experimental feature gates (audit PA-096/PA-103/PA-116/PA-145/PA-001/PA-181/PA-182).

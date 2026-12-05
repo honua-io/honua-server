@@ -88,7 +88,7 @@ public sealed class ConfigurationBindingRoundTripTests
     {
         var configuration = BuildConfiguration(
             ("Limits:Validation:MaxVertices", "321"),
-            ("Limits:Imports:BatchSize", "42"),
+            ("Limits:Imports:MaxImportSize", "104857600"),
             ("TileOptions:TilesetLifecycle:roads:TtlSeconds", "120"));
         var services = new ServiceCollection();
         services.AddOptions<LimitsOptions>()
@@ -101,7 +101,7 @@ public sealed class ConfigurationBindingRoundTripTests
         var tiles = provider.GetRequiredService<IOptions<TileOptions>>().Value;
 
         Assert.Equal(321, limits.Validation.MaxVertices);
-        Assert.Equal(42, limits.Imports.BatchSize);
+        Assert.Equal(104_857_600, limits.Imports.MaxImportSize);
         Assert.NotNull(tiles.TilesetLifecycle);
         Assert.Equal(120, tiles.TilesetLifecycle["roads"].TtlSeconds);
     }

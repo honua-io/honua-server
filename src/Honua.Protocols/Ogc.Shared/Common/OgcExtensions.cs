@@ -44,25 +44,23 @@ public static class OgcExtensions
         SimpleGeoJsonGeometry? geometry,
         ImmutableArray<Link>? links)
     {
-        // Per RFC 7946, feature id can be a number or string.
-        // Preserve the original type for round-trip fidelity.
-        object? id = featureBase.Id switch
-        {
-            long longId => longId,
-            int intId => (long)intId,
-            string strId => strId,
-            _ => null
-        };
-
         return new()
         {
             Type = "Feature",
-            Id = id,
+            Id = NormalizeFeatureId(featureBase.Id),
             Properties = properties,
             Geometry = geometry,
             Links = links
         };
     }
+
+    internal static object? NormalizeFeatureId(object? value) => value switch
+    {
+        long longId => longId,
+        int intId => (long)intId,
+        string strId => strId,
+        _ => null
+    };
 
     public static GeoJsonFeatureBase ToGeoJsonFeatureBase(this GeoJsonFeature ogcFeature)
     {

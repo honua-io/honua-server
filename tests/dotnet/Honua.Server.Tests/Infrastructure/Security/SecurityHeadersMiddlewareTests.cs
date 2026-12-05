@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Infrastructure.Middleware;
+using Honua.TestKit;
+using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -34,7 +36,7 @@ public class SecurityHeadersMiddlewareTests
         await middleware.InvokeAsync(context);
 
         // Assert
-        Assert.Equal("max-age=63072000; includeSubDomains; preload", context.Response.Headers["Strict-Transport-Security"]);
+        Assert.Equal("max-age=63072000; includeSubDomains", context.Response.Headers["Strict-Transport-Security"]);
         Assert.Equal("DENY", context.Response.Headers["X-Frame-Options"]);
         Assert.Equal("nosniff", context.Response.Headers["X-Content-Type-Options"]);
         Assert.Equal("strict-origin-when-cross-origin", context.Response.Headers["Referrer-Policy"]);
@@ -285,6 +287,24 @@ public class SecurityHeadersMiddlewareTests
         Assert.Contains(_logger.Entries, entry =>
             entry.Level == LogLevel.Warning &&
             entry.Message.Contains("'unsafe-eval'", StringComparison.Ordinal));
+    }
+
+    [UnitTest]
+    public async Task InvokeAsync_ShippedProductionSettings_OmitsPreloadDirective()
+    {
+        var configuration = new ConfigurationBuilder()
+            .SetBasePath(RepositoryPaths.Resolve("src", "Honua.Server"))
+            .AddJsonFile("appsettings.json")
+            .AddJsonFile("appsettings.Production.json")
+            .Build();
+        var shipped = configuration.GetSection(SecurityHeadersOptions.SectionName).Get<SecurityHeadersOptions>()
+            ?? new SecurityHeadersOptions();
+        var middleware = CreateMiddleware(Options.Create(shipped));
+        var context = CreateHttpContext();
+
+        await middleware.InvokeAsync(context);
+
+        Assert.DoesNotContain("preload", context.Response.Headers["Strict-Transport-Security"].ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
