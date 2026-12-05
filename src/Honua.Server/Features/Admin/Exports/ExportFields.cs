@@ -24,6 +24,10 @@ internal sealed record ExportFields
 
     public required string IdentityField { get; init; }
 
+    public bool PreserveDeclaredObjectId { get; init; }
+
+    public bool WriteObjectIdAsText { get; init; }
+
     public bool UsesObjectIdIdentity => string.Equals(IdentityField, ObjectIdField, StringComparison.OrdinalIgnoreCase);
 
     public required bool Stable { get; init; }
@@ -73,6 +77,12 @@ internal sealed record ExportFields
             ParquetFields = parquetFields,
             ObjectIdField = objectIdField,
             IdentityField = identityField,
+            PreserveDeclaredObjectId = visible.Any(field =>
+                string.Equals(field.Name, FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase) &&
+                (field.Type == MetadataV2FieldType.String ||
+                    !string.Equals(objectIdField, FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase))),
+            WriteObjectIdAsText = string.Equals(identityField, objectIdField, StringComparison.OrdinalIgnoreCase) ||
+                resource.FindPrimaryIdField()?.Type == MetadataV2FieldType.String,
             Stable = identity.Stable
         };
     }

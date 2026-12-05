@@ -54,7 +54,24 @@ public sealed class ExportFeatureCaptureTests
     [InlineData(9007199254740993L, "9007199254740993")]
     public void ResolveTextObjectIdValue_CanonicalId_PreservesTheExactInteger(long id, string expected)
     {
-        var feature = Feature("111") with { Id = id };
+        var feature = Feature("111") with
+        {
+            Id = id,
+            Attributes = ImmutableDictionary<string, object?>.Empty.Add("objectid", id)
+        };
+
+        GeoParquetFeatureWriter.ResolveTextObjectIdValue(feature, "objectid").Should().Be(expected);
+    }
+
+    [UnitTheory]
+    [InlineData(null, "")]
+    [InlineData("parcel-007", "parcel-007")]
+    public void ResolveTextObjectIdValue_DeclaredText_PreservesTheAttribute(string? attribute, string expected)
+    {
+        var feature = Feature("111") with
+        {
+            Attributes = ImmutableDictionary<string, object?>.Empty.Add("objectid", attribute)
+        };
 
         GeoParquetFeatureWriter.ResolveTextObjectIdValue(feature, "objectid").Should().Be(expected);
     }

@@ -39,6 +39,8 @@ public readonly record struct FeatureQuery
 
     public string? TileTextObjectIdField { get; init; }
 
+    public bool PreserveDeclaredObjectId { get; init; }
+
     public SpatialFilter? SpatialFilter { get; init; }
 
     public MetadataV2GeometryType? GeometryType { get; init; }

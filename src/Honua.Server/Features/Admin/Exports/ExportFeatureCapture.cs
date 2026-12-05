@@ -102,7 +102,7 @@ internal sealed class ExportFeatureCapture
             Features, resource, new GeoParquetStreamEncodingOptions
             {
                 ObjectIdFieldName = fields.ObjectIdField,
-                WriteObjectIdAsText = fields.UsesObjectIdIdentity,
+                WriteObjectIdAsText = fields.WriteObjectIdAsText,
                 ReturnGeometry = true,
                 OutputSrid = SpatialReference.WGS84.Wkid,
                 GeometryLimits = limits.Geometry,
@@ -121,6 +121,7 @@ internal sealed class ExportFeatureCapture
     private static FeatureQuery PageQuery(ExportFields fields, int offset) => new()
     {
         EnforcedMaskedFields = fields.Hidden,
+        PreserveDeclaredObjectId = fields.PreserveDeclaredObjectId,
         OutputSrid = SpatialReference.WGS84.Wkid,
         OrderBy = [new OrderByClause { Field = fields.ObjectIdField }],
         Offset = offset,

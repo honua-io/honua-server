@@ -491,7 +491,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             query,
             new FeatureReadOpenOptions(FeatureReadPagingMode.ProbeNextPage, FeatureReadPlanMode.AllowSerial),
             cancellationToken).ConfigureAwait(false);
-        using var rows = await ReadFeatureRowsAsync(session, cancellationToken).ConfigureAwait(false);
+        using var rows = await ReadFeatureRowsAsync(session, query, cancellationToken).ConfigureAwait(false);
         if (rows.Count == 0)
         {
             return PagedQueryResult<Feature>.Empty();
@@ -568,12 +568,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                 FeatureReadPlanMode.AllowSerial,
                 BorrowedConnection: borrowedConnection),
             cancellationToken).ConfigureAwait(false);
-        using var rows = await ReadFeatureRowsAsync(session, cancellationToken).ConfigureAwait(false);
+        using var rows = await ReadFeatureRowsAsync(session, query, cancellationToken).ConfigureAwait(false);
         return rows.ToImmutable(rows.Count);
     }
 
     private async Task<PooledFeatureBuffer> ReadFeatureRowsAsync(
         FeatureReadSession session,
+        FeatureQuery query,
         CancellationToken cancellationToken)
     {
         var rows = new PooledFeatureBuffer();
@@ -585,7 +586,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                 NativeAttributes = session.NativeAttributes,
                 AttributesReader = new FeatureAttributeReadContext(),
                 DistanceOrdinal = ResolveDistanceOrdinal(reader, session.NativeAttributes),
-                IsDistinctRow = session.ReadsDistinctRows
+                IsDistinctRow = session.ReadsDistinctRows,
+                PreserveDeclaredObjectId = query.PreserveDeclaredObjectId
             };
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
@@ -706,7 +708,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             fields,
             useMapping: true,
             sql.AddParameter,
-            query.Distinct || !string.IsNullOrWhiteSpace(_mapping.AttributesColumn) ? _primaryKeyColumn : null);
+            !query.PreserveDeclaredObjectId && (query.Distinct || _mapping.StoresAttributesAsDocument)
+                ? _primaryKeyColumn
+                : _documentStorePrimaryIdName is not null ? _primaryKeyColumn : null);
     }
 
     private string BuildAttributesJsonbExpression(
@@ -1747,6 +1751,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         // A distinct row aggregates many features: it has no key of its own, only the values it projects.
         public bool IsDistinctRow { get; init; }
+        public bool PreserveDeclaredObjectId { get; init; }
     }
 
     private Feature ReadFeature(NpgsqlDataReader reader, MappedFeatureRowContext context)
@@ -1763,7 +1768,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             }
 
             context.NativeAttributes?.ReadInto(reader, attributesDictionary);
-            if (_injectObjectId)
+            if (_injectObjectId && !context.PreserveDeclaredObjectId)
             {
                 attributesDictionary[FieldNames.ObjectId] = id;
             }

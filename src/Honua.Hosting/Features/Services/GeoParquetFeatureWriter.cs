@@ -711,11 +711,9 @@ public static partial class GeoParquetFeatureWriter
     }
 
     public static string ResolveTextObjectIdValue(Feature feature, string objectIdFieldName)
-        => string.Equals(objectIdFieldName, FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase)
-            ? feature.Id.ToString(CultureInfo.InvariantCulture)
-            : feature.Attributes.TryGetValue(objectIdFieldName, out var attribute)
-                ? Convert.ToString(attribute, CultureInfo.InvariantCulture) ?? string.Empty
-                : string.Empty;
+        => feature.Attributes.TryGetValue(objectIdFieldName, out var attribute)
+            ? Convert.ToString(attribute, CultureInfo.InvariantCulture) ?? string.Empty
+            : string.Empty;
 
     private static Int64Array BuildObjectIdArray(ImmutableArray<Feature> features, string objectIdFieldName)
     {

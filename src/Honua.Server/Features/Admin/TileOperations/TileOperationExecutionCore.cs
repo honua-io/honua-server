@@ -784,6 +784,7 @@ internal sealed partial class TileOperationExecutionCore
             {
                 EnforcedMaskedFields = inputs.MaskedFields,
                 EnforcedSqlFilter = inputs.Filter,
+                PreserveDeclaredObjectId = inputs.PreserveDeclaredObjectId,
                 TileTextObjectIdField = inputs.TextObjectIdField
             };
         var tileLimits = inputs?.Limits ?? _tileLimits;
@@ -1289,6 +1290,7 @@ internal sealed partial class TileOperationExecutionCore
         public SqlFragment? Filter { get; init; }
         public double[]? CapturedBounds { get; init; }
         public string? TextObjectIdField { get; init; }
+        public bool PreserveDeclaredObjectId { get; init; }
     }
 
     private sealed record PMTilesBuildResult

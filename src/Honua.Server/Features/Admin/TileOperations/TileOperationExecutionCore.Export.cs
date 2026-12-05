@@ -120,7 +120,8 @@ internal sealed partial class TileOperationExecutionCore
         var inputs = new PMTilesBuildInputs(extensions, [.. context.Fields.Hidden, .. capture.UndeclaredAttributes], UnbudgetedTileLimits())
         {
             CapturedBounds = capture.Bounds,
-            TextObjectIdField = context.Fields.UsesObjectIdIdentity
+            PreserveDeclaredObjectId = context.Fields.PreserveDeclaredObjectId,
+            TextObjectIdField = context.Fields.WriteObjectIdAsText
                 ? context.Fields.ObjectIdField
                 : null
         };

@@ -168,17 +168,83 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
     [InlineData("parcel_id", "parcel_id")]
     public async Task Export_CanonicalServiceId_WritesTextObjectIdentity(string? requested, string expected)
     {
-        const string serviceId = "svc-test-feature";
         if (expected == "parcel_id")
         {
-            _fixture.UpdateV2ResourceSchemaField(WebAppFixture.TestLayerId, new MetadataV2Field
-            {
-                Name = expected,
-                Type = MetadataV2FieldType.BigInteger,
-                SemanticRoles = ["id.primary"]
-            });
+            ConfigurePrimaryField(expected, MetadataV2FieldType.BigInteger);
+            await SetDeclaredObjectIdsAsync("objectid + 100");
         }
 
+        try
+        {
+            var (descriptor, parquet, archive) = await PublishCanonicalAsync(requested);
+            descriptor.Identity.Field.Should().Be(expected);
+            var tile = MvtTileDecoder.Decode(ReadOnlyTile(archive));
+            var features = tile.Layer("layer").Features;
+            var tileIds = features
+                .Select(feature => feature.Attributes[descriptor.Identity.PmtilesProperty].Should().BeOfType<string>().Which)
+                .ToArray();
+            var parquetIds = await ReadParquetIdentitiesAsync(parquet, descriptor.Identity.GeoparquetColumn);
+
+            tileIds.Should().NotBeEmpty().And.OnlyHaveUniqueItems().And.BeSubsetOf(parquetIds);
+            parquetIds.Should().HaveCount(checked((int)descriptor.Capture.FeatureCount)).And.OnlyHaveUniqueItems();
+
+            if (expected == "parcel_id")
+            {
+                features.Select(feature => feature.Attributes["objectid"].Should().BeOfType<ulong>().Which)
+                    .Should().BeEquivalentTo(tileIds.Select(id => ulong.Parse(id, System.Globalization.CultureInfo.InvariantCulture) + 100));
+            }
+        }
+        finally
+        {
+            if (expected == "parcel_id")
+            {
+                await SetDeclaredObjectIdsAsync("objectid");
+            }
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/exports")]
+    public async Task Export_DeclaredTextObjectId_PreservesTheStableAttribute()
+    {
+        ConfigurePrimaryField("objectid", MetadataV2FieldType.String);
+        await SetDeclaredObjectIdsAsync("'parcel-' || objectid");
+        try
+        {
+            var (descriptor, parquet, archive) = await PublishCanonicalAsync("OBJECTID");
+            descriptor.Identity.Field.Should().Be("objectid");
+            descriptor.Identity.Stable.Should().BeTrue();
+
+            var parquetIds = await ReadParquetIdentitiesAsync(parquet, "objectid");
+            parquetIds.Should().BeEquivalentTo("parcel-1", "parcel-2", "parcel-3", "parcel-4", "parcel-5");
+            var tile = MvtTileDecoder.Decode(ReadOnlyTile(archive));
+            tile.Layer("layer").Features.Select(feature => feature.Attributes["objectid"])
+                .Should().BeEquivalentTo("parcel-1", "parcel-2", "parcel-4", "parcel-5");
+        }
+        finally
+        {
+            await SetDeclaredObjectIdsAsync("objectid");
+        }
+    }
+
+    private void ConfigurePrimaryField(string name, MetadataV2FieldType type)
+        => _fixture.UpdateV2ResourceSchemaField(WebAppFixture.TestLayerId, new MetadataV2Field
+        {
+            Name = name,
+            Type = type,
+            SemanticRoles = ["id.primary"]
+        });
+
+    private Task SetDeclaredObjectIdsAsync(string expression)
+        => _fixture.Postgres.ExecuteAsync($$"""
+            UPDATE "{{_fixture.CurrentSchema}}".features
+            SET attributes = attributes || jsonb_build_object('objectid', {{expression}})
+            WHERE layer_id = 0 AND objectid BETWEEN 1 AND 5;
+            """);
+
+    private async Task<(ExportVersion Descriptor, byte[] Parquet, byte[] Archive)> PublishCanonicalAsync(string? requested)
+    {
+        const string serviceId = "svc-test-feature";
         var (status, json) = await RunAsync(new
         {
             source = new { kind = "layer", serviceId, layerId = WebAppFixture.TestLayerId },
@@ -193,17 +259,9 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
             new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
         var descriptor = await ReadCollectionAsync(published.CollectionKey);
         descriptor.SourceLayer.Service.Should().Be(serviceId);
-        descriptor.Identity.Field.Should().Be(expected);
-        var parquet = await ReadBytesAsync(ArtifactKey(published, descriptor.Artifacts.Geoparquet.Href));
-        var archive = await ReadBytesAsync(ArtifactKey(published, descriptor.Artifacts.Pmtiles.Href));
-
-        var parquetIds = await ReadParquetIdentitiesAsync(parquet, descriptor.Identity.GeoparquetColumn);
-        var tile = MvtTileDecoder.Decode(ReadOnlyTile(archive));
-        var tileIds = tile.Layer("layer").Features
-            .Select(feature => feature.Attributes[descriptor.Identity.PmtilesProperty].Should().BeOfType<string>().Which)
-            .ToArray();
-        tileIds.Should().NotBeEmpty().And.OnlyHaveUniqueItems().And.BeSubsetOf(parquetIds);
-        parquetIds.Should().HaveCount(checked((int)descriptor.Capture.FeatureCount)).And.OnlyHaveUniqueItems();
+        return (descriptor,
+            await ReadBytesAsync(ArtifactKey(published, descriptor.Artifacts.Geoparquet.Href)),
+            await ReadBytesAsync(ArtifactKey(published, descriptor.Artifacts.Pmtiles.Href)));
     }
 
     private static async Task<IReadOnlyList<string>> ReadParquetIdentitiesAsync(byte[] parquet, string field)
