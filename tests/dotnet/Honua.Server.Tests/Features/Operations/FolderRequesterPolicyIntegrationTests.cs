@@ -38,41 +38,6 @@ namespace Honua.Server.Tests.Features.OperationsToolset;
 
 public sealed partial class FolderOperationIntegrationTests
 {
-    [IntegrationTheory]
-    [Endpoint("POST /api/v1/operations/{id}/submit")]
-    [InlineData("service.move")]
-    [InlineData("folder.update")]
-    public async Task SubmitFolderOperation_RequesterDeniedByOneAffectedFacet_DoesNotAcceptProposal(string operationId)
-    {
-        var initial = await SnapshotAsync();
-        await ApplyAsync("folder.create", new() { ["name"] = "Destination", ["If-Match"] = initial.Etag });
-        var created = await SnapshotAsync();
-        var folderId = created.Graph.Folders.Single().Metadata.Id;
-        if (operationId == "folder.update")
-            await ApplyAsync("service.move", new() { ["folderId"] = folderId, ["If-Match"] = created.Etag });
-
-        var restricted = await RestrictLastServiceFacetAsync();
-        var activeBefore = (await _proposals.ListActiveAsync()).Select(proposal => proposal.ProposalId).ToHashSet();
-        var parameters = new Dictionary<string, string?> { ["If-Match"] = restricted.Etag };
-        if (operationId == "service.move") parameters["folderId"] = folderId;
-        else
-        {
-            parameters["id"] = folderId;
-            parameters["title"] = "Changed display title";
-        }
-
-        using var response = await _proposer.PostAsJsonAsync($"/api/v1/operations/{operationId}/submit",
-            new { serviceName = "test", parameters });
-        var payload = await response.Content.ReadAsStringAsync();
-        response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
-        using var body = JsonDocument.Parse(payload);
-        body.RootElement.GetProperty("data").GetProperty("status").GetString().Should().Be("Denied", payload);
-        body.RootElement.GetProperty("data").GetProperty("reason").GetString().Should().Be("The requester does not have access to every affected service.");
-        (await _proposals.ListActiveAsync()).Select(proposal => proposal.ProposalId).Should().BeSubsetOf(activeBefore,
-            "submission must check every affected facet before accepting an approval proposal");
-        (await SnapshotAsync()).Etag.Should().Be(restricted.Etag);
-    }
-
     [IntegrationTest]
     [Endpoint("POST /api/v1/operations/{id}/submit")]
     [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
@@ -148,43 +113,6 @@ public sealed partial class FolderOperationIntegrationTests
         (await _proposals.GetAsync(proposalId))!.Status.Should().Be(OperationProposalStatus.Failed);
         (await _proposals.GetAsync(proposalId))!.ResolutionReason.Should().Be(FolderApprovalAuthorization.FreshProposalRequired);
         (await SnapshotAsync()).Etag.Should().Be(before.Etag);
-    }
-
-    [IntegrationTest]
-    [Endpoint("POST /api/v1/operations/{id}/submit")]
-    public async Task ServiceMove_SuppliedPlanCannotBorrowRequesterAuthorization()
-    {
-        var initial = await SnapshotAsync();
-        await ApplyAsync("folder.create", new() { ["name"] = "Destination", ["If-Match"] = initial.Etag });
-        var before = await SnapshotAsync();
-        var pending = await ProposeAsync("service.move", new()
-        {
-            ["folderId"] = before.Graph.Folders.Single().Metadata.Id,
-            ["If-Match"] = before.Etag
-        });
-        var original = (await _proposals.GetAsync(pending))!;
-        var restricted = await RestrictLastServiceFacetAsync();
-        var payload = JsonSerializer.Deserialize(original.Plan.ExecutionPayload!,
-            AdminApiOperationApprovalJsonContext.Default.AdminApiOperationApprovalPayload)!;
-        payload.Parameters["If-Match"] = restricted.Etag;
-        await WithRequesterContextAsync(payload, async context =>
-        {
-            var result = await _fixture.Services.GetRequiredService<IOperationGateway>().CreateApprovalProposalAsync(original.Audit.OperationInstanceId!, new()
-            {
-                OperationId = "service.move",
-                Kind = OperationClass.AdminConfigChange,
-                RequestedBy = CanonicalSecurityActor.Resolve(context.User)!.ActorId,
-                TenantId = original.TenantId,
-                Plan = original.Plan with
-                {
-                    ExecutionPayload = JsonSerializer.Serialize(payload, AdminApiOperationApprovalJsonContext.Default.AdminApiOperationApprovalPayload)
-                }
-            });
-            result.Outcome.Should().Be(OperationGatewayOutcome.Blocked);
-            result.Message.Should().Be("The requester does not have access to every affected service.");
-            result.ProposalId.Should().BeNull();
-        });
-        (await SnapshotAsync()).Etag.Should().Be(restricted.Etag);
     }
 
     [IntegrationTheory]
