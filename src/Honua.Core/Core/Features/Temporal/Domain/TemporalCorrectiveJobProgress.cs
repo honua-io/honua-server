@@ -2,12 +2,15 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Temporal.Abstractions;
 
 namespace Honua.Core.Features.Temporal.Domain;
 
 // Cancellation is rejected because the in-process work cannot be stopped once it has started.
-public sealed record TemporalCorrectiveJobProgress : IOperationProgress
+public sealed record TemporalCorrectiveJobProgress : IOperationProgress, ITenantOwnedProgress
 {
+    public string? TenantId { get; init; }
+
     public required string OperationId { get; init; }
 
     public required OperationStatus Status { get; init; }
@@ -34,14 +37,15 @@ public sealed record TemporalCorrectiveJobProgress : IOperationProgress
 
     OperationType IOperationProgress.Type => OperationType.TemporalCorrective;
 
-    public static TemporalCorrectiveJobProgress CreateQueued(string jobId, string operationName, string serviceId, int layerId)
+    public static TemporalCorrectiveJobProgress CreateQueued(string jobId, TemporalCorrectiveJob job)
         => new()
         {
             OperationId = jobId,
             Status = OperationStatus.Queued,
-            OperationName = operationName,
-            ServiceId = serviceId,
-            LayerId = layerId,
+            OperationName = job.OperationName,
+            ServiceId = job.ServiceId,
+            LayerId = job.LayerId,
+            TenantId = job.TenantId,
             StartedAt = DateTimeOffset.UtcNow,
             CurrentPhase = "Queued"
         };

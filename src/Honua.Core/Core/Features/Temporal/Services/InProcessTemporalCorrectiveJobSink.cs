@@ -29,17 +29,16 @@ public sealed partial class InProcessTemporalCorrectiveJobSink : ITemporalCorrec
     }
 
     public async Task<(string JobId, string Status)> SubmitAsync(
-        string operationName,
-        string serviceId,
-        int layerId,
-        Func<CancellationToken, Task> work,
+        TemporalCorrectiveJob job,
         CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(operationName);
-        ArgumentNullException.ThrowIfNull(work);
+        ArgumentNullException.ThrowIfNull(job);
+        ArgumentException.ThrowIfNullOrWhiteSpace(job.OperationName);
+        ArgumentNullException.ThrowIfNull(job.Work);
 
+        var (operationName, serviceId, layerId, work) = job;
         var jobId = $"temporal-{Guid.NewGuid():N}";
-        var queued = TemporalCorrectiveJobProgress.CreateQueued(jobId, operationName, serviceId, layerId);
+        var queued = TemporalCorrectiveJobProgress.CreateQueued(jobId, job);
 
         if (_progressStore is not null)
         {
