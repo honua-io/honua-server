@@ -58,31 +58,34 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
                 throw new InvalidOperationException("The scoped planner batch did not return raw point results.");
             }
 
-            await AddRawPointsAsync(scoped, features, cancellationToken).ConfigureAwait(false);
+            await AddRawPointsAsync(sql, scoped, features, cancellationToken).ConfigureAwait(false);
             return features;
         }
 
         var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_raw_points");
         await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
-        await AddRawPointsAsync(ownedReader.Reader, features, cancellationToken).ConfigureAwait(false);
+        await AddRawPointsAsync(sql, ownedReader.Reader, features, cancellationToken).ConfigureAwait(false);
         return features;
     }
 
     private async Task AddRawPointsAsync(
-        NpgsqlDataReader reader, List<RawGeoServicesFeature> features, CancellationToken cancellationToken)
+        SqlBuilder sql, NpgsqlDataReader reader, List<RawGeoServicesFeature> features, CancellationToken cancellationToken)
     {
+        var native = BindNativeAttributeDecoder(sql, reader);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            features.Add(ReadRawPoint(reader));
+            features.Add(ReadRawPoint(reader, native));
         }
     }
 
     private SqlBuilder BuildRawPointSelect(FeatureQuery query, bool probeLimit)
     {
         var sql = new SqlBuilder();
+        // Five fixed columns leave room for at most 1659 additional result columns.
+        var native = query.PreferNativePointAttributes ? BuildNativeAttributesProjection(query, sql, maxNativeFields: 1659) : null;
         var attributesSelect = query.ExcludeAttributes
             ? "NULL::text"
-            : $"({BuildAttributesJsonbExpression(query, sql)})::text";
+            : $"({native ?? BuildAttributesJsonbExpression(query, sql)})::text";
         var publicIdSelect = BuildRawPointPublicIdSelect(query, sql);
         var geometryExpression = BuildGeometryExpression(query);
         var xSelect = _geometryColumn == null
@@ -97,7 +100,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
                    {publicIdSelect} AS public_id,
                    {attributesSelect} AS attributes,
                    {xSelect} AS x,
-                   {ySelect} AS y
+                   {ySelect} AS y{BuildNativeAttributeSelect(sql)}
             """);
 
         if (query.Limit.HasValue || query.Offset.HasValue || IsNearestNeighborQuery(query))
@@ -140,13 +143,21 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         return $"to_jsonb({ResolveColumnExpression(name, sql)})::text";
     }
 
-    private RawGeoServicesFeature ReadRawPoint(NpgsqlDataReader reader)
+    private RawGeoServicesFeature ReadRawPoint(NpgsqlDataReader reader, NativeAttributeDecoder? native)
     {
         var id = ReadKey(reader);
         var publicIdJson = reader.IsDBNull(1) ? null : reader.GetString(1);
-        var attributesJson = reader.IsDBNull(2) ? null : reader.GetString(2);
+        var attributesJson = native?.HasJsonFallback == false || reader.IsDBNull(2) ? null : reader.GetString(2);
         double? x = reader.IsDBNull(3) ? null : reader.GetDouble(3);
         double? y = reader.IsDBNull(4) ? null : reader.GetDouble(4);
-        return RawGeoServicesFeature.Create(id, publicIdJson, attributesJson, x, y);
+        var feature = RawGeoServicesFeature.Create(id, publicIdJson, attributesJson, x, y);
+        if (native is null)
+        {
+            return feature;
+        }
+
+        var attributes = new Dictionary<string, object?>(reader.FieldCount - native.FirstOrdinal, StringComparer.OrdinalIgnoreCase);
+        native.ReadInto(reader, attributes);
+        return feature with { NativeAttributes = attributes };
     }
 }

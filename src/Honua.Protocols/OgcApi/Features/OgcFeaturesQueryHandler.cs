@@ -341,7 +341,8 @@ internal sealed partial class OgcFeaturesQueryHandler(
             if (canUseRawPointGeoJsonFastPath &&
                 featureReader is IPagedRawGeoServicesFeatureStore rawPointFeatureStore)
             {
-                pagedRawPointResult = await rawPointFeatureStore.QueryGeoServicesRawPointPageAsync(layerId, query, cancellationToken);
+                pagedRawPointResult = await rawPointFeatureStore.QueryGeoServicesRawPointPageAsync(
+                    layerId, query with { PreferNativePointAttributes = true }, cancellationToken);
             }
             else if (canUseRawGeoJsonFastPath &&
                 featureReader is IPagedRawGeoJsonFeatureStore rawGeoJsonFeatureStore)
@@ -375,21 +376,6 @@ internal sealed partial class OgcFeaturesQueryHandler(
             else if (omitExactNumberMatched && featureReader is IPagedFeatureReader pagedFeatureReader)
             {
                 pagedFeatureResult = await pagedFeatureReader.QueryPageAsync(layerId, query, cancellationToken);
-                features = pagedFeatureResult.Value.Items
-                    .Select(feature =>
-                    {
-                        ImmutableArray<Link>? links = linkTemplate?.Build(
-                            OgcFeatureIdentifierResolver.FormatPublicId(feature, resource));
-                        return ToOgcFeature(
-                            feature,
-                            resource,
-                            outputAxisOrder,
-                            _geometryServices,
-                            projectedProperties,
-                            links,
-                            featureSchema ??= new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false));
-                    })
-                    .ToArray();
             }
             else if (useNativeGeoJson && featureReader is IGeoJsonFeatureStore geoJsonFeatureStore)
             {
@@ -413,19 +399,23 @@ internal sealed partial class OgcFeaturesQueryHandler(
             else
             {
                 featureResult = await featureReader.QueryAsync(layerId, query, cancellationToken);
-                if (!CanUseDirectFeatureWrite(outputFormat, linkTemplate))
+            }
+
+            var featureItems = pagedFeatureResult?.Items ?? featureResult?.Items;
+            var directFeatureWrite = featureItems.HasValue &&
+                (featureResult.HasValue || resource.ReadGeometryType() == MetadataV2GeometryType.Point) &&
+                CanUseDirectFeatureWrite(outputFormat, linkTemplate);
+            if (featureItems.HasValue && !directFeatureWrite)
+            {
+                features = MaterializeDirectFallbackFeatures(featureItems.Value, new DirectFeaturePayloadContext
                 {
-                    var fallbackCtx = new DirectFeaturePayloadContext
-                    {
-                        Resource = resource,
-                        AxisOrder = outputAxisOrder,
-                        GeometryServices = _geometryServices,
-                        ProjectedProperties = projectedProperties,
-                        LinkTemplate = linkTemplate,
-                        Schema = new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false)
-                    };
-                    features = MaterializeDirectFallbackFeatures(featureResult.Value.Items, fallbackCtx);
-                }
+                    Resource = resource,
+                    AxisOrder = outputAxisOrder,
+                    GeometryServices = _geometryServices,
+                    ProjectedProperties = projectedProperties,
+                    LinkTemplate = linkTemplate,
+                    Schema = new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false)
+                });
             }
             stopwatch.Stop();
             var queryTotalCount = pagedRawPointResult?.TotalCount
@@ -441,8 +431,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                                       ?? encodedResult?.HasMoreResults
                                       ?? featureResult?.HasMoreResults
                                       ?? false;
-            var directFeatureWrite = featureResult.HasValue && CanUseDirectFeatureWrite(outputFormat, linkTemplate);
-            var numberReturned = pagedRawPointResult?.Items.Length ?? pagedRawResult?.Items.Length ?? gmlResult?.Items.Length ?? (directFeatureWrite ? featureResult!.Value.Items.Length : features.Length);
+            var numberReturned = pagedRawPointResult?.Items.Length ?? pagedRawResult?.Items.Length ?? gmlResult?.Items.Length ?? featureItems?.Length ?? features.Length;
             if (gmlResult.HasValue)
             {
                 queryTotalCount = gmlResult.Value.TotalCount;
@@ -496,9 +485,9 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 return await CreateRawCollectionResultAsync(context, payload, cacheTarget);
             }
 
-            if (featureResult.HasValue && CanUseDirectFeatureWrite(outputFormat, linkTemplate))
+            if (directFeatureWrite)
             {
-                var payload = CreateDirectFeatureCollectionPayload(featureResult.Value.Items, new() { Resource = resource, AxisOrder = outputAxisOrder, GeometryServices = _geometryServices, ProjectedProperties = projectedProperties, Links = links, NumberMatched = queryTotalCount });
+                var payload = CreateDirectFeatureCollectionPayload(featureItems!.Value, new() { Resource = resource, AxisOrder = outputAxisOrder, GeometryServices = _geometryServices, ProjectedProperties = projectedProperties, Links = links, NumberMatched = queryTotalCount });
                 return await CreateRawCollectionResultAsync(context, payload, cacheTarget);
             }
 
@@ -1231,10 +1220,18 @@ internal sealed partial class OgcFeaturesQueryHandler(
         long objectId,
         string? publicIdJson,
         JsonElement? propertiesElement,
-        string? publicIdPropertyName)
+        string? publicIdPropertyName,
+        IReadOnlyDictionary<string, object?>? nativeAttributes = null)
     {
         if (TryWriteRawJsonId(writer, publicIdJson))
         {
+            return;
+        }
+
+        if (publicIdPropertyName is not null && nativeAttributes is not null &&
+            nativeAttributes.TryGetValue(publicIdPropertyName, out var id) && id is string or long or bool)
+        {
+            WriteDirectValue(writer, id);
             return;
         }
 
@@ -1311,10 +1308,11 @@ internal sealed partial class OgcFeaturesQueryHandler(
     private static void WriteSchemaProperties(
         Utf8JsonWriter writer,
         JsonElement? propertiesElement,
-        SchemaPropertyWriter schema)
+        SchemaPropertyWriter schema,
+        IReadOnlyDictionary<string, object?>? nativeAttributes = null)
     {
         writer.WriteStartObject();
-        if (!propertiesElement.HasValue || schema.PropertyFields.Length == 0 || schema.Lookup is null)
+        if (schema.PropertyFields.Length == 0 || schema.Lookup is null)
         {
             writer.WriteEndObject();
             return;
@@ -1324,14 +1322,23 @@ internal sealed partial class OgcFeaturesQueryHandler(
         // TryAdd keeps the first occurrence of a duplicate-case property name,
         // matching the original scan's "first match wins" semantics.
         schema.Lookup.Clear();
-        foreach (var candidate in propertiesElement.Value.EnumerateObject())
+        if (propertiesElement.HasValue)
         {
-            schema.Lookup.TryAdd(candidate.Name, candidate.Value);
+            foreach (var candidate in propertiesElement.Value.EnumerateObject())
+            {
+                schema.Lookup.TryAdd(candidate.Name, candidate.Value);
+            }
         }
 
         for (var fieldIndex = 0; fieldIndex < schema.PropertyFields.Length; fieldIndex++)
         {
-            if (schema.Lookup.TryGetValue(schema.PropertyFields[fieldIndex], out var value))
+            var field = schema.PropertyFields[fieldIndex];
+            if (nativeAttributes is not null && nativeAttributes.TryGetValue(field, out var nativeValue))
+            {
+                writer.WritePropertyName(schema.EncodedPropertyFields[fieldIndex]);
+                WriteDirectValue(writer, nativeValue);
+            }
+            else if (schema.Lookup.TryGetValue(field, out var value))
             {
                 writer.WritePropertyName(schema.EncodedPropertyFields[fieldIndex]);
                 value.WriteTo(writer);

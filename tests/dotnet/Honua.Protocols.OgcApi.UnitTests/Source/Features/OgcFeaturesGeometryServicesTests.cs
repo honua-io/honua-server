@@ -220,11 +220,46 @@ public sealed class OgcFeaturesGeometryServicesTests
         fromCw.CoordinatesJson.Should().Be("[[[20.0,10.0],[20.0,15.0],[30.0,15.0],[30.0,10.0],[20.0,10.0]]]");
     }
 
-    private static OgcFeaturesGeometryServices CreateSut()
+    [Theory]
+    [InlineData(AxisOrder.EastNorth, ByteOrder.BigEndian)]
+    [InlineData(AxisOrder.NorthEast, ByteOrder.LittleEndian)]
+    public void TryWriteWkbPoint_MatchesMaterializedRoundingAndAxisOrder(AxisOrder axisOrder, ByteOrder byteOrder)
+    {
+        var sut = CreateSut(new LimitsOptions { Geometry = new GeometryLimits { MaxCoordinatePrecision = 2 } });
+        var wkb = new WKBWriter(byteOrder).Write(new WKTReader().Read("POINT (-1.125 3.375)"));
+        using var bytes = new MemoryStream();
+        using var writer = new Utf8JsonWriter(bytes);
+
+        sut.TryWriteWkbPoint(writer, wkb, axisOrder).Should().BeTrue();
+        writer.Flush();
+
+        var materialized = sut.ConvertWkbToSimpleGeometry(wkb, axisOrder)!;
+        using var expected = JsonDocument.Parse(materialized.CoordinatesJson!);
+        using var actual = JsonDocument.Parse(bytes.ToArray());
+        actual.RootElement.GetProperty("coordinates").EnumerateArray().Select(c => c.GetDouble())
+            .Should().Equal(expected.RootElement.EnumerateArray().Select(c => c.GetDouble()));
+    }
+
+    [Theory]
+    [InlineData("POINT Z (1 2 3)")]
+    [InlineData("POINT M (1 2 3)")]
+    [InlineData("POINT ZM (1 2 3 4)")]
+    [InlineData("LINESTRING (1 2, 3 4)")]
+    public void TryWriteWkbPoint_LeavesOtherGeometriesForMaterialization(string wkt)
+    {
+        var geometry = new WKTReader().Read(wkt);
+        var wkb = new WKBWriter(ByteOrder.LittleEndian, false, true, true).Write(geometry);
+        using var writer = new Utf8JsonWriter(Stream.Null);
+
+        CreateSut().TryWriteWkbPoint(writer, wkb, AxisOrder.EastNorth).Should().BeFalse();
+        writer.BytesPending.Should().Be(0);
+    }
+
+    private static OgcFeaturesGeometryServices CreateSut(LimitsOptions? limits = null)
         => new(
-            new Honua.Infrastructure.Services.GeometryService(Options.Create(new LimitsOptions())),
+            new Honua.Infrastructure.Services.GeometryService(Options.Create(limits ?? new LimitsOptions())),
             new IdentityCoordinateTransformService(),
-            Options.Create(new LimitsOptions()));
+            Options.Create(limits ?? new LimitsOptions()));
 
     private sealed class IdentityCoordinateTransformService : ICoordinateTransformService
     {
