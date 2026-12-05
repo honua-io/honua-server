@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.ControlPlane.Security;
 using FluentAssertions;
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
@@ -84,7 +85,7 @@ public sealed class GdalWorkerJobSubstrateRegistrationTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddGdalWorker(Configuration("Host=localhost;Database=unused"), allowEphemeral: true);
+        services.AddGdalWorker(Configuration("Host=localhost;Database=unused"), ManagedKeyRequirement.AllowEphemeral);
         return services;
     }
 

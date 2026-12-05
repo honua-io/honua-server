@@ -612,13 +612,7 @@ a backup.
 - **Readiness times out** — `docker compose logs honua postgres`. Do not
   switch to the Development environment or disable preflight to get past a
   startup failure; it is telling you something.
-- **`KeyRingCertificatePath` is required** — the key-ring PKCS#12 from step 2 is
-  missing or not readable. Re-run that `openssl` block. It removes
-  `secrets/keyring.pfx` before the export, which is what makes a second run work
-  after Compose has set the file to root, group 1001, mode `0640`. If `rm` is
-  denied, run `sudo chown "$USER" secrets secrets/keyring.pfx` and then the block
-  again. Then `docker compose up` so the root-owned mode `0640` mount is applied
-  before the server starts. Do not grant other-read on the file.
+- **Managed key verification fails** — check the two configured key identifiers, provider endpoint and the permissions of the running workload identity. During recovery, grant access to the original keys and their retained versions before retrying startup. [Set the managed keys](#set-the-managed-keys)
 - **A pull fails** — distinguish an unpublished tag (`not found`), registry
   authorization failure, unsupported image platform, and network/proxy failure.
   These are intended public artifacts; registry credentials do not fix an

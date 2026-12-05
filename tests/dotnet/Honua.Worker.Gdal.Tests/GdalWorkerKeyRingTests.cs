@@ -29,10 +29,10 @@ public sealed class GdalWorkerKeyRingTests(PostgresFixture postgres) : IClassFix
             var sql = await File.ReadAllTextAsync(RepositoryPaths.Resolve("src", "Honua.Server", "Migrations", "148_CreateControlPlaneState.sql"));
             await postgres.ExecuteDdlUnderLockAsync(sql.Replace("$HonuaSchema$", $"\"{schema}\"", StringComparison.Ordinal));
 
-            using var waiting = BuildHost(schema, worker: true, new EphemeralWrappingKey());
+            using var waiting = BuildHost(schema, HostRole.Worker, new EphemeralWrappingKey());
             await Assert.ThrowsAsync<InvalidOperationException>(() => StartKeyRingAsync(waiting));
 
-            using var producer = BuildHost(schema, worker: false, new EphemeralWrappingKey());
+            using var producer = BuildHost(schema, HostRole.Serving, new EphemeralWrappingKey());
             var writer = producer.Services.GetRequiredService<IExecutionJobSecretProtector>();
             var secret = writer.Protect("worker credential");
             var seal = writer.Seal("job digest");
@@ -40,14 +40,14 @@ public sealed class GdalWorkerKeyRingTests(PostgresFixture postgres) : IClassFix
             var before = repository.GetAllElements().Count;
             Assert.True(before > 0);
 
-            using var worker = BuildHost(schema, worker: true, new EphemeralWrappingKey());
+            using var worker = BuildHost(schema, HostRole.Worker, new EphemeralWrappingKey());
             await StartKeyRingAsync(worker);
             var verifier = worker.Services.GetRequiredService<IExecutionJobSecretProtector>();
             Assert.Equal("worker credential", verifier.Unprotect(secret));
             Assert.True(verifier.VerifySeal("job digest", seal));
             Assert.False(verifier.VerifySeal("different job digest", seal));
 
-            using var untrusted = BuildHost(schema, worker: true, new UnavailableWrappingKey());
+            using var untrusted = BuildHost(schema, HostRole.Worker, new UnavailableWrappingKey());
             await Assert.ThrowsAsync<CryptographicException>(() => StartKeyRingAsync(untrusted));
             Assert.Equal(before, repository.GetAllElements().Count);
         }
@@ -60,7 +60,9 @@ public sealed class GdalWorkerKeyRingTests(PostgresFixture postgres) : IClassFix
     private static Task StartKeyRingAsync(IHost host)
         => ActivatorUtilities.CreateInstance<GdalWorkerKeyRingStartup>(host.Services).StartAsync(CancellationToken.None);
 
-    private IHost BuildHost(string schema, bool worker, IManagedWrappingKey key)
+    private enum HostRole { Serving, Worker }
+
+    private IHost BuildHost(string schema, HostRole role, IManagedWrappingKey key)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
@@ -71,7 +73,7 @@ public sealed class GdalWorkerKeyRingTests(PostgresFixture postgres) : IClassFix
             ["Operations:SecretChannel:AwsKmsKeyArn"] = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-4111-8111-111111111111",
             ["Licensing:Mode"] = "Disabled"
         });
-        if (worker)
+        if (role == HostRole.Worker)
         {
             builder.Services.AddGdalWorker(builder.Configuration);
             builder.Services.AddSingleton(_ => new ManagedKeyRingProtection(key));
@@ -89,10 +91,10 @@ public sealed class GdalWorkerKeyRingTests(PostgresFixture postgres) : IClassFix
 
     private sealed class UnavailableWrappingKey : IManagedWrappingKey
     {
-        public Task<byte[]> WrapAsync(byte[] plaintext, string purpose, string? connectionId, CancellationToken cancellationToken)
+        public Task<byte[]> WrapAsync(byte[] plaintext, ManagedKeyContext context, CancellationToken cancellationToken)
             => throw new CryptographicException("Unavailable test wrapping key.");
 
-        public Task<byte[]> UnwrapAsync(byte[] ciphertext, string purpose, string? connectionId, CancellationToken cancellationToken)
+        public Task<byte[]> UnwrapAsync(byte[] ciphertext, ManagedKeyContext context, CancellationToken cancellationToken)
             => throw new CryptographicException("Unavailable test wrapping key.");
     }
 }

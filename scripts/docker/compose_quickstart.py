@@ -275,50 +275,68 @@ KEY_PREFIX = 'Operations__SecretChannel__'
 KEY_MANIFEST = 'managed-keys.json'
 
 
-def managed_key_settings(directory, saved):
-    """Resolve references on the first install and detect accidental replacement on later starts."""
-    env = {**saved, **os.environ}
-    settings, roots = {}, {}
+IMMUTABLE_KEY_SETTINGS = ('KeyRingProvider', 'AwsKmsKeyArn', 'AwsKmsConnectionKeyArn',
+                          'VaultAddress', 'VaultTransitKey', 'VaultTransitConnectionKey', 'VaultTransitMount')
 
-    def setting(name, default='', *, immutable=True):
+
+def aws_wrapping_keys(env, setting, settings):
+    ring, connections = (setting(k) for k in ('AwsKmsKeyArn', 'AwsKmsConnectionKeyArn'))
+    if not all(re.fullmatch(r'arn:aws(?:-[a-z0-9-]+)?:kms:[a-z0-9-]+:[0-9]{12}:key/'
+                            r'(?:[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|mrk-[0-9a-fA-F]{32})', arn)
+               for arn in (ring, connections)):
+        raise ValueError('Use immutable AWS KMS key ARNs for both wrapping keys')
+    role, jwt = (env.get(k) for k in ('AWS_ROLE_ARN', 'AWS_WEB_IDENTITY_TOKEN_FILE'))
+    if bool(role) != bool(jwt) or (jwt and jwt != '/run/honua/identity/token'):
+        raise ValueError('Set AWS_ROLE_ARN with AWS_WEB_IDENTITY_TOKEN_FILE=/run/honua/identity/token')
+    if role:
+        settings.update(AWS_ROLE_ARN=role, AWS_WEB_IDENTITY_TOKEN_FILE=jwt)
+    return ring, connections
+
+
+def vault_wrapping_keys(setting):
+    origin = urlsplit(setting('VaultAddress'))
+    if (origin.scheme != 'https' or not origin.hostname or origin.username is not None or
+            origin.password is not None or origin.path not in ('', '/') or origin.query or origin.fragment):
+        raise ValueError('VaultAddress must be an HTTPS origin')
+    ring, connections = (setting(k) for k in ('VaultTransitKey', 'VaultTransitConnectionKey'))
+    mount = setting('VaultTransitMount', 'transit')
+    auth = setting('VaultAuthMount', 'jwt')
+    if not all(re.fullmatch(r'[a-zA-Z0-9_-]+', k) for k in (ring, connections, mount, auth)):
+        raise ValueError('Use Vault mount and key names containing letters, digits, underscores or hyphens')
+    setting('VaultRole')
+    if setting('VaultJwtFile', '/run/honua/identity/token') != '/run/honua/identity/token':
+        raise ValueError('Mount the projected Vault identity at /run/honua/identity/token')
+    return ring, connections
+
+
+def managed_key_settings(directory, saved):
+    """Resolve references on first install and detect replacement on later starts."""
+    env = {**saved, **os.environ}
+    settings = {}
+
+    def setting(name, default=''):
         value = env.get(KEY_PREFIX + name) or default
         if not value or any(c in value for c in '\r\n$#\"\''):
             raise ValueError(f'Set {KEY_PREFIX}{name} to a managed key or identity reference')
         settings[KEY_PREFIX + name] = value
-        if immutable:
-            roots[name] = value
         return value
 
     provider = setting('KeyRingProvider')
     if provider == 'AwsKms':
-        ring, connections = (setting(k) for k in ('AwsKmsKeyArn', 'AwsKmsConnectionKeyArn'))
-        if not all(re.fullmatch(r'arn:aws(?:-[a-z0-9-]+)?:kms:[a-z0-9-]+:[0-9]{12}:key/'
-                                r'(?:[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|mrk-[0-9a-fA-F]{32})', arn)
-                   for arn in (ring, connections)):
-            raise ValueError('Use immutable AWS KMS key ARNs for both wrapping keys')
-        role, jwt = (env.get(k) for k in ('AWS_ROLE_ARN', 'AWS_WEB_IDENTITY_TOKEN_FILE'))
-        if bool(role) != bool(jwt) or (jwt and jwt != '/run/honua/identity/token'):
-            raise ValueError('Set AWS_ROLE_ARN with AWS_WEB_IDENTITY_TOKEN_FILE=/run/honua/identity/token')
-        if role:
-            settings.update(AWS_ROLE_ARN=role, AWS_WEB_IDENTITY_TOKEN_FILE=jwt)
+        ring, connections = aws_wrapping_keys(env, setting, settings)
     elif provider == 'VaultTransit':
-        origin = urlsplit(setting('VaultAddress'))
-        if (origin.scheme != 'https' or not origin.hostname or origin.username is not None or
-                origin.password is not None or origin.path not in ('', '/') or origin.query or origin.fragment):
-            raise ValueError('VaultAddress must be an HTTPS origin')
-        ring, connections = (setting(k) for k in ('VaultTransitKey', 'VaultTransitConnectionKey'))
-        mount = setting('VaultTransitMount', 'transit')
-        auth = setting('VaultAuthMount', 'jwt', immutable=False)
-        if not all(re.fullmatch(r'[a-zA-Z0-9_-]+', k) for k in (ring, connections, mount, auth)):
-            raise ValueError('Use Vault mount and key names containing letters, digits, underscores or hyphens')
-        setting('VaultRole', immutable=False)
-        if setting('VaultJwtFile', '/run/honua/identity/token', immutable=False) != '/run/honua/identity/token':
-            raise ValueError('Mount the projected Vault identity at /run/honua/identity/token')
+        ring, connections = vault_wrapping_keys(setting)
     else:
         raise ValueError('Select AwsKms or VaultTransit as the key ring provider')
     if ring.lower() == connections.lower():
         raise ValueError('Use distinct managed keys for the key ring and saved connections')
 
+    roots = {name: settings[KEY_PREFIX + name] for name in IMMUTABLE_KEY_SETTINGS if KEY_PREFIX + name in settings}
+    validate_managed_key_manifest(directory, saved, roots)
+    return settings, roots
+
+
+def validate_managed_key_manifest(directory, saved, roots):
     manifest = directory / KEY_MANIFEST
     if manifest.exists():
         if json.loads(manifest.read_text()) != roots:
@@ -329,7 +347,6 @@ def managed_key_settings(directory, saved):
           any(secret_path(directory, key).exists() for key in ALL_SECRET_KEYS) or
           (directory / 'secrets/keyring.pfx').exists()):
         raise ValueError('Existing installation has no managed key manifest. Restore its configuration before starting.')
-    return settings, roots
 
 
 def record_managed_keys(directory, roots):

@@ -375,35 +375,41 @@ restore command fails; do not resume with a partial database or storage restore.
 Restore it, using the backup directory from above:
 
 ```bash
+set -euo pipefail
 test -f "$Backup/database.dump"
 test -f "$Backup/storage.tar.gz"
 dc stop honua
 dc cp "$Backup/database.dump" postgres:/tmp/honua-restore.dump
 dc exec -T postgres dropdb -U honua --force --if-exists honua
 dc exec -T postgres pg_restore -U honua -d postgres --create --exit-on-error /tmp/honua-restore.dump
+dc exec -T postgres psql -X -U honua -d honua -v ON_ERROR_STOP=1 -c "DELETE FROM honua.operation_secrets; DELETE FROM honua.security_tokens WHERE kind <> 'PortalPrincipalRevocation';" || exit 1
+remaining="$(dc exec -T postgres psql -XAt -U honua -d honua -v ON_ERROR_STOP=1 -c "SELECT (SELECT count(*) FROM honua.operation_secrets) + (SELECT count(*) FROM honua.security_tokens WHERE kind <> 'PortalPrincipalRevocation')")" || exit 1
+test "$remaining" = 0 || exit 1
 StorageVol="$(docker inspect "$(dc ps -aq honua)" --format '{{range .Mounts}}{{if eq .Destination "/var/lib/honua/storage"}}{{.Name}}{{end}}{{end}}')"
 docker run --rm --user 0 --cap-add DAC_OVERRIDE --cap-add CHOWN --cap-add FOWNER \
   -v "${StorageVol:?Missing storage volume}:/var/lib/honua/storage" \
   -v "$Backup:/backup:ro" \
   alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf \
   sh -c 'tar -tzf /backup/storage.tar.gz >/dev/null && find /var/lib/honua/storage -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + && tar -xzf /backup/storage.tar.gz -C /var/lib/honua/storage'
-dc start honua
-dc up -d --wait --wait-timeout 180
 ```
-
-Then read a known layer back before readmitting traffic.
 
 <details>
 <summary>PowerShell</summary>
 
 ```powershell
+$ErrorActionPreference = 'Stop'
 $Backup = 'C:\path\to\the\verified\backup'
 if (-not (Test-Path -LiteralPath (Join-Path $Backup 'database.dump'))) { throw 'Database backup not found' }
 if (-not (Test-Path -LiteralPath (Join-Path $Backup 'storage.tar.gz'))) { throw 'Storage backup not found' }
 dc stop honua
+if ($LASTEXITCODE) { throw 'Could not stop Honua' }
 dc cp (Join-Path $Backup 'database.dump') postgres:/tmp/honua-restore.dump
 dc exec -T postgres dropdb -U honua --force --if-exists honua
 dc exec -T postgres pg_restore -U honua -d postgres --create --exit-on-error /tmp/honua-restore.dump
+dc exec -T postgres psql -X -U honua -d honua -v ON_ERROR_STOP=1 -c "DELETE FROM honua.operation_secrets; DELETE FROM honua.security_tokens WHERE kind <> 'PortalPrincipalRevocation';"
+if ($LASTEXITCODE) { throw 'Credential invalidation failed' }
+$remaining = dc exec -T postgres psql -XAt -U honua -d honua -v ON_ERROR_STOP=1 -c "SELECT (SELECT count(*) FROM honua.operation_secrets) + (SELECT count(*) FROM honua.security_tokens WHERE kind <> 'PortalPrincipalRevocation')"
+if ($LASTEXITCODE -or "$remaining".Trim() -ne '0') { throw 'Restored credentials remain or readback failed' }
 $StorageVol = docker inspect (dc ps -aq honua) --format '{{range .Mounts}}{{if eq .Destination "/var/lib/honua/storage"}}{{.Name}}{{end}}{{end}}'
 if (-not $StorageVol) { throw 'Missing storage volume' }
 docker run --rm --user 0 --cap-add DAC_OVERRIDE --cap-add CHOWN --cap-add FOWNER `
@@ -411,15 +417,15 @@ docker run --rm --user 0 --cap-add DAC_OVERRIDE --cap-add CHOWN --cap-add FOWNER
     -v "${Backup}:/backup:ro" `
     alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf `
     sh -c 'tar -tzf /backup/storage.tar.gz >/dev/null && find /var/lib/honua/storage -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + && tar -xzf /backup/storage.tar.gz -C /var/lib/honua/storage'
-dc start honua
-dc up -d --wait --wait-timeout 180
 ```
 
 </details>
 
+Leave services and external deliveries stopped while reconciling principal and API-key revocations, queued jobs and deliveries against the independent recovery inventory. These commands use the packaged `honua` schema. Use your configured schema for a custom deployment. After reconciling and authorizing restart, run `dc up -d --wait --wait-timeout 180` and verify a known layer and its stored values before admitting traffic. [Restore and verify](backup-and-restore.md#restore-sequence)
+
 ## Upgrade & Rollback
 
-When the Compose executor from the [quickstart](../../get-started/quickstart.md#approved-operations-and-recovery) is enabled, convergence and rollback of the registered project are product-managed. The server asks a sidecar over a local socket. A rollback across a reader-incompatible or contract migration restores a verified database backup before the prior image starts. The file-storage archive in the backup recipe above stays an operator step. The executor does not run arbitrary Compose commands, and contract-migration nonces stay on the migrate-only path.
+When the Compose executor from the [quickstart](../../get-started/quickstart.md#approved-operations-and-recovery) is enabled, convergence and rollback of the registered project are product-managed. The server asks a sidecar over a local socket. A rollback across a reader-incompatible or contract migration restores a verified database backup and invalidates credentials. The executor keeps a durable `restore-pending` file in its backup directory. Verify the restored schema and credentials, reconcile revocations and queued work, then clear the file and resume the rollback. The file-storage archive in the backup recipe above stays an operator step. The executor does not run arbitrary Compose commands, and contract-migration nonces stay on the migrate-only path.
 
 Use the signed release lock's next server digest and compatible clients together.
 Retain the previous `.env`, installed-package list and backup. A single-node

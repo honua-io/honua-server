@@ -133,16 +133,26 @@ docker run --rm -v "$STORAGE_VOLUME":/data -v "$PWD":/backup:ro alpine \
 ```
 
 4. Restore output bytes held outside the file-storage snapshot too. Keep workers fenced if job records, queue membership or output references disagree; use the loss expectations below to reconcile instead of guessing values or blindly resubmitting work.
-5. Invalidate all operation credentials in the isolated restored database before starting any server or worker. This includes unexpired credentials. Use the schema from the recorded deployment configuration if it differs from `honua`.
+5. Invalidate outstanding operation credentials, sessions, pending sign-ins, OAuth grants, job tokens and temporary download handles before starting Honua. Preserve principal revocation markers and the replay ledger. Set `HONUA_RESTORE_SCHEMA` to the recorded schema if it differs from `honua`. The deletion commits atomically. Read the count through a new connection.
 
 ```bash
-psql "${HONUA_RESTORE_DSN:?Set the isolated restored database DSN}" -X -v ON_ERROR_STOP=1 \
-  -c 'DELETE FROM honua.operation_secrets;' \
-  -c 'SELECT count(*) FROM honua.operation_secrets;'
+set -e
+: "${HONUA_RESTORE_DSN:?Set the isolated restored database DSN}"
+psql "$HONUA_RESTORE_DSN" -X -v ON_ERROR_STOP=1 -v schema="${HONUA_RESTORE_SCHEMA:-honua}" <<'SQL'
+BEGIN;
+DELETE FROM :"schema".operation_secrets;
+DELETE FROM :"schema".security_tokens WHERE kind <> 'PortalPrincipalRevocation';
+COMMIT;
+SQL
+remaining="$(psql "$HONUA_RESTORE_DSN" -XAt -v ON_ERROR_STOP=1 -v schema="${HONUA_RESTORE_SCHEMA:-honua}" <<'SQL'
+SELECT (SELECT count(*) FROM :"schema".operation_secrets)
+     + (SELECT count(*) FROM :"schema".security_tokens WHERE kind <> 'PortalPrincipalRevocation');
+SQL
+)"
+test "$remaining" = 0
 ```
 
-   Require a zero count. Retain the operation metadata and audit trail. Reconcile
-   affected jobs and obtain new authorization and credentials before resubmitting.
+   Reapply principal and API-key revocations since the snapshot from an independent audit record. Reconcile queued/running jobs, pending deliveries and already-produced effects against their external records. If a decision or revocation cannot be reconstructed, keep the affected identity or execution path disabled. Require a fresh sign-in or authorization before issuing replacement credentials. For a Compose executor restore, the executor writes the backup ID into `restore-pending` in its configured backup directory before replacing the database. An operator clears that file only after verifying the zero count, schema, revocations and work state, then resumes the approved image operation.
 
 6. Apply the recorded application and worker configuration revision and grant the recovery identity access to both original wrapping keys and their retained versions. Point the configuration at the replacement stores. Start the matching Honua version only in the isolated recovery environment with external side effects fenced: startup can resume background work. Migrations run automatically at startup and roll the restored schema forward to match the running version; set `HONUA_SKIP_MIGRATIONS=true` only if you intend to run them out-of-band, and check state via `GET /api/v1/admin/observability/migrations`. Startup also compares the journaled core-schema floor with its required physical tables and storage policy. For a non-default `Database:Schema`, the numbered adoption migration moves complete legacy guarded families forward and rejects partial or duplicate source/target state. This move is contract-gated on an existing database: keep restored traffic fenced, drain older nodes, review `GET /api/v1/admin/deploy/preflight`, and supply the reported one-shot `HONUA_APPROVE_CONTRACT_MIGRATIONS` nonce before apply. A partial restore or hand-created core object fails readiness/startup; Honua never repairs that mismatch from an ordinary store read or write. Reconcile the restore through the numbered migrations before readmitting traffic.
 7. Complete the value and work-state verification below, record all losses and replay decisions, then separately authorize production cutover and re-enable submissions, workers and external delivery. Readiness alone does not authorize replay of uncertain work.
@@ -282,12 +292,8 @@ the names in your stack's outputs.
    time** in RDS, select a time within the restorable window, and create a **new** encrypted,
    private instance with the intended subnet and security groups. For an AWS Backup recovery
    point, choose **Restore** and create a new RDS instance with equivalent settings.
-3. A stack that takes over a restored database must be given the key-ring ARN in the stack
-   parameter of the same name. The template has no other restore parameter: adopting the
-   restored instance into a stack needs a reviewed CloudFormation import or template change. Do
-   not point a fresh install at it and assume it is adopted.
-4. Verify PostGIS, the migration journal and the data, then switch traffic through a reviewed
-   recovery change.
+3. Set `DataProtectionKmsKeyArn` and `SavedConnectionKmsKeyArn` to the original immutable key ARNs. Grant the replacement workload and restore identities the required access. Adopt the restored database through a reviewed CloudFormation import or template change.
+4. Perform the credential invalidation and independent readback in step 5 above. Reconcile revocations and pending work, verify PostGIS, the migration journal and representative data, then authorize the traffic switch.
 
 **Restore files**
 

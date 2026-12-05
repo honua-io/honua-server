@@ -12,9 +12,9 @@ namespace Honua.Worker.Gdal;
 
 internal static class GdalWorkerKeyRing
 {
-    public static void AddGdalWorkerKeyRing(this IServiceCollection services, IConfiguration configuration, bool allowEphemeral)
+    public static void AddGdalWorkerKeyRing(this IServiceCollection services, IConfiguration configuration, ManagedKeyRequirement requirement)
     {
-        var settings = ManagedKeyProviderSettings.Read(configuration, allowEphemeral, keyRingOnly: true);
+        var settings = ManagedKeyProviderSettings.ReadWorker(configuration, requirement);
         var builder = services.AddDataProtection().SetApplicationName(ManagedKeyRingProtection.ApplicationName);
         if (!settings.IsManaged)
         {
@@ -35,7 +35,7 @@ internal sealed class GdalWorkerKeyRingStartup(
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        var elements = await repository.ReadAllElementsAsync(allowMissing: false, cancellationToken).ConfigureAwait(false);
+        var elements = await repository.ReadAllElementsAsync(cancellationToken).ConfigureAwait(false);
         if (!elements.Any(static element => element.Name == "key"))
         {
             throw new InvalidOperationException("The serving host must initialize the shared data protection key ring before the worker starts.");

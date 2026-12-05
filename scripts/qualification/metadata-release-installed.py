@@ -139,7 +139,6 @@ class Harness:
             "ControlPlane__BackstopInterval": "1.00:00:00", "ControlPlane__StaleThreshold": "1.00:00:00",
             "ControlPlane__MetadataRelease__FaultInjection__Enabled": "true",
             "ControlPlane__MetadataRelease__FaultInjection__ForceSmokeFailure": "true",
-            "Security__ConnectionEncryption__MasterKey": secrets.token_urlsafe(40),
         }
         args = [
             "docker", "run", "-d", "--name", self.server, "--network", self.prefix, "-p", "127.0.0.1::8080",

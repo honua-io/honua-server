@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.ControlPlane.Security;
 using FluentAssertions;
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
@@ -45,7 +46,7 @@ public sealed class GdalWorkerLicensingTests(PostgresFixture postgres) : IClassF
             ["Licensing:LicenseContent"] = licenseContent,
             ["Licensing:LicenseContentSecretRef"] = null
         });
-        builder.Services.AddGdalWorker(builder.Configuration, allowEphemeral: true);
+        builder.Services.AddGdalWorker(builder.Configuration, ManagedKeyRequirement.AllowEphemeral);
         using var host = builder.Build();
         await host.StartAsync();
         try
@@ -79,7 +80,7 @@ public sealed class GdalWorkerLicensingTests(PostgresFixture postgres) : IClassF
             ["ConnectionStrings:DefaultConnection"] = postgres.ConnectionString,
             ["Licensing:Mode"] = "Disabled",
         });
-        builder.Services.AddGdalWorker(builder.Configuration, allowEphemeral: true);
+        builder.Services.AddGdalWorker(builder.Configuration, ManagedKeyRequirement.AllowEphemeral);
         var operationId = $"native-assigned-{Guid.NewGuid():N}";
         builder.Services.AddAssignedExecutionWorker(new ExecutionWorkerLaunch
         {
@@ -148,7 +149,7 @@ public sealed class GdalWorkerLicensingTests(PostgresFixture postgres) : IClassF
             }).Build();
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddGdalWorker(configuration, allowEphemeral: true);
+        services.AddGdalWorker(configuration, ManagedKeyRequirement.AllowEphemeral);
         using var provider = services.BuildServiceProvider();
 
         var policy = provider.GetRequiredService<ILicenseOperationPolicy>();

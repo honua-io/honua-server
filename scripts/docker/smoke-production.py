@@ -37,6 +37,8 @@ DIAGNOSTICS = {
     "missing-proxy-address": "Set the trusted proxy address",
     "missing-postgis-initialization": "PostGIS extension is not installed",
 }
+
+
 def free_port():
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -75,7 +77,7 @@ def read_env(path):
     return values
 
 
-def main():
+def parse_arguments():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--image", required=True, help="Exact published image@sha256 digest")
     parser.add_argument("--managed-env", required=True, type=Path,
@@ -94,6 +96,11 @@ def main():
         if not shutil.which(tool):
             parser.error(f"{tool} is required")
 
+    return args, managed_env, provider
+
+
+def main():
+    args, managed_env, provider = parse_arguments()
     blocks = documented_blocks()
     project = "honua-production-smoke-" + secrets.token_hex(6)
     http_port, grpc_port = free_port(), free_port()

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.ControlPlane.Security;
 using System.Diagnostics;
 using System.Text.Json;
 using FluentAssertions;
@@ -286,7 +287,13 @@ public sealed class LocalSubstrateMigrateOnlyTests : IClassFixture<LocalSubstrat
 
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         using var output = new StringWriter();
-        var exitCode = await MigrateOnlyCommand.RunAsync(configuration, output, _ => null, migrations);
+        var context = new MigrateOnlyCommand.Context(configuration)
+        {
+            GetEnvironmentVariable = _ => null,
+            MigrationsAssembly = migrations,
+            KeyRequirement = ManagedKeyRequirement.AllowEphemeral
+        };
+        var exitCode = await MigrateOnlyCommand.RunAsync(context, output);
         var lines = output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         lines.Should().ContainSingle();
         using var document = JsonDocument.Parse(lines[0]);

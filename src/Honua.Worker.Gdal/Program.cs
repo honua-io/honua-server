@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.ControlPlane;
+using Honua.ControlPlane.Security;
 using Honua.Infrastructure.Licensing;
 using Honua.Worker.Gdal;
 
@@ -25,7 +26,9 @@ using (var licenseBootstrap = licenseBootstrapServices.BuildServiceProvider())
 }
 
 builder.Services.AddGdalWorker(builder.Configuration,
-    builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing"));
+    builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Test")
+        ? ManagedKeyRequirement.AllowEphemeral
+        : ManagedKeyRequirement.ManagedOnly);
 
 if (composition.IsExecutionWorker)
 {
