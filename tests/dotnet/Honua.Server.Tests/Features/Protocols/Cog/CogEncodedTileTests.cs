@@ -71,21 +71,18 @@ public sealed class CogEncodedTileTests
         png.Height.Should().Be(128);
         png.Srid.Should().Be(3857);
         var chunks = ReadPngChunks(png.Data);
-        chunks["IHDR"][8].Should().Be((byte)bits);
-        chunks["IHDR"][9].Should().Be(bands == 1 ? (byte)0 : (byte)2);
         chunks.Should().NotContainKey("tRNS"); // The fixture declares no nodata.
-        var pixels = InflateSamples(chunks["IDAT"], 128 * bands * bits / 8, 128);
         if (bits == 16)
         {
-            for (var i = 0; i < expected.Length; i += 2)
-            {
-                BinaryPrimitives.ReadUInt16BigEndian(pixels.AsSpan(i)).Should()
-                    .Be(BinaryPrimitives.ReadUInt16LittleEndian(expected.AsSpan(i)));
-            }
+            chunks["IHDR"][8..10].Should().Equal(8, 6);
+            var rgba = InflateSamples(chunks["IDAT"], 128 * 4, 128);
+            rgba.Should().Equal(StretchedGrayRgba(expected));
         }
         else
         {
-            pixels.Should().Equal(expected);
+            chunks["IHDR"][8].Should().Be((byte)bits);
+            chunks["IHDR"][9].Should().Be(bands == 1 ? (byte)0 : (byte)2);
+            InflateSamples(chunks["IDAT"], 128 * bands, 128).Should().Equal(expected);
         }
         await store.Received(1).UpdateMetadataAsync(1,
             Arg.Is<CogMetadata>(m => m.Srid == 3857 && m.BandCount == bands
@@ -211,6 +208,21 @@ public sealed class CogEncodedTileTests
         metadata.PixelType.Should().Be("uint16");
         metadata.PhotometricInterpretation.Should().Be(1);
         metadata.PlanarConfiguration.Should().Be(1);
+    }
+
+    // Display stretch of little-endian uint16 GDAL samples over their own range, rounded to 8 bits.
+    private static byte[] StretchedGrayRgba(byte[] littleEndianSamples)
+    {
+        var values = Enumerable.Range(0, littleEndianSamples.Length / 2)
+            .Select(i => (int)BinaryPrimitives.ReadUInt16LittleEndian(littleEndianSamples.AsSpan(i * 2)))
+            .ToArray();
+        var minimum = values.Min();
+        var span = values.Max() - minimum;
+        return values.SelectMany(value =>
+        {
+            var gray = span == 0 ? (byte)(value > 0 ? 255 : 0) : (byte)Math.Round((value - minimum) * 255.0 / span, MidpointRounding.AwayFromZero);
+            return new[] { gray, gray, gray, (byte)255 };
+        }).ToArray();
     }
 
     private static Dictionary<string, byte[]> ReadPngChunks(byte[] png)
