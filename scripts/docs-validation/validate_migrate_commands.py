@@ -22,6 +22,8 @@ UNRELEASED = "<!-- migrate-cli:unreleased -->"
 FENCE = re.compile(rf"^(?P<marker>{re.escape(UNRELEASED)}\n)?```(?:bash|sh)\n(?P<body>.*?)^```\s*$", re.M | re.S)
 ANY_FENCE = re.compile(r"^```.*?^```\s*$", re.M | re.S)
 INLINE = re.compile(r"`(honua-migrate [^`]+)`")
+RICH_WIDTH_OVERRIDES = ("GITHUB_ACTIONS", "TTY_COMPATIBLE", "TTY_INTERACTIVE", "JUPYTER_COLUMNS")
+TRUNCATED = "…"
 OPTION = re.compile(r"(?<![\w-])(--[a-z0-9][a-z0-9-]*|-[A-Za-z])(?![\w-])")
 
 
@@ -99,7 +101,9 @@ def main() -> int:
         subprocess.run([str(environment / "bin/python"), "-m", "pip", "install", "--quiet", wheel],
                        check=True, timeout=300)
         cli = str(environment / "bin/honua-migrate")
-        env = {**os.environ, "COLUMNS": "200", "NO_COLOR": "1", "TERM": "dumb"}
+        # Rich ignores COLUMNS under GitHub Actions and truncates long option names to fit 80 columns.
+        env = {name: value for name, value in os.environ.items() if name not in RICH_WIDTH_OVERRIDES}
+        env.update(COLUMNS="200", NO_COLOR="1", TERM="dumb")
         cache: dict[tuple[str, ...], str] = {}
 
         def help_for(path: tuple[str, ...]) -> str:
@@ -108,6 +112,8 @@ def main() -> int:
                                         capture_output=True, timeout=60)
                 if result.returncode:
                     raise RuntimeError(f"honua-migrate {' '.join(path)} --help failed: {result.stderr[-2000:]}")
+                if TRUNCATED in result.stdout:
+                    raise RuntimeError(f"honua-migrate {' '.join(path)} --help is truncated; widen its terminal")
                 cache[path] = result.stdout
             return cache[path]
 

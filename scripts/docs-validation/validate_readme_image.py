@@ -17,6 +17,7 @@ from install_artifacts import README, README_START_BLOCK, ROOT, annotated_fence
 from validate_public_install import free_ports
 
 READINESS_BUDGET_SECONDS = 180
+HTTP_OK = 200
 # Below the workflow step timeout, so cleanup and the receipt still run when a start hangs.
 START_BUDGET_SECONDS = 360
 
@@ -61,7 +62,7 @@ def readme_start(readme: Path | None = None) -> str:
 def ready(base_url: str) -> bool:
     try:
         with urllib.request.urlopen(base_url + "/healthz/ready", timeout=5) as response:
-            return response.status == 200
+            return response.status == HTTP_OK
     except (OSError, urllib.error.URLError):
         return False
 
@@ -77,6 +78,45 @@ def wait_ready(base_url: str, is_running) -> None:
     raise RuntimeError(f"The server was not ready within {READINESS_BUDGET_SECONDS} s")
 
 
+def run_documented_start(start: StartCommand, anonymous: Path) -> None:
+    daemon = {name: os.environ[name] for name in ("DOCKER_HOST", "DOCKER_CONTEXT") if name in os.environ}
+    result = subprocess.run(["bash", "-euo", "pipefail", "-c", start.script], text=True,
+                            capture_output=True, timeout=START_BUDGET_SECONDS,
+                            env={"PATH": "/usr/local/bin:/usr/bin:/bin", "DOCKER_CONFIG": str(anonymous), **daemon})
+    if result.returncode:
+        raise RuntimeError("The README start command failed:\n" + result.stderr[-4000:])
+
+
+def prove_start(start: StartCommand, anonymous: Path, receipt: dict) -> None:
+    def docker(*args: str) -> subprocess.CompletedProcess:
+        # An empty client configuration proves the documented image pulls anonymously.
+        return subprocess.run(["docker", "--config", str(anonymous), *args], text=True,
+                              capture_output=True, timeout=120)
+
+    def server_running() -> bool:
+        state = docker("inspect", "-f", "{{.State.Running}}", start.server)
+        return state.returncode == 0 and state.stdout.strip() == "true"
+
+    try:
+        print(f"Running the README block {README_START_BLOCK}", flush=True)
+        run_documented_start(start, anonymous)
+        wait_ready(start.base_url, server_running)
+        receipt["ready"] = True
+        restarted = docker("restart", start.server)
+        if restarted.returncode:
+            raise RuntimeError("Restart failed: " + restarted.stderr)
+        wait_ready(start.base_url, server_running)
+        receipt.update(readyAfterRestart=True, passed=True)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        receipt["error"] = str(error)
+        logs = docker("logs", "--tail", "60", start.server)
+        print(f"README start failed: {error}\n{logs.stdout}{logs.stderr}", flush=True)
+    finally:
+        # Only this run's containers and network; never prune shared Docker state.
+        docker("rm", "-f", "-v", start.server, start.database)
+        docker("network", "rm", start.network)
+
+
 def main() -> int:
     for command in ("docker", "openssl", "bash"):
         if not shutil.which(command):
@@ -85,47 +125,15 @@ def main() -> int:
     artifacts.mkdir(parents=True, exist_ok=True)
     start = StartCommand(readme_start(), uuid.uuid4().hex[:12], free_ports())
     receipt: dict = {"block": README_START_BLOCK, "passed": False}
-
     with tempfile.TemporaryDirectory(prefix="readme-image-", dir=artifacts) as directory:
         anonymous = Path(directory) / "anonymous-docker"
         anonymous.mkdir()
-
-        def docker(*args: str, timeout: int = 120) -> subprocess.CompletedProcess:
-            # An empty client configuration proves the documented image pulls anonymously.
-            return subprocess.run(["docker", "--config", str(anonymous), *args], text=True,
-                                  capture_output=True, timeout=timeout)
-
-        def server_running() -> bool:
-            state = docker("inspect", "-f", "{{.State.Running}}", start.server)
-            return state.returncode == 0 and state.stdout.strip() == "true"
-
         try:
-            print(f"Running the README block {README_START_BLOCK}", flush=True)
-            daemon = {name: os.environ[name] for name in ("DOCKER_HOST", "DOCKER_CONTEXT") if name in os.environ}
-            result = subprocess.run(["bash", "-euo", "pipefail", "-c", start.script], text=True,
-                                    capture_output=True, timeout=START_BUDGET_SECONDS,
-                                    env={"PATH": "/usr/local/bin:/usr/bin:/bin", "DOCKER_CONFIG": str(anonymous), **daemon})
-            if result.returncode:
-                raise RuntimeError("The README start command failed:\n" + result.stderr[-4000:])
-            wait_ready(start.base_url, server_running)
-            receipt["ready"] = True
-            restarted = docker("restart", start.server)
-            if restarted.returncode:
-                raise RuntimeError("Restart failed: " + restarted.stderr)
-            wait_ready(start.base_url, server_running)
-            receipt.update(readyAfterRestart=True, passed=True)
-        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-            receipt["error"] = str(error)
-            logs = docker("logs", "--tail", "60", start.server)
-            print(f"README start failed: {error}\n{logs.stdout}{logs.stderr}", flush=True)
+            prove_start(start, anonymous, receipt)
         finally:
-            # Only this run's containers and network; never prune shared Docker state.
-            docker("rm", "-f", "-v", start.server, start.database)
-            docker("network", "rm", start.network)
             (artifacts / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print("README pre-built image start: " + ("passed" if receipt["passed"] else "failed"))
     return 0 if receipt["passed"] else 1
-
 
 if __name__ == "__main__":
     raise SystemExit(main())
