@@ -139,8 +139,9 @@ internal static class CogEndpoints
         }
 
         var logger = context.RequestServices.GetRequiredService<ILogger<CogEndpointsLog>>();
+        var providerName = registration.Provider.ToString();
         CogLog.CogRegistered(logger, registration.Name, registration.Id, registration.LayerId,
-            registration.Provider.ToString(), registration.Bucket, registration.ObjectKey);
+            providerName, registration.Bucket, registration.ObjectKey);
         return Results.Json(ToResponse(registration), CogJsonContext.Default.CogRegistrationResponse, statusCode: 201);
     }
 

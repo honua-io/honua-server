@@ -112,7 +112,7 @@ public sealed class CogEncodedTileTests
         }
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData(true)]
     [InlineData(false)]
     public void EncodePng_Uint16NoData_StretchesValidSamplesAndKeepsNoDataTransparent(bool littleEndian)

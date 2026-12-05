@@ -1311,7 +1311,6 @@ Honua.Server.Tests:Honua.Server.Tests.Features.PrintingTools.LayoutTemplateRegis
 Honua.Server.Tests:Honua.Server.Tests.Features.PrintingTools.LayoutTemplateRegistryTests.ValidateWebMapExtent_ValidExtentWithWkid_ReturnsNull`0()
 Honua.Server.Tests:Honua.Server.Tests.Features.PrintingTools.LayoutTemplateRegistryTests.ValidateWebMapExtent_WktOnlySpatialReference_ReturnsError`0()
 Honua.Server.Tests:Honua.Server.Tests.Features.Protocols.Cog.CogEncodedTileTests.EncodePng_TruncatedSamples_RejectsMalformedTile`0()
-Honua.Server.Tests:Honua.Server.Tests.Features.Protocols.Cog.CogEncodedTileTests.EncodePng_Uint16NoData_PreservesValuesByteOrderAndTransparency`0(System.Boolean)
 Honua.Server.Tests:Honua.Server.Tests.Features.Protocols.Cog.CogEncodedTileTests.GetTileAsync_GdalCog_ReturnsImagesWithIndependentGdalSamples`0(System.String,System.Int32,System.Int32,System.String)
 Honua.Server.Tests:Honua.Server.Tests.Features.Protocols.Cog.CogEncodedTileTests.ReadMetadataAsync_InlineOrExternalNoData_PreservesDeclaredValue`0(System.String)
 Honua.Server.Tests:Honua.Server.Tests.Features.Protocols.Grpc.GrpcFeatureServiceTests.ApplyEdits_LayerScopedWriteKeyBehavior_RemainsTargetBound`0(System.String,System.Boolean)
