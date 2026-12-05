@@ -177,12 +177,33 @@ public sealed class LimitsOptionsValidator : OptionsValidator<LimitsOptions>
             failures.Add("Connections.RequestTimeout must be between 10 seconds and 10 minutes.");
         }
 
+        ValidateSessionTimeouts(limits, failures);
+
         if (!string.IsNullOrWhiteSpace(limits.Multiplexing) &&
             !string.Equals(limits.Multiplexing, "auto", StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(limits.Multiplexing, "true", StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(limits.Multiplexing, "false", StringComparison.OrdinalIgnoreCase))
         {
             failures.Add("Connections.Multiplexing has an invalid value. Allowed values: auto, true, false.");
+        }
+    }
+
+    // PostgreSQL reads 0 as no timeout and the session settings are sent in whole seconds, so anything under a
+    // second would switch the timeout off.
+    public static void ValidateSessionTimeouts(ConnectionLimits limits, List<string> failures)
+    {
+        ArgumentNullException.ThrowIfNull(limits);
+        ArgumentNullException.ThrowIfNull(failures);
+        ValidateSessionTimeout(limits.StatementTimeout, "Connections.StatementTimeout", failures);
+        ValidateSessionTimeout(limits.LockTimeout, "Connections.LockTimeout", failures);
+        ValidateSessionTimeout(limits.IdleInTransactionTimeout, "Connections.IdleInTransactionTimeout", failures);
+    }
+
+    private static void ValidateSessionTimeout(TimeSpan timeout, string name, List<string> failures)
+    {
+        if (timeout < ConnectionLimits.MinSessionTimeout || timeout > ConnectionLimits.MaxSessionTimeout)
+        {
+            failures.Add($"{name} must be between 00:00:01 and 01:00:00, written as hh:mm:ss; a bare number is read as days.");
         }
     }
 
