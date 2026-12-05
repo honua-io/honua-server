@@ -47,11 +47,6 @@ def select_candidate(expected_source: str | None = None) -> tuple[dict, str]:
     raise CandidateArchiveUnavailable(f"No successful official candidate run has an available quickstart archive{scope}")
 
 
-def write_availability(output: Path, *, available: bool) -> None:
-    with output.open("a") as stream:
-        stream.write(f"available={str(available).lower()}\n")
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
@@ -72,7 +67,8 @@ def main() -> None:
         if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
             with Path(summary).open("a") as stream:
                 stream.write(f"{message}\n")
-        write_availability(args.github_output, available=False)
+        with args.github_output.open("a") as stream:
+            stream.write("available=false\n")
         return
     args.output.mkdir(parents=True)
     print(f"Selected official candidate run {run['id']} at {run['head_sha']}: {name}", flush=True)
@@ -91,7 +87,8 @@ def main() -> None:
                 "publishedRunId": run["id"], "publishedArchiveSha256": published_digest, "archiveSha256": published_digest}
     (args.output / "input.json").write_text(json.dumps(metadata, indent=2) + "\n")
     if args.github_output:
-        write_availability(args.github_output, available=True)
+        with args.github_output.open("a") as stream:
+            stream.write("available=true\n")
 
 
 

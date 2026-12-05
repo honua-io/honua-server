@@ -204,8 +204,16 @@ public sealed class McpPlatformOpsReaderIntegrationTests
         var proposalId = result.StructuredContent.Value.GetProperty("proposalId").GetString();
         var persisted = await proposalStore.GetAsync(proposalId!);
         persisted.Should().NotBeNull("the real store must round-trip the sealed proposal");
-        persisted!.Status.Should().Be(OperationProposalStatus.AwaitingApproval);
-        persisted.Kind.Should().Be(operationClass);
+        AssertPersistedProposal(persisted!, toolName, decision);
+        await actuator.DidNotReceive().ExecuteAsync(
+            Arg.Any<OperationGatewayRequest>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+        await AssertRequesterSwapRefusedAtApprovalAsync(signer, tool, persisted!);
+    }
+
+    private static void AssertPersistedProposal(OperationProposal persisted, string toolName, GuardrailDecision decision)
+    {
+        persisted.Status.Should().Be(OperationProposalStatus.AwaitingApproval);
+        persisted.Kind.Should().Be(decision.OperationClass);
         persisted.Plan.ExecutionPayload.Should().Contain("candidate-a");
         persisted.Evidence.Should().NotBeNull();
         persisted.Evidence!.CandidateId.Should().Be("candidate-a");
@@ -215,9 +223,6 @@ public sealed class McpPlatformOpsReaderIntegrationTests
         persisted.Evidence.McpCallId.Should().Be("17");
         persisted.Evidence.AuthorizationDecision.Should().Be("admin-policy-authorized");
         persisted.Evidence.PolicyRevision.Should().Be(OperationGateway.ComputePolicyRevision(decision));
-        await actuator.DidNotReceive().ExecuteAsync(
-            Arg.Any<OperationGatewayRequest>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
-        await AssertRequesterSwapRefusedAtApprovalAsync(signer, tool, persisted);
     }
 
     // Approval re-verifies the signed transcript against the durable requester, not just the proposer's authority.

@@ -231,7 +231,7 @@ internal sealed class DatabaseRecoveryBackgroundService : BackgroundService
             }
         }
 
-        await RunDeferredRecoveryChecksAsync(beforeMigrations: true, cancellationToken).ConfigureAwait(false);
+        await RunDeferredRecoveryChecksAsync(DeferredDatabaseRecoveryStage.PreMigration, cancellationToken).ConfigureAwait(false);
 
         // Migrations skipped by configuration: degraded start deferred the journal/schema guard,
         // it did not waive it.
@@ -253,7 +253,7 @@ internal sealed class DatabaseRecoveryBackgroundService : BackgroundService
             }
 
             await schemaGuard.VerifyAsync(connectionString, cancellationToken);
-            await RunDeferredRecoveryChecksAsync(beforeMigrations: false, cancellationToken).ConfigureAwait(false);
+            await RunDeferredRecoveryChecksAsync(DeferredDatabaseRecoveryStage.PreReadiness, cancellationToken).ConfigureAwait(false);
             _migrationState.MarkSkipped("Migrations skipped by configuration; journal/schema consistency verified after recovery.");
             return;
         }
@@ -276,18 +276,18 @@ internal sealed class DatabaseRecoveryBackgroundService : BackgroundService
             }
         }
 
-        await RunDeferredRecoveryChecksAsync(beforeMigrations: false, cancellationToken).ConfigureAwait(false);
+        await RunDeferredRecoveryChecksAsync(DeferredDatabaseRecoveryStage.PreReadiness, cancellationToken).ConfigureAwait(false);
         _migrationState.MarkSucceeded("Database recovered; migrations are up to date.");
     }
 
-    private async Task RunDeferredRecoveryChecksAsync(bool beforeMigrations, CancellationToken cancellationToken)
+    private async Task RunDeferredRecoveryChecksAsync(DeferredDatabaseRecoveryStage stage, CancellationToken cancellationToken)
     {
         if (_services.GetService(typeof(IEnumerable<DeferredDatabaseRecoveryCheck>)) is not IEnumerable<DeferredDatabaseRecoveryCheck> checks)
         {
             return;
         }
 
-        foreach (var check in checks.Where(check => check.BeforeMigrations == beforeMigrations))
+        foreach (var check in checks.Where(check => check.Stage == stage))
         {
             await check.ValidateAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -334,6 +334,12 @@ internal sealed class DatabaseRecoveryBackgroundService : BackgroundService
     private sealed class IncompatibleDatabaseException(string message) : InvalidOperationException(message);
 }
 
+internal enum DeferredDatabaseRecoveryStage
+{
+    PreReadiness,
+    PreMigration,
+}
+
 internal sealed class DeferredDatabaseRecoveryCheck
 {
     private readonly Func<CancellationToken, Task> _validateAsync;
@@ -348,13 +354,13 @@ internal sealed class DeferredDatabaseRecoveryCheck
         };
     }
 
-    public DeferredDatabaseRecoveryCheck(Func<CancellationToken, Task> validateAsync, bool beforeMigrations = false)
+    public DeferredDatabaseRecoveryCheck(Func<CancellationToken, Task> validateAsync, DeferredDatabaseRecoveryStage stage = DeferredDatabaseRecoveryStage.PreReadiness)
     {
         _validateAsync = validateAsync ?? throw new ArgumentNullException(nameof(validateAsync));
-        BeforeMigrations = beforeMigrations;
+        Stage = stage;
     }
 
-    internal bool BeforeMigrations { get; }
+    internal DeferredDatabaseRecoveryStage Stage { get; }
 
     internal Task ValidateAsync(CancellationToken cancellationToken) => _validateAsync(cancellationToken);
 }

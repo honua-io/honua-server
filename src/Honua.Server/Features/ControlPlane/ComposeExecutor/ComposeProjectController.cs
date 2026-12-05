@@ -545,11 +545,7 @@ internal sealed partial class ComposeProjectController : IDisposable
                 return Refuse(null, PreMigrationRestoreCodes.RestoreIncomplete, "The backup could not be copied into Postgres.");
             }
 
-            // The database cannot tell which grants were revoked or which effects ran after its snapshot.
-            // Persist the hold outside it before the first destructive command, including across executor restarts.
-            await File.WriteAllTextAsync(RestoreHoldPath, manifest.BackupId, cancellationToken).ConfigureAwait(false);
-            // Stopping the service fences issuance. Its last attachment links still work with the restored key ring.
-            await File.WriteAllTextAsync(AttachmentFencePath, manifest.BackupId, cancellationToken).ConfigureAwait(false);
+            await FenceRestoredCredentialsAsync(manifest.BackupId!, cancellationToken).ConfigureAwait(false);
             var dropped = await ComposeAsync(CommandTimeout, ["exec", "-T", "--", _options.PostgresService, "dropdb", "-U", _options.DatabaseUser, "--force", "--if-exists", _options.DatabaseName], cancellationToken)
                 .ConfigureAwait(false);
             if (dropped.ExitCode != 0)
@@ -570,6 +566,15 @@ internal sealed partial class ComposeProjectController : IDisposable
         {
             await RemoveStagedDumpAsync(remote).ConfigureAwait(false);
         }
+    }
+
+    private async Task FenceRestoredCredentialsAsync(string backupId, CancellationToken cancellationToken)
+    {
+        // The database cannot tell which grants were revoked or which effects ran after its snapshot.
+        // Persist the hold outside it before the first destructive command, including across executor restarts.
+        await File.WriteAllTextAsync(RestoreHoldPath, backupId, cancellationToken).ConfigureAwait(false);
+        // Stopping the service fences issuance. Its last attachment links still work with the restored key ring.
+        await File.WriteAllTextAsync(AttachmentFencePath, backupId, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<ComposeExecutorResponse?> InvalidateRestoredSecretsAsync(CancellationToken cancellationToken)

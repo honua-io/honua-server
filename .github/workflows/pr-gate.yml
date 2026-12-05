@@ -696,23 +696,10 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Check out the procedure for the pinned public preview
-        if: steps.public-install.outputs.smoke == 'true' && steps.public-install.outputs.historical_procedure_sha != ''
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ steps.public-install.outputs.historical_procedure_sha }}
-          path: .historical-public-preview
-          persist-credentials: false
-          sparse-checkout: |
-            docs/get-started
-            docker/proj-grids
-
       - name: Prove the published Docker installation
         if: steps.public-install.outputs.smoke == 'true'
         timeout-minutes: 20
-        run: >-
-          python3 scripts/docs-validation/validate_public_install.py
-          --historical-procedure-root .historical-public-preview
+        run: python3 scripts/docs-validation/validate_public_install.py
 
       - name: Upload public installation evidence
         if: always() && steps.public-install.outputs.smoke == 'true'

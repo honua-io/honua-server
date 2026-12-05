@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import install_artifacts as artifacts
 import validate_public_install as public
@@ -53,6 +53,26 @@ class ArtifactTests(unittest.TestCase):
                 public.procedure_root(manifest, self.root)
             self.assertIsNone(artifacts.historical_procedure_sha(changed))
             self.assertEqual(artifacts.ROOT, public.procedure_root(changed, None))
+
+    def test_historical_checkout_fetches_only_the_pinned_revision(self):
+        manifest = json.loads((self.root / artifacts.MANIFEST).read_text())
+        baseline = artifacts.historical_procedure_sha(manifest)
+        destination = self.root / "historical-procedure"
+        with patch.object(public.subprocess, "run") as run:
+            run.return_value.returncode = 1
+            public.fetch_historical_procedure(baseline, destination)
+        self.assertEqual([
+            call(["git", "init", "--quiet"], cwd=destination, check=True, timeout=120),
+            call(["git", "cat-file", "-e", baseline + "^{commit}"], cwd=artifacts.ROOT,
+                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=10),
+            call(["git", "fetch", "--quiet", "--depth=1", "--no-tags",
+                  "https://github.com/honua-io/honua-server.git", baseline],
+                 cwd=destination, check=True, timeout=120),
+            call(["git", "sparse-checkout", "set", "docs/get-started", "docker/proj-grids"],
+                 cwd=destination, check=True, timeout=120),
+            call(["git", "checkout", "--quiet", "--detach", "FETCH_HEAD"],
+                 cwd=destination, check=True, timeout=120),
+        ], run.call_args_list)
 
     def test_each_installation_page_retains_the_customer_manifest_pointer(self):
         for path in artifacts.INSTALL_PAGES:

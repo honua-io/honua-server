@@ -61,6 +61,20 @@ def procedure_root(manifest: dict, historical_root: Path | None) -> Path:
     return historical_root
 
 
+def fetch_historical_procedure(revision: str, destination: Path) -> None:
+    destination.mkdir()
+    subprocess.run(["git", "init", "--quiet"], cwd=destination, check=True, timeout=120)
+    local = subprocess.run(["git", "cat-file", "-e", revision + "^{commit}"], cwd=ROOT,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=10)
+    repository = str(ROOT) if local.returncode == 0 else "https://github.com/honua-io/honua-server.git"
+    subprocess.run(["git", "fetch", "--quiet", "--depth=1", "--no-tags", repository, revision],
+                   cwd=destination, check=True, timeout=120)
+    subprocess.run(["git", "sparse-checkout", "set", "docs/get-started", "docker/proj-grids"],
+                   cwd=destination, check=True, timeout=120)
+    subprocess.run(["git", "checkout", "--quiet", "--detach", "FETCH_HEAD"],
+                   cwd=destination, check=True, timeout=120)
+
+
 def stage_compose(work: Path, compose: str, source: Path = ROOT) -> None:
     shutil.copytree(source / "docker/proj-grids", work / "docker/proj-grids")
     (work / "compose.yaml").write_text(compose)
@@ -137,6 +151,20 @@ def publish_sample(work: Path, blocks: dict[str, str], run) -> tuple[str, list[d
     return match[1], features
 
 
+def prepare_receipt(manifest: dict, project: str) -> dict:
+    documented = manifest["serverImage"]
+    image = image_to_pull(manifest)
+    receipt = {"image": documented, "pulledImage": image, "project": project, "passed": False}
+    if historical := historical_procedure_sha(manifest):
+        receipt.update(qualificationScope="historical-published-preview", procedureSourceSha=historical)
+        print(f"Replaying the historical published preview with procedure {historical}", flush=True)
+    else:
+        receipt["qualificationScope"] = "published-current"
+    if image != documented:
+        print(f"Documented channel {documented} is not the pulled image; proof pulls {image}", flush=True)
+    return receipt
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--historical-procedure-root", type=Path)
@@ -145,9 +173,6 @@ def main() -> int:
     if problems:
         raise ValueError("\n".join(problems))
     manifest = json.loads((ROOT / MANIFEST).read_text())
-    source = procedure_root(manifest, args.historical_procedure_root)
-    historical = historical_procedure_sha(manifest)
-    blocks = public_blocks(source / "docs/get-started/quickstart.md")
     documented = manifest["serverImage"]
     image = image_to_pull(manifest)
     for command in ("docker", "python", "openssl", "bash"):
@@ -155,16 +180,8 @@ def main() -> int:
             raise RuntimeError(f"Missing quickstart prerequisite: {command}")
     artifacts = ROOT / "artifacts/docs-validation/public-install"
     artifacts.mkdir(parents=True, exist_ok=True)
-    receipt: dict = {"image": documented, "pulledImage": image, "passed": False}
-    if historical:
-        receipt.update(qualificationScope="historical-published-preview", procedureSourceSha=historical)
-        print(f"Replaying the historical published preview with procedure {historical}", flush=True)
-    else:
-        receipt["qualificationScope"] = "published-current"
-    if image != documented:
-        print(f"Documented channel {documented} is not the pulled image; proof pulls {image}", flush=True)
     project = "honua-docs-" + uuid.uuid4().hex[:12]
-    receipt["project"] = project
+    receipt = prepare_receipt(manifest, project)
     with tempfile.TemporaryDirectory(prefix="public-install-", dir=artifacts) as directory:
         work = Path(directory)
         env = os.environ.copy()
@@ -204,6 +221,12 @@ def main() -> int:
 
         compose = ["docker", "compose"]
         try:
+            historical_root = args.historical_procedure_root
+            if historical_root is None and (historical := historical_procedure_sha(manifest)):
+                historical_root = work / "historical-source"
+                fetch_historical_procedure(historical, historical_root)
+            source = procedure_root(manifest, historical_root)
+            blocks = public_blocks(source / "docs/get-started/quickstart.md")
             run(["docker", "info"])
             run(compose + ["version"])
             context = json.loads(run(["docker", "context", "inspect"]))[0]

@@ -42,7 +42,7 @@ internal static class ManagedSecretStartup
             ManagedKeyRingProtection.Register(services, _ => settings.CreateKeyRingKey(CreateAwsKey));
             ManagedKeyRingProtection.RegisterPostgresRepository(services);
             services.AddSingleton(sp => new DeferredDatabaseRecoveryCheck(
-                ct => ValidateAsync(sp, ct), beforeMigrations: true));
+                ct => ValidateAsync(sp, ct), DeferredDatabaseRecoveryStage.PreMigration));
             services.AddSingleton(sp => new DeferredDatabaseRecoveryCheck(ct => EnsureRingReadyAsync(sp, ct)));
         }
         else

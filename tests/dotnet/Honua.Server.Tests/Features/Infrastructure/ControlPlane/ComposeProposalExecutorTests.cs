@@ -141,7 +141,19 @@ public sealed partial class ComposeProposalExecutorTests
         Assert.All(docker.Dumps, args => Assert.Contains("--exclude-table-data=\"ServingData\".operation_secrets", args));
         var invalidation = new RestoreCredentialCommands("ServingData");
         Assert.Equal([invalidation.DeleteSql, invalidation.CountSql], docker.Invalidations);
-        Assert.Equal(first.BackupId, await File.ReadAllTextAsync(Path.Join(options.BackupDirectory, "restore-pending")));
+        await AssertRestoredImageHeldAsync(options, docker, first.BackupId!);
+        docker.RemainingSecrets = "1";
+        var retained = await controller.ApplyDumpAsync(manifest, CancellationToken.None);
+        Assert.Equal(PreMigrationRestoreCodes.RestoreIncomplete, retained?.Code);
+        docker.RefuseInvalidation = true;
+        var failure = await controller.ApplyDumpAsync(manifest, CancellationToken.None);
+        Assert.Equal(PreMigrationRestoreCodes.RestoreIncomplete, failure?.Code);
+    }
+
+    private static async Task AssertRestoredImageHeldAsync(
+        ComposeExecutorOptions options, StagingDocker docker, string backupId)
+    {
+        Assert.Equal(backupId, await File.ReadAllTextAsync(Path.Join(options.BackupDirectory, "restore-pending")));
         using var restarted = new ComposeProjectController(options, docker);
         Assert.Equal(PreMigrationRestoreCodes.RestoreIncomplete,
             (await restarted.StartImageAsync(Digest('b'), CancellationToken.None))?.Code);
@@ -152,12 +164,6 @@ public sealed partial class ComposeProposalExecutorTests
         Assert.True(File.Exists(expiryFence));
         File.SetLastWriteTimeUtc(expiryFence, DateTime.UtcNow.AddMinutes(-6));
         Assert.Null(await restarted.StartImageAsync(Digest('b'), CancellationToken.None));
-        docker.RemainingSecrets = "1";
-        var retained = await controller.ApplyDumpAsync(manifest, CancellationToken.None);
-        Assert.Equal(PreMigrationRestoreCodes.RestoreIncomplete, retained?.Code);
-        docker.RefuseInvalidation = true;
-        var failure = await controller.ApplyDumpAsync(manifest, CancellationToken.None);
-        Assert.Equal(PreMigrationRestoreCodes.RestoreIncomplete, failure?.Code);
     }
 
     // Models a sticky Postgres temporary directory: a dump copied by the executor has a
