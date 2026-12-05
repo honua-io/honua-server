@@ -2,15 +2,8 @@
   "schemaVersion": 1,
   "description": "Release images Honua still supports. security-nightly.yml rescans every entry by digest each night. The release-security-assets workflow prepares each new entry when a release is published; remove an entry when its release leaves support.",
   "unsupportedReleases": [
-    "2026.1-rc.1"
+    "2026.1-rc.1",
+    "2026.1-rc.2"
   ],
-  "images": [
-    {
-      "release": "2026.1-rc.2",
-      "image": "ghcr.io/honua-io/honua-server@sha256:7de9774a0fde82cb45cf2bc826776b9817f5224eb9943f7c8069f05b87a69bee",
-      "platform": "linux/arm64",
-      "sourceRevision": "786dc6e3094dab77dd2a8c98d297524e97bd3980",
-      "registeredAt": "2026-12-01"
-    }
-  ]
+  "images": []
 }

@@ -84,6 +84,8 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture scripts/ci/fixtures/validate-advisory-runner.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-advisory-runner.py
   run_fixture scripts/ci/fixtures/validate-heavy-runners.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-heavy-runners.py
   run_fixture scripts/ci/fixtures/validate-heavy-shard-placement.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-heavy-shard-placement.py
+  run_fixture scripts/ci/fixtures/validate-full-run-light-placement.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-full-run-light-placement.py
+  run_fixture scripts/ci/fixtures/validate-full-run-light-workflow.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-full-run-light-workflow.py
   run_fixture scripts/ci/fixtures/test-server-test-shard-free-disk.py "${PYTHON_BIN}" scripts/ci/fixtures/test-server-test-shard-free-disk.py
   run_fixture scripts/ci/fixtures/test-affected-admission.py "${PYTHON_BIN}" scripts/ci/fixtures/test-affected-admission.py
   run_fixture scripts/ci/fixtures/validate-trunk-affected.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-trunk-affected.py
