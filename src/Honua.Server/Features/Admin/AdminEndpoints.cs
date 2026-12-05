@@ -7,6 +7,7 @@ using Honua.Core.Exceptions;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Security.Abstractions;
+using Honua.Core.Features.Security.Domain;
 using Honua.Server.Features.Admin.Models;
 using Honua.Server.Features.Admin.Services;
 using Honua.Server.Features.Operations;
@@ -219,6 +220,21 @@ internal static class AdminEndpoints
                 StatusCodes.Status503ServiceUnavailable,
                 "Data connection inactive",
                 DataConnectionInactiveException.ClientMessage);
+        }
+
+        if (exception is DataConnectionUnusableException unusable)
+        {
+            return unusable.Reason == ConnectionFailureReason.CredentialsUnreadable
+                ? ProblemDetailsHelpers.CreateAdminProblem(
+                    context,
+                    StatusCodes.Status503ServiceUnavailable,
+                    "Connection credentials unavailable",
+                    unusable.ClientMessage)
+                : ProblemDetailsHelpers.CreateAdminProblem(
+                    context,
+                    StatusCodes.Status422UnprocessableEntity,
+                    "Connection cannot be used",
+                    unusable.ClientMessage);
         }
 
         if (exception is ServiceUnavailableException)

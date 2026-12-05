@@ -20,6 +20,7 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Infrastructure.Caching;
+using Honua.Db.Postgres.Features.Security;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.ObjectPool;
@@ -1852,8 +1853,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         {
             try
             {
-                var resolved = await _secretReferenceResolver
-                    .ResolveAsync(_connection.SecretRef, cancellationToken).ConfigureAwait(false);
+                var resolved = StoredSslModeApplier.Apply(
+                    _connection,
+                    await _secretReferenceResolver.ResolveAsync(_connection.SecretRef, cancellationToken).ConfigureAwait(false));
                 if (!string.IsNullOrWhiteSpace(resolved))
                 {
                     // The referenced value can change after registration, so it gets the same

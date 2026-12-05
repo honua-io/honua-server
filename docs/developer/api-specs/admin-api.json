@@ -1628,6 +1628,26 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "422": {
+            "description": "The connection cannot be used: PostGIS is not installed in the database, or the resolved connection does not meet the connection's security settings",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database could not be reached, the connection is inactive, or its stored credentials or secret reference could not be read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           }
         }
       }
@@ -29230,7 +29250,27 @@
           },
           "message": {
             "type": "string",
-            "description": "Human-readable result message"
+            "description": "Human-readable result; for a failed test, a client-safe reason the operator can act on"
+          },
+          "failureCode": {
+            "type": "string",
+            "nullable": true,
+            "description": "Stable reason code for a failed test",
+            "enum": [
+              "host-not-found",
+              "connection-refused",
+              "timeout",
+              "authentication-failed",
+              "tls-required",
+              "tls-failed",
+              "database-not-found",
+              "postgis-missing",
+              "insufficient-privilege",
+              "inactive",
+              "credentials-unreadable",
+              "security-policy",
+              "unknown"
+            ]
           }
         }
       },
@@ -57174,12 +57214,29 @@
           "quickCreateUrl": {
             "type": "string",
             "nullable": true,
-            "description": "CloudFormation quick-create link for the read-only role, when a template URL is configured."
+            "description": "CloudFormation quick-create link for the read-only role, offered when the template URL, trusted principal and installation id are all configured."
           },
           "roleNamePrefix": {
             "type": "string",
             "description": "Required name prefix of the customer role.",
             "example": "honua-connection-"
+          },
+          "trustedPrincipalArn": {
+            "type": "string",
+            "nullable": true,
+            "description": "The only principal the customer role may trust: the AWS identity this server runs as. Null when the server does not know it."
+          },
+          "installationId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Value of the honua-installation tag the customer role must carry. Null when the server does not know it."
+          },
+          "unknownValueNotes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "One note for each of trustedPrincipalArn and installationId that the server does not know, saying where to find it."
           }
         }
       },

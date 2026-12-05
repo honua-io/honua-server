@@ -5,6 +5,7 @@ using Honua.Core.Features.Authorization;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.MultiTenancy;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Security;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
@@ -40,12 +41,14 @@ public sealed class SecureConnectionResolverErrorSanitizationTests
             new ThrowingSecretResolver(new InvalidOperationException(sensitiveMessage)),
             NullLogger<SecureConnectionResolver>.Instance);
 
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var exception = await Assert.ThrowsAsync<DataConnectionUnusableException>(() =>
             resolver.ResolveConnectionStringAsync(connection.Name));
 
         exception.Message.Should().Be("Failed to resolve connection string for 'production-analytics'.");
         exception.Message.Should().NotContain("leaked-value");
         exception.Message.Should().NotContain(sensitiveMessage);
+        exception.Reason.Should().Be(ConnectionFailureReason.CredentialsUnreadable);
+        exception.ClientMessage.Should().NotContain("leaked-value");
     }
 
     [SecurityTest]
@@ -74,7 +77,7 @@ public sealed class SecureConnectionResolverErrorSanitizationTests
                 NullLogger<RequestSecretReferenceResolver>.Instance),
             NullLogger<SecureConnectionResolver>.Instance);
 
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var exception = await Assert.ThrowsAsync<DataConnectionUnusableException>(() =>
             resolver.ResolveConnectionStringAsync(connection.Name));
 
         exception.Message.Should().Be("Failed to resolve connection string for 'warehouse'.");
