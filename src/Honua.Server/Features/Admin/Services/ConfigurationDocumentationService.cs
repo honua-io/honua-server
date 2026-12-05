@@ -105,10 +105,6 @@ public sealed class ConfigurationDocumentationService
             Description = "Feature flags for enabling/disabling server capabilities",
             Properties =
             [
-                BuildProperty("HONUA_OBSERVABILITY", "HONUA_OBSERVABILITY", "boolean",
-                    "Activates metrics and health endpoints", false, isSensitive: false),
-                BuildProperty("HONUA_OPENTELEMETRY", "HONUA_OPENTELEMETRY", "boolean",
-                    "Controls distributed tracing with OpenTelemetry", false, isSensitive: false),
                 BuildProperty("HONUA_SKIP_MIGRATIONS", "HONUA_SKIP_MIGRATIONS", "boolean",
                     "Skip database migrations on startup", false, isSensitive: false),
                 BuildProperty("HONUA_MIGRATE_ONLY", "HONUA_MIGRATE_ONLY", "boolean",
@@ -441,20 +437,12 @@ public sealed class ConfigurationDocumentationService
             Description = "File import operation limits",
             Properties =
             [
-                BuildPropertyWithCurrent("Limits:Imports:MaxPreviewSize", "Limits__Imports__MaxPreviewSize", "integer",
-                    "Maximum file size for preview in bytes", code.MaxPreviewSize, opts.MaxPreviewSize, "Range: 1MB-50MB"),
                 BuildPropertyWithCurrent("Limits:Imports:MaxSyncImportSize", "Limits__Imports__MaxSyncImportSize", "integer",
                     "Maximum file size for direct PostGIS raster imports in bytes; they use the lower of this value and the fixed 50 MiB serving-process ceiling", code.MaxSyncImportSize, opts.MaxSyncImportSize, "Range: 10MB-500MB"),
                 BuildPropertyWithCurrent("Limits:Imports:MaxImportSize", "Limits__Imports__MaxImportSize", "integer",
                     "Maximum import file size in bytes", code.MaxImportSize, opts.MaxImportSize, "Range: 50MB-5GB"),
                 BuildPropertyWithCurrent("Limits:Imports:MaxTilePackageSize", "Limits__Imports__MaxTilePackageSize", "integer",
-                    "Maximum Esri tile-cache package upload in bytes", code.MaxTilePackageSize, opts.MaxTilePackageSize, "Range: 50MB-5GB"),
-                BuildPropertyWithCurrent("Limits:Imports:MaxPreviewFeatures", "Limits__Imports__MaxPreviewFeatures", "integer",
-                    "Maximum features in preview", code.MaxPreviewFeatures, opts.MaxPreviewFeatures, "Range: 10-1000"),
-                BuildPropertyWithCurrent("Limits:Imports:MaxPreviewCountScan", "Limits__Imports__MaxPreviewCountScan", "integer",
-                    "Maximum features scanned while deriving preview counts for streaming formats with unknown totals", code.MaxPreviewCountScan, opts.MaxPreviewCountScan, "Range: 10-1000000"),
-                BuildPropertyWithCurrent("Limits:Imports:BatchSize", "Limits__Imports__BatchSize", "integer",
-                    "Feature insertion batch size", code.BatchSize, opts.BatchSize, "Range: 100-10000")
+                    "Maximum Esri tile-cache package upload in bytes", code.MaxTilePackageSize, opts.MaxTilePackageSize, "Range: 50MB-5GB")
             ]
         };
     }
@@ -921,8 +909,6 @@ public sealed class ConfigurationDocumentationService
         var envVars = new List<EnvironmentVariableInfo>
         {
             // Feature flags
-            new() { Name = "HONUA_OBSERVABILITY", ConfigPath = "Features", Description = "Enable metrics endpoints", Default = "false", Example = "true" },
-            new() { Name = "HONUA_OPENTELEMETRY", ConfigPath = "Features", Description = "Enable distributed tracing", Default = "false", Example = "true" },
             new() { Name = "HONUA_SKIP_MIGRATIONS", ConfigPath = "Features", Description = "Skip database migrations", Default = "false", Example = "true" },
             new() { Name = "HONUA_MIGRATE_ONLY", ConfigPath = "Features", Description = "Apply database migrations and exit without serving", Default = "false", Example = "true" },
             new() { Name = "HONUA_DEV_AUTH", ConfigPath = "Security", Description = "Development auth bypass (Test env only; requires HONUA_DEV_AUTH_ALLOW_BYPASS=true)", Required = false, Example = "true" },

@@ -8,6 +8,7 @@ using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Core.Features.Import.Domain;
 using Honua.ControlPlane;
 using Honua.Import.FileImport;
 using Honua.Infrastructure.Authentication;
@@ -121,6 +122,10 @@ internal sealed class CapabilityManifestOptionsSnapshot
     public ObjectStoreImportAvailability? ObjectStoreImport { get; }
 
     public LimitsOptions Limits { get; }
+
+    public ImportLimits ImportLimits { get; private set; } = ImportLimits.Default;
+
+    internal void ApplyImportLimits(ImportLimits? importLimits) => ImportLimits = importLimits ?? ImportLimits.Default;
 
     public FeatureStreamOptions Streaming { get; }
 

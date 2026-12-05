@@ -30,28 +30,28 @@ internal sealed partial class OperationHumanApprovalAuthority
         };
     }
 
-    public async Task<DeployHumanApproval> VerifyDeployAsync(
+    public Task<DeployHumanApproval> VerifyDeployAsync(
         WorkflowOperationRecord operation, string action,
         OperationProposalApprovalContext approval, CancellationToken cancellationToken)
-    {
-        var target = DeployTarget(operation, action);
-        var verified = await VerifyWorkflowCapabilityAsync(new(operation, target), approval, cancellationToken)
-            .ConfigureAwait(false);
-        return new DeployHumanApproval
+        => AuditWorkflowRefusalAsync(new(operation, approval), async () =>
         {
-            WorkflowId = operation.OperationId,
-            WorkflowVersion = operation.Version,
-            Action = action,
-            TenantId = target.TenantId,
-            ActorId = verified.ActorId,
-            Channel = verified.Channel,
-            SessionReference = verified.SessionReference,
-            CapabilityReference = verified.CapabilityReference,
-            ApproverIsRequester = verified.ApproverIsRequester,
-            PlanHash = target.BindingDigest,
-            ApprovedAt = verified.ApprovedAt
-        };
-    }
+            var target = DeployTarget(operation, action);
+            var verified = await VerifyCapabilityAsync(target, approval, cancellationToken).ConfigureAwait(false);
+            return new DeployHumanApproval
+            {
+                WorkflowId = operation.OperationId,
+                WorkflowVersion = operation.Version,
+                Action = action,
+                TenantId = target.TenantId,
+                ActorId = verified.ActorId,
+                Channel = verified.Channel,
+                SessionReference = verified.SessionReference,
+                CapabilityReference = verified.CapabilityReference,
+                ApproverIsRequester = verified.ApproverIsRequester,
+                PlanHash = target.BindingDigest,
+                ApprovedAt = verified.ApprovedAt
+            };
+        }, cancellationToken);
 
     private HumanApprovalTarget DeployTarget(WorkflowOperationRecord operation, string action)
     {
@@ -59,7 +59,7 @@ internal sealed partial class OperationHumanApprovalAuthority
             || action is not ("submit" or "promote")
             || (action == "submit" && operation.Status is not (WorkflowOperationStatus.Planned or WorkflowOperationStatus.AwaitingApproval))
             || (action == "promote" && operation.Status is not (WorkflowOperationStatus.Submitted or WorkflowOperationStatus.Reconciling)))
-            throw new HumanApprovalRequiredException();
+            throw new HumanApprovalRefusedException(OperationApprovalDenialReason.NotAwaitingApproval);
 
         var tenantOptions = requestContext.HttpContext?.RequestServices.GetService<IOptions<TenantContextOptions>>()?.Value;
         var binding = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(

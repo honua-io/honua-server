@@ -29,6 +29,7 @@ public sealed partial class ImportReportRecorder(IImportReportStore store, strin
     private int _rejected;
     private int _repaired;
     private int? _rowsRead;
+    private int _rowsKept;
     private bool _rowListTruncated;
     private bool _rejectedRowsTruncated;
     private bool _storeFailed;
@@ -64,6 +65,9 @@ public sealed partial class ImportReportRecorder(IImportReportStore store, strin
 
     public void RecordRowsRead(int count) => _rowsRead = count;
 
+    // Rows committed straight to the live table; they stay there even if a later batch fails.
+    public void RecordRowsKept(int count) => _rowsKept += count;
+
     // False once the report keeps no more source data, so callers can skip capturing it.
     public bool KeepsRowSource => !_storeFailed && _listed < MaxListedRows && _keptSourceBytes < MaxRejectedSourceBytes;
 
@@ -96,7 +100,7 @@ public sealed partial class ImportReportRecorder(IImportReportStore store, strin
         }
     }
 
-    public ImportReport ApplyTo(ImportReport report) => report with
+    public ImportReport ApplyTo(ImportReport report) => WithRowsKept(report) with
     {
         RowsRead = _rowsRead,
         RowsRejected = _rejected,
@@ -106,6 +110,16 @@ public sealed partial class ImportReportRecorder(IImportReportStore store, strin
         RowListTruncated = _rowListTruncated,
         RejectedRowsTruncated = _rejectedRowsTruncated,
     };
+
+    private ImportReport WithRowsKept(ImportReport report)
+        => report.Outcome == ImportReportOutcomes.Succeeded || _rowsKept == 0
+            ? report
+            : report with
+            {
+                RowsStored = _rowsKept,
+                Warnings = [.. report.Warnings, FormattableString.Invariant(
+                    $"{_rowsKept} row(s) written before the import stopped were kept. Check the table before running the import again.")],
+            };
 
     private void Count(ImportRowIssue issue)
     {

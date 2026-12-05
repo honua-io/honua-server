@@ -531,6 +531,7 @@ public class CrsDetectionServiceTests : IAsyncLifetime
     [Theory]
     [InlineData(nameof(EsriProjectedPrj.NewYorkLongIslandFtUs), 2263)]
     [InlineData(nameof(EsriProjectedPrj.NewYorkLongIsland2011FtUs), 6539)]
+    [InlineData(nameof(EsriProjectedPrj.CaliforniaZone3FtUs), 2227)]
     [InlineData(nameof(EsriProjectedPrj.CaliforniaZone5FtUs), 2229)]
     [InlineData(nameof(EsriProjectedPrj.Lambert93), 2154)]
     [InlineData(nameof(EsriProjectedPrj.BritishNationalGrid), 27700)]

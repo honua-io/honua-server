@@ -58,6 +58,7 @@ internal static class StudioAuthorizationAudit
         StudioAuthorizationOperation.CreateVersion => "create_version",
         StudioAuthorizationOperation.ListOwn => "list_own",
         StudioAuthorizationOperation.ReadContentItem => "read_content_item",
+        StudioAuthorizationOperation.ReadSharedPublication => "read_shared_publication",
         StudioAuthorizationOperation.ReopenVersion => "reopen_version",
         StudioAuthorizationOperation.PublishRequest => "publish_request",
         StudioAuthorizationOperation.Rollback => "rollback",

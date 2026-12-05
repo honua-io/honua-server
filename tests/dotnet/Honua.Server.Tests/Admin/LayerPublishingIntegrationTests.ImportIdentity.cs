@@ -230,5 +230,5 @@ public sealed partial class LayerPublishingIntegrationTests
             ("TableName", request.TableName),
             ("TargetSrid", request.TargetSrid),
             ("SourceSrid", "4326"),
-            ("OverwriteExisting", request.Replace ? "true" : "false"));
+            ("LoadMode", request.Replace ? "Replace" : "Append"));
 }

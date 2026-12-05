@@ -109,7 +109,7 @@ internal static partial class ImportEndpoints
                 DatumTransformationName = request.DatumTransformationName,
                 CoordinateEpoch = request.CoordinateEpoch,
                 TargetSrid = request.TargetSrid,
-                OverwriteExisting = request.OverwriteExisting,
+                LoadMode = request.LoadMode.ToLoadMode(),
                 OperationInstanceId = ReadLineageHeader(context, "X-Honua-Operation-Instance-Id"),
                 CorrelationId = context.TraceIdentifier,
                 AuditId = ReadLineageHeader(context, "X-Honua-Audit-Id"),
@@ -326,5 +326,5 @@ internal sealed record ImportObjectStoreImportRequest
 
     public int? TargetSrid { get; init; }
 
-    public bool OverwriteExisting { get; init; }
+    public ImportUploadLoadMode LoadMode { get; init; } = ImportUploadLoadMode.CreateOnly;
 }

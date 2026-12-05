@@ -91,7 +91,6 @@ public static class ErrorMessages
         public const string MaxConcurrentQueries = "MaxConcurrentQueries must be between 10 and 1,000";
         public const string MaxConnectionPoolSize = "MaxConnectionPoolSize must be between 1 and 1000";
         public const string RequestTimeout = "Connections.RequestTimeout must be between 10 seconds and 10 minutes";
-        public const string MaxPreviewSize = "MaxPreviewSize must be between 1MB and 50MB";
         public const string MaxSyncImportSize = "MaxSyncImportSize must be between 10MB and 500MB";
         public const string MaxImportSize = "MaxImportSize must be between 50MB and 5GB";
         public const string MaxPreviewFeatures = "MaxPreviewFeatures must be between 10 and 1,000";

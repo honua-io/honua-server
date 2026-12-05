@@ -92,7 +92,7 @@ internal sealed partial class ReportingFileImportService(
         SourceName = request.FileName,
         SourceKind = request.SourceKind,
         SourceFormat = inner.DetectFormat(request.FileName)?.ToString(),
-        LoadMode = request.EffectiveLoadMode.ToString(),
+        LoadMode = request.LoadMode.ToString(),
         StartedAt = TimeProvider.System.GetUtcNow(),
     };
 

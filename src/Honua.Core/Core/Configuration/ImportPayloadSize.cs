@@ -15,9 +15,10 @@ public static class ImportPayloadSize
         ArgumentNullException.ThrowIfNull(limits);
         path ??= string.Empty;
 
+        // A preview returns a bounded sample, so it accepts any file an upload accepts.
         if (path.Contains("/admin/import/preview", StringComparison.OrdinalIgnoreCase))
         {
-            return limits.Imports.MaxPreviewSize;
+            return limits.Imports.MaxImportSize;
         }
 
         if (path.Contains("/admin/import/raster", StringComparison.OrdinalIgnoreCase) &&

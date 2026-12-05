@@ -79,7 +79,7 @@ Provider capabilities and versions: [data sources](data-sources/README.md).
 | `SecurityHeaders__EnableHsts` | `true` (`false` in Development/Test) | Emit HSTS headers. |
 | `SecurityHeaders__HstsMaxAge` | `63072000` | HSTS max-age in seconds (2 years; minimum `86400` when HSTS is enabled). |
 | `SecurityHeaders__HstsIncludeSubdomains` | `true` | Add `includeSubDomains` to the HSTS header, so browsers also require HTTPS on every subdomain of the host. |
-| `SecurityHeaders__HstsPreload` | `true` in Production | Add `preload` to this host's HSTS header. The token alone changes nothing: once the registrable (apex) domain is submitted to the preload list and browsers ship it, they hard-code HTTPS for that domain and its subdomains and is slow to undo; set `false` unless you own the apex domain and intend to submit it. |
+| `SecurityHeaders__HstsPreload` | `false` | Add `preload` to this host's HSTS header. The token alone changes nothing: once the registrable (apex) domain is submitted to the preload list and browsers ship it, they hard-code HTTPS for that domain and its subdomains and is slow to undo; set `false` unless you own the apex domain and intend to submit it. |
 | `Honua__SceneAccessSigning__SigningKey` | — | HMAC-SHA256 key for protected 3D Tiles scene access envelopes; required when any scene has an `AccessPolicy`. |
 | `Honua__SceneAccessSigning__TokenTtlMinutes` | `15` | Scene access token lifetime. |
 | `Honua__SceneAccessSigning__RefreshAfterFractionOfTtl` | `0.5` | Fraction of the TTL after which clients should refresh. |
@@ -218,12 +218,13 @@ With a system database, MCP session records are shared through the `mcp_sessions
 | `Import__ObjectStore__ServiceUrl` | — | Endpoint override for a development emulator. Refused when the environment is Production. |
 | `Import__ObjectStore__ForcePathStyle` | `false` (on when `ServiceUrl` is set) | Path-style addressing for the customer-bucket client. |
 | `Import__Limits__MaxObjectStoreImportBytes` | 50 GiB | Largest `s3://` object the import will accept. Published as `maxObjectStoreImportBytes` on `GET /api/v1/admin/import/limits`. An object above this size is refused before any byte is read. |
-| `Limits__Imports__MaxPreviewSize` | `10485760` (10 MiB) | Max file size for import preview. |
+| `Import__Limits__MaxPreviewSizeBytes` | `10485760` (10 MiB) | Largest file a URL preview downloads. An uploaded file is previewed up to `Limits__Imports__MaxImportSize`; the preview returns at most `Import__Limits__MaxPreviewFeatures` features. |
+| `Import__Limits__MaxPreviewFeatures` | `100` | Max features returned by a preview. Published as `limits.preview.maxPreviewFeatures` in the capability manifest. |
+| `Import__Limits__MaxPreviewCountScan` | `100000` | Max features a preview reads to count a streaming file whose header carries no total. |
+| `Import__Limits__BatchSize` | `1000` | Insert batch size for import writes. |
 | `Import__Limits__BackgroundJobThresholdBytes` | `10485760` (10 MiB) | Largest vector upload or URL import that runs within the request. Larger files return `202 Accepted` and run as a background job. |
 | `Limits__Imports__MaxSyncImportSize` | `52428800` (50 MiB) | Max file size for direct PostGIS raster uploads, which use the lower of this value and the fixed 50 MiB serving-process ceiling. |
 | `Limits__Imports__MaxImportSize` | `524288000` (500 MiB) | Max file size for any upload or URL import; larger files are refused with `413`. |
-| `Limits__Imports__MaxPreviewFeatures` | `100` | Max features returned by a preview. |
-| `Limits__Imports__BatchSize` | `1000` | Insert batch size for import writes. |
 | `LayerPublishing__MaterializationTimeoutSeconds` | `300` | PostgreSQL budget, in seconds (1–3600), for the canonical snapshot copy made when a layer is published or its snapshot is refreshed, such as automatic publication after a large import. It is a wall-clock and command budget for that copy only; ordinary query timeouts are unchanged and caller cancellation still applies. Expiry rolls the publication back, keeps the imported table, and reports the import as needing review. Out-of-range values fail at startup. |
 | `LayerPublishing__AsyncPublishRowThreshold` | `10000` | Nonnegative integer row threshold for a pollable publication job. Only sources strictly above the threshold queue: equality stays synchronous; zero queues every nonempty source. This changes operation observation, not its success criteria. Invalid values fail at startup. |
 | `LayerPublishing__MaterializationBatchSize` | `5000` | Positive integer row count per keyset snapshot statement within the publication transaction. Larger batches can increase memory use and lock pressure. Invalid values fail at startup. |
@@ -286,12 +287,12 @@ The effective import limits are also served at `GET /api/v1/admin/import/limits`
 | `Cors__AllowedOrigins__N` | — (none) | Allowed origin, one index per origin. |
 | `Cors__AllowCredentials` | `false` | Allow credentialed cross-origin requests. |
 
-Each `Cors__AllowedOrigins__N` entry is either an exact origin or a subdomain wildcard. The local Development policy reads `Cors__DevelopmentOrigins__N` first and accepts only exact origins there. Each entry is checked on its own, so a valid entry still allows its origins when another entry is ignored:
+Each `Cors__AllowedOrigins__N` entry is either an exact origin or a subdomain wildcard. The local Development policy reads `Cors__DevelopmentOrigins__N` first and accepts only exact origins there. Every entry must be one of these forms:
 
 - **Exact origin**, such as `https://app.example.com` or `https://app.example.com:8443`: an absolute URL, matched case-insensitively against the browser's `Origin` header, so scheme, host and port must all agree.
 - **Subdomain wildcard**: `*.example.com`, `https://*.example.com` or `http://*.example.com`. It matches any host that ends in `.example.com` on any port, but not `example.com` itself; with a scheme it also requires that scheme.
-- **Wildcards are ignored when `Cors__AllowCredentials=true`**: only exact origins are allowed then.
-- **Entries that never match**: a bare `*`, a wildcard with a port (`https://*.example.com:8443`), a wildcard with a path, and a `*` anywhere other than the leading `*.`. The server does not log ignored entries; they block cross-origin access rather than open it.
+- **Only exact origins when `Cors__AllowCredentials=true`**: a wildcard entry then refuses startup.
+- **Refused entries**: a bare `*`, a wildcard with a port (`https://*.example.com:8443`), a wildcard with a path, a `*` anywhere other than the leading `*.`, and an exact origin with a path or trailing slash. The server refuses to start and names each entry; the same rules apply to `HONUA_ADMIN_UI_CORS_ORIGINS` and to origins changed at runtime.
 
 ## Feature flags
 
@@ -301,6 +302,7 @@ Each `Cors__AllowedOrigins__N` entry is either an exact origin or a subdomain wi
 | `HONUA_SKIP_MIGRATIONS` | `false` | Skip database migrations on startup; the server verifies the migration journal against its binary instead. Apply the migrations out of band first with `HONUA_MIGRATE_ONLY=true`. |
 | `HONUA_MIGRATE_ONLY` | `false` | Apply database migrations, print one JSON summary line to standard output and exit, without serving. Runs the PostGIS preflight and every migration-safety setting below; starts no listener or background service and needs no licence, admin password or encryption key. Also accepted as `--HONUA_MIGRATE_ONLY=true`. Ignores `HONUA_SKIP_MIGRATIONS`; refused inside AWS Lambda. Exit codes and summary fields: [Run migrations out of band](../../guides/deploy/upgrade-and-rollback.md#run-migrations-out-of-band). |
 | `Database__PreferSerialBoundedSpatialReads` | unset (automatic) | Serial planning for eligible source-backed point bbox reads with limits of 1–1,000, offsets up to 1,000 and default ordering. Set `false` to opt out; `true` explicitly enables the same bounded policy. Counts have an independent policy below. Aggregates, streaming, tiles, pages over 1,000 features, offsets beyond 1,000 and caller-owned transactions retain ordinary planning. See the [PostGIS profile](data-sources/postgis.md#bounded-source-backed-spatial-reads). |
+| `Database__ForceCustomPlanForPointViewports` | `false` | Force a transaction-local custom plan for eligible unfiltered first-page point bbox reads with a limit of 100. Requires bounded serial reads. See the [PostGIS profile](data-sources/postgis.md#bounded-source-backed-spatial-reads). |
 | `Database__DisableJitForSourceSpatialCounts` | `false` | Opt-in transaction-local JIT suppression for exact counts on source-backed point layers with simple intersects/envelope bboxes. Preserves predicates and parallel-worker settings; excludes ambient and borrowed transactions. See the [PostGIS count profile](data-sources/postgis.md#source-backed-spatial-counts). |
 | `Database__PreferSerialSourceSpatialCounts` | unset (automatic) | Serial planning for exact counts associated with eligible bounded source-backed point bbox reads. Standalone and unbounded counts retain database planning. Set `false` to opt out or `true` to include eligible standalone spatial counts. Independent of count JIT suppression and the read option; excludes distinct, non-default versions and caller-owned transactions. See the [PostGIS profile](data-sources/postgis.md#source-backed-spatial-counts). |
 | `Database__MigrationSafety__ContractApplyPolicy` | `Gate` | `Gate` requires explicit approval before pending reviewed contract-phase (schema-narrowing) migrations apply on an existing database. Journal-scoped: fresh installs always provision fully. See [Deploy with Docker Compose — Upgrade & Rollback](../../guides/deploy/docker-compose.md#upgrade--rollback). |
@@ -365,6 +367,8 @@ Database connection pool and query admission:
 | `Limits__Connections__AdaptiveConcurrencyUpdateIntervalMs` | `1000` | Min interval between adaptive adjustments. |
 | `Limits__Connections__Multiplexing` | `false` | Npgsql multiplexing (`false`, `true`, or `auto`). Incompatible with AWS RDS Proxy and transaction-mode poolers — see [PostGIS connection poolers and proxies](data-sources/postgis.md#connection-poolers-and-proxies-rds-proxy-pgbouncer). |
 | `Database__SessionSettings__Mode` | `connection` | `connection` sets the PostgreSQL session timeouts and default `search_path` on every connection; `role-defaults` issues no session `SET` (lets RDS Proxy multiplex) and relies on `ALTER ROLE` defaults, verified with a startup warning — see [PostGIS role defaults](data-sources/postgis.md#role-defaults-instead-of-per-connection-set). |
+
+The three PostgreSQL session timeouts are written as `hh:mm:ss` and must be between `00:00:01` and `01:00:00`; any other value, including `0`, a bare number (read as days) or `30s`, refuses startup.
 
 Session settings (`StatementTimeout`, `LockTimeout`, `IdleInTransactionTimeout`, default `search_path`) are applied with `SET` statements after each physical connection opens, so Honua works behind AWS RDS Proxy and PgBouncer (session mode); see the [PostGIS pooler notes](data-sources/postgis.md#connection-poolers-and-proxies-rds-proxy-pgbouncer).
 

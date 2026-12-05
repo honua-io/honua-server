@@ -95,7 +95,7 @@ public sealed class EmulatorAwsS3CloudStorageImportTests : IAsyncLifetime
                 TableName = tableName,
                 SourceSrid = 4326,
                 TargetSrid = 4326,
-                OverwriteExisting = true
+                LoadMode = ImportLoadMode.Replace
             };
 
             var result = await importService.ImportFileAsync(importRequest);
@@ -148,7 +148,7 @@ public sealed class EmulatorAwsS3CloudStorageImportTests : IAsyncLifetime
                 TableName = tableName,
                 SourceSrid = 4326,
                 TargetSrid = 4326,
-                OverwriteExisting = true
+                LoadMode = ImportLoadMode.Replace
             };
 
             var result = await importService.ImportFileAsync(importRequest);
@@ -300,7 +300,7 @@ public sealed class EmulatorAzureBlobCloudStorageImportTests : IAsyncLifetime
                 TableName = tableName,
                 SourceSrid = 4326,
                 TargetSrid = 4326,
-                OverwriteExisting = true
+                LoadMode = ImportLoadMode.Replace
             };
 
             var result = await importService.ImportFileAsync(importRequest);

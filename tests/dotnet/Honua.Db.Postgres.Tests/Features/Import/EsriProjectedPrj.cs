@@ -24,6 +24,9 @@ internal static class EsriProjectedPrj
     public static readonly string NewYorkLongIslandInternationalFeet = new Crs(
         "NAD_1983_StatePlane_New_York_Long_Island_FIPS_3104_Intl_Feet", Nad83, "UNIT[\"Foot\",0.3048]").Lcc(LongIsland);
 
+    public static readonly string CaliforniaZone3FtUs = new Crs("NAD_1983_StatePlane_California_III_FIPS_0403_Feet", Nad83, FootUs)
+        .Lcc("6561666.666666666,1640416.666666667,-120.5,37.06666666666667,38.43333333333333,36.5");
+
     public static readonly string CaliforniaZone5FtUs = new Crs("NAD_1983_StatePlane_California_V_FIPS_0405_Feet", Nad83, FootUs)
         .Lcc("6561666.666666666,1640416.666666667,-118.0,34.03333333333333,35.46666666666667,33.5");
 

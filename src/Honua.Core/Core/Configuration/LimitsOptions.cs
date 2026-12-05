@@ -214,6 +214,10 @@ public class ConnectionLimits
     [Range(0, 60000)]
     public int AdaptiveConcurrencyUpdateIntervalMs { get; set; } = 1000;
 
+    public static readonly TimeSpan MinSessionTimeout = TimeSpan.FromSeconds(1);
+
+    public static readonly TimeSpan MaxSessionTimeout = TimeSpan.FromHours(1);
+
     public TimeSpan LockTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
     public TimeSpan StatementTimeout { get; set; } = TimeSpan.FromSeconds(30);

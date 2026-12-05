@@ -17,7 +17,21 @@ public enum ImportLoadMode
 
     // Stage validated, replayable GeoJSON and atomically claim a fresh target.
     // Other formats require complete reader diagnostics before they can support this mode.
-    CreateOnly = 3,
+    CreateValidated = 3,
+
+    // Loads like a replace but refuses a target that already exists, so a repeated upload never
+    // silently changes a dataset; appending or replacing has to be asked for.
+    CreateOnly = 4,
+}
+
+public static class ImportLoadModeRules
+{
+    // These modes load a staging table and swap it in whole, so the live table never holds a partial load.
+    public static bool SwapsInWholeTable(this ImportLoadMode mode)
+        => mode is ImportLoadMode.Replace or ImportLoadMode.CreateOnly or ImportLoadMode.CreateValidated;
+
+    public static bool RefusesExistingTarget(this ImportLoadMode mode)
+        => mode is ImportLoadMode.CreateOnly or ImportLoadMode.CreateValidated;
 }
 
 public sealed class ImportCommitScope
@@ -86,10 +100,7 @@ public sealed record ImportRequest
 
     public int? TargetSrid { get; init; }
 
-    // When the mode is left at its default, overwrite selects replace and otherwise the load appends, so an existing target is not silently destroyed.
-    public bool OverwriteExisting { get; init; }
-
-    public ImportLoadMode LoadMode { get; init; } = ImportLoadMode.Replace;
+    public ImportLoadMode LoadMode { get; init; } = ImportLoadMode.CreateOnly;
 
     public IReadOnlyList<string> KeyColumns { get; init; } = [];
 
@@ -112,11 +123,6 @@ public sealed record ImportRequest
     public string? RequestedBySubject { get; init; }
 
     public ImportReportRecorder? RowRecorder { get; init; }
-
-    public ImportLoadMode EffectiveLoadMode =>
-        LoadMode != ImportLoadMode.Replace
-            ? LoadMode
-            : OverwriteExisting ? ImportLoadMode.Replace : ImportLoadMode.Append;
 
     public void Validate()
     {
@@ -157,7 +163,7 @@ public sealed record ImportRequest
             throw new InvalidOperationException("Only one of FileStream, CloudFileId, LocalFilePath, or ObjectStoreUri should be provided, not multiple sources.");
         }
 
-        if (EffectiveLoadMode == ImportLoadMode.Upsert && KeyColumns.Count == 0)
+        if (LoadMode == ImportLoadMode.Upsert && KeyColumns.Count == 0)
         {
             throw new InvalidOperationException("Upsert load mode requires at least one key column.");
         }

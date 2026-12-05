@@ -117,6 +117,7 @@ internal sealed partial class StreamingFileImportService
         List<ImportTypedColumn> promoted;
         await using (var transaction = await connection.BeginTransactionAsync(cancellationToken))
         {
+            await ImportStatementBudget.ApplyToStatementsAsync(transaction, cancellationToken);
             promoted = await AddTypedColumnsAsync(transaction, promotion, cancellationToken);
             await ImportAddedColumns.MarkIfPublishedAsync(transaction, promotion.Appended, cancellationToken);
             await transaction.CommitSafelyAsync(cancellationToken);
@@ -134,7 +135,7 @@ internal sealed partial class StreamingFileImportService
         NpgsqlTransaction transaction, TypedColumnPromotion promotion, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(PromoteImportTypedColumnsSql, transaction.Connection, transaction);
-        // A wide table's catalog pass can exceed the 30-second default.
+        // A wide table's catalog pass can exceed the client default; the server bound is the import budget.
         command.CommandTimeout = 0;
         command.Parameters.AddWithValue("schema_name", promotion.Schema);
         command.Parameters.AddWithValue("table_name", promotion.Table);
@@ -166,7 +167,10 @@ internal sealed partial class StreamingFileImportService
         long afterId = 0;
         while (true)
         {
-            await using var command = new NpgsqlCommand(BackfillImportTypedColumnsSql, connection);
+            // Each batch commits on its own, so the backfill stays resumable under the import budget.
+            await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+            await ImportStatementBudget.ApplyToStatementsAsync(transaction, cancellationToken);
+            await using var command = new NpgsqlCommand(BackfillImportTypedColumnsSql, connection, transaction);
             command.CommandTimeout = 0;
             command.Parameters.AddWithValue("schema_name", promoted.Schema);
             command.Parameters.AddWithValue("table_name", promoted.Table);
@@ -174,6 +178,7 @@ internal sealed partial class StreamingFileImportService
             command.Parameters.AddWithValue("after_id", afterId);
             command.Parameters.AddWithValue("batch_size", TypedColumnBackfillBatchSize);
             var written = await command.ExecuteScalarAsync(cancellationToken);
+            await transaction.CommitSafelyAsync(cancellationToken);
             if (written is null or DBNull)
             {
                 break;
@@ -312,7 +317,7 @@ internal sealed partial class StreamingFileImportService
     private static async Task ThrowIfCreateOnlyTargetExistsAsync(
         NpgsqlTransaction transaction, StagingPromotion promotion, CancellationToken cancellationToken)
     {
-        if (promotion.LoadMode == ImportLoadMode.CreateOnly
+        if (promotion.LoadMode.RefusesExistingTarget()
             && await ImportTableExistsAsync(transaction.Connection!, promotion.Schema, promotion.Table, cancellationToken, transaction))
         {
             throw new ImportTargetExistsException();
@@ -327,6 +332,7 @@ internal sealed partial class StreamingFileImportService
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         try
         {
+            await ImportStatementBudget.ApplyToStatementsAsync(transaction, cancellationToken);
             await ThrowIfCreateOnlyTargetExistsAsync(transaction, promotion, cancellationToken);
             await ValidatePromotionIdentityAsync(
                 connection, transaction, schemaName, tableName, expectedIdentity, cancellationToken);
@@ -335,7 +341,7 @@ internal sealed partial class StreamingFileImportService
             IReadOnlyList<GeometryFamilyViews.Detached> familyViews = [];
             // Only create-only promotes a uniquely named table; replace keeps the shared swap,
             // including when its target does not exist yet.
-            if (promotion.LoadMode == ImportLoadMode.CreateOnly)
+            if (promotion.LoadMode == ImportLoadMode.CreateValidated)
             {
                 await PromoteFreshStagingTableAsync(transaction, promotion, cancellationToken);
             }
@@ -405,6 +411,7 @@ internal sealed partial class StreamingFileImportService
             $"INSERT INTO {SqlIdentifier.QuoteIdentifier(append.Schema)}.{SqlIdentifier.QuoteIdentifier(append.LiveTable)} (geometry, properties) " +
             $"SELECT geometry, properties FROM {SqlIdentifier.QuoteIdentifier(append.Schema)}.{SqlIdentifier.QuoteIdentifier(append.StagingTable)}";
         await using var insert = new NpgsqlCommand(insertSql, transaction.Connection, transaction);
+        insert.CommandTimeout = 0;
         await insert.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -415,6 +422,7 @@ internal sealed partial class StreamingFileImportService
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         try
         {
+            await ImportStatementBudget.ApplyToStatementsAsync(transaction, cancellationToken);
             await ValidateDirectImportAsync(connection, transaction, schemaName, liveTableName,
                 append.StorageSrid, new DirectImportGuard(append.LiveIdentity, append.CoordinateEpoch), cancellationToken);
             var fitWarnings = await ImportAppendColumnFit.CheckAndWidenAsync(

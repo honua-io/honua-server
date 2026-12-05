@@ -376,6 +376,23 @@ public class LimitsOptionsValidatorTests
         Assert.Contains(result.Failures ?? Array.Empty<string>(), f => f.Contains("MaxBboxAreaSqKm", StringComparison.Ordinal) && f.Contains("between", StringComparison.Ordinal));
     }
 
+    [UnitTheory]
+    [InlineData(0)]
+    [InlineData(500)]
+    [InlineData(30L * 24 * 60 * 60 * 1000)]
+    public void Validate_IdleInTransactionTimeoutOutsideOneSecondToOneHour_ReturnsFail(long milliseconds)
+    {
+        var options = new LimitsOptions
+        {
+            Connections = new ConnectionLimits { IdleInTransactionTimeout = TimeSpan.FromMilliseconds(milliseconds) }
+        };
+
+        var result = _validator.Validate(null, options);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains(result.Failures ?? Array.Empty<string>(), f => f.Contains("Connections.IdleInTransactionTimeout"));
+    }
+
     [UnitTest]
     public void Validate_RequestTimeoutOutOfRange_ReturnsFail()
     {

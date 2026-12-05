@@ -186,6 +186,12 @@ internal static partial class Log
     public static partial void PostGisPreflightCheckSkipped(ILogger logger);
 
     [LoggerMessage(
+        EventId = 4062,
+        Level = LogLevel.Warning,
+        Message = "PostGIS preflight attempt {Attempt} could not reach the database ({Cause}); retrying.")]
+    public static partial void PostGisPreflightRetrying(ILogger logger, int attempt, string cause);
+
+    [LoggerMessage(
         EventId = 4059,
         Level = LogLevel.Information,
         Message = "Server instance identity resolved: {InstanceId} (source={InstanceIdSource}, startedAt={InstanceStartedAt:O})")]

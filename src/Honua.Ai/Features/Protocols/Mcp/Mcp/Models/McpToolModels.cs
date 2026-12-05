@@ -650,6 +650,9 @@ internal sealed class McpIngestDatasetArgument
 
     [JsonPropertyName("addressColumn")]
     public string? AddressColumn { get; set; }
+
+    [JsonPropertyName("loadMode")]
+    public string? LoadMode { get; set; }
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -790,6 +793,18 @@ internal sealed class McpIngestDatasetOutput
 
     [JsonPropertyName("primaryKey")]
     public string? PrimaryKey { get; set; }
+
+    [JsonPropertyName("loadMode")]
+    public string? LoadMode { get; set; }
+
+    [JsonPropertyName("targetExisted")]
+    public bool? TargetExisted { get; set; }
+
+    [JsonPropertyName("rowsBefore")]
+    public long? RowsBefore { get; set; }
+
+    [JsonPropertyName("rowsAfter")]
+    public long? RowsAfter { get; set; }
 
     [JsonPropertyName("warnings")]
     public IReadOnlyList<string> Warnings { get; set; } = [];

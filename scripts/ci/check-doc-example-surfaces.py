@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reject raw curl commands added to docs, except marked wire references."""
+"""Reject raw curl commands added to docs, except marked wire references, and key-minting snippets that cannot work."""
 
 from __future__ import annotations
 
@@ -13,6 +13,8 @@ from pathlib import Path
 CURL_COMMAND = re.compile(r"(?<![\w-])curl[ \t]")
 DIFF_LINE = re.compile(r"^\+\+\+ |^@@ .* \+(\d+)(?:,(\d+))? @@")
 MARKER = "<!-- wire-reference -->"
+ADMIN_PASSWORD_HEADER = re.compile(r"(X-API-Key|Authorization)[\"']?\s*[:=,]\s*.*HONUA_ADMIN_PASSWORD", re.IGNORECASE)
+EMPTY_PERMISSIONS = re.compile(r"[\"']?permissions[\"']?\s*[:=]\s*\[\s*\]", re.IGNORECASE)
 
 
 def added_lines(repo: Path, base: str) -> list[tuple[str, int, str]]:
@@ -61,6 +63,32 @@ def marked_fence(lines: list[str], line_number: int) -> bool:
     return False
 
 
+def fenced_lines(lines: list[str]) -> list[tuple[int, str]]:
+    found: list[tuple[int, str]] = []
+    in_fence = False
+    for number, line in enumerate(lines, start=1):
+        if line.strip().startswith(("```", "~~~")):
+            in_fence = not in_fence
+        elif in_fence:
+            found.append((number, line))
+    return found
+
+
+def credential_snippet_errors(repo: Path) -> list[str]:
+    pages = [repo / "README.md", *sorted((repo / "docs").rglob("*.md"))]
+    errors: list[str] = []
+    for page in pages:
+        if not page.is_file():
+            continue
+        relative = page.relative_to(repo).as_posix()
+        for number, line in fenced_lines(page.read_text(encoding="utf-8").splitlines()):
+            if ADMIN_PASSWORD_HEADER.search(line):
+                errors.append(f"{relative}:{number}: snippet sends HONUA_ADMIN_PASSWORD over HTTP; use a scoped API key")
+            if EMPTY_PERMISSIONS.search(line):
+                errors.append(f"{relative}:{number}: snippet creates an API key with no permissions, which the server refuses")
+    return errors
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo-root", default=str(Path(__file__).resolve().parents[2]))
@@ -71,7 +99,7 @@ def main(argv: list[str] | None = None) -> int:
     payload = json.loads((repo / args.allowlist).read_text(encoding="utf-8"))
     entries = payload.get("entries", [])
     allowed = {entry["path"] for entry in entries}
-    errors: list[str] = []
+    errors = credential_snippet_errors(repo)
     for path, number, content in added_lines(repo, args.base):
         if not CURL_COMMAND.search(content):
             continue

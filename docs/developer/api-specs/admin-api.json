@@ -3502,9 +3502,11 @@
                     "default": 4326,
                     "description": "Destination EPSG code."
                   },
-                  "OverwriteExisting": {
-                    "type": "boolean",
-                    "default": false
+                  "LoadMode": {
+                    "type": "string",
+                    "enum": ["CreateOnly", "Append", "Replace"],
+                    "default": "CreateOnly",
+                    "description": "Without a load mode the upload creates a new table and answers 409 import.target_exists when the table already exists. Append adds the rows to it; Replace replaces its rows."
                   },
                   "ForceBackground": {
                     "type": "boolean",
@@ -27362,9 +27364,11 @@
             "format": "int32",
             "default": 4326
           },
-          "overwriteExisting": {
-            "type": "boolean",
-            "default": false
+          "loadMode": {
+            "type": "string",
+            "enum": ["CreateOnly", "Append", "Replace"],
+            "default": "CreateOnly",
+            "description": "Without a load mode the upload creates a new table and answers 409 import.target_exists when the table already exists. Append adds the rows to it; Replace replaces its rows."
           },
           "forceBackground": {
             "type": "boolean",
@@ -27421,9 +27425,11 @@
             "format": "int32",
             "default": 4326
           },
-          "overwriteExisting": {
-            "type": "boolean",
-            "default": false
+          "loadMode": {
+            "type": "string",
+            "enum": ["CreateOnly", "Append", "Replace"],
+            "default": "CreateOnly",
+            "description": "Without a load mode the upload creates a new table and answers 409 import.target_exists when the table already exists. Append adds the rows to it; Replace replaces its rows."
           }
         }
       },

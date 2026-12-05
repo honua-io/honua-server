@@ -27,7 +27,7 @@ public sealed partial class DirectImportCrsContractTests
             FileStream = stream,
             FileName = "late.geojson",
             TableName = $"late_crs_{Guid.NewGuid():N}",
-            OverwriteExisting = true
+            LoadMode = ImportLoadMode.Replace
         });
         if (result.Success) _importedTables.Add((result.Schema!, result.PhysicalTableName!));
         result.Success.Should().BeTrue(result.ErrorMessage);

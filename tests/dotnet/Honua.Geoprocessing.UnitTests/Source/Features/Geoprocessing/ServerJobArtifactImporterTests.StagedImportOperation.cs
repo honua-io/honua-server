@@ -68,8 +68,7 @@ public sealed partial class ServerJobArtifactImporterTests
         var first = await harness.Import.SubmitAsync(replay, approved, CancellationToken.None);
         var duplicate = await harness.Import.SubmitAsync(replay, approved, CancellationToken.None);
 
-        harness.Recording.Request!.LoadMode.Should().Be(ImportLoadMode.CreateOnly);
-        harness.Recording.Request.OverwriteExisting.Should().BeFalse();
+        harness.Recording.Request!.LoadMode.Should().Be(ImportLoadMode.CreateValidated);
         harness.Recording.Request.TableName.Should().Be(StagedImportOperation.DestinationTable("tenant-a", "actor-1", "intent-buffer"));
         duplicate.Result!.Details["stagingTable"].Should().Be(first.Result!.Details["stagingTable"]);
         await harness.Recording.Service.Received(1).ImportFileAsync(Arg.Any<ImportRequest>(), Arg.Any<CancellationToken>());
@@ -205,7 +204,7 @@ public sealed partial class ServerJobArtifactImporterTests
             Arg.Is<ClaimsPrincipal>(principal => ReferenceEquals(principal, approver)), Arg.Any<CancellationToken>());
         await harness.Jobs.DidNotReceive().GetJobAsync(harness.Reference.JobId,
             Arg.Is<ClaimsPrincipal>(principal => !ReferenceEquals(principal, approver)), Arg.Any<CancellationToken>());
-        harness.Recording.Request!.LoadMode.Should().Be(ImportLoadMode.CreateOnly);
+        harness.Recording.Request!.LoadMode.Should().Be(ImportLoadMode.CreateValidated);
     }
 
     [UnitTheory]
