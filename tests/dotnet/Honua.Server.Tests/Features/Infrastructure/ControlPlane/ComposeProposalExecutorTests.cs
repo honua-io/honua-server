@@ -139,7 +139,15 @@ public sealed partial class ComposeProposalExecutorTests
         Assert.DoesNotContain(docker.RestorePaths, path => docker.DumpPaths.Contains(path));
         Assert.Empty(docker.StagedFiles);
         Assert.All(docker.Dumps, args => Assert.Contains("--exclude-table-data=\"ServingData\".operation_secrets", args));
-        Assert.Contains("DELETE FROM \"ServingData\".operation_secrets", Assert.Single(docker.Invalidations), StringComparison.Ordinal);
+        var invalidation = new RestoreCredentialCommands("ServingData");
+        Assert.Equal([invalidation.DeleteSql, invalidation.CountSql], docker.Invalidations);
+        Assert.Equal(first.BackupId, await File.ReadAllTextAsync(Path.Join(options.BackupDirectory, "restore-pending")));
+        using var restarted = new ComposeProjectController(options, docker);
+        Assert.Equal(PreMigrationRestoreCodes.RestoreIncomplete,
+            (await restarted.StartImageAsync(Digest('b'), CancellationToken.None))?.Code);
+        docker.RemainingSecrets = "1";
+        var retained = await controller.ApplyDumpAsync(manifest, CancellationToken.None);
+        Assert.Equal(PreMigrationRestoreCodes.RestoreIncomplete, retained?.Code);
         docker.RefuseInvalidation = true;
         var failure = await controller.ApplyDumpAsync(manifest, CancellationToken.None);
         Assert.Equal(PreMigrationRestoreCodes.RestoreIncomplete, failure?.Code);
@@ -153,6 +161,7 @@ public sealed partial class ComposeProposalExecutorTests
         public List<string> DumpPaths { get; } = [];
         public List<string[]> Dumps { get; } = [];
         public List<string> Invalidations { get; } = [];
+        public string RemainingSecrets { get; set; } = "0";
         public bool RefuseInvalidation { get; set; }
         public List<string> RestorePaths { get; } = [];
 
@@ -186,6 +195,8 @@ public sealed partial class ComposeProposalExecutorTests
                 Invalidations.Add(args[^1]);
                 if (RefuseInvalidation)
                     return new DockerProcessResult(1, string.Empty, "invalidation failed");
+                if (args[^1].StartsWith("SELECT", StringComparison.Ordinal))
+                    return new DockerProcessResult(0, RemainingSecrets, string.Empty);
             }
             else if (Array.IndexOf(args, "rm") is var rm && rm >= 0)
                 StagedFiles.Remove(args[^1]);

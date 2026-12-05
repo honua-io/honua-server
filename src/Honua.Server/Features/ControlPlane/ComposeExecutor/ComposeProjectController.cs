@@ -140,6 +140,7 @@ internal sealed partial class ComposeProjectController : IDisposable
         CancellationToken cancellationToken)
         => request.Op switch
         {
+            "converge" or "rollback" or "restart" when File.Exists(RestoreHoldPath) => RestoreHold(request),
             "observe" => await ObserveServicesAsync(request, cancellationToken).ConfigureAwait(false),
             "status" => await StatusAsync(request, cancellationToken).ConfigureAwait(false),
             "converge" => await ConvergeAsync(request, cancellationToken).ConfigureAwait(false),
@@ -543,6 +544,9 @@ internal sealed partial class ComposeProjectController : IDisposable
                 return Refuse(null, PreMigrationRestoreCodes.RestoreIncomplete, "The backup could not be copied into Postgres.");
             }
 
+            // The database cannot tell which grants were revoked or which effects ran after its snapshot.
+            // Persist the hold outside it before the first destructive command, including across executor restarts.
+            await File.WriteAllTextAsync(RestoreHoldPath, manifest.BackupId, cancellationToken).ConfigureAwait(false);
             var dropped = await ComposeAsync(CommandTimeout, ["exec", "-T", "--", _options.PostgresService, "dropdb", "-U", _options.DatabaseUser, "--force", "--if-exists", _options.DatabaseName], cancellationToken)
                 .ConfigureAwait(false);
             if (dropped.ExitCode != 0)
@@ -557,20 +561,30 @@ internal sealed partial class ComposeProjectController : IDisposable
                 return Refuse(null, PreMigrationRestoreCodes.RestoreIncomplete, "pg_restore did not complete.");
             }
 
-            // A snapshot can predate redemption. Invalidate its entire one-time channel before serving.
-            var cleared = await PsqlAsync(_options.DatabaseName, $"DELETE FROM \"{_options.DatabaseSchema}\".operation_secrets", cancellationToken)
-                .ConfigureAwait(false);
-            if (cleared is null)
-            {
-                return Refuse(null, PreMigrationRestoreCodes.RestoreIncomplete, "Restored operation secrets could not be invalidated.");
-            }
-
-            return null;
+            return await InvalidateRestoredSecretsAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             await RemoveStagedDumpAsync(remote).ConfigureAwait(false);
         }
+    }
+
+    private async Task<ComposeExecutorResponse?> InvalidateRestoredSecretsAsync(CancellationToken cancellationToken)
+    {
+        // A snapshot can predate redemption. Verify the committed deletion in a fresh database session.
+        var commands = new RestoreCredentialCommands(_options.DatabaseSchema);
+        var deleted = await PsqlAsync(_options.DatabaseName, commands.DeleteSql, cancellationToken).ConfigureAwait(false);
+        if (deleted is not null)
+        {
+            var remaining = await PsqlAsync(_options.DatabaseName, commands.CountSql, cancellationToken)
+                .ConfigureAwait(false);
+            if (string.Equals(remaining?.Trim(), "0", StringComparison.Ordinal))
+            {
+                return null;
+            }
+        }
+
+        return Refuse(null, PreMigrationRestoreCodes.RestoreIncomplete, "Restored credentials could not be invalidated and verified.");
     }
 
     private async Task RemoveStagedDumpAsync(string remote)
@@ -587,8 +601,19 @@ internal sealed partial class ComposeProjectController : IDisposable
         }
     }
 
+    private string RestoreHoldPath => Path.Combine(_options.BackupDirectory, "restore-pending");
+
+    private static ComposeExecutorResponse RestoreHold(ComposeExecutorRequest? request) =>
+        Refuse(request, PreMigrationRestoreCodes.RestoreIncomplete,
+            "The database restore requires operator reconciliation. Follow the backup and restore guide before clearing restore-pending.");
+
     internal async Task<ComposeExecutorResponse?> StartImageAsync(string image, CancellationToken cancellationToken)
     {
+        if (File.Exists(RestoreHoldPath))
+        {
+            return RestoreHold(null);
+        }
+
         var written = await WriteImageOverrideAsync(image, cancellationToken).ConfigureAwait(false);
         if (written != null)
         {
