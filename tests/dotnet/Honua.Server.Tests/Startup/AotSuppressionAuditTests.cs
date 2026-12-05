@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.ComponentModel.DataAnnotations;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using FluentAssertions;
 using Honua.ControlPlane;
@@ -75,6 +76,27 @@ public sealed class AotSuppressionAuditTests
             "check-aot-package-trim-warnings.sh /tmp/aot-publish.log src/Honua.Server/aot-package-trim-warning-allowlist.txt");
         File.ReadAllText(RepositoryPaths.Resolve(".github", "workflows", "ci.yml")).Should().Contain(
             "check-aot-package-trim-warnings.sh src/Honua.Server/aot-publish.log src/Honua.Server/aot-package-trim-warning-allowlist.txt");
+    }
+
+    [UnitTest]
+    public void AotVerificationPublishInCi_PublishesTheDefaultImageProfile()
+    {
+        var dockerfile = File.ReadAllText(RepositoryPaths.Resolve("docker", "Dockerfile.aot"));
+        var imageProfileArguments = Regex.Match(dockerfile, @"set -- (""-p:HonuaStoreProfile=[^\n]*?) &&").Groups[1].Value
+            + " " + Regex.Match(dockerfile, @"= postgis \]; then set -- ""\$@"" (""-p:[^""]+"")").Groups[1].Value;
+        var defaultImageProperties = Regex.Matches(
+                imageProfileArguments, @"""-p:(?<name>\w+)=(?:\$\{\w+:-(?<value>[^}]+)\}|(?<value>[^""$]+))""")
+            .Select(match => $"-p:{match.Groups["name"].Value}={match.Groups["value"].Value}")
+            .ToList();
+        var ciWorkflow = File.ReadAllText(RepositoryPaths.Resolve(".github", "workflows", "ci.yml"));
+        var verificationPublish = ciWorkflow[
+            ciWorkflow.IndexOf("- name: Publish AOT", StringComparison.Ordinal)..ciWorkflow.IndexOf(
+                "- name: Check package trim and AOT warnings", StringComparison.Ordinal)];
+
+        defaultImageProperties.Should().Contain("-p:HonuaStoreProfile=postgis").And.Contain("-p:InvariantGlobalization=true");
+        defaultImageProperties.Should().AllSatisfy(property => verificationPublish.Should().Contain(
+            property,
+            "the allow-list is reviewed for the default image, so a publish with other stores or event brokers reports packages that image never ships"));
     }
 
     [Fact]

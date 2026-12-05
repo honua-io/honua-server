@@ -3091,8 +3091,8 @@ jobs:
     # set; fork code never does.
     runs-on: ${{ vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest' }}
     needs: [build, changes, core-package-compatibility, postgres-compat]
-    # Single-threaded ILC avoids compiler memory exhaustion; the full-store
-    # verification publish takes about 55 minutes, as in the AOT image build.
+    # Single-threaded ILC avoids compiler memory exhaustion; the verification
+    # publish takes about 55 minutes, as in the AOT image build.
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -3109,16 +3109,20 @@ jobs:
         run: scripts/ci/dotnet-restore-retry.sh src/Honua.Server/Honua.Server.csproj
 
       - name: Publish AOT
-        # Match docker/Dockerfile.aot: no debug generation and one ILC worker.
+        # Match the default docker/Dockerfile.aot image: its profile properties, no debug
+        # generation and one ILC worker. The allow-list below is reviewed for that image only.
         run: |
           dotnet publish Honua.Server.csproj \
             --configuration Release \
             --runtime linux-x64 \
             --self-contained \
             -p:PublishAot=true \
-            -p:HonuaSkipAdminClientForAotVerification=true \
-            -p:HonuaSkipOracleForAotVerification=true \
-            -p:HonuaSkipSnowflakeForAotVerification=true \
+            -p:HonuaStoreProfile=postgis \
+            -p:HonuaUbuntuRuntimePublish=true \
+            -p:HonuaBuildProfile=full \
+            -p:HonuaUseSkiaNoDependencies=true \
+            -p:HonuaProtocolProfile=all \
+            -p:InvariantGlobalization=true \
             -p:DebugType=None \
             -p:DebugSymbols=false \
             -p:IlcSingleThreaded=true \
