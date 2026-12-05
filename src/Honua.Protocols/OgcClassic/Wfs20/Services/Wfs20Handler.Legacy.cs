@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Metadata.Services;
 using System.Collections.Immutable;
 using System.Diagnostics;
@@ -48,8 +49,8 @@ internal sealed partial class Wfs20Handler
         activity?.SetTag(HonuaTelemetry.Tags.Protocol, IsWfs10(version) ? "WFS-1.0.0" : "WFS-1.1.0");
         activity?.SetTag(HonuaTelemetry.Tags.Operation, Wfs20Utilities.Operations.GetCapabilities);
 
-        var descriptors = SelectAdvertisedFeatureTypes(
-            await GetPublishedFeatureTypesAsync(context, cancellationToken).ConfigureAwait(false));
+        var descriptors = await WithoutRefusedTypesAsync(context, SelectAdvertisedFeatureTypes(
+            await GetPublishedFeatureTypesAsync(context, cancellationToken).ConfigureAwait(false)), cancellationToken).ConfigureAwait(false);
         var featureTypes = await BuildFeatureTypesAsync(descriptors, cancellationToken).ConfigureAwait(false);
         var wfsUrl = BaseUrlResolver.PreserveToken(context.Request, $"{baseUrl.TrimEnd('/')}/wfs");
 
@@ -104,8 +105,11 @@ internal sealed partial class Wfs20Handler
                     : $"Unknown feature types: {string.Join(", ", unknownTypes.Select(type => $"'{type}'"))}.");
         }
 
+        var describedTypes = SelectDescribedFeatureTypes(publishedTypes, requestedTypes);
         var selectedTypes = await WithCallerMasksAsync(
-            context, SelectDescribedFeatureTypes(publishedTypes, requestedTypes), cancellationToken).ConfigureAwait(false);
+            context,
+            requestedTypes.Length == 0 ? await WithoutRefusedTypesAsync(context, describedTypes, cancellationToken).ConfigureAwait(false) : describedTypes,
+            cancellationToken).ConfigureAwait(false);
         if (selectedTypes.Length == 0 && requestedTypes.Length > 0)
         {
             throw new ArgumentException($"Requested feature type(s) not found: {string.Join(", ", requestedTypes)}.");
@@ -220,6 +224,10 @@ internal sealed partial class Wfs20Handler
         {
             Wfs20Log.ParameterValidationFailed(_logger, ex.Message);
             return CreateLegacyWfsException(version, ex.ExceptionCode, ex.Message, ex.Locator);
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return CreateLegacyRefusedTypeResult(version);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

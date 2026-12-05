@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -221,6 +222,10 @@ internal static class CollectionEndpoints
             StacTelemetry.RecordException(activity, ex);
             throw;
         }
+        catch (ResourceAccessDeniedException ex)
+        {
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         // Endpoint boundary: catch-all is intentional here, telemetry-recorded and logged below.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -316,6 +321,10 @@ internal static class CollectionEndpoints
             when (TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context).IsCancellationRequested)
         {
             throw;
+        }
+        catch (ResourceAccessDeniedException ex)
+        {
+            return StandardErrorHelpers.CreateFromException(context, ex);
         }
         // Endpoint boundary: catch-all is intentional here, already logged below.
         catch (Exception ex) when (ex is not OutOfMemoryException)

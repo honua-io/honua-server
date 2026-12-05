@@ -58,8 +58,8 @@ internal sealed partial class Wfs20Handler
 
         try
         {
-            var featureTypes = SelectAdvertisedFeatureTypes(
-                await GetPublishedFeatureTypesAsync(context, cancellationToken));
+            var featureTypes = await WithoutRefusedTypesAsync(context, SelectAdvertisedFeatureTypes(
+                await GetPublishedFeatureTypesAsync(context, cancellationToken)), cancellationToken).ConfigureAwait(false);
             var snapshot = await _metadataV2GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
             var capabilities = await BuildCapabilitiesModelAsync(
                 context,
@@ -174,8 +174,11 @@ internal sealed partial class Wfs20Handler
         {
             var requestedTypes = Wfs20Utilities.ParseTypeNames(typeNames);
             var publishedTypes = await GetPublishedFeatureTypesAsync(context, cancellationToken);
+            var describedTypes = SelectDescribedFeatureTypes(publishedTypes, requestedTypes);
             var selectedTypes = await WithCallerMasksAsync(
-                context, SelectDescribedFeatureTypes(publishedTypes, requestedTypes), cancellationToken).ConfigureAwait(false);
+                context,
+                requestedTypes.Length == 0 ? await WithoutRefusedTypesAsync(context, describedTypes, cancellationToken).ConfigureAwait(false) : describedTypes,
+                cancellationToken).ConfigureAwait(false);
             if (selectedTypes.Length == 0 && requestedTypes.Length > 0)
             {
                 throw new ArgumentException($"Requested feature type(s) not found: {string.Join(", ", requestedTypes)}.");

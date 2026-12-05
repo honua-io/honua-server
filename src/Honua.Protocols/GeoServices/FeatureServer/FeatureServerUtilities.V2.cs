@@ -624,8 +624,7 @@ internal static partial class FeatureServerEndpoints
                 return false;
             }
 
-            requestedLayerIds ??= [];
-            requestedLayerIds.Add(layerId);
+            requestedLayerIds = [layerId];
         }
 
         if (TryGetValue(values, "layers", out var layersRaw) && !StringValues.IsNullOrEmpty(layersRaw))
@@ -699,12 +698,6 @@ internal static partial class FeatureServerEndpoints
         var result = new List<LayerRelationshipInfo>(resource.Relationships.Count);
         foreach (var relationship in resource.Relationships)
         {
-            // GeoServices REST clients expect a numeric relationship id; prefer the explicit protocol id on
-            // the V2 relationship, else derive a stable integer from the relationship's
-            // string id hash so it round-trips across requests.
-            var relationshipId = relationship.GeoServicesRelationshipId
-                ?? StableStringHash(relationship.Id);
-
             var relatedResource = snapshot.Index.ResourcesById.TryGetValue(relationship.RelatedResourceId, out var found)
                 ? found
                 : null;
@@ -726,23 +719,44 @@ internal static partial class FeatureServerEndpoints
                 continue;
             }
 
-            result.Add(new LayerRelationshipInfo
-            {
-                Id = relationshipId,
-                Name = relationship.Name,
-                RelatedTableId = relatedLayerId,
-                Role = MapEsriRelationshipRole(relationship.Role),
-                Cardinality = MapEsriCardinality(relationship.Cardinality),
-                Composite = relationship.Composite,
-                KeyField = relationship.OriginField,
-                OriginKeyField = relationship.OriginField,
-                DestinationKeyField = relationship.DestinationField,
-                Description = relationship.Description
-            });
+            result.Add(ToRelationshipInfo(relationship, relatedLayerId));
         }
 
         return [.. result];
     }
+
+    // Relationships to the layers a protocol serves, each named by the layer ID that protocol serves its related layer at.
+    internal static LayerRelationshipInfo[] BuildRelationshipResponseV2(
+        MetadataV2Object resource,
+        IReadOnlyDictionary<string, int> relatedLayerIds)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        ArgumentNullException.ThrowIfNull(relatedLayerIds);
+        return
+        [
+            .. resource.Relationships
+                .Where(relationship => relatedLayerIds.ContainsKey(relationship.RelatedResourceId))
+                .Select(relationship => ToRelationshipInfo(relationship, relatedLayerIds[relationship.RelatedResourceId]))
+        ];
+    }
+
+    private static LayerRelationshipInfo ToRelationshipInfo(MetadataV2Relationship relationship, int relatedLayerId)
+        => new()
+        {
+            // GeoServices REST clients expect a numeric relationship id; prefer the explicit protocol id on
+            // the V2 relationship, else derive a stable integer from the relationship's
+            // string id hash so it round-trips across requests.
+            Id = relationship.GeoServicesRelationshipId ?? StableStringHash(relationship.Id),
+            Name = relationship.Name,
+            RelatedTableId = relatedLayerId,
+            Role = MapEsriRelationshipRole(relationship.Role),
+            Cardinality = MapEsriCardinality(relationship.Cardinality),
+            Composite = relationship.Composite,
+            KeyField = relationship.OriginField,
+            OriginKeyField = relationship.OriginField,
+            DestinationKeyField = relationship.DestinationField,
+            Description = relationship.Description
+        };
 
     private static string MapEsriCardinality(string? cardinality)
         => (cardinality ?? string.Empty).Trim().ToLowerInvariant() switch

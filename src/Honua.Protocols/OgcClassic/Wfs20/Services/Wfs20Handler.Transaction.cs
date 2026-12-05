@@ -13,6 +13,7 @@ using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
 using Honua.Core.Configuration;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -240,6 +241,10 @@ internal sealed partial class Wfs20Handler
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return CreateRefusedTypeResult(context);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -2324,7 +2329,7 @@ internal sealed partial class Wfs20Handler
 
     private static string GetFirstTransactionError(FeatureEditResult editResult)
     {
-        var results = editResult.CreateResults.Concat(editResult.UpdateResults).Concat(editResult.DeleteResults);
+        var results = editResult.CreateResults.Concat(editResult.UpdateResults).Concat(editResult.DeleteResults).ToList();
         // Preserve the lease refusal when earlier layer edits now report rollback notices.
         return results.FirstOrDefault(result => !result.IsSuccess && result.ErrorCode == StatusCodes.Status423Locked)
             .ErrorMessage

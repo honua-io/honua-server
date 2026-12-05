@@ -33,6 +33,8 @@ public sealed class FieldMaskPolicyEndpointsTests : IAsyncLifetime
     private const string ObjectIdField = "objectid";
     private const string LayerName = "Test Layer";
     private const string RelatedLayerName = "Related Test Layer 1";
+    private const string LayerTypeName = "pub-layer-0";
+    private const string RelatedLayerTypeName = "pub-layer-1";
 
     private readonly WebAppFixture _fixture = new WebAppFixture()
         .ConfigureWebHost(builder =>
@@ -275,12 +277,20 @@ public sealed class FieldMaskPolicyEndpointsTests : IAsyncLifetime
     [Endpoint("GET /rest/services/{serviceId}/MapServer/queryDomains")]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer")]
     [Endpoint("GET /ogc/features/collections")]
-    [InlineData($"/rest/services/{WebAppFixture.TestServiceId}/MapServer?f=json", LayerName)]
-    [InlineData($"/rest/services/{WebAppFixture.TestServiceId}/MapServer/layers?f=json", LayerName)]
-    [InlineData($"/rest/services/{WebAppFixture.TestServiceId}/MapServer/queryDomains?f=json", "\"domains\"")]
-    [InlineData($"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer?f=json", LayerName)]
-    [InlineData("/ogc/features/collections?f=json", LayerName)]
-    public async Task StoredObjectIdMaskOnOneLayer_ListingsOmitThatLayerAndKeepTheRest(string request, string listed)
+    [Endpoint("GET /stac/collections")]
+    [Endpoint("GET /wfs")]
+    [InlineData($"/rest/services/{WebAppFixture.TestServiceId}/MapServer?f=json", LayerName, RelatedLayerName)]
+    [InlineData($"/rest/services/{WebAppFixture.TestServiceId}/MapServer/layers?f=json", LayerName, RelatedLayerName)]
+    [InlineData($"/rest/services/{WebAppFixture.TestServiceId}/MapServer/queryDomains?f=json", "\"domains\"", RelatedLayerName)]
+    [InlineData($"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer?f=json", LayerName, RelatedLayerName)]
+    [InlineData("/ogc/features/collections?f=json", LayerName, RelatedLayerName)]
+    [InlineData("/stac/collections", LayerName, RelatedLayerName)]
+    [InlineData("/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0", LayerTypeName, RelatedLayerTypeName)]
+    [InlineData("/wfs?SERVICE=WFS&REQUEST=DescribeFeatureType&VERSION=2.0.0", LayerTypeName, RelatedLayerTypeName)]
+    [InlineData("/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=1.1.0", LayerTypeName, RelatedLayerTypeName)]
+    [InlineData("/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=1.0.0", LayerTypeName, RelatedLayerTypeName)]
+    [InlineData("/wfs?SERVICE=WFS&REQUEST=DescribeFeatureType&VERSION=1.1.0", LayerTypeName, RelatedLayerTypeName)]
+    public async Task StoredObjectIdMaskOnOneLayer_ListingsOmitThatLayerAndKeepTheRest(string request, string listed, string refused)
     {
         var policyId = await StorePolicyAsync(new FieldMaskTarget("*", RelatedLayerName, ObjectIdField));
         try
@@ -289,7 +299,37 @@ public sealed class FieldMaskPolicyEndpointsTests : IAsyncLifetime
             var body = await response.Content.ReadAsStringAsync();
 
             response.StatusCode.Should().Be(HttpStatusCode.OK, body);
-            body.Should().Contain(listed).And.NotContain("\"error\"").And.NotContain(RelatedLayerName);
+            body.Should().Contain(listed).And.NotContain("\"error\"").And.NotContain(refused);
+        }
+        finally
+        {
+            await DeleteStoredPolicyAsync(policyId);
+        }
+    }
+
+    [IntegrationTheory]
+    [Operation(Operations.GetMetadata)]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /stac/collections/{collectionId}")]
+    [Endpoint("GET /stac/collections/{collectionId}/queryables")]
+    [Endpoint("GET /wfs")]
+    [InlineData("/stac/collections/1")]
+    [InlineData("/stac/collections/1/queryables")]
+    [InlineData($"/wfs?SERVICE=WFS&REQUEST=DescribeFeatureType&VERSION=2.0.0&TYPENAMES={RelatedLayerTypeName}")]
+    [InlineData($"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={RelatedLayerTypeName}")]
+    [InlineData($"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&STOREDQUERY_ID=urn:ogc:def:query:OGC-WFS::GetFeatureById&ID={RelatedLayerTypeName}.1")]
+    [InlineData($"/wfs?SERVICE=WFS&REQUEST=GetPropertyValue&VERSION=2.0.0&TYPENAMES={RelatedLayerTypeName}&VALUEREFERENCE={MaskedAttribute}")]
+    [InlineData($"/wfs?SERVICE=WFS&REQUEST=DescribeFeatureType&VERSION=1.1.0&TYPENAME={RelatedLayerTypeName}")]
+    public async Task StoredObjectIdMaskOnOneLayer_ARequestNamingThatLayerIsForbidden(string request)
+    {
+        var policyId = await StorePolicyAsync(new FieldMaskTarget("*", RelatedLayerName, ObjectIdField));
+        try
+        {
+            using var response = await CreateRoleClient(RestrictedRole).GetAsync(request);
+            var body = await response.Content.ReadAsStringAsync();
+
+            response.StatusCode.Should().Be(HttpStatusCode.Forbidden, body);
+            body.Should().NotContain(ObjectIdField);
         }
         finally
         {

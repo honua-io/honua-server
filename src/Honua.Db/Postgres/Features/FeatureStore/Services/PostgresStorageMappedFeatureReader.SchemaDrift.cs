@@ -1,9 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Data.Common;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Admin.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Db.Postgres.Features.Admin;
 using Microsoft.Extensions.Logging;
@@ -27,6 +29,22 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private static bool IsPossibleSchemaDrift(PostgresException exception)
         => _schemaDriftSqlStates.Contains(exception.SqlState);
 
+    // The fields the caller's read hides, kept from before the read leases a connection: resolving them after the
+    // read fails would wait for a second connection slot while the read still holds its own.
+    private ImmutableArray<string>? _driftHiddenFields;
+
+    private FeatureQuery RememberDriftHiddenFields(FeatureQuery securedQuery)
+    {
+        _driftHiddenFields = securedQuery.EnforcedMaskedFields ?? ImmutableArray<string>.Empty;
+        return securedQuery;
+    }
+
+    // Columns are named only when the caller's hidden fields are known, so an unsecured read names none.
+    private string[] CallerVisibleColumns(IEnumerable<string> drifted)
+        => _driftHiddenFields is { } masked
+            ? [.. drifted.Except(masked.Concat(_resource.HiddenSchemaFieldNames()), StringComparer.OrdinalIgnoreCase)]
+            : [];
+
     // The failed read's own connection, so the check never waits for a second connection slot.
     private sealed record SchemaDriftProbe(NpgsqlConnection Connection, NpgsqlTransaction? Transaction);
 
@@ -40,9 +58,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             && await DescribeSchemaDriftAsync(probe, cancellationToken).ConfigureAwait(false) is { } drift)
         {
             await RecordSourceChangeAsync(drift, cancellationToken).ConfigureAwait(false);
-            var hidden = await _readSecurity.ResolveMaskedFieldsAsync(_resource, cancellationToken).ConfigureAwait(false);
-            var visible = drift.Columns.Except(hidden, StringComparer.OrdinalIgnoreCase).ToArray();
-            throw SourceSchemaDriftException.ForColumns(drift with { Columns = visible }, exception);
+            throw SourceSchemaDriftException.ForColumns(drift with { Columns = CallerVisibleColumns(drift.Columns) }, exception);
         }
     }
 
