@@ -301,7 +301,7 @@ public sealed partial class TileCacheJobExecutorPublishTests
         signed.AccessUrl.Should().Be($"https://signed.example/{descriptor.ArtifactId}?ttl=300");
         signed.AccessUrlExpiresAt.Should().BeCloseTo(DateTimeOffset.UtcNow.AddMinutes(5), TimeSpan.FromMinutes(1));
         await sut.LastContext!.Received().TryPublishArtifactAsync(descriptor.ArtifactId, Arg.Any<CancellationToken>());
-        await sut.LastContext.DidNotReceive().TryPublishArtifactAsync(Arg.Is<string>(artifact => artifact.StartsWith("https://", StringComparison.Ordinal)), Arg.Any<CancellationToken>());
+        await sut.LastContext!.DidNotReceive().TryPublishArtifactAsync(Arg.Is<string>(artifact => artifact.StartsWith("https://", StringComparison.Ordinal)), Arg.Any<CancellationToken>());
         descriptor.ContentType.Should().Be("application/vnd.pmtiles");
         descriptor.SizeBytes.Should().BeGreaterThan(0);
         descriptor.MinZoom.Should().Be(0);
