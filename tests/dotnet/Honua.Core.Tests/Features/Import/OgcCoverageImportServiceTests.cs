@@ -256,7 +256,7 @@ public sealed class OgcCoverageImportServiceTests
     [Fact]
     public async Task ImportAsync_ApplyMode_RefusedConnection_IsASourceFailure()
     {
-        var handler = new CountingHandler(() => throw new HttpRequestException("Connection refused"));
+        using var handler = new CountingHandler(() => throw new HttpRequestException("Connection refused"));
         var service = CreateService(handler, new Mock<IRasterImportService>(MockBehavior.Strict).Object);
 
         var result = await service.ImportAsync(ApplyRequest("dem-tiff", timeoutSeconds: 120));
@@ -270,7 +270,7 @@ public sealed class OgcCoverageImportServiceTests
     [Fact]
     public async Task ImportAsync_ApplyMode_SourceTimeout_IsATimeoutFailure()
     {
-        var handler = new CountingHandler(() => throw new TaskCanceledException("timed out"));
+        using var handler = new CountingHandler(() => throw new TaskCanceledException("timed out"));
         var service = CreateService(handler, new Mock<IRasterImportService>(MockBehavior.Strict).Object);
 
         var result = await service.ImportAsync(ApplyRequest("dem-tiff", timeoutSeconds: 7));
