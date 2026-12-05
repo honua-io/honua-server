@@ -233,7 +233,7 @@ public sealed partial class BootstrapSecuritySecretResolutionTests
     {
         const string adminReference = "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:admin";
         const string signingKeyReference = "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:master";
-        var configuration = BuildConfiguration(new Dictionary<string, string?>
+        using var configuration = BuildConfiguration(new Dictionary<string, string?>
         {
             [AdminKey] = adminReference,
             [OidcSigningKey] = signingKeyReference

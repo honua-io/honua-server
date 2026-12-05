@@ -109,12 +109,12 @@ public sealed class PostgresConfiguredTrustStoreTests(DatabaseFixtureAdapter dat
     {
         await using var harness = await CreateHarnessAsync();
         var foreignKeyRing = new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider();
-        await new PostgresClientCertificateTrustStore(harness.CreateConfigurationDocuments(foreignKeyRing), TrustOptions(mappingEnabled: true))
-            .ListProfilesAsync();
-        var store = harness.CreateTrustStore();
+        using var foreignStore = new PostgresClientCertificateTrustStore(harness.CreateConfigurationDocuments(foreignKeyRing), TrustOptions(mappingEnabled: true));
+        await foreignStore.ListProfilesAsync();
+        using var store = harness.CreateTrustStore();
         await store.UpsertProfileAsync(new ClientCertificateTrustProfile { ProfileId = "other", EnvironmentId = "production", DisplayName = "Other" });
 
-        var restarted = new PostgresClientCertificateTrustStore(harness.CreateConfigurationDocuments(), TrustOptions(mappingEnabled: true));
+        using var restarted = new PostgresClientCertificateTrustStore(harness.CreateConfigurationDocuments(), TrustOptions(mappingEnabled: true));
 
         await Assert.ThrowsAnyAsync<CryptographicException>(() => restarted.ListProfilesAsync());
     }

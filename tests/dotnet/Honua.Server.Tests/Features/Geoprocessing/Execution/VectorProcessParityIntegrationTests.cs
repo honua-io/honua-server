@@ -73,7 +73,7 @@ public sealed class VectorProcessParityIntegrationTests(DatabaseFixtureAdapter d
             await using (var scope = fixture.Services.CreateAsyncScope())
             {
                 var encryption = scope.ServiceProvider.GetRequiredService<IConnectionEncryptionService>();
-                var connectionId = Guid.NewGuid();
+                connectionId = Guid.NewGuid();
                 var registered = DataConnection.CreateWithEncryptedCredentials(
                     name: service,
                     host: builder.Host!,

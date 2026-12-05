@@ -56,8 +56,8 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
             custody.Ring.DecryptedVersions.Clear();
             custody.Connections.DecryptedVersions.Clear();
             await VerifyRestoredAsync(restored, custody, before, after);
-            custody.Ring.DecryptedVersions.Should().BeEquivalentTo(new byte[] { 1, 2 });
-            custody.Connections.DecryptedVersions.Should().BeEquivalentTo(new byte[] { 1, 2 });
+            custody.Ring.DecryptedVersions.SetEquals([1, 2]).Should().BeTrue();
+            custody.Connections.DecryptedVersions.SetEquals([1, 2]).Should().BeTrue();
         }
         finally
         {
