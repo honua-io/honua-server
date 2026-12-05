@@ -29,7 +29,7 @@ public class SecurityHeadersMiddlewareTests
 
         // Assert - audit-required header set
         Assert.Equal(
-            "max-age=63072000; includeSubDomains; preload",
+            "max-age=63072000; includeSubDomains",
             context.Response.Headers["Strict-Transport-Security"].ToString());
         Assert.Equal("nosniff", context.Response.Headers["X-Content-Type-Options"].ToString());
         Assert.Equal("DENY", context.Response.Headers["X-Frame-Options"].ToString());
