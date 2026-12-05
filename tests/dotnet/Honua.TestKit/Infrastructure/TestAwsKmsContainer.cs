@@ -68,23 +68,28 @@ internal sealed class TestAwsKmsContainer : IAsyncDisposable
 
     private static async Task<TestAwsKmsContainer> StartAsync(string network, FixtureKeys keys)
     {
-        var kms = new TestAwsKmsContainer(network);
+        TestAwsKmsContainer? pending = null;
         try
         {
+            pending = new TestAwsKmsContainer(network);
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-            await kms._container.StartAsync(timeout.Token);
-            kms.RingKeyArn = await kms.CreateKeyAsync(timeout.Token);
+            await pending._container.StartAsync(timeout.Token);
+            pending.RingKeyArn = await pending.CreateKeyAsync(timeout.Token);
             if (keys == FixtureKeys.Server)
             {
-                kms.ConnectionKeyArn = await kms.CreateKeyAsync(timeout.Token);
+                pending.ConnectionKeyArn = await pending.CreateKeyAsync(timeout.Token);
             }
 
-            return kms;
+            var started = pending;
+            pending = null;
+            return started;
         }
-        catch
+        finally
         {
-            await kms.DisposeAsync();
-            throw;
+            if (pending is not null)
+            {
+                await pending.DisposeAsync();
+            }
         }
     }
 
