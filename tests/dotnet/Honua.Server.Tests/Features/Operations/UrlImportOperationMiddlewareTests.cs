@@ -58,7 +58,7 @@ public sealed class UrlImportOperationMiddlewareTests
     {
         using var fixture = new Fixture();
         var first = fixture.Context();
-        var retry = fixture.Context(body: """{"forceBackground":true,"targetSrid":null,"overwriteExisting":false,"trackProgress":false,"tableName":"fixture","sourceUrl":"https://example.s3.amazonaws.com/fixture.geojson"}""");
+        var retry = fixture.Context(body: """{"forceBackground":true,"targetSrid":null,"loadMode": "CreateOnly","trackProgress":false,"tableName":"fixture","sourceUrl":"https://example.s3.amazonaws.com/fixture.geojson"}""");
         await fixture.InvokeAsync(first);
         await fixture.InvokeAsync(retry);
         Assert.Equal(202, first.Response.StatusCode);

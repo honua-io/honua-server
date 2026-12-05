@@ -38,6 +38,7 @@ public static class AdminServiceCollectionExtensions
         services.TryAddScoped<ConfigurationDiscoveryService>();
 
         services.TryAddScoped<LayerValidationService>();
+        services.TryAddScoped<Honua.Core.Features.Admin.Abstractions.IImportedDataConnection, ImportedDataConnection>();
 
         // Secure-connection governance: host allowlist enforcement + connection
         // audit trail. Scoped because it consumes the scoped IAuditLog sink.

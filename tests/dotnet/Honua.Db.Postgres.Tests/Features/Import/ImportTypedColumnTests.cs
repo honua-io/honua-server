@@ -825,7 +825,6 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
             SourceSrid = 4326,
             TargetSrid = 4326,
             LoadMode = mode,
-            OverwriteExisting = mode != ImportLoadMode.Append,
             KeyColumns = keyColumns
         });
         result.Success.Should().Be(expectedSuccess, result.ErrorMessage);

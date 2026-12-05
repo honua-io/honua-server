@@ -5,6 +5,19 @@ using Honua.Core.Features.FileImport.Domain;
 
 namespace Honua.Core.Features.Import.Domain;
 
+// What a successful load did to its table, so a caller can tell a new table from rows added to or replacing an old one.
+public sealed record ImportTargetChange
+{
+    [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<ImportLoadMode>))]
+    public required ImportLoadMode LoadMode { get; init; }
+
+    public required bool TargetExisted { get; init; }
+
+    public required long RowsBefore { get; init; }
+
+    public required long RowsAfter { get; init; }
+}
+
 public sealed record ImportResult
 {
     public required bool Success { get; init; }
@@ -54,6 +67,8 @@ public sealed record ImportResult
     public IReadOnlyList<ImportTypedColumn> TypedColumns { get; init; } = [];
 
     public string? ReportUrl { get; init; }
+
+    public ImportTargetChange? TargetChange { get; init; }
 
     public static ImportResult CreateSuccess(
         string tableName,

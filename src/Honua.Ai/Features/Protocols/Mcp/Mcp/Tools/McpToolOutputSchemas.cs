@@ -641,6 +641,10 @@ internal static class McpToolOutputSchemas
             "reprojected": { "type": "boolean" },
             "geometryColumn": { "type": ["string", "null"] },
             "primaryKey": { "type": ["string", "null"] },
+            "loadMode": { "type": "string" },
+            "targetExisted": { "type": "boolean" },
+            "rowsBefore": { "type": "integer" },
+            "rowsAfter": { "type": "integer" },
             "warnings": { "type": "array", "items": { "type": "string" } },
             "rowErrors": {
               "type": "array",

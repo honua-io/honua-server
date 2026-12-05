@@ -65,7 +65,7 @@ public sealed partial class StreamingFileImportStagingTableTests
                 TargetSchema = schema,
                 SourceSrid = 4326,
                 TargetSrid = 4326,
-                LoadMode = ImportLoadMode.CreateOnly,
+                LoadMode = ImportLoadMode.CreateValidated,
                 CommitParticipant = (_, _) => { receiptWritten = true; return ValueTask.CompletedTask; },
             });
 

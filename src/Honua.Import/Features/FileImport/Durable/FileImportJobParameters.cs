@@ -20,7 +20,6 @@ internal static class FileImportJobParameters
     public const string DatumTransformationWkid = "import.datum_transformation_wkid";
     public const string CoordinateEpoch = "import.coordinate_epoch";
     public const string TargetSrid = "import.target_srid";
-    public const string OverwriteExisting = "import.overwrite_existing";
     public const string LoadMode = "import.load_mode";
     public const string KeyColumns = "import.key_columns";
     public const string SourceKind = "import.source_kind";
@@ -41,6 +40,8 @@ internal static class FileImportJobParameters
     public const string ObjectStoreContentType = "import.object_store_content_type";
 
     public const string Runner = "import.runner";
+
+    private const string EarlierOverwriteExisting = "import.overwrite_existing";
 
     public static Dictionary<string, string> Build(ImportRequest request, long fileSizeBytes)
     {
@@ -66,7 +67,6 @@ internal static class FileImportJobParameters
             [FileName] = request.FileName,
             [FileSizeBytes] = fileSizeBytes.ToString(CultureInfo.InvariantCulture),
             [TableName] = request.TableName,
-            [OverwriteExisting] = request.OverwriteExisting ? "true" : "false",
             [LoadMode] = request.LoadMode.ToString(),
             [SourceKind] = request.SourceKind,
         };
@@ -144,11 +144,10 @@ internal static class FileImportJobParameters
             return false;
         }
 
-        var loadMode = ImportLoadMode.Replace;
-        if (Get(parameters, LoadMode) is { } loadModeText
-            && !Enum.TryParse(loadModeText, ignoreCase: false, out loadMode))
+        var (loadMode, loadModeError) = ParseLoadMode(parameters);
+        if (loadModeError is not null)
         {
-            error = $"'{LoadMode}' value '{loadModeText}' is not a known load mode.";
+            error = loadModeError;
             return false;
         }
 
@@ -171,7 +170,6 @@ internal static class FileImportJobParameters
             CsvOptions = Get(parameters, CsvEncoding) is { } csvEncoding ? new CsvImportOptions { Encoding = csvEncoding } : null,
             CoordinateEpoch = datum.Epoch,
             TargetSrid = spatialReferences.Target,
-            OverwriteExisting = string.Equals(Get(parameters, OverwriteExisting), "true", StringComparison.Ordinal),
             LoadMode = loadMode,
             KeyColumns = Get(parameters, KeyColumns) is { } keys
                 ? keys.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -244,6 +242,25 @@ internal static class FileImportJobParameters
         }
 
         return (datumTransformationWkid, coordinateEpoch, null);
+    }
+
+    // A job queued with the earlier overwrite flag off stored Replace for an import that never asked to replace a table.
+    private static (ImportLoadMode Mode, string? Error) ParseLoadMode(IReadOnlyDictionary<string, string> parameters)
+    {
+        if (Get(parameters, LoadMode) is not { } loadModeText)
+        {
+            return (ImportLoadMode.CreateOnly, null);
+        }
+
+        if (!Enum.TryParse(loadModeText, ignoreCase: false, out ImportLoadMode loadMode))
+        {
+            return (ImportLoadMode.CreateOnly, $"'{LoadMode}' value '{loadModeText}' is not a known load mode.");
+        }
+
+        var replaceWasNotAsked = loadMode == ImportLoadMode.Replace
+            && Get(parameters, EarlierOverwriteExisting) is { } overwrite
+            && !string.Equals(overwrite, "true", StringComparison.OrdinalIgnoreCase);
+        return (replaceWasNotAsked ? ImportLoadMode.CreateOnly : loadMode, null);
     }
 
     private static string? Get(IReadOnlyDictionary<string, string> parameters, string key)

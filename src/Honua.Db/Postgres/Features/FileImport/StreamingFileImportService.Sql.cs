@@ -312,7 +312,7 @@ internal sealed partial class StreamingFileImportService
     private static async Task ThrowIfCreateOnlyTargetExistsAsync(
         NpgsqlTransaction transaction, StagingPromotion promotion, CancellationToken cancellationToken)
     {
-        if (promotion.LoadMode == ImportLoadMode.CreateOnly
+        if (promotion.LoadMode.RefusesExistingTarget()
             && await ImportTableExistsAsync(transaction.Connection!, promotion.Schema, promotion.Table, cancellationToken, transaction))
         {
             throw new ImportTargetExistsException();
@@ -335,7 +335,7 @@ internal sealed partial class StreamingFileImportService
             IReadOnlyList<GeometryFamilyViews.Detached> familyViews = [];
             // Only create-only promotes a uniquely named table; replace keeps the shared swap,
             // including when its target does not exist yet.
-            if (promotion.LoadMode == ImportLoadMode.CreateOnly)
+            if (promotion.LoadMode == ImportLoadMode.CreateValidated)
             {
                 await PromoteFreshStagingTableAsync(transaction, promotion, cancellationToken);
             }

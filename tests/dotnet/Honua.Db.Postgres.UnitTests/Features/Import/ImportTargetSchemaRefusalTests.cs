@@ -73,7 +73,7 @@ public sealed class ImportTargetSchemaRefusalTests
                 FileName = "points.geojson",
                 TableName = "points",
                 TargetSchema = targetSchema,
-                OverwriteExisting = true
+                LoadMode = ImportLoadMode.Replace
             },
             progress: null);
 

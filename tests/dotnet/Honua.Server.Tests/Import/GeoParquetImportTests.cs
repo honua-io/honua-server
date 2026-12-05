@@ -161,7 +161,6 @@ public sealed class GeoParquetImportTests : IAsyncLifetime
         TargetSchema = "honua_data",
         TargetSrid = 7912,
         LoadMode = mode,
-        OverwriteExisting = true,
         KeyColumns = ["key"]
     };
 
@@ -873,7 +872,7 @@ public sealed class GeoParquetImportTests : IAsyncLifetime
         content.Add(fileContent);
         content.Add(new StringContent(tableName), "TableName");
         content.Add(new StringContent(targetSrid.ToString(System.Globalization.CultureInfo.InvariantCulture)), "TargetSrid");
-        content.Add(new StringContent("true"), "OverwriteExisting");
+        content.AddLoadMode("Replace");
         return content;
     }
 }

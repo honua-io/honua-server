@@ -161,11 +161,11 @@ public sealed class ReplaceCompletenessParserSkipTests : IAsyncLifetime
         using var file = new StringContent(source, Encoding.UTF8, "text/plain");
         using var table = new StringContent(_tableName);
         using var sourceSrid = new StringContent("4326");
-        using var overwrite = new StringContent(loadMode == "Replace" ? "true" : "false");
+        using var overwrite = new StringContent(loadMode);
         content.Add(file, "File", fileName);
         content.Add(table, "TableName");
         content.Add(sourceSrid, "SourceSrid");
-        content.Add(overwrite, "OverwriteExisting");
+        content.Add(overwrite, "LoadMode");
         return await _fixture.Client.PostAsync("/api/v1/admin/import/upload", content);
     }
 
