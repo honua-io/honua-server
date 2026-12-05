@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Apache.Arrow;
 using Apache.Arrow.Types;
@@ -27,6 +29,8 @@ namespace Honua.Server.Tests.Features.Admin;
 
 public sealed partial class ExportEndpointTests
 {
+    private const string CanonicalFeatureServiceId = "svc-test-feature";
+
     [IntegrationTheory]
     [Endpoint("POST /api/v1/admin/exports")]
     [InlineData(null, "objectid")]
@@ -160,20 +164,45 @@ public sealed partial class ExportEndpointTests
     }
 
     [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/exports")]
+    public async Task CreateExport_AmbiguousStorageAlias_RefusesTheSource()
+    {
+        _fixture.MutateV2Graph(graph =>
+        {
+            var publication = graph.Publications.Single(item => item.Metadata.Id == "pub-feature-0");
+            return graph with
+            {
+                Publications =
+                [
+                    .. graph.Publications.Select(item => item == publication ? publication with { LayerIndex = 37 } : item),
+                    publication with
+                    {
+                        Metadata = publication.Metadata with { Id = "pub-feature-alias", Name = "alias" },
+                        Identifier = new MetadataV2LayerIdentifier { Value = "38", IsNumeric = true },
+                        LayerIndex = 38,
+                        ServiceLocalId = "38",
+                        IsPrimary = false
+                    }
+                ]
+            };
+        });
+
+        using var response = await _client.PostAsJsonAsync(ExportsRoute, new
+        {
+            source = new { kind = "layer", serviceId = CanonicalFeatureServiceId, layerId = WebAppFixture.TestLayerId },
+            exportId = _exportId
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [IntegrationTest]
     public async Task OpenExportSource_AuthorizedRevisionIsStale_RefusesTheQueuedRequest()
     {
-        const string serviceId = "svc-test-feature";
         var services = _fixture.Services;
         var graph = services.GetRequiredService<IMetadataV2GraphProvider>();
         var original = await graph.GetCurrentAsync();
-        var request = new TileOperationStartRequest
-        {
-            Operation = TileCacheExecutionSpecBuilder.ExportOperation,
-            ServiceId = serviceId,
-            LayerId = WebAppFixture.TestLayerId,
-            ExportMetadataRevision = original.Revision,
-            ExportPublicationId = "pub-feature-0"
-        };
+        var request = AuthorizedExportRequest(original.Revision);
         ExportLayerSource.ResolveAuthorizedPublication(original, request).Should().NotBeNull();
         var stale = request with { ExportMetadataRevision = original.Revision - 1 };
 
@@ -187,15 +216,7 @@ public sealed partial class ExportEndpointTests
         var services = _fixture.Services;
         var graph = services.GetRequiredService<IMetadataV2GraphProvider>();
         var snapshot = await graph.GetCurrentAsync();
-        var request = new TileOperationStartRequest
-        {
-            Operation = TileCacheExecutionSpecBuilder.ExportOperation,
-            ServiceId = "svc-test-feature",
-            LayerId = WebAppFixture.TestLayerId,
-            ExportMetadataRevision = snapshot.Revision,
-            ExportPublicationId = "pub-feature-0"
-        };
-        var source = await ExportLayerSource.OpenAsync(graph, services, request, CancellationToken.None);
+        var source = await ExportLayerSource.OpenAsync(graph, services, AuthorizedExportRequest(snapshot.Revision), CancellationToken.None);
         var reader = await source.ResolveReaderAsync(graph, services, CancellationToken.None);
         var streaming = reader.Should().BeAssignableTo<IStreamingFeatureStore>().Which;
         var features = streaming.StreamFeaturesAsync(source.StorageLayerId, query);
@@ -219,6 +240,15 @@ public sealed partial class ExportEndpointTests
         }
     }
 
+    private static TileOperationStartRequest AuthorizedExportRequest(long revision) => new()
+    {
+        Operation = TileCacheExecutionSpecBuilder.ExportOperation,
+        ServiceId = CanonicalFeatureServiceId,
+        LayerId = WebAppFixture.TestLayerId,
+        ExportMetadataRevision = revision,
+        ExportPublicationId = "pub-feature-0"
+    };
+
     private void ConfigurePrimaryField(string name, MetadataV2FieldType type)
         => _fixture.UpdateV2ResourceSchemaField(WebAppFixture.TestLayerId, new MetadataV2Field
         {
@@ -236,10 +266,9 @@ public sealed partial class ExportEndpointTests
 
     private async Task<(ExportVersion Descriptor, byte[] Parquet, byte[] Archive)> PublishCanonicalAsync(string? requested)
     {
-        const string serviceId = "svc-test-feature";
         var (status, json) = await RunAsync(new
         {
-            source = new { kind = "layer", serviceId, layerId = WebAppFixture.TestLayerId },
+            source = new { kind = "layer", serviceId = CanonicalFeatureServiceId, layerId = WebAppFixture.TestLayerId },
             exportId = _exportId,
             identityField = requested,
             minZoom = 0,
@@ -250,7 +279,7 @@ public sealed partial class ExportEndpointTests
         var published = Property(completed.RootElement, "publishedExportVersion").Deserialize<PublishedExportVersion>(
             new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
         var descriptor = await ReadCollectionAsync(published.CollectionKey);
-        descriptor.SourceLayer.Service.Should().Be(serviceId);
+        descriptor.SourceLayer.Service.Should().Be(CanonicalFeatureServiceId);
         return (descriptor,
             await ReadBytesAsync(ArtifactKey(published, descriptor.Artifacts.Geoparquet.Href)),
             await ReadBytesAsync(ArtifactKey(published, descriptor.Artifacts.Pmtiles.Href)));

@@ -150,15 +150,20 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
 
         var archive = await ReadBytesAsync(ArtifactKey(published, descriptor.Artifacts.Pmtiles.Href));
         var header = PMTilesHeader.ReadFrom(archive);
+        AssertArchiveBounds(header, descriptor.Bounds);
+        var metadata = JsonNode.Parse(ArchiveMetadata(archive, header))!;
+        metadata[ExportFeatureCapture.CaptureIdMetadataKey]!.GetValue<string>().Should().Be(published.CaptureId);
+        metadata["vector_layers"]![0]!["fields"]!.AsObject().Select(field => field.Key).Should().NotContain(HiddenField);
+    }
+
+    private static void AssertArchiveBounds(PMTilesHeader header, IReadOnlyList<double> bounds)
+    {
         double[] archiveBounds =
         [
             header.MinLonE7 / 1e7, header.MinLatE7 / 1e7,
             header.MaxLonE7 / 1e7, header.MaxLatE7 / 1e7
         ];
-        archiveBounds.Should().Equal(descriptor.Bounds, (actual, expected) => Math.Abs(actual - expected) <= 1e-7);
-        var metadata = JsonNode.Parse(ArchiveMetadata(archive, header))!;
-        metadata[ExportFeatureCapture.CaptureIdMetadataKey]!.GetValue<string>().Should().Be(published.CaptureId);
-        metadata["vector_layers"]![0]!["fields"]!.AsObject().Select(field => field.Key).Should().NotContain(HiddenField);
+        archiveBounds.Should().Equal(bounds, (actual, expected) => Math.Abs(actual - expected) <= 1e-7);
     }
 
     [IntegrationTest]

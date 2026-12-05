@@ -64,9 +64,25 @@ internal static class PMTilesProxySourceResolver
         MetadataV2GraphSnapshot snapshot,
         string? serviceId,
         int layerId)
-        => string.IsNullOrWhiteSpace(serviceId)
-            ? null
-            : ResolveServiceLayer(snapshot, snapshot.FindServiceByNameOrId(serviceId), layerId);
+    {
+        if (string.IsNullOrWhiteSpace(serviceId) ||
+            snapshot.FindServiceByNameOrId(serviceId) is not { } service ||
+            !service.IsRoutable())
+        {
+            return null;
+        }
+
+        var id = service.Metadata.Id;
+        var publication = snapshot.FindPublicationByLayerIndex(id, layerId)
+            ?? FindUniqueStorageAlias(snapshot, id, layerId);
+        if (publication is null)
+        {
+            return null;
+        }
+
+        var source = ResolvePublication(snapshot, publication.Metadata.Id);
+        return ReferenceEquals(source?.Publication, publication) ? source : null;
+    }
 
     internal static PMTilesPublishedSource? ResolvePublication(MetadataV2GraphSnapshot snapshot, string publicationId)
     {
@@ -294,23 +310,26 @@ internal static class PMTilesProxySourceResolver
         MetadataV2GraphSnapshot snapshot,
         string serviceId,
         int layerId)
+        => snapshot.FindPublicationByLayerIndex(serviceId, layerId)
+            ?? FindStorageAliases(snapshot, serviceId, layerId).FirstOrDefault();
+
+    private static IEnumerable<MetadataV2Layer> FindStorageAliases(
+        MetadataV2GraphSnapshot snapshot,
+        string serviceId,
+        int layerId)
+        => snapshot.Index.PublicationsByService[serviceId].Where(publication =>
+            snapshot.IsRoutable(publication) && snapshot.ResolveStorageLayerId(publication) == layerId);
+
+    private static MetadataV2Layer? FindUniqueStorageAlias(MetadataV2GraphSnapshot snapshot, string serviceId, int layerId)
     {
-        var byIndex = snapshot.FindPublicationByLayerIndex(serviceId, layerId);
-        if (byIndex is not null)
+        using var matches = FindStorageAliases(snapshot, serviceId, layerId).GetEnumerator();
+        if (!matches.MoveNext())
         {
-            return byIndex;
+            return null;
         }
 
-        foreach (var publication in snapshot.Index.PublicationsByService[serviceId])
-        {
-            if (snapshot.IsRoutable(publication) &&
-                snapshot.ResolveStorageLayerId(publication) == layerId)
-            {
-                return publication;
-            }
-        }
-
-        return null;
+        var candidate = matches.Current;
+        return matches.MoveNext() ? null : candidate;
     }
 
     private static bool TryReadMetadata(

@@ -1,13 +1,17 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using FluentAssertions;
+using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Tiles;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Formats;
 
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
@@ -15,6 +19,31 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 // that carries another value under a name the store also uses for its key.
 public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsIntegrationTests
 {
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    public async Task GetMvtTileAsync_LegacyDocumentObjectId_MatchesFeatureProjection()
+    {
+        await _fixture.ExecuteAsync($"""
+            UPDATE {_schema}.cities SET attributes = jsonb_build_object('objectid', objectid + 41);
+            ALTER TABLE {_schema}.cities RENAME COLUMN objectid TO row_key;
+            """);
+        var reader = CreateReader(
+            attributesColumn: "attributes",
+            primaryKeyColumn: "row_key",
+            semanticPrimaryId: true,
+            additionalFields: [new() { Name = "objectid", Type = MetadataV2FieldType.BigInteger }]);
+        var query = new FeatureQuery { ExportTextObjectIdField = "objectid" };
+
+        var rows = await reader.QueryPageAsync(1, query);
+        var tile = await reader.GetMvtTileAsync(1, 0, 0, 0, query, new TileOptions(), new TileLimits());
+
+        var rowIds = rows.Items.Select(row => Convert.ToString(row.Attributes["objectid"], CultureInfo.InvariantCulture));
+        rowIds.Should().BeEquivalentTo(new[] { "42", "43" });
+        MvtTileDecoder.Decode(tile!).Layer("layer").Features
+            .Select(feature => feature.Attributes["objectid"].Should().BeOfType<string>().Which)
+            .Should().BeEquivalentTo(rowIds);
+    }
+
     [IntegrationTest]
     [Operation(Operations.Query)]
     public async Task QueryPageAsync_IdFilterBesideAnObjectIdAttribute_MatchesTheRowKey()

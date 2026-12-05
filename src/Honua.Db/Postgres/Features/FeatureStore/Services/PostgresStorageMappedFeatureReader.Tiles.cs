@@ -6,6 +6,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Crs;
+using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Tiles;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
@@ -234,12 +235,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         }
 
         var key = $"{sql.AddParameter(field)}::text";
-        var isCanonical = field.Equals("objectid", StringComparison.OrdinalIgnoreCase) && !query.PreserveDeclaredObjectId;
-        var value = isCanonical ? $"{_primaryKeyColumn}::text"
+        var injectObjectId = _injectObjectId && !query.PreserveDeclaredObjectId;
+        var projectPhysicalId = injectObjectId && field.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase);
+        var value = projectPhysicalId ? $"{_primaryKeyColumn}::text"
             : attributes is { } source ? $"({source} ->> {key})" : "NULL::text";
         var identity = $"jsonb_build_object({key}, {value}) AS honua_identity, ";
         var remaining = attributes is { } json ? $"({json} - {key}) AS attributes, " : string.Empty;
-        return (isCanonical || !_injectObjectId || query.PreserveDeclaredObjectId ? string.Empty : objectId) + identity + remaining;
+        return (injectObjectId && !projectPhysicalId ? objectId : string.Empty) + identity + remaining;
     }
 
     private void AppendTileSelectSql(SqlBuilder sql, TileBuildSpec spec, TileGeometryExpressions geom)

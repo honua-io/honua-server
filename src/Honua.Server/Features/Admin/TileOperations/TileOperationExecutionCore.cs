@@ -778,15 +778,7 @@ internal sealed partial class TileOperationExecutionCore
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var resource = tileSources[layerId].Resource ?? ResolveArchiveResource(snapshot, request, layerId);
-        var tileQuery = inputs is null
-            ? HiddenFieldMask(tileSources[layerId].Resource ?? resource)
-            : new FeatureQuery
-            {
-                EnforcedMaskedFields = inputs.MaskedFields,
-                EnforcedSqlFilter = inputs.Filter,
-                PreserveDeclaredObjectId = inputs.PreserveDeclaredObjectId,
-                ExportTextObjectIdField = inputs.TextObjectIdField
-            };
+        var tileQuery = BuildArchiveTileQuery(resource, inputs);
         var tileLimits = inputs?.Limits ?? _tileLimits;
 
         var writer = new PMTilesWriter(tileCompression: tileCompression);
@@ -866,11 +858,7 @@ internal sealed partial class TileOperationExecutionCore
         current = current with { CurrentPhase = "Writing PMTiles archive" };
         await WriteProgressAsync(current, cancellationToken).ConfigureAwait(false);
 
-        var coverage = BuildTileCoverage(writtenCoordinates);
-        if (inputs?.CapturedBounds is [var west, var south, var east, var north])
-        {
-            coverage = new TileCoverage(coverage.MinZoom, coverage.MaxZoom, west, south, east, north);
-        }
+        var coverage = ApplyCapturedBounds(BuildTileCoverage(writtenCoordinates), inputs?.CapturedBounds);
 
         var layerName = resource?.Metadata.Title ?? resource?.Metadata.Name ?? $"Layer {layerId}";
         var vectorFields = BuildVectorFields(resource);
@@ -943,6 +931,22 @@ internal sealed partial class TileOperationExecutionCore
             throw;
         }
     }
+
+    private static FeatureQuery? BuildArchiveTileQuery(MetadataV2Object? resource, PMTilesBuildInputs? inputs)
+        => inputs is null
+            ? HiddenFieldMask(resource)
+            : new FeatureQuery
+            {
+                EnforcedMaskedFields = inputs.MaskedFields,
+                EnforcedSqlFilter = inputs.Filter,
+                PreserveDeclaredObjectId = inputs.PreserveDeclaredObjectId,
+                ExportTextObjectIdField = inputs.TextObjectIdField
+            };
+
+    private static TileCoverage ApplyCapturedBounds(TileCoverage coverage, double[]? bounds)
+        => bounds is [var west, var south, var east, var north]
+            ? new TileCoverage(coverage.MinZoom, coverage.MaxZoom, west, south, east, north)
+            : coverage;
 
     private async Task TryDeletePublishArtifactAsync(
         ICloudFileStorage cloudStorage,

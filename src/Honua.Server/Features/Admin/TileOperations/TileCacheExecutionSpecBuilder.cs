@@ -104,15 +104,7 @@ internal static class TileCacheExecutionSpecBuilder
             parameters[kv.Key] = kv.Value;
         }
 
-        if (request.ExportMetadataRevision is { } exportRevision)
-        {
-            parameters[TileCacheJobParameterKeys.ExportMetadataRevision] = exportRevision.ToString(CultureInfo.InvariantCulture);
-        }
-
-        if (!string.IsNullOrWhiteSpace(request.ExportPublicationId))
-        {
-            parameters[TileCacheJobParameterKeys.ExportPublicationId] = request.ExportPublicationId;
-        }
+        AddAuthorizedExportSource(request, parameters);
 
         var serviceSegment = string.IsNullOrWhiteSpace(request.ServiceId) ? "_" : request.ServiceId;
         var layerSegment = request.LayerId?.ToString(CultureInfo.InvariantCulture) ?? "_";
@@ -127,6 +119,19 @@ internal static class TileCacheExecutionSpecBuilder
             RuntimeProfile = options.RuntimeProfile,
             Parameters = parameters,
         };
+    }
+
+    private static void AddAuthorizedExportSource(TileOperationStartRequest request, Dictionary<string, string> parameters)
+    {
+        if (request.ExportMetadataRevision is { } exportRevision)
+        {
+            parameters[TileCacheJobParameterKeys.ExportMetadataRevision] = exportRevision.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.ExportPublicationId))
+        {
+            parameters[TileCacheJobParameterKeys.ExportPublicationId] = request.ExportPublicationId;
+        }
     }
 
     public static bool TryParse(
