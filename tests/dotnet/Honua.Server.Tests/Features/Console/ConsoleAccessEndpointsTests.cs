@@ -562,7 +562,7 @@ public sealed class ConsoleAccessEndpointsTests : IAsyncLifetime
         Assert.Contains("unique across environments", message, StringComparison.OrdinalIgnoreCase);
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("view-public", "query")]
     [InlineData("read", "query")]
     [InlineData("comment", "insert")]

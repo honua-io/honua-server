@@ -142,7 +142,7 @@ internal static partial class AdminLayerAuthoringEndpoints
     private static string DeclaredFieldName(MetadataV2Object resource, string name, string role)
         => resource.SchemaFields.FirstOrDefault(candidate =>
                 string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase))?.Name
-            ?? throw new LayerConfigurationValidationException($"The {role} must name a declared field.");
+            ?? throw new LayerConfigurationValidationException($"The {role} '{name}' must name a declared field.");
 
     private static MetadataV2Object ApplySpatial(MetadataV2Object resource, LayerSpatialUpdateRequest request)
     {

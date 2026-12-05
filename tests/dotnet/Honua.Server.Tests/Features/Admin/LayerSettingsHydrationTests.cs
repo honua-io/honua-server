@@ -57,7 +57,7 @@ public sealed class LayerSettingsHydrationTests
               "editing": { "create": false, "update": true, "delete": true, "supportsAttachments": true }
             }
             """);
-        put.Be200Ok();
+        put.StatusCode.Should().Be(HttpStatusCode.OK, await put.Content.ReadAsStringAsync());
         using var reloaded = await client.GetAsync(ServiceLayerPath);
 
         var data = await ReadDataAsync(reloaded);

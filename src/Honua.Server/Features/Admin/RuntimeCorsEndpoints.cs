@@ -20,7 +20,7 @@ internal static class RuntimeCorsEndpoints
 
     public static void MapRuntimeCorsEndpoints(this IEndpointRouteBuilder endpoints)
     {
-        var group = endpoints.MapGroup("/api/v{version:apiVersion}/admin/security/cors")
+        var group = endpoints.MapGroup("/api/v{version:apiVersion}/admin/security")
             .WithMetadata(TenantIndependentControlPlaneMetadata.Instance)
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
@@ -28,11 +28,11 @@ internal static class RuntimeCorsEndpoints
             .RequireAdminAuthorization()
             .RequirePlatformAdminAuthority();
 
-        group.MapGet(string.Empty, HandleGetCorsSettings)
+        group.MapGet("/cors", HandleGetCorsSettings)
             .WithName("GetRuntimeCorsSettings")
             .WithDisplayName("Get Cross-Origin Settings");
 
-        group.MapPut(string.Empty, HandleUpdateCorsSettings)
+        group.MapPut("/cors", HandleUpdateCorsSettings)
             .WithName("UpdateRuntimeCorsSettings")
             .WithDisplayName("Update Cross-Origin Settings");
     }

@@ -64,10 +64,19 @@ internal static class LayerSettingsTestHost
         return document.RootElement.GetProperty("data").Clone();
     }
 
-    internal static MetadataV2Graph Graph() => WithParcels(Builder().Build(), parcels => parcels with
+    internal static MetadataV2Graph Graph()
     {
-        Display = new MetadataV2ObjectDisplay { MinScale = 25000, MaxScale = 500, DisplayField = "parcel_name" }
-    });
+        var graph = WithParcels(Builder().Build(), parcels => parcels with
+        {
+            Display = new MetadataV2ObjectDisplay { MinScale = 25000, MaxScale = 500, DisplayField = "parcel_name" }
+        });
+        return graph with
+        {
+            StorageBindings = [.. graph.StorageBindings.Select(binding => binding.Metadata.Id == "bind-parcels"
+                ? binding with { Capabilities = [MetadataV2StorageBindingCapability.Edit] }
+                : binding)]
+        };
+    }
 
     internal static MetadataV2Graph GraphWithInspectionsRelationship() => WithParcels(Graph(), parcels => parcels with
     {
@@ -111,6 +120,8 @@ internal static class LayerSettingsTestHost
                 layerIndex: 0, storageBindingId: "bind-parcels", publicationType: MetadataV2LayerType.EsriFeatureLayer)
             .AddPublication("pub-parcels-ms", "svc-parcels", ParcelsResourceId,
                 layerIndex: 0, storageBindingId: "bind-parcels", publicationType: MetadataV2LayerType.EsriMapLayer)
+            .AddPublication("pub-managed-fs", "svc-parcels", "res-managed",
+                layerIndex: 1, storageBindingId: "bind-managed", publicationType: MetadataV2LayerType.EsriFeatureLayer)
             .WithPublicationCapabilities("pub-parcels-fs", "Query", "Create", "Update");
     }
 

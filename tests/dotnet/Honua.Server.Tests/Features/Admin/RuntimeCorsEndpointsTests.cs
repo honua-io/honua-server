@@ -9,7 +9,11 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
+using Honua.Core.Features.Admin.Abstractions;
+using Honua.Server.Features.Admin.Services;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Honua.Server.Tests.Features.Admin;
 
@@ -105,6 +109,11 @@ public sealed class RuntimeCorsEndpointsTests
             builder.UseSetting("HONUA_DEV_AUTH", "false");
             builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);
             builder.UseSetting("Cors:AllowedOrigins:0", ConfiguredOrigin);
+        }).ConfigureServices(services =>
+        {
+            // Each host keeps its own settings; the shared test database would carry them between tests.
+            services.RemoveAll<IRuntimeCorsSettingsStore>();
+            services.AddSingleton<IRuntimeCorsSettingsStore>(new InMemoryRuntimeCorsSettingsStore());
         });
         await fixture.InitializeAsync();
         return fixture;

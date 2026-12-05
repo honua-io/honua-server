@@ -59,7 +59,8 @@ public static class CorsConfiguration
         }
 
         services.AddCors();
-        services.Replace(ServiceDescriptor.Singleton<ICorsPolicyProvider, RuntimeCorsPolicyProvider>());
+        services.Replace(ServiceDescriptor.Singleton<ICorsPolicyProvider>(provider =>
+            new RuntimeCorsPolicyProvider(provider.GetRequiredService<IOptions<CorsOptions>>(), configuration)));
         // Policies are built when CorsOptions is first resolved, so they log through the
         // host's ILoggerFactory instead of a factory that would outlive the host.
         services.AddOptions<CorsOptions>().Configure<ILoggerFactory>((options, loggerFactory) =>
@@ -411,7 +412,7 @@ internal sealed class RuntimeCorsPolicyProvider(IOptions<CorsOptions> options, I
     public async Task<CorsPolicy?> GetPolicyAsync(HttpContext context, string? policyName)
     {
         if (string.Equals(policyName, CorsConfiguration.ProductionPolicy, StringComparison.Ordinal)
-            && context.RequestServices.GetService<IRuntimeCorsSettingsStore>() is { } store
+            && context.RequestServices?.GetService<IRuntimeCorsSettingsStore>() is { } store
             && await store.GetAsync(context.RequestAborted).ConfigureAwait(false) is { } settings)
         {
             return RuntimePolicy(settings);

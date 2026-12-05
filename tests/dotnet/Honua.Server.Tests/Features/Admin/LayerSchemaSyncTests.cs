@@ -44,7 +44,7 @@ public sealed class LayerSchemaSyncTests
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
-    [Fact]
+    [UnitTest]
     public void DescribeSchemaSync_NamesAddedRemovedAndReshapedFields_AndKeepsFieldSettings()
     {
         MetadataV2Field[] before =
