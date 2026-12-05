@@ -351,6 +351,7 @@ internal static partial class ServiceCollectionExtensions
         AddAttachmentUploadServices(services, configuration, schemaConfiguration);
 
         services.AddScoped<ILayerFieldConfigurationStore, PostgresLayerFieldConfigurationStore>();
+        services.AddScoped<ILayerTableIntrospectionService, PostgresLayerTableIntrospectionService>();
 
         // Register FieldCollection mobile sync store
         services.AddScoped<IFieldCollectionSyncStore, PostgresFieldCollectionSyncStore>();

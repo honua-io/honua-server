@@ -76,7 +76,8 @@ public sealed partial class LayerPublishingIntegrationTests
             ("population", "bigint"),
             ("is_open", "boolean"),
             ("score", "double precision"),
-            ("opened", "date")
+            ("opened", "date"),
+            ("source_id_2", "text")
         ]);
         _importedTableSchema = importResult.Schema;
         _importedTableName = importResult.PhysicalTableName;

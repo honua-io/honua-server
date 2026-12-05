@@ -14,7 +14,6 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_PLATFORM = "linux/arm64"
-DEFAULT_FALLBACK_IMAGE = "ghcr.io/honua-io/honua-server:latest"
 ACTIONABLE_SEVERITIES = frozenset({"HIGH", "CRITICAL"})
 
 
@@ -57,14 +56,7 @@ def build_monitor_matrix(inventory: dict[str, Any], override: dict[str, str]) ->
         return {"include": [item]}, 1
     images = _ri.validate_inventory(inventory)
     if not images:
-        fallback = {
-            "release": release_override,
-            "image": DEFAULT_FALLBACK_IMAGE,
-            "platform": platform,
-            "key": f"latest-{platform.split('/', 1)[1]}",
-            "registered": "false",
-        }
-        return {"include": [fallback]}, 1
+        return {"include": []}, 0
     include = [{**entry, "key": _ri.scan_key(entry), "registered": "true"} for entry in images]
     return {"include": include}, len(include)
 

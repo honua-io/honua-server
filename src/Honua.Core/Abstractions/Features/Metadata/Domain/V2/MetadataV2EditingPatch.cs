@@ -62,8 +62,7 @@ public static class MetadataV2EditingConfiguration
         var editing = resource.Editing ?? new MetadataV2ObjectEditing
         {
             CanModify = false,
-            SupportsAttachments = ReadAttachmentAnnotation(resource, "honua.io/attachments") ??
-                ReadAttachmentAnnotation(resource, "supportsAttachments") ?? false
+            SupportsAttachments = AnnotatedAttachmentSupport(resource) ?? false
         };
         var globalId = patch.GlobalIdField == "" ? null : patch.GlobalIdField ?? editing.GlobalIdField;
         if (globalId is not null)
@@ -166,6 +165,16 @@ public static class MetadataV2EditingConfiguration
            capability.Equals(MetadataV2EditCapabilities.Update, StringComparison.OrdinalIgnoreCase) ||
            capability.Equals(MetadataV2EditCapabilities.Delete, StringComparison.OrdinalIgnoreCase) ||
            capability.Equals(MetadataV2EditCapabilities.Editing, StringComparison.OrdinalIgnoreCase);
+
+    // A resource without editing settings takes attachment support from the annotations imports wrote.
+    public static bool SupportsAttachments(MetadataV2Object resource)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        return resource.Editing?.SupportsAttachments ?? AnnotatedAttachmentSupport(resource) ?? false;
+    }
+
+    private static bool? AnnotatedAttachmentSupport(MetadataV2Object resource)
+        => ReadAttachmentAnnotation(resource, "honua.io/attachments") ?? ReadAttachmentAnnotation(resource, "supportsAttachments");
 
     private static bool? ReadAttachmentAnnotation(MetadataV2Object resource, string key)
         => resource.Metadata.Annotations.TryGetValue(key, out var value) && bool.TryParse(value, out var parsed)
