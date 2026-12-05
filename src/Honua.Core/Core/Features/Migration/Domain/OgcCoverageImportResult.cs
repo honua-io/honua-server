@@ -54,18 +54,13 @@ public sealed record OgcCoverageImportRecord
     public string? FailureKind { get; init; }
 }
 
-/// <summary>Why a coverage import record failed.</summary>
 public static class OgcCoverageFailureKinds
 {
-    /// <summary>The source service could not be reached or answered an error status.</summary>
     public const string SourceUnavailable = "source_unavailable";
 
-    /// <summary>The source service did not answer in time.</summary>
     public const string SourceTimeout = "source_timeout";
 
-    /// <summary>The downloaded coverage could not be imported.</summary>
     public const string Data = "data";
 
-    /// <summary>Whether the failure lies with the source service rather than the coverage data.</summary>
     public static bool IsSource(string? failureKind) => failureKind is SourceUnavailable or SourceTimeout;
 }
