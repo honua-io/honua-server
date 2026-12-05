@@ -117,7 +117,7 @@ public sealed class TileOperationProviderRoutingTests
     }
 
     [Fact]
-    public async Task Execute_BareLayerIdCollidesWithStorageHandle_RejectsAmbiguousSource()
+    public async Task Execute_BareLayerIdMatchingAnotherLayersIndex_IsTheStorageLayerId()
     {
         var fallback = Substitute.For<ITileProvider>();
         var first = Substitute.For<ITileProvider>();
@@ -132,14 +132,15 @@ public sealed class TileOperationProviderRoutingTests
             TileMatrixSetId = "WebMercatorQuad"
         };
 
-        var act = () => CreateCore(services).ExecuteAsync(
-            TileOperationProgress.CreateInitial("ambiguous-job", "seed", null, 41, "WebMercatorQuad"),
+        var result = await CreateCore(services).ExecuteAsync(
+            TileOperationProgress.CreateInitial("storage-job", "seed", null, 41, "WebMercatorQuad"),
             request, services, CancellationToken.None);
 
-        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*ambiguous*");
+        result.Status.Should().Be(OperationStatus.Completed);
+        await first.Received(1).GetMvtTileAsync(41, 0, 0, 0, Arg.Any<FeatureQuery?>(), Arg.Any<TileOptions>(),
+            Arg.Any<TileLimits>(), Arg.Any<GridGeometry?>(), Arg.Any<CancellationToken>());
+        second.ReceivedCalls().Should().BeEmpty("41 is the other layer's service index, not its storage layer id");
         fallback.ReceivedCalls().Should().BeEmpty();
-        first.ReceivedCalls().Should().BeEmpty();
-        second.ReceivedCalls().Should().BeEmpty();
     }
 
     private static TileOperationExecutionCore CreateCore(ServiceProvider services) => new(
