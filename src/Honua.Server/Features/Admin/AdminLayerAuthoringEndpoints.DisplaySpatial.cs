@@ -107,7 +107,7 @@ internal static partial class AdminLayerAuthoringEndpoints
         {
             DisplayField = string.IsNullOrWhiteSpace(display.DisplayField)
                 ? null
-                : DeclaredFieldName(resource, display.DisplayField, "display field")
+                : DeclaredFieldName(resource, display.DisplayField, "displayField")
         };
         var updated = resource with { Display = display };
         return request.TimeInfo is { } timeInfo ? ApplyTimeInfo(updated, timeInfo) : updated;
@@ -116,10 +116,16 @@ internal static partial class AdminLayerAuthoringEndpoints
     // An empty string clears a time field and an omitted one keeps it; clearing all three makes the layer non-temporal.
     internal static MetadataV2Object ApplyTimeInfo(MetadataV2Object resource, UpdateTimeInfoRequest request)
     {
+        string? Resolve(string role, string? requested, string? current) => requested switch
+        {
+            null => current,
+            "" => null,
+            _ => DeclaredFieldName(resource, requested.Trim(), role)
+        };
         var current = resource.Temporal;
-        var start = ResolveTimeField(resource, request.StartTimeField, current?.StartTimeField);
-        var end = ResolveTimeField(resource, request.EndTimeField, current?.EndTimeField);
-        var trackId = ResolveTimeField(resource, request.TrackIdField, current?.TrackIdField);
+        var start = Resolve("startTimeField", request.StartTimeField, current?.StartTimeField);
+        var end = Resolve("endTimeField", request.EndTimeField, current?.EndTimeField);
+        var trackId = Resolve("trackIdField", request.TrackIdField, current?.TrackIdField);
         var temporal = start is null && end is null && trackId is null
             ? null
             : new MetadataV2ObjectTemporal
@@ -132,17 +138,10 @@ internal static partial class AdminLayerAuthoringEndpoints
         return resource with { Temporal = temporal };
     }
 
-    private static string? ResolveTimeField(MetadataV2Object resource, string? requested, string? current) => requested switch
-    {
-        null => current,
-        "" => null,
-        _ => DeclaredFieldName(resource, requested.Trim(), "time field")
-    };
-
     private static string DeclaredFieldName(MetadataV2Object resource, string name, string role)
         => resource.SchemaFields.FirstOrDefault(candidate =>
                 string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase))?.Name
-            ?? throw new LayerConfigurationValidationException($"The {role} '{name}' must name a declared field.");
+            ?? throw new LayerConfigurationValidationException($"{role} '{name}' is not declared on the layer.");
 
     private static MetadataV2Object ApplySpatial(MetadataV2Object resource, LayerSpatialUpdateRequest request)
     {
