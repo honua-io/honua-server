@@ -92,6 +92,37 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests
         await AssertPoolSettingAsync();
     }
 
+    [IntegrationTest]
+    public async Task RawPointPage_AlternatingPageLimits_SeparatesPreparedPlanHistory()
+    {
+        var reader = CreateReader();
+        for (var attempt = 0; attempt < 8; attempt++)
+        {
+            await reader.QueryGeoServicesRawPointPageAsync(1, Bbox());
+            await reader.QueryGeoServicesRawPointPageAsync(1, Bbox() with { Limit = 50 });
+        }
+
+        await using var connection = await _source.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand(
+            "SELECT statement, generic_plans, custom_plans FROM pg_prepared_statements WHERE statement LIKE $1", connection);
+        command.Parameters.AddWithValue($"%FROM \"{_schema}\".\"observed\"%");
+        await using var results = await command.ExecuteReaderAsync();
+        var statements = new List<string>();
+        while (await results.ReadAsync())
+        {
+            var statement = results.GetString(0);
+            statements.Add(statement);
+            if (statement.StartsWith("SELECT ALL /* honua:custom-point-viewport */", StringComparison.Ordinal))
+            {
+                results.GetInt64(1).Should().Be(0);
+                results.GetInt64(2).Should().BeGreaterThan(0);
+            }
+        }
+
+        statements.Should().HaveCount(2);
+        statements.Should().ContainSingle(sql => sql.StartsWith("SELECT ALL /* honua:custom-point-viewport */", StringComparison.Ordinal));
+    }
+
     private static string? RawPlanMode(RawGeoServicesFeature feature) => RawAttribute(feature, "plan_mode");
 
     private static string? RawSetting(RawGeoServicesFeature feature) => RawAttribute(feature, "planner_setting");
