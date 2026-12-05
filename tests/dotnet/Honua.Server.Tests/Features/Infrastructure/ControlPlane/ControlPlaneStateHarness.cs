@@ -164,7 +164,7 @@ internal sealed partial class ControlPlaneStateHarness : IAsyncDisposable
 
     public PostgresOperationSecretStore CreateSecretStore(
         IDataProtectionProvider dataProtectionProvider, ManagedKeyRingProtection? managedRing = null)
-        => new(DataSource, _jobs.Database, dataProtectionProvider, managedRing);
+        => new(DataSource, _jobs.Database, new ManagedDataProtection(dataProtectionProvider, managedRing));
 
     public PostgresWorkflowOperationStore CreateWorkflowOperationStore(IControlPlaneRealtimeWriter? realtime = null)
         => new(
@@ -177,7 +177,7 @@ internal sealed partial class ControlPlaneStateHarness : IAsyncDisposable
     // Every node opens what another node protected, as with the shared key ring.
     public PostgresSecurityTokenStore CreateSecurityTokenStore(
         IDataProtectionProvider? keyRing = null, ManagedKeyRingProtection? managedRing = null)
-        => new(_jobs.Database, keyRing ?? _sharedKeyRing, managedRing);
+        => new(_jobs.Database, new ManagedDataProtection(keyRing ?? _sharedKeyRing, managedRing));
 
     public PostgresTokenReplayStore CreateTokenReplayStore() => new(DataSource, _jobs.Database);
 
@@ -187,9 +187,10 @@ internal sealed partial class ControlPlaneStateHarness : IAsyncDisposable
         IOptions<AuthenticationFailureLimiterOptions> options, TimeProvider? timeProvider = null)
         => new(_jobs.Database, options, timeProvider ?? TimeProvider.System);
 
-    public PostgresConfigurationDocuments CreateConfigurationDocuments() => new(_jobs.Database, _sharedKeyRing);
-    public PostgresConfigurationDocuments CreateConfigurationDocuments(ManagedKeyRingProtection managedRing) => new(_jobs.Database, _sharedKeyRing, managedRing: managedRing);
-    public PostgresConfigurationDocuments CreateConfigurationDocuments(IDataProtectionProvider keyRing) => new(_jobs.Database, keyRing);
+    public PostgresConfigurationDocuments CreateConfigurationDocuments() => new(_jobs.Database, new ManagedDataProtection(_sharedKeyRing));
+    public PostgresConfigurationDocuments CreateConfigurationDocuments(ManagedKeyRingProtection managedRing)
+        => new(_jobs.Database, new ManagedDataProtection(_sharedKeyRing, managedRing));
+    public PostgresConfigurationDocuments CreateConfigurationDocuments(IDataProtectionProvider keyRing) => new(_jobs.Database, new ManagedDataProtection(keyRing));
     public JobStoreDatabase Database => _jobs.Database;
     public PostgresOidcProviderStore CreateOidcStore() => new(CreateConfigurationDocuments());
     public PostgresRateLimitPolicyStore CreateRateStore() => new(CreateConfigurationDocuments());

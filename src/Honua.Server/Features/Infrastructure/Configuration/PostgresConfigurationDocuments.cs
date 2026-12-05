@@ -5,9 +5,9 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Honua.ControlPlane;
-using Honua.ControlPlane.Security;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Db.Postgres.Features.Infrastructure;
+using Honua.Server.Features.Infrastructure.SecurityState;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
@@ -22,8 +22,7 @@ internal sealed record ConfigurationWrite<T>(string Key, long ExpectedRevision, 
 internal sealed record ConfigurationChange(string Kind, string Key, long ExpectedRevision, byte[]? Payload);
 
 internal sealed partial class PostgresConfigurationDocuments(
-    JobStoreDatabase database, IDataProtectionProvider protection, ILogger<PostgresConfigurationDocuments>? logger = null,
-    ManagedKeyRingProtection? managedRing = null)
+    JobStoreDatabase database, ManagedDataProtection protection, ILogger<PostgresConfigurationDocuments>? logger = null)
     : IConfigurationGenerationSource
 {
     private readonly ILogger _logger = logger ?? (ILogger)NullLogger.Instance;
@@ -57,9 +56,8 @@ internal sealed partial class PostgresConfigurationDocuments(
                 generation = reader.GetInt64(0);
                 if (!reader.IsDBNull(1))
                 {
-                    var key = reader.GetString(1);
-                    var value = ReadValue(collection, protector, key, reader.GetFieldValue<byte[]>(3));
-                    documents.Add(new(key, reader.GetInt64(2), value));
+                    var document = new ConfigurationDocument<byte[]>(reader.GetString(1), reader.GetInt64(2), reader.GetFieldValue<byte[]>(3));
+                    documents.Add(ReadDocument(collection, protector, document));
                 }
             }
             return new ConfigurationSnapshot<T>(generation ?? throw new InvalidOperationException("Configuration generation is unavailable."), documents);
@@ -78,8 +76,8 @@ internal sealed partial class PostgresConfigurationDocuments(
             {
                 return null;
             }
-            var value = ReadValue(collection, Protector(collection.Kind), key, reader.GetFieldValue<byte[]>(1));
-            return new(key, reader.GetInt64(0), value);
+            var document = new ConfigurationDocument<byte[]>(key, reader.GetInt64(0), reader.GetFieldValue<byte[]>(1));
+            return ReadDocument(collection, Protector(collection.Kind), document);
         }, StatementRepeat.SafeToRepeat, cancellationToken);
 
     // Entitlement admission counts the stored entries even if a replica cannot open their payloads.
@@ -91,16 +89,17 @@ internal sealed partial class PostgresConfigurationDocuments(
             return checked((int)(long)(await command.ExecuteScalarAsync(token).ConfigureAwait(false))!);
         }, StatementRepeat.SafeToRepeat, cancellationToken);
 
-    private T ReadValue<T>(ConfigurationCollection<T> collection, IDataProtector protector, string key, byte[] payload)
+    private ConfigurationDocument<T> ReadDocument<T>(ConfigurationCollection<T> collection, IDataProtector protector, ConfigurationDocument<byte[]> document)
     {
         try
         {
-            return JsonSerializer.Deserialize(protector.Unprotect(payload), collection.Type)
+            var value = JsonSerializer.Deserialize(protector.Unprotect(document.Value), collection.Type)
                 ?? throw new JsonException("Configuration document is empty.");
+            return new(document.Key, document.Revision, value);
         }
         catch (Exception exception) when (exception is CryptographicException or JsonException)
         {
-            DocumentUnreadable(_logger, collection.Kind, key, exception);
+            DocumentUnreadable(_logger, collection.Kind, document.Key, exception);
             throw;
         }
     }
@@ -175,10 +174,7 @@ internal sealed partial class PostgresConfigurationDocuments(
 
     private async Task<long> LockGenerationAsync(NpgsqlConnection connection, CancellationToken token)
     {
-        if (managedRing is not null)
-        {
-            await managedRing.VerifyKeyAsync(token).ConfigureAwait(false);
-        }
+        await protection.VerifyCustodyAsync(token).ConfigureAwait(false);
         await using var command = new NpgsqlCommand($"SELECT generation FROM {_generation} WHERE singleton FOR UPDATE", connection);
         return (long)(await command.ExecuteScalarAsync(token).ConfigureAwait(false)
             ?? throw new InvalidOperationException("Configuration generation is unavailable."));
@@ -199,7 +195,7 @@ internal sealed partial class PostgresConfigurationDocuments(
         return command;
     }
 
-    private IDataProtector Protector(string kind) => protection.CreateProtector("Honua.ConfigurationDocuments", kind);
+    private IDataProtector Protector(string kind) => protection.Provider.CreateProtector("Honua.ConfigurationDocuments", kind);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Configuration document {Kind}/{Key} could not be read.")]
     private static partial void DocumentUnreadable(ILogger logger, string kind, string key, Exception exception);

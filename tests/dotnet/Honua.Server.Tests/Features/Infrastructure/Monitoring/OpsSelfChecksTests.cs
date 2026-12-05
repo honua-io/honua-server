@@ -14,16 +14,24 @@ namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
 [Protocol(TestProtocols.TestQuality)]
 public sealed class OpsSelfChecksTests
 {
-    [UnitTheory]
-    [InlineData(true)]
-    [InlineData(false)]
+    [UnitTest]
     [Operation(Operations.TestInfrastructure)]
-    public async Task Evaluate_HealthyOrUnconfiguredKey_ProducesNoFinding(bool configured)
+    public async Task Evaluate_HealthyManagedKey_ProbesCustodyOnce()
     {
-        var source = new FakeSource { HasManagedKey = configured };
+        var source = new FakeSource { HasManagedKey = true };
         using var checks = new OpsSelfChecks(new TestClock(), source);
         Assert.Empty(await checks.EvaluateAsync());
-        Assert.Equal(configured ? 1 : 0, source.KeyReads);
+        Assert.Equal(1, source.KeyReads);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Evaluate_UnconfiguredKey_SkipsCustodyProbe()
+    {
+        var source = new FakeSource { HasManagedKey = false };
+        using var checks = new OpsSelfChecks(new TestClock(), source);
+        Assert.Empty(await checks.EvaluateAsync());
+        Assert.Equal(0, source.KeyReads);
     }
 
     [UnitTest]

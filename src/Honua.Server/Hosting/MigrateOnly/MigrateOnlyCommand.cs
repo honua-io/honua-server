@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Honua.ControlPlane.Security;
@@ -40,20 +41,14 @@ internal static class MigrateOnlyCommand
         var summaryWriter = Console.Out;
         Console.SetOut(Console.Error);
         using var cancellation = new CancellationTokenSource();
-        using var sigterm = System.Runtime.InteropServices.PosixSignalRegistration.Create(
-            System.Runtime.InteropServices.PosixSignal.SIGTERM,
-            context =>
-            {
-                context.Cancel = true;
-                cancellation.Cancel();
-            });
-        using var sigint = System.Runtime.InteropServices.PosixSignalRegistration.Create(
-            System.Runtime.InteropServices.PosixSignal.SIGINT,
-            context =>
-            {
-                context.Cancel = true;
-                cancellation.Cancel();
-            });
+        void Cancel(PosixSignalContext context)
+        {
+            context.Cancel = true;
+            cancellation.Cancel();
+        }
+
+        using var sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Cancel);
+        using var sigint = PosixSignalRegistration.Create(PosixSignal.SIGINT, Cancel);
 
         try
         {
@@ -211,19 +206,8 @@ internal static class MigrateOnlyCommand
             return;
         }
 
-        try
+        if (!await ValidateManagedKeysAsync(run, connectionString, cancellationToken).ConfigureAwait(false))
         {
-            var settings = Startup.ManagedSecretStartup.ReadSettings(configuration, run.Input.KeyRequirement);
-            if (settings.IsManaged)
-            {
-                await Startup.ManagedSecretStartup.ValidateMigrationsAsync(settings,
-                    new Startup.ManagedSecretStartup.PostgreSqlTarget(connectionString, configuration["Database:Schema"]),
-                    cancellationToken).ConfigureAwait(false);
-            }
-        }
-        catch (InvalidOperationException exception)
-        {
-            summary.Finish(MigrateOnlyOutcome.InvalidConfiguration, exception.Message);
             return;
         }
 
@@ -264,6 +248,27 @@ internal static class MigrateOnlyCommand
         summary.SchemaVerified = true;
         summary.SchemaNumber = summary.BinarySchemaNumber;
         summary.Finish(MigrateOnlyOutcome.Completed, null);
+    }
+
+    private static async Task<bool> ValidateManagedKeysAsync(MigrationRun run, string connectionString, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var configuration = run.Input.Configuration;
+            var settings = Startup.ManagedSecretStartup.ReadSettings(configuration, run.Input.KeyRequirement);
+            if (settings.IsManaged)
+            {
+                await Startup.ManagedSecretStartup.ValidateMigrationsAsync(settings,
+                    new Startup.ManagedSecretStartup.PostgreSqlTarget(connectionString, configuration["Database:Schema"]),
+                    cancellationToken).ConfigureAwait(false);
+            }
+            return true;
+        }
+        catch (InvalidOperationException exception)
+        {
+            run.Summary.Finish(MigrateOnlyOutcome.InvalidConfiguration, exception.Message);
+            return false;
+        }
     }
 
     internal static MigrateOnlyOutcome Classify(Exception error, DatabaseMigrationPlan? plan, MigrationSafetyOptions? safety)

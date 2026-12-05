@@ -4,7 +4,6 @@
 using System.Security.Cryptography;
 using System.Text;
 using Honua.ControlPlane;
-using Honua.ControlPlane.Security;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Infrastructure.Security;
 using Microsoft.AspNetCore.DataProtection;
@@ -17,14 +16,13 @@ namespace Honua.Server.Features.Infrastructure.SecurityState;
 // key ring before they reach the database; the bearer value itself is kept only as a digest.
 internal sealed class PostgresSecurityTokenStore(
     JobStoreDatabase database,
-    IDataProtectionProvider dataProtection,
-    ManagedKeyRingProtection? managedRing = null)
+    ManagedDataProtection protection)
     : ISecurityTokenStore, IExpiredRowSweep
 {
     private const string LiveToken = "kind = @kind AND token_hash = @token_hash AND expires_at > now()";
 
     private readonly string _tokens = database.Table("security_tokens");
-    private readonly IDataProtector _payloadProtector = dataProtection.CreateProtector("Honua.SecurityTokens.Payload");
+    private readonly IDataProtector _payloadProtector = protection.Provider.CreateProtector("Honua.SecurityTokens.Payload");
 
     public Task StoreAsync(SecurityTokenKey key, ReadOnlyMemory<byte> payload, TimeSpan lifetime, CancellationToken cancellationToken)
         => WriteAsync(
@@ -66,7 +64,7 @@ internal sealed class PostgresSecurityTokenStore(
                 }
 
                 // Keep the row when custody cannot be verified, even if Data Protection opened it with a cached key.
-                await VerifyCustodyAsync(token).ConfigureAwait(false);
+                await protection.VerifyCustodyAsync(token).ConfigureAwait(false);
                 await transaction.CommitSafelyAsync(token).ConfigureAwait(false);
                 return stored;
             },
@@ -110,7 +108,7 @@ internal sealed class PostgresSecurityTokenStore(
         => database.ExecuteAsync(
             async (connection, token) =>
             {
-                await VerifyCustodyAsync(token).ConfigureAwait(false);
+                await protection.VerifyCustodyAsync(token).ConfigureAwait(false);
                 await using var command = new NpgsqlCommand(
                     $"""
                     INSERT INTO {_tokens} (kind, token_hash, payload, expires_at)
@@ -152,9 +150,6 @@ internal sealed class PostgresSecurityTokenStore(
             return null;
         }
     }
-
-    private Task VerifyCustodyAsync(CancellationToken cancellationToken)
-        => managedRing?.VerifyKeyAsync(cancellationToken) ?? Task.CompletedTask;
 
     private static void AddKeyParameters(NpgsqlCommand command, SecurityTokenKey key)
     {

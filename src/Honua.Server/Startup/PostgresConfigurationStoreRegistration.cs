@@ -1,8 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using Honua.ControlPlane;
-using Honua.ControlPlane.Security;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -12,6 +10,7 @@ using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Authentication.ClientCertificates;
 using Honua.Server.Features.Admin.Services;
 using Honua.Server.Features.Infrastructure.Configuration;
+using Honua.Server.Features.Infrastructure.SecurityState;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -22,11 +21,8 @@ internal static class PostgresConfigurationStoreRegistration
 {
     public static IServiceCollection AddPostgresConfigurationStores(this IServiceCollection services)
     {
-        services.TryAddSingleton(provider => new PostgresConfigurationDocuments(
-            provider.GetRequiredService<JobStoreDatabase>(),
-            provider.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(),
-            provider.GetService<ILogger<PostgresConfigurationDocuments>>(),
-            provider.GetService<ManagedKeyRingProtection>()));
+        services.TryAddSingleton<ManagedDataProtection>();
+        services.TryAddSingleton<PostgresConfigurationDocuments>();
         services.AddOptions<ConfigurationGenerationOptions>()
             .BindConfiguration(ConfigurationGenerationOptions.SectionName);
         services.AddHttpContextAccessor();

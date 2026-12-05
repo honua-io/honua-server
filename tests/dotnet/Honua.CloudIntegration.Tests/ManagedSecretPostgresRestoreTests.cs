@@ -157,6 +157,7 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
         ManagedKeyRingProtection.Register(services, _ => keys.Ring);
         ManagedKeyRingProtection.RegisterPostgresRepository(services);
         services.AddSingleton(_ => new ManagedConnectionEncryptionService(keys.Connections));
+        services.AddSingleton<ManagedDataProtection>();
         services.AddSingleton<PostgresConfigurationDocuments>();
         services.AddSingleton<PostgresOperationSecretStore>();
         services.AddSingleton<ISecurityTokenStore, PostgresSecurityTokenStore>();

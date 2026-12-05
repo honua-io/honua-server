@@ -7,7 +7,6 @@ using Honua.Core.Features.Collaboration.FeatureLocks;
 using Honua.Server.Features.Collaboration.FeatureLocks;
 using Honua.Ai.Protocols.Mcp;
 using Honua.ControlPlane;
-using Honua.ControlPlane.Security;
 using Honua.Infrastructure.Authentication;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -72,19 +71,12 @@ internal static class PostgresSharedStateRegistration
         services.TryAddSingleton<PostgresOpsNotificationStore>();
         services.TryAddSingleton<PostgresWorkflowOperationStore>();
         services.TryAddSingleton<PostgresOperationInstanceStore>();
-        services.TryAddSingleton(provider => new PostgresOperationSecretStore(
-            provider.GetRequiredService<NpgsqlDataSource>(),
-            provider.GetRequiredService<JobStoreDatabase>(),
-            provider.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(),
-            provider.GetService<ManagedKeyRingProtection>()));
+        services.TryAddSingleton<PostgresOperationSecretStore>();
         services.TryAddSingleton<PostgresUniversalProgressStore>();
         services.TryAddSingleton(provider => new PostgresTokenReplayStore(
             provider.GetRequiredService<NpgsqlDataSource>(),
             provider.GetRequiredService<JobStoreDatabase>()));
-        services.TryAddSingleton(provider => new PostgresSecurityTokenStore(
-            provider.GetRequiredService<JobStoreDatabase>(),
-            provider.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(),
-            provider.GetService<ManagedKeyRingProtection>()));
+        services.TryAddSingleton<PostgresSecurityTokenStore>();
         services.AddSharedOrLocal<ISecurityTokenStore, PostgresSecurityTokenStore>(static () => new InMemorySecurityTokenStore());
         services.AddSharedOrLocal<IIdempotencyReservationStore, PostgresIdempotencyReservationStore>(
             static () => new InMemoryIdempotencyReservationStore());

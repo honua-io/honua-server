@@ -279,18 +279,20 @@ IMMUTABLE_KEY_SETTINGS = ('KeyRingProvider', 'AwsKmsKeyArn', 'AwsKmsConnectionKe
                           'VaultAddress', 'VaultTransitKey', 'VaultTransitConnectionKey', 'VaultTransitMount')
 
 
-def aws_wrapping_keys(env, setting, settings):
+def aws_wrapping_keys(setting):
     ring, connections = (setting(k) for k in ('AwsKmsKeyArn', 'AwsKmsConnectionKeyArn'))
     if not all(re.fullmatch(r'arn:aws(?:-[a-z0-9-]+)?:kms:[a-z0-9-]+:[0-9]{12}:key/'
                             r'(?:[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|mrk-[0-9a-fA-F]{32})', arn)
                for arn in (ring, connections)):
         raise ValueError('Use immutable AWS KMS key ARNs for both wrapping keys')
+    return ring, connections
+
+
+def aws_workload_identity(env):
     role, jwt = (env.get(k) for k in ('AWS_ROLE_ARN', 'AWS_WEB_IDENTITY_TOKEN_FILE'))
     if bool(role) != bool(jwt) or (jwt and jwt != '/run/honua/identity/token'):
         raise ValueError('Set AWS_ROLE_ARN with AWS_WEB_IDENTITY_TOKEN_FILE=/run/honua/identity/token')
-    if role:
-        settings.update(AWS_ROLE_ARN=role, AWS_WEB_IDENTITY_TOKEN_FILE=jwt)
-    return ring, connections
+    return {'AWS_ROLE_ARN': role, 'AWS_WEB_IDENTITY_TOKEN_FILE': jwt} if role else {}
 
 
 def vault_wrapping_keys(setting):
@@ -323,7 +325,8 @@ def managed_key_settings(directory, saved):
 
     provider = setting('KeyRingProvider')
     if provider == 'AwsKms':
-        ring, connections = aws_wrapping_keys(env, setting, settings)
+        ring, connections = aws_wrapping_keys(setting)
+        settings.update(aws_workload_identity(env))
     elif provider == 'VaultTransit':
         ring, connections = vault_wrapping_keys(setting)
     else:

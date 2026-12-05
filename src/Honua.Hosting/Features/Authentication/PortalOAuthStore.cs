@@ -91,13 +91,26 @@ internal sealed partial class PortalOAuthStore(
             return false;
         }
 
-        var marker = await GetAsync(
-            SecurityTokenKind.PortalPrincipalRevocation,
-            principalKey.Trim(),
-            PortalOAuthStoreJsonContext.Default.PortalOAuthRefreshRevocation,
-            cancellationToken,
-            requireReadable: true).ConfigureAwait(false);
-        return marker is not null && issuedAt <= marker.RevokedAt;
+        var key = new SecurityTokenKey(SecurityTokenKind.PortalPrincipalRevocation, principalKey.Trim());
+        StoredSecurityToken? stored;
+        try
+        {
+            stored = await tokens.FindAsync(key, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception storeFailure) when (storeFailure is not OutOfMemoryException and not OperationCanceledException)
+        {
+            PortalOAuthLog.StoreReadFailed(logger, LogValueRedactor.Hash(key.Value), storeFailure);
+            throw;
+        }
+
+        if (stored is null)
+        {
+            return false;
+        }
+
+        var marker = JsonSerializer.Deserialize(stored.Payload, PortalOAuthStoreJsonContext.Default.PortalOAuthRefreshRevocation)
+            ?? throw new JsonException("The stored principal revocation marker is missing its payload.");
+        return marker.ExpiresAt > DateTimeOffset.UtcNow && issuedAt <= marker.RevokedAt;
     }
 
     public async Task<string> CreateRefreshTokenAsync(
@@ -114,14 +127,14 @@ internal sealed partial class PortalOAuthStore(
         return value;
     }
 
-    public Task<PortalOAuthRefreshToken?> GetRefreshTokenAsync(
+    public async Task<PortalOAuthRefreshToken?> GetRefreshTokenAsync(
         string? token,
         CancellationToken cancellationToken)
-        => GetAsync(
-            SecurityTokenKind.PortalRefreshToken,
-            token,
-            PortalOAuthStoreJsonContext.Default.PortalOAuthRefreshToken,
-            cancellationToken);
+        => string.IsNullOrWhiteSpace(token)
+            ? null
+            : await ReadAsync(token,
+                () => tokens.FindAsync(new SecurityTokenKey(SecurityTokenKind.PortalRefreshToken, token), cancellationToken),
+                PortalOAuthStoreJsonContext.Default.PortalOAuthRefreshToken).ConfigureAwait(false);
 
     public async Task RemoveRefreshTokenAsync(string? token, CancellationToken cancellationToken)
     {
@@ -185,19 +198,6 @@ internal sealed partial class PortalOAuthStore(
         }
     }
 
-    // An unreadable credential refuses the exchange. An unreadable revocation check must abort it.
-    private async Task<T?> GetAsync<T>(
-        SecurityTokenKind kind,
-        string? id,
-        JsonTypeInfo<T> typeInfo,
-        CancellationToken cancellationToken,
-        bool requireReadable = false)
-        where T : PortalOAuthRecord
-        => string.IsNullOrWhiteSpace(id)
-            ? null
-            : await ReadAsync(id, () => tokens.FindAsync(new SecurityTokenKey(kind, id), cancellationToken), typeInfo, requireReadable)
-                .ConfigureAwait(false);
-
     // An authorization code or rotated refresh token is taken in one statement, so two callers cannot both mint from it.
     private async Task<T?> ConsumeAsync<T>(
         SecurityTokenKind kind,
@@ -213,8 +213,7 @@ internal sealed partial class PortalOAuthStore(
     private async Task<T?> ReadAsync<T>(
         string id,
         Func<Task<StoredSecurityToken?>> read,
-        JsonTypeInfo<T> typeInfo,
-        bool requireReadable = false)
+        JsonTypeInfo<T> typeInfo)
         where T : PortalOAuthRecord
     {
         StoredSecurityToken? stored;
@@ -225,11 +224,6 @@ internal sealed partial class PortalOAuthStore(
         catch (Exception storeFailure) when (storeFailure is not OutOfMemoryException and not OperationCanceledException)
         {
             PortalOAuthLog.StoreReadFailed(logger, LogValueRedactor.Hash(id), storeFailure);
-            if (requireReadable)
-            {
-                throw;
-            }
-
             return null;
         }
 
@@ -239,11 +233,6 @@ internal sealed partial class PortalOAuthStore(
         }
 
         var value = JsonSerializer.Deserialize(stored.Payload, typeInfo);
-        if (requireReadable && value is null)
-        {
-            throw new JsonException("The stored principal revocation marker is missing its payload.");
-        }
-
         return value is null || value.ExpiresAt <= DateTimeOffset.UtcNow ? null : value;
     }
 

@@ -2,9 +2,9 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.ControlPlane;
-using Honua.ControlPlane.Security;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
+using Honua.Server.Features.Infrastructure.SecurityState;
 using Microsoft.AspNetCore.DataProtection;
 using Npgsql;
 using NpgsqlTypes;
@@ -15,14 +15,13 @@ namespace Honua.Server.Features.Operations;
 internal sealed class PostgresOperationSecretStore(
     NpgsqlDataSource dataSource,
     JobStoreDatabase database,
-    IDataProtectionProvider dataProtectionProvider,
-    ManagedKeyRingProtection? managedRing = null) : IOperationSecretStore, IExpiredRowSweep
+    ManagedDataProtection protection) : IOperationSecretStore, IExpiredRowSweep
 {
     private const string AnonymousPrincipal = "anonymous";
     private static readonly TimeSpan _defaultLifetime = TimeSpan.FromMinutes(15);
 
     private readonly string _secrets = database.Table("operation_secrets");
-    private readonly IDataProtector _protector = dataProtectionProvider.CreateProtector("Honua.OperationSecrets.v1");
+    private readonly IDataProtector _protector = protection.Provider.CreateProtector("Honua.OperationSecrets.v1");
 
     public bool IsAvailable => true;
 
@@ -99,7 +98,7 @@ internal sealed class PostgresOperationSecretStore(
     }
 
     // Data Protection caches unwrapped keys. An online custody check is required even on an already warm host.
-    private void VerifyCustody() => managedRing?.VerifyKeyAsync(CancellationToken.None).GetAwaiter().GetResult();
+    private void VerifyCustody() => protection.VerifyCustodyAsync(CancellationToken.None).GetAwaiter().GetResult();
 
     private static void AddBindingParameters(NpgsqlCommand command, string referenceId, OperationSecretBinding binding)
     {
