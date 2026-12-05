@@ -187,7 +187,7 @@ public sealed class ConfigurationValidationServiceTests
             error.Contains("placeholder", StringComparison.OrdinalIgnoreCase));
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("Twelve-Char1")]
     [InlineData("Fifteen-Chars-1")]
     [InlineData("sixteen-or-more-chars-no-upper-1")]
@@ -205,7 +205,7 @@ public sealed class ConfigurationValidationServiceTests
             .Which.Should().Be(AdminPasswordValidation.ComplexityViolation(password));
     }
 
-    [Fact]
+    [UnitTest]
     public void ValidateConfiguration_NonDevelopment_WithSecretsManagerAdminPasswordReference_IsNotCheckedAsALiteral()
     {
         var configuration = BuildConfiguration(new Dictionary<string, string?>
