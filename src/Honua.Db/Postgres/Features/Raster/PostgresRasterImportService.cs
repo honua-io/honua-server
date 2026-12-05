@@ -88,7 +88,7 @@ internal sealed class PostgresRasterImportService : IRasterImportService
             ReportProgress(progress, operationId, startedAt, RasterImportPhase.Ingesting, OperationStatus.Processing, "Loading raster into PostGIS");
 
             await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-            await EnsureRasterStorageAsync(connection, cancellationToken).ConfigureAwait(false);
+            await EnsureRasterStorageAsync(connection, request, cancellationToken).ConfigureAwait(false);
             await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken).ConfigureAwait(false);
 
             long rasterId;
@@ -259,8 +259,12 @@ internal sealed class PostgresRasterImportService : IRasterImportService
     }
 
     // A feature-only install has no raster tables: refuse with the operator action before
-    // the schema floor, which would otherwise report them as missing schema.
-    private async Task EnsureRasterStorageAsync(DbConnection connection, CancellationToken cancellationToken)
+    // the schema floor, which would otherwise report them as missing schema. A disabled GDAL
+    // driver makes PostGIS reject every file as unreadable, so it is named before the insert.
+    private async Task EnsureRasterStorageAsync(
+        DbConnection connection,
+        RasterImportRequest request,
+        CancellationToken cancellationToken)
     {
         if (!await PostgresRasterStorageProbe.IsInstalledAsync(connection, cancellationToken).ConfigureAwait(false))
         {
@@ -271,6 +275,32 @@ internal sealed class PostgresRasterImportService : IRasterImportService
             connection,
             DatabaseSchemaRequirement.RasterExternalStorage,
             cancellationToken).ConfigureAwait(false);
+
+        var disabledDrivers = await PostgresRasterGdalDriverProbe.FindDisabledAsync(
+            connection, RequiredGdalDrivers(request), cancellationToken).ConfigureAwait(false);
+        if (disabledDrivers.Count > 0)
+        {
+            throw RasterStorageUnavailableException.ForDisabledGdalDrivers(disabledDrivers);
+        }
+    }
+
+    internal static IReadOnlyCollection<string> RequiredGdalDrivers(RasterImportRequest request)
+    {
+        var drivers = new SortedSet<string>(StringComparer.Ordinal)
+        {
+            request.Format switch
+            {
+                SupportedRasterFormat.PngWorldFile => PostgresRasterGdalDriverProbe.Png,
+                SupportedRasterFormat.JpegWorldFile => PostgresRasterGdalDriverProbe.Jpeg,
+                _ => PostgresRasterGdalDriverProbe.GeoTiff,
+            },
+        };
+        if (request.TileZoomLevels.Length > 0)
+        {
+            drivers.Add(PostgresRasterGdalDriverProbe.Png);
+        }
+
+        return drivers;
     }
 
     // =============================================================================

@@ -431,11 +431,18 @@ public class RasterImportEndpointTests : IAsyncLifetime
         }
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData(false, "postgis_raster")]
+    [InlineData(true, "GTiff, PNG")]
     [Endpoint("POST /api/v1/admin/import/raster")]
-    public async Task ImportRaster_WithoutRasterStorage_Returns503WithOperatorAction()
+    public async Task ImportRaster_WhenRasterStorageUnavailable_Returns503WithOperatorAction(
+        bool gdalDriversDisabled,
+        string expectedOperatorDetail)
     {
-        var rasterImportService = CreateGeoTiffImportServiceThrowing(new RasterStorageUnavailableException());
+        var unavailable = gdalDriversDisabled
+            ? RasterStorageUnavailableException.ForDisabledGdalDrivers(["GTiff", "PNG"])
+            : new RasterStorageUnavailableException();
+        var rasterImportService = CreateGeoTiffImportServiceThrowing(unavailable);
 
         var fixture = new WebAppFixture()
             .ConfigureServices(services =>
@@ -463,7 +470,9 @@ public class RasterImportEndpointTests : IAsyncLifetime
             using var response = await fixture.Client.PostAsync("/api/v1/admin/import/raster", content);
 
             response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
-            (await response.Content.ReadAsStringAsync()).Should().Contain("postgis_raster");
+            var body = await response.Content.ReadAsStringAsync();
+            body.Should().Contain(expectedOperatorDetail);
+            body.Should().NotContain("Raster import request is invalid.");
         }
         finally
         {

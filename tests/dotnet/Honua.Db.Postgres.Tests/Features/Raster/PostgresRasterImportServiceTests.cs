@@ -301,11 +301,73 @@ public sealed class PostgresRasterImportServiceTests(PostgresFixture fixture)
         }
     }
 
+    [IntegrationTest]
+    public async Task ImportAsync_WithGdalDriversDisabled_NamesTheDriversInsteadOfRejectingTheFile()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterImportServiceTests));
+        var filePath = await CreatePngRasterFileAsync();
+        await using var restricted = CreateDataSourceWithGdalDrivers("DISABLE_ALL");
+        try
+        {
+            await CreateRasterImportSchemaAsync(schemaName);
+            await InsertLayerAsync(schemaName);
+
+            var service = CreateService(schemaName, restricted);
+            var import = () => service.ImportAsync(CreateRequest(filePath, srid: 4326, tileZoomLevels: [0]));
+
+            var refusal = await import.Should().ThrowAsync<RasterStorageUnavailableException>();
+            refusal.Which.Message.Should().Contain("PNG").And.Contain("postgis.gdal_enabled_drivers");
+            (await CountLayerRastersAsync(schemaName)).Should().Be(0);
+        }
+        finally
+        {
+            TryDeleteFile(filePath);
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task FindDisabledGdalDriversAsync_WithOnlyGeoTiffEnabled_NamesPngAndJpeg()
+    {
+        await using var restricted = CreateDataSourceWithGdalDrivers(PostgresRasterGdalDriverProbe.GeoTiff);
+
+        var restrictedDrivers = await new PostgresRasterStorageAvailability(new FixtureConnectionProvider(restricted))
+            .FindDisabledGdalDriversAsync(CancellationToken.None);
+        var enabledDrivers = await new PostgresRasterStorageAvailability(new FixtureConnectionProvider(fixture.DataSource))
+            .FindDisabledGdalDriversAsync(CancellationToken.None);
+
+        restrictedDrivers.Should().Equal(PostgresRasterGdalDriverProbe.Png, PostgresRasterGdalDriverProbe.Jpeg);
+        enabledDrivers.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public void RequiredGdalDrivers_ForJpegWithTiles_NeedsJpegAndPng()
+    {
+        var request = CreateRequest("unused.jpg", srid: 4326, tileZoomLevels: [0]) with
+        {
+            Format = SupportedRasterFormat.JpegWorldFile,
+        };
+
+        PostgresRasterImportService.RequiredGdalDrivers(request).Should().Equal(
+            PostgresRasterGdalDriverProbe.Jpeg, PostgresRasterGdalDriverProbe.Png);
+        PostgresRasterImportService.RequiredGdalDrivers(request with { Format = SupportedRasterFormat.GeoTiff, TileZoomLevels = [] })
+            .Should().Equal(PostgresRasterGdalDriverProbe.GeoTiff);
+    }
+
+    private NpgsqlDataSource CreateDataSourceWithGdalDrivers(string enabledDrivers)
+        => NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(fixture.ConnectionString)
+        {
+            Options = $"-c postgis.gdal_enabled_drivers={enabledDrivers}",
+        }.ConnectionString);
+
     private PostgresRasterImportService CreateService(string schemaName)
+        => CreateService(schemaName, fixture.DataSource);
+
+    private static PostgresRasterImportService CreateService(string schemaName, NpgsqlDataSource dataSource)
     {
         var crsDetectionService = Substitute.For<ICrsDetectionService>();
         return new PostgresRasterImportService(
-            new FixtureConnectionProvider(fixture.DataSource),
+            new FixtureConnectionProvider(dataSource),
             crsDetectionService,
             NullLogger<PostgresRasterImportService>.Instance,
             FixtureBypassDatabaseSchemaGuard.Instance,
