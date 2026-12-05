@@ -68,7 +68,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         "SELECT pg_catalog.set_config('max_parallel_workers_per_gather', '0', true)";
 
     private static NpgsqlBatch CreateSerialSpatialReadBatch(NpgsqlConnection connection, SqlBuilder sql) =>
-        CreateScopedPlannerReadBatch(connection, sql, SerialSpatialPlanSettings);
+        CreateScopedPlannerReadBatch(connection, sql, customPlan: false);
 
     // For a first 100-point viewport page the best access path depends on the actual
     // bounds. PostgreSQL can otherwise reuse a generic prepared plan for very
@@ -78,12 +78,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         var customPlan = query.Limit == 100 && query.Offset.GetValueOrDefault() == 0 &&
             string.IsNullOrWhiteSpace(query.Where) && query.SqlFilter is null && query.EnforcedSqlFilter is null &&
             query.TextSearch is null && query.TemporalFilter is null && query.ObjectIds is null && query.TopFilter is null;
-        return CreateScopedPlannerReadBatch(connection, sql, customPlan
-            ? SerialSpatialPlanSettings + ", pg_catalog.set_config('plan_cache_mode', 'force_custom_plan', true)"
-            : SerialSpatialPlanSettings);
+        return CreateScopedPlannerReadBatch(connection, sql, customPlan);
     }
 
-    private static NpgsqlBatch CreateScopedPlannerReadBatch(NpgsqlConnection connection, SqlBuilder sql, string settingSql)
+    private static NpgsqlBatch CreateScopedPlannerReadBatch(NpgsqlConnection connection, SqlBuilder sql, bool customPlan)
     {
         var commandText = sql.ToString();
         PostgresSqlSafety.ValidateReadOnlySingleStatement(commandText);
@@ -92,10 +90,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             throw new InvalidOperationException("The scoped planner query must begin with SELECT.");
         }
 
-        // ALL is the default SELECT modifier. It preserves the query while
-        // giving auto-preparation a distinct identity. Tuned and ordinary reads
-        // retain separate generic plans on the same pooled connection.
-        var queryCommand = new NpgsqlBatchCommand("SELECT ALL" + commandText["SELECT".Length..]);
+        // LIMIT and OFFSET are parameters. Keep forced-custom samples out of the
+        // prepared cost history used for automatic planning on other page sizes.
+        var prefix = customPlan ? "SELECT ALL /* honua:custom-point-viewport */" : "SELECT ALL";
+        var queryCommand = new NpgsqlBatchCommand(prefix + commandText["SELECT".Length..]);
         foreach (var parameter in sql.Parameters)
         {
             queryCommand.Parameters.AddWithValue(FeatureDataAccess.NormalizeParameterValue(parameter));
@@ -105,7 +103,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         // including cancellation, SQL errors and reader disposal. Error barriers
         // would introduce transaction boundaries between these two statements.
         var batch = new NpgsqlBatch(connection) { EnableErrorBarriers = false };
-        batch.BatchCommands.Add(new NpgsqlBatchCommand(settingSql));
+        var settings = customPlan
+            ? SerialSpatialPlanSettings + ", pg_catalog.set_config('plan_cache_mode', 'force_custom_plan', true)"
+            : SerialSpatialPlanSettings;
+        batch.BatchCommands.Add(new NpgsqlBatchCommand(settings));
         batch.BatchCommands.Add(queryCommand);
         return batch;
     }
