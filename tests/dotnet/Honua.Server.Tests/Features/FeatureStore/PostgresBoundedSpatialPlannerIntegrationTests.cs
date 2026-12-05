@@ -51,7 +51,8 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
                 (2, ST_SetSRID(ST_MakePoint(1,1),4326), 'two', 'hidden-two'),
                 (3, ST_SetSRID(ST_MakePoint(50,50),4326), 'outside', 'hidden-three');
             CREATE VIEW {{_schema}}.observed AS
-                SELECT *, current_setting('max_parallel_workers_per_gather') AS planner_setting
+                SELECT *, current_setting('max_parallel_workers_per_gather') AS planner_setting,
+                       current_setting('plan_cache_mode') AS plan_mode
                 FROM {{_schema}}.points;
             """);
         var builder = new NpgsqlDataSourceBuilder(new NpgsqlConnectionStringBuilder(fixture.ConnectionString)
@@ -310,15 +311,25 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
         await AssertPoolSettingAsync(processId);
     }
 
-    [IntegrationTest]
-    public async Task QueryPage_Cancellation_RestoresSettingOnSamePooledBackend()
+    [IntegrationTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryPage_Cancellation_RestoresSettingOnSamePooledBackend(bool rawPointPage)
     {
         var processId = await ReadPoolProcessIdAsync();
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        var pending = CreateReader().QueryPageAsync(1, Bbox() with
-        {
-            SqlFilter = new SqlFragment("pg_sleep(@p0) IS NULL", [30d])
-        }, cancellation.Token);
+        // Delay the read inside the view so the caller's query stays eligible for
+        // the first-page raw-point plan while we cancel the in-flight statement.
+        await fixture.ExecuteDdlUnderLockAsync($$"""
+            CREATE OR REPLACE VIEW {{_schema}}.observed AS
+                SELECT p.*, current_setting('max_parallel_workers_per_gather') AS planner_setting,
+                       current_setting('plan_cache_mode') AS plan_mode
+                FROM {{_schema}}.points AS p CROSS JOIN pg_sleep(30);
+            """);
+        var reader = CreateReader();
+        Task pending = rawPointPage
+            ? reader.QueryGeoServicesRawPointPageAsync(1, Bbox(), cancellation.Token)
+            : reader.QueryPageAsync(1, Bbox(), cancellation.Token);
         try
         {
             await using var observer = await fixture.DataSource.OpenConnectionAsync();
@@ -438,7 +449,8 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
                 new() { Name = "geom", Type = MetadataV2FieldType.Geometry, SemanticRoles = ["geometry.primary"] },
                 new() { Name = "label", Type = MetadataV2FieldType.String },
                 new() { Name = "secret", Type = MetadataV2FieldType.String },
-                new() { Name = "planner_setting", Type = MetadataV2FieldType.String }
+                new() { Name = "planner_setting", Type = MetadataV2FieldType.String },
+                new() { Name = "plan_mode", Type = MetadataV2FieldType.String }
             ]
         };
 
@@ -483,6 +495,8 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
 
         await using var command = new NpgsqlCommand("SHOW max_parallel_workers_per_gather", connection);
         (await command.ExecuteScalarAsync()).Should().Be("2");
+        command.CommandText = "SHOW plan_cache_mode";
+        (await command.ExecuteScalarAsync()).Should().Be("auto");
     }
 
     private sealed class SourceProvider(NpgsqlDataSource source) : IAdoNetDatabaseConnectionProvider

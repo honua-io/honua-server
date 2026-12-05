@@ -20,6 +20,7 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests
         var page = await CreateReader().QueryGeoServicesRawPointPageAsync(1, Bbox());
         page.Items.Select(feature => feature.Id).Should().Equal(1L, 2L);
         page.Items.Select(RawSetting).Should().OnlyContain(value => value == "0");
+        page.Items.Select(RawPlanMode).Should().OnlyContain(mode => mode == "force_custom_plan");
         page.Items[0].X.Should().Be(0);
         await AssertPoolSettingAsync();
     }
@@ -30,6 +31,7 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests
         var page = await CreateReader(enabled: false).QueryGeoServicesRawPointPageAsync(1, Bbox());
         page.Items.Select(feature => feature.Id).Should().Equal(1L, 2L);
         page.Items.Select(RawSetting).Should().OnlyContain(value => value == "2");
+        page.Items.Select(RawPlanMode).Should().OnlyContain(mode => mode == "auto");
         await AssertPoolSettingAsync();
     }
 
@@ -42,6 +44,7 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests
         scoped.Items.Select(feature => feature.Id).Should().Equal(ordinary.Items.Select(feature => feature.Id));
         scoped.Items.Should().ContainSingle().Which.Id.Should().Be(1);
         scoped.HasMoreResults.Should().Be(ordinary.HasMoreResults).And.BeTrue();
+        scoped.Items.Select(RawPlanMode).Should().OnlyContain(mode => mode == "auto");
         scoped.Items.Select(RawSetting).Should().OnlyContain(value => value == "0");
         await AssertPoolSettingAsync();
     }
@@ -67,6 +70,7 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests
             lease.Transaction.Should().NotBeNull();
             var page = await reader.QueryGeoServicesRawPointPageAsync(1, Bbox());
             page.Items.Select(RawSetting).Should().OnlyContain(value => value == "2");
+            page.Items.Select(RawPlanMode).Should().OnlyContain(mode => mode == "auto");
             await using var command = new NpgsqlCommand("SHOW max_parallel_workers_per_gather", lease);
             (await command.ExecuteScalarAsync()).Should().Be("2");
             return true;
@@ -74,9 +78,27 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests
         await AssertPoolSettingAsync(processId);
     }
 
-    private static string? RawSetting(RawGeoServicesFeature feature)
+    [IntegrationTest]
+    public async Task RawPointPage_ContinuationAndFilteredPage_KeepAutomaticPlanning()
+    {
+        var reader = CreateReader();
+        foreach (var query in new[] { Bbox() with { Offset = 1 }, Bbox() with { ObjectIds = [2] } })
+        {
+            var page = await reader.QueryGeoServicesRawPointPageAsync(1, query);
+            page.Items.Select(feature => feature.Id).Should().Equal(2L);
+            page.Items.Select(RawPlanMode).Should().OnlyContain(mode => mode == "auto");
+        }
+
+        await AssertPoolSettingAsync();
+    }
+
+    private static string? RawPlanMode(RawGeoServicesFeature feature) => RawAttribute(feature, "plan_mode");
+
+    private static string? RawSetting(RawGeoServicesFeature feature) => RawAttribute(feature, "planner_setting");
+
+    private static string? RawAttribute(RawGeoServicesFeature feature, string name)
     {
         using var attributes = JsonDocument.Parse(feature.AttributesJson!);
-        return attributes.RootElement.GetProperty("planner_setting").GetString();
+        return attributes.RootElement.GetProperty(name).GetString();
     }
 }

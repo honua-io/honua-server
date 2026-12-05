@@ -64,9 +64,24 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                    StringComparison.OrdinalIgnoreCase);
     }
 
+    private const string SerialSpatialPlanSettings =
+        "SELECT pg_catalog.set_config('max_parallel_workers_per_gather', '0', true)";
+
     private static NpgsqlBatch CreateSerialSpatialReadBatch(NpgsqlConnection connection, SqlBuilder sql) =>
-        CreateScopedPlannerReadBatch(connection, sql,
-            "SELECT set_config('max_parallel_workers_per_gather', '0', true)");
+        CreateScopedPlannerReadBatch(connection, sql, SerialSpatialPlanSettings);
+
+    // For a first 100-point viewport page the best access path depends on the actual
+    // bounds. PostgreSQL can otherwise reuse a generic prepared plan for very
+    // different extents on the same connection. Other pages keep automatic planning.
+    private static NpgsqlBatch CreateRawPointSpatialReadBatch(NpgsqlConnection connection, SqlBuilder sql, FeatureQuery query)
+    {
+        var customPlan = query.Limit == 100 && query.Offset.GetValueOrDefault() == 0 &&
+            string.IsNullOrWhiteSpace(query.Where) && query.SqlFilter is null && query.EnforcedSqlFilter is null &&
+            query.TextSearch is null && query.TemporalFilter is null && query.ObjectIds is null && query.TopFilter is null;
+        return CreateScopedPlannerReadBatch(connection, sql, customPlan
+            ? SerialSpatialPlanSettings + ", pg_catalog.set_config('plan_cache_mode', 'force_custom_plan', true)"
+            : SerialSpatialPlanSettings);
+    }
 
     private static NpgsqlBatch CreateScopedPlannerReadBatch(NpgsqlConnection connection, SqlBuilder sql, string settingSql)
     {

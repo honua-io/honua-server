@@ -51,7 +51,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         // transaction would retain SET LOCAL beyond this page, so it keeps one command.
         if (connection.Transaction is null && ShouldUseSerialSpatialPlan(query))
         {
-            await using var batch = CreateSerialSpatialReadBatch(connection, sql);
+            await using var batch = CreateRawPointSpatialReadBatch(connection, sql, query);
             await using var scoped = await batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             if (!await scoped.NextResultAsync(cancellationToken).ConfigureAwait(false))
             {
