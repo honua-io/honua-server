@@ -21,7 +21,7 @@ using FeatureStoreStringBuilderPooledObjectPolicy = Honua.Db.Postgres.Features.F
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 [Collection("Database")]
-public sealed class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifetime
+public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifetime
 {
     private const int Budget = 32_768;
     private const int WideBudget = 2_000_000;

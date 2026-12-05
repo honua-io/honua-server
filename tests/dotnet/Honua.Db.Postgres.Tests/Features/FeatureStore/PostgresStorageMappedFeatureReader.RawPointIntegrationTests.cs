@@ -150,8 +150,14 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
             Limit = 100,
             SpatialFilter = new SpatialFilter
             {
-                Geometry = [], Srid = 4326, IsSimpleEnvelope = true, SpatialRelationship = SpatialRelationship.Intersects,
-                EnvelopeMinX = -180, EnvelopeMinY = -90, EnvelopeMaxX = 180, EnvelopeMaxY = 90
+                Geometry = [],
+                Srid = 4326,
+                IsSimpleEnvelope = true,
+                SpatialRelationship = SpatialRelationship.Intersects,
+                EnvelopeMinX = -180,
+                EnvelopeMinY = -90,
+                EnvelopeMaxX = 180,
+                EnvelopeMaxY = 90
             }
         };
         await using (var lease = await connections.OpenNpgsqlConnectionAsync())

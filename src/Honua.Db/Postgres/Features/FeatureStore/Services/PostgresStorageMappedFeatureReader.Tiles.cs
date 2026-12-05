@@ -86,7 +86,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
                 WHERE a.attrelid = pg_catalog.to_regclass($1) AND a.attname = $2
                   AND c.relkind IN ('r', 'p') AND NOT a.attisdropped
                   AND a.atttypid = 'geometry'::regtype AND a.atttypmod >= 0
-                  AND postgis_typmod_type(a.atttypmod) = 'Point')
+                  AND pg_catalog.format_type(a.atttypid, a.atttypmod) ~ '^geometry[(]Point(,[0-9]+)?[)]$')
             """, lease.Connection, lease.Transaction);
         command.Parameters.AddWithValue(_qualifiedTableName);
         command.Parameters.AddWithValue(_mapping.GeometryColumn!);
