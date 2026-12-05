@@ -10,17 +10,24 @@ internal sealed partial class StreamingFileImportService
 {
     private const int DbfRecordCountOffset = 4;
 
-    private sealed record ShapefileSampleTarget(
-        ShapefileArchiveDataset Entries,
-        string ScratchDirectory,
-        ArchiveExtractionBudget Budget,
-        int Records)
+    private sealed record ShapefileSampleTarget
     {
+        public required ShapefileArchiveDataset Entries { get; init; }
+        public required string ScratchDirectory { get; init; }
+        public required ArchiveExtractionBudget Budget { get; init; }
+        public required int Records { get; init; }
+
         public FileStream Create(string extension)
             => File.Create(CombineScratchComponentPath(ScratchDirectory, Entries.BaseName + extension));
     }
 
-    private sealed record EntryPrefixCopy(Stream Source, Stream Destination, long ByteCount, string EntryName);
+    private sealed record EntryPrefixCopy
+    {
+        public required Stream Source { get; init; }
+        public required Stream Destination { get; init; }
+        public required long ByteCount { get; init; }
+        public required string EntryName { get; init; }
+    }
 
     // A preview reads only its sample. When the .dbf declares more records than the sample, the .shp, .shx and
     // .dbf are extracted as their first records with headers rewritten to match, so the structure checks and the
@@ -68,7 +75,7 @@ internal sealed partial class StreamingFileImportService
         await using var sample = target.Create(".dbf");
         await sample.WriteAsync(fixedHeader, cancellationToken);
         var sampleBytes = header.HeaderLength - DbfStructure.FileHeaderLength + ((long)target.Records * header.RecordLength);
-        await CopyEntryPrefixAsync(new EntryPrefixCopy(dbf, sample, sampleBytes, entry.FullName), target.Budget, cancellationToken);
+        await CopyEntryPrefixAsync(new EntryPrefixCopy { Source = dbf, Destination = sample, ByteCount = sampleBytes, EntryName = entry.FullName }, target.Budget, cancellationToken);
         return true;
     }
 
@@ -96,7 +103,7 @@ internal sealed partial class StreamingFileImportService
             }
 
             var contentBytes = 2L * BinaryPrimitives.ReadInt32BigEndian(recordHeader.AsSpan(4));
-            await CopyEntryPrefixAsync(new EntryPrefixCopy(shp, sample, contentBytes, entry.FullName), target.Budget, cancellationToken);
+            await CopyEntryPrefixAsync(new EntryPrefixCopy { Source = shp, Destination = sample, ByteCount = contentBytes, EntryName = entry.FullName }, target.Budget, cancellationToken);
         }
 
         await RewriteMainHeaderLengthAsync(sample, mainHeader, cancellationToken);
@@ -114,7 +121,7 @@ internal sealed partial class StreamingFileImportService
         var mainHeader = await ReadHeaderBytesAsync(shx, ShapefileStructure.MainHeaderLength, cancellationToken);
         await sample.WriteAsync(mainHeader, cancellationToken);
         var indexBytes = (long)target.Records * ShapefileStructure.IndexEntryLength;
-        await CopyEntryPrefixAsync(new EntryPrefixCopy(shx, sample, indexBytes, entry.FullName), target.Budget, cancellationToken);
+        await CopyEntryPrefixAsync(new EntryPrefixCopy { Source = shx, Destination = sample, ByteCount = indexBytes, EntryName = entry.FullName }, target.Budget, cancellationToken);
         await RewriteMainHeaderLengthAsync(sample, mainHeader, cancellationToken);
     }
 

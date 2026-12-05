@@ -78,7 +78,7 @@ internal sealed partial class StreamingFileImportService
 
             var sampled = source.SampleRecords is { } sampleRecords
                 && await TryExtractShapefileSampleAsync(
-                    new ShapefileSampleTarget(entries, scratchDir, extractionBudget, sampleRecords), cancellationToken);
+                    new ShapefileSampleTarget { Entries = entries, ScratchDirectory = scratchDir, Budget = extractionBudget, Records = sampleRecords }, cancellationToken);
             if (!sampled)
             {
                 await ExtractEntryAsync(new ArchiveEntryExtraction(entries.ShpEntry, shpPath), extractionBudget, cancellationToken);
