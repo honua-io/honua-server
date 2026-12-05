@@ -216,6 +216,7 @@ Only release promotion moves that tag. The exact digest for a release is
 `server.image` in that release's `customer-install-manifest.json`.
 Step 2 sets `HONUA_IMAGE` to the channel tag. The public image and the pinned
 clients below can be used without registry credentials.
+The published preview has a separate replay tied to its original procedure and image digest.
 
 The clients are pinned:
 [honua-admin 0.3.3](https://pypi.org/project/honua-admin/0.3.3/) and

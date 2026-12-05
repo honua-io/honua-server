@@ -2,6 +2,7 @@
 """Replay the published Docker quickstart, anonymously, without a server build."""
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import json
 import os
@@ -18,7 +19,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-from install_artifacts import ROOT, MANIFEST, check, image_to_pull
+from install_artifacts import ROOT, MANIFEST, check, historical_procedure_sha, image_to_pull
 
 spec = importlib.util.spec_from_file_location(
     "fences", Path(__file__).with_name("extract-fenced-commands.py"))
@@ -45,8 +46,23 @@ def free_ports() -> tuple[int, int]:
         return http.getsockname()[1], grpc.getsockname()[1]
 
 
-def stage_compose(work: Path, compose: str) -> None:
-    shutil.copytree(ROOT / "docker/proj-grids", work / "docker/proj-grids")
+def procedure_root(manifest: dict, historical_root: Path | None) -> Path:
+    expected = historical_procedure_sha(manifest)
+    if expected is None:
+        return ROOT
+    if historical_root is None:
+        raise ValueError("The historical preview requires its pinned procedure checkout")
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=historical_root, text=True).strip()
+    if head != expected:
+        raise ValueError("The historical procedure checkout is at a different revision")
+    historical_manifest = json.loads((historical_root / MANIFEST).read_text())
+    if historical_procedure_sha(historical_manifest) != expected:
+        raise ValueError("The historical procedure image does not match the selected preview")
+    return historical_root
+
+
+def stage_compose(work: Path, compose: str, source: Path = ROOT) -> None:
+    shutil.copytree(source / "docker/proj-grids", work / "docker/proj-grids")
     (work / "compose.yaml").write_text(compose)
 
 
@@ -122,11 +138,16 @@ def publish_sample(work: Path, blocks: dict[str, str], run) -> tuple[str, list[d
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--historical-procedure-root", type=Path)
+    args = parser.parse_args()
     problems = check()
     if problems:
         raise ValueError("\n".join(problems))
-    blocks = public_blocks()
     manifest = json.loads((ROOT / MANIFEST).read_text())
+    source = procedure_root(manifest, args.historical_procedure_root)
+    historical = historical_procedure_sha(manifest)
+    blocks = public_blocks(source / "docs/get-started/quickstart.md")
     documented = manifest["serverImage"]
     image = image_to_pull(manifest)
     for command in ("docker", "python", "openssl", "bash"):
@@ -135,6 +156,11 @@ def main() -> int:
     artifacts = ROOT / "artifacts/docs-validation/public-install"
     artifacts.mkdir(parents=True, exist_ok=True)
     receipt: dict = {"image": documented, "pulledImage": image, "passed": False}
+    if historical:
+        receipt.update(qualificationScope="historical-published-preview", procedureSourceSha=historical)
+        print(f"Replaying the historical published preview with procedure {historical}", flush=True)
+    else:
+        receipt["qualificationScope"] = "published-current"
     if image != documented:
         print(f"Documented channel {documented} is not the pulled image; proof pulls {image}", flush=True)
     project = "honua-docs-" + uuid.uuid4().hex[:12]
@@ -196,7 +222,7 @@ def main() -> int:
             receipt["anonymousPull"] = True
             receipt["repoDigests"] = json.loads(run(
                 ["docker", "image", "inspect", image, "--format", "{{json .RepoDigests}}"]))
-            stage_compose(work, blocks["compose"])
+            stage_compose(work, blocks["compose"], source)
             shell("secrets")
             env_file.update(line.split("=", 1) for line in (work / ".env").read_text().splitlines())
             # The documented .env names the release channel. Compose pulls that

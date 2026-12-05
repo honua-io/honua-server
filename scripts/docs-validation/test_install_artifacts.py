@@ -36,6 +36,24 @@ class ArtifactTests(unittest.TestCase):
         manifest["serverImage"] = "ghcr.io/honua-io/honua-server:already-published"
         self.assertEqual(manifest["serverImage"], artifacts.image_to_pull(manifest))
 
+    def test_historical_procedure_requires_exact_preview_pair_and_revision(self):
+        manifest = json.loads((self.root / artifacts.MANIFEST).read_text())
+        baseline = "4dfeab6800dc96c8d753585d92093f38b2de1914"
+        self.assertEqual(baseline, artifacts.historical_procedure_sha(manifest))
+        with self.assertRaisesRegex(ValueError, "historical.*checkout"):
+            public.procedure_root(manifest, None)
+        with patch.object(public.subprocess, "check_output", return_value="0" * 40):
+            with self.assertRaisesRegex(ValueError, "historical.*revision"):
+                public.procedure_root(manifest, self.root)
+        with patch.object(public.subprocess, "check_output", return_value=baseline):
+            self.assertEqual(self.root, public.procedure_root(manifest, self.root))
+            changed = dict(manifest, serverImageProof="ghcr.io/honua-io/honua-server@sha256:" + "0" * 64)
+            (self.root / artifacts.MANIFEST).write_text(json.dumps(changed))
+            with self.assertRaisesRegex(ValueError, "historical.*image"):
+                public.procedure_root(manifest, self.root)
+            self.assertIsNone(artifacts.historical_procedure_sha(changed))
+            self.assertEqual(artifacts.ROOT, public.procedure_root(changed, None))
+
     def test_each_installation_page_retains_the_customer_manifest_pointer(self):
         for path in artifacts.INSTALL_PAGES:
             with self.subTest(path=path):
