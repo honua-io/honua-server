@@ -372,10 +372,14 @@ internal static class CsvFormatReader
         return null;
     }
 
+    // Explicit longitude/latitude or address columns replace the automatic geometry columns, WKT included.
+    internal static bool MapsGeometryColumns(CsvImportOptions? options)
+        => options is not null
+            && (options.LongitudeColumn is not null || options.LatitudeColumn is not null || options.AddressColumn is not null);
+
     private static CsvColumnMapping BuildMapping(string[] headers, CsvImportOptions? options)
     {
-        if (options is not null
-            && (options.LongitudeColumn is not null || options.LatitudeColumn is not null || options.AddressColumn is not null))
+        if (MapsGeometryColumns(options))
         {
             return BuildExplicitMapping(headers, options);
         }

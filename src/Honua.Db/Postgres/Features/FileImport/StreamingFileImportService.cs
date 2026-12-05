@@ -469,6 +469,13 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 }
             }
 
+            // Mapped coordinate or address columns are the only geometry a CSV import reads, so a WKT column's SRID
+            // declares nothing about them.
+            if (format.Value == SupportedFileFormat.Csv && CsvFormatReader.MapsGeometryColumns(request.CsvOptions))
+            {
+                detectedSrid = null;
+            }
+
             // FlatGeobuf CRS detection reads the binary header, advancing stream position.
             // Reset so Deserialize can read from the start (magic bytes at offset 0).
             if (format.Value == SupportedFileFormat.FlatGeobuf && fileStream.CanSeek)
@@ -531,14 +538,14 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                     shouldDisposeStream = true;
                     totalBytes = seekable.Length;
                 }
-                if (!await HasUniformSourceCrsAsync(
+                if (await FindMixedSourceCrsAsync(
                         fileStream,
                         new SourceCrsUniformityCheck(format.Value, sourceSrid.Value, request.CsvOptions),
-                        cancellationToken))
+                        cancellationToken) is { } mixedSourceCrs)
                 {
-                    return ImportResult.CreateFailure(request.TableName, format.Value, MixedSourceCrsMessage,
+                    return ImportResult.CreateFailure(request.TableName, format.Value, mixedSourceCrs,
                         stopwatch.Elapsed, warnings, ImportValidationErrorCodes.SourceSridHeterogeneous,
-                        [ImportValidationIssue.Create(ImportValidationErrorCodes.SourceSridHeterogeneous, MixedSourceCrsMessage)]);
+                        [ImportValidationIssue.Create(ImportValidationErrorCodes.SourceSridHeterogeneous, mixedSourceCrs)]);
                 }
             }
 
