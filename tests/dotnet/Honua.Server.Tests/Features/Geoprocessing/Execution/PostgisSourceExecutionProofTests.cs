@@ -11,7 +11,6 @@ using Honua.TestKit;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using NSubstitute;
-using Testcontainers.PostgreSql;
 using Xunit.Sdk;
 
 namespace Honua.Server.Tests.Features.Geoprocessing.Execution;
@@ -23,12 +22,22 @@ public sealed partial class PostgisSourceExecutionProofTests(WebAppFixture fixtu
     [Fact]
     public async Task Postgis_RegisteredExternalDatabase_PublishesOnlyPredicateWatermarkAndBboxMatches()
     {
-        const string password = "proof-secret-3950";
-        await using var external = new PostgreSqlBuilder().WithImage("postgis/postgis:17-3.5")
-            .WithDatabase("external_survey").WithUsername("postgres").WithPassword(password).Build();
-        await external.StartAsync();
-        var connectionString = external.GetConnectionString();
+        // The source table lives in a second database on the same server; catalog fallback cannot pass.
+        var connectionString = await fixture.Postgres.CreateIsolatedDatabaseAsync(nameof(PostgisSourceExecutionProofTests));
+        try
+        {
+            await ProveRegisteredSourceAsync(connectionString);
+        }
+        finally
+        {
+            await fixture.Postgres.DropDatabaseAsync(new NpgsqlConnectionStringBuilder(connectionString).Database!);
+        }
+    }
+
+    private async Task ProveRegisteredSourceAsync(string connectionString)
+    {
         var builder = new NpgsqlConnectionStringBuilder(connectionString);
+        string[] secrets = string.IsNullOrEmpty(builder.Password) ? [connectionString] : [builder.Password, connectionString];
         await using (var connection = new NpgsqlConnection(connectionString))
         {
             await connection.OpenAsync();
@@ -49,7 +58,6 @@ public sealed partial class PostgisSourceExecutionProofTests(WebAppFixture fixtu
         }
 
         // Register encrypted credentials in the actual Honua catalog (the first DB).
-        // The source table exists only in the second DB; catalog fallback cannot pass.
         var encryption = fixture.GetService<IConnectionEncryptionService>();
         var registry = fixture.GetService<ISecureConnectionRegistry>();
         var registered = await registry.CreateConnectionAsync(DataConnection.CreateWithEncryptedCredentials(
@@ -68,14 +76,15 @@ public sealed partial class PostgisSourceExecutionProofTests(WebAppFixture fixtu
                 .Returns(call => realResolver.ResolveConnectionStringAsync(registered.Name, call.ArgAt<CancellationToken>(1)));
             var services = new ServiceCollection();
             services.AddSingleton(observed);
-            services.AddSingleton(new RemoteSourceProof.Secrets([password, connectionString]));
+            services.AddSingleton(new RemoteSourceProof.Secrets(secrets));
             services.AddSingleton<IDagFeatureSource>(new ExternalPostgisDagSource());
             using var provider = services.BuildServiceProvider();
             using var output = await RemoteSourceProof.Execute(provider, "source.postgis",
                 ("connectionName", registered.Name), ("table", "survey"), ("where", "active = true"),
                 ("since", "2026-01-02T00:00:00Z"), ("watermarkField", "updated_at"), ("bbox", "0,0,10,10"), ("outSrid", "4326"));
             await observed.Received(1).ResolveConnectionStringAsync(registered.Name, Arg.Any<CancellationToken>());
-            output.RootElement.GetRawText().Should().NotContain(password).And.NotContain(connectionString);
+            var artifact = output.RootElement.GetRawText();
+            secrets.Should().AllSatisfy(secret => artifact.Should().NotContain(secret));
             AssertSelectedRows(output.RootElement);
             using var wrong = await RemoteSourceProof.Execute(provider, "source.postgis",
                 ("connectionName", registered.Name), ("table", "survey"), ("where", "true"),
