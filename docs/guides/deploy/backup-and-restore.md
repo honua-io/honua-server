@@ -14,6 +14,8 @@ restore that accounts for referenced file/object bytes as well.
 > procedures, not proof of complete platform recovery, and a same-container
 > restart test does not establish recovery after primary storage is destroyed.
 
+On an AWS Launch Stack install the stack takes the backups; follow [Launch Stack (AWS)](#launch-stack-aws) for what it covers and how to restore. The commands below are for self-managed installs.
+
 **Prerequisites:** `pg_dump`/`pg_restore` matching your server's PostgreSQL major version, and credentials for the Honua database.
 
 **Edition boundary:** Essential backup, restore and recoverability are baseline product obligations in every edition. Enterprise adds advanced scheduling, failover automation, governance and reporting; it does not make basic recovery paid-only. See [commercial boundaries](../../concepts/editions-and-licensing.md#commercial-boundaries-for-20261).
@@ -201,6 +203,62 @@ recovered; restore the matching file-storage backup instead.
 - **Startup migration failure after restore** — the restored schema is newer than the deployed image (you restored a dump taken under a later release); deploy the matching or newer application version.
 - **Attachments 404 after restore** — file-storage snapshot not restored or `FileStorage__*` settings point at a different bucket/volume.
 
+## Launch Stack (AWS)
+
+An AWS Launch Stack install backs itself up. You restore with your own AWS credentials, using
+the names in your stack's outputs.
+
+**What the stack backs up**
+
+- RDS automated backups, retained for seven days, with point-in-time recovery. Check the
+  instance's **Latest restorable time** rather than assuming zero data loss. The RDS backup
+  window is 08:00-09:00 UTC and the maintenance window `sun:09:30-sun:10:30` UTC.
+- An AWS Backup plan that takes daily recovery points, scheduled for 08:30 UTC, of the database
+  and the versioned files bucket. They are kept for `BackupRetentionDays` days (default 35);
+  `BackupRetentionDays=0` turns the plan off, except with `Protection=Strict`, which keeps it at 35.
+  Reproducible job outputs are excluded. Bucket configuration, secrets, Console assets and the
+  stack itself are not backed up.
+- A backup job may start up to four hours after its scheduled time. Plan for up to about 31
+  hours between usable daily recovery points, plus any failed jobs; this is a planning bound, not
+  a service level. Alarm on failed or expired AWS Backup jobs, and test a restore before you
+  store production data.
+- With `Protection=Contain` or `Strict`, the backup vault refuses deletion of recovery points.
+  `EnableVaultLock=true` adds a compliance-mode lock that, after its grace period, nobody can
+  undo; enable it only after your retention requirements are approved.
+
+**Keep with the backups**
+
+- Record the `DatabaseInstanceIdentifier`, `FilesBucketName`, `JobOutputsBucketName` and
+  `BackupVaultName` outputs, the secret and key ARNs, and the database engine version.
+- Keep the operation key-ring secret (the `OperationKeyRingSecretArn` or
+  `OperationKeyRingCertificateArn` output) with the database backups: a restored database cannot
+  start without it. Preserve the connection-encryption secret with the database as well.
+- A restore from before a database master password rotation keeps the old password.
+
+**Restore the database**
+
+1. Use a separately authorized role: the stack's backup role has no restore permission.
+2. Never overwrite the live database. For point-in-time recovery, choose **Restore to point in
+   time** in RDS, select a time within the restorable window, and create a **new** encrypted,
+   private instance with the intended subnet and security groups. For an AWS Backup recovery
+   point, choose **Restore** and create a new RDS instance with equivalent settings.
+3. A stack that takes over a restored database must be given the key-ring ARN in the stack
+   parameter of the same name. The template has no other restore parameter: adopting the
+   restored instance into a stack needs a reviewed CloudFormation import or template change. Do
+   not point a fresh install at it and assume it is adopted.
+4. Verify PostGIS, the migration journal and the data, then switch traffic through a reviewed
+   recovery change.
+
+**Restore files**
+
+Restore the chosen S3 recovery point into a new private, versioned bucket, or restore selected
+objects. Verify object counts, versions, metadata and representative downloads, then copy the
+verified data into the stack's files bucket. Bucket settings are not restored: reapply
+encryption, public access blocking and policies.
+
+Test database and file recovery together in an isolated environment, and record how long the
+recovery took. Restores and their temporary resources are billed.
+
 ## Disaster recovery ownership (IaC / managed database, by design)
 
 Honua Server is a replaceable application tier when all durable state is on
@@ -211,7 +269,7 @@ infrastructure/managed-database layer, not implemented inside this server**:
 
 | Capability key | What actually gates it today |
 |---|---|
-| `dr.backup-automation` | No server-side background job or route. Managed-database backups (for example RDS automated backups/snapshots and multi-AZ) are parameterized by `honua-iac`. |
+| `dr.backup-automation` | No server-side background job or route. On the AWS Launch Stack the stack creates the RDS automated backups and the AWS Backup plan ([Launch Stack (AWS)](#launch-stack-aws)); a self-managed Terraform install parameterizes them in `honua-iac`. |
 | `dr.failover` | No server-side evaluator or orchestrator. Failover (promoting a standby, cutover) is owned by the managed-database layer and documented as a drill procedure in `honua-iac`. |
 | `dr.cache-backup` | No cache-state backup/restore feature exists in this server. Its caches live in process memory and are rebuilt after a restart. |
 | `dr.rto-rpo-reporting` | No server-computed RTO/RPO posture. Recovery-point/recovery-time evidence comes from the infrastructure layer's backup/restore and failover drills, captured against `honua-iac`'s `dr-evidence-template.json` schema. |

@@ -56,7 +56,11 @@ Run `PUT /api/v1/admin/roles/{roleId}/permissions`, substituting the role id ret
 
 Operations: `query` (read), `insert`, `update`, `delete`, `export`, `metadata`, `admin`, or `*`. A `query` grant also lets the role read that layer's metadata and draw it on a map, on every protocol: layer and service documents, collections and queryables, capabilities, legends, map images and tiles. What it describes and draws keeps the role's row filters and field masks. It allows nothing else: not edits, not `export` downloads, not `admin`, and nothing on other layers. A `metadata` grant alone lists and describes a layer without querying it. Check the spelling: an operation name outside this list is stored without an error. `service` and `layer` accept `*`; a service-level grant (`layer:"*"`) implies all its layers. Grants never hard-deny — when none matches, the resource's access policy decides.
 
-### 4. Assign roles to users
+### 4. Add a user
+
+Honua has no endpoint that creates users: people are created in your identity provider and sign in through it. Add the person there, with the role or group claim your installation maps (`Rbac__RoleClaimType`, default `roles`; `Oidc__AdminRoles` for administrators, default `admin` and `administrator`). On the AWS Launch Stack with its default Amazon Cognito sign-in, create the user in the stack's user pool (the `CognitoUserPoolId` output) and add them to the `admin` group; that pool holds administrators. The user appears in `GET /api/v1/admin/users` after their first sign-in.
+
+### 5. Assign roles to users
 
 Run `PUT /api/v1/admin/users/{userId}/roles`, substituting the user's OIDC id, with this body:
 
@@ -68,7 +72,7 @@ Run `PUT /api/v1/admin/users/{userId}/roles`, substituting the user's OIDC id, w
 
 The list replaces the user's role set. `GET /api/v1/admin/users` lists known users (OIDC sign-ins appear after first login). Roles also flow from your IdP's token claims (`Rbac__RoleClaimType`, default `roles`). An API key is not a member of a role you create: giving a key a role's name as a permission does not let it pass `allowedWriteRoles` or use that role's grants.
 
-### 5. Restrict which rows a role can see (row-level security)
+### 6. Restrict which rows a role can see (row-level security)
 
 RBAC grants control whether a role can query a layer; **row-level security (RLS)** narrows *which features* the query returns. An RLS policy attaches a row-visibility predicate — a layer attribute compared against the caller's claim — to a `(role, service, layer)` scope. Matching policies are AND-ed into the query `WHERE` clause server-side, pushed to PostgreSQL, and applied identically across every query protocol (GeoServices REST, OGC API Features, OData).
 

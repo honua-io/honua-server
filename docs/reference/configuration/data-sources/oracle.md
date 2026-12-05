@@ -107,27 +107,16 @@ the assembly). Other relational providers (`Microsoft.Data.SqlClient`, `MySqlCon
 
 ### Per-Layer Storage Mapping
 
-Layers that should be served from Oracle use the existing `LayerStorageMapping` model plus a
-`DataConnection` whose provider name resolves to `oracle` (alias `oracledb`).
+There is no top-level `Layers` configuration section. Declare a Oracle layer in the Metadata v2
+catalog: a data connection whose provider name resolves to `oracle` (alias `oracledb`), and a
+relational-table storage binding that references that connection and names the table and schema.
+The binding's `options` map the columns:
 
-```json
-{
-  "Layers": [
-    {
-      "Id": 100,
-      "Name": "Parcels",
-      "GeometryType": "Polygon",
-      "StorageMapping": {
-        "TableName": "PARCELS",
-        "SchemaName": "GIS",
-        "PrimaryKeyColumn": "OBJECTID",
-        "GeometryColumn": "SHAPE",
-        "StorageSrid": 4326
-      }
-    }
-  ]
-}
-```
+| Option | Value |
+|---|---|
+| `primaryKeyColumn` | The key column. Defaults to the resource's ID field. |
+| `geometryColumn` | The geometry column. Defaults to the resource's primary geometry field. |
+| `storageSrid` | The stored SRID. Defaults to the resource's storage CRS. |
 
 All identifiers configured on a layer (`TableName`, `SchemaName`, `PrimaryKeyColumn`,
 `GeometryColumn`, plus any field referenced in `Where`/`OutFields`/`OrderBy`) must match the

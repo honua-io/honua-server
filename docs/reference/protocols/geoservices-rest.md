@@ -64,7 +64,7 @@ a fresh import; this correction does not rewrite those tables in place.
 | Edits | `applyEdits` (service and layer), `/{layerId}/addFeatures`, `updateFeatures`, `deleteFeatures` | POST only. |
 | Attachments | `/{layerId}/queryAttachments`, `/{layerId}/{featureId}/attachments`, `addAttachment`, `updateAttachment`, `deleteAttachments`, `attachments/{attachmentId}` | |
 | Related records | `/{layerId}/queryRelatedRecords` (GET, POST), `/relationships` | |
-| Offline sync | `createReplica`, `extractChanges`, `synchronizeReplica`, `unRegisterReplica`, `replicas`, `replicas/{replicaId}` | Preview/opt-in in 2026.1, with service-local `Sync` capability required. Security/isolation and lifecycle truth are in scope; broader parity is deferred to release/2026.2. |
+| Offline sync | `createReplica`, `extractChanges`, `synchronizeReplica`, `unRegisterReplica`, `replicas`, `replicas/{replicaId}` | Preview/opt-in in 2026.1, with service-local `Sync` capability required. Security/isolation and lifecycle truth are in scope; broader parity is deferred to release/2027.1. |
 | Branch versioning (Pro; Preview in 2026.1) | `/rest/services/{serviceId}/VersionManagementServer` — `versions`, `create`, per-version operations and jobs | Experimental and off by default; routes return 404 until `versioning.branch` is enabled. |
 | Bulk and SQL | `append` (service and layer), `/{layerId}/calculate`, `validateSQL`, `queryDomains`, `getEstimates` | |
 | Temporal and binning | `/{layerId}/queryTopFeatures`, `queryDateBins`, `temporalExtent`, `queryBins` | |
@@ -141,7 +141,7 @@ See [GeoServices parity — MapServer](../compatibility/geoservices-parity.md#ma
 
 ImageServer is **GA in 2026.1** (2026-10-24 operator ruling, superseding the
 2026-09-03 Preview ruling for ImageServer only). ImageServer WMTS routes stay
-**Preview in 2026.1**; their non-security parity work is deferred to release/2026.2.
+**Preview in 2026.1**; their non-security parity work is deferred to release/2027.1.
 See the [lifecycle and contract](../compatibility/geoservices-parity.md#imageserver),
 including the explicit unavailable-export error behavior.
 

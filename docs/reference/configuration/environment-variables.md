@@ -78,6 +78,8 @@ Provider capabilities and versions: [data sources](data-sources/README.md).
 | `Authentication__PortalToken__OAuth2__RotateRefreshTokens` | `true` | Rotate refresh tokens on each use. |
 | `SecurityHeaders__EnableHsts` | `true` (`false` in Development/Test) | Emit HSTS headers. |
 | `SecurityHeaders__HstsMaxAge` | `63072000` | HSTS max-age in seconds (2 years; minimum `86400` when HSTS is enabled). |
+| `SecurityHeaders__HstsIncludeSubdomains` | `true` | Add `includeSubDomains` to the HSTS header, so browsers also require HTTPS on every subdomain of the host. |
+| `SecurityHeaders__HstsPreload` | `true` in Production | Add `preload` to the HSTS header. Preload asks browsers to hard-code HTTPS for the whole registrable domain and is slow to undo; set `false` unless you own the apex domain and have decided to submit it to the preload list. |
 | `Honua__SceneAccessSigning__SigningKey` | — | HMAC-SHA256 key for protected 3D Tiles scene access envelopes; required when any scene has an `AccessPolicy`. |
 | `Honua__SceneAccessSigning__TokenTtlMinutes` | `15` | Scene access token lifetime. |
 | `Honua__SceneAccessSigning__RefreshAfterFractionOfTtl` | `0.5` | Fraction of the TTL after which clients should refresh. |
@@ -142,7 +144,8 @@ A proposal needs one yes from a person signed in to Console with a live browser 
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `Licensing__LicensePath` | unset | Ordinary signed license file and path prefix for the persisted `.uploaded` override. Community mode applies when no source is configured. |
+| `Licensing__Mode` | `Enabled` | `Enabled` or `Disabled`; any other value refuses startup. `Disabled` requires no license and grants the catalog entitlements, while authorization, runtime dependencies and Preview/Experimental boundaries still apply; it is the 2026.1 deployment posture ([2026.1: licensing disabled](../../concepts/editions-and-licensing.md#20261-licensing-disabled)). The other settings in this table apply in `Enabled` mode. |
+| `Licensing__LicensePath` | unset | Ordinary signed license file and path prefix for the persisted `.uploaded` override. In `Enabled` mode, Community applies when no source is configured. |
 | `Licensing__LicenseContent` | unset | Inline signed envelope, used after any uploaded override and resolved secret. |
 | `Licensing__LicenseContentSecretRef` | unset | Secret-store reference to a signed envelope, used after any uploaded override. |
 | `Licensing__TrustedKeys__{keyId}` | — | Trusted raw Ed25519 public key (base64url) per license key id. |
@@ -268,9 +271,9 @@ The effective import limits are also served at `GET /api/v1/admin/import/limits`
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `HONUA_OBSERVABILITY` | `false` | Enable metrics endpoints. Health probes (`/healthz/live`, `/healthz/ready`) are always registered. |
-| `HONUA_OPENTELEMETRY` | `false` | Enable OpenTelemetry distributed tracing. |
-| `Observability__Prometheus__Path` | `/metrics` | Native Prometheus scrape endpoint path. |
+| `Observability__Prometheus__Path` | `/metrics` | Native Prometheus scrape endpoint path. Metrics are always collected and the endpoint is always mapped; it requires the `Admin` policy. Health probes (`/healthz/live`, `/healthz/ready`) are always registered. |
+| `Tracing__Enabled` | `true` | OpenTelemetry distributed tracing. Spans are exported once `OTEL_EXPORTER_OTLP_ENDPOINT` is set; set `false` to turn tracing off. |
+| `Tracing__SamplingRatio` | `1.0` | Fraction of traces sampled, from `0.0` to `1.0`. |
 
 ## CORS
 
@@ -278,6 +281,13 @@ The effective import limits are also served at `GET /api/v1/admin/import/limits`
 | --- | --- | --- |
 | `Cors__AllowedOrigins__N` | — (none) | Allowed origin, one index per origin. |
 | `Cors__AllowCredentials` | `false` | Allow credentialed cross-origin requests. |
+
+Each `Cors__AllowedOrigins__N` entry is either an exact origin or a subdomain wildcard:
+
+- **Exact origin**, such as `https://app.example.com` or `https://app.example.com:8443`: an absolute URL, matched case-insensitively against the browser's `Origin` header, so scheme, host and port must all agree.
+- **Subdomain wildcard**: `*.example.com`, `https://*.example.com` or `http://*.example.com`. It matches any host that ends in `.example.com` on any port, but not `example.com` itself; with a scheme it also requires that scheme.
+- **Wildcards are ignored when `Cors__AllowCredentials=true`**: only exact origins are allowed then.
+- **Entries that never match**: a bare `*`, a wildcard with a port (`https://*.example.com:8443`), a wildcard with a path, and a `*` anywhere other than the leading `*.`. The server does not log ignored entries; they block cross-origin access rather than open it.
 
 ## Feature flags
 
