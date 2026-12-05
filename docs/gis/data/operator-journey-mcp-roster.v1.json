@@ -25,7 +25,9 @@
       "toolName": "honua_admin_connections_list",
       "operationId": "admin.connections.list",
       "mode": "read",
-      "inputFields": []
+      "inputFields": [
+        "isActive"
+      ]
     },
     {
       "toolName": "honua_admin_connection_tables_list",

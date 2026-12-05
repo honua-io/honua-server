@@ -48,7 +48,7 @@ public sealed partial class LayerPublishingIntegrationTests
         await UseServerFeatureStoreConnectionAsync();
         TrackPublishedLayer(await PublishLayerAsync(DimensionLayer(_tableName, geometryType, "managed")));
         var source = await PublishLayerAsync(DimensionLayer(_nonCanonicalIdTableName, geometryType, "source"));
-        using var grpc = DimensionGrpcClient.Create(_fixture);
+        using var grpc = LayerGrpcClient.Create(_fixture);
 
         (await grpc.ReadVerticesAsync(_serviceName, source.ServiceLayerIndex!.Value)).Should().Equal(Vertices(shapes.Seed));
         (await grpc.ReadVerticesAsync(_serviceName, _layerIndex.Value)).Should().Equal(Vertices(shapes.Seed));
@@ -149,20 +149,20 @@ public sealed partial class LayerPublishingIntegrationTests
     private static string Vertex(Coordinate vertex)
         => string.Create(CultureInfo.InvariantCulture, $"{vertex.X} {vertex.Y} {vertex.Z} {vertex.M}");
 
-    private sealed class DimensionGrpcClient : IDisposable
+    private sealed class LayerGrpcClient : IDisposable
     {
         private readonly GrpcChannel _channel;
         private readonly Proto.FeatureService.FeatureServiceClient _client;
         private readonly Metadata _headers;
 
-        private DimensionGrpcClient(GrpcChannel channel, Metadata headers)
+        private LayerGrpcClient(GrpcChannel channel, Metadata headers)
         {
             _channel = channel;
             _client = new Proto.FeatureService.FeatureServiceClient(channel);
             _headers = headers;
         }
 
-        public static DimensionGrpcClient Create(WebAppFixture fixture)
+        public static LayerGrpcClient Create(WebAppFixture fixture)
         {
             var channel = GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions
             {
@@ -173,7 +173,7 @@ public sealed partial class LayerPublishingIntegrationTests
                 { "X-API-Key", WebAppFixture.SharedAdminPassword },
                 { "X-Honua-Test-Schema", fixture.CurrentSchema! },
             };
-            return new DimensionGrpcClient(channel, headers);
+            return new LayerGrpcClient(channel, headers);
         }
 
         public async Task<string[]> ReadVerticesAsync(string service, int layer, params long[] objectIds)
@@ -186,7 +186,7 @@ public sealed partial class LayerPublishingIntegrationTests
 
         public async Task<long> AddAsync(string service, int layer, Proto.Geometry geometry)
         {
-            var request = new Proto.ApplyEditsRequest { ServiceId = service, LayerId = layer, RollbackOnFailure = true };
+            var request = NewEditsRequest(service, layer);
             request.Adds.Add(new Proto.Feature { Geometry = geometry, Attributes = { ["name"] = new Proto.AttributeValue { StringValue = "grpc" } } });
             var response = await _client.ApplyEditsAsync(request, _headers);
             return response.AddResults.Should().ContainSingle().Which.ObjectId;
@@ -194,12 +194,23 @@ public sealed partial class LayerPublishingIntegrationTests
 
         public async Task UpdateAsync(string service, int layer, Proto.Feature update)
         {
-            var request = new Proto.ApplyEditsRequest { ServiceId = service, LayerId = layer, RollbackOnFailure = true };
+            var request = NewEditsRequest(service, layer);
             request.Updates.Add(update);
             var response = await _client.ApplyEditsAsync(request, _headers);
             response.UpdateResults.Should().ContainSingle().Which.Success.Should().BeTrue();
         }
 
+        public async Task DeleteAsync(string service, int layer, long objectId)
+        {
+            var request = NewEditsRequest(service, layer);
+            request.Deletes.Add(objectId);
+            var response = await _client.ApplyEditsAsync(request, _headers);
+            response.DeleteResults.Should().ContainSingle().Which.Success.Should().BeTrue();
+        }
+
         public void Dispose() => _channel.Dispose();
+
+        private static Proto.ApplyEditsRequest NewEditsRequest(string service, int layer)
+            => new() { ServiceId = service, LayerId = layer, RollbackOnFailure = true };
     }
 }

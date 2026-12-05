@@ -8,15 +8,27 @@ using NetTopologySuite.Geometries;
 
 namespace Honua.Geoprocessing.Execution;
 
-internal readonly record struct CrsUnits
+// A class rather than a struct: on the Native AOT image a struct returned through this async resolution chain arrives corrupted.
+internal sealed class CrsUnits
 {
-    public static CrsUnits Geographic { get; } = new() { MetersPerUnit = double.NaN };
+    private CrsUnits()
+    {
+        IsGeographic = true;
+        MetersPerUnit = double.NaN;
+    }
 
-    public double MetersPerUnit { get; private init; }
+    private CrsUnits(double metersPerUnit)
+    {
+        MetersPerUnit = metersPerUnit;
+    }
 
-    public bool IsGeographic => double.IsNaN(MetersPerUnit);
+    public static CrsUnits Geographic { get; } = new();
 
-    public static CrsUnits Projected(double metersPerUnit) => new() { MetersPerUnit = metersPerUnit };
+    public bool IsGeographic { get; }
+
+    public double MetersPerUnit { get; }
+
+    public static CrsUnits Projected(double metersPerUnit) => new(metersPerUnit);
 }
 
 internal sealed class GeometryMeasure
@@ -55,7 +67,7 @@ internal readonly record struct MeasureRequest
     public required GeometryMeasure Measure { get; init; }
 }
 
-internal readonly record struct MeasureOutcome(double Value, string Unit, string? Error)
+internal sealed record MeasureOutcome(double Value, string Unit, string? Error)
 {
     public static MeasureOutcome Unprojectable(int srid)
         => new(double.NaN, string.Empty, $"SRID {srid} cannot be transformed to geographic coordinates for a geodesic calculation");

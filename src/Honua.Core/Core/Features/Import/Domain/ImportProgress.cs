@@ -110,6 +110,8 @@ public sealed record ImportProgress : IOperationProgress, ICancellableOperationP
     // Set when the running server holds a shared lease for the job, so a peer can tell a stopped server's job from a live one.
     public bool Leased { get; init; }
 
+    public string? ReportUrl { get; init; }
+
     // IOperationProgress implementation
     string IOperationProgress.OperationId => JobId;
     OperationType IOperationProgress.Type => OperationType.Import;

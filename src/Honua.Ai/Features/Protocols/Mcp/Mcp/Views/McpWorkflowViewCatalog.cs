@@ -54,7 +54,7 @@ internal static class McpWorkflowViewCatalog
             {
                 Id = "propose-execute",
                 Title = "Propose and execute",
-                Description = "Compile, validate, dry-run, execute, and inspect a bounded plan.",
+                Description = "Compile, validate and dry-run a bounded plan, propose running it for one human approval, and inspect the job.",
                 Rules =
                 [
                     McpWorkflowViewMemberRule.Exact("honua_plan_analysis"),
@@ -148,7 +148,7 @@ internal static class McpWorkflowViewCatalog
                 Id = "geoprocessing",
                 Title = "Bounded geoprocessing",
                 Description =
-                    "Plan, validate, dry-run and execute a bounded analysis, then track the job and read its results.",
+                    "Plan, validate and dry-run a bounded analysis, propose running it for one human approval, then track the job and read its results.",
                 Rules =
                 [
                     McpWorkflowViewMemberRule.Exact("honua_plan_analysis"),
@@ -266,8 +266,8 @@ internal static class McpWorkflowViewCatalog
             {
                 Id = "connect-import",
                 Title = "Connect and import",
-                Description = "Job status and result discovery; inline CSV or GeoJSON ingest, up to 4 MB; "
-                    + "preview a job artifact, then propose its import into fresh server-owned staging for human approval.",
+                Description = "Job status and result discovery; propose inline CSV or GeoJSON ingest, up to 4 MB, or a job artifact import, "
+                    + "each for one human approval.",
                 Rules =
                 [
                     McpWorkflowViewMemberRule.Exact("honua_list_jobs"),
@@ -495,8 +495,8 @@ internal static class McpWorkflowViewCatalog
             {
                 Id = "investigate",
                 Title = "Investigate a job",
-                Description = "List jobs, diagnose a failure, read its evidence, and cancel a running job. "
-                    + "Cancel needs the job's owner or an admin.",
+                Description = "List jobs, diagnose a failure, read its evidence, and propose cancelling a running job. "
+                    + "Cancel needs the job's owner or an admin, and a person approves it.",
                 Rules =
                 [
                     McpWorkflowViewMemberRule.Exact("honua_list_jobs"),
@@ -554,7 +554,7 @@ internal static class McpWorkflowViewCatalog
             {
                 Id = "plan",
                 Title = "Plan and execute",
-                Description = "Validate and run a plan, then read its results. A published-layer buffer is analytics.buffer-aggregate.",
+                Description = "Validate a plan and propose running it; once a person approves, read its results. A published-layer buffer is analytics.buffer-aggregate.",
                 Rules =
                 [
                     McpWorkflowViewMemberRule.Exact("honua_plan_analysis"),

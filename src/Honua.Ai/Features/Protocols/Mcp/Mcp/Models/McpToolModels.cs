@@ -537,6 +537,9 @@ internal sealed class McpPublishResultArgument
 
     [JsonPropertyName("routePrefix")]
     public string? RoutePrefix { get; set; }
+
+    [JsonPropertyName("connectionId")]
+    public string? ConnectionId { get; set; }
 }
 
 internal sealed class McpPublishResultOutput

@@ -805,7 +805,7 @@ internal static partial class ServiceCollectionExtensions
             var logger = serviceProvider.GetRequiredService<ILogger<StreamingFileImportService>>();
             var cloudStorage = serviceProvider.GetService<Honua.Core.Features.Infrastructure.Abstractions.ICloudFileStorage>();
 
-            return new StreamingFileImportService(
+            return Core.Features.Import.Reports.ReportingFileImportService.Decorate(serviceProvider, new StreamingFileImportService(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
                 serviceProvider.GetRequiredService<ICrsDetectionService>(),
                 serviceProvider.GetRequiredService<IFileFormatDetectionService>(),
@@ -815,7 +815,7 @@ internal static partial class ServiceCollectionExtensions
                 cloudStorage,
                 serviceProvider.GetRequiredService<PostgresSchemaConfiguration>(),
                 serviceProvider.GetService<Honua.Core.Features.Infrastructure.Crs.IDatumTransformationCatalog>(),
-                serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PostgresSessionLockConnections>>());
+                serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PostgresSessionLockConnections>>()));
         });
 
         // Shared catalog receipt for honua_ingest_job_artifact. Registered before MCP so the

@@ -137,7 +137,8 @@ internal static partial class ImportEndpoints
 
         var importRequest = admission.Request! with
         {
-            TenantId = context.RequestServices.GetService<ITenantContext>()?.TenantId
+            TenantId = context.RequestServices.GetService<ITenantContext>()?.TenantId,
+            RequestedBy = CanonicalSecurityActor.Resolve(context.User)?.ActorId
         };
         try
         {

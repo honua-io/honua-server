@@ -53,6 +53,8 @@ public sealed record ImportResult
 
     public IReadOnlyList<ImportTypedColumn> TypedColumns { get; init; } = [];
 
+    public string? ReportUrl { get; init; }
+
     public static ImportResult CreateSuccess(
         string tableName,
         SupportedFileFormat format,

@@ -767,7 +767,7 @@ public sealed class McpEndpointIntegrationTests : IClassFixture<WebAppFixture>
     [Operation(Operations.Create)]
     [Endpoint("POST /mcp")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
-    public async Task ToolsCall_DirectMutatingToolsOnMcpRoute_FailClosedWithApprovalRequired()
+    public async Task ToolsCall_DirectMutatingToolsOnMcpRoute_NeverRunOrDeadEnd()
     {
         var cancelResponse = await PostRpcAsync("""
             {"jsonrpc":"2.0","id":"gate-cancel","method":"tools/call","params":{"name":"honua_cancel_job","arguments":{"jobId":"job-1"}}}
@@ -775,22 +775,20 @@ public sealed class McpEndpointIntegrationTests : IClassFixture<WebAppFixture>
         cancelResponse.StatusCode.Should().Be(HttpStatusCode.OK);
         using var cancelDoc = await ReadJsonAsync(cancelResponse);
         var cancelResult = cancelDoc.RootElement.GetProperty("result");
-        cancelResult.GetProperty("isError").GetBoolean().Should().BeTrue();
-        var cancelStructured = cancelResult.GetProperty("structuredContent");
-        cancelStructured.GetProperty("code").GetString().Should().Be("failed_precondition");
-        cancelStructured.GetProperty("approvalRequired").GetBoolean().Should().BeTrue();
+        cancelResult.GetProperty("isError").GetBoolean().Should().BeTrue("a job that does not exist has nothing to cancel");
+        cancelResult.GetProperty("structuredContent").TryGetProperty("approvalRequired", out _)
+            .Should().BeFalse("the agent is never told to seek an approval it has no way to request");
 
         var executeResponse = await PostRpcAsync("""
             {"jsonrpc":"2.0","id":"gate-execute","method":"tools/call","params":{"name":"honua_execute_plan","arguments":{"plan":{"planId":"gate-plan","steps":[{"stepId":"buffer","kind":"Geoprocess","processId":"geometry.buffer","inputs":{"wkb":"AQEAAAAAAAAAAAAAAAAAAAAAAAAA","srid":"3857","distance":"10"}}],"outputs":["FeatureLayer"]}}}}
             """);
         executeResponse.StatusCode.Should().Be(HttpStatusCode.OK);
         using var executeDoc = await ReadJsonAsync(executeResponse);
-        var executeResult = executeDoc.RootElement.GetProperty("result");
-        executeResult.GetProperty("isError").GetBoolean().Should().BeTrue();
-        var executeStructured = executeResult.GetProperty("structuredContent");
-        executeStructured.GetProperty("code").GetString().Should().Be("failed_precondition");
-        executeStructured.GetProperty("approvalRequired").GetBoolean().Should().BeTrue();
-        executeStructured.GetProperty("policyRef").GetString().Should().Be(ExecutePlanTool.AgentApprovalPolicyRef);
+        var executeStructured = executeDoc.RootElement.GetProperty("result").GetProperty("structuredContent");
+        executeStructured.TryGetProperty("jobId", out _).Should().BeFalse("an agent's plan never starts before a person approves it");
+        executeStructured.GetProperty("message").GetString().Should().Contain("Pro entitlement",
+            "Community answers with the edition boundary, not an approval it cannot request");
+        executeStructured.TryGetProperty("approvalRequired", out _).Should().BeFalse();
     }
 
     [IntegrationTest]

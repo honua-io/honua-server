@@ -18,6 +18,7 @@ using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
+using Honua.Core.Features.Shared.Services;
 
 namespace Honua.Core.Features.FileImport.Services;
 
@@ -288,7 +289,7 @@ internal static class CsvFormatReader
                 continue;
             }
 
-            attributes.Add(headers[i], value);
+            attributes.Add(headers[i], CsvFieldFormatter.RemoveFormulaGuard(value));
         }
 
         var geometry = ParseGeometry(

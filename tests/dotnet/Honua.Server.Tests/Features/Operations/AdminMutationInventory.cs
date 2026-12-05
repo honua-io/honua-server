@@ -18,6 +18,7 @@ internal static class AdminMutationInventory
 
     public static IReadOnlyList<Entry> UnprojectedNonGet { get; } =
     [
+        new("acknowledgeImportReport", Classification.MigrationBacklog, "Pending ADR 0089 migration (Import family)."),
         new("acknowledgeObservabilityAlert", Classification.MigrationBacklog, "Pending ADR 0089 migration (Observability family)."),
         new("activateGpProcessRelease", Classification.MigrationBacklog, "Pending ADR 0089 migration (Geoprocessing family)."),
         new("addClientCertificateRevocation", Classification.MigrationBacklog, "Pending ADR 0089 migration (Security family)."),

@@ -292,7 +292,7 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
             }
 
             var importService = scope.ServiceProvider.GetRequiredService<IFileImportService>();
-            var result = await importService.ImportFileAsync(FenceCommit(request, jobId), progress, cancellationToken);
+            var result = await importService.ImportFileAsync(FenceCommit(request, jobId) with { ReportId = jobId }, progress, cancellationToken);
             using var closedToCancel = CloseToCancellation(jobId);
 
             // The background path must perform the same canonical snapshot refresh as the

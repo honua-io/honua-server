@@ -30,10 +30,15 @@ const canonicalExecutionPath = '/ogc/processes/processes/honua-geoprocessing/exe
 
 async function requireAgentExecutionApproval(client, plan) {
   const result = await client.callTool({ name: 'honua_execute_plan', arguments: { plan, idempotencyKey: plan.planId } }, undefined, { timeout: 5_000 });
-  if (result.isError !== true) throw new JobJourneyFailure('agent-execution-not-gated');
-  const refusal = payload(result);
-  if (refusal.approvalRequired !== true || refusal.policyRef !== agentExecutionPolicyRef) throw new JobJourneyFailure('agent-execution-not-gated');
-  return refusal.policyRef;
+  const response = payload(result);
+  // A host with an approval lane files a proposal; a host without one refuses with approvalRequired.
+  // Either way no job may exist yet.
+  const proposed = result.isError !== true && response.status === 'AwaitingApproval'
+    && response.requiresApproval === true && typeof response.proposalId === 'string';
+  const refused = result.isError === true && response.approvalRequired === true;
+  if ((!proposed && !refused) || response.jobId !== undefined
+    || response.policyRef !== agentExecutionPolicyRef) throw new JobJourneyFailure('agent-execution-not-gated');
+  return response.policyRef;
 }
 
 async function submitAsPerson({ owner, apiKey, plan }) {

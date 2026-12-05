@@ -127,10 +127,17 @@ public static class OperationScopeMapping
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(context);
         return context.ScopeGoverned
+            && (!TryResolve(request, out var requiredOperation) || ExceedsScopeAuthority(requiredOperation, context));
+    }
+
+    // A scope-governed caller's recorded scopes must all be recognized and must permit the operation.
+    public static bool ExceedsScopeAuthority(OperatorOperation requiredOperation, OperationPolicyContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.ScopeGoverned
             && (context.RecognizedScopes.Count == 0
                 || context.RecognizedScopes.Any(scope =>
                     !OperatorScopeCatalog.SupportedScopes.Contains(scope, StringComparer.Ordinal))
-                || !TryResolve(request, out var requiredOperation)
                 || !OperatorScopeCatalog.PermitsOperation(
                     context.RecognizedScopes.ToHashSet(StringComparer.Ordinal), requiredOperation));
     }

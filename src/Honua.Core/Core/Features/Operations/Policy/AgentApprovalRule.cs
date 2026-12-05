@@ -42,6 +42,7 @@ public static class AgentApprovalRule
         "dataset.stage.discard",
         StudioDraftMutationContext.PublicationOperationId,
         "studio.content.rollback",
+        "agent.tool-call",
     };
 
     // Authoring inside an unpublished Studio draft. These change no access, publication or live content,
@@ -87,10 +88,18 @@ public static class AgentApprovalRule
     public static bool Applies(IOperationDescriptor descriptor, IReadOnlyList<string> roles)
         => IsAgent(roles) && RequiresApproval(descriptor);
 
-    public static PolicyDecision Decision => new()
+    private static readonly PolicyDecision BuiltInDecision = new()
     {
         Kind = PolicyDecisionKind.RequireApproval,
         Reason = Reason,
         ApprovalLane = ApprovalLane,
     };
+
+    // The one approval of an agent's proposal satisfies this rule's own decision instance and no other
+    // approval, even one with the same wording.
+    public static bool IsDecision(PolicyDecision decision) => ReferenceEquals(decision, BuiltInDecision);
+
+    // A policy component that passes this decision on must return this instance unchanged; a copy or a rebuilt
+    // decision is treated as a separate approval, which an approved agent proposal does not satisfy.
+    public static PolicyDecision Decision => BuiltInDecision;
 }

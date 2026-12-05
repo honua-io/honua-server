@@ -30,6 +30,7 @@ internal static class FileImportJobParameters
     public const string CorrelationId = "import.correlation_id";
     public const string AuditId = "import.audit_id";
     public const string ProposalId = "import.proposal_id";
+    public const string RequestedBy = "import.requested_by";
 
     public const string ObjectStoreUri = "import.object_store_uri";
 
@@ -97,6 +98,7 @@ internal static class FileImportJobParameters
         AddIfPresent(parameters, CorrelationId, request.CorrelationId);
         AddIfPresent(parameters, AuditId, request.AuditId);
         AddIfPresent(parameters, ProposalId, request.ProposalId);
+        AddIfPresent(parameters, RequestedBy, request.RequestedBy);
         return parameters;
     }
 
@@ -181,6 +183,7 @@ internal static class FileImportJobParameters
             CorrelationId = Get(parameters, CorrelationId),
             AuditId = Get(parameters, AuditId),
             ProposalId = Get(parameters, ProposalId),
+            RequestedBy = Get(parameters, RequestedBy),
         };
         return true;
     }
