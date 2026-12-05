@@ -74,6 +74,29 @@ class ArtifactTests(unittest.TestCase):
                  cwd=destination, check=True, timeout=120),
         ], run.call_args_list)
 
+    def test_historical_checkout_reuses_a_local_revision(self):
+        source = self.root / "source"
+        source.mkdir()
+        subprocess.run(["git", "init", "--quiet"], cwd=source, check=True)
+        for relative in (artifacts.MANIFEST, "docker/proj-grids/fixture"):
+            path = source / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("pinned")
+        subprocess.run(["git", "add", "."], cwd=source, check=True)
+        subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                        "commit", "--quiet", "-m", "Pinned revision"], cwd=source, check=True)
+        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
+        (source / artifacts.MANIFEST).write_text("changed")
+        destination = self.root / "historical-procedure"
+
+        with patch.object(public, "ROOT", source):
+            public.fetch_historical_procedure(revision, destination)
+
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=destination, text=True).strip()
+        self.assertEqual(revision, head)
+        self.assertEqual("pinned", (destination / artifacts.MANIFEST).read_text())
+        self.assertEqual("pinned", (destination / "docker/proj-grids/fixture").read_text())
+
     def test_each_installation_page_retains_the_customer_manifest_pointer(self):
         for path in artifacts.INSTALL_PAGES:
             with self.subTest(path=path):

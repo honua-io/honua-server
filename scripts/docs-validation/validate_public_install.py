@@ -66,12 +66,21 @@ def fetch_historical_procedure(revision: str, destination: Path) -> None:
     subprocess.run(["git", "init", "--quiet"], cwd=destination, check=True, timeout=120)
     local = subprocess.run(["git", "cat-file", "-e", revision + "^{commit}"], cwd=ROOT,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=10)
-    repository = str(ROOT) if local.returncode == 0 else "https://github.com/honua-io/honua-server.git"
-    subprocess.run(["git", "fetch", "--quiet", "--depth=1", "--no-tags", repository, revision],
-                   cwd=destination, check=True, timeout=120)
+    checkout = revision
+    if local.returncode == 0:
+        # Reuse local objects without transferring the full history into the disposable checkout.
+        git_dir = Path(subprocess.check_output(
+            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            cwd=ROOT, text=True, timeout=10).strip())
+        (destination / ".git/objects/info/alternates").write_text(str(git_dir / "objects") + "\n")
+    else:
+        subprocess.run(["git", "fetch", "--quiet", "--depth=1", "--no-tags",
+                        "https://github.com/honua-io/honua-server.git", revision],
+                       cwd=destination, check=True, timeout=120)
+        checkout = "FETCH_HEAD"
     subprocess.run(["git", "sparse-checkout", "set", "docs/get-started", "docker/proj-grids"],
                    cwd=destination, check=True, timeout=120)
-    subprocess.run(["git", "checkout", "--quiet", "--detach", "FETCH_HEAD"],
+    subprocess.run(["git", "checkout", "--quiet", "--detach", checkout],
                    cwd=destination, check=True, timeout=120)
 
 
