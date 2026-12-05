@@ -70,18 +70,18 @@ internal sealed class ProductionMetricsCollector : IDisposable
         return new ProductionHealthMetrics
         {
             MemoryUsageBytes = memoryUsage,
-            MemoryPressureLevel = GetMemoryPressureLevel(memoryUsage),
+            MemoryPressureLevel = ClassifyMemoryPressure(memoryUsage, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes),
             DatabaseConnectionPoolUtilization = hasPoolUtilization ? utilization : 0.0,
             HasDatabaseConnectionPoolUtilization = hasPoolUtilization,
             CacheHitRatio = cacheHitRatio,
             CacheLookups = cacheLookups,
-            HasEnoughCacheLookups = cacheLookups >= CacheHitRatioMinLookups(),
+            HasEnoughCacheLookups = cacheLookups >= FindingsOptions().CacheHitRatioMinLookups,
             TotalQueries = totalRequests,
             TotalErrors = totalServerErrors,
             // Error rate is a WINDOWED signal: a lifetime ratio (cumulative errors over cumulative
             // requests since process start) dilutes toward zero and never reflects a current spike. Source it
             // from the rolling serving-latency window instead; the cumulative totals above remain as counters.
-            ErrorRate = CalculateWindowedErrorRate(),
+            ErrorRate = CalculateWindowedErrorRate(FindingsOptions().ServingLatencyMinSampleCount),
             ActiveConnections = _connectionTracker.GetActiveCount(),
             ConnectionAcquisitionTimeouts = _connectionPoolMetrics.GetTotalTimeouts(),
             ConnectionAcquisitionFailures = _connectionPoolMetrics.GetTotalFailures(),
@@ -90,9 +90,8 @@ internal sealed class ProductionMetricsCollector : IDisposable
         };
     }
 
-    private long CacheHitRatioMinLookups()
-        => (_serviceProvider.GetService<IOptionsMonitor<OpsFindingsOptions>>()?.CurrentValue ?? new OpsFindingsOptions())
-            .CacheHitRatioMinLookups;
+    private OpsFindingsOptions FindingsOptions()
+        => _serviceProvider.GetService<IOptionsMonitor<OpsFindingsOptions>>()?.CurrentValue ?? new OpsFindingsOptions();
 
     private static double CalculateCacheHitRatio(CacheMetricsSnapshot snapshot)
     {
@@ -103,7 +102,8 @@ internal sealed class ProductionMetricsCollector : IDisposable
         return total > 0 ? (double)hits / total : 0.0;
     }
 
-    private static double CalculateWindowedErrorRate()
+    // A handful of requests on an idle server (one 5xx in ten) says nothing about the error rate.
+    private static double CalculateWindowedErrorRate(long minRequests)
     {
         var serving = HonuaTelemetry.GetServingLatencySnapshot();
         long windowRequests = 0;
@@ -114,8 +114,11 @@ internal sealed class ProductionMetricsCollector : IDisposable
             windowErrors += protocol.ErrorCount;
         }
 
-        return windowRequests > 0 ? (double)windowErrors / windowRequests : 0.0;
+        return WindowedErrorRate(windowRequests, windowErrors, minRequests);
     }
+
+    internal static double WindowedErrorRate(long requests, long errors, long minRequests)
+        => requests >= Math.Max(1, minRequests) ? (double)errors / requests : 0.0;
 
     private int GetUploadQueueDepth()
     {
@@ -138,15 +141,19 @@ internal sealed class ProductionMetricsCollector : IDisposable
         return 0;
     }
 
-    private static string GetMemoryPressureLevel(long memoryUsage)
+    // Judged against the memory the runtime may use (the container or task limit), not a fixed heap size.
+    internal static string ClassifyMemoryPressure(long memoryUsage, long availableMemory)
     {
-        var memoryMB = memoryUsage / (1024 * 1024);
-
-        return memoryMB switch
+        if (availableMemory <= 0)
         {
-            < 500 => "low",
-            < 1000 => "medium",
-            < 2000 => "high",
+            return "low";
+        }
+
+        return ((double)memoryUsage / availableMemory) switch
+        {
+            < 0.5 => "low",
+            < 0.75 => "medium",
+            < 0.9 => "high",
             _ => "critical"
         };
     }

@@ -8,7 +8,9 @@ using Honua.FileStorage;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.FileStorage;
 
@@ -66,5 +68,50 @@ public sealed class FileStorageServiceExtensionsTests
     public void Parse_AcceptedValue_ReturnsProvider(string? configured, CloudStorageProvider expected)
     {
         CloudStorageProviderSetting.Parse(configured).Should().Be(expected);
+    }
+
+    [UnitTheory]
+    [InlineData("/tmp/honua/storage", true)]
+    [InlineData("/var/tmp/honua", true)]
+    [InlineData("/tmp", true)]
+    [InlineData("/var/lib/honua/storage", false)]
+    [InlineData("/tmpdata/honua", false)]
+    public void IsTemporary_RecognisesTemporaryDirectories(string basePath, bool expected)
+    {
+        LocalStorageDurability.IsTemporary(basePath).Should().Be(expected);
+    }
+
+    [UnitTheory]
+    [InlineData("Production", true)]
+    [InlineData("Staging", true)]
+    [InlineData("Development", false)]
+    [InlineData("Test", false)]
+    public void ThrowIfTemporary_RefusesTemporaryStorageOutsideDevelopment(string environmentName, bool refused)
+    {
+        var environment = Substitute.For<IHostEnvironment>();
+        environment.EnvironmentName.Returns(environmentName);
+        var basePath = Path.Join(Path.GetTempPath(), "honua-storage");
+
+        var check = () => LocalStorageDurability.ThrowIfTemporary(basePath, environment);
+
+        if (refused)
+        {
+            check.Should().Throw<InvalidOperationException>().WithMessage("*temporary directory*/var/lib/honua/storage*");
+        }
+        else
+        {
+            check.Should().NotThrow();
+        }
+    }
+
+    [UnitTest]
+    public void ThrowIfTemporary_AcceptsALastingPathInProduction()
+    {
+        var environment = Substitute.For<IHostEnvironment>();
+        environment.EnvironmentName.Returns("Production");
+
+        var check = () => LocalStorageDurability.ThrowIfTemporary("/var/lib/honua/storage", environment);
+
+        check.Should().NotThrow();
     }
 }

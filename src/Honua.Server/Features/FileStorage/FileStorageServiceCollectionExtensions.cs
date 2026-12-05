@@ -4,6 +4,7 @@
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Infrastructure.Helpers;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -57,6 +58,7 @@ public static class FileStorageServiceCollectionExtensions
         {
             case CloudStorageProvider.Local:
                 services.AddSingleton<ICloudFileStorage, LocalFileStorage>();
+                services.AddTransient<IStartupFilter, LocalStorageDurabilityStartupFilter>();
                 break;
 
             case CloudStorageProvider.AwsS3:

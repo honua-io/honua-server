@@ -28,6 +28,8 @@ public sealed partial class RuntimeImageOwnershipTests
             runtimeStage.Should().Contain(
                 "SceneGeneration__OutputRoot=/var/lib/honua/storage/scenes-generated",
                 relativePath);
+            // Uploads and attachments live on the provisioned lasting path, never under /tmp.
+            runtimeStage.Should().Contain("FileStorage__LocalStorage__BasePath=/var/lib/honua/storage", relativePath);
         }
     }
 

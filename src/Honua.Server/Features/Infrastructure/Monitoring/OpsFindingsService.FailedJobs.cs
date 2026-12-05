@@ -1,0 +1,56 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Observability.Domain;
+
+namespace Honua.Infrastructure.Monitoring;
+
+internal sealed partial class OpsFindingsService
+{
+    internal const string RuleBackgroundJobFailed = "background-job-failed";
+
+    // A failed system job stays on the Findings page for a day after its latest failure. A user's own data import
+    // is reported on the Dataset's import report instead.
+    internal static readonly TimeSpan FailedJobWindow = TimeSpan.FromHours(24);
+
+    private const int FailedJobScanLimit = 200;
+
+    private async Task EvaluateFailedJobsAsync(DateTimeOffset now, List<OpsFinding> findings, CancellationToken cancellationToken)
+    {
+        if (_jobStore is null)
+        {
+            return;
+        }
+
+        var page = await _jobStore.QueryAsync(new ExecutionJobQuery
+        {
+            Statuses = [ExecutionJobStatus.Failed],
+            CreatedFrom = now - FailedJobWindow,
+            Limit = FailedJobScanLimit,
+        }, cancellationToken).ConfigureAwait(false);
+        findings.AddRange(page.Items
+            .Where(job => job.Spec.Kind != ExecutionJobKind.FileImport)
+            .GroupBy(job => job.Spec.WorkloadName, StringComparer.Ordinal)
+            .Select(group => FailedJobFinding(group.Key, group.OrderByDescending(job => job.UpdatedAt).ToArray())));
+    }
+
+    private static OpsFinding FailedJobFinding(string workload, IReadOnlyList<ExecutionJobRecord> failures)
+    {
+        var latest = failures[0];
+        var subject = new OpsFindingSubject { WorkloadId = workload };
+        var runs = failures.Count == 1 ? "One run" : $"{failures.Count} runs";
+        var reason = string.IsNullOrWhiteSpace(latest.ErrorMessage) ? "" : $" The latest failure: {latest.ErrorMessage}";
+        return new OpsFinding
+        {
+            Id = OpsFindingId.Create(RuleBackgroundJobFailed, subject),
+            Rule = RuleBackgroundJobFailed,
+            Severity = OpsFindingSeverity.Warning,
+            Title = "A background job failed",
+            Explanation = $"{runs} of '{workload}' failed in the last 24 hours.{reason} Check the job's input and the server log before running it again.",
+            DetectedAt = failures[^1].UpdatedAt,
+            Subject = subject,
+            EvidenceRefs = failures.Select(job => $"execution-job:{job.OperationId}").ToArray(),
+        };
+    }
+}

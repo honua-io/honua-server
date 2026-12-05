@@ -386,6 +386,8 @@ public sealed partial class OpsFindingsServiceTests
                 BuildJob("j2", ExecutionJobStatus.Running, "aws-batch"),
                 BuildJob("j3", ExecutionJobStatus.Provisioning, "k8s"),
             });
+        jobStore.QueryAsync(Arg.Any<ExecutionJobQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new ExecutionJobPage { Items = [] });
         var options = new OpsFindingsOptions { GpQueueDepthThreshold = 2 };
         var service = CreateService(jobStore: jobStore, options: options);
 
@@ -1752,6 +1754,37 @@ public sealed partial class OpsFindingsServiceTests
                 PendingContractScripts = pendingContractScripts ?? Array.Empty<string>(),
             },
         };
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Evaluate_FailedSystemJobs_BecomeOneFindingPerWorkloadAndSkipUserImports()
+    {
+        var jobStore = Substitute.For<IExecutionJobStore>();
+        var import = BuildJob("import", ExecutionJobStatus.Failed, "local") with
+        {
+            Spec = BuildJob("import", ExecutionJobStatus.Failed, "local").Spec with { Kind = ExecutionJobKind.FileImport, WorkloadName = "file-import:parcels" },
+        };
+        jobStore.QueryAsync(Arg.Is<ExecutionJobQuery>(query => query.Statuses.SequenceEqual(new[] { ExecutionJobStatus.Failed })),
+                Arg.Any<CancellationToken>())
+            .Returns(new ExecutionJobPage
+            {
+                Items =
+                [
+                    BuildJob("first", ExecutionJobStatus.Failed, "aws-batch") with { ErrorMessage = "Out of disk" },
+                    BuildJob("second", ExecutionJobStatus.Failed, "aws-batch"),
+                    import,
+                ],
+            });
+        var service = CreateService(jobStore: jobStore);
+
+        var findings = await service.EvaluateAsync();
+
+        var finding = Assert.Single(findings, f => f.Rule == OpsFindingsService.RuleBackgroundJobFailed);
+        Assert.Equal(OpsFindingSeverity.Warning, finding.Severity);
+        Assert.Equal("test-workload", finding.Subject.WorkloadId);
+        Assert.Contains("2 runs", finding.Explanation, StringComparison.Ordinal);
+        Assert.Equal(2, finding.EvidenceRefs.Count);
+    }
 
     private static ExecutionJobRecord BuildJob(string id, ExecutionJobStatus status, string backend)
         => new()

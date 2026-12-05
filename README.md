@@ -53,6 +53,7 @@ docker run -d --name honua-postgis --network honua \
 until docker exec honua-postgis pg_isready -h 127.0.0.1 -U postgres -d honua >/dev/null; do sleep 1; done
 docker run --name honua-server --network honua \
   -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 \
+  -v honua-storage:/var/lib/honua/storage \
   -e ConnectionStrings__DefaultConnection="Host=honua-postgis;Database=honua;Username=postgres;Password=$HONUA_DB_PASSWORD" \
   -e HONUA_ADMIN_PASSWORD="$HONUA_ADMIN_PASSWORD" \
   -e Security__ConnectionEncryption__MasterKey="$HONUA_MASTER_KEY" \
@@ -60,7 +61,7 @@ docker run --name honua-server --network honua \
   honuaio/honua-server:nightly
 ```
 
-Outside Development the server refuses example passwords, an admin password shorter than 16 characters or without upper case, lower case, a digit and a symbol, and a missing key ring. To use a PostGIS server you already run, drop `docker network create`, the PostGIS `docker run`, the `pg_isready` wait and `--network honua`, and point `Host=` at it; for a database on the Docker host itself, use `Host=host.docker.internal` and add `--add-host=host.docker.internal:host-gateway` on Linux.
+Outside Development the server refuses example passwords, an admin password shorter than 16 characters or without upper case, lower case, a digit and a symbol, a missing key ring, and local file storage under a temporary directory. The `honua-storage` volume keeps uploaded files and attachments across restarts. To use a PostGIS server you already run, drop `docker network create`, the PostGIS `docker run`, the `pg_isready` wait and `--network honua`, and point `Host=` at it; for a database on the Docker host itself, use `Host=host.docker.internal` and add `--add-host=host.docker.internal:host-gateway` on Linux.
 
 Keep the key-ring secret and pass the same value on every start: the server stores its key ring in the database wrapped with this secret and refuses to start if the secret changes, and the secret cannot be rotated. For production, mount a key-ring certificate instead (`Operations__SecretChannel__KeyRingCertificatePath`); see [cloud deployments](docs/guides/deploy/cloud-deployments.md).
 

@@ -76,20 +76,21 @@ before sending. If the scratch volume fills anyway, GeoParquet queries answer
 | --- | --- | --- |
 | Import staging, format extraction, spooling, materialized operation certificates, request buffering and other temporary files | `/tmp/honua` and `honua-*` children | `TMPDIR` (used by .NET `Path.GetTempPath()`) |
 | Temporary-file service | `/tmp/honua/temp` | `TemporaryFiles__StorageDirectory` |
-| Local file storage | `/tmp/honua/storage` | `FileStorage__LocalStorage__BasePath` |
+| Local file storage | `/var/lib/honua/storage` (mount a volume there) | `FileStorage__LocalStorage__BasePath` |
 | Geoprocessing output | `/tmp/honua/honua-geoprocessing-outputs` | `Geoprocessing__Executors__OutputRootDirectory`; defaults under `TMPDIR` |
 | Geoprocessing import staging | `/tmp/honua/honua-import-staging` | `Geoprocessing__Executors__ImportStagingDirectory`; defaults under `TMPDIR` |
 | Native/user caches | `/tmp/honua/cache` | `XDG_CACHE_HOME` |
 | User home and fallback data-protection keys | `/tmp/honua/.aspnet/DataProtection-Keys` | `HOME`; shared production keys are persisted in PostgreSQL |
 | Logs | Standard output/error | An operator-added file sink must use a separately configured writable path |
 
-When moving the root, set `HOME`, `TMPDIR`, `XDG_CACHE_HOME`,
-`TemporaryFiles__StorageDirectory` and `FileStorage__LocalStorage__BasePath`
-together. Explicit geoprocessing overrides must point at writable paths too.
-Local file storage and fallback data-protection keys need durable storage across
-restarts; a tmpfs is suitable only for disposable data. The versioned Compose
-configuration overrides Local storage to its persistent `/var/lib/honua/storage`
-volume. Diagnostics are disabled by default; enabling .NET diagnostic sockets
+When moving the temporary root, set `HOME`, `TMPDIR`, `XDG_CACHE_HOME` and
+`TemporaryFiles__StorageDirectory` together. Explicit geoprocessing overrides must
+point at writable paths too. Local file storage holds uploads and attachments that
+the database refers to, so it must survive restarts: mount a volume at
+`/var/lib/honua/storage`, as the versioned Compose configuration does, or use
+`FileStorage__Provider=AwsS3` or `AzureBlob`. Outside Development the server
+refuses to start with Local storage under a temporary directory such as `/tmp`.
+With a read-only root, that volume is the one writable path outside `/tmp/honua`. Diagnostics are disabled by default; enabling .NET diagnostic sockets
 requires a writable `TMPDIR` or an explicit writable diagnostic socket path.
 
 The image health check executes `/app/honua-healthcheck --ready` directly and

@@ -100,7 +100,9 @@ internal static class WebAppFixturePostgresWiringMixin
 
     private static string CreateProcessFileStorageDirectory()
     {
-        var path = Directory.CreateTempSubdirectory("honua-test-file-storage-").FullName;
+        // Outside the temp directory, because a Production-environment host refuses local storage there.
+        var path = Directory.CreateDirectory(
+            Path.Join(AppContext.BaseDirectory, "honua-test-file-storage", Guid.NewGuid().ToString("N"))).FullName;
         AppDomain.CurrentDomain.ProcessExit += (_, _) => DeleteFileStorageDirectory(path);
         return path;
     }
@@ -113,7 +115,7 @@ internal static class WebAppFixturePostgresWiringMixin
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            // A file still open at process exit leaves the directory for the host's temp cleanup.
+            // A file still open at process exit leaves the directory behind in the test output folder.
         }
     }
 
