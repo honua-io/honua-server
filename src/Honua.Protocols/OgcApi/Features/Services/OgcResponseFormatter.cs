@@ -794,7 +794,7 @@ internal static partial class OgcResponseFormatter
                 continue;
             }
 
-            var safeKey = OutputText.EscapeXml(key.Replace(" ", "_", StringComparison.Ordinal));
+            var safeKey = OutputText.EscapeXml(key);
             var safeValue = OutputText.EscapeXml(value.ToString());
 
             builder.AppendLine($"{indent}<app:property name=\"{safeKey}\">{safeValue}</app:property>");
@@ -895,7 +895,7 @@ internal static partial class OgcResponseFormatter
                 continue;
             }
 
-            var safeKey = OutputText.EscapeXml(key.Replace(" ", "_", StringComparison.Ordinal));
+            var safeKey = OutputText.EscapeXml(key);
             var safeValue = OutputText.EscapeXml(value.ToString());
 
             writer.WriteLine($"{indent}<app:property name=\"{safeKey}\">{safeValue}</app:property>");
