@@ -83,7 +83,7 @@ services:
       # submission rate gate is not part of the declared envelope, so it is not the thing under
       # test here.
       ExecutionAdmission__MaxSubmissionsPerWindow: "0"
-      # A real signed Pro license, minted for this run only (scripts/soak/mint_license.sh).
+      # Honua.LoadTests mints a signed Pro license for each capacity candidate.
       # Licensing:DevGrantEdition is refused in Production by design. The soak retains the
       # same licensing verification path a customer uses.
       Licensing__LicenseContent: ${SOAK_LICENSE_CONTENT:?Set SOAK_LICENSE_CONTENT}

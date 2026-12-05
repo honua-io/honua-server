@@ -74,6 +74,7 @@ public sealed class CapacitySoakLicenseTests
         Assert.True(verifier.VerifySignature(signature));
 
         using var payload = JsonDocument.Parse(payloadBytes);
+        Assert.Equal("honua.license/v2", payload.RootElement.GetProperty("schema").GetString());
         Assert.Equal("Pro", payload.RootElement.GetProperty("edition").GetString());
         var expiresAt = payload.RootElement.GetProperty("expiresAt").GetDateTimeOffset();
         Assert.InRange(expiresAt, before.AddDays(2), DateTimeOffset.UtcNow.AddDays(2));
