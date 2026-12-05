@@ -38,6 +38,19 @@ Install="$PWD"                      # the quickstart project directory
 dc() { docker compose --env-file .env "$@"; }
 ```
 
+<details>
+<summary>PowerShell</summary>
+
+```powershell
+$Install = (Get-Location).Path
+function dc {
+    & docker compose --env-file .env @args
+    if ($LASTEXITCODE -ne 0) { throw "Docker Compose exited with code $LASTEXITCODE" }
+}
+```
+
+</details>
+
 The quickstart's `.env` lists the project's files in `COMPOSE_FILE`: `compose.yaml`, the
 executor, Console when enabled, and the approved-image override `compose.executor.image.yaml`.
 Do not add `-f` to `dc`: an explicit file makes Compose ignore `COMPOSE_FILE`, so
@@ -402,14 +415,12 @@ $Backup = 'C:\path\to\the\verified\backup'
 if (-not (Test-Path -LiteralPath (Join-Path $Backup 'database.dump'))) { throw 'Database backup not found' }
 if (-not (Test-Path -LiteralPath (Join-Path $Backup 'storage.tar.gz'))) { throw 'Storage backup not found' }
 dc stop honua
-if ($LASTEXITCODE) { throw 'Could not stop Honua' }
 dc cp (Join-Path $Backup 'database.dump') postgres:/tmp/honua-restore.dump
 dc exec -T postgres dropdb -U honua --force --if-exists honua
 dc exec -T postgres pg_restore -U honua -d postgres --create --exit-on-error /tmp/honua-restore.dump
 dc exec -T postgres psql -X -U honua -d honua -v ON_ERROR_STOP=1 -c "DELETE FROM honua.operation_secrets; DELETE FROM honua.security_tokens WHERE kind <> 'PortalPrincipalRevocation';"
-if ($LASTEXITCODE) { throw 'Credential invalidation failed' }
 $remaining = dc exec -T postgres psql -XAt -U honua -d honua -v ON_ERROR_STOP=1 -c "SELECT (SELECT count(*) FROM honua.operation_secrets) + (SELECT count(*) FROM honua.security_tokens WHERE kind <> 'PortalPrincipalRevocation')"
-if ($LASTEXITCODE -or "$remaining".Trim() -ne '0') { throw 'Restored credentials remain or readback failed' }
+if ("$remaining".Trim() -ne '0') { throw 'Restored credentials remain' }
 $StorageVol = docker inspect (dc ps -aq honua) --format '{{range .Mounts}}{{if eq .Destination "/var/lib/honua/storage"}}{{.Name}}{{end}}{{end}}'
 if (-not $StorageVol) { throw 'Missing storage volume' }
 docker run --rm --user 0 --cap-add DAC_OVERRIDE --cap-add CHOWN --cap-add FOWNER `
@@ -417,6 +428,7 @@ docker run --rm --user 0 --cap-add DAC_OVERRIDE --cap-add CHOWN --cap-add FOWNER
     -v "${Backup}:/backup:ro" `
     alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf `
     sh -c 'tar -tzf /backup/storage.tar.gz >/dev/null && find /var/lib/honua/storage -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + && tar -xzf /backup/storage.tar.gz -C /var/lib/honua/storage'
+if ($LASTEXITCODE -ne 0) { throw 'Storage restore failed' }
 ```
 
 </details>
