@@ -254,51 +254,32 @@ internal static partial class ImportEndpoints
 
     private static async Task HandlePreviewFile(HttpContext context)
     {
-        CancellationToken cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
-        IFormCollection? form = await TryReadPreviewFormAsync(context, cancellationToken);
+        IFormCollection? form = await TryReadPreviewFormAsync(context, context.RequestAborted);
         if (form == null)
         {
             return;
         }
 
-        IFormFile? file = GetFormFile(form, "file", "File");
+        using var previewBudget = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+        var previewTimeout = ResolveRequestTimeout(context.RequestServices);
+        previewBudget.CancelAfter(previewTimeout);
+        CancellationToken cancellationToken = previewBudget.Token;
 
-        if (file == null || file.Length == 0)
+        IFormFile? file = GetFormFile(form, "file", "File");
+        if (file == null)
         {
             await AdminResponseWriter.WriteErrorAsync(context, "File is empty", StatusCodes.Status400BadRequest);
             return;
         }
 
+        if (await FindPreviewFileProblemAsync(context.RequestServices, file, cancellationToken) is { } problem)
+        {
+            await AdminResponseWriter.WriteErrorAsync(context, problem.Message, problem.StatusCode);
+            return;
+        }
+
         IFileImportService importService = context.RequestServices.GetRequiredService<IFileImportService>();
-        var securityOptions = context.RequestServices.GetRequiredService<IOptions<FileUploadSecurityOptions>>();
-        var previewValidation = await FileUploadSecurity.ValidateFileAsync(
-            file,
-            importService.Limits.MaxPreviewSizeBytes,
-            securityOptions.Value.MaxSecurityScanSizeBytes,
-            cancellationToken);
-        if (!previewValidation.IsValid)
-        {
-            await AdminResponseWriter.WriteErrorAsync(context, previewValidation.ErrorMessage ?? "File validation failed", StatusCodes.Status400BadRequest);
-            return;
-        }
-
         var safeFileName = FileUploadSecurity.SanitizeFileName(file.FileName);
-        var extension = Path.GetExtension(safeFileName);
-        if (string.Equals(extension, ".shp", StringComparison.OrdinalIgnoreCase))
-        {
-            await AdminResponseWriter.WriteErrorAsync(context, BareShapefileMessage,
-                StatusCodes.Status400BadRequest);
-            return;
-        }
-
-        SupportedFileFormat? format = importService.DetectFormat(safeFileName);
-        if (format == null)
-        {
-            await AdminResponseWriter.WriteErrorAsync(context, $"Unsupported file format: {Path.GetExtension(safeFileName)}",
-                StatusCodes.Status400BadRequest);
-            return;
-        }
-
         try
         {
             using Stream stream = file.OpenReadStream();
@@ -307,9 +288,16 @@ internal static partial class ImportEndpoints
             IResult result = Results.Json(preview, ImportJsonContext.Default.FilePreview);
             await result.ExecuteAsync(context);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
         {
             throw;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await AdminResponseWriter.WriteErrorAsync(
+                context,
+                $"The preview did not finish within {previewTimeout.TotalSeconds:N0} seconds of receiving the file.",
+                StatusCodes.Status408RequestTimeout);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidDataException or NotSupportedException or JsonException)
         {

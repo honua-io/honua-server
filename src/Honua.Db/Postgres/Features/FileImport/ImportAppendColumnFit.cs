@@ -26,7 +26,8 @@ internal static class ImportAppendColumnFit
     {
         public DirectRows? Direct { get; init; }
 
-        public NpgsqlCommand Command(string sql) => new(sql, Transaction.Connection, Transaction);
+        // Fit checks and type changes can read or rewrite the whole table; the server statement timeout bounds them.
+        public NpgsqlCommand Command(string sql) => new(sql, Transaction.Connection, Transaction) { CommandTimeout = 0 };
     }
 
     private const string DirectRowsSource = """

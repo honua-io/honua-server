@@ -20,10 +20,6 @@ namespace Honua.Import.FileImport;
 // example one with NaN coordinates) is returned as its WKT text in the _honua_geometry property.
 internal static class ImportRejectedRowsDownload
 {
-    public const string RowColumn = "_honua_row";
-    public const string ReasonColumn = "_honua_reason";
-    public const string FieldColumn = "_honua_field";
-    public const string GeometryTextColumn = "_honua_geometry";
     public const string CsvGeometryColumn = "wkt";
     private const int FlushEvery = 200;
     private const string ProjectedGeometryPrefix = "SRID=";
@@ -69,7 +65,9 @@ internal static class ImportRejectedRowsDownload
         var names = await source.Store.ListRejectedPropertyNamesAsync(source.Report.ReportId, cancellationToken).ConfigureAwait(false);
         context.Response.ContentType = "text/csv; charset=utf-8";
         await using var writer = new StreamWriter(context.Response.Body, new UTF8Encoding(false), leaveOpen: true);
-        await writer.WriteLineAsync(CsvLine([.. names, CsvGeometryColumn, RowColumn, ReasonColumn, FieldColumn])).ConfigureAwait(false);
+        await writer.WriteLineAsync(CsvLine(
+                [.. names, CsvGeometryColumn, ImportRejectedRowColumns.Row, ImportRejectedRowColumns.Reason, ImportRejectedRowColumns.Field]))
+            .ConfigureAwait(false);
         var written = 0;
         await foreach (var row in source.Rows(cancellationToken).ConfigureAwait(false))
         {
@@ -151,7 +149,7 @@ internal static class ImportRejectedRowsDownload
         WriteSourceProperties(json, row.SourcePropertiesJson);
         if (geometry is null && row.SourceGeometryWkt is not null)
         {
-            json.WriteString(GeometryTextColumn, row.SourceGeometryWkt);
+            json.WriteString(ImportRejectedRowColumns.GeometryText, row.SourceGeometryWkt);
         }
 
         WriteReasonProperties(json, row);
@@ -177,13 +175,13 @@ internal static class ImportRejectedRowsDownload
     {
         if (row.SourceRow is { } sourceRow)
         {
-            json.WriteNumber(RowColumn, sourceRow);
+            json.WriteNumber(ImportRejectedRowColumns.Row, sourceRow);
         }
 
-        json.WriteString(ReasonColumn, row.Reason);
+        json.WriteString(ImportRejectedRowColumns.Reason, row.Reason);
         if (row.Field is not null)
         {
-            json.WriteString(FieldColumn, row.Field);
+            json.WriteString(ImportRejectedRowColumns.Field, row.Field);
         }
     }
 

@@ -14,10 +14,11 @@ namespace Honua.Db.Postgres.Features.FileImport;
 // and .dbf must agree on the number of records.
 internal sealed class ShapefileStructure
 {
-    private const int MainHeaderLength = 100;
-    private const int RecordHeaderLength = 8;
+    internal const int MainHeaderLength = 100;
+    internal const int FileLengthOffset = 24;
+    internal const int RecordHeaderLength = 8;
     private const int RecordHeadLength = 44;
-    private const int IndexEntryLength = 8;
+    internal const int IndexEntryLength = 8;
     private const int ShpFileCode = 9994;
     private const int NullShape = 0;
 
@@ -109,18 +110,22 @@ internal sealed class ShapefileStructure
             throw new InvalidDataException("The .shp file is not a shapefile or its header is damaged.");
         }
 
-        var declaredLength = 2L * BinaryPrimitives.ReadInt32BigEndian(header.AsSpan(24));
-        if (declaredLength != shp.Length)
-        {
-            throw new InvalidDataException(declaredLength > shp.Length
-                ? $"The .shp file is incomplete: its header declares {declaredLength:N0} bytes but the file has {shp.Length:N0}. The file may have been cut off during copy."
-                : $"The .shp file is damaged: its header declares {declaredLength:N0} bytes but the file has {shp.Length:N0}.");
-        }
-
+        EnsureDeclaredLength(header, shp.Length);
         var shapeType = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(32));
         return _shapeTypeNames.ContainsKey(shapeType)
             ? shapeType
             : throw new InvalidDataException($"The .shp header declares an unknown shape type ({shapeType}).");
+    }
+
+    public static void EnsureDeclaredLength(ReadOnlySpan<byte> mainHeader, long fileLength)
+    {
+        var declaredLength = 2L * BinaryPrimitives.ReadInt32BigEndian(mainHeader[FileLengthOffset..]);
+        if (declaredLength != fileLength)
+        {
+            throw new InvalidDataException(declaredLength > fileLength
+                ? $"The .shp file is incomplete: its header declares {declaredLength:N0} bytes but the file has {fileLength:N0}. The file may have been cut off during copy."
+                : $"The .shp file is damaged: its header declares {declaredLength:N0} bytes but the file has {fileLength:N0}.");
+        }
     }
 
     private static ShapeRecord ReadRecordHead(FileStream shp, int recordNumber, byte[] head)
