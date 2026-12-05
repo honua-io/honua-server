@@ -1,11 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Globalization;
 using Honua.Alerts;
 using Honua.Alerts.Ops;
 using Honua.ControlPlane;
-using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Observability.Abstractions;
@@ -60,25 +58,29 @@ internal sealed class OpsNotificationReminderRunner(
         Dictionary<string, OpsFinding> findings, CancellationToken cancellationToken)
     {
         var terminal = false;
-        OperationProposal? proposal = null;
+        OpsNotification notification;
         if (schedule.Source == "proposal")
         {
-            proposal = await proposals.GetAsync(schedule.SubjectId, cancellationToken).ConfigureAwait(false);
+            var proposal = await proposals.GetAsync(schedule.SubjectId, cancellationToken).ConfigureAwait(false);
             terminal = proposal?.Status == OperationProposalStatus.Expired;
-            if (!terminal && proposal?.Status != OperationProposalStatus.AwaitingApproval)
+            if (proposal is null || (!terminal && proposal.Status != OperationProposalStatus.AwaitingApproval))
             {
                 await schedules.TryCloseAsync(schedule, timeProvider.GetUtcNow(), cancellationToken).ConfigureAwait(false);
                 return;
             }
+            notification = OpsReminderNotices.ForProposal(schedule, proposal);
         }
-        else if (!findings.ContainsKey(schedule.SubjectId))
+        else if (findings.TryGetValue(schedule.SubjectId, out var finding))
+        {
+            notification = OpsReminderNotices.ForFinding(schedule, finding);
+        }
+        else
         {
             // Leave findings absent from this replica's evaluation untouched so another replica
             // that observes the finding can dispatch it on schedule without being deferred.
             return;
         }
 
-        var notification = BuildNotification(schedule, proposal);
         if (!await notifications.TryNotifyAsync(notification, cancellationToken).ConfigureAwait(false))
         {
             // Keep the pending ordinal, but let later due rows progress when this row is filtered
@@ -99,38 +101,5 @@ internal sealed class OpsNotificationReminderRunner(
                 : OpsNotificationCadence.NextNotice(schedule.Severity, schedule.FirstSeenAt, now);
             await schedules.TryAdvanceAsync(schedule, next, cancellationToken).ConfigureAwait(false);
         }
-    }
-
-    // A notice can reach the inbox well after it fell due (delivery retries through an outage), so it states when the
-    // subject started and which reminder it is.
-    private static string BuildBody(OpsNotificationSchedule schedule, OperationProposal? proposal)
-    {
-        var since = schedule.FirstSeenAt.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
-        var timing = (schedule.Source, proposal?.Status) switch
-        {
-            ("proposal", OperationProposalStatus.Expired) => $"requested {since} UTC",
-            ("proposal", _) => $"awaiting approval since {since} UTC",
-            _ => $"open since {since} UTC",
-        };
-        return $"{schedule.Source} {schedule.SubjectId}, {timing}; notice {schedule.NoticeNumber + 1}. "
-            + "Review in the authenticated operations console at /operate/copilot.";
-    }
-
-    internal static OpsNotification BuildNotification(OpsNotificationSchedule schedule, OperationProposal? proposal)
-    {
-        var terminal = proposal?.Status == OperationProposalStatus.Expired;
-        return new OpsNotification
-        {
-            Source = "ops-reminders",
-            Severity = schedule.Severity == OpsFindingSeverity.Critical ? AlertSeverity.Critical : AlertSeverity.Warning,
-            Title = terminal ? "Approval expired without execution" :
-                schedule.Source == "proposal" ? "Human approval required" : "Operational finding remains open",
-            Body = BuildBody(schedule, proposal),
-            DedupeIdentifier = $"{schedule.Source}:{schedule.SubjectId}:{schedule.EpisodeId:N}:{schedule.Severity}:{schedule.NoticeNumber}",
-            ProposalId = proposal?.ProposalId,
-            OperationInstanceId = proposal?.Audit?.OperationInstanceId,
-            CorrelationId = proposal?.Audit?.CorrelationId,
-            AuditId = proposal?.Audit?.AuditId,
-        };
     }
 }

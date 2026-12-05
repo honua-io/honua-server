@@ -134,16 +134,9 @@ internal sealed partial class EmailAlertDeliverySink : IAlertDeliverySink
     {
         if (OpsNotificationPresentation.TryResolve(alertEvent) is { } ops)
         {
-            var body = ops.Body;
-            var attributes = OpsNotificationPresentation.FormatAttributes(ops.Attributes, "\n");
-            if (attributes.Length > 0)
-            {
-                body = string.IsNullOrWhiteSpace(body) ? attributes : $"{body}\n\n{attributes}";
-            }
-
             return new EmailAlertContent(
-                Subject: $"[Honua Ops] {alertEvent.Severity}: {ops.Title}",
-                Body: body,
+                Subject: OpsNotificationPresentation.Subject(ops),
+                Body: OpsNotificationPresentation.PlainText(ops),
                 RuleHeader: null);
         }
 

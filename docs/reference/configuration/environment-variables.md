@@ -274,6 +274,7 @@ The effective import limits are also served at `GET /api/v1/admin/import/limits`
 | `Observability__OpsFindings__ServingLatencyWarmUpMinutes` | `10` | Requests that finish within this many minutes of process start do not count toward serving latency (0 to 120). Health probes, event streams, WebSocket upgrades and streaming gRPC calls never count. |
 | `Observability__OpsFindings__ServingLatencyBreachWindowCount` | `3` | A serving-latency or error-rate finding opens only when the breach holds over this many consecutive windows of `Observability__OpsFindings__ServingLatencyLookbackMinutes` (default `5`, the rolling serving window each one-minute bucket records): every bucket in that span breaches, the buckets reach back at least one window less than that, and no window goes unsampled (1 to 60). Each bucket also needs `Observability__OpsFindings__ServingLatencyMinSampleCount` requests (default `20`). |
 | `Observability__OpsFindings__CacheHitRatioMinLookups` | `200` | The cache hit ratio is not judged, and never makes production health Degraded, until the cache has seen this many lookups (at least 1). |
+| `Alerts__Ops__ConsoleBaseUrl` | — (none) | The address people open the Console at, such as `https://maps.example.org/console/`. Operations notices (SMTP email and the email subscriptions of an AWS SNS topic) link to the finding or approval under it and name the install by its host. Outside Development and Test it must be an absolute `https` URL. When unset, notices name the Console page to open instead of printing a link. |
 
 ## CORS
 
