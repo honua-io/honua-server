@@ -66,6 +66,37 @@ public sealed class PostgresRasterBlockStorageTests(PostgresFixture fixture)
     }
 
     [IntegrationTest]
+    public async Task SkewedRaster_IsStoredAtNativeResolutionOnly()
+    {
+        var schemaName = await CreateSchemaAsync();
+        try
+        {
+            await using var connection = await fixture.GetConnectionAsync(schemaName);
+            await using var command = connection.CreateCommand();
+            command.Parameters.AddWithValue("layerId", LayerId);
+            command.CommandText = """
+                WITH inserted AS (
+                    INSERT INTO raster_data (layer_id, name, raster)
+                    VALUES (@layerId, 'skewed', ST_AddBand(
+                        ST_MakeEmptyRaster(600, 600, 0, 0, 80, -80, 4, 4, 3857), '8BUI'::text, 200, NULL))
+                    RETURNING id
+                )
+                SELECT id FROM inserted
+                """;
+            var rasterId = (long)(await command.ExecuteScalarAsync())!;
+            command.Parameters.AddWithValue("rasterId", rasterId);
+            command.CommandText = "SELECT array_agg(DISTINCT overview_factor) FROM raster_blocks WHERE raster_data_id = @rasterId";
+
+            ((int[])(await command.ExecuteScalarAsync())!).Should().Equal([1],
+                "an axis-aligned overview would add valid cells outside a skewed footprint");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
     public async Task ZoomTwelveTile_ReadsOnlyTheBlocksItIntersects()
     {
         var schemaName = await CreateSchemaAsync();

@@ -1,7 +1,7 @@
 -- Copyright (c) Honua Geo Inc. All rights reserved.
 -- Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
--- Fixed-size raster blocks with a nearest-neighbour overview pyramid. One raster_data row keeps the
+-- Fixed-size raster blocks with a nearest-neighbour overview pyramid (north-up rasters only). One raster_data row keeps the
 -- registration and header; readers assemble only the blocks that meet their window, at the coarsest
 -- overview level that still resolves the requested cell size.
 
@@ -54,7 +54,9 @@ BEGIN
         SELECT p_raster_data_id, factor, block, ST_SetSRID(ST_Envelope(block), 0), nodata
         FROM ST_Tile(level, block_size, block_size) AS block;
 
-        EXIT WHEN GREATEST(ST_Width(level), ST_Height(level)) <= block_size;
+        -- ST_Resize keeps an axis-aligned grid, which would invent cells outside a skewed footprint.
+        EXIT WHEN GREATEST(ST_Width(level), ST_Height(level)) <= block_size
+            OR ST_SkewX(p_raster) <> 0 OR ST_SkewY(p_raster) <> 0;
 
         factor := factor * 2;
         level := ST_Resize(

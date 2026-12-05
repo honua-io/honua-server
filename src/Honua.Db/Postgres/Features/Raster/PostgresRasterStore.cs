@@ -868,7 +868,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
             WITH {sourceCteName} AS (
                 SELECT {rasterExpr} AS rast
                 FROM {_rasterDataTable} rd,
-                     LATERAL (SELECT {BuildExportPixels(query, hasOutputDimensions)} AS pixels) AS export_source
+                     LATERAL (SELECT {BuildExportPixels(query)} AS pixels) AS export_source
                 WHERE rd.layer_id = @layerId AND rd.id = @rasterId
             ){frameCtes}
             SELECT {BuildExportDataExpression(query.OutputFormat, effectiveFormat, creationOptionsClause)} AS data,
@@ -945,8 +945,9 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         };
     }
 
+    // Exports resample with the caller's algorithm, so they read native cells, never an overview.
     // An inverted clip keeps everything outside its geometry, so it needs every block.
-    private string BuildExportPixels(RasterQuery query, bool hasOutputDimensions)
+    private string BuildExportPixels(RasterQuery query)
     {
         if (query.ClipRegion is not { Inverted: false } clip)
         {
@@ -956,9 +957,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         var clipGeometry = clip.Srid is > 0
             ? "ST_GeomFromWKB(@clipGeom, @clipSrid)"
             : "ST_GeomFromWKB(@clipGeom, ST_SRID(rd.raster))";
-        return hasOutputDimensions
-            ? _blocks.RequestWindow(new RasterBlockWindow("rd", clipGeometry, "@outputWidth", "@outputHeight"))
-            : _blocks.NativeWindow("rd", clipGeometry);
+        return _blocks.NativeWindow("rd", clipGeometry);
     }
 
     internal static string[] BuildExportCreationOptions(RasterQuery query, string formatName)
@@ -2024,11 +2023,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
             creationOptionsClause = BuildCreationOptionsClause(BuildExportCreationOptions(query, effectiveFormat));
         }
 
-        var mosaicSource = BuildMosaicSourceSelect(
-            new MosaicSourceRequest(sourceRasterExpr, BuildExportPixels(query, hasOutputDimensions), ordering)
-            {
-                AttributeSort = attributeSort
-            });
+        var mosaicSource = BuildMosaicSourceSelect(sourceRasterExpr, ordering, attributeSort);
         var mosaicAggregateExpr = CreateMosaicAggregateExpression(
             mergeStrategy,
             new RasterMosaicExpressionOptions
@@ -2264,15 +2259,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
 
         // Resolve a contested pixel with the ordering exportImage renders for the same mosaic rule:
         // seamline clips, nadir/attribute projections and the ordered union are shared.
-        // Mixed CRSs sample through per-raster datum transforms, so they read every block.
-        var identifyPixels = rasterSrid is int
-            ? _blocks.NativeWindow("rd", samplePoint)
-            : _blocks.All("rd");
-        var mosaicSource = BuildMosaicSourceSelect(
-            new MosaicSourceRequest("mosaic_source.pixels", identifyPixels, ordering)
-            {
-                AttributeSort = attributeSort
-            });
+        var mosaicSource = BuildMosaicSourceSelect("mosaic_source.pixels", ordering, attributeSort);
         // The contributor probe uses the same point as the merged sample. Mixed raster SRIDs
         // transform onto each aligned raster; a uniform SRID reuses the merged sample point.
         var contributorPoint = rasterSrid is int
@@ -4753,20 +4740,17 @@ internal sealed partial class PostgresRasterStore : IRasterStore
     // Private helpers
     // =============================================================================
 
-    // SourceRasterExpression is built over mosaic_source.pixels, the blocks Pixels assembles for rd.
-    private sealed record MosaicSourceRequest(string SourceRasterExpression, string Pixels, RasterMosaicOrdering Ordering)
-    {
-        public RasterMosaicAttributeSort? AttributeSort { get; init; }
-    }
-
-    private string BuildMosaicSourceSelect(MosaicSourceRequest request)
+    // Mosaic ordering and the shared reference grid depend on each raster's full bounds, so every
+    // source is assembled whole; sourceRasterExpr is built over mosaic_source.pixels.
+    private string BuildMosaicSourceSelect(
+        string sourceRasterExpr,
+        RasterMosaicOrdering ordering,
+        RasterMosaicAttributeSort? attributeSort)
     {
         // esriMosaicSeamline: clip each raster to its persisted seamline (cutline) before
         // the union so a contested pixel is resolved by the per-raster seamline geometry rather
         // than ordering alone. A raster without a seamline row contributes its full pixels
         // (COALESCE to the raw clip expression). Other orderings read the raster pixels directly.
-        var ordering = request.Ordering;
-        var sourceRasterExpr = request.SourceRasterExpression;
         var seamlineRequested = ordering == RasterMosaicOrdering.Seamline;
         var (joins, sourceSelectExpr) = seamlineRequested
             ? ($"LEFT JOIN {_rasterFootprintsTable} fp ON fp.raster_data_id = rd.id",
@@ -4782,7 +4766,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
         // is strictly allowlisted upstream (never caller free text). 'id' is already projected, so
         // skip the extra projection to avoid a duplicate column.
         var attributeProjection = ordering == RasterMosaicOrdering.Attribute
-            && request.AttributeSort is { } sort
+            && attributeSort is { } sort
             && !string.Equals(sort.Column, "id", StringComparison.OrdinalIgnoreCase)
             ? $",\n                       rd.{sort.Column} AS {sort.Column}"
             : string.Empty;
@@ -4810,7 +4794,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
                    COALESCE(rd.acquisition_date, rd.created_at) AS effective_acquisition{attributeProjection}{nadirProjection}
             FROM {_rasterDataTable} rd
             {joins},
-                 LATERAL (SELECT {request.Pixels} AS pixels) AS mosaic_source
+                 LATERAL (SELECT {_blocks.All("rd")} AS pixels) AS mosaic_source
             WHERE rd.layer_id = @layerId
               AND rd.id IN (SELECT raster_id FROM requested)
             """;

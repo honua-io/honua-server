@@ -62,7 +62,7 @@ internal sealed class RasterBlockSql
         var factor = $"""
             LEAST(
                 (SELECT max(levels.overview_factor) FROM {_blocksTable} levels WHERE levels.raster_data_id = {window.Row}.id),
-                power(2, floor(ln(GREATEST({requestCell} / window_request.cell, 1.0)) / ln(2.0) + 1e-9))::integer)
+                power(2, floor(ln(GREATEST({requestCell} / window_request.cell, 1.0)) / ln(2.0) + 1e-9)))::integer
             """;
         return Window(window.Row, window.Geometry, factor);
     }
