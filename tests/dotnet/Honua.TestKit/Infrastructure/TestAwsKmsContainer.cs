@@ -4,7 +4,10 @@
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Configurations;
 using DotNet.Testcontainers.Containers;
+using Honua.ControlPlane;
 using Honua.ControlPlane.Security;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.TestKit;
 
@@ -91,7 +94,17 @@ internal sealed class TestAwsKmsContainer : IAsyncDisposable
         }
     }
 
-    public IManagedWrappingKey CreateRingWriter() => new RingWriter(this);
+    public async Task SeedServingKeyRingAsync(PostgresFixture postgres)
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddSingleton(postgres.DataSource);
+        services.AddSingleton(new JobStoreDatabase(postgres.DataSource));
+        ManagedKeyRingProtection.Register(services, _ => new RingWriter(this));
+        ManagedKeyRingProtection.RegisterPostgresRepository(services);
+        await using var serving = services.BuildServiceProvider();
+        var now = DateTimeOffset.UtcNow;
+        serving.GetRequiredService<IKeyManager>().CreateNewKey(now, now.AddDays(90));
+    }
 
     private static async Task<string> CreateKeyAsync(IContainer container, CancellationToken cancellationToken)
     {

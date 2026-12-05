@@ -9,7 +9,6 @@ using DotNet.Testcontainers.Containers;
 using DotNet.Testcontainers.Configurations;
 using FluentAssertions;
 using Honua.ControlPlane;
-using Honua.ControlPlane.Security;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Geoprocessing.Raster;
@@ -19,8 +18,6 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Extensions;
 using Honua.TestKit.Helpers;
 using Honua.Worker.Gdal.Execution;
-using Microsoft.AspNetCore.DataProtection.KeyManagement;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -71,7 +68,7 @@ public sealed class ProductionWorkerContainerHandoffTests(ITestOutputHelper outp
             await using var network = new NetworkBuilder().WithName(networkName).Build();
             await network.CreateAsync();
             await using var kms = await TestAwsKmsContainer.StartKeyRingAsync(networkName);
-            await SeedServingKeyRingAsync(postgres, kms);
+            await kms.SeedServingKeyRingAsync(postgres);
 
             await using var worker = BuildWorker(image, new WorkerFixture(postgres.ConnectionString, hostOutputRoot, networkName), kms);
             await worker.StartAsync();
@@ -229,18 +226,6 @@ public sealed class ProductionWorkerContainerHandoffTests(ITestOutputHelper outp
         {
             await postgres.DisposeAsync();
         }
-    }
-
-    private static async Task SeedServingKeyRingAsync(PostgresFixture postgres, TestAwsKmsContainer kms)
-    {
-        var services = new ServiceCollection().AddLogging();
-        services.AddSingleton(postgres.DataSource);
-        services.AddSingleton(new JobStoreDatabase(postgres.DataSource));
-        ManagedKeyRingProtection.Register(services, _ => kms.CreateRingWriter());
-        ManagedKeyRingProtection.RegisterPostgresRepository(services);
-        await using var serving = services.BuildServiceProvider();
-        var now = DateTimeOffset.UtcNow;
-        serving.GetRequiredService<IKeyManager>().CreateNewKey(now, now.AddDays(90));
     }
 
     private sealed record WorkerFixture(string ConnectionString, string OutputRoot, string Network);
