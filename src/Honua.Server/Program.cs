@@ -278,10 +278,11 @@ if (tracingSection.Exists() || tracingEnabled)
     builder.AddTelemetryDefaults();
 }
 
-var durableKeyRing = OperationSecretKeyRingProtection.RequiresDurableChannelCertificate(
+var durableKeyRing = OperationSecretKeyRingProtection.UsesDurableKeyRing(new KeyRingHost(
     builder.Environment.IsDevelopment(),
     isTestEnvironment,
-    keyRingIsShared: systemDatabaseConfigured);
+    KeyRingIsShared: systemDatabaseConfigured,
+    ProtectorConfigured: OperationSecretKeyRingProtection.HasConfiguredProtector(builder.Configuration)));
 if (durableKeyRing)
 {
     // The key ring lives in the system database so that every node unprotects what any node

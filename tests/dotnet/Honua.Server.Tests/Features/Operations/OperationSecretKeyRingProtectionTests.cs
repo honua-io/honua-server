@@ -62,19 +62,46 @@ public sealed class OperationSecretKeyRingProtectionTests
     }
 
     [UnitTest]
-    public void RequiresDurableChannelCertificate_StaysOffInDevelopmentAndTest()
+    public void UsesDurableKeyRing_TestNeverAndProductionWheneverADatabaseIsShared()
     {
-        OperationSecretKeyRingProtection.RequiresDurableChannelCertificate(
-            isDevelopment: true, isTest: false, keyRingIsShared: true).Should().BeFalse();
-        OperationSecretKeyRingProtection.RequiresDurableChannelCertificate(
-            isDevelopment: false, isTest: true, keyRingIsShared: true).Should().BeFalse();
-        OperationSecretKeyRingProtection.RequiresDurableChannelCertificate(
-            isDevelopment: true, isTest: true, keyRingIsShared: true).Should().BeFalse();
-        OperationSecretKeyRingProtection.RequiresDurableChannelCertificate(
-            isDevelopment: false, isTest: false, keyRingIsShared: false).Should().BeFalse();
-        OperationSecretKeyRingProtection.RequiresDurableChannelCertificate(
-            isDevelopment: false, isTest: false, keyRingIsShared: true).Should().BeTrue();
+        UsesDurableKeyRing(isDevelopment: false, isTest: true, protectorConfigured: true).Should().BeFalse();
+        UsesDurableKeyRing(isDevelopment: false, isTest: false, protectorConfigured: false).Should().BeTrue();
+        OperationSecretKeyRingProtection.UsesDurableKeyRing(new KeyRingHost(
+            IsDevelopment: false, IsTest: false, KeyRingIsShared: false, ProtectorConfigured: true)).Should().BeFalse();
     }
+
+    [UnitTest]
+    public void UsesDurableKeyRing_DevelopmentKeepsAProtectedRingInTheDatabase()
+    {
+        UsesDurableKeyRing(isDevelopment: true, isTest: false, protectorConfigured: true).Should().BeTrue(
+            "a restarted Development container must still read settings protected before the restart");
+        UsesDurableKeyRing(isDevelopment: true, isTest: false, protectorConfigured: false).Should().BeFalse(
+            "a ring stored beside its ciphertext needs a certificate or secret to protect it");
+    }
+
+    [UnitTest]
+    public void HasConfiguredProtector_AcceptsASecretOrEitherCertificateSetting()
+    {
+        foreach (var key in new[]
+                 {
+                     OperationSecretKeyRingProtection.SecretKey,
+                     OperationSecretKeyRingProtection.CertificatePathKey,
+                     OperationSecretKeyRingProtection.CertificateMaterialKey,
+                 })
+        {
+            OperationSecretKeyRingProtection.HasConfiguredProtector(Configuration(key, "configured")).Should().BeTrue(key);
+        }
+
+        OperationSecretKeyRingProtection.HasConfiguredProtector(Configuration(OperationSecretKeyRingProtection.SecretKey, " "))
+            .Should().BeFalse();
+    }
+
+    private static bool UsesDurableKeyRing(bool isDevelopment, bool isTest, bool protectorConfigured)
+        => OperationSecretKeyRingProtection.UsesDurableKeyRing(new KeyRingHost(
+            isDevelopment, isTest, KeyRingIsShared: true, protectorConfigured));
+
+    private static IConfiguration Configuration(string key, string value)
+        => new ConfigurationBuilder().AddInMemoryCollection([new(key, value)]).Build();
 
     // The published image is uid 1001. A root-owned 0640 file is readable when its
     // group is 1001, and a root:root 0640 file is not. Other-read is not required.
