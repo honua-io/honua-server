@@ -117,3 +117,61 @@ def place_heavy(lane: Sequence[dict[str, Any]], slowdown: float) -> list[dict[st
     eligible = sorted((rank, index) for index, rank in enumerate(ranks) if 0 < rank * slowdown <= longest)
     chosen = {index for _, index in eligible[: (len(lane) + 1) // 2]}
     return [{**entry, "heavy": index in chosen} for index, entry in enumerate(lane)]
+
+
+LIGHT_PLACEMENT_KEY = "full_run_light_placement"
+LIGHT_COUNT_FIELDS = ("hosted_parallel", "max_runners", "reserve_idle")
+
+
+def load_light_placement(config: dict[str, Any]) -> dict[str, float]:
+    policy = config.get(LIGHT_PLACEMENT_KEY)
+    if not isinstance(policy, dict):
+        raise TimeBudgetError(f"the shard map declares no {LIGHT_PLACEMENT_KEY}")
+    placement = {}
+    for field in LIGHT_COUNT_FIELDS:
+        value = policy.get(field)
+        if isinstance(value, bool) or not isinstance(value, int) or value < (1 if field == "hosted_parallel" else 0):
+            raise TimeBudgetError(f"{LIGHT_PLACEMENT_KEY}.{field} must be a non-negative integer")
+        placement[field] = value
+    slowdown = policy.get("slowdown")
+    if isinstance(slowdown, bool) or not isinstance(slowdown, (int, float)) or slowdown < 1:
+        raise TimeBudgetError(f"{LIGHT_PLACEMENT_KEY}.slowdown must be a number of at least 1")
+    placement["slowdown"] = float(slowdown)
+    return placement
+
+
+def light_runners(placement: dict[str, float], idle: int) -> int:
+    """Idle light runners a full run may hold: the reserve stays free, at most max_runners."""
+    return max(0, min(int(placement["max_runners"]), idle - int(placement["reserve_idle"])))
+
+
+def place_light(
+    matrix: Sequence[dict[str, Any]], placement: dict[str, float], runners: int, target_utilization: float
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Split a full-run matrix into (hosted, light) so both pools drain at about the same time.
+
+    Shortest shards go light first, while the light estimate (dispatch_rank * slowdown spread over
+    the runners) stays within the hosted estimate (the remaining ranks spread over hosted_parallel).
+    The longest shard stays hosted, and so does a shard whose slowed rank would pass its test
+    budget's target utilization.
+    """
+    ranks = [entry.get("dispatch_rank") or 0.0 for entry in matrix]
+    if runners < 1 or len(matrix) < 2:
+        return list(matrix), []
+    slowdown = placement["slowdown"]
+    longest = max(range(len(ranks)), key=ranks.__getitem__)
+    hosted_total, light_total = sum(ranks), 0.0
+    chosen = set()
+    for rank, index in sorted((rank, index) for index, rank in enumerate(ranks) if index != longest and rank > 0):
+        if rank * slowdown > (matrix[index].get("test_timeout_minutes") or 0) * target_utilization:
+            continue
+        light_drain = max((light_total + rank) * slowdown / runners, rank * slowdown)
+        hosted_drain = max((hosted_total - rank) / placement["hosted_parallel"], ranks[longest])
+        if light_drain > hosted_drain:
+            break
+        chosen.add(index)
+        light_total += rank
+        hosted_total -= rank
+    hosted = [entry for index, entry in enumerate(matrix) if index not in chosen]
+    light = [entry for index, entry in enumerate(matrix) if index in chosen]
+    return hosted, light

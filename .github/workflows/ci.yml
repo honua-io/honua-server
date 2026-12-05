@@ -1282,27 +1282,31 @@ jobs:
     # protocol-split projects (not just Honua.Server.Tests), so this
     # exclusion is safe for every shard's csproj, not only the legacy
     # Honua.Server.Tests.csproj default.
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && needs.changes.outputs.integration_changes == 'true' && needs.targeted-shards.outputs.schedule_shards != 'false' }}
+    # Runs whatever shard-runner-split planned, so a failed or skipped split
+    # leaves the whole selection here.
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.targeted-shards.result == 'success' && needs.build.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && needs.changes.outputs.integration_changes == 'true' && needs.targeted-shards.outputs.schedule_shards != 'false' }}
     # Keep one matrix on one pool: hosted jobs waiting for capacity also occupy
     # max-parallel slots and can prevent idle heavy runners from receiving work.
     # Full runs (the run-name rule) use the configured label or standard hosted
-    # runners. Affected runs keep the heavy pool and its existing fallback.
+    # runners; their light share runs in server-tests-light. Affected runs keep
+    # the heavy pool and its existing fallback.
     runs-on: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (inputs.full_ci || !inputs.selective_base)) && (vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest') || vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest' }}
     # Explicit producer dependency; only unmaterialized projects compile here.
-    needs: [changes, targeted-shards, build]
+    needs: [changes, targeted-shards, build, shard-runner-split]
     timeout-minutes: ${{ matrix.timeout_minutes }}
     strategy:
       fail-fast: false
       # Keep the affected budget even when routing expands to full coverage.
-      # Full runs retain their 16-job bound, including hosted fallback runs.
+      # Full runs retain their 16-job bound (full_run_light_placement.hosted_parallel),
+      # including hosted fallback runs.
       max-parallel: ${{ inputs.selective_base && fromJson(needs.targeted-shards.outputs.affected_max_parallel) || 16 }}
       matrix:
-        include: ${{ fromJson(needs.targeted-shards.outputs.matrix_include) }}
-    env:
+        include: ${{ fromJson(needs.shard-runner-split.outputs.hosted_include || needs.targeted-shards.outputs.matrix_include) }}
+    env: &server-test-env
       TESTCONTAINERS_RYUK_DISABLED: false
       TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX: ""
       HONUA_TEST_CONFIGURATION: Release
-    services:
+    services: &server-test-services
       postgres:
         image: ${{ toJSON(matrix.needs_postgres) != 'false' && 'mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5' || '' }}
         env:
@@ -1318,7 +1322,7 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-    steps:
+    steps: &server-test-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Several self-hosted runners share one host and its /tmp; each job keeps temp files and the
@@ -1728,6 +1732,82 @@ jobs:
           path: artifacts/test-results/
           retention-days: 7
 
+  # Full runs send a share of the server-test shards to idle honua-light runners
+  # (ci-shards.json full_run_light_placement), planned from the light host's
+  # fresh heartbeat while Build runs. A missing credential, any read failure,
+  # a stale or replaced host, or too few idle runners keeps every shard hosted.
+  # Every step is continue-on-error, so server-tests always gets a selection.
+  shard-runner-split:
+    name: Server Tests / Runner split
+    if: ${{ needs.changes.outputs.integration_changes == 'true' && needs.targeted-shards.outputs.schedule_shards != 'false' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (inputs.full_ci || !inputs.selective_base)) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && vars.HONUA_LIGHT_RUNNER != '' }}
+    needs: [changes, targeted-shards]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      hosted_include: ${{ steps.split.outputs.hosted_include }}
+      light_include: ${{ steps.split.outputs.light_include || '[]' }}
+      light_max_parallel: ${{ steps.split.outputs.light_max_parallel || '1' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/ci-shards.json
+            scripts/ci/gate-runner-heartbeat.sh
+            scripts/ci/select-full-run-light-runners.sh
+            scripts/ci/shard_time_budget.py
+            scripts/ci/split-full-run-shards.py
+          sparse-checkout-cone-mode: false
+
+      - name: Download selected shard matrix
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.targeted-shards.outputs.matrix_artifact }}
+          path: ${{ runner.temp }}
+
+      - name: Read light-host health credential
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
+        with:
+          role-to-assume: ${{ secrets.HONUA_PR_GATE_WAKE_ROLE_ARN }}
+          aws-region: ${{ vars.HONUA_PR_GATE_RUNNER_REGION }}
+          mask-aws-account-id: true
+          retry-max-attempts: 1
+
+      - name: Split shards between hosted and idle light runners
+        id: split
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          idle="$(bash scripts/ci/select-full-run-light-runners.sh)"
+          python3 scripts/ci/split-full-run-shards.py --catalog .github/ci-shards.json \
+            --matrix-file "${RUNNER_TEMP}/managed-matrix.json" --idle "${idle}"
+
+  server-tests-light:
+    name: Server Tests (${{ matrix.shard_name }})
+    if: ${{ needs.shard-runner-split.outputs.light_include != '[]' }}
+    # Same steps as server-tests on the fork-guarded light pool. A queued job
+    # waits for its planned runner; the reserve keeps the pool's other work moving.
+    runs-on: ${{ vars.HONUA_LIGHT_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}
+    needs: [changes, targeted-shards, build, shard-runner-split]
+    timeout-minutes: ${{ matrix.timeout_minutes }}
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJson(needs.shard-runner-split.outputs.light_max_parallel) }}
+      matrix:
+        include: ${{ fromJson(needs.shard-runner-split.outputs.light_include) }}
+    env: *server-test-env
+    services: *server-test-services
+    steps: *server-test-steps
+
   worker-gdal-tests:
     name: Worker GDAL Tests
     # #3271. `Honua.Worker.Gdal.Tests` used to run as one step of
@@ -2082,6 +2162,7 @@ jobs:
       - dotnet-foundation-family-tests
       - dotnet-foundation-tests
       - server-tests
+      - server-tests-light
       - worker-gdal-tests
       - python-integration-tests
       - js-typecheck

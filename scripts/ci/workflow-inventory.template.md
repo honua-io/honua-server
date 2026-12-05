@@ -964,6 +964,20 @@ Affected runs keep the heavy pool. Paired full runs on 18 Nov 2026 took a
 hosted runners (run 44271438677, all 225 shards, no larger runner size) against
 193-327 minutes on the six `honua-heavy` runners. The matrix stays on one pool.
 
+A full run of the default branch also sends a share of its shards to idle
+`honua-light` runners in a second matrix, `server-tests-light`, with the same
+steps and check names. `shard-runner-split` runs hosted beside Build, reads the
+light host's heartbeat (`scripts/ci/select-full-run-light-runners.sh`, read-only,
+bounded) and splits the selection with `scripts/ci/split-full-run-shards.py`
+under `.github/ci-shards.json` `full_run_light_placement`: `reserve_idle` runners
+stay free for the review, hygiene and docs workflows on that pool, at most
+`max_runners` take shards, and the shortest shards go light while
+`dispatch_rank * slowdown` over those runners drains no later than the hosted
+remainder over `hosted_parallel`. The longest shard stays hosted. A missing
+credential, a stale or replaced host, any read failure or a failed split leaves
+the whole selection in `server-tests`; forks, affected runs and other refs never
+plan a light share. Setting `max_runners` to 0 turns the share off.
+
 ### Covered trunk runs
 
 A full trunk run covers every merge up to its head. Its first job,

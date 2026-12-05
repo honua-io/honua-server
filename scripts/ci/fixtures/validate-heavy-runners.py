@@ -21,7 +21,7 @@ HEAVY_JOBS = {
 HOSTED_JOBS = {
     "pr-template-check", "pr-readiness", "supersede-trailing-runs", "changes", "targeted-shards",
     "ci-router-validation", "dotnet-foundation-tests", "js-typecheck", "test-all",
-    "merge-queue-gate", "ci-gate", "protocol-profiles",
+    "merge-queue-gate", "ci-gate", "protocol-profiles", "shard-runner-split",
 }
 REUSABLE_JOBS = {
     "store-image-proofs": "./.github/workflows/store-image-size.yml",
@@ -85,11 +85,23 @@ SHARD_JOBS = {
 }
 
 
+LIGHT_SHARD_RUNNER = (
+    "${{ vars.HONUA_LIGHT_RUNNER"
+    " && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository)"
+    " && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository)"
+    " && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}"
+)
+FULL_RUN = ("(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
+            " && (inputs.full_ci || !inputs.selective_base))")
+
+
 def ephemeral_port_jobs(workflow):
     """Shard lanes that pass the assigned Postgres port inline, not via the action."""
     names = [SHARD_JOBS[workflow][0]]
     if workflow == "pr-gate.yml":
         names.append("affected-shard-held")
+    if workflow == "ci.yml":
+        names.append("server-tests-light")
     return names
 
 
@@ -230,7 +242,88 @@ class HeavyRunnerContractTests(unittest.TestCase):
                 self.assertNotIn("runs-on", self.jobs[name])
 
     def test_every_ci_job_has_a_runner_class(self):
-        self.assertEqual(set(self.jobs), HEAVY_JOBS | HOSTED_JOBS | PINNED_JOBS | set(REUSABLE_JOBS) | {"build", "aot-build", "core-package-compatibility", SHARD_JOBS["ci.yml"][0]})
+        self.assertEqual(set(self.jobs), HEAVY_JOBS | HOSTED_JOBS | PINNED_JOBS | set(REUSABLE_JOBS) | {"build", "aot-build", "core-package-compatibility", SHARD_JOBS["ci.yml"][0], "server-tests-light"})
+
+
+class FullRunLightShareTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+        cls.hosted, cls.light, cls.split = (cls.jobs[name] for name in ("server-tests", "server-tests-light", "shard-runner-split"))
+
+    def test_light_shards_run_the_hosted_shard_job_unchanged(self):
+        for key in ("name", "timeout-minutes", "env", "services", "steps"):
+            with self.subTest(key=key):
+                self.assertEqual(self.light[key], self.hosted[key])
+        self.assertIs(self.light["strategy"]["fail-fast"], False)
+        self.assertEqual(self.light["needs"], ["changes", "targeted-shards", "build", "shard-runner-split"])
+
+    def test_light_shards_take_only_the_planned_share_on_the_light_pool(self):
+        self.assertEqual(self.light["runs-on"], LIGHT_SHARD_RUNNER)
+        self.assertEqual(self.light["if"], "${{ needs.shard-runner-split.outputs.light_include != '[]' }}")
+        self.assertEqual(self.light["strategy"]["matrix"]["include"],
+                         "${{ fromJson(needs.shard-runner-split.outputs.light_include) }}")
+        self.assertEqual(self.light["strategy"]["max-parallel"],
+                         "${{ fromJson(needs.shard-runner-split.outputs.light_max_parallel) }}")
+        for pool in ("HONUA_HEAVY_RUNNER", "HONUA_PR_GATE_RUNNER", "HONUA_CI_HEAVY_RUNNER", "honua-build", "honua-heavy"):
+            self.assertNotIn(pool, self.light["runs-on"])
+
+    def test_light_runner_expression_keeps_forks_and_unset_pools_hosted(self):
+        probe = """const {expression, event, fork, light} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const repository = 'owner/repo', source = fork ? 'fork/repo' : repository;
+const payload = event === 'pull_request' ? {pull_request: {head: {repo: {full_name: source}}}} :
+    event === 'workflow_run' ? {workflow_run: {head_repository: {full_name: source}}} : {};
+const github = {repository, event_name: event, event: payload}, vars = {HONUA_LIGHT_RUNNER: light};
+process.stdout.write(JSON.stringify(new Function('github', 'vars', 'fromJSON', `return (${expression});`)(github, vars, JSON.parse)));
+"""
+        pool = {"group": "honua-light", "labels": ["honua-light"]}
+        for event, fork, configured in product(
+                ["schedule", "workflow_dispatch", "pull_request", "workflow_run"], [False, True], [False, True]):
+            trusted = event not in {"pull_request", "workflow_run"} or not fork
+            expected = pool if configured and trusted else "ubuntu-latest"
+            context = {"expression": self.light["runs-on"][3:-2].strip(), "event": event, "fork": fork,
+                       "light": json.dumps(pool) if configured else ""}
+            with self.subTest(event=event, fork=fork, configured=configured):
+                result = subprocess.run(["node", "-e", probe], input=json.dumps(context),
+                                        text=True, capture_output=True, check=True)
+                self.assertEqual(json.loads(result.stdout), expected)
+
+    def test_hosted_shards_keep_the_whole_selection_without_a_split(self):
+        self.assertEqual(self.hosted["needs"], ["changes", "targeted-shards", "build", "shard-runner-split"])
+        self.assertTrue(self.hosted["if"].startswith(
+            "${{ !cancelled() && needs.changes.result == 'success' && needs.targeted-shards.result == 'success'"
+            " && needs.build.result == 'success' && "))
+        self.assertNotIn("shard-runner-split.result", self.hosted["if"])
+        self.assertEqual(self.hosted["strategy"]["matrix"]["include"],
+                         "${{ fromJson(needs.shard-runner-split.outputs.hosted_include"
+                         " || needs.targeted-shards.outputs.matrix_include) }}")
+
+    def test_split_runs_hosted_only_for_full_runs_of_the_default_branch(self):
+        self.assertEqual(self.split["runs-on"], "ubuntu-latest")
+        self.assertEqual(self.split["needs"], ["changes", "targeted-shards"])
+        for clause in (FULL_RUN, "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
+                       "vars.HONUA_LIGHT_RUNNER != ''"):
+            self.assertIn(clause, self.split["if"])
+        self.assertEqual(self.split["permissions"], {"contents": "read", "id-token": "write"})
+        for shard_job in (self.hosted, self.light):
+            self.assertNotIn("permissions", shard_job)
+
+    def test_split_cannot_fail_and_defaults_to_no_light_share(self):
+        for step in self.split["steps"]:
+            with self.subTest(step=step.get("name") or step.get("uses")):
+                self.assertIs(step["continue-on-error"], True)
+                self.assertLessEqual(step["timeout-minutes"], 2)
+        self.assertLess(sum(step["timeout-minutes"] for step in self.split["steps"]), self.split["timeout-minutes"] + 2)
+        self.assertEqual(self.split["outputs"]["hosted_include"], "${{ steps.split.outputs.hosted_include }}")
+        self.assertEqual(self.split["outputs"]["light_include"], "${{ steps.split.outputs.light_include || '[]' }}")
+        credential = next(step for step in self.split["steps"]
+                          if step.get("uses", "").startswith("aws-actions/configure-aws-credentials@"))
+        self.assertEqual(credential["with"]["role-to-assume"], "${{ secrets.HONUA_PR_GATE_WAKE_ROLE_ARN }}")
+        self.assertNotIn("set-desired-capacity", (ROOT / "scripts/ci/select-full-run-light-runners.sh").read_text())
+
+    def test_test_summary_gates_both_shard_jobs(self):
+        self.assertIn("server-tests", self.jobs["test-all"]["needs"])
+        self.assertIn("server-tests-light", self.jobs["test-all"]["needs"])
 
 
 PR_GATE_SELECTED_JOBS = {"pr-gate", "server-test-producer"}

@@ -84,7 +84,10 @@ class AdmissionTests(unittest.TestCase):
 
     def test_side_job_bound_covers_workflow_and_matrix_expansion(self):
         jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
-        excluded = {"server-tests", "merge-queue-gate", "store-image-proofs", "geoparquet-interop", "geoarrow-interop"}
+        # Shards count against the job limit; the light share and its split run only on full runs.
+        shard_jobs = {"server-tests", "server-tests-light"}
+        excluded = shard_jobs | {"merge-queue-gate", "store-image-proofs", "geoparquet-interop", "geoarrow-interop",
+                                 "shard-runner-split"}
         bound = 0
         for name, job in jobs.items():
             if name in excluded:
@@ -111,7 +114,7 @@ class AdmissionTests(unittest.TestCase):
                     width *= len(values)
                 bound += width
         self.assertLessEqual(bound, admission.SIDE_JOB_BUDGET)
-        for name in excluded - {"server-tests", "merge-queue-gate"}:
+        for name in excluded - shard_jobs - {"merge-queue-gate"}:
             self.assertIn("github.event_name == 'schedule'", jobs[name]["if"])
             self.assertIn("inputs.full_ci", jobs[name]["if"])
 
