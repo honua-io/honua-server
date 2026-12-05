@@ -4,6 +4,7 @@
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Tiles;
@@ -74,7 +75,9 @@ internal static class TileJsonEndpoints
         var minZoom = Math.Max(0, tileLimits.MinTileZoom);
         var maxZoom = Math.Max(minZoom, tileLimits.MaxTileZoom);
 
-        var extent = await ResolveExtentAsync(resource, extentLayerId, featureReader, cancellationToken);
+        var layerReader = await LayerFeatureReaders.ResolveSourceAsync(
+            context.RequestServices, layerValidation.ToServiceLayer(), cancellationToken).ConfigureAwait(false);
+        var extent = await ResolveExtentAsync(resource, extentLayerId, layerReader ?? featureReader, cancellationToken);
         var bounds = extent.HasValue ? ToTileBounds(extent.Value, maxZoom) : null;
 
         var center = bounds == null

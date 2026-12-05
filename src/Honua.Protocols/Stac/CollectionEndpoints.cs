@@ -209,7 +209,7 @@ internal static class CollectionEndpoints
                     TypeInfo = StacJsonContext.Default.StacCollection,
                     BuildAsync = () => StacMappingService.MapResourceToCollectionAsync(
                         resolvedEntry,
-                        new(featureReader, baseUrl, coordinateTransformService),
+                        new(featureReader, baseUrl, coordinateTransformService) { Services = context.RequestServices },
                         cancellationToken)
                 }).ConfigureAwait(false);
 
@@ -376,7 +376,10 @@ internal static class CollectionEndpoints
     {
         var listing = new StacCollectionListing(args.Context, args.Logger);
         var mapping = new StacMappingService.CollectionMappingContext(
-            args.FeatureReader, args.BaseUrl, args.CoordinateTransformService);
+            args.FeatureReader, args.BaseUrl, args.CoordinateTransformService)
+        {
+            Services = args.Context.RequestServices
+        };
         var collections = listing.Complete(await OgcCommonUtilities.ProjectWithLimitedConcurrencyAsync(
             args.Visible,
             (resolved, ct) => listing.MapAsync(resolved, mapping, ct),
