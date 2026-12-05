@@ -14,6 +14,7 @@ using Honua.Server.Features.Admin.Models;
 using Honua.Server.Features.Operations;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
+using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
@@ -368,8 +369,8 @@ internal static partial class ServiceSettingsEndpoints
         try
         {
             var snapshot = await GetSnapshotForServiceAsync(graphProvider, graphStore, serviceName, context.RequestAborted).ConfigureAwait(false);
-            var target = ResolveFeatureLayerTarget(snapshot, serviceName, serviceLayerIndex);
-            if ((target.Error ?? RefuseTenantHiddenLayer(context, snapshot, target)) is { } refusal)
+            var target = ResolveFeatureLayerTarget(context, snapshot, serviceName, serviceLayerIndex);
+            if (target.Error is { } refusal)
                 return refusal;
             var resource = target.Resource!;
 
@@ -418,7 +419,8 @@ internal static partial class ServiceSettingsEndpoints
                 new LayerMetadataMutation(
                     connections,
                     new LayerMetadataTarget(serviceName, serviceLayerIndex, resource.Metadata.Id),
-                    request.Editing),
+                    request.Editing,
+                    (current, candidate) => ServiceResourceValidationHelpers.IsAdminResourceTenantVisible(context, current, candidate)),
                 next =>
                 {
                     next = request.Display is { } display ? AdminLayerAuthoringEndpoints.ApplyDisplay(next, display) : next;
@@ -476,7 +478,7 @@ internal static partial class ServiceSettingsEndpoints
 
             var persistedTarget = mutation.SavedSnapshot is null
                 ? target
-                : ResolveFeatureLayerTarget(mutation.SavedSnapshot, serviceName, serviceLayerIndex);
+                : ResolveFeatureLayerTarget(context, mutation.SavedSnapshot, serviceName, serviceLayerIndex);
             var response = BuildLayerMetadataResponse(serviceLayerIndex, persistedTarget with { Resource = persistedResource });
             return TypedResults.Ok(ApiResponse<LayerMetadataResponse>.CreateSuccess(response));
         }
@@ -892,7 +894,7 @@ internal static partial class ServiceSettingsEndpoints
             var resources = snapshot.Graph.Resources.ToArray();
             var resourceIndex = Array.FindIndex(resources, resource =>
                 string.Equals(resource.Metadata.Id, mutation.Target.ResourceId, StringComparison.Ordinal));
-            if (resourceIndex < 0)
+            if (resourceIndex < 0 || !mutation.IsVisible(snapshot, resources[resourceIndex]))
             {
                 return (null, null, false);
             }

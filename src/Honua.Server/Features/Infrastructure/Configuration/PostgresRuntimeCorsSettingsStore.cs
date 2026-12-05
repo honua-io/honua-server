@@ -44,9 +44,9 @@ internal sealed class PostgresRuntimeCorsSettingsStore(
             Volatile.Write(ref _current, new Cached(generation, localWrites, settings));
             return settings;
         }
-        catch (DbException) when (current is not null)
+        catch (DbException)
         {
-            return current.Settings;
+            return current is null ? RefuseAll : current.Settings;
         }
     }
 

@@ -17,7 +17,8 @@ internal static partial class ServiceSettingsEndpoints
     private readonly record struct LayerMetadataMutation(
         IAdoNetDatabaseConnectionProvider Connections,
         LayerMetadataTarget Target,
-        MetadataV2EditingPatch? EditingPatch);
+        MetadataV2EditingPatch? EditingPatch,
+        Func<MetadataV2GraphSnapshot, MetadataV2Object, bool> IsVisible);
 
     private readonly record struct EditingGraphUpdate(MetadataV2GraphSnapshot Snapshot, MetadataV2Graph Updated);
 

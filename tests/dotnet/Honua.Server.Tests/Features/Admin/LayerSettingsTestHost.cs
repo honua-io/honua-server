@@ -96,7 +96,7 @@ internal static class LayerSettingsTestHost
         ]
     });
 
-    private static MetadataV2Graph WithParcels(MetadataV2Graph graph, Func<MetadataV2Object, MetadataV2Object> change) => graph with
+    internal static MetadataV2Graph WithParcels(MetadataV2Graph graph, Func<MetadataV2Object, MetadataV2Object> change) => graph with
     {
         Resources = [.. graph.Resources.Select(resource => resource.Metadata.Id == ParcelsResourceId ? change(resource) : resource)]
     };

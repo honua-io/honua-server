@@ -2,11 +2,19 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Server.Features.Admin;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
+using Honua.TestKit.Infrastructure;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 using static Honua.Server.Tests.Features.Admin.LayerSettingsTestHost;
 
 namespace Honua.Server.Tests.Features.Admin;
@@ -123,5 +131,35 @@ public sealed class LayerSettingsHydrationTests
         var timeInfo = (await ReadDataAsync(reloaded)).GetProperty("timeInfo");
         timeInfo.GetProperty("startTimeField").GetString().Should().Be("observed_at");
         timeInfo.GetProperty("endTimeField").GetString().Should().Be("updated_at");
+    }
+
+    [UnitTheory]
+    [Operation(Operations.Metadata)]
+    [InlineData("tenant-a", true)]
+    [InlineData("tenant-b", false)]
+    public async Task ServiceLayerTarget_LayerOwnedByAnotherTenant_ResolvesAsNotFound(string callerTenant, bool visible)
+    {
+        var graph = WithParcels(Graph(), parcels => parcels with { Metadata = parcels.Metadata with { Tenant = "tenant-a" } });
+        var snapshot = await new TestMetadataV2GraphProvider(graph).GetCurrentAsync();
+        var tenant = Substitute.For<ITenantContext>();
+        tenant.TenantId.Returns(callerTenant);
+        var context = new DefaultHttpContext
+        {
+            RequestServices = new ServiceCollection().AddSingleton(tenant).BuildServiceProvider(),
+            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("tenant_id", callerTenant)], "PortalToken")),
+        };
+
+        var target = ServiceSettingsEndpoints.ResolveFeatureLayerTarget(context, snapshot, ServiceName, 0);
+
+        if (visible)
+        {
+            target.Error.Should().BeNull();
+            target.Resource!.Metadata.Id.Should().Be(ParcelsResourceId);
+        }
+        else
+        {
+            target.Resource.Should().BeNull();
+            target.Error.Should().BeOfType<NotFound<Honua.Infrastructure.Models.ApiResponse<object>>>();
+        }
     }
 }

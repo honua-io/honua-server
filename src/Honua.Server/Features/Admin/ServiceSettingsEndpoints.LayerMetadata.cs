@@ -6,7 +6,6 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin.Models;
-using Microsoft.AspNetCore.Http.HttpResults;
 
 namespace Honua.Server.Features.Admin;
 
@@ -18,15 +17,15 @@ internal static partial class ServiceSettingsEndpoints
         var store = context.RequestServices.GetService<IMetadataV2GraphStore>();
         var snapshot = await GetSnapshotForServiceAsync(provider, store, serviceName, context.RequestAborted)
             .ConfigureAwait(false);
-        var target = ResolveFeatureLayerTarget(snapshot, serviceName, serviceLayerIndex);
-        if ((target.Error ?? RefuseTenantHiddenLayer(context, snapshot, target)) is { } refusal)
+        var target = ResolveFeatureLayerTarget(context, snapshot, serviceName, serviceLayerIndex);
+        if (target.Error is { } refusal)
             return refusal;
         context.Response.Headers.ETag = snapshot.Etag;
         return Results.Json(ApiResponse<LayerMetadataResponse>.CreateSuccess(BuildLayerMetadataResponse(serviceLayerIndex, target)),
             ServiceSettingsJsonContext.Default.ApiResponseLayerMetadataResponse);
     }
 
-    private sealed record FeatureLayerTarget
+    internal sealed record FeatureLayerTarget
     {
         public MetadataV2Object? Resource { get; init; }
 
@@ -37,7 +36,8 @@ internal static partial class ServiceSettingsEndpoints
         public IResult? Error { get; init; }
     }
 
-    private static FeatureLayerTarget ResolveFeatureLayerTarget(MetadataV2GraphSnapshot snapshot, string serviceName, int serviceLayerIndex)
+    // Layers outside the caller's tenant are left out before the ambiguity check, so they answer as missing.
+    internal static FeatureLayerTarget ResolveFeatureLayerTarget(HttpContext context, MetadataV2GraphSnapshot snapshot, string serviceName, int serviceLayerIndex)
     {
         if (!TryResolveServicesByName(snapshot, serviceName, out var services))
             return new() { Error = TypedResults.NotFound(ApiResponse<object>.Failure($"Service '{serviceName}' not found.")) };
@@ -45,7 +45,9 @@ internal static partial class ServiceSettingsEndpoints
         if (serviceIds.Count == 0)
             return new() { Error = TypedResults.Problem(title: "FeatureServer service not found",
                 detail: $"Service '{serviceName}' does not resolve to a FeatureServer service.", statusCode: 409) };
-        var publications = FindLayerMetadataPublications(snapshot, serviceIds, serviceLayerIndex);
+        var publications = FindLayerMetadataPublications(snapshot, serviceIds, serviceLayerIndex)
+            .Where(publication => IsTenantVisibleResource(context, snapshot, publication.ResourceId))
+            .ToArray();
         var resourceIds = publications.Select(publication => publication.ResourceId).Distinct(StringComparer.Ordinal).ToArray();
         if (resourceIds.Length > 1)
             return new() { Error = TypedResults.Problem(title: "Ambiguous FeatureServer layer",
@@ -73,11 +75,9 @@ internal static partial class ServiceSettingsEndpoints
             snapshot.IsRoutable(publication) && publication.LayerIndex == serviceLayerIndex)
         .ToArray();
 
-    // A layer outside the caller's tenant answers as if it did not exist.
-    private static NotFound<ApiResponse<object>>? RefuseTenantHiddenLayer(HttpContext context, MetadataV2GraphSnapshot snapshot, FeatureLayerTarget target)
-        => ServiceResourceValidationHelpers.IsAdminResourceTenantVisible(context, snapshot, target.Resource!)
-            ? null
-            : TypedResults.NotFound(ApiResponse<object>.Failure("Layer not found."));
+    private static bool IsTenantVisibleResource(HttpContext context, MetadataV2GraphSnapshot snapshot, string resourceId)
+        => snapshot.Index.ResourcesById.TryGetValue(resourceId, out var resource) &&
+            ServiceResourceValidationHelpers.IsAdminResourceTenantVisible(context, snapshot, resource);
 
     // Edit capabilities come from the service and publication; attachment support from the resource.
     private static LayerMetadataEditingPolicyResponse BuildEditingPolicy(FeatureLayerTarget target)
