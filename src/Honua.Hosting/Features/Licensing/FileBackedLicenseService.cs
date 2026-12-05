@@ -366,7 +366,15 @@ internal sealed partial class FileBackedLicenseService :
             return new LicenseUploadResult(false, message);
         }
 
-        var result = ValidateLicenseData(licenseData, options);
+        var trust = await ResolveTrustedKeysAsync(options, cancellationToken).ConfigureAwait(false);
+        if (trust.Keys is null)
+        {
+            const string message = "License verification keys are unavailable. See server logs for details.";
+            LicenseRuntimeLog.LicenseUploadRejected(_logger, trust.Reason!);
+            return new LicenseUploadResult(false, message);
+        }
+
+        var result = ValidateLicenseData(licenseData, options, trust.Keys);
         var rejection = result.Snapshot.ValidationState != LicenseValidationState.Valid
             ? $"License validation failed: {result.Snapshot.ValidationState} ({result.Reason})."
             : OlderThanLicenseInForce(result.Snapshot);
@@ -455,7 +463,8 @@ internal sealed partial class FileBackedLicenseService :
         }
     }
 
-    private LicenseValidationResult ValidateLicenseData(byte[] licenseData, LicenseOptions options)
+    private LicenseValidationResult ValidateLicenseData(
+        byte[] licenseData, LicenseOptions options, IReadOnlyDictionary<string, string> trustedKeys)
     {
         if (licenseData.Length == 0 || licenseData.Length > MaxLicenseFileBytes)
         {
@@ -484,7 +493,7 @@ internal sealed partial class FileBackedLicenseService :
             return CreateInvalidResult(LicenseValidationState.Malformed, "invalid-envelope", null, envelope?.KeyId);
         }
 
-        if (!options.TrustedKeys.TryGetValue(envelope.KeyId, out var configuredPublicKey))
+        if (!trustedKeys.TryGetValue(envelope.KeyId, out var configuredPublicKey))
         {
             return CreateInvalidResult(LicenseValidationState.UnknownKey, "unknown-key", null, envelope.KeyId);
         }

@@ -162,12 +162,12 @@ before expiry. See [the exact startup errors and remedies](../../guides/deploy/t
 
 ### Trusted-key rotation
 
-License signing keys rotate additively: a new key takes over signing while the old key stays valid for verification until every file it signed has expired. The runtime resolves the verification key from the license envelope `keyId` against `Licensing:TrustedKeys:<keyId>` (values are `base64url:`- or `base64:`-prefixed raw ML-DSA-65 public keys); there is no baked-in key.
+License signing keys rotate additively: a new key takes over signing while the old key stays valid for verification until every file it signed has expired. The runtime resolves the verification key from the license envelope `keyId` against `Licensing:TrustedKeys:<keyId>` (values are `base64url:`- or `base64:`-prefixed raw ML-DSA-65 public keys) or the JSON map referenced by `Licensing:TrustedKeysSecretRef`. Keep each key ID in one source.
 
-1. Add the new public key as `Licensing:TrustedKeys:<new-key-id>` on every server and restart. Confirm both key IDs appear in the effective configuration (`GET /api/v1/admin/config`).
+1. Add the new public key to each server’s inline trust configuration or referenced trust map, then restart each instance to validate the new configuration.
 2. Switch issuance to the new key on the signing side; newly issued files carry the new `keyId`.
 3. Re-issue in-flight license files signed by the old key.
-4. After the last old-key file expires (plus a margin), remove the old `Licensing:TrustedKeys:<old-key-id>` entry and restart. A file signed by a removed key reports `validationState=UnknownKey` and a paid server refuses startup for that file.
+4. After the last old-key file expires (plus a margin), remove the old key from its configured source and restart. A file signed by a removed key reports `validationState=UnknownKey` and a paid server refuses startup for that file.
 
 Verify each step with `GET /api/v1/admin/license/status` (expect `isValid=true`, `validationState="Valid"`) and, on a staging instance with `Licensing:AllowAdminUpload=true`, by uploading test files via `POST /api/v1/admin/license/upload`. If status reports `UnknownKey` or `InvalidSignature` after rollout, halt the rotation and keep the old key trusted until the cause is found.
 

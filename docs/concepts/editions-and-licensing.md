@@ -133,6 +133,7 @@ env \
 - `Licensing__LicenseContent` — inline signed JSON envelope.
 - `Licensing__LicenseContentSecretRef` — secret-store reference to the signed envelope.
 - `Licensing__TrustedKeys__<keyId>` — trusted raw ML-DSA-65 public key per key id (`base64url:<key>`, unprefixed Base64URL, or `base64:<key>`). The envelope's `keyId` must match a configured entry.
+- `Licensing__TrustedKeysSecretRef` — separate secret-store reference using the same resolver as the envelope. Store a JSON object such as `{"honua-2026-q2":"base64url:<1952-byte-raw-public-key>"}`. The object must contain 1–16 keys, fit within 64 KiB, and use IDs up to 128 characters. IDs must be unique across the secret and inline trust settings, ignoring case. Give the runtime identity read access to both references. An unavailable or invalid configured trust map fails paid startup.
 - `Licensing__AllowAdminUpload` — enables future runtime uploads through the admin API; disabling it does not undo a previously uploaded license.
 - `Licensing__ExpiryWarningDays` — admin warning threshold, clamped to at least 30 days. It cannot disable the required 30/14/7/1-day warning schedule.
 

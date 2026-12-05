@@ -42,6 +42,9 @@ internal sealed class LicenseOptions
     // A secret reference wins over inline content and a file unless an uploaded override exists, and an unresolvable paid license refuses startup.
     public string? LicenseContentSecretRef { get; set; }
 
+    // Separately managed JSON map of key IDs to the same public key format as TrustedKeys.
+    public string? TrustedKeysSecretRef { get; set; }
+
     public Dictionary<string, string> TrustedKeys { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public bool AllowAdminUpload { get; set; }

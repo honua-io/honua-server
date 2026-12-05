@@ -157,6 +157,7 @@ A proposal needs one yes from a person signed in to Console with a live browser 
 | `Licensing__LicenseContent` | unset | Inline signed envelope, used after any uploaded override and resolved secret. |
 | `Licensing__LicenseContentSecretRef` | unset | Secret-store reference to a signed envelope, used after any uploaded override. |
 | `Licensing__TrustedKeys__{keyId}` | — | Trusted raw ML-DSA-65 public key (base64url) per license key id. |
+| `Licensing__TrustedKeysSecretRef` | unset | Separate secret-store reference to a JSON object mapping license key IDs to raw ML-DSA-65 public keys. IDs must be unique across the secret and inline entries. |
 | `Licensing__AllowAdminUpload` | `false` | Allow future admin uploads; turning it off does not undo a persisted upload. |
 | `Licensing__ExpiryWarningDays` | `30` | Days before expiry at which warnings are emitted. |
 
