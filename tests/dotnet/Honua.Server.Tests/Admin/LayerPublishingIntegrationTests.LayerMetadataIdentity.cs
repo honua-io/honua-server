@@ -9,7 +9,7 @@ using Honua.TestKit.Constants;
 namespace Honua.Server.Tests.Admin;
 
 // Layer metadata addresses a layer by its service index and names the storage layer id that
-// tile operations and Exports use where no service is given.
+// tile operations use where no service is given.
 public sealed partial class LayerPublishingIntegrationTests
 {
     [IntegrationTest]

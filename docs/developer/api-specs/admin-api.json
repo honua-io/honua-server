@@ -31888,7 +31888,7 @@
           "storageLayerId": {
             "type": "integer",
             "format": "int32",
-            "description": "Storage layer id: the layer id used where no service is given, as in tile operations and Exports"
+            "description": "Storage layer id: the layer id tile operations use when no service is given"
           },
           "layerName": {
             "type": "string"

@@ -110,7 +110,7 @@ internal sealed class LayerMetadataResponse
 
     public string? ServiceName { get; init; }
 
-    // The storage layer id names this layer where no service is given, as tile operations and Exports do.
+    // The storage layer id names this layer where no service is given, as in tile operations.
     public int? StorageLayerId { get; init; }
 
     public required string LayerName { get; init; }

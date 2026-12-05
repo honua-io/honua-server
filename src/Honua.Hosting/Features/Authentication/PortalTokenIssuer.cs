@@ -402,7 +402,7 @@ internal sealed partial class PortalTokenIssuer(
         List<Claim> claims =
         [
             new(ClaimTypes.Name, record.PrincipalId),
-            new(ClaimTypes.NameIdentifier, record.PrincipalId),
+            new(ClaimTypes.NameIdentifier, Subject(record)),
             new(BindingClaimType, record.ClientType.ToString()),
             .. FederatedIdentityClaims(record.Source),
         ];
@@ -445,6 +445,12 @@ internal sealed partial class PortalTokenIssuer(
     }
 
     // A token exchanged from a federated sign-in keeps its provider, so owner checks qualify it like the original bearer.
+    // A managed-key token owns what the key owns when presented directly, which is keyed by the key's id.
+    private static string Subject(PortalTokenRecord record)
+        => record.Source is { Kind: PortalCredentialSourceKind.ManagedApiKey, Reference: { Length: > 0 } keyId }
+            ? keyId
+            : record.PrincipalId;
+
     // Only a token minted from a managed layer-scoped write key carries grants, and only beside that key's role.
     private static string[]? LayerWriteKeyGrants(PortalTokenRecord record, string[] roles)
         => record.Permissions is { Length: > 0 } grants

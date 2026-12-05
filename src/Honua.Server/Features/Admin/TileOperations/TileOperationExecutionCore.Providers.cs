@@ -31,19 +31,17 @@ internal sealed partial class TileOperationExecutionCore
         var fallback = services.GetRequiredService<ITileProvider>();
         var resolver = new TileFeatureProviderResolver(services.GetService<FeatureProviderQueryRouter>());
         var service = string.IsNullOrWhiteSpace(request.ServiceId) ? null : snapshot.FindService(request.ServiceId);
-        IEnumerable<MetadataV2Layer> publications = service is null
-            ? snapshot.Index.PublicationsById.Values
-            : snapshot.PublicationsForService(service.Metadata.Id);
         var sources = new Dictionary<int, TileSource>();
         foreach (var layerId in layerIds)
         {
             // Job IDs are service-local cache targets, not physical storage handles. Resolve
             // each independently so service-wide seed/warm jobs may span several connections.
-            var candidates = publications
-                .Where(publication => service is null
-                    ? snapshot.ResolveStorageLayerId(publication) == layerId
-                    : PMTilesProxySourceResolver.ServiceLayerId(snapshot, publication) == layerId)
-                .ToArray();
+            var candidates = service is null
+                ? snapshot.Index.PublicationsById.Values
+                    .Where(publication => snapshot.ResolveStorageLayerId(publication) == layerId).ToArray()
+                : PMTilesProxySourceResolver.FindServiceLayer(snapshot, service.Metadata.Id, layerId) is { } addressed
+                    ? new[] { addressed }
+                    : Array.Empty<MetadataV2Layer>();
             if (candidates.Length == 0)
             {
                 if (service is not null ||

@@ -1112,8 +1112,7 @@ internal sealed partial class TileOperationExecutionCore
             var service = snapshot.FindService(request.ServiceId);
             var publication = service is null
                 ? null
-                : snapshot.PublicationsForService(service.Metadata.Id)
-                    .FirstOrDefault(candidate => PMTilesProxySourceResolver.ServiceLayerId(snapshot, candidate) == layerId);
+                : PMTilesProxySourceResolver.FindServiceLayer(snapshot, service.Metadata.Id, layerId);
             return publication is null ? null : snapshot.ResolveResource(publication);
         }
 

@@ -259,6 +259,23 @@ public sealed class PMTilesProxySourceResolverTests
             "3 is no storage layer id, only a parcels layer index");
     }
 
+    [UnitTest]
+    public async Task ResolveForPublish_PublicationWithoutIndex_IsAddressedByStorageIdUnlessAnIndexTakesIt()
+    {
+        var snapshot = await SnapshotAsync(new TestMetadataV2GraphBuilder()
+            .AddResource("res-parcels", "parcels")
+            .AddStorageBinding("binding-parcels", "res-parcels", "features", storageLayerId: 0)
+            .AddResource("res-roads", "roads")
+            .AddStorageBinding("binding-roads", "res-roads", "features", storageLayerId: 5)
+            .AddService("svc-mixed", "mixed")
+            .AddPublication("pub-parcels", "svc-mixed", "res-parcels", layerIndex: 5)
+            .AddPublication("pub-roads", "svc-mixed", "res-roads")
+            .Build());
+
+        PMTilesProxySourceResolver.ResolveForPublish(snapshot, "mixed", 5)!
+            .Publication.Metadata.Id.Should().Be("pub-parcels", "an explicit layer index wins");
+    }
+
     // Parcels: storage layer 0, published at index 3. Roads: storage layer 7, published at index 0.
     private static MetadataV2Graph CrossServiceGraph()
         => new TestMetadataV2GraphBuilder()

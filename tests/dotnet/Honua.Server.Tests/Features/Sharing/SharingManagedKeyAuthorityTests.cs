@@ -110,6 +110,7 @@ public sealed class SharingManagedKeyAuthorityTests : IAsyncLifetime
         Assert.NotNull(validation);
         var principal = validation.Principal;
         Assert.Equal("parcel-editor", principal.Identity?.Name);
+        Assert.Equal(key.Record.Id.ToString("D"), ServiceDataEditorAuthorization.ResolveBareOwnerSubject(principal));
         Assert.False(principal.IsInRole("admin"));
         Assert.True(LayerScopedWriteKey.IsScopedWritePrincipal(principal));
         Assert.True(LayerScopedWriteKey.AllowsWrite(principal, "allowed-service", "1"));
