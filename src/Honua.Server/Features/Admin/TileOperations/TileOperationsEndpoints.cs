@@ -75,6 +75,7 @@ internal static class TileOperationsEndpoints
                 StatusUrl = $"/api/v1/admin/tile-operations/jobs/{jobId}",
                 CancelUrl = $"/api/v1/admin/tile-operations/jobs/{jobId}/cancel"
             };
+            context.Response.Headers.Location = response.StatusUrl;
 
             return TypedResults.Json(
                 response,
@@ -225,6 +226,7 @@ internal static class TileOperationsEndpoints
             RetryJobId = retryJobId,
             StatusUrl = $"/api/v1/admin/tile-operations/jobs/{retryJobId}"
         };
+        context.Response.Headers.Location = response.StatusUrl;
         return Results.Json(
             response,
             TileOperationsJsonContext.Default.TileOperationRetryResponse,

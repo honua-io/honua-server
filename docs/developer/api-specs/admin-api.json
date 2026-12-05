@@ -46355,6 +46355,10 @@
           "lastError": {
             "type": "string",
             "nullable": true
+          },
+          "statusUrl": {
+            "type": "string",
+            "description": "Status resource for this run; it reaches a terminal status with lastError when the run fails."
           }
         }
       },

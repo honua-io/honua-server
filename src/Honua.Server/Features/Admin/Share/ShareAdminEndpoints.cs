@@ -551,8 +551,10 @@ internal static class ShareAdminEndpoints
             activity?.SetTag(HonuaTelemetry.Tags.ShareRunId, run.RunId);
             activity?.SetTag(HonuaTelemetry.Tags.JobId, run.JobRunId);
             HonuaTelemetry.SetSuccess(activity);
+            var accepted = MapRun(run);
+            context.Response.Headers.Location = accepted.StatusUrl;
             return Results.Json(
-                MapRun(run),
+                accepted,
                 ShareAdminJsonContext.Default.ShareExportRunResponse,
                 statusCode: StatusCodes.Status202Accepted);
         }
@@ -1114,7 +1116,8 @@ internal static class ShareAdminEndpoints
             CompletedAt = run.CompletedAt,
             TargetSummary = run.TargetSummary,
             ResultArtifacts = run.ResultArtifacts.ToArray(),
-            LastError = run.LastError
+            LastError = run.LastError,
+            StatusUrl = $"/api/v1/admin/share/exports/{Uri.EscapeDataString(run.ExportId)}/runs/{Uri.EscapeDataString(run.RunId)}"
         };
 
     private static ShareTrafficSummaryResponse MapSummary(ShareTrafficSummary summary)

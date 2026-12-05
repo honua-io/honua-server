@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Routing.Features.Routing.Abstractions;
@@ -92,8 +93,18 @@ internal static partial class NetworkTopologyRebuildAdminEndpoints
 
             var actor = ActorResolver.Resolve(context, ActorResolution.AdminName);
             NetworkTopologyRebuildAdminLog.RebuildSubmitted(logger, id, generation, result.Attempt, actor);
+            var statusUrl = string.Create(
+                CultureInfo.InvariantCulture,
+                $"/api/v1/admin/network-datasets/{Uri.EscapeDataString(id)}/generations/{result.Generation}/rebuild/{result.Attempt}");
+            context.Response.Headers.Location = statusUrl;
             return Results.Json(
-                new NetworkTopologyRebuildSubmissionDto { OperationId = result.OperationId, Generation = result.Generation, Attempt = result.Attempt },
+                new NetworkTopologyRebuildSubmissionDto
+                {
+                    OperationId = result.OperationId,
+                    Generation = result.Generation,
+                    Attempt = result.Attempt,
+                    StatusUrl = statusUrl
+                },
                 NetworkTopologyRebuildAdminJsonContext.Default.NetworkTopologyRebuildSubmissionDto,
                 statusCode: StatusCodes.Status202Accepted);
         }
