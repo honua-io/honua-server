@@ -30,7 +30,8 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
 
     // honua.create_import_table materializes id, geometry, properties, and created_at.
     // A later promotion adds nullable typed columns for source attributes. Publish
-    // lists those columns explicitly so created_at stays unpublished.
+    // lists the key and those columns explicitly: created_at and the properties document,
+    // which still holds attributes a layer hides, stay unpublished.
     private const string ImportTableGeometryColumn = "geometry";
     private const string ImportTablePrimaryKey = "id";
     private const string ImportTablePropertiesColumn = "properties";
@@ -54,7 +55,7 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
 
     private static string[] BuildPublishedImportFields(IReadOnlyList<ImportTypedColumn> typedColumns)
     {
-        var fields = new List<string>(typedColumns.Count + 2) { ImportTablePrimaryKey };
+        var fields = new List<string>(typedColumns.Count + 1) { ImportTablePrimaryKey };
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             ImportTablePrimaryKey,
@@ -68,7 +69,6 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
             }
         }
 
-        fields.Add(ImportTablePropertiesColumn);
         return fields.ToArray();
     }
 
@@ -258,8 +258,8 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
         PublishedLayerSummary publishedLayer;
         try
         {
-            // Pass the physical primary key, each promoted attribute, and the properties
-            // jsonb column. An empty field list would also publish created_at.
+            // Pass the physical primary key and each promoted attribute. An empty field
+            // list would also publish created_at and the properties document.
             var publishRequest = new LayerPublishRequest
             {
                 Schema = resolvedSchema,
