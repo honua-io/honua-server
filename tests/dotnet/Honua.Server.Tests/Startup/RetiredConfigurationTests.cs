@@ -9,7 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Startup;
 
-public sealed class RenamedConfigurationSectionsTests
+public sealed class RetiredConfigurationTests
 {
     [UnitTheory]
     [InlineData("ArcGisRest:Enabled", "false")]
@@ -24,12 +24,27 @@ public sealed class RenamedConfigurationSectionsTests
             .WithMessage("*'ArcGisRest' configuration section was renamed to 'GeoServicesRest'*");
     }
 
-    [UnitTest]
-    public void ThrowIfRetiredSectionPresent_OnlyCurrentSection_Accepts()
+    [UnitTheory]
+    [InlineData("HONUA_OPENTELEMETRY", "false", "*Tracing__Enabled*")]
+    [InlineData("HONUA_OBSERVABILITY", "true", "*Observability__Prometheus__Path*")]
+    public void RegisterInfrastructureServices_RemovedSettingPresent_RefusesToStartAndNamesTheReplacement(
+        string key, string value, string expectedGuidance)
     {
-        var configuration = Configuration(("GeoServicesRest:Enabled", "false"));
+        var configuration = Configuration((key, value));
 
-        var check = () => RenamedConfigurationSections.ThrowIfRetiredSectionPresent(configuration);
+        var register = () => InfrastructureCompositionRoot.RegisterInfrastructureServices(new ServiceCollection(), configuration);
+
+        register.Should().Throw<InvalidOperationException>()
+            .WithMessage($"*'{key}' setting was removed*")
+            .WithMessage(expectedGuidance);
+    }
+
+    [UnitTest]
+    public void ThrowIfRetiredSettingPresent_OnlyCurrentSettings_Accepts()
+    {
+        var configuration = Configuration(("GeoServicesRest:Enabled", "false"), ("Tracing:Enabled", "false"));
+
+        var check = () => RetiredConfiguration.ThrowIfRetiredSettingPresent(configuration);
 
         check.Should().NotThrow();
     }

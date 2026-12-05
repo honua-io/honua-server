@@ -105,10 +105,6 @@ public sealed class ConfigurationDocumentationService
             Description = "Feature flags for enabling/disabling server capabilities",
             Properties =
             [
-                BuildProperty("HONUA_OBSERVABILITY", "HONUA_OBSERVABILITY", "boolean",
-                    "Activates metrics and health endpoints", false, isSensitive: false),
-                BuildProperty("HONUA_OPENTELEMETRY", "HONUA_OPENTELEMETRY", "boolean",
-                    "Controls distributed tracing with OpenTelemetry", false, isSensitive: false),
                 BuildProperty("HONUA_SKIP_MIGRATIONS", "HONUA_SKIP_MIGRATIONS", "boolean",
                     "Skip database migrations on startup", false, isSensitive: false),
                 BuildProperty("HONUA_MIGRATE_ONLY", "HONUA_MIGRATE_ONLY", "boolean",
@@ -919,8 +915,6 @@ public sealed class ConfigurationDocumentationService
         var envVars = new List<EnvironmentVariableInfo>
         {
             // Feature flags
-            new() { Name = "HONUA_OBSERVABILITY", ConfigPath = "Features", Description = "Enable metrics endpoints", Default = "false", Example = "true" },
-            new() { Name = "HONUA_OPENTELEMETRY", ConfigPath = "Features", Description = "Enable distributed tracing", Default = "false", Example = "true" },
             new() { Name = "HONUA_SKIP_MIGRATIONS", ConfigPath = "Features", Description = "Skip database migrations", Default = "false", Example = "true" },
             new() { Name = "HONUA_MIGRATE_ONLY", ConfigPath = "Features", Description = "Apply database migrations and exit without serving", Default = "false", Example = "true" },
             new() { Name = "HONUA_DEV_AUTH", ConfigPath = "Security", Description = "Development auth bypass (Test env only; requires HONUA_DEV_AUTH_ALLOW_BYPASS=true)", Required = false, Example = "true" },
