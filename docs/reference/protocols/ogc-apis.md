@@ -214,7 +214,7 @@ Without `f=`, the highest-quality `Accept` type the record can be served as wins
 The `/edr` surface is Preview in release 2026.1 and requires
 `Capabilities:Experimental:serve.ogc-api-edr:Enabled=true`. Functional CRS, temporal
 selection, output-format, and MULTIPOINT coordinate corrections are deferred to
-release 2026.2.
+release 2027.1.
 
 ## OGC API Styles
 

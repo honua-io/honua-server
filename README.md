@@ -153,7 +153,7 @@ Plus operational surfaces: health probes (`/healthz/live`, `/healthz/ready`), Op
 - **Static maps** — server-rendered map images (Community) for reports, tiles-free embeds and notifications; high-DPI output, large dimensions and rich overlays are **(Pro)**.
 - **Raster configuration** — temporal mosaics **(Pro)** on top of the COG serving above. Cloud-storage provider selection (S3 / Azure Blob) is startup configuration (`HONUA_STORAGE_PROVIDER`), not a licensed gate — paid enforcement for cloud-served rasters happens at request time through COG serving.
 - **Print and export** — server-rendered PDF output **(Pro)** from configurable layout templates **(Pro)**.
-- **3D (not on the 2026.1 path)** — owner decision D0.2 moved 3D wholesale to 2026.2. The scene catalog is **deferred**, OGC 3D Tiles serving to CesiumJS is **experimental**, I3S scene serving is **(Enterprise)** and **experimental**, and BIM and point-cloud ingest are **(Enterprise)** and **experimental**. Treat all of it as preview. See [Publish 3D scenes](docs/guides/publish/publish-3d-scenes.md).
+- **3D (not on the 2026.1 path)** — owner decision D0.2 moved 3D wholesale to 2027.1. The scene catalog is **deferred**, OGC 3D Tiles serving to CesiumJS is **experimental**, I3S scene serving is **(Enterprise)** and **experimental**, and BIM and point-cloud ingest are **(Enterprise)** and **experimental**. Treat all of it as preview. See [Publish 3D scenes](docs/guides/publish/publish-3d-scenes.md).
 
 The admin API (`/api/v1/admin`) manages connections, services, layers, styles, and import jobs; the web admin UI lives in [honua-console](https://github.com/honua-io/honua-console). The admin API is also the substrate for self-managed control-plane workflows: change management and instance lifecycle automation build on it rather than on a third-party GitOps controller.
 
@@ -199,8 +199,7 @@ Generate each value once and keep it; the database password must match the one P
 **Common options:**
 
 ```bash
-HONUA_OBSERVABILITY=true                    # metrics endpoints (health probes are always on)
-HONUA_OPENTELEMETRY=true                    # distributed tracing
+Tracing__Enabled=true                       # distributed tracing (default); exports once OTEL_EXPORTER_OTLP_ENDPOINT is set
 Cors__AllowedOrigins__0="https://app.example.com"
 ```
 
