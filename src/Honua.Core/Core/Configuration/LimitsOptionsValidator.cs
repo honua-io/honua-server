@@ -177,7 +177,7 @@ public sealed class LimitsOptionsValidator : OptionsValidator<LimitsOptions>
             failures.Add("Connections.RequestTimeout must be between 10 seconds and 10 minutes.");
         }
 
-        ValidateSessionTimeouts(limits, failures);
+        failures.AddRange(SessionTimeoutFailures(limits));
 
         if (!string.IsNullOrWhiteSpace(limits.Multiplexing) &&
             !string.Equals(limits.Multiplexing, "auto", StringComparison.OrdinalIgnoreCase) &&
@@ -190,21 +190,20 @@ public sealed class LimitsOptionsValidator : OptionsValidator<LimitsOptions>
 
     // PostgreSQL reads 0 as no timeout and the session settings are sent in whole seconds, so anything under a
     // second would switch the timeout off.
-    public static void ValidateSessionTimeouts(ConnectionLimits limits, List<string> failures)
+    public static IReadOnlyList<string> SessionTimeoutFailures(ConnectionLimits limits)
     {
         ArgumentNullException.ThrowIfNull(limits);
-        ArgumentNullException.ThrowIfNull(failures);
-        ValidateSessionTimeout(limits.StatementTimeout, "Connections.StatementTimeout", failures);
-        ValidateSessionTimeout(limits.LockTimeout, "Connections.LockTimeout", failures);
-        ValidateSessionTimeout(limits.IdleInTransactionTimeout, "Connections.IdleInTransactionTimeout", failures);
-    }
-
-    private static void ValidateSessionTimeout(TimeSpan timeout, string name, List<string> failures)
-    {
-        if (timeout < ConnectionLimits.MinSessionTimeout || timeout > ConnectionLimits.MaxSessionTimeout)
-        {
-            failures.Add($"{name} must be between 00:00:01 and 01:00:00, written as hh:mm:ss; a bare number is read as days.");
-        }
+        return new (TimeSpan Timeout, string Name)[]
+            {
+                (limits.StatementTimeout, "Connections.StatementTimeout"),
+                (limits.LockTimeout, "Connections.LockTimeout"),
+                (limits.IdleInTransactionTimeout, "Connections.IdleInTransactionTimeout"),
+            }
+            .Where(setting => setting.Timeout < ConnectionLimits.MinSessionTimeout
+                || setting.Timeout > ConnectionLimits.MaxSessionTimeout)
+            .Select(setting =>
+                $"{setting.Name} must be between 00:00:01 and 01:00:00, written as hh:mm:ss; a bare number is read as days.")
+            .ToArray();
     }
 
     internal static bool IsValidMimeType(string mimeType)

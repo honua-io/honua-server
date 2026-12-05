@@ -47,11 +47,9 @@ internal sealed class CapabilityManifestOptionsSnapshot
         IJobQueue? jobQueue = null,
         Honua.Core.Features.FileImport.Abstractions.IBackgroundImportRunnerInfo? backgroundImportRunner = null,
         ObjectStoreImportAvailability? objectStoreImport = null,
-        IOperationProposalStore? proposalStore = null,
-        ImportLimits? importLimits = null)
+        IOperationProposalStore? proposalStore = null)
     {
         BackgroundImportRunner = backgroundImportRunner;
-        ImportLimits = importLimits ?? ImportLimits.Default;
         ObjectStoreImport = objectStoreImport;
         ArgumentNullException.ThrowIfNull(limitsOptions);
         ArgumentNullException.ThrowIfNull(streamOptions);
@@ -125,7 +123,9 @@ internal sealed class CapabilityManifestOptionsSnapshot
 
     public LimitsOptions Limits { get; }
 
-    public ImportLimits ImportLimits { get; }
+    public ImportLimits ImportLimits { get; private set; } = ImportLimits.Default;
+
+    internal void ApplyImportLimits(ImportLimits? importLimits) => ImportLimits = importLimits ?? ImportLimits.Default;
 
     public FeatureStreamOptions Streaming { get; }
 

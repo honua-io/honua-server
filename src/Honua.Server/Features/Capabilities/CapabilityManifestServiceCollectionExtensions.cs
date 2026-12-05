@@ -35,6 +35,7 @@ internal static class CapabilityManifestServiceCollectionExtensions
             snapshot.ApplyRuntimeProtocols(
                 configuration,
                 sp.GetService<Microsoft.Extensions.Options.IOptions<Honua.Ai.Protocols.Mcp.McpOptions>>()?.Value);
+            snapshot.ApplyImportLimits(sp.GetService<Honua.Core.Features.Import.Domain.ImportLimits>());
             return snapshot;
         });
         services.AddSingleton<DeploymentCapabilityProfile>();

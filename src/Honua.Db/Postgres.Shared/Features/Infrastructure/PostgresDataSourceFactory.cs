@@ -465,8 +465,7 @@ internal static class PostgresDataSourceFactory
 
     private static void ThrowIfSessionTimeoutsInvalid(ConnectionLimits limits)
     {
-        var failures = new List<string>();
-        LimitsOptionsValidator.ValidateSessionTimeouts(limits, failures);
+        var failures = LimitsOptionsValidator.SessionTimeoutFailures(limits);
         if (failures.Count > 0)
         {
             throw new InvalidOperationException("Invalid limits configuration: " + string.Join(" ", failures));

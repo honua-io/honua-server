@@ -167,6 +167,9 @@ public sealed class CorsConfigurationTests
         corsService.ApplyResult(corsService.EvaluatePolicy(context, policy), context.Response);
 
         Assert.Equal(origin, context.Response.Headers.AccessControlAllowOrigin.ToString());
+        var allowedHeaders = context.Response.Headers.AccessControlAllowHeaders.ToString()
+            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        Assert.All(requestHeaders.Split(','), header => Assert.Contains(header, allowedHeaders, StringComparer.OrdinalIgnoreCase));
     }
 
     [UnitTheory]
@@ -192,6 +195,8 @@ public sealed class CorsConfigurationTests
     [InlineData("https://*.example.com:8443", "false")]
     [InlineData("https://app.*.example.com", "false")]
     [InlineData("https://app.example.com/path", "false")]
+    [InlineData("https://*.example.com?query", "false")]
+    [InlineData("https://*.example.com\\path", "false")]
     public void AddCorsPolicies_UnsupportedAllowedOrigin_RefusesToStart(string allowedOrigin, string allowCredentials)
     {
         var configuration = new ConfigurationBuilder()

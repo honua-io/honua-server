@@ -401,7 +401,7 @@ public static class CorsConfiguration
             hostSuffix = allowedOrigin[2..];
         }
 
-        if (string.IsNullOrWhiteSpace(hostSuffix) || hostSuffix.IndexOfAny(['/', ':', '*']) >= 0)
+        if (Uri.CheckHostName(hostSuffix) != UriHostNameType.Dns)
         {
             return false;
         }
