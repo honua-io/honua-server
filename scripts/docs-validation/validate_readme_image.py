@@ -87,7 +87,9 @@ def run_documented_start(start: StartCommand, anonymous: Path) -> None:
         raise RuntimeError("The README start command failed:\n" + result.stderr[-4000:])
 
 
-def prove_start(start: StartCommand, anonymous: Path, receipt: dict) -> None:
+def prove_start(start: StartCommand, anonymous: Path) -> dict:
+    receipt: dict = {"block": README_START_BLOCK, "passed": False}
+
     def docker(*args: str) -> subprocess.CompletedProcess:
         # An empty client configuration proves the documented image pulls anonymously.
         return subprocess.run(["docker", "--config", str(anonymous), *args], text=True,
@@ -115,6 +117,7 @@ def prove_start(start: StartCommand, anonymous: Path, receipt: dict) -> None:
         # Only this run's containers and network; never prune shared Docker state.
         docker("rm", "-f", "-v", start.server, start.database)
         docker("network", "rm", start.network)
+    return receipt
 
 
 def main() -> int:
@@ -124,16 +127,14 @@ def main() -> int:
     artifacts = ROOT / "artifacts/docs-validation/readme-image"
     artifacts.mkdir(parents=True, exist_ok=True)
     start = StartCommand(readme_start(), uuid.uuid4().hex[:12], free_ports())
-    receipt: dict = {"block": README_START_BLOCK, "passed": False}
     with tempfile.TemporaryDirectory(prefix="readme-image-", dir=artifacts) as directory:
         anonymous = Path(directory) / "anonymous-docker"
         anonymous.mkdir()
-        try:
-            prove_start(start, anonymous, receipt)
-        finally:
-            (artifacts / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+        receipt = prove_start(start, anonymous)
+    (artifacts / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print("README pre-built image start: " + ("passed" if receipt["passed"] else "failed"))
     return 0 if receipt["passed"] else 1
+
 
 if __name__ == "__main__":
     raise SystemExit(main())
