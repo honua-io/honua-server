@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.AnalysisContent.Abstractions;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Services;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Honua.Ai.AnalysisContent;
@@ -27,6 +29,8 @@ internal static class AnalysisContentServiceCollectionExtensions
         services.TryAddSingleton<InMemoryAnalysisContentStore>();
         services.TryAddScoped<IAnalysisContentStore>(sp =>
             sp.GetRequiredService<InMemoryAnalysisContentStore>());
+        services.TryAddScoped(sp => new StorageLayerFeatureReaders(
+            sp.GetRequiredService<IFeatureReader>(), sp.GetService<FeatureProviderQueryRouter>()));
         services.TryAddScoped<AnalysisContentService>();
 
         return services;

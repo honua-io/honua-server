@@ -118,7 +118,7 @@ internal sealed class OgcMapsRenderingHandler
             // pick the wrong (e.g. raster) resource for a colliding StorageLayerId.
             var mapRenderRequest = renderRequest.Value with
             {
-                ResolvedLayers = new[] { CreateResolvedLayer(snapshot, (layerId, resource), context) },
+                ResolvedLayers = new[] { CreateResolvedLayer(snapshot, (layerId, resource, service), context) },
                 TemporalFiltersByResourceId = temporalFilters
             };
 
@@ -377,7 +377,7 @@ internal sealed class OgcMapsRenderingHandler
             // re-resolve each layer through the first-wins storage-layer index.
             var datasetRenderRequest = renderRequest.Value with
             {
-                ResolvedLayers = entries.Select(e => CreateResolvedLayer(snapshot, (e.LayerId, e.Resource), context)).ToArray(),
+                ResolvedLayers = entries.Select(e => CreateResolvedLayer(snapshot, (e.LayerId, e.Resource, e.Service), context)).ToArray(),
                 TemporalFiltersByResourceId = temporalFilters
             };
 
@@ -449,13 +449,13 @@ internal sealed class OgcMapsRenderingHandler
 
     private static ResolvedMapLayer CreateResolvedLayer(
         MetadataV2GraphSnapshot snapshot,
-        (int LayerId, MetadataV2Object Resource) layer,
+        (int LayerId, MetadataV2Object Resource, MetadataV2Service? Service) layer,
         HttpContext? context)
         => new(layer.LayerId, layer.Resource.Metadata.Id)
         {
             Source = OgcMapsResourceResolver.ResolveRenderSource(
                 snapshot,
-                (layer.Resource, layer.LayerId),
+                layer,
                 context is null ? null : TenantScopeHelpers.ResolveRequestTenantId(context))
         };
 
@@ -542,7 +542,7 @@ internal sealed class OgcMapsRenderingHandler
             if (ResourceHasGeometry(resource))
             {
                 return await RenderStyledVectorMapAsync(
-                    CreateResolvedLayer(snapshot, (layerId, resource), context),
+                    CreateResolvedLayer(snapshot, (layerId, resource, service), context),
                     styleId,
                     resource,
                     service,
@@ -557,7 +557,7 @@ internal sealed class OgcMapsRenderingHandler
             // identity so the renderer does not re-resolve the layer first-wins.
             var styledRenderRequest = styledRequest with
             {
-                ResolvedLayers = new[] { CreateResolvedLayer(snapshot, (layerId, resource), context) }
+                ResolvedLayers = new[] { CreateResolvedLayer(snapshot, (layerId, resource, service), context) }
             };
             var result = await _mapRenderer.RenderStyledMapAsync(layerId, styleId, styledRenderRequest, cancellationToken);
             if (result.Data.Length == 0)

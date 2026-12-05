@@ -256,13 +256,15 @@ internal static class OgcMapsResourceResolver
     public static MetadataV2Service? ResolveOgcApiMapsService(MetadataV2GraphSnapshot snapshot, MetadataV2Object resource, string? tenantId = null)
         => EnumerateOgcApiMapsPublications(snapshot, resource, tenantId).Select(static source => source.Service).FirstOrDefault();
 
-    // The publication bound to the requested storage layer, so a layer published from a customer's table is drawn from that table.
+    // The authorized service's publication bound to the requested storage layer, so a layer published from a
+    // customer's table is drawn from that table under the policy that admitted the request.
     public static MetadataV2ServiceLayerTriple? ResolveRenderSource(
         MetadataV2GraphSnapshot snapshot,
-        (MetadataV2Object Resource, int StorageLayerId) layer,
+        (int StorageLayerId, MetadataV2Object Resource, MetadataV2Service? Service) layer,
         string? tenantId)
         => EnumerateOgcApiMapsPublications(snapshot, layer.Resource, tenantId)
-            .Where(source => snapshot.ResolveStorageLayerId(source.Publication, layer.Resource) == layer.StorageLayerId)
+            .Where(source => string.Equals(source.Service.Metadata.Id, layer.Service?.Metadata.Id, StringComparison.Ordinal)
+                && snapshot.ResolveStorageLayerId(source.Publication, layer.Resource) == layer.StorageLayerId)
             .Select(source => (MetadataV2ServiceLayerTriple?)(source with { StorageLayerId = layer.StorageLayerId, Snapshot = snapshot }))
             .FirstOrDefault();
 

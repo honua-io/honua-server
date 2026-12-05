@@ -33,28 +33,20 @@ internal sealed partial class AnalysisContentService(
     IAnalysisContentStore store,
     IMetadataV2GraphProvider metadataV2GraphProvider,
     IQueryProcessor queryProcessor,
-    IFeatureReader featureReader,
+    StorageLayerFeatureReaders layerReaders,
     IGeoprocessingJobService geoprocessingJobService,
     IEnumerable<IExecutionLogStore> logStores,
     TimeProvider timeProvider,
     ILogger<AnalysisContentService> logger,
-    ILayerAccessAuthorizer layerAccessAuthorizer,
-    FeatureProviderQueryRouter? router = null)
+    ILayerAccessAuthorizer layerAccessAuthorizer)
 {
-    // A layer published from a customer's table is read from that table as it is now.
     private async Task<IFeatureReader> ResolveLayerReaderAsync(
         MetadataV2GraphSnapshot? snapshot,
         int layerId,
         CancellationToken cancellationToken)
     {
-        if (router is null)
-        {
-            return featureReader;
-        }
-
         snapshot ??= await metadataV2GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        return await router.ResolveSourceReaderAsync(snapshot, layerId, cancellationToken).ConfigureAwait(false)
-            ?? featureReader;
+        return await layerReaders.ResolveAsync(snapshot, layerId, cancellationToken).ConfigureAwait(false);
     }
 
     private const int DefaultPreviewLimit = 25;

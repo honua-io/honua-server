@@ -51,6 +51,31 @@ public sealed partial class FeatureServerReplicationTests
         body.Should().Contain($"Layer {WebAppFixture.TestLayerId} is published from a table in a connected database");
     }
 
+    [IntegrationTest]
+    [Operation(Operations.GetMetadata)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}")]
+    public async Task Metadata_SourceBackedLayer_DoesNotAdvertiseSync()
+    {
+        await using var fixture = new WebAppFixture().WithTestLicense(Honua.Core.Features.Licensing.Domain.HonuaEdition.Pro);
+        await fixture.InitializeAsync();
+        fixture.UpdateV2ServiceMetadata(WebAppFixture.TestServiceId, capabilities: ["Query", "Create", "Update", "Delete", "Sync"]);
+        var layerPath = $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}?f=json";
+        var servicePath = $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer?f=json";
+        (await ReadMetadataAsync(fixture, layerPath)).GetProperty("capabilities").GetString().Should().Contain("Sync");
+
+        MarkTestLayerSourceBacked(fixture);
+
+        (await ReadMetadataAsync(fixture, layerPath)).GetProperty("capabilities").GetString().Should().NotContain("Sync");
+        (await ReadMetadataAsync(fixture, servicePath)).GetProperty("syncEnabled").GetBoolean().Should().BeFalse();
+    }
+
+    private static async Task<JsonElement> ReadMetadataAsync(WebAppFixture fixture, string path)
+    {
+        using var response = await fixture.Client.GetAsync(path);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        return JsonElement.Parse(await response.Content.ReadAsStringAsync());
+    }
+
     private static void MarkTestLayerSourceBacked(WebAppFixture fixture)
     {
         var snapshot = fixture.GetCurrentV2GraphSnapshot();

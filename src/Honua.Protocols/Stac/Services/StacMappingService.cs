@@ -187,28 +187,7 @@ internal sealed class StacMappingService
             });
         }
 
-        var sourceReader = context.Http is null
-            ? null
-            : await LayerFeatureReaders.ResolveSourceAsync(
-                context.Http.RequestServices,
-                new MetadataV2ServiceLayerTriple(resolved.Service, publication, resource).BoundTo(resolved.Snapshot),
-                cancellationToken).ConfigureAwait(false);
-        var extent = await BuildStacExtentV2Async(
-            resource,
-            resolved.StorageLayerId,
-            sourceReader ?? context.FeatureReader,
-            context.CoordinateTransformService,
-            cancellationToken).ConfigureAwait(false);
-        if (sourceReader is not null && resolved.StorageLayerId is int sourceLayerId)
-        {
-            // A live extent changes with the table and is filtered by the caller's row access, so no shared cache keeps it.
-            context.Http!.Response.Headers.CacheControl = "no-store";
-            extent = extent with
-            {
-                Spatial = await ReadSourceSpatialExtentAsync(resource, sourceLayerId, sourceReader, cancellationToken)
-                    .ConfigureAwait(false)
-            };
-        }
+        var extent = await BuildCollectionExtentAsync(resolved, context, cancellationToken).ConfigureAwait(false);
 
         var collection = new StacCollection
         {
@@ -601,11 +580,41 @@ internal sealed class StacMappingService
            attributeName.Equals("stac_id", StringComparison.OrdinalIgnoreCase) ||
            attributeName.Equals("item_id", StringComparison.OrdinalIgnoreCase);
 
+    private static async Task<StacExtent> BuildCollectionExtentAsync(
+        StacV2Lookups.ResolvedStacPublication resolved,
+        CollectionMappingContext context,
+        CancellationToken cancellationToken)
+    {
+        var sourceReader = context.Http is null
+            ? null
+            : await LayerFeatureReaders.ResolveSourceAsync(
+                context.Http.RequestServices,
+                new MetadataV2ServiceLayerTriple(resolved.Service, resolved.Publication, resolved.Resource).BoundTo(resolved.Snapshot),
+                cancellationToken).ConfigureAwait(false);
+        var extent = await BuildStacExtentV2Async(
+            resolved.Resource,
+            resolved.StorageLayerId,
+            sourceReader ?? context.FeatureReader,
+            context.CoordinateTransformService,
+            cancellationToken).ConfigureAwait(false);
+        if (sourceReader is null || resolved.StorageLayerId is not int sourceLayerId)
+        {
+            return extent;
+        }
+
+        // A live extent changes with the table and is filtered by the caller's row access, so no shared cache keeps it.
+        context.Http!.Response.Headers.CacheControl = "no-store";
+        return extent with
+        {
+            Spatial = await ReadSourceSpatialExtentAsync(resolved.Resource, (sourceReader, sourceLayerId), cancellationToken)
+                .ConfigureAwait(false)
+        };
+    }
+
     // A source-backed layer's bounds come from its table as it is now; an empty table has the whole-world extent.
     private static async Task<StacSpatialExtent> ReadSourceSpatialExtentAsync(
         MetadataV2Object resource,
-        int storageLayerId,
-        IFeatureReader sourceReader,
+        (IFeatureReader Reader, int StorageLayerId) source,
         CancellationToken cancellationToken)
     {
         var query = new FeatureQuery
@@ -613,7 +622,7 @@ internal sealed class StacMappingService
             SpatialReferenceSrid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid,
             OutputSrid = SpatialReference.WGS84.Wkid
         };
-        var bounds = await sourceReader.GetExtentAsync(storageLayerId, query, cancellationToken).ConfigureAwait(false)
+        var bounds = await source.Reader.GetExtentAsync(source.StorageLayerId, query, cancellationToken).ConfigureAwait(false)
             is { } extent
             ? ImmutableArray.Create(extent.MinX, extent.MinY, extent.MaxX, extent.MaxY)
             : ImmutableArray.Create(-180.0, -90.0, 180.0, 90.0);

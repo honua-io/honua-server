@@ -75,14 +75,7 @@ internal static class TileJsonEndpoints
         var minZoom = Math.Max(0, tileLimits.MinTileZoom);
         var maxZoom = Math.Max(minZoom, tileLimits.MaxTileZoom);
 
-        var layerReader = await LayerFeatureReaders.ResolveSourceAsync(
-            context.RequestServices, layerValidation.ToServiceLayer(), cancellationToken).ConfigureAwait(false);
-        if (layerReader is not null)
-        {
-            // A live extent changes with the table and is filtered by the caller's row access, so no shared cache keeps it.
-            context.Response.Headers.CacheControl = "no-store";
-        }
-
+        var layerReader = await ResolveSourceReaderAsync(context, layerValidation.ToServiceLayer(), cancellationToken);
         var extent = layerReader is null
             ? await ResolveExtentAsync(resource, extentLayerId, featureReader, cancellationToken)
             : await layerReader.GetExtentAsync(extentLayerId, CreateExtentQuery(resource), cancellationToken);
@@ -167,6 +160,21 @@ internal static class TileJsonEndpoints
         }
 
         return null;
+    }
+
+    // A live extent changes with the table and is filtered by the caller's row access, so no shared cache keeps it.
+    private static async Task<IFeatureReader?> ResolveSourceReaderAsync(
+        HttpContext context,
+        MetadataV2ServiceLayerTriple? layer,
+        CancellationToken cancellationToken)
+    {
+        var reader = await LayerFeatureReaders.ResolveSourceAsync(context.RequestServices, layer, cancellationToken).ConfigureAwait(false);
+        if (reader is not null)
+        {
+            context.Response.Headers.CacheControl = "no-store";
+        }
+
+        return reader;
     }
 
     private static FeatureQuery CreateExtentQuery(MetadataV2Object resource)

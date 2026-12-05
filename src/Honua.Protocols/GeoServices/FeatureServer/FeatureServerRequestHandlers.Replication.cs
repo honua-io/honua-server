@@ -2252,8 +2252,7 @@ internal static partial class FeatureServerEndpoints
                     var publicLayerId = publication.LayerIndex ?? storageLayerId.Value;
                     return new ReplicaLayerV2(publicLayerId, storageLayerId.Value, publication, resource)
                     {
-                        IsServerManaged = snapshot.ResolveStorageBinding(publication) is not { } binding
-                            || FeatureStorageMapping.IsServerManagedTable(resource, binding)
+                        IsServerManaged = TracksChangesForSync(snapshot, (publication, resource))
                     };
                 })
                 .Where(layer => layer is not null)
