@@ -137,23 +137,13 @@ public sealed class DatabasePreflightTransientClassificationTests
 
     [UnitTest]
     [Operation(Operations.HealthCheck)]
-    public async Task CheckWithBoundedRetry_WhenStillTransient_StopsAfterTwoRetries()
+    public async Task CheckWithBoundedRetry_WhenStillBusy_StopsAfterTwoRetries()
     {
-        var checker = Substitute.For<IDatabaseCompatibilityChecker>();
-        checker.CheckCompatibilityAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns(DatabaseCompatibilityResult.Unavailable(SlotsExhaustedClass));
+        var checker = Checker(DatabaseCompatibilityResult.Unavailable(SlotsExhaustedClass));
         var delays = new List<TimeSpan>();
 
         var result = await StartupDatabasePreflight.CheckWithBoundedRetryAsync(
-            checker,
-            "Host=unused",
-            StartupDatabasePreflight.TransientRetryDelays,
-            (delay, _) =>
-            {
-                delays.Add(delay);
-                return Task.CompletedTask;
-            },
-            CancellationToken.None);
+            Check(checker), Retry(delays, TimeSpan.FromSeconds(60)), CancellationToken.None);
 
         result.IsTransientFailure.Should().BeTrue();
         await checker.Received(3).CheckCompatibilityAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
@@ -168,10 +158,10 @@ public sealed class DatabasePreflightTransientClassificationTests
         checker.CheckCompatibilityAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(
                 DatabaseCompatibilityResult.Unavailable(SlotsExhaustedClass),
-                DatabaseCompatibilityResult.Compatible("PostgreSQL 15.17", "3.4.6", null, ["postgis"]));
+                Compatible());
 
         var result = await StartupDatabasePreflight.CheckWithBoundedRetryAsync(
-            checker, "Host=unused", StartupDatabasePreflight.TransientRetryDelays, (_, _) => Task.CompletedTask, CancellationToken.None);
+            Check(checker), Retry([], TimeSpan.Zero), CancellationToken.None);
 
         result.IsCompatible.Should().BeTrue();
         await checker.Received(2).CheckCompatibilityAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
@@ -181,17 +171,103 @@ public sealed class DatabasePreflightTransientClassificationTests
     [Operation(Operations.HealthCheck)]
     public async Task CheckWithBoundedRetry_WhenIncompatible_DoesNotRetry()
     {
-        var checker = Substitute.For<IDatabaseCompatibilityChecker>();
-        checker.CheckCompatibilityAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns(DatabaseCompatibilityResult.Incompatible("PostGIS extension is not installed."));
+        var checker = Checker(DatabaseCompatibilityResult.Incompatible("PostGIS extension is not installed."));
 
         var result = await StartupDatabasePreflight.CheckWithBoundedRetryAsync(
-            checker, "Host=unused", StartupDatabasePreflight.TransientRetryDelays, (_, _) => Task.CompletedTask, CancellationToken.None);
+            Check(checker), Retry([], TimeSpan.FromSeconds(60)), CancellationToken.None);
 
         result.IsCompatible.Should().BeFalse();
         result.IsTransientFailure.Should().BeFalse();
         await checker.Received(1).CheckCompatibilityAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
+
+    [UnitTest]
+    [Operation(Operations.HealthCheck)]
+    public async Task CheckWithBoundedRetry_WhenDatabaseStillRefusing_WaitsWithBackoffUpToTheStartingWait()
+    {
+        var checker = Checker(Refused());
+        var delays = new List<TimeSpan>();
+
+        var result = await StartupDatabasePreflight.CheckWithBoundedRetryAsync(
+            Check(checker), Retry(delays, TimeSpan.FromSeconds(60)), CancellationToken.None);
+
+        result.CauseClass.Should().Be(DatabasePreflightCauseClasses.ConnectionRefused);
+        delays.Should().StartWith([TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2)]);
+        delays.Should().OnlyContain(delay => delay <= StartupPreflightRetry.DatabaseStartingMaxDelay);
+        delays.Aggregate(TimeSpan.Zero, (total, delay) => total + delay).Should().Be(TimeSpan.FromSeconds(60));
+    }
+
+    [UnitTest]
+    [Operation(Operations.HealthCheck)]
+    public async Task CheckWithBoundedRetry_WhenDatabaseFinishesStarting_ReturnsCompatibleAndLogsEachAttempt()
+    {
+        var starting = DatabaseCompatibilityResult.Unavailable(
+            "SQLSTATE 57P03 (class 57)", BuildPostgresException("57P03"));
+        var checker = Substitute.For<IDatabaseCompatibilityChecker>();
+        checker.CheckCompatibilityAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Refused(), Refused(), starting, Compatible());
+        var attempts = new List<StartupPreflightAttempt>();
+
+        var result = await StartupDatabasePreflight.CheckWithBoundedRetryAsync(
+            Check(checker),
+            Retry([], TimeSpan.FromSeconds(60)) with { OnRetry = attempts.Add },
+            CancellationToken.None);
+
+        result.IsCompatible.Should().BeTrue();
+        attempts.Select(attempt => attempt.Attempt).Should().Equal(1, 2, 3);
+        attempts[2].Cause.Should().Contain("57P03");
+    }
+
+    [UnitTest]
+    [Operation(Operations.HealthCheck)]
+    public async Task CheckWithBoundedRetry_WhenStartingWaitIsZero_FailsWithoutWaiting()
+    {
+        var checker = Checker(Refused());
+        var delays = new List<TimeSpan>();
+
+        var result = await StartupDatabasePreflight.CheckWithBoundedRetryAsync(
+            Check(checker), Retry(delays, TimeSpan.Zero), CancellationToken.None);
+
+        result.IsTransientFailure.Should().BeTrue();
+        delays.Should().BeEmpty();
+        await checker.Received(1).CheckCompatibilityAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    [Operation(Operations.HealthCheck)]
+    public async Task CheckWithBoundedRetry_WhenAuthenticationFails_DoesNotWait()
+    {
+        var checker = Checker(DatabaseCompatibilityResult.Incompatible("password authentication failed"));
+
+        await StartupDatabasePreflight.CheckWithBoundedRetryAsync(
+            Check(checker), Retry([], TimeSpan.FromSeconds(60)), CancellationToken.None);
+
+        await checker.Received(1).CheckCompatibilityAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    private static IDatabaseCompatibilityChecker Checker(DatabaseCompatibilityResult result)
+    {
+        var checker = Substitute.For<IDatabaseCompatibilityChecker>();
+        checker.CheckCompatibilityAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(result);
+        return checker;
+    }
+
+    private static Func<CancellationToken, Task<DatabaseCompatibilityResult>> Check(IDatabaseCompatibilityChecker checker)
+        => token => checker.CheckCompatibilityAsync("Host=unused", token);
+
+    private static StartupPreflightRetry Retry(List<TimeSpan> delays, TimeSpan databaseStartingWait)
+        => new(StartupDatabasePreflight.TransientRetryDelays, databaseStartingWait, (delay, _) =>
+        {
+            delays.Add(delay);
+            return Task.CompletedTask;
+        });
+
+    private static DatabaseCompatibilityResult Refused()
+        => DatabaseCompatibilityResult.Unavailable(
+            "socket error (ConnectionRefused)", causeClass: DatabasePreflightCauseClasses.ConnectionRefused);
+
+    private static DatabaseCompatibilityResult Compatible()
+        => DatabaseCompatibilityResult.Compatible("PostgreSQL 15.17", "3.4.6", null, ["postgis"]);
 
     [UnitTheory]
     [Operation(Operations.HealthCheck)]
