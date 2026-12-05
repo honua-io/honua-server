@@ -10,8 +10,8 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Security;
-using Honua.Server.Features.ControlPlane.ComposeExecutor;
 using Honua.Server.Features.Infrastructure.Configuration;
 using Honua.Server.Features.Infrastructure.SecurityState;
 using Honua.Server.Features.Operations;
@@ -161,7 +161,8 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
         services.AddSingleton(_ => new ManagedConnectionEncryptionService(keys.Connections));
         services.AddSingleton<PostgresConfigurationDocuments>();
         services.AddSingleton<PostgresOperationSecretStore>();
-        services.AddSingleton<PostgresSecurityTokenStore>();
+        services.AddSingleton<ISecurityTokenStore, PostgresSecurityTokenStore>();
+        services.AddSingleton<PortalOAuthStore>();
         return services.BuildServiceProvider();
     }
 
@@ -170,7 +171,7 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
         var sample = new RestoreSample(suffix, Guid.NewGuid());
         await WriteSavedConnectionAsync(services, sample);
         await WriteExecutionJobAsync(services.GetRequiredService<PostgresExecutionJobStore>(), sample);
-        await WriteCredentialsAsync(services.GetRequiredService<PostgresSecurityTokenStore>(), suffix);
+        await WriteCredentialsAsync(services, suffix);
 
         var documents = services.GetRequiredService<PostgresConfigurationDocuments>();
         (await documents.WriteAsync(_configuration, new(suffix, 0, sample.ConfigValue), CancellationToken.None))
@@ -258,18 +259,21 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
         }
     }
 
-    private static async Task WriteCredentialsAsync(PostgresSecurityTokenStore store, string suffix)
+    private static async Task WriteCredentialsAsync(IServiceProvider services, string suffix)
     {
-        foreach (var kind in _bearerKinds.Append(SecurityTokenKind.PortalPrincipalRevocation))
+        var store = services.GetRequiredService<ISecurityTokenStore>();
+        foreach (var kind in _bearerKinds)
         {
             await store.StoreAsync(new SecurityTokenKey(kind, suffix), "restore-credential"u8.ToArray(),
                 TimeSpan.FromHours(1), CancellationToken.None);
         }
+
+        await services.GetRequiredService<PortalOAuthStore>().RevokePrincipalAsync(suffix, CancellationToken.None);
     }
 
     private static async Task VerifyRestoredCredentialsAsync(IServiceProvider services, RestoreSample[] samples)
     {
-        var store = services.GetRequiredService<PostgresSecurityTokenStore>();
+        var store = services.GetRequiredService<ISecurityTokenStore>();
         var handles = samples
             .SelectMany(static sample => _bearerKinds.Select(kind => new SecurityTokenKey(kind, sample.Suffix)))
             .ToArray();
@@ -287,13 +291,15 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
             (await store.FindAsync(handle, CancellationToken.None)).Should().BeNull();
         }
 
+        var portal = services.GetRequiredService<PortalOAuthStore>();
         foreach (var sample in samples)
         {
-            await AssertCredentialPresentAsync(store, new SecurityTokenKey(SecurityTokenKind.PortalPrincipalRevocation, sample.Suffix));
+            (await portal.IsPrincipalRefreshRevokedAsync(sample.Suffix, DateTimeOffset.UnixEpoch, CancellationToken.None))
+                .Should().BeTrue();
         }
     }
 
-    private static async Task AssertCredentialPresentAsync(PostgresSecurityTokenStore store, SecurityTokenKey key)
+    private static async Task AssertCredentialPresentAsync(ISecurityTokenStore store, SecurityTokenKey key)
     {
         var restored = await store.FindAsync(key, CancellationToken.None);
         restored.Should().NotBeNull();
