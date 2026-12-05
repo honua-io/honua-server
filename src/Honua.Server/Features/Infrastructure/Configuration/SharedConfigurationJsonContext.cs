@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json.Serialization;
+using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Identity.Domain;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.RateLimiting.Domain;
@@ -15,6 +16,7 @@ namespace Honua.Server.Features.Infrastructure.Configuration;
 [JsonSerializable(typeof(RateLimitPolicy))]
 [JsonSerializable(typeof(ClientCertificateTrustProfile))]
 [JsonSerializable(typeof(ConfiguredTrustManifest))]
+[JsonSerializable(typeof(RuntimeCorsSettings))]
 internal sealed partial class SharedConfigurationJsonContext : JsonSerializerContext;
 
 // Records which trust profiles and mappings were imported from configuration, so removing them from configuration revokes them.
