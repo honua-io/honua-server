@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.Import.Abstractions;
@@ -10,12 +11,12 @@ using Microsoft.Extensions.Logging;
 
 namespace Honua.Core.Features.Import.Reports;
 
-// Saves a report for every import that reaches the import service, whichever surface started it (upload, URL,
-// object storage, synchronous or background) and however it ends. The report never changes the import: if
-// the report store is unavailable the import runs without one.
+// Saves a report, and an audit record of how it ended, for every import that reaches the import service, whichever
+// surface started it (upload, URL, object storage, synchronous or background) and however it ends. Neither changes
+// the import: if the report store is unavailable the import runs without one.
 internal sealed partial class ReportingFileImportService(
     IFileImportService inner,
-    IImportReportStore store,
+    ImportRecordStores stores,
     ILogger<ReportingFileImportService> logger) : IFileImportService
 {
     private const string UnexpectedFailureMessage = "The import failed before it finished.";
@@ -24,7 +25,8 @@ internal sealed partial class ReportingFileImportService(
     // services are registered in. Without a report store (no system database) imports run unreported.
     public static IFileImportService Decorate(IServiceProvider provider, IFileImportService importService)
         => provider.GetService<IImportReportStore>() is { } store
-            ? new ReportingFileImportService(importService, store, provider.GetRequiredService<ILogger<ReportingFileImportService>>())
+            ? new ReportingFileImportService(importService, new ImportRecordStores(store, provider.GetService<IAuditLog>()),
+                provider.GetRequiredService<ILogger<ReportingFileImportService>>())
             : importService;
 
     public ImportLimits Limits => inner.Limits;
@@ -51,7 +53,7 @@ internal sealed partial class ReportingFileImportService(
             return await inner.ImportFileAsync(request, progress, cancellationToken).ConfigureAwait(false);
         }
 
-        var recorder = new ImportReportRecorder(store, report.ReportId, logger);
+        var recorder = new ImportReportRecorder(stores.Reports, report.ReportId, logger);
         var reported = request with { ReportId = report.ReportId, RowRecorder = recorder };
         ImportResult result;
         try
@@ -60,12 +62,12 @@ internal sealed partial class ReportingFileImportService(
         }
         catch (OperationCanceledException)
         {
-            await FinishAsync(recorder, report with { Outcome = ImportReportOutcomes.Cancelled }).ConfigureAwait(false);
+            await FinishAsync(request, recorder, report with { Outcome = ImportReportOutcomes.Cancelled }).ConfigureAwait(false);
             throw;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            await FinishAsync(recorder, report with
+            await FinishAsync(request, recorder, report with
             {
                 Outcome = ImportReportOutcomes.Failed,
                 ErrorMessage = UnexpectedFailureMessage,
@@ -73,7 +75,7 @@ internal sealed partial class ReportingFileImportService(
             throw;
         }
 
-        await FinishAsync(recorder, Completed(report, result)).ConfigureAwait(false);
+        await FinishAsync(request, recorder, Completed(report, result)).ConfigureAwait(false);
         return result with { ReportUrl = ImportReportRoutes.Report(report.ReportId) };
     }
 
@@ -108,7 +110,7 @@ internal sealed partial class ReportingFileImportService(
     {
         try
         {
-            await store.BeginAsync(report, CancellationToken.None).ConfigureAwait(false);
+            await stores.Reports.BeginAsync(report, CancellationToken.None).ConfigureAwait(false);
             return true;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -118,23 +120,46 @@ internal sealed partial class ReportingFileImportService(
         }
     }
 
-    private async Task FinishAsync(ImportReportRecorder recorder, ImportReport report)
+    private async Task FinishAsync(ImportRequest request, ImportReportRecorder recorder, ImportReport report)
     {
+        var finished = report with { FinishedAt = TimeProvider.System.GetUtcNow() };
         try
         {
             await recorder.FlushAsync(CancellationToken.None).ConfigureAwait(false);
-            var finished = recorder.ApplyTo(report) with { FinishedAt = TimeProvider.System.GetUtcNow() };
-            if (finished.Outcome == ImportReportOutcomes.Succeeded && (finished.RowsRejected > 0 || finished.RowsRepaired > 0))
-            {
-                finished = finished with { Outcome = ImportReportOutcomes.SucceededWithIssues };
-            }
-
-            finished = finished with { RowsRead = finished.RowsRead ?? ReadFromCounts(finished) };
-            await store.CompleteAsync(finished, CancellationToken.None).ConfigureAwait(false);
+            finished = Tally(recorder.ApplyTo(finished));
+            await stores.Reports.CompleteAsync(finished, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             Log.ReportUnavailable(logger, exception, report.ReportId);
+        }
+
+        await RecordAuditAsync(request, finished).ConfigureAwait(false);
+    }
+
+    private static ImportReport Tally(ImportReport report)
+    {
+        var finished = report.Outcome == ImportReportOutcomes.Succeeded && (report.RowsRejected > 0 || report.RowsRepaired > 0)
+            ? report with { Outcome = ImportReportOutcomes.SucceededWithIssues }
+            : report;
+        return finished with { RowsRead = finished.RowsRead ?? ReadFromCounts(finished) };
+    }
+
+    private async Task RecordAuditAsync(ImportRequest request, ImportReport finished)
+    {
+        if (stores.Audit is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await stores.Audit.RecordAsync(ImportAuditRecord.Finished(request, finished), CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            Log.AuditUnavailable(logger, exception, finished.ReportId);
         }
     }
 
@@ -145,5 +170,11 @@ internal sealed partial class ReportingFileImportService(
     {
         [LoggerMessage(Level = LogLevel.Warning, Message = "Import report {ReportId} could not be saved; the import is unaffected")]
         public static partial void ReportUnavailable(ILogger logger, Exception exception, string reportId);
+
+        [LoggerMessage(Level = LogLevel.Warning, Message = "The audit record for import {ReportId} could not be saved; the import is unaffected")]
+        public static partial void AuditUnavailable(ILogger logger, Exception exception, string reportId);
     }
 }
+
+// Where an import's outcome is kept: the import report and, when audit logging is configured, the audit log.
+internal sealed record ImportRecordStores(IImportReportStore Reports, IAuditLog? Audit);

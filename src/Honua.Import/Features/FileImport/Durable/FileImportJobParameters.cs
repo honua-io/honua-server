@@ -31,6 +31,8 @@ internal static class FileImportJobParameters
     public const string AuditId = "import.audit_id";
     public const string ProposalId = "import.proposal_id";
     public const string RequestedBy = "import.requested_by";
+    public const string RequestedByName = "import.requested_by_name";
+    public const string RequestedBySubject = "import.requested_by_subject";
 
     public const string ObjectStoreUri = "import.object_store_uri";
 
@@ -99,6 +101,8 @@ internal static class FileImportJobParameters
         AddIfPresent(parameters, AuditId, request.AuditId);
         AddIfPresent(parameters, ProposalId, request.ProposalId);
         AddIfPresent(parameters, RequestedBy, request.RequestedBy);
+        AddIfPresent(parameters, RequestedByName, request.RequestedByName);
+        AddIfPresent(parameters, RequestedBySubject, request.RequestedBySubject);
         return parameters;
     }
 
@@ -184,6 +188,8 @@ internal static class FileImportJobParameters
             AuditId = Get(parameters, AuditId),
             ProposalId = Get(parameters, ProposalId),
             RequestedBy = Get(parameters, RequestedBy),
+            RequestedByName = Get(parameters, RequestedByName),
+            RequestedBySubject = Get(parameters, RequestedBySubject),
         };
         return true;
     }

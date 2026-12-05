@@ -102,6 +102,11 @@ public sealed record ImportRequest
 
     public string? RequestedBy { get; init; }
 
+    // The requester as a person reads it (display name) and as the identity provider issued it (subject).
+    public string? RequestedByName { get; init; }
+
+    public string? RequestedBySubject { get; init; }
+
     public ImportReportRecorder? RowRecorder { get; init; }
 
     public ImportLoadMode EffectiveLoadMode =>

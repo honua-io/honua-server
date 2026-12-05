@@ -110,6 +110,8 @@ internal static class HttpAuditEventFactory
             AddHeader(details, context, "proposalId", "X-Honua-Proposal-Id");
         }
 
+        AddIfPresent(details, AuditEvent.ActorNameDetail, AuditActorIdentity.DisplayName(context.User));
+        AddIfPresent(details, AuditEvent.ActorSubjectDetail, AuditActorIdentity.Subject(context.User));
         AddExtraDetails(details, context);
         return details.ToJsonString();
     }
@@ -155,6 +157,14 @@ internal static class HttpAuditEventFactory
         }
 
         return true;
+    }
+
+    private static void AddIfPresent(JsonObject details, string propertyName, string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            details[propertyName] = value.Length > MaxExtraDetailValueLength ? value[..MaxExtraDetailValueLength] : value;
+        }
     }
 
     private static void AddHeader(JsonObject details, HttpContext context, string propertyName, string headerName)

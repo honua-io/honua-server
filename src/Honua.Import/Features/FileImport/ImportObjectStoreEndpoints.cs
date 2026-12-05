@@ -135,11 +135,10 @@ internal static partial class ImportEndpoints
             return;
         }
 
-        var importRequest = admission.Request! with
+        var importRequest = ImportRequester.Attach(context, admission.Request! with
         {
             TenantId = context.RequestServices.GetService<ITenantContext>()?.TenantId,
-            RequestedBy = CanonicalSecurityActor.Resolve(context.User)?.ActorId
-        };
+        });
         try
         {
             if (admission.Background)
