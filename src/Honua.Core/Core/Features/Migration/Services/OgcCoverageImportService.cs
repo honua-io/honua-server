@@ -3,6 +3,7 @@
 
 using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text;
 using Honua.Core.Features.Import.Abstractions;
@@ -365,7 +366,8 @@ public sealed partial class OgcCoverageImportService
                     ByteCount = byteCount,
                     TargetLayerId = layerId,
                     Warnings = importResult.Warnings.Concat(warnings).ToArray(),
-                    ErrorMessage = importResult.ErrorMessage
+                    ErrorMessage = importResult.ErrorMessage,
+                    FailureKind = OgcCoverageFailureKinds.Data
                 };
             }
 
@@ -389,9 +391,10 @@ public sealed partial class OgcCoverageImportService
         {
             throw;
         }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException)
+        catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or IOException or InvalidDataException)
         {
             Log.CoverageDownloadFailed(_logger, sourceCoverageId, ex);
+            var (failureKind, message) = DescribeDownloadFailure(ex, request.TimeoutSeconds);
             return new OgcCoverageImportRecord
             {
                 SourceCoverageId = sourceCoverageId,
@@ -402,7 +405,9 @@ public sealed partial class OgcCoverageImportService
                 DeclaredCrs = declaredCrs,
                 DeclaredBands = declaredBands,
                 TargetLayerId = layerId,
-                ErrorMessage = "Failed to download or import coverage."
+                Warnings = [.. warnings],
+                ErrorMessage = message,
+                FailureKind = failureKind
             };
         }
         finally
@@ -413,6 +418,18 @@ public sealed partial class OgcCoverageImportService
             }
         }
     }
+
+    private static (string FailureKind, string Message) DescribeDownloadFailure(Exception exception, int timeoutSeconds)
+        => exception switch
+        {
+            OperationCanceledException => (OgcCoverageFailureKinds.SourceTimeout, string.Create(CultureInfo.InvariantCulture,
+                $"The source service did not answer within {Math.Max(1, timeoutSeconds)} seconds.")),
+            HttpRequestException { StatusCode: { } status } => (OgcCoverageFailureKinds.SourceUnavailable, string.Create(CultureInfo.InvariantCulture,
+                $"The source service answered HTTP {(int)status} ({status}).")),
+            HttpRequestException or IOException => (OgcCoverageFailureKinds.SourceUnavailable,
+                "The source service could not be reached or closed the connection."),
+            _ => (OgcCoverageFailureKinds.Data, "The downloaded coverage could not be imported."),
+        };
 
     private static async Task<string> StageGeoTiffAsync(
         HttpResponseMessage response,

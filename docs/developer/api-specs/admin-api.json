@@ -38917,6 +38917,21 @@
             "items": {
               "type": "string"
             }
+          },
+          "errorMessage": {
+            "type": "string",
+            "nullable": true,
+            "description": "Why the coverage failed, naming the source HTTP status when there is one."
+          },
+          "failureKind": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "source_unavailable",
+              "source_timeout",
+              "data"
+            ],
+            "description": "For a failed coverage: the source service was unreachable or answered an error status, timed out, or the downloaded data could not be imported."
           }
         }
       },
