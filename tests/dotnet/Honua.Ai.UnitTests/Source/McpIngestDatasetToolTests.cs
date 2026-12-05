@@ -458,23 +458,34 @@ public sealed class McpIngestDatasetToolTests
         await importService.DidNotReceive().ImportFileAsync(Arg.Any<ImportRequest>(), Arg.Any<CancellationToken>());
     }
 
-    [UnitTest]
+    [UnitTheory]
+    [InlineData("", ImportLoadMode.CreateOnly, "createOnly")]
+    [InlineData(",\"loadMode\":\"append\"", ImportLoadMode.Append, "append")]
+    [InlineData(",\"loadMode\":\"replace\"", ImportLoadMode.Replace, "replace")]
     [Operation(Operations.Create)]
     [Endpoint("POST /mcp tools/call honua_ingest_dataset")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
-    public async Task ToolsCall_HumanIngest_KeepsReplacingTheDataset()
+    public async Task ToolsCall_HumanIngest_ChangesAnExistingTableOnlyWhenTheLoadModeSaysSo(
+        string loadModeArgument, ImportLoadMode expected, string reportedMode)
     {
         var importService = Substitute.For<IFileImportService>();
         ImportRequest? captured = null;
+        var targetExisted = expected != ImportLoadMode.CreateOnly;
         importService.ImportFileAsync(Arg.Do<ImportRequest>(r => captured = r), Arg.Any<CancellationToken>())
-            .Returns(ImportResult.CreateFailure("landmarks", SupportedFileFormat.GeoJson, "No features found in file"));
+            .Returns(ImportResult.CreateSuccess("landmarks", SupportedFileFormat.GeoJson, 1) with
+            {
+                TargetChange = new ImportTargetChange { LoadMode = expected, TargetExisted = targetExisted, RowsBefore = 5, RowsAfter = 6 },
+            });
 
-        var response = await DispatchAsync(
+        var structured = AssertToolSucceeded(await DispatchAsync(
             BuildServices(importService),
-            $$"""{"format":"geojson","data":{{JsonSerializer.Serialize(GeoJsonData)}},"datasetName":"landmarks"}""");
+            $$"""{"format":"geojson","data":{{JsonSerializer.Serialize(GeoJsonData)}},"datasetName":"landmarks"{{loadModeArgument}}}"""));
 
-        AssertToolFailed(response).GetProperty("errorMessage").GetString().Should().NotContain("dataset.stage.import");
-        captured!.EffectiveLoadMode.Should().Be(ImportLoadMode.Replace);
+        captured!.LoadMode.Should().Be(expected);
+        structured.GetProperty("loadMode").GetString().Should().Be(reportedMode);
+        structured.GetProperty("targetExisted").GetBoolean().Should().Be(targetExisted);
+        structured.GetProperty("rowsBefore").GetInt64().Should().Be(5);
+        structured.GetProperty("rowsAfter").GetInt64().Should().Be(6);
     }
 
     [UnitTest]
@@ -570,7 +581,7 @@ public sealed class McpIngestDatasetToolTests
             .Contain("honua_admin_import_upload_url");
         descriptor.OutputSchema.Should().NotBeNull();
         descriptor.Annotations!.ReadOnlyHint.Should().BeFalse();
-        descriptor.Annotations.DestructiveHint.Should().BeFalse();
+        descriptor.Annotations.DestructiveHint.Should().BeTrue();
         descriptor.Annotations.IdempotentHint.Should().BeFalse();
     }
 

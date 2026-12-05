@@ -27,6 +27,7 @@ internal sealed partial class StreamingFileImportService
         public ImportedDatasetSpatialMetadata.Identity? LiveIdentity { get; init; }
         public required int StorageSrid { get; init; }
         public DatumTransformationSelection? RequestedDatumSelection { get; init; }
+        public required ImportTargetChange Change { get; init; }
     }
 
     private sealed record ImportTargetOptions
@@ -50,8 +51,8 @@ internal sealed partial class StreamingFileImportService
         }
 
         var existed = await ImportTableExistsAsync(connection, options.Schema, options.Table, cancellationToken, transaction);
-        var mode = options.Request.EffectiveLoadMode;
-        if (existed && mode == ImportLoadMode.CreateOnly)
+        var mode = options.Request.LoadMode;
+        if (existed && mode.RefusesExistingTarget())
         {
             throw new ImportTargetExistsException();
         }
@@ -76,7 +77,7 @@ internal sealed partial class StreamingFileImportService
             identity = await ImportedDatasetSpatialMetadata.LockAndResolveAsync(
                 connection, transaction, options.Schema, options.Table, "geometry", cancellationToken);
         }
-        if (mode is not (ImportLoadMode.Replace or ImportLoadMode.CreateOnly))
+        if (!mode.SwapsInWholeTable())
         {
             if (!existed)
             {
@@ -102,17 +103,18 @@ internal sealed partial class StreamingFileImportService
         }
 
         var requestedDatumSelection = ResolveRequestedDatumSelection(options.Request, options.SourceSrid, storageSrid);
+        var existingRows = existed ? await CountTargetRowsAsync(connection, (options.Schema, options.Table), cancellationToken) : (long?)null;
         var stagedAppend = mode == ImportLoadMode.Append &&
             await TargetIsImporterOwnedAsync(connection, options.Schema, options.Table, cancellationToken, transaction);
-        if (options.Request.CommitParticipant is not null && mode is not (ImportLoadMode.Replace or ImportLoadMode.CreateOnly) && !stagedAppend)
+        if (options.Request.CommitParticipant is not null && !mode.SwapsInWholeTable() && !stagedAppend)
         {
             // Keep the direct-mode refusal inside preparation so new schema/facts roll back too.
             throw new InvalidDataException(
                 "This import must commit its receipt with the rows. The target is not an importer-owned table.");
         }
-        var loadTable = mode == ImportLoadMode.CreateOnly
+        var loadTable = mode == ImportLoadMode.CreateValidated
             ? await CreateFreshStagingAsync(transaction, (options.Schema, storageSrid), cancellationToken)
-            : mode == ImportLoadMode.Replace || stagedAppend
+            : mode is ImportLoadMode.Replace or ImportLoadMode.CreateOnly || stagedAppend
             ? await CreateStagingTableAsync(connection, options.Schema, options.Table, storageSrid, cancellationToken, transaction)
             : options.Table;
         if (loadTable != options.Table)
@@ -127,7 +129,8 @@ internal sealed partial class StreamingFileImportService
             AppendUsesStaging = stagedAppend,
             LiveIdentity = identity,
             StorageSrid = storageSrid,
-            RequestedDatumSelection = requestedDatumSelection
+            RequestedDatumSelection = requestedDatumSelection,
+            Change = TargetBeforeLoad(mode, existingRows)
         };
     }
 

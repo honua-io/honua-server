@@ -58,6 +58,9 @@ internal static class UploadRequestTestHost
         return form;
     }
 
+    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "MultipartFormDataContent owns and disposes its parts.")]
+    public static void AddLoadMode(this MultipartFormDataContent form, string loadMode) => form.Add(new StringContent(loadMode), "LoadMode");
+
     public static string? ProblemDetail(string problemBody)
     {
         using var problem = JsonDocument.Parse(problemBody);

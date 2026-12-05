@@ -17,7 +17,7 @@ public sealed partial class ImportReportEndpointTests
         var withIssues = await RunImportAsync(Source("csv"));
         var table = withIssues.GetProperty("dataset").GetProperty("table").GetString()!;
         var clean = await RunImportAsync(
-            new ImportReportUpload("clean.csv", $"name,wkt\nfoxtrot,\"{ImportReportTestFiles.Square(60)}\"\n", table));
+            new ImportReportUpload("clean.csv", $"name,wkt\nfoxtrot,\"{ImportReportTestFiles.Square(60)}\"\n", table) { LoadMode = "Append" });
         var otherDataset = await RunImportAsync(Source("csv"));
 
         var listed = (await GetJsonAsync($"/api/v1/admin/import/reports?table={table}")).GetProperty("reports").EnumerateArray()

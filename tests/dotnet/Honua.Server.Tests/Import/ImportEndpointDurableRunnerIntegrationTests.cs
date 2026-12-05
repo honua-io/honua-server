@@ -232,7 +232,7 @@ public sealed class ImportEndpointDurableRunnerIntegrationTests(DatabaseFixtureA
             FileName = $"{tableName}.geojson",
             SourceKind = "cloud-file",
             TableName = tableName,
-            OverwriteExisting = true,
+            LoadMode = ImportLoadMode.Replace,
         };
     }
 

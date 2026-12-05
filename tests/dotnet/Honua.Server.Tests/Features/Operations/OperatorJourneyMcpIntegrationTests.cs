@@ -138,7 +138,7 @@ public sealed class OperatorJourneyMcpIntegrationTests
                 tableName,
                 sourceSrid = 4326,
                 targetSrid = 4326,
-                overwriteExisting = true,
+                loadMode = "Replace",
                 forceBackground = false,
             });
             importBody.RootElement.TryGetProperty("success", out var success).Should().BeTrue(importBody.RootElement.GetRawText());
