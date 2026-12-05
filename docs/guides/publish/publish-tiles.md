@@ -102,7 +102,7 @@ The quickstart's local file storage can successfully archive and publish. An arc
 How clients reach the artifact is set by `FileStorage:PMTilesPublish:UrlStrategy`:
 
 - `RangeProxy` (default) — server-relative `/api/v1/tiles/pmtiles/{artifactId}`; range reads proxy through Honua, which applies each caller's read policy, and no storage credentials reach the browser.
-- `SignedUrl` — presigned/SAS URL for object storage, lifetime from `SignedUrlLifetime` (S3 IAM presign caps at 7 days); re-run publish to rotate the URL. Local storage returns a server-local file URL instead.
+- `SignedUrl` — presigned/SAS URL for object storage. The job keeps only the artifact id; each authorized job-status read signs a fresh one-hour link and reports its expiry in `accessUrlExpiresAt`, so read the status again for a new link. Local storage returns a server-local file URL instead.
 - `PublicUrl` — `{PublicBucketBaseUrl}/{objectKey}` for publicly readable buckets; never expires.
 
 `SignedUrl` and `PublicUrl` hand out a URL that bypasses the server, so no read policy applies to it. Publish refuses both for a layer named by any row-level security or field-mask policy. Publish such a layer with `RangeProxy`.

@@ -667,7 +667,7 @@ internal sealed partial class TileOperationExecutionCore
         var bucket = ResolvePublishBucket(cloudOptions);
         var artifactId = uploadResult.File.FileId;
 
-        string accessUrl;
+        string? accessUrl;
         DateTimeOffset? accessUrlExpiresAt;
         try
         {
@@ -1024,7 +1024,7 @@ internal sealed partial class TileOperationExecutionCore
             : null;
     }
 
-    private static async Task<(string AccessUrl, DateTimeOffset? ExpiresAt)> ResolvePublishAccessUrlAsync(
+    private static async Task<(string? AccessUrl, DateTimeOffset? ExpiresAt)> ResolvePublishAccessUrlAsync(
         ICloudFileStorage cloudStorage,
         PMTilesPublishOptions publishOptions,
         string artifactId,
@@ -1047,16 +1047,15 @@ internal sealed partial class TileOperationExecutionCore
 
             case PMTilesUrlStrategy.SignedUrl:
             default:
-                var lifetime = publishOptions.SignedUrlLifetime <= TimeSpan.Zero
-                    ? TimeSpan.FromDays(7)
-                    : publishOptions.SignedUrlLifetime;
-                var signedUrl = await cloudStorage.GetPresignedUrlAsync(artifactId, lifetime, cancellationToken).ConfigureAwait(false);
+                // Signing once proves the provider can sign this artifact; the link itself is signed again on every status read.
+                var signedUrl = await cloudStorage.GetPresignedUrlAsync(artifactId, ProgressDownloadLinks.Lifetime, cancellationToken)
+                    .ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(signedUrl))
                 {
                     throw new InvalidOperationException("Storage provider did not return a presigned URL for the published artifact.");
                 }
 
-                return (signedUrl, DateTimeOffset.UtcNow.Add(lifetime));
+                return (null, null);
         }
     }
 

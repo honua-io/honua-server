@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Tiles.PMTiles;
 
 namespace Honua.Infrastructure.Progress;
 
@@ -30,12 +31,37 @@ internal static class ProgressDownloadLinks
             {
                 DownloadUrl = await storage.GetPresignedUrlAsync(fileId, Lifetime, cancellationToken).ConfigureAwait(false)
             },
-            TileOperationProgress { ArchiveFileId: { } fileId } tiles => tiles with
-            {
-                DownloadUrl = await storage.GetPresignedUrlAsync(fileId, Lifetime, cancellationToken).ConfigureAwait(false)
-            },
+            TileOperationProgress tiles => await SignTileLinksAsync(storage, tiles, cancellationToken).ConfigureAwait(false),
             _ => progress
         };
         return (TProgress)signed;
+    }
+
+    private static async Task<TileOperationProgress> SignTileLinksAsync(
+        ICloudFileStorage storage,
+        TileOperationProgress tiles,
+        CancellationToken cancellationToken)
+    {
+        if (tiles.ArchiveFileId is { } archiveFileId)
+        {
+            tiles = tiles with
+            {
+                DownloadUrl = await storage.GetPresignedUrlAsync(archiveFileId, Lifetime, cancellationToken).ConfigureAwait(false)
+            };
+        }
+
+        if (tiles.PublishedArtifact is { UrlStrategy: PMTilesUrlStrategy.SignedUrl } published)
+        {
+            tiles = tiles with
+            {
+                PublishedArtifact = published with
+                {
+                    AccessUrl = await storage.GetPresignedUrlAsync(published.ArtifactId, Lifetime, cancellationToken).ConfigureAwait(false),
+                    AccessUrlExpiresAt = DateTimeOffset.UtcNow.Add(Lifetime)
+                }
+            };
+        }
+
+        return tiles;
     }
 }
