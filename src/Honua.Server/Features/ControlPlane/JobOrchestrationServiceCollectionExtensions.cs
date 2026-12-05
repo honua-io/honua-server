@@ -64,7 +64,6 @@ internal static class JobOrchestrationServiceCollectionExtensions
         // drainer on a pool of 2 pins connections across freeze.
         if (ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(configuration))
         {
-            services.TryAddSingleton<EcsTaskScaleInProtection>();
             services.AddHostedService<JobExecutionService>();
         }
 

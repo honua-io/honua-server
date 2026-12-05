@@ -148,7 +148,7 @@ public sealed class GeoPackageExportWriterTests
         }
     }
 
-    [Fact]
+    [UnitTest]
     public async Task WriteAsync_DatesOutsideTheGeoPackageRange_KeepsTheTextAndCountsThemPerField()
     {
         var tempPath = CreateTempGeoPackagePath();

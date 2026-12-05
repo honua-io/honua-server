@@ -23,8 +23,7 @@ internal sealed partial class JobExecutionService(
     IExecutionLogStore? logStore,
     ILogger<JobExecutionService> logger,
     ILicenseOperationPolicy? licensePolicy = null,
-    PollWakeSignal<IJobQueue>? wake = null,
-    EcsTaskScaleInProtection? scaleInProtection = null) : BackgroundService
+    PollWakeSignal<IJobQueue>? wake = null) : BackgroundService
 {
     private const string SafeExecutionFailureMessage = "Job execution failed.";
     private const string DrainDeadlineFailureMessage = "Worker drain deadline expired.";
@@ -36,6 +35,8 @@ internal sealed partial class JobExecutionService(
     private static readonly TimeSpan DefaultPartitionLeaseDuration = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan DefaultPartitionLeaseRenewInterval = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan DefaultPartitionLeaseContentionDelay = TimeSpan.FromSeconds(5);
+
+    private readonly EcsTaskScaleInProtection _scaleInProtection = new(logger);
 
     // The interval stays fixed: a worker process (Honua.Worker.Gdal) claims jobs another process
     // enqueues and never hears this process's wake, so backing off would delay those jobs.
@@ -95,6 +96,7 @@ internal sealed partial class JobExecutionService(
 
         base.Dispose();
         _draining.Dispose();
+        _scaleInProtection.Dispose();
     }
 
     private async Task CancelDrainingAsync()

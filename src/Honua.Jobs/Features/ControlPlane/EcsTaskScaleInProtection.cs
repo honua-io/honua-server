@@ -11,7 +11,7 @@ namespace Honua.ControlPlane;
 // protection expires by itself if the task dies first. Outside ECS the agent endpoint is absent and holds do
 // nothing. Protection is best effort: a refused or failed call is logged and the job runs regardless.
 internal sealed partial class EcsTaskScaleInProtection(
-    ILogger<EcsTaskScaleInProtection> logger,
+    ILogger logger,
     HttpMessageHandler? agentHandler = null) : IDisposable
 {
     internal const string AgentUriVariable = "ECS_AGENT_URI";

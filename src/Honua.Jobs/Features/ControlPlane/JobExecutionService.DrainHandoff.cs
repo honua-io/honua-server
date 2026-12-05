@@ -27,9 +27,9 @@ internal sealed partial class JobExecutionService
 
     // A run-to-completion worker is not an ECS service task, so only the serving loop asks for protection.
     private async Task<IAsyncDisposable> HoldScaleInProtectionAsync(JobTimeoutPolicy timeoutPolicy)
-        => scaleInProtection is null || RequeueOnShutdown
+        => RequeueOnShutdown
             ? EcsTaskScaleInProtection.NoHold.Instance
-            : await scaleInProtection.HoldAsync(timeoutPolicy.MaxDuration).ConfigureAwait(false);
+            : await _scaleInProtection.HoldAsync(timeoutPolicy.MaxDuration).ConfigureAwait(false);
 
     private bool WasDrainedFromAnotherRevision(ExecutionJobRecord job)
         => job.DrainHandoffRevision is { } drainedFrom
