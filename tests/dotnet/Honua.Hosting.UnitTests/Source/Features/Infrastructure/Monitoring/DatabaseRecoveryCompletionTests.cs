@@ -214,6 +214,63 @@ public sealed class DatabaseRecoveryCompletionTests
         context.IsRecovered.Should().BeTrue();
     }
 
+    [UnitTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Recovery_WhenCustodyPreflightFails_KeepsReadinessAndMigrationBlocked(bool databaseUnavailable)
+    {
+        var context = new DegradedStartupContext();
+        context.MarkDegraded(migrationsPending: true, Assembly.GetExecutingAssembly());
+        var state = new MigrationState();
+        var runner = Substitute.For<IDatabaseMigrationRunner>();
+        var steps = new List<string>();
+        runner.RunMigrationsAsync(Arg.Any<string>(), Arg.Any<Assembly>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                steps.Add("migrate");
+                return Task.FromResult(DatabaseMigrationResult.Succeeded([]));
+            });
+        using var services = new ServiceCollection()
+            .AddSingleton(runner)
+            .AddSingleton(new DeferredDatabaseRecoveryCheck(() =>
+            {
+                context.IsAwaitingDatabase.Should().BeTrue();
+                steps.Add("verify migrated ring");
+            }))
+            .AddSingleton(new DeferredDatabaseRecoveryCheck(_ =>
+            {
+                steps.Add("validate custody");
+                if (steps.Count == 1)
+                {
+                    return Task.FromException(databaseUnavailable
+                        ? new DeferredDatabaseUnavailableException("connection timeout")
+                        : new InvalidOperationException("The original wrapping key is required."));
+                }
+
+                return Task.CompletedTask;
+            }, beforeMigrations: true))
+            .BuildServiceProvider();
+        using var recovery = Service(context, state, services, new StartupResilienceOptions(), lambda: true);
+
+        (await recovery.TryRecoverOnReadinessProbeAsync(TimeSpan.FromSeconds(5), CancellationToken.None))
+            .Should().BeFalse();
+        steps.Should().Equal("validate custody");
+        context.IsAwaitingDatabase.Should().BeTrue();
+
+        if (databaseUnavailable)
+        {
+            context.RecoveryFailure.Should().BeNull();
+            (await recovery.TryRecoverOnReadinessProbeAsync(TimeSpan.FromSeconds(5), CancellationToken.None))
+                .Should().BeTrue();
+            steps.Should().Equal("validate custody", "validate custody", "migrate", "verify migrated ring");
+            context.IsRecovered.Should().BeTrue();
+        }
+        else
+        {
+            context.RecoveryFailure.Should().NotBeNullOrWhiteSpace();
+        }
+    }
+
     [UnitTest]
     public async Task Recovery_WhenMigrationHitsLockTimeout_RetriesAndRecoversWhenPeerCompletesAsNoOp()
     {

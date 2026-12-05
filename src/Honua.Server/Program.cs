@@ -1663,11 +1663,17 @@ catch (InvalidOperationException ex)
     return;
 }
 
-if (durableKeyRing)
+if (durableKeyRing && !app.Services.GetRequiredService<Honua.Infrastructure.Monitoring.DegradedStartupContext>().IsDegraded)
 {
     try
     {
         await ManagedSecretStartup.ValidateAsync(app.Services, app.Lifetime.ApplicationStopping);
+    }
+    catch (Honua.Infrastructure.Monitoring.DeferredDatabaseUnavailableException exception)
+        when (TryArmDegradedStart("managed key validation", exception.FailureClass,
+            migrationsPending: hostManagesOwnMigrations, schemaGuardPending: !hostManagesOwnMigrations))
+    {
+        // Database recovery checks custody before running migrations.
     }
     catch (InvalidOperationException exception)
     {

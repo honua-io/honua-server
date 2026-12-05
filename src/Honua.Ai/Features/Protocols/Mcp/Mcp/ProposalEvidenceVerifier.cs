@@ -99,9 +99,7 @@ internal sealed class ProposalEvidenceVerifier(
         byte[] publicKey;
         try { publicKey = Convert.FromBase64String(key.PublicKey); }
         catch (FormatException) { throw Invalid("The transcript verification key is invalid."); }
-        if (publicKey.Length != MlDsa65.PublicKeySize
-            || signatureBytes.Length != 64
-            || !MlDsa65.Verify(publicKey, transcriptBytes, signatureBytes))
+        if (!MlDsa65.Verify(publicKey, transcriptBytes, signatureBytes))
         {
             throw Invalid("The transcript signature is invalid.");
         }

@@ -68,7 +68,7 @@ internal static class StartupPostMigrationChecks
 
         if (options.KeyRingMode == StartupKeyRingMode.Durable)
         {
-            return await ValidateDurableKeyRingAsync(app).ConfigureAwait(false);
+            return await ValidateDurableKeyRingAsync(app, options).ConfigureAwait(false);
         }
 
         return true;
@@ -111,12 +111,22 @@ internal static class StartupPostMigrationChecks
     }
 #endif
 
-    private static async Task<bool> ValidateDurableKeyRingAsync(WebApplication app)
+    private static async Task<bool> ValidateDurableKeyRingAsync(WebApplication app, StartupPostMigrationOptions options)
     {
         try
         {
             await ManagedSecretStartup.EnsureRingReadyAsync(app.Services, app.Lifetime.ApplicationStopping)
                 .ConfigureAwait(false);
+            return true;
+        }
+        catch (DeferredDatabaseUnavailableException ex) when (TryArmDegradedStart(app, new StartupDegradedArmRequest
+        {
+            Phase = "managed key readiness verification",
+            FailureClass = ex.FailureClass,
+            MigrationOwnership = options.MigrationOwnership,
+            MigrationsAssembly = options.MigrationsAssembly
+        }))
+        {
             return true;
         }
         catch (InvalidOperationException ex) when (!GatedBootShutdown.IsInProcessTestServer(app))

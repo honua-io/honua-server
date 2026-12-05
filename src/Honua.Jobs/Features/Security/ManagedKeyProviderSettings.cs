@@ -77,9 +77,16 @@ internal sealed class ManagedKeyProviderSettings
         var connection = use == ManagedKeyUse.Server ? ReadKeyArn(section, "AwsKmsConnectionKeyArn") : null;
         if (connection is not null)
         {
-            EnsureDistinct(ring, connection);
+            EnsureDistinct(AwsKeyIdentity(ring), AwsKeyIdentity(connection));
         }
         return new ManagedKeyProviderSettings { _awsRingKey = ring, _awsConnectionKey = connection };
+    }
+
+    private static string AwsKeyIdentity(string arn)
+    {
+        var keyId = arn[(arn.LastIndexOf('/') + 1)..];
+        // KMS multi-Region replicas share the same key ID and cryptographic key material.
+        return keyId.StartsWith("mrk-", StringComparison.OrdinalIgnoreCase) ? keyId : arn;
     }
 
     private static string ReadKeyArn(IConfigurationSection section, string setting)

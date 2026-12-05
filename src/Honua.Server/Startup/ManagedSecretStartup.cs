@@ -3,7 +3,9 @@
 
 using Honua.ControlPlane;
 using Honua.ControlPlane.Security;
+using Honua.Core.Features.Infrastructure.Resilience;
 using Honua.Core.Features.Security.Abstractions;
+using Honua.Infrastructure.Monitoring;
 using Honua.Server.Features.Operations;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -39,6 +41,9 @@ internal static class ManagedSecretStartup
         {
             ManagedKeyRingProtection.Register(services, _ => settings.CreateKeyRingKey(CreateAwsKey));
             ManagedKeyRingProtection.RegisterPostgresRepository(services);
+            services.AddSingleton(sp => new DeferredDatabaseRecoveryCheck(
+                ct => ValidateAsync(sp, ct), beforeMigrations: true));
+            services.AddSingleton(sp => new DeferredDatabaseRecoveryCheck(ct => EnsureRingReadyAsync(sp, ct)));
         }
         else
         {
@@ -63,7 +68,7 @@ internal static class ManagedSecretStartup
                 .ConfigureAwait(false);
         }
         catch (Exception error) when (error is not OperationCanceledException and not OutOfMemoryException
-            and not ManagedSecretValidationException)
+            and not ManagedSecretValidationException and not DeferredDatabaseUnavailableException)
         {
             throw new ManagedSecretValidationException("the PostgreSQL storage or managed provider configuration");
         }
@@ -82,7 +87,7 @@ internal static class ManagedSecretStartup
             await ValidateAsync(storage, new Keys(ring, saved), token).ConfigureAwait(false);
         }
         catch (Exception error) when (error is not OperationCanceledException and not OutOfMemoryException
-            and not ManagedSecretValidationException)
+            and not ManagedSecretValidationException and not DeferredDatabaseUnavailableException)
         {
             throw new ManagedSecretValidationException("the PostgreSQL storage or managed provider configuration");
         }
@@ -154,6 +159,10 @@ internal static class ManagedSecretStartup
         try
         {
             await validate(token).ConfigureAwait(false);
+        }
+        catch (Exception error) when (StartupDatabaseResilience.IsTransientDatabaseConnectivityError(error))
+        {
+            throw new DeferredDatabaseUnavailableException(StartupDatabaseResilience.DescribeFailureClass(error));
         }
         catch (Exception error) when (error is not OperationCanceledException and not OutOfMemoryException)
         {

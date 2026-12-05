@@ -25,6 +25,7 @@ using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Observability.Domain;
+using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Monitoring;
 using Honua.Infrastructure.Security;
@@ -131,7 +132,9 @@ public sealed class McpPlatformOpsReaderIntegrationTests
             default))!;
 
         var signedBytes = Convert.FromBase64String(provenance.CanonicalTranscript);
-        LocalMlDsaSigningKey.Verify(managedKey.PublicKey, signedBytes, Convert.FromBase64String(provenance.Signature))
+        var signatureBytes = Convert.FromBase64String(provenance.Signature);
+        signatureBytes.Should().HaveCount(3309);
+        LocalMlDsaSigningKey.Verify(managedKey.PublicKey, signedBytes, signatureBytes)
             .Should().BeTrue();
         using var transcript = JsonDocument.Parse(signedBytes);
         transcript.RootElement.GetProperty("candidateId").GetString().Should().Be("candidate-a");
@@ -146,12 +149,23 @@ public sealed class McpPlatformOpsReaderIntegrationTests
         using var metadata = JsonDocument.Parse(
             $$"""{"{{ProposalEvidenceVerifier.MetaProperty}}":{{signedJson}}}""");
         using var callId = JsonDocument.Parse("17");
-        var proposalEvidence = await new ProposalEvidenceVerifier(signer, TimeProvider.System)
-            .VerifyAsync(
+        var verifier = new ProposalEvidenceVerifier(signer, TimeProvider.System);
+        var caller = new ProposalEvidenceCaller("tenant-a", request.Certification!.RequestedBy, "session-candidate-a");
+        var evidenceWithTruncatedSignature = signedJson.Replace(
+            JsonSerializer.Serialize(provenance.Signature),
+            JsonSerializer.Serialize(Convert.ToBase64String(signatureBytes[..64])),
+            StringComparison.Ordinal);
+        using var truncatedMetadata = JsonDocument.Parse(
+            $$"""{"{{ProposalEvidenceVerifier.MetaProperty}}":{{evidenceWithTruncatedSignature}}}""");
+        Func<Task> verifyTruncatedSignature = () => verifier.VerifyAsync(
+            tool, verifiedCall.ToolArguments, truncatedMetadata.RootElement, caller, callId.RootElement, CancellationToken.None);
+        await verifyTruncatedSignature.Should().ThrowAsync<GeoprocessingValidationException>()
+            .WithMessage("The transcript signature is invalid.");
+        var proposalEvidence = await verifier.VerifyAsync(
                 tool,
                 verifiedCall.ToolArguments,
                 metadata.RootElement,
-                new ProposalEvidenceCaller("tenant-a", request.Certification!.RequestedBy, "session-candidate-a"),
+                caller,
                 callId.RootElement,
                 CancellationToken.None);
 
