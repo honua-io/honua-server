@@ -241,13 +241,10 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
             return AdminLayerFieldApplyResult.Ambiguous(preview.ConflictDetail!);
         }
 
-        var existing = await fieldConfigurationStore.GetFieldConfigurationsAsync(storageLayerId, cancellationToken)
-            .ConfigureAwait(false);
-        var configurations = MergeFieldConfigurations(existing, updates);
         var written = await AdminLayerConfigurationTargets.WriteAsync(
             graphStore,
             storageLayerId,
-            resource => ApplyFieldConfigurations(resource, configurations),
+            resource => ApplyFieldConfigurationUpdates(resource, updates),
             cancellationToken).ConfigureAwait(false);
         if (written.IsAmbiguous)
         {
@@ -262,8 +259,8 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
         return new AdminLayerFieldApplyResult(false, null, stored);
     }
 
-    private static List<LayerFieldConfiguration> MergeFieldConfigurations(
-        IReadOnlyList<LayerFieldConfiguration> existing,
+    private static MetadataV2Object ApplyFieldConfigurationUpdates(
+        MetadataV2Object resource,
         IReadOnlyList<LayerFieldConfigurationUpdate> updates)
     {
         var updateMap = new Dictionary<string, LayerFieldConfigurationUpdate>(StringComparer.OrdinalIgnoreCase);
@@ -272,38 +269,13 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
             updateMap[update.Name] = update;
         }
 
-        var merged = new List<LayerFieldConfiguration>(existing.Count);
-        foreach (var field in existing)
-        {
-            if (!updateMap.TryGetValue(field.Name, out var update))
-            {
-                merged.Add(field);
-                continue;
-            }
-
-            merged.Add(field with
-            {
-                Alias = update.Alias,
-                Domain = update.Domain,
-                Hidden = update.Hidden ?? field.Hidden,
-            });
-        }
-
-        return merged;
-    }
-
-    private static MetadataV2Object ApplyFieldConfigurations(
-        MetadataV2Object resource,
-        IReadOnlyList<LayerFieldConfiguration> configurations)
-    {
-        var configurationMap = configurations.ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
         var fields = resource.SchemaFields
-            .Select(field => configurationMap.TryGetValue(field.Name, out var configuration)
+            .Select(field => updateMap.TryGetValue(field.Name, out var update)
                 ? field with
                 {
-                    Alias = configuration.Alias,
-                    Domain = configuration.Domain,
-                    Hidden = configuration.Hidden
+                    Alias = update.Alias,
+                    Domain = update.Domain,
+                    Hidden = update.Hidden ?? field.Hidden
                 }
                 : field)
             .ToArray();
