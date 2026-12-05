@@ -73,17 +73,19 @@ public sealed class VectorProcessParityIntegrationTests(DatabaseFixtureAdapter d
             await using (var scope = fixture.Services.CreateAsyncScope())
             {
                 var encryption = scope.ServiceProvider.GetRequiredService<IConnectionEncryptionService>();
+                var connectionId = Guid.NewGuid();
                 var registered = DataConnection.CreateWithEncryptedCredentials(
                     name: service,
                     host: builder.Host!,
                     port: builder.Port,
                     databaseName: builder.Database!,
                     username: builder.Username!,
-                    encryptedConnectionString: await encryption.EncryptConnectionStringAsync(builder.ConnectionString),
+                    encryptedConnectionString: await encryption.EncryptConnectionStringAsync(connectionId, builder.ConnectionString),
                     encryptionKeyVersion: await encryption.GetCurrentKeyVersionAsync(),
                     createdBy: nameof(VectorProcessParityIntegrationTests),
                     sslRequired: builder.SslMode is Npgsql.SslMode.Require or Npgsql.SslMode.VerifyCA or Npgsql.SslMode.VerifyFull,
                     sslMode: Enum.Parse<CoreSslMode>(builder.SslMode.ToString(), true));
+                registered.ConnectionId = connectionId;
                 connectionId = (await scope.ServiceProvider.GetRequiredService<ISecureConnectionRegistry>()
                     .CreateConnectionAsync(registered)).ConnectionId;
             }

@@ -70,7 +70,7 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
         LoggerMessage.Define<string, string>(LogLevel.Warning, new EventId(1019), "Health check failed for connection '{ConnectionName}': {Error}");
 
     private readonly ISecureConnectionRegistry _registry;
-    private readonly IConnectionEncryptionService _encryptionService;
+    private readonly IConnectionEncryptionService? _encryptionService;
     private readonly IRequestSecretReferenceResolver _secretResolver;
     private readonly ILogger<SecureConnectionResolver> _logger;
     // Optional: when present, health checks route to the per-provider driver so non-PostgreSQL connections
@@ -87,7 +87,7 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
 
     public SecureConnectionResolver(
         ISecureConnectionRegistry registry,
-        IConnectionEncryptionService encryptionService,
+        IConnectionEncryptionService? encryptionService,
         IRequestSecretReferenceResolver secretResolver,
         ILogger<SecureConnectionResolver> logger,
         Honua.Core.Features.Security.Abstractions.IConnectionDriverRegistry? connectionDriverRegistry = null,
@@ -96,7 +96,7 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
         ITenantContext? tenantContext = null)
     {
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
-        _encryptionService = encryptionService ?? throw new ArgumentNullException(nameof(encryptionService));
+        _encryptionService = encryptionService;
         _secretResolver = secretResolver ?? throw new ArgumentNullException(nameof(secretResolver));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _connectionDriverRegistry = connectionDriverRegistry;
@@ -210,8 +210,10 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
             // Resolve based on storage type
             if (connection.ConnectionStringEncrypted != null)
             {
-                // Decrypt stored connection string
-                connectionString = await _encryptionService.DecryptConnectionStringAsync(
+                var encryptionService = _encryptionService ?? throw new InvalidOperationException(
+                    "The saved-connection encryption provider is not configured.");
+                connectionString = await encryptionService.DecryptConnectionStringAsync(
+                    connection.ConnectionId,
                     connection.ConnectionStringEncrypted,
                     connection.EncryptionKeyVersion);
 

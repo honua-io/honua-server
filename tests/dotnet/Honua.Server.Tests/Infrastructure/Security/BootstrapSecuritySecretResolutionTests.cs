@@ -21,7 +21,6 @@ namespace Honua.Server.Tests.Infrastructure.Security;
 public sealed partial class BootstrapSecuritySecretResolutionTests
 {
     private const string AdminKey = "HONUA_ADMIN_PASSWORD";
-    private const string MasterKey = "Security:ConnectionEncryption:MasterKey";
     private const string AuditChainKey = "AuditLog:ChainVerification:Key";
     private const string OidcSigningKey = "Oidc:TokenValidation:SymmetricSigningKey";
 
@@ -31,7 +30,7 @@ public sealed partial class BootstrapSecuritySecretResolutionTests
         // Lambda carries the audit-chain key as an aws:secretsmanager: reference; without bootstrap
         // resolution AuditChainKeyMaterial would reject the reference text as non-base64.
         StartupConfigurationHelpers.SecuritySecretReferenceKeys
-            .Should().BeEquivalentTo([AdminKey, MasterKey, AuditChainKey, OidcSigningKey]);
+            .Should().BeEquivalentTo([AdminKey, AuditChainKey, OidcSigningKey]);
     }
 
     [Theory]
@@ -230,30 +229,30 @@ public sealed partial class BootstrapSecuritySecretResolutionTests
     }
 
     [UnitTest]
-    public async Task ResolveSecuritySecretReferences_PreservesRefreshableAdminReferenceAndSnapshotsMasterKey()
+    public async Task ResolveSecuritySecretReferences_PreservesRefreshableAdminReferenceAndSnapshotsSigningKey()
     {
         const string adminReference = "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:admin";
-        const string masterKeyReference = "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:master";
+        const string signingKeyReference = "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:master";
         var configuration = BuildConfiguration(new Dictionary<string, string?>
         {
             [AdminKey] = adminReference,
-            [MasterKey] = masterKeyReference
+            [OidcSigningKey] = signingKeyReference
         });
         var resolver = new StubSecretResolver(new Dictionary<string, string>
         {
             [adminReference] = "Production-Admin-Aa1!Resolved",
-            [masterKeyReference] = "Production-Master-Key-Aa1!Resolved-00000000"
+            [signingKeyReference] = "Production-Signing-Key-Aa1!Resolved-00000000"
         });
 
         await StartupConfigurationHelpers.ResolveSecuritySecretReferencesAsync(
             configuration,
             resolver,
-            [AdminKey, MasterKey],
+            [AdminKey, OidcSigningKey],
             environmentName: "Production");
 
         configuration[AdminKey].Should().Be(adminReference);
-        configuration[MasterKey].Should().Be("Production-Master-Key-Aa1!Resolved-00000000");
-        resolver.ResolvedReferences.Should().BeEquivalentTo([adminReference, masterKeyReference]);
+        configuration[OidcSigningKey].Should().Be("Production-Signing-Key-Aa1!Resolved-00000000");
+        resolver.ResolvedReferences.Should().BeEquivalentTo([adminReference, signingKeyReference]);
     }
 
     [UnitTest]
@@ -262,18 +261,18 @@ public sealed partial class BootstrapSecuritySecretResolutionTests
         var configuration = BuildConfiguration(new Dictionary<string, string?>
         {
             [AdminKey] = "Production-Admin-Aa1!Plain",
-            [MasterKey] = "Production-Master-Key-Aa1!Plain-0000000000"
+            [OidcSigningKey] = "Production-Signing-Key-Aa1!Plain-0000000000"
         });
         var resolver = new StubSecretResolver(new Dictionary<string, string>());
 
         await StartupConfigurationHelpers.ResolveSecuritySecretReferencesAsync(
             configuration,
             resolver,
-            [AdminKey, MasterKey],
+            [AdminKey, OidcSigningKey],
             environmentName: "Production");
 
         configuration[AdminKey].Should().Be("Production-Admin-Aa1!Plain");
-        configuration[MasterKey].Should().Be("Production-Master-Key-Aa1!Plain-0000000000");
+        configuration[OidcSigningKey].Should().Be("Production-Signing-Key-Aa1!Plain-0000000000");
         resolver.ResolvedReferences.Should().BeEmpty();
     }
 

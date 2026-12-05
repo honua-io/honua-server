@@ -3,7 +3,7 @@
 
 using System.Xml.Linq;
 
-namespace Honua.Server.Features.Operations;
+namespace Honua.ControlPlane.Security;
 
 internal static class DataProtectionKeyElementProtection
 {

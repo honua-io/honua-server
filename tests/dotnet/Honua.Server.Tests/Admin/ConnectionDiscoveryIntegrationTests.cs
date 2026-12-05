@@ -92,7 +92,8 @@ public sealed class ConnectionDiscoveryIntegrationTests : IAsyncLifetime
         var databaseName = builder.Database!;
         var username = builder.Username!;
 
-        var encrypted = await encryptionService.EncryptConnectionStringAsync(connectionString);
+        var connectionId = Guid.NewGuid();
+        var encrypted = await encryptionService.EncryptConnectionStringAsync(connectionId, connectionString);
         var keyVersion = await encryptionService.GetCurrentKeyVersionAsync();
         var sslRequired = builder.SslMode is Npgsql.SslMode.Require or Npgsql.SslMode.VerifyCA or Npgsql.SslMode.VerifyFull;
         var sslMode = Enum.Parse<CoreSslMode>(builder.SslMode.ToString(), true);
@@ -109,6 +110,7 @@ public sealed class ConnectionDiscoveryIntegrationTests : IAsyncLifetime
             description: "Separate PostGIS test connection",
             sslRequired: sslRequired,
             sslMode: sslMode);
+        connection.ConnectionId = connectionId;
 
         var created = await registry.CreateConnectionAsync(connection);
         _connectionId = created.ConnectionId;

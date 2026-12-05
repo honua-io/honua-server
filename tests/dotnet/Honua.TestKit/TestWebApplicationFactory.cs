@@ -232,10 +232,10 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
 
     private sealed class NullConnectionEncryptionService : IConnectionEncryptionService
     {
-        public Task<byte[]> EncryptConnectionStringAsync(string connectionString)
+        public Task<byte[]> EncryptConnectionStringAsync(Guid connectionId, string connectionString)
             => Task.FromResult(Encoding.UTF8.GetBytes(connectionString ?? string.Empty));
 
-        public Task<string> DecryptConnectionStringAsync(byte[] encryptedData, int keyVersion)
+        public Task<string> DecryptConnectionStringAsync(Guid connectionId, byte[] encryptedData, int keyVersion)
             => Task.FromResult(Encoding.UTF8.GetString(encryptedData ?? Array.Empty<byte>()));
 
         public Task<int> GetCurrentKeyVersionAsync() => Task.FromResult(1);

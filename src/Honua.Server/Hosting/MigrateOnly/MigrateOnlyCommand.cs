@@ -25,7 +25,7 @@ internal static class MigrateOnlyCommand
 
     private const string ProviderName = "postgres";
 
-    internal static async Task<int> RunFromEntryPointAsync(IConfiguration configuration)
+    internal static async Task<int> RunFromEntryPointAsync(IConfiguration configuration, IHostEnvironment environment)
     {
         var summaryWriter = Console.Out;
         Console.SetOut(Console.Error);
@@ -47,7 +47,8 @@ internal static class MigrateOnlyCommand
 
         try
         {
-            return await RunAsync(configuration, summaryWriter, cancellationToken: cancellation.Token).ConfigureAwait(false);
+            return await RunAsync(configuration, summaryWriter, cancellationToken: cancellation.Token,
+                requireManagedKeys: !(environment.IsDevelopment() || environment.IsEnvironment("Test"))).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -70,7 +71,8 @@ internal static class MigrateOnlyCommand
         TextWriter summaryWriter,
         Func<string, string?>? environment = null,
         Assembly? migrationsAssembly = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool requireManagedKeys = false)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(summaryWriter);
@@ -89,7 +91,7 @@ internal static class MigrateOnlyCommand
 
         try
         {
-            await RunCoreAsync(configuration, environment, migrationsAssembly, services, summary, cancellationToken)
+            await RunCoreAsync(configuration, environment, migrationsAssembly, services, summary, requireManagedKeys, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -118,6 +120,7 @@ internal static class MigrateOnlyCommand
         Assembly migrationsAssembly,
         IServiceProvider services,
         MigrateOnlySummary summary,
+        bool requireManagedKeys,
         CancellationToken cancellationToken)
     {
         if (MigrateOnlyMode.Resolve(configuration) == MigrateOnlyRequest.Invalid)
@@ -167,6 +170,21 @@ internal static class MigrateOnlyCommand
         if (string.IsNullOrWhiteSpace(connectionString))
         {
             summary.Finish(MigrateOnlyOutcome.InvalidConfiguration, "ConnectionStrings:DefaultConnection is not configured.");
+            return;
+        }
+
+        try
+        {
+            var settings = Startup.ManagedSecretStartup.ReadSettings(configuration, allowEphemeral: !requireManagedKeys);
+            if (settings.IsManaged)
+            {
+                await Startup.ManagedSecretStartup.ValidateMigrationsAsync(settings, configuration, connectionString,
+                    cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (InvalidOperationException exception)
+        {
+            summary.Finish(MigrateOnlyOutcome.InvalidConfiguration, exception.Message);
             return;
         }
 

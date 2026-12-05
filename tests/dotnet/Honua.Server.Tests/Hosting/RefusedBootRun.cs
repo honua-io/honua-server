@@ -55,6 +55,13 @@ internal sealed record RefusedBootRun(bool Exited, int ExitCode, string Output)
         return start;
     }
 
+    public static void ConfigureManagedKeys(ProcessStartInfo start)
+    {
+        start.Environment["Operations__SecretChannel__KeyRingProvider"] = "AwsKms";
+        start.Environment["Operations__SecretChannel__AwsKmsKeyArn"] = "arn:aws:kms:us-east-1:000000000000:key/fixture-ring";
+        start.Environment["Operations__SecretChannel__AwsKmsConnectionKeyArn"] = "arn:aws:kms:us-east-1:000000000000:key/fixture-connections";
+    }
+
     public static async Task<RefusedBootRun> RunAsync(ProcessStartInfo start, TimeSpan deadline)
     {
         using var process = new Process { StartInfo = start };

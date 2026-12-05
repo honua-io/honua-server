@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.ControlPlane;
+using Honua.ControlPlane.Security;
 using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Infrastructure.Configuration;
 using Honua.Core.Features.ControlPlane.Domain;

@@ -6,7 +6,6 @@ using FluentAssertions;
 using Honua.Server.Hosting;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
-using Honua.TestKit.Infrastructure;
 using Npgsql;
 using Testcontainers.PostgreSql;
 
@@ -26,6 +25,7 @@ public sealed class GatedBootExitTests
     [
         "HONUA_APPROVE_CONTRACT_MIGRATIONS",
         "HONUA_SKIP_MIGRATIONS",
+        "Operations__SecretChannel__KeyRingProvider",
         "Database__MigrationSafety__ContractApplyPolicy",
         "Database__MigrationSafety__Enforce",
         "HONUA_REGISTER_TEST_INFRASTRUCTURE",
@@ -96,18 +96,12 @@ public sealed class GatedBootExitTests
             start.Environment.Remove(key);
         }
 
-        start.Environment["ASPNETCORE_ENVIRONMENT"] = "Production";
-        start.Environment["DOTNET_ENVIRONMENT"] = "Production";
+        start.Environment["ASPNETCORE_ENVIRONMENT"] = "Test";
+        start.Environment["DOTNET_ENVIRONMENT"] = "Test";
         start.Environment["ASPNETCORE_URLS"] = "http://127.0.0.1:0";
         start.Environment["ConnectionStrings__DefaultConnection"] = connectionString;
         start.Environment["DataSource__Provider"] = "postgis";
-        // Production refuses to build a host without these. They are not the migration
-        // approval token and they do not skip migrations; they only let boot reach the gate.
         start.Environment["HONUA_ADMIN_PASSWORD"] = "GatedBoot-Refusal-1a";
-        start.Environment["Security__ConnectionEncryption__MasterKey"] =
-            "gated-boot-refusal-connection-encryption-key";
-        start.Environment["Security__ConnectionEncryption__Salt"] = "Z2F0ZWQtYm9vdC1yZWZ1c2FsLXNhbHQ=";
-        var keyRingPath = TestKeyRingCertificate.AddToEnvironment(start.Environment, "GatedBoot-Refusal-KeyRing");
         start.Environment["DOTNET_DbgEnableMiniDump"] = "1";
         start.Environment["DOTNET_DbgMiniDumpName"] = dumpPath;
         start.Environment["COMPlus_DbgEnableMiniDump"] = "1";
@@ -120,7 +114,6 @@ public sealed class GatedBootExitTests
         var stderrTask = process.StandardError.ReadToEndAsync();
         var exited = await WaitForExitAsync(process, TimeSpan.FromMinutes(4));
         var output = await stdoutTask.ConfigureAwait(false) + await stderrTask.ConfigureAwait(false);
-        File.Delete(keyRingPath);
         var tail = Tail(output);
         var dumpsCreated = SnapshotCrashDumps(serverDirectory, dumpDirectory)
             .Where(path => !dumpsBefore.Contains(path))

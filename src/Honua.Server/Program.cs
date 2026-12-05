@@ -130,7 +130,7 @@ await SettingsDocumentConfiguration.AddSettingsDocumentAsync(builder.Configurati
 if (Honua.Server.Hosting.MigrateOnly.MigrateOnlyMode.Resolve(builder.Configuration) !=
     Honua.Server.Hosting.MigrateOnly.MigrateOnlyRequest.NotRequested)
 {
-    Environment.ExitCode = await Honua.Server.Hosting.MigrateOnly.MigrateOnlyCommand.RunFromEntryPointAsync(builder.Configuration);
+    Environment.ExitCode = await Honua.Server.Hosting.MigrateOnly.MigrateOnlyCommand.RunFromEntryPointAsync(builder.Configuration, builder.Environment);
     return;
 }
 
@@ -199,23 +199,7 @@ var operateObservabilityFixtureEnabled =
             $"{Honua.Server.Features.Admin.OperateFixtures.OperateObservabilityFixtureOptions.SectionName}:Enabled"));
 var hostManagesOwnMigrations = !builder.Configuration.GetValue<bool>("HONUA_SKIP_MIGRATIONS");
 
-// A standalone fixture host (Development/Test only) needs the connection-encryption master key
-// the Postgres secure-connection provider requires; the honua-console Testcontainers harness does
-// not supply it. Fill deterministic dev defaults for any keys not already configured so the seed
-// endpoint — and the audit-log/connection-provider path every request hits — works out of the box.
-// Skipped in Production because the fixture validator forbids it there.
-if (operateObservabilityFixtureEnabled &&
-    (builder.Environment.IsDevelopment() || isTestEnvironment))
-{
-    var operateFixtureHostDefaults =
-        Honua.Server.Features.Admin.OperateFixtures.OperateObservabilityFixtureHostDefaults
-            .CreateMissingDefaults(builder.Configuration);
-    if (operateFixtureHostDefaults.Count > 0)
-    {
-        builder.Configuration.AddInMemoryCollection(operateFixtureHostDefaults);
-    }
-}
-var serveApiDocs = builder.Configuration.GetValue(
+ar serveApiDocs = builder.Configuration.GetValue(
     "ServeApiDocs",
     builder.Configuration.GetValue("HONUA_SERVE_API_DOCS", builder.Environment.IsDevelopment()));
 // The AWS serverless module injects these values as aws:secretsmanager: references. Validate the
@@ -243,11 +227,6 @@ if (clientCertificateMode != ClientCertificateAuthenticationMode.Disabled)
             });
         });
 }
-// Keep the protector purpose stable across replay nodes. Production deployments must also
-// persist/share the ASP.NET data-protection key ring; otherwise an approved operation whose
-// envelope was created on another node fails closed instead of being replayed with plaintext.
-builder.Services.AddDataProtection()
-    .SetApplicationName("Honua.Server");
 // Job capabilities in stored execution records are protected with the same key ring.
 builder.Services.TryAddSingleton<Honua.ControlPlane.IExecutionJobSecretProtector>(static services =>
     new Honua.ControlPlane.DataProtectionExecutionJobSecrets(services));
@@ -278,83 +257,20 @@ if (tracingSection.Exists() || tracingEnabled)
     builder.AddTelemetryDefaults();
 }
 
-var durableKeyRing = OperationSecretKeyRingProtection.RequiresDurableChannelCertificate(
-    builder.Environment.IsDevelopment(),
-    isTestEnvironment,
-    keyRingIsShared: systemDatabaseConfigured);
-if (durableKeyRing)
+Honua.ControlPlane.Security.ManagedKeyProviderSettings managedSecretSettings;
+try
 {
-    // The key ring lives in the system database so that every node unprotects what any node
-    // protected: an operation secret consumed on another node is deleted before it is
-    // unprotected. Both runtimes wrap new keys with the certificate using RSA-OAEP and AES-GCM,
-    // so a JIT and a native AOT node (or an upgrade or rollback between them) read one ring.
-    builder.Services.AddSingleton(static provider => new PostgresDataProtectionKeyRepository(
-        provider.GetRequiredService<Npgsql.NpgsqlDataSource>(),
-        provider.GetRequiredService<Honua.ControlPlane.JobStoreDatabase>()));
-    builder.Services.AddOptions<Microsoft.AspNetCore.DataProtection.KeyManagement.KeyManagementOptions>()
-        .Configure<PostgresDataProtectionKeyRepository, Honua.Infrastructure.Monitoring.DegradedStartupContext>(
-            static (options, keyRepository, degradedContext) =>
-            {
-                options.XmlRepository = keyRepository;
-                if (!degradedContext.IsAwaitingDatabase)
-                {
-                    keyRepository.EnsureAllElementsAreProtected();
-                }
-            });
-    var keyRing = builder.Services.AddDataProtection().SetApplicationName("Honua.Server");
-
-    // A key ring persisted beside the ciphertext it unlocks is not a boundary on its own. The
-    // certificate, or a random secret where no certificate can be made, is mandatory so a database
-    // reader or backup cannot carry both halves. Lambda cannot mount the file, so a Secrets Manager
-    // bundle is resolved and loaded directly in memory.
-    OperationKeyRingProtector keyRingProtector;
-    try
-    {
-        await StartupConfigurationHelpers.EnsureKeyRingCertificateMaterializedAsync(builder.Configuration);
-        await StartupConfigurationHelpers.EnsureKeyRingSecretResolvedAsync(builder.Configuration);
-        keyRingProtector = OperationSecretKeyRingProtection.ResolveProtector(builder.Configuration);
-    }
-    catch (System.Security.Cryptography.CryptographicException ex)
-    {
-        // A malformed bundle or wrong export password. The exception text can describe the
-        // certificate, so only its type is reported.
-        Honua.Server.Hosting.StartupRefusal.Exit(
-            $"'{OperationSecretKeyRingProtection.CertificatePathKey}' or '{OperationSecretKeyRingProtection.CertificateMaterialKey}' "
-            + $"could not be loaded as a PKCS#12 certificate ({ex.GetType().Name}). Check the bundle and its export password.");
-        return;
-    }
-    catch (InvalidOperationException ex)
-    {
-        // A missing or unreadable certificate, or a short secret, is an operator error. Left unhandled it aborts the
-        // runtime ("signal: aborted" on Lambda, exit 139 on the AOT image) with no usable status.
-        // Report it and leave with a plain exit status.
-        Honua.Server.Hosting.StartupRefusal.Exit(ex.Message);
-        return;
-    }
-
-    if (keyRingProtector.Certificate is { } keyRingCertificate)
-    {
-        builder.Services.AddSingleton(new Honua.Infrastructure.Monitoring.OpsKeyRingCertificateLifetime(
-            new DateTimeOffset(keyRingCertificate.NotAfter.ToUniversalTime())));
-    }
-
-    keyRing.ProtectKeysWith(keyRingProtector);
-    builder.Services.AddOptions<Microsoft.AspNetCore.DataProtection.KeyManagement.KeyManagementOptions>()
-        .Configure<PostgresDataProtectionKeyRepository, Honua.Infrastructure.Monitoring.DegradedStartupContext>(
-            (_, keyRepository, degradedContext) =>
-            {
-                if (!degradedContext.IsAwaitingDatabase)
-                {
-                    keyRepository.EnsureWrappedKeysAreReadable(keyRingProtector);
-                }
-            });
-    builder.Services.AddSingleton(provider => new Honua.Infrastructure.Monitoring.DeferredDatabaseRecoveryCheck(() =>
-    {
-        var keyRepository = provider.GetRequiredService<PostgresDataProtectionKeyRepository>();
-        keyRepository.EnsureAllElementsAreProtected();
-        keyRepository.EnsureWrappedKeysAreReadable(keyRingProtector);
-    }));
+    managedSecretSettings = ManagedSecretStartup.ReadSettings(
+        builder.Configuration, builder.Environment.IsDevelopment() || isTestEnvironment);
+    ManagedSecretStartup.Configure(builder.Services, managedSecretSettings);
 }
+catch (InvalidOperationException exception)
+{
+    Honua.Server.Hosting.StartupRefusal.Exit(exception.Message);
+    return;
+}
+
+var durableKeyRing = managedSecretSettings.IsManaged;
 
 #if HONUA_POSTGIS_ONLY
 builder.Services.AddSingleton(provider => new Honua.Infrastructure.Monitoring.DeferredDatabaseRecoveryCheck(async _ =>
@@ -1744,6 +1660,24 @@ catch (InvalidOperationException ex)
     // Leave through the host dispose path with a plain exit status.
     await Honua.Server.Hosting.GatedBootShutdown.StopRefusedHostAsync(app, ex.Message);
     return;
+}
+
+if (durableKeyRing)
+{
+    try
+    {
+        await ManagedSecretStartup.ValidateAsync(app.Services, app.Lifetime.ApplicationStopping);
+    }
+    catch (InvalidOperationException exception)
+    {
+        if (Honua.Server.Hosting.GatedBootShutdown.IsInProcessTestServer(app))
+        {
+            throw;
+        }
+
+        await Honua.Server.Hosting.GatedBootShutdown.StopRefusedHostAsync(app, exception.Message);
+        return;
+    }
 }
 
 // Run database migrations on startup. A migration safety gate refusal is terminal, but it

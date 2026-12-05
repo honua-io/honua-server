@@ -2,12 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Xml.Linq;
-using Honua.ControlPlane;
 using Microsoft.AspNetCore.DataProtection.Repositories;
 using Npgsql;
 using NpgsqlTypes;
 
-namespace Honua.Server.Features.Operations;
+namespace Honua.ControlPlane.Security;
 
 // IXmlRepository is synchronous, so the commands are too.
 internal sealed class PostgresDataProtectionKeyRepository(
@@ -29,6 +28,28 @@ internal sealed class PostgresDataProtectionKeyRepository(
         return elements;
     }
 
+    public async Task<IReadOnlyCollection<XElement>> ReadAllElementsAsync(
+        bool allowMissing, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var command = dataSource.CreateCommand($"SELECT element FROM {_keys} ORDER BY key_sequence");
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            var elements = new List<XElement>();
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                elements.Add(XElement.Parse(reader.GetString(0), LoadOptions.PreserveWhitespace));
+            }
+
+            return elements;
+        }
+        catch (PostgresException exception) when (allowMissing && exception.SqlState is
+            PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.InvalidSchemaName)
+        {
+            return [];
+        }
+    }
+
     public void StoreElement(XElement element, string friendlyName)
     {
         ArgumentNullException.ThrowIfNull(element);
@@ -42,7 +63,4 @@ internal sealed class PostgresDataProtectionKeyRepository(
 
     public void EnsureAllElementsAreProtected()
         => DataProtectionKeyElementProtection.EnsureAllProtected(GetAllElements());
-
-    public void EnsureWrappedKeysAreReadable(OperationKeyRingProtector protector)
-        => SecretKeyRingCipher.EnsureReadable(GetAllElements(), protector);
 }

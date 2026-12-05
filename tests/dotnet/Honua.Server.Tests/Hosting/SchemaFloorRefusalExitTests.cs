@@ -6,7 +6,6 @@ using FluentAssertions;
 using Honua.Server.Hosting;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
-using Honua.TestKit.Infrastructure;
 using Npgsql;
 using Testcontainers.PostgreSql;
 
@@ -22,6 +21,7 @@ public sealed class SchemaFloorRefusalExitTests
     [
         "HONUA_APPROVE_CONTRACT_MIGRATIONS",
         "HONUA_SKIP_MIGRATIONS",
+        "Operations__SecretChannel__KeyRingProvider",
         "HONUA_REGISTER_TEST_INFRASTRUCTURE",
         "HONUA_TEST_SCHEMA_HEADERS",
         "HONUA_DB_DEGRADED_START",
@@ -68,8 +68,8 @@ public sealed class SchemaFloorRefusalExitTests
             start.Environment.Remove(key);
         }
 
-        start.Environment["ASPNETCORE_ENVIRONMENT"] = "Production";
-        start.Environment["DOTNET_ENVIRONMENT"] = "Production";
+        start.Environment["ASPNETCORE_ENVIRONMENT"] = "Test";
+        start.Environment["DOTNET_ENVIRONMENT"] = "Test";
         start.Environment["ASPNETCORE_URLS"] = "http://127.0.0.1:0";
         start.Environment["ConnectionStrings__DefaultConnection"] = connectionString;
         start.Environment["DataSource__Provider"] = "postgis";
@@ -78,20 +78,8 @@ public sealed class SchemaFloorRefusalExitTests
         // and not abort.
         start.Environment["AWS_LAMBDA_FUNCTION_NAME"] = "honua-schema-floor";
         start.Environment["HONUA_ADMIN_PASSWORD"] = "SchemaFloor-Refusal-1a";
-        start.Environment["Security__ConnectionEncryption__MasterKey"] =
-            "schema-floor-refusal-connection-encryption-key";
-        start.Environment["Security__ConnectionEncryption__Salt"] = "c2NoZW1hLWZsb29yLXJlZnVzYWwtc2FsdA==";
-        var keyRingPath = TestKeyRingCertificate.AddToEnvironment(start.Environment, "SchemaFloor-Refusal-KeyRing");
 
-        RefusedBootRun run;
-        try
-        {
-            run = await RefusedBootRun.RunAsync(start, TimeSpan.FromMinutes(4));
-        }
-        finally
-        {
-            File.Delete(keyRingPath);
-        }
+        var run = await RefusedBootRun.RunAsync(start, TimeSpan.FromMinutes(4));
         run.Exited.Should().BeTrue("a refused boot must exit instead of serving. Output tail:{0}{1}", Environment.NewLine, run.Tail);
         run.ExitCode.Should().Be(
             GatedBootShutdown.RefusalExitCode,

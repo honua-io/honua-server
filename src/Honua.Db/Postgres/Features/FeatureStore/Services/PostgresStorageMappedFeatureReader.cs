@@ -1834,7 +1834,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         if (_connection.EncryptedConnectionString.Length > 0 && _connectionEncryptionService != null)
         {
             var decrypted = await _connectionEncryptionService
-                .DecryptConnectionStringAsync(_connection.EncryptedConnectionString, _connection.EncryptionKeyVersion)
+                .DecryptConnectionStringAsync(_connection.ConnectionId, _connection.EncryptedConnectionString, _connection.EncryptionKeyVersion)
                 .ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(decrypted))
             {
