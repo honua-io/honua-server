@@ -172,8 +172,8 @@ public sealed class FolderEndpointsTests : IAsyncLifetime
         _client.DefaultRequestHeaders.TryAddWithoutValidation("If-Match", listing.Headers.ETag!.ToString());
         var created = await _client.PostAsJsonAsync("/api/v1/admin/folders", new { name = "Survey" });
         created.StatusCode.Should().Be(HttpStatusCode.Created);
-        var id = JsonDocument.Parse(await created.Content.ReadAsStringAsync())
-            .RootElement.GetProperty("data").GetProperty("metadata").GetProperty("id").GetString();
+        var id = JsonElement.Parse(await created.Content.ReadAsStringAsync())
+            .GetProperty("data").GetProperty("metadata").GetProperty("id").GetString();
         var listedEtag = (await _client.GetAsync("/api/v1/admin/folders")).Headers.ETag!.ToString();
         await SaveUnrelatedServiceSettingAsync();
         _client.DefaultRequestHeaders.Remove("If-Match");
