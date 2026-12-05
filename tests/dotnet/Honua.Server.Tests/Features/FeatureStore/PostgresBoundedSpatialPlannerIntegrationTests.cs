@@ -421,7 +421,7 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
 
     private PostgresStorageMappedFeatureReader CreateReader(bool enabled = true, bool sourceBacked = true,
         MetadataV2GeometryType geometryType = MetadataV2GeometryType.Point, bool secured = false,
-        IAdoNetDatabaseConnectionProvider? provider = null)
+        IAdoNetDatabaseConnectionProvider? provider = null, bool forceCustomPlanForPointViewports = false)
     {
         var resource = CreateResource(geometryType);
         var rls = Substitute.For<IRowLevelSecurityFilterSource>();
@@ -434,7 +434,7 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
             CreateMapping(sourceBacked),
             connection: null, connectionEncryptionService: null,
             rlsFilterSource: secured ? rls : null, fieldMaskSource: secured ? masks : null,
-            preferSerialBoundedSpatialReads: enabled);
+            preferSerialBoundedSpatialReads: enabled, forceCustomPlanForPointViewports: forceCustomPlanForPointViewports);
     }
 
     private static MetadataV2Object CreateResource(MetadataV2GeometryType geometryType) =>

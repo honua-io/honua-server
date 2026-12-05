@@ -72,10 +72,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     // For a first 100-point viewport page the best access path depends on the actual
     // bounds. PostgreSQL can otherwise reuse a generic prepared plan for very
-    // different extents on the same connection. Other pages keep automatic planning.
-    private static NpgsqlBatch CreateRawPointSpatialReadBatch(NpgsqlConnection connection, SqlBuilder sql, FeatureQuery query)
+    // different extents on the same connection. Replanning costs CPU, so it is opt-in.
+    private NpgsqlBatch CreateRawPointSpatialReadBatch(NpgsqlConnection connection, SqlBuilder sql, FeatureQuery query)
     {
-        var customPlan = query.Limit == 100 && query.Offset.GetValueOrDefault() == 0 &&
+        var customPlan = _forceCustomPlanForPointViewports && query.Limit == 100 && query.Offset.GetValueOrDefault() == 0 &&
             string.IsNullOrWhiteSpace(query.Where) && query.SqlFilter is null && query.EnforcedSqlFilter is null &&
             query.TextSearch is null && query.TemporalFilter is null && query.ObjectIds is null && query.TopFilter is null;
         if (!customPlan)

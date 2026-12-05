@@ -214,7 +214,8 @@ internal static partial class ServiceCollectionExtensions
         services.AddRefactoredFeatureStore(configuration["Database:Schema"],
             configuration.GetValue<bool?>("Database:PreferSerialBoundedSpatialReads"),
             configuration.GetValue<bool>("Database:DisableJitForSourceSpatialCounts"),
-            preferSerialSourceSpatialCounts: configuration.GetValue<bool?>("Database:PreferSerialSourceSpatialCounts"));
+            preferSerialSourceSpatialCounts: configuration.GetValue<bool?>("Database:PreferSerialSourceSpatialCounts"),
+            forceCustomPlanForPointViewports: configuration.GetValue<bool>("Database:ForceCustomPlanForPointViewports"));
         services.TryAddScoped<IFeatureDataProviderRegistry>(serviceProvider =>
             new FeatureDataProviderRegistry(serviceProvider.GetServices<IFeatureDataProvider>()));
         services.TryAddScoped(serviceProvider =>

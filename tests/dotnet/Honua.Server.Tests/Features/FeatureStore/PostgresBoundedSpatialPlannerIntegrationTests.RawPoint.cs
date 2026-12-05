@@ -14,13 +14,16 @@ namespace Honua.Server.Tests.Features.FeatureStore;
 // must take the same scoped serial plan as the ordinary feature page.
 public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests
 {
-    [IntegrationTest]
-    public async Task RawPointPage_EligibleBbox_AppliesScopedPlannerSetting()
+    [IntegrationTheory]
+    [InlineData(false, "auto")]
+    [InlineData(true, "force_custom_plan")]
+    public async Task RawPointPage_EligibleBbox_AppliesScopedPlannerSetting(bool forceCustomPlan, string expectedMode)
     {
-        var page = await CreateReader().QueryGeoServicesRawPointPageAsync(1, Bbox());
+        var reader = CreateReader(forceCustomPlanForPointViewports: forceCustomPlan);
+        var page = await reader.QueryGeoServicesRawPointPageAsync(1, Bbox());
         page.Items.Select(feature => feature.Id).Should().Equal(1L, 2L);
         page.Items.Select(RawSetting).Should().OnlyContain(value => value == "0");
-        page.Items.Select(RawPlanMode).Should().OnlyContain(mode => mode == "force_custom_plan");
+        page.Items.Select(RawPlanMode).Should().OnlyContain(mode => mode == expectedMode);
         page.Items[0].X.Should().Be(0);
         await AssertPoolSettingAsync();
     }
@@ -28,7 +31,7 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests
     [IntegrationTest]
     public async Task RawPointPage_OptedOutReader_RetainsOrdinaryPlannerSetting()
     {
-        var page = await CreateReader(enabled: false).QueryGeoServicesRawPointPageAsync(1, Bbox());
+        var page = await CreateReader(enabled: false, forceCustomPlanForPointViewports: true).QueryGeoServicesRawPointPageAsync(1, Bbox());
         page.Items.Select(feature => feature.Id).Should().Equal(1L, 2L);
         page.Items.Select(RawSetting).Should().OnlyContain(value => value == "2");
         page.Items.Select(RawPlanMode).Should().OnlyContain(mode => mode == "auto");
@@ -40,7 +43,7 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests
     {
         var query = Bbox() with { Limit = 1 };
         var ordinary = await CreateReader(enabled: false).QueryGeoServicesRawPointPageAsync(1, query);
-        var scoped = await CreateReader().QueryGeoServicesRawPointPageAsync(1, query);
+        var scoped = await CreateReader(forceCustomPlanForPointViewports: true).QueryGeoServicesRawPointPageAsync(1, query);
         scoped.Items.Select(feature => feature.Id).Should().Equal(ordinary.Items.Select(feature => feature.Id));
         scoped.Items.Should().ContainSingle().Which.Id.Should().Be(1);
         scoped.HasMoreResults.Should().Be(ordinary.HasMoreResults).And.BeTrue();
@@ -52,7 +55,7 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests
     [IntegrationTest]
     public async Task RawPointPage_NoBbox_RetainsOrdinaryPlannerSetting()
     {
-        var page = await CreateReader().QueryGeoServicesRawPointPageAsync(1, Bbox() with { SpatialFilter = null });
+        var page = await CreateReader(forceCustomPlanForPointViewports: true).QueryGeoServicesRawPointPageAsync(1, Bbox() with { SpatialFilter = null });
         page.Items.Should().HaveCount(3);
         page.Items.Select(RawSetting).Should().OnlyContain(value => value == "2");
         await AssertPoolSettingAsync();
@@ -62,7 +65,7 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests
     public async Task RawPointPage_BorrowedMutationTransaction_RetainsCallerPlannerSetting()
     {
         var provider = new SourceProvider(_source);
-        var reader = CreateReader(provider: provider);
+        var reader = CreateReader(provider: provider, forceCustomPlanForPointViewports: true);
         var processId = await ReadPoolProcessIdAsync();
         await PostgresMutationTransaction.ExecuteAsync(provider, async () =>
         {
@@ -81,7 +84,7 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests
     [IntegrationTest]
     public async Task RawPointPage_ContinuationAndFilteredPage_KeepAutomaticPlanning()
     {
-        var reader = CreateReader();
+        var reader = CreateReader(forceCustomPlanForPointViewports: true);
         foreach (var query in new[] { Bbox() with { Offset = 1 }, Bbox() with { ObjectIds = [2] } })
         {
             var page = await reader.QueryGeoServicesRawPointPageAsync(1, query);
@@ -92,10 +95,12 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests
         await AssertPoolSettingAsync();
     }
 
-    [IntegrationTest]
-    public async Task RawPointPage_AlternatingPageLimits_SeparatesPreparedPlanHistory()
+    [IntegrationTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RawPointPage_AlternatingPageLimits_SeparatesHistoryOnlyForForcedPlans(bool forceCustomPlan)
     {
-        var reader = CreateReader();
+        var reader = CreateReader(forceCustomPlanForPointViewports: forceCustomPlan);
         for (var attempt = 0; attempt < 8; attempt++)
         {
             await reader.QueryGeoServicesRawPointPageAsync(1, Bbox());
@@ -119,8 +124,9 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests
             }
         }
 
-        statements.Should().HaveCount(2);
-        statements.Should().ContainSingle(sql => sql.StartsWith("SELECT ALL /* honua:custom-point-viewport */", StringComparison.Ordinal));
+        statements.Should().HaveCount(forceCustomPlan ? 2 : 1);
+        statements.Count(sql => sql.StartsWith("SELECT ALL /* honua:custom-point-viewport */", StringComparison.Ordinal))
+            .Should().Be(forceCustomPlan ? 1 : 0);
     }
 
     private static string? RawPlanMode(RawGeoServicesFeature feature) => RawAttribute(feature, "plan_mode");

@@ -29,7 +29,7 @@ internal static class ServiceCollectionExtensions
 {
     public static IServiceCollection AddRefactoredFeatureStore(this IServiceCollection services, string? schemaName = null,
         bool? preferSerialBoundedSpatialReads = null, bool disableJitForSourceSpatialCounts = false,
-        bool? preferSerialSourceSpatialCounts = null)
+        bool? preferSerialSourceSpatialCounts = null, bool forceCustomPlanForPointViewports = false)
     {
         var poolProvider = new DefaultObjectPoolProvider();
 
@@ -103,7 +103,8 @@ internal static class ServiceCollectionExtensions
                 disableJitForSourceSpatialCounts,
                 preferSerialSourceSpatialCounts: preferSerialSourceSpatialCounts,
                 secretReferenceResolver: provider.GetService<Honua.Core.Features.Security.Abstractions.IRequestSecretReferenceResolver>(),
-                resolvedConnectionStringValidator: provider.GetService<Honua.Core.Features.Security.Abstractions.IResolvedConnectionStringValidator>())
+                resolvedConnectionStringValidator: provider.GetService<Honua.Core.Features.Security.Abstractions.IResolvedConnectionStringValidator>(),
+                forceCustomPlanForPointViewports: forceCustomPlanForPointViewports)
             { SourceChangeLog = provider.GetService<ILayerSourceChangeLog>() });
 
         // Register segregated interfaces
