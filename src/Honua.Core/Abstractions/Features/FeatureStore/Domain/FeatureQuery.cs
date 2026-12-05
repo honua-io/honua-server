@@ -98,6 +98,9 @@ public readonly record struct FeatureQuery
     // A null version must run the non-versioned base query.
     public VersionContext? VersionContext { get; init; }
 
+    // A background job's streaming read runs under the job's budget instead of the serving statement timeout.
+    public TimeSpan? StatementBudget { get; init; }
+
     public static FeatureQuery WithWhere(string where)
         => new() { Where = where };
 

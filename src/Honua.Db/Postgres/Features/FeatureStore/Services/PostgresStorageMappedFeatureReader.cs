@@ -508,9 +508,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
+        await using var budget = await OpenBudgetedConnectionAsync(query, cancellationToken).ConfigureAwait(false);
         await using var session = await OpenFeatureReadSessionAsync(
             query,
-            new FeatureReadOpenOptions(FeatureReadPagingMode.Exact, FeatureReadPlanMode.Default),
+            new FeatureReadOpenOptions(FeatureReadPagingMode.Exact, FeatureReadPlanMode.Default, budget?.Lease),
             cancellationToken).ConfigureAwait(false);
         var reader = session.Reader!;
         var rowContext = new MappedFeatureRowContext
@@ -523,6 +524,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             yield return ReadFeature(reader, rowContext);
+        }
+
+        await session.DisposeQueryAsync().ConfigureAwait(false);
+        if (budget is not null)
+        {
+            await budget.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 

@@ -43,6 +43,8 @@ internal sealed class ExportJobExecutor(
             return NotRetryable("Export request is missing or unreadable.");
         }
 
+        request = request with { Query = request.Query with { StatementBudget = ReadBudget(job) } };
+
         if (job.Audit.SubmitterSecurityContext is null)
         {
             return NotRetryable("Export request has no captured submitter identity.");
@@ -234,6 +236,9 @@ internal sealed class ExportJobExecutor(
         ShapefileExportRefusedException refused => refused.Message,
         _ => ExportFailureMessage
     };
+
+    private static TimeSpan ReadBudget(ExecutionJobRecord job)
+        => (job.TimeoutPolicy ?? JobTimeoutPolicy.Default).MaxDuration;
 
     private static JobExecutionResult NotRetryable(string message)
         => JobExecutionResult.Failed(message) with
