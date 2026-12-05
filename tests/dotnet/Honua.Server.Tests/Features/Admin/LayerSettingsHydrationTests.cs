@@ -6,6 +6,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Infrastructure.MultiTenancy;
 using Honua.Server.Features.Admin;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -14,6 +15,7 @@ using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 using static Honua.Server.Tests.Features.Admin.LayerSettingsTestHost;
 
@@ -161,7 +163,10 @@ public sealed class LayerSettingsHydrationTests
         tenant.TenantId.Returns(callerTenant);
         var context = new DefaultHttpContext
         {
-            RequestServices = new ServiceCollection().AddSingleton(tenant).BuildServiceProvider(),
+            RequestServices = new ServiceCollection()
+                .AddSingleton(tenant)
+                .AddSingleton(Options.Create(new TenantContextOptions { Enabled = true }))
+                .BuildServiceProvider(),
             User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("tenant_id", callerTenant)], "PortalToken")),
         };
         return ServiceSettingsEndpoints.ResolveFeatureLayerTarget(context, snapshot, new(ServiceName, 0));
