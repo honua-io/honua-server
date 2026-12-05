@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.ControlPlane;
+using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Infrastructure.Configuration;
 using Microsoft.Extensions.Options;
@@ -17,7 +18,10 @@ internal static class OpsSelfCheckRegistration
             .ConfigurePrimaryHttpMessageHandler(PublicHealthCheckHttpHandler.Create);
         services.AddSingleton(sp => new OpsSelfCheckEnvironment(
             sp.GetService<OpsKeyRingCertificateLifetime>()?.ExpiresAt,
-            OpsSelfCheckEnvironment.ReadVersion()));
+            OpsSelfCheckEnvironment.ReadVersion())
+        {
+            AlertSubscription = sp.GetService<IAlertSubscriptionHealthReader>(),
+        });
         services.AddSingleton<IOpsSelfCheckSource>(sp => new OpsSelfCheckSource(
             sp.GetRequiredService<IHttpClientFactory>(),
             cancellationToken => ReadProvidersAsync(sp, cancellationToken),

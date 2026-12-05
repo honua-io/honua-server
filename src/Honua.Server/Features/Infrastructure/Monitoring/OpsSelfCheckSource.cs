@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Identity.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Infrastructure.Configuration;
@@ -16,6 +17,8 @@ internal sealed record OpsKeyRingCertificateLifetime(DateTimeOffset ExpiresAt);
 
 internal sealed record OpsSelfCheckEnvironment(DateTimeOffset? CertificateExpiresAt, string CurrentVersion)
 {
+    public IAlertSubscriptionHealthReader? AlertSubscription { get; init; }
+
     public static string ReadVersion() => typeof(OpsSelfCheckSource).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
 }
@@ -32,6 +35,10 @@ internal sealed class OpsSelfCheckSource(
 
     public DateTimeOffset? CertificateExpiresAt => environment.CertificateExpiresAt;
     public string CurrentVersion => environment.CurrentVersion;
+    public bool MonitorsAlertSubscription => environment.AlertSubscription is not null;
+
+    public Task<AlertSubscriptionHealth?> ReadAlertSubscriptionAsync(CancellationToken cancellationToken)
+        => environment.AlertSubscription?.ReadAsync(cancellationToken) ?? Task.FromResult<AlertSubscriptionHealth?>(null);
 
     public async Task<IReadOnlyList<OpsIdentityProviderHealth>> ReadIdentityProvidersAsync(CancellationToken cancellationToken)
     {

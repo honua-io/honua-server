@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Observability.Domain;
 
 namespace Honua.Infrastructure.Monitoring;
@@ -14,6 +15,10 @@ internal interface IOpsSelfCheckSource
     Task<IReadOnlyList<OpsIdentityProviderHealth>> ReadIdentityProvidersAsync(CancellationToken cancellationToken);
 
     Task<OpsPublishedRelease?> ReadLatestReleaseAsync(CancellationToken cancellationToken);
+
+    bool MonitorsAlertSubscription { get; }
+
+    Task<AlertSubscriptionHealth?> ReadAlertSubscriptionAsync(CancellationToken cancellationToken);
 }
 
 internal sealed record OpsIdentityProviderHealth(Guid ProviderId, bool IsReachable);
@@ -27,6 +32,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     internal const string CertificateRule = "key-ring-certificate-expiry";
     internal const string IdentityProviderRule = "idp-unreachable";
     internal const string ReleaseRule = "honua-release-available";
+    internal const string AlertSubscriptionRule = "ops-alert-subscription-unconfirmed";
     internal const string CollectionRule = "self-check-unavailable";
 
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -35,6 +41,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     // public release feed is sampled daily. Certificate lifetime is immutable and evaluated fresh.
     private DateTimeOffset? _providersReadAt;
     private DateTimeOffset? _releaseReadAt;
+    private DateTimeOffset? _subscriptionReadAt;
     // A failed feed read retries after five minutes, doubling to hourly, instead of leaving its warning up for a day;
     // the cap keeps several replicas inside the feed's unauthenticated hourly quota.
     private TimeSpan _releaseInterval = ReleaseInterval;
@@ -45,6 +52,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     private readonly OpsFindingsCollectionLedger _ledger = new();
     private OpsSelfCheckEvaluation _providerSample = new([], []);
     private OpsSelfCheckEvaluation _releaseSample = new([], []);
+    private OpsSelfCheckEvaluation _subscriptionSample = new([], []);
 
     public async Task<IReadOnlyList<OpsFinding>> EvaluateAsync(CancellationToken cancellationToken = default)
         => (await EvaluateWithEvidenceAsync(cancellationToken).ConfigureAwait(false)).Findings;
@@ -66,9 +74,15 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
                 _releaseReadAt = now;
                 _releaseInterval = succeeded ? ReleaseInterval : NextReleaseRetry(_releaseInterval);
             }
-            var findings = new List<OpsFinding>(_providerSample.Findings.Concat(_releaseSample.Findings));
+            if (source.MonitorsAlertSubscription && (_subscriptionReadAt is null || now - _subscriptionReadAt >= TimeSpan.FromMinutes(5)))
+            {
+                (_subscriptionSample, _) = await CollectAsync(new(ReadAlertSubscriptionAsync, "alert-subscription", TimeSpan.FromMinutes(5)), now, cancellationToken).ConfigureAwait(false);
+                _subscriptionReadAt = now;
+            }
+            var findings = new List<OpsFinding>(
+                _providerSample.Findings.Concat(_releaseSample.Findings).Concat(_subscriptionSample.Findings));
             AddCertificateFinding(now, findings);
-            return new(findings, [.. _providerSample.Sources, .. _releaseSample.Sources]);
+            return new(findings, [.. _providerSample.Sources, .. _releaseSample.Sources, .. _subscriptionSample.Sources]);
         }
         finally
         {
@@ -155,6 +169,21 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
         return [CreateFinding(new(ReleaseRule, new() { ReleaseVersion = release.Version }, now),
             new(OpsFindingSeverity.Info, "A new Honua version is available",
             $"Honua {release.Version} is available. Read the release notes at {release.ReleaseNotes.AbsoluteUri}. An administrator must approve an upgrade; this notice does not install it."))];
+    }
+
+    private async Task<IReadOnlyList<OpsFinding>> ReadAlertSubscriptionAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var subscription = await source.ReadAlertSubscriptionAsync(cancellationToken).ConfigureAwait(false);
+        if (subscription is null || subscription.Confirmed > 0)
+        {
+            return [];
+        }
+        var message = subscription.Pending > 0
+            ? new FindingMessage(OpsFindingSeverity.Critical, "Operations email not confirmed: alerts are going nowhere",
+                "The operations email address has not confirmed its subscription, so site-down, watchdog and server notices reach nobody. Open the confirmation email sent to that address and click its link, or ask an administrator to resend it.")
+            : new FindingMessage(OpsFindingSeverity.Critical, "No operations email: alerts are going nowhere",
+                "No email address is subscribed to operations alerts, so site-down, watchdog and server notices reach nobody. Ask an administrator to subscribe an operations email address and confirm it.");
+        return [CreateFinding(new(AlertSubscriptionRule, new() { WorkloadId = "ops-alert-topic" }, now), message)];
     }
 
     private sealed record CollectionRequest(
