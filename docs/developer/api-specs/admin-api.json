@@ -29385,7 +29385,7 @@
               }
             ],
             "nullable": true,
-            "description": "The invalid-geometry check for the storage mode the publish used, naming invalid rows and whether they are served as stored or stored repaired. When validation sampled the source, the message names the rows checked. Set on publish responses; null on listings."
+            "description": "The invalid-geometry check for the storage mode the publish used, naming invalid rows and whether they are served as stored or stored repaired. When validation sampled the source, the message names the rows checked. Set on publish responses; omitted on listings."
           }
         }
       },

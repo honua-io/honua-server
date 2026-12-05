@@ -271,6 +271,7 @@ public sealed class PublishedLayerSummary
     public IReadOnlyList<string>? Warnings { get; init; }
 
     // What the publish found and did with invalid source geometry under the storage mode it used.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TablePublishValidationCheck? InvalidGeometryCheck { get; init; }
 }
 
