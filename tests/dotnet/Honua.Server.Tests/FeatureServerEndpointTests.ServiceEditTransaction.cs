@@ -50,10 +50,10 @@ public sealed partial class FeatureServerEndpointTests
         (await _fixture.CountStoredFeaturesByNameAsync(TestLayerId, "two-layer-rollback")).Should().Be(0);
     }
 
-    private static string TwoLayerEdits(string name, long secondLayerObjectId) => $$"""
+    private static string TwoLayerEdits(string name, long secondLayerObjectId) => $$$"""
         [
-          {"id":{{TestLayerId}},"adds":[{"attributes":{"name":"{{name}}"},"geometry":{"x":-122.41,"y":37.77}}]},
-          {"id":{{SecondTestLayerId}},"updates":[{"attributes":{"objectid":{{secondLayerObjectId}},"name":"{{name}}"}}]}
+          {"id":{{{TestLayerId}}},"adds":[{"attributes":{"name":"{{{name}}}"},"geometry":{"x":-122.41,"y":37.77}}]},
+          {"id":{{{SecondTestLayerId}}},"updates":[{"attributes":{"objectid":{{{secondLayerObjectId}}},"name":"{{{name}}}"}}]}
         ]
         """;
 
