@@ -40,6 +40,7 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
 {
     private const string StableTestGeocodingBaseUrl = "https://8.8.8.8/nominatim";
     private readonly string _environmentName;
+    private readonly Action<IWebHostBuilder>? _configure;
     private readonly IReadOnlyDictionary<string, string?>? _bootstrapSettings;
 
     public TestWebApplicationFactory()
@@ -47,23 +48,26 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
     {
     }
 
-    private TestWebApplicationFactory(string environmentName, IReadOnlyDictionary<string, string?>? bootstrapSettings = null)
+    private TestWebApplicationFactory(string environmentName, IReadOnlyDictionary<string, string?>? bootstrapSettings = null,
+        Action<IWebHostBuilder>? configure = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(environmentName);
         _environmentName = environmentName;
         _bootstrapSettings = bootstrapSettings;
+        _configure = configure;
     }
 
-    public static TestWebApplicationFactory CreateForEnvironment(string environmentName)
-        => new(environmentName);
+    public static TestWebApplicationFactory CreateForEnvironment(string environmentName, Action<IWebHostBuilder>? configure = null)
+        => new(environmentName, configure: configure);
 
-    internal static TestWebApplicationFactory CreateWithInProcessTestKeyCustody(string connectionString)
+    internal static TestWebApplicationFactory CreateWithInProcessTestKeyCustody(string connectionString,
+        Action<IWebHostBuilder>? configure = null)
         => new("Production", new Dictionary<string, string?>(ManagedKeyCustodyFixtureExtensions.BootstrapSettings)
         {
             ["ConnectionStrings:DefaultConnection"] = connectionString,
             ["ConnectionStrings:honua"] = connectionString,
             ["HONUA_SKIP_MIGRATIONS"] = "true",
-        });
+        }, configure);
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -73,6 +77,8 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(_bootstrapSettings));
             builder.ConfigureTestServices(ManagedKeyCustodyFixtureExtensions.ConfigureServices);
         }
+
+        _configure?.Invoke(builder);
     }
 
     protected override IHost CreateHost(IHostBuilder builder)

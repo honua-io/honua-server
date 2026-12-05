@@ -225,26 +225,25 @@ public sealed class ProductionOperationPolicyHostTests
     }
 
     private WebApplicationFactory<Program> CreateProductionFactory(IDictionary<string, string?> settings)
-        => TestWebApplicationFactory.CreateWithInProcessTestKeyCustody(_database.ConnectionString)
-            .WithWebHostBuilder(builder =>
+        => TestWebApplicationFactory.CreateWithInProcessTestKeyCustody(_database.ConnectionString, builder =>
+        {
+            builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);
+            builder.ConfigureAppConfiguration((_, configuration) =>
             {
-                builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);
-                builder.ConfigureAppConfiguration((_, configuration) =>
+                var values = new Dictionary<string, string?>(settings)
                 {
-                    var values = new Dictionary<string, string?>(settings)
-                    {
-                        ["HONUA_ADMIN_PASSWORD"] = AdminPassword,
-                    };
-                    configuration.AddInMemoryCollection(values);
-                });
-                builder.ConfigureTestServices(services =>
-                {
-                    services.RemoveAll<IDatabaseCompatibilityChecker>();
-                    services.AddSingleton<IDatabaseCompatibilityChecker, AlwaysCompatibleDatabaseCompatibilityChecker>();
-                    services.RemoveAll<NpgsqlDataSource>();
-                    services.AddSingleton(_ => NpgsqlDataSource.Create(_database.ConnectionString));
-                });
+                    ["HONUA_ADMIN_PASSWORD"] = AdminPassword,
+                };
+                configuration.AddInMemoryCollection(values);
             });
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IDatabaseCompatibilityChecker>();
+                services.AddSingleton<IDatabaseCompatibilityChecker, AlwaysCompatibleDatabaseCompatibilityChecker>();
+                services.RemoveAll<NpgsqlDataSource>();
+                services.AddSingleton(_ => NpgsqlDataSource.Create(_database.ConnectionString));
+            });
+        });
 
     private sealed class AlwaysCompatibleDatabaseCompatibilityChecker : IDatabaseCompatibilityChecker
     {
