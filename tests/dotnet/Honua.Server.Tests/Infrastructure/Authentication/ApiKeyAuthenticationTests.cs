@@ -32,7 +32,6 @@ namespace Honua.Server.Tests.Infrastructure.Authentication;
 [Operation(Operations.Security)]
 public class ApiKeyAuthenticationTests : IClassFixture<ApiKeyAuthenticationTests.SharedHosts>
 {
-    private const string TestConnectionEncryptionMasterKey = "AuthTestsConnectionMasterKey-123456";
     private const string TestAdminPassword = "TestAdminPassword123!";
     private const string CorrectAdminPassword = "CorrectAdminPassword123!";
     private const string TestBasicPassword = "TestBasicPassword123!";
@@ -120,7 +119,9 @@ public class ApiKeyAuthenticationTests : IClassFixture<ApiKeyAuthenticationTests
             string environmentName,
             Action<IWebHostBuilder> configure)
         {
-            _baseFactory = TestWebApplicationFactory.CreateForEnvironment(environmentName);
+            _baseFactory = environmentName == "Production"
+                ? TestWebApplicationFactory.CreateWithInProcessTestKeyCustody(connectionString)
+                : TestWebApplicationFactory.CreateForEnvironment(environmentName);
             try
             {
                 _configuredFactory = _baseFactory.WithWebHostBuilder(
@@ -154,7 +155,6 @@ public class ApiKeyAuthenticationTests : IClassFixture<ApiKeyAuthenticationTests
                 {
                     ["ConnectionStrings:DefaultConnection"] = connectionString,
                     ["ConnectionStrings:honua"] = connectionString,
-                    ["Security:ConnectionEncryption:MasterKey"] = TestConnectionEncryptionMasterKey,
                     ["HONUA_ADMIN_PASSWORD"] = builder.GetSetting("HONUA_ADMIN_PASSWORD"),
                     ["HONUA_DEV_AUTH"] = builder.GetSetting("HONUA_DEV_AUTH"),
                     ["HONUA_DEV_AUTH_ALLOW_BYPASS"] = builder.GetSetting("HONUA_DEV_AUTH_ALLOW_BYPASS"),

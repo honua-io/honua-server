@@ -40,7 +40,6 @@ namespace Honua.Server.Tests.Infrastructure.Authentication;
 [Operation(Operations.Security)]
 public partial class OidcAuthenticationTests : IClassFixture<OidcAuthenticationTests.BearerHost>
 {
-    private const string TestConnectionEncryptionMasterKey = "AuthTestsConnectionMasterKey-123456";
     private const string TestAdminPassword = "TestAdminPassword123!";
     private readonly ITestOutputHelper _output;
     private readonly DatabaseFixtureAdapter _database;
@@ -75,7 +74,10 @@ public partial class OidcAuthenticationTests : IClassFixture<OidcAuthenticationT
         Dictionary<string, string?>? oidcSettings = null,
         string environmentName = "Test")
     {
-        return TestWebApplicationFactory.CreateForEnvironment(environmentName)
+        var factory = environmentName == "Production"
+            ? TestWebApplicationFactory.CreateWithInProcessTestKeyCustody(TestPostgresConnectionString)
+            : TestWebApplicationFactory.CreateForEnvironment(environmentName);
+        return factory
             .WithWebHostBuilder(builder =>
             {
                 configure?.Invoke(builder);
@@ -99,7 +101,6 @@ public partial class OidcAuthenticationTests : IClassFixture<OidcAuthenticationT
                     {
                         ["ConnectionStrings:DefaultConnection"] = TestPostgresConnectionString,
                         ["ConnectionStrings:honua"] = TestPostgresConnectionString,
-                        ["Security:ConnectionEncryption:MasterKey"] = TestConnectionEncryptionMasterKey,
                         ["HONUA_DEV_AUTH"] = "false"
                     };
 
