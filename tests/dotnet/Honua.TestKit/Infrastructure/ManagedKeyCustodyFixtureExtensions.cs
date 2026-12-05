@@ -18,8 +18,9 @@ internal static class ManagedKeyCustodyFixtureExtensions
             "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-4222-8222-222222222222",
     };
 
+    // Validate only this fixture's key ring and protected records during startup.
     internal static WebAppFixture UseInProcessTestKeyCustody(this WebAppFixture fixture)
-        => fixture.WithBootstrapConfiguration(BootstrapSettings).ConfigureServices(ConfigureServices);
+        => fixture.UsePrivateDatabase().WithBootstrapConfiguration(BootstrapSettings).ConfigureServices(ConfigureServices);
 
     internal static void ConfigureServices(IServiceCollection services)
     {
