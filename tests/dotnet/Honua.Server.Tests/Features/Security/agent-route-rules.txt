@@ -29,6 +29,7 @@ POST /api/v{version:apiVersion}/admin/import/geoserver/discover | Reads a source
 POST /api/v{version:apiVersion}/admin/import/geoservices/discover | Reads a source service and changes nothing.
 POST /api/v{version:apiVersion}/admin/import/scan | Reads a source service and changes nothing.
 POST /api/v{version:apiVersion}/admin/metadata/environment-bindings/query | Changes nothing.
+POST /api/v{version:apiVersion}/admin/metadata/layers/{storageLayerId:int}/sync-schema | Its own agent rule decides (AgentApprovalFilter.LayerState).
 POST /api/v{version:apiVersion}/admin/metadata/prevalidate | Changes nothing.
 POST /api/v{version:apiVersion}/admin/packages/preview | Changes nothing.
 POST /api/v{version:apiVersion}/admin/packages/validate | Changes nothing.

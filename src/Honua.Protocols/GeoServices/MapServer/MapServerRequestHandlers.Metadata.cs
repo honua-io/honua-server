@@ -4,6 +4,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -16,6 +17,7 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Tiles;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Protocols.GeoServices.FeatureServer;
@@ -35,6 +37,11 @@ internal static partial class MapServerEndpoints
     private const string DefaultMapServerCapabilities = "Map,Query,Data,Extract";
 
     internal const int CachedMapSpatialReferenceId = 3857;
+
+    private static IResult MetadataJson<T>(HttpContext context, T response, JsonTypeInfo<T> typeInfo)
+        => IndentedJson.IsRequested(context.Request.Query)
+            ? Results.Bytes(IndentedJson.Serialize(response, typeInfo), "application/json")
+            : Results.Json(response, typeInfo, contentType: "application/json");
 
     internal sealed record MapServerMetadataLayerDescriptor(
         int PublicLayerId,
@@ -124,7 +131,7 @@ internal static partial class MapServerEndpoints
             scope.SetSuccess(visibleLayers.Length);
             scope.CategorizeLatency(stopwatch.Elapsed.TotalMilliseconds);
 
-            return Results.Json(response, MapServerJsonContext.Default.MapServerResponse, contentType: "application/json");
+            return MetadataJson(context, response, MapServerJsonContext.Default.MapServerResponse);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -224,7 +231,7 @@ internal static partial class MapServerEndpoints
             scope.SetSuccess(1);
             scope.CategorizeLatency(stopwatch.Elapsed.TotalMilliseconds);
 
-            return Results.Json(response, MapServerJsonContext.Default.MapServerLayerResponse, contentType: "application/json");
+            return MetadataJson(context, response, MapServerJsonContext.Default.MapServerLayerResponse);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
