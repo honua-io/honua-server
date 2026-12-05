@@ -381,10 +381,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             ("Polygon", "MULTIPOLYGON") => "MultiPolygon",
             _ => geometryType
         };
-        if (isManagedStore)
-        {
-            geometryType = ManagedCopyGeometryType(geometryType);
-        }
+        geometryType = isManagedStore ? ManagedCopyGeometryType(geometryType) : geometryType;
 
         var serviceSrid = await ResolveExistingServiceSridAsync(connection, serviceName, cancellationToken)
             .ConfigureAwait(false);

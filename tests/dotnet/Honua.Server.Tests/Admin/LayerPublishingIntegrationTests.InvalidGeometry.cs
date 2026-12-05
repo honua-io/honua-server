@@ -88,25 +88,7 @@ public sealed partial class LayerPublishingIntegrationTests
         var table = await CreateTableWithBowTieAsync();
         try
         {
-            using var body = System.Net.Http.Json.JsonContent.Create(new PublishLayerRequest
-            {
-                Schema = _schema,
-                Table = table,
-                LayerName = $"Repaired {table}",
-                ServiceName = _serviceName,
-                GeometryColumn = "geom",
-                GeometryType = "Polygon",
-                Srid = 4326,
-                PrimaryKey = "id",
-                Fields = _idNameFields,
-                CreateEditableCopy = true
-            }, options: _jsonOptions);
-            using var response = await _client.PostAsync($"/api/v1/admin/connections/{_connectionId}/layers", body);
-            var payload = await response.Content.ReadAsStringAsync();
-            response.StatusCode.Should().Be(HttpStatusCode.Created, payload);
-            using var created = JsonDocument.Parse(payload);
-            var data = created.RootElement.GetProperty("data");
-            _layerId = data.GetProperty("storageLayerId").GetInt32();
+            var data = await PublishEditableCopyAsync(table, "Polygon");
             var invalidGeometryCheck = data.GetProperty("invalidGeometryCheck");
             invalidGeometryCheck.GetProperty("code").GetString().Should().Be("invalid-geometries");
             invalidGeometryCheck.GetProperty("message").GetString().Should()
@@ -122,10 +104,7 @@ public sealed partial class LayerPublishingIntegrationTests
             data.GetProperty("geometryType").GetString().Should().Be("MultiPolygon");
             using var collection = JsonDocument.Parse(await _client.GetStringAsync($"/ogc/features/collections/{_layerId}?f=json"));
             collection.RootElement.GetProperty("geometryType").GetString().Should().Be("MultiPolygon");
-            using var items = JsonDocument.Parse(await _client.GetStringAsync($"/ogc/features/collections/{_layerId}/items?f=json"));
-            items.RootElement.GetProperty("features").EnumerateArray()
-                .Select(feature => feature.GetProperty("geometry").GetProperty("type").GetString())
-                .Should().Equal("MultiPolygon", "MultiPolygon");
+            (await ReadItemGeometryTypesAsync()).Should().Equal("MultiPolygon", "MultiPolygon");
         }
         finally
         {
@@ -147,38 +126,48 @@ public sealed partial class LayerPublishingIntegrationTests
             """);
         try
         {
-            using var body = System.Net.Http.Json.JsonContent.Create(new PublishLayerRequest
-            {
-                Schema = _schema,
-                Table = table,
-                LayerName = $"Lines {table}",
-                ServiceName = _serviceName,
-                GeometryColumn = "geom",
-                GeometryType = "LineString",
-                Srid = 4326,
-                PrimaryKey = "id",
-                Fields = _idNameFields,
-                CreateEditableCopy = true
-            }, options: _jsonOptions);
-            using var response = await _client.PostAsync($"/api/v1/admin/connections/{_connectionId}/layers", body);
-            var payload = await response.Content.ReadAsStringAsync();
-            response.StatusCode.Should().Be(HttpStatusCode.Created, payload);
-            using var created = JsonDocument.Parse(payload);
-            var data = created.RootElement.GetProperty("data");
-            _layerId = data.GetProperty("storageLayerId").GetInt32();
+            var data = await PublishEditableCopyAsync(table, "LineString");
 
             data.GetProperty("geometryType").GetString().Should().Be("MultiLineString");
-            using var items = JsonDocument.Parse(await _client.GetStringAsync($"/ogc/features/collections/{_layerId}/items?f=json"));
-            items.RootElement.GetProperty("features").EnumerateArray()
-                .Select(feature => feature.GetProperty("geometry"))
-                .Where(geometry => geometry.ValueKind == JsonValueKind.Object)
-                .Select(geometry => geometry.GetProperty("type").GetString())
-                .Should().OnlyContain(type => type == "MultiLineString");
+            (await ReadItemGeometryTypesAsync()).Should().OnlyContain(type => type == "MultiLineString");
         }
         finally
         {
             await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS public.{table};");
         }
+    }
+
+    private async Task<JsonElement> PublishEditableCopyAsync(string table, string geometryType)
+    {
+        using var body = System.Net.Http.Json.JsonContent.Create(new PublishLayerRequest
+        {
+            Schema = _schema,
+            Table = table,
+            LayerName = $"Copy {table}",
+            ServiceName = _serviceName,
+            GeometryColumn = "geom",
+            GeometryType = geometryType,
+            Srid = 4326,
+            PrimaryKey = "id",
+            Fields = _idNameFields,
+            CreateEditableCopy = true
+        }, options: _jsonOptions);
+        using var response = await _client.PostAsync($"/api/v1/admin/connections/{_connectionId}/layers", body);
+        var payload = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.Created, payload);
+        var data = JsonElement.Parse(payload).GetProperty("data");
+        _layerId = data.GetProperty("storageLayerId").GetInt32();
+        return data;
+    }
+
+    // Rows whose geometry collapsed to nothing have no geometry object and are left out.
+    private async Task<string?[]> ReadItemGeometryTypesAsync()
+    {
+        using var items = JsonDocument.Parse(await _client.GetStringAsync($"/ogc/features/collections/{_layerId}/items?f=json"));
+        return [.. items.RootElement.GetProperty("features").EnumerateArray()
+            .Select(feature => feature.GetProperty("geometry"))
+            .Where(geometry => geometry.ValueKind == JsonValueKind.Object)
+            .Select(geometry => geometry.GetProperty("type").GetString())];
     }
 
     private async Task<string> CreateTableWithBowTieAsync()

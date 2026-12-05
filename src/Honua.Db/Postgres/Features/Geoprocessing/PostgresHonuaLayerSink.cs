@@ -89,17 +89,7 @@ internal sealed partial class PostgresHonuaLayerSink(
     private async Task<HonuaLayerSinkOutcome> LoadValidatedAsync(LayerSinkLoad load, CancellationToken cancellationToken)
     {
         var request = load.Request;
-        using var scope = _serviceScopeFactory.CreateScope();
-        var serverOwnedTables = scope.ServiceProvider.GetRequiredService<IServerOwnedTableCheck>();
-        if (serverOwnedTables is ServerFeatureTable serverFeatureTable)
-        {
-            // Captured before the writer is rented, so the check on the writer never needs a second lease from this pool.
-            await serverFeatureTable.CaptureAsync(cancellationToken).ConfigureAwait(false);
-        }
-
-        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await RefuseServerOwnedTargetAsync(new LayerSinkTarget(connection, request), serverOwnedTables, cancellationToken)
-            .ConfigureAwait(false);
+        await using var connection = await OpenCheckedWriterAsync(request, cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
         await EnsureReceiptsTableAsync(connection, transaction, request.Schema, cancellationToken).ConfigureAwait(false);
@@ -128,6 +118,30 @@ internal sealed partial class PostgresHonuaLayerSink(
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
 
         return new HonuaLayerSinkOutcome(written, request.Schema, request.Table, request.BatchId);
+    }
+
+    private async Task<NpgsqlConnection> OpenCheckedWriterAsync(HonuaLayerSinkRequest request, CancellationToken cancellationToken)
+    {
+        using var scope = _serviceScopeFactory.CreateScope();
+        var serverOwnedTables = scope.ServiceProvider.GetRequiredService<IServerOwnedTableCheck>();
+        if (serverOwnedTables is ServerFeatureTable serverFeatureTable)
+        {
+            // Captured before the writer is rented, so the check on the writer never needs a second lease from this pool.
+            await serverFeatureTable.CaptureAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await RefuseServerOwnedTargetAsync(new LayerSinkTarget(connection, request), serverOwnedTables, cancellationToken)
+                .ConfigureAwait(false);
+            return connection;
+        }
+        catch
+        {
+            await connection.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 
     private sealed record LayerSinkTarget(NpgsqlConnection Writer, HonuaLayerSinkRequest Request);
