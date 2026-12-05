@@ -8,6 +8,7 @@ using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Core.Features.Import.Domain;
 using Honua.ControlPlane;
 using Honua.Import.FileImport;
 using Honua.Infrastructure.Authentication;
@@ -46,9 +47,11 @@ internal sealed class CapabilityManifestOptionsSnapshot
         IJobQueue? jobQueue = null,
         Honua.Core.Features.FileImport.Abstractions.IBackgroundImportRunnerInfo? backgroundImportRunner = null,
         ObjectStoreImportAvailability? objectStoreImport = null,
-        IOperationProposalStore? proposalStore = null)
+        IOperationProposalStore? proposalStore = null,
+        ImportLimits? importLimits = null)
     {
         BackgroundImportRunner = backgroundImportRunner;
+        ImportLimits = importLimits ?? ImportLimits.Default;
         ObjectStoreImport = objectStoreImport;
         ArgumentNullException.ThrowIfNull(limitsOptions);
         ArgumentNullException.ThrowIfNull(streamOptions);
@@ -121,6 +124,8 @@ internal sealed class CapabilityManifestOptionsSnapshot
     public ObjectStoreImportAvailability? ObjectStoreImport { get; }
 
     public LimitsOptions Limits { get; }
+
+    public ImportLimits ImportLimits { get; }
 
     public FeatureStreamOptions Streaming { get; }
 

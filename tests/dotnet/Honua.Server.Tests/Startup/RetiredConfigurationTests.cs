@@ -27,6 +27,9 @@ public sealed class RetiredConfigurationTests
     [UnitTheory]
     [InlineData("HONUA_OPENTELEMETRY", "false", "*Tracing__Enabled*")]
     [InlineData("HONUA_OBSERVABILITY", "true", "*Observability__Prometheus__Path*")]
+    [InlineData("Limits:Imports:BatchSize", "200", "*Import__Limits__BatchSize*")]
+    [InlineData("Limits:Imports:MaxPreviewFeatures", "50", "*Import__Limits__MaxPreviewFeatures*")]
+    [InlineData("Limits:Imports:MaxPreviewSize", "1048576", "*Import__Limits__MaxPreviewSizeBytes*")]
     public void RegisterInfrastructureServices_RemovedSettingPresent_RefusesToStartAndNamesTheReplacement(
         string key, string value, string expectedGuidance)
     {
@@ -42,7 +45,11 @@ public sealed class RetiredConfigurationTests
     [UnitTest]
     public void ThrowIfRetiredSettingPresent_OnlyCurrentSettings_Accepts()
     {
-        var configuration = Configuration(("GeoServicesRest:Enabled", "false"), ("Tracing:Enabled", "false"));
+        var configuration = Configuration(
+            ("GeoServicesRest:Enabled", "false"),
+            ("Tracing:Enabled", "false"),
+            ("Import:Limits:BatchSize", "200"),
+            ("Limits:Imports:MaxImportSize", "104857600"));
 
         var check = () => RetiredConfiguration.ThrowIfRetiredSettingPresent(configuration);
 

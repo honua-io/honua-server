@@ -442,13 +442,7 @@ public sealed class ConfigurationDocumentationService
                 BuildPropertyWithCurrent("Limits:Imports:MaxImportSize", "Limits__Imports__MaxImportSize", "integer",
                     "Maximum import file size in bytes", code.MaxImportSize, opts.MaxImportSize, "Range: 50MB-5GB"),
                 BuildPropertyWithCurrent("Limits:Imports:MaxTilePackageSize", "Limits__Imports__MaxTilePackageSize", "integer",
-                    "Maximum Esri tile-cache package upload in bytes", code.MaxTilePackageSize, opts.MaxTilePackageSize, "Range: 50MB-5GB"),
-                BuildPropertyWithCurrent("Limits:Imports:MaxPreviewFeatures", "Limits__Imports__MaxPreviewFeatures", "integer",
-                    "Maximum features in preview", code.MaxPreviewFeatures, opts.MaxPreviewFeatures, "Range: 10-1000"),
-                BuildPropertyWithCurrent("Limits:Imports:MaxPreviewCountScan", "Limits__Imports__MaxPreviewCountScan", "integer",
-                    "Maximum features scanned while deriving preview counts for streaming formats with unknown totals", code.MaxPreviewCountScan, opts.MaxPreviewCountScan, "Range: 10-1000000"),
-                BuildPropertyWithCurrent("Limits:Imports:BatchSize", "Limits__Imports__BatchSize", "integer",
-                    "Feature insertion batch size", code.BatchSize, opts.BatchSize, "Range: 100-10000")
+                    "Maximum Esri tile-cache package upload in bytes", code.MaxTilePackageSize, opts.MaxTilePackageSize, "Range: 50MB-5GB")
             ]
         };
     }

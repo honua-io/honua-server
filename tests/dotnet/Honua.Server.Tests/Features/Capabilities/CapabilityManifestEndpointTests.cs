@@ -12,6 +12,7 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.FileImport.Abstractions;
+using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Plugins;
@@ -103,6 +104,8 @@ public sealed partial class CapabilityManifestEndpointTests
                     {
                         ["MultiTenancy:DefaultTenantId"] = "tenant-manifest",
                         ["Limits:MaxUploadSizeBytes"] = "123456",
+                        ["Import:Limits:MaxPreviewFeatures"] = "37",
+                        ["Import:Limits:MaxPreviewCountScan"] = "4321",
                         ["Limits:Analytics:MaxDbscanEpsMeters"] = "12345.5",
                         ["Limits:Analytics:MaxKMeansK"] = "45",
                         ["Limits:Analytics:MaxBufferDistanceMeters"] = "23456.5",
@@ -613,6 +616,10 @@ public sealed partial class CapabilityManifestEndpointTests
         GetCapability(root, "publication.metadata-release").GetProperty("available").GetBoolean().Should().BeTrue();
         root.GetProperty("limits").GetProperty("upload").GetProperty("maxUploadSizeBytes").GetInt64()
             .Should().Be(123456);
+        var fixtureImportLimits = _fixture.GetService<ImportLimits>();
+        var preview = root.GetProperty("limits").GetProperty("preview");
+        preview.GetProperty("maxPreviewFeatures").GetInt32().Should().Be(fixtureImportLimits.MaxPreviewFeatures).And.Be(37);
+        preview.GetProperty("maxPreviewCountScan").GetInt32().Should().Be(fixtureImportLimits.MaxPreviewCountScan).And.Be(4321);
         root.GetProperty("limits").GetProperty("streaming").GetProperty("maxConcurrentSessions").GetInt32()
             .Should().Be(12);
         root.GetProperty("limits").GetProperty("streaming").GetProperty("cursorRetentionLimit").GetInt32()
