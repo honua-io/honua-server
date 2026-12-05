@@ -3618,10 +3618,6 @@ jobs:
       - name: Pre-pull Testcontainers PostGIS image (background)
         run: scripts/ci/prepull-testcontainers-postgis.sh
 
-      - name: Prepare secondary Testcontainers proof images
-        timeout-minutes: 10
-        run: scripts/ci/prepull-pr-gate-proof-images.sh
-
       - name: Prove remote source execution with real HTTP and PostGIS
         timeout-minutes: 10
         run: |

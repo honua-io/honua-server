@@ -84,7 +84,9 @@ public sealed partial class PostgisSourceExecutionProofTests(WebAppFixture fixtu
                 ("since", "2026-01-02T00:00:00Z"), ("watermarkField", "updated_at"), ("bbox", "0,0,10,10"), ("outSrid", "4326"));
             await observed.Received(1).ResolveConnectionStringAsync(registered.Name, Arg.Any<CancellationToken>());
             var artifact = output.RootElement.GetRawText();
-            secrets.Should().AllSatisfy(secret => artifact.Should().NotContain(secret));
+            // The fixture password is not chosen here, so also look for its JSON-escaped form.
+            secrets.Concat(secrets.Select(secret => JsonSerializer.Serialize(secret)[1..^1]))
+                .Should().AllSatisfy(secret => artifact.Should().NotContain(secret));
             AssertSelectedRows(output.RootElement);
             using var wrong = await RemoteSourceProof.Execute(provider, "source.postgis",
                 ("connectionName", registered.Name), ("table", "survey"), ("where", "true"),
