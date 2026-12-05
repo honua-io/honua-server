@@ -450,8 +450,6 @@ public sealed partial class StudioAiProxyServiceTests
         config.TranscriptSigning.KeyId = "test-key";
         config.TranscriptSigning.KeyArn = LocalMlDsaSigningKey.KeyArn;
         var signingKey = new LocalMlDsaSigningKey();
-        secrets.GetSecretOrDefaultAsync("secret://studio-key", null, Arg.Any<CancellationToken>())
-            .Returns(Convert.ToBase64String(new byte[32]));
         using var arguments = JsonDocument.Parse(argumentJson);
         var adapter = new FakeAdapter(StudioAiProxyConfiguration.AnthropicKind, true, request => Events(
             new StudioAiChatEvent { Type = StudioAiChatEventType.MessageStart, Model = "claude-sonnet-4-5" },
@@ -869,8 +867,6 @@ public sealed partial class StudioAiProxyServiceTests
         configuration.TranscriptSigning.KeyId = "test-key";
         configuration.TranscriptSigning.KeyArn = LocalMlDsaSigningKey.KeyArn;
         var signingKey = new LocalMlDsaSigningKey();
-        secrets.GetSecretOrDefaultAsync("secret://studio-key", null, Arg.Any<CancellationToken>())
-            .Returns(Convert.ToBase64String(new byte[32]));
         return new StudioAiProxyService(
             Options.Create(configuration),
             adapters,
