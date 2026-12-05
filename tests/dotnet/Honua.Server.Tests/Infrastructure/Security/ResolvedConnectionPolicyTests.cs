@@ -98,6 +98,18 @@ public sealed class ResolvedConnectionPolicyTests
         await Assert.ThrowsAsync<DataConnectionUnusableException>(() => refused.ResolveConnectionStringAsync("policy-test"));
     }
 
+    [UnitTheory]
+    [InlineData("postgresql")]
+    [InlineData("pgsql")]
+    public void DriverRegistry_RoutesPlainPostgreSqlToThePostgisDriver(string provider)
+    {
+        var postgres = new PostgresConnectionDriver(NullLogger<PostgresConnectionDriver>.Instance);
+
+        var registry = new ConnectionDriverRegistry([postgres]);
+
+        Assert.Same(postgres, registry.Find(provider));
+    }
+
     public static IEnumerable<object[]> Cases =>
     [
         ["mysql", "Server=db.example.com;User ID=app;Password=secret;SSL Mode=Required;Connection Timeout=5", "AllowLoadLocalInfile=true", "db.example.com"],
