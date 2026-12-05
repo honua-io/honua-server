@@ -15,13 +15,15 @@ internal sealed class TestAwsKmsContainer : IAsyncDisposable
     private const int Port = 4566;
     private readonly IContainer _container;
 
-    private TestAwsKmsContainer(IContainer container, string ringKeyArn, string? connectionKeyArn)
+    private TestAwsKmsContainer(IContainer container, string endpoint, string ringKeyArn, string? connectionKeyArn)
     {
         _container = container;
+        Endpoint = endpoint;
         RingKeyArn = ringKeyArn;
         ConnectionKeyArn = connectionKeyArn;
     }
 
+    private string Endpoint { get; }
     private string RingKeyArn { get; }
     private string? ConnectionKeyArn { get; }
 
@@ -34,7 +36,7 @@ internal sealed class TestAwsKmsContainer : IAsyncDisposable
                 ["AWS_REGION"] = Region,
                 ["AWS_ACCESS_KEY_ID"] = Credential,
                 ["AWS_SECRET_ACCESS_KEY"] = Credential,
-                ["AWS_ENDPOINT_URL_KMS"] = $"http://{_container.Name.TrimStart('/')}:{Port}",
+                ["AWS_ENDPOINT_URL_KMS"] = Endpoint,
                 ["Operations__SecretChannel__KeyRingProvider"] = "AwsKms",
                 ["Operations__SecretChannel__AwsKmsKeyArn"] = RingKeyArn,
             };
@@ -57,25 +59,30 @@ internal sealed class TestAwsKmsContainer : IAsyncDisposable
 
     public static Task<TestAwsKmsContainer> StartKeyRingAsync(string network) => StartAsync(network, FixtureKeys.KeyRing);
 
-    private static async Task<TestAwsKmsContainer> StartAsync(string network, FixtureKeys keys)
+    public static Task<TestAwsKmsContainer> StartForHostAsync() => StartAsync(null, FixtureKeys.Server);
+
+    private static async Task<TestAwsKmsContainer> StartAsync(string? network, FixtureKeys keys)
     {
-        var container = new ContainerBuilder()
-            .WithName($"{network}-kms")
-            .WithNetwork(network)
+        var builder = new ContainerBuilder()
             .WithImage("localstack/localstack:3.6.0")
             .WithEnvironment("SERVICES", "kms")
             .WithEnvironment("AWS_DEFAULT_REGION", Region)
             .WithEnvironment("AWS_ACCESS_KEY_ID", Credential)
             .WithEnvironment("AWS_SECRET_ACCESS_KEY", Credential)
-            .WithWaitStrategy(Wait.ForUnixContainer().UntilCommandIsCompleted("awslocal", "kms", "list-keys"))
-            .Build();
+            .WithWaitStrategy(Wait.ForUnixContainer().UntilCommandIsCompleted("awslocal", "kms", "list-keys"));
+        var container = (network is null
+            ? builder.WithPortBinding(Port, true)
+            : builder.WithName($"{network}-kms").WithNetwork(network)).Build();
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
             await container.StartAsync(timeout.Token);
             var ringKeyArn = await CreateKeyAsync(container, timeout.Token);
             var connectionKeyArn = keys == FixtureKeys.Server ? await CreateKeyAsync(container, timeout.Token) : null;
-            return new TestAwsKmsContainer(container, ringKeyArn, connectionKeyArn);
+            var endpoint = network is null
+                ? $"http://{container.Hostname}:{container.GetMappedPublicPort(Port)}"
+                : $"http://{container.Name.TrimStart('/')}:{Port}";
+            return new TestAwsKmsContainer(container, endpoint, ringKeyArn, connectionKeyArn);
         }
         catch
         {

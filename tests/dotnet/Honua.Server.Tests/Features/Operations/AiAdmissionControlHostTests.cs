@@ -135,22 +135,24 @@ public sealed class AiAdmissionControlHostTests
     private static async Task<WebAppFixture> CreateFixtureAsync(string decision)
     {
         var fixture = new WebAppFixture();
-        fixture.UseEnvironment(Environments.Production).ConfigureWebHost(builder =>
-        {
-            builder.UseSetting("Licensing:Mode", "Disabled");
-            builder.UseSetting("HONUA_DEV_AUTH", "false");
-            builder.UseSetting("HONUA_ADMIN_PASSWORD", Password);
-            builder.UseSetting("Operations:Policy:Enabled", "true");
-            builder.UseSetting("Operations:Policy:BuiltInProductionRules", "false");
-            builder.UseSetting("Operations:Policy:DefaultDecision", "Deny");
-            builder.UseSetting("Operations:Policy:Rules:0:Role", "admin");
-            builder.UseSetting("Operations:Policy:Rules:0:Decision", decision);
-        }).ConfigureServices(services =>
-        {
-            services.Configure<AiExecutionAdmissionOptions>(options => options.DeploymentId = Deployment);
-            services.AddScoped<IAiExecutionAdmissionStore>(provider => new PostgresAiExecutionAdmissionStore(
-                provider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(), fixture.CurrentSchema));
-        });
+        fixture.UseEnvironment(Environments.Production)
+            .UseInProcessTestKeyCustody()
+            .ConfigureWebHost(builder =>
+            {
+                builder.UseSetting("Licensing:Mode", "Disabled");
+                builder.UseSetting("HONUA_DEV_AUTH", "false");
+                builder.UseSetting("HONUA_ADMIN_PASSWORD", Password);
+                builder.UseSetting("Operations:Policy:Enabled", "true");
+                builder.UseSetting("Operations:Policy:BuiltInProductionRules", "false");
+                builder.UseSetting("Operations:Policy:DefaultDecision", "Deny");
+                builder.UseSetting("Operations:Policy:Rules:0:Role", "admin");
+                builder.UseSetting("Operations:Policy:Rules:0:Decision", decision);
+            }).ConfigureServices(services =>
+            {
+                services.Configure<AiExecutionAdmissionOptions>(options => options.DeploymentId = Deployment);
+                services.AddScoped<IAiExecutionAdmissionStore>(provider => new PostgresAiExecutionAdmissionStore(
+                    provider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(), fixture.CurrentSchema));
+            });
         try
         {
             await fixture.InitializeAsync();

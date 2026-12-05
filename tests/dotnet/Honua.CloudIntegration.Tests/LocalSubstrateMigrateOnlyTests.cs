@@ -1,15 +1,15 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using Honua.ControlPlane.Security;
-using System.Diagnostics;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.ControlPlane.Security;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Infrastructure.Migrations;
 using Honua.Db.Postgres.Features.Infrastructure.Migrations;
 using Honua.Server.Hosting.MigrateOnly;
 using Honua.Server.Startup;
+using Honua.TestKit;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
 using Xunit;
@@ -17,7 +17,7 @@ using Xunit;
 namespace Honua.CloudIntegration.Tests;
 
 [Trait(CloudIntegrationTraits.Category, CloudIntegrationTraits.LocalSubstrate)]
-public sealed class LocalSubstrateMigrateOnlyTests : IClassFixture<LocalSubstratePostgresFixture>
+public sealed partial class LocalSubstrateMigrateOnlyTests : IClassFixture<LocalSubstratePostgresFixture>
 {
     private const string ExpandScript =
         """
@@ -51,7 +51,13 @@ public sealed class LocalSubstrateMigrateOnlyTests : IClassFixture<LocalSubstrat
         Skip.IfNot(_postgres.Available, "Docker/PostgreSQL is not available for the migrate-only lane.");
         var connectionString = await _postgres.CreateFreshDatabaseAsync(enablePostGis: true);
 
-        var first = await RunServerProcessAsync(connectionString);
+        var refused = await RunServerProcessAsync(connectionString);
+        refused.ExitCode.Should().Be(MigrateOnlyOutcome.InvalidConfiguration.ExitCode, refused.Describe());
+        refused.Summary.GetProperty("code").GetString().Should().Be("invalid-configuration");
+        (await TableExistsAsync(connectionString, "public.schema_versions")).Should().BeFalse();
+
+        await using var kms = await TestAwsKmsContainer.StartForHostAsync();
+        var first = await RunServerProcessAsync(connectionString, kms.Environment);
 
         first.ExitCode.Should().Be(0, first.Describe());
         first.Summary.GetProperty("outcome").GetString().Should().Be("completed");
@@ -65,7 +71,7 @@ public sealed class LocalSubstrateMigrateOnlyTests : IClassFixture<LocalSubstrat
             "the summary names exactly the scripts the journal recorded");
         first.StandardError.Should().NotContain("Now listening on:", "migrate-only mode never starts Kestrel");
 
-        var second = await RunServerProcessAsync(connectionString);
+        var second = await RunServerProcessAsync(connectionString, kms.Environment);
 
         second.ExitCode.Should().Be(0, second.Describe());
         second.Summary.GetProperty("journalWasEmpty").GetBoolean().Should().BeFalse();
@@ -82,7 +88,8 @@ public sealed class LocalSubstrateMigrateOnlyTests : IClassFixture<LocalSubstrat
 
         // The newer image (N+k) runs out of process in migrate-only mode, exactly as a pre-upgrade
         // Job or one-shot task would, and records a declaration for every script it applied.
-        var migrate = await RunServerProcessAsync(connectionString);
+        await using var kms = await TestAwsKmsContainer.StartForHostAsync();
+        var migrate = await RunServerProcessAsync(connectionString, kms.Environment);
         migrate.ExitCode.Should().Be(0, migrate.Describe());
 
         // The rollback image (N) ships only the scripts below the newest k, and starts with
@@ -300,65 +307,6 @@ public sealed class LocalSubstrateMigrateOnlyTests : IClassFixture<LocalSubstrat
         return (exitCode, document.RootElement.Clone());
     }
 
-    private static async Task<ServerRun> RunServerProcessAsync(string connectionString)
-    {
-        var serverDirectory = AppContext.BaseDirectory;
-        var serverAssembly = Path.Join(serverDirectory, "Honua.Server.dll");
-        File.Exists(serverAssembly).Should().BeTrue("the test output carries the server runtime ({0})", serverDirectory);
-
-        var start = new ProcessStartInfo
-        {
-            FileName = "dotnet",
-            WorkingDirectory = serverDirectory,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false
-        };
-        start.ArgumentList.Add(serverAssembly);
-        foreach (var key in start.Environment.Keys.Where(IsInheritedHonuaSetting).ToArray())
-        {
-            start.Environment.Remove(key);
-        }
-
-        // Production, with no admin password, encryption key, licence or Redis: a serving start would
-        // refuse without them, migrate-only mode needs none.
-        start.Environment["ASPNETCORE_ENVIRONMENT"] = "Production";
-        start.Environment["DOTNET_ENVIRONMENT"] = "Production";
-        start.Environment["ASPNETCORE_URLS"] = "http://127.0.0.1:0";
-        start.Environment[MigrateOnlyMode.SwitchKey] = "true";
-        start.Environment["ConnectionStrings__DefaultConnection"] = connectionString;
-
-        using var process = new Process { StartInfo = start };
-        process.Start().Should().BeTrue();
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(8));
-        try
-        {
-            await process.WaitForExitAsync(timeout.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            process.Kill(entireProcessTree: true);
-            throw new TimeoutException("The migrate-only process did not exit: " + await stderrTask);
-        }
-
-        var stdout = await stdoutTask;
-        var stderr = await stderrTask;
-        var lines = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        lines.Should().ContainSingle("standard output carries only the summary. stdout:{0}{1}{0}stderr:{0}{2}",
-            Environment.NewLine, stdout, stderr.Length <= 4000 ? stderr : stderr[^4000..]);
-        using var document = JsonDocument.Parse(lines[0]);
-        return new ServerRun(process.ExitCode, document.RootElement.Clone(), stderr);
-    }
-
-    private static bool IsInheritedHonuaSetting(string key)
-        => key.StartsWith("HONUA_", StringComparison.OrdinalIgnoreCase) ||
-            key.StartsWith("ConnectionStrings__", StringComparison.OrdinalIgnoreCase) ||
-            key.StartsWith("Database__", StringComparison.OrdinalIgnoreCase) ||
-            key.StartsWith("DataSource__", StringComparison.OrdinalIgnoreCase) ||
-            key.StartsWith("AWS_LAMBDA_", StringComparison.OrdinalIgnoreCase);
-
     private static async Task<Dictionary<string, string>> ReadDeclaredClassificationsAsync(
         string connectionString, IReadOnlyCollection<string> scriptNames)
     {
@@ -393,11 +341,13 @@ public sealed class LocalSubstrateMigrateOnlyTests : IClassFixture<LocalSubstrat
         return [.. scripts];
     }
 
-    private static async Task<bool> TableExistsAsync(string connectionString)
+    private static async Task<bool> TableExistsAsync(
+        string connectionString, string tableName = "public.honua_migrate_only_demo")
     {
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync();
-        await using var command = new NpgsqlCommand("SELECT to_regclass('public.honua_migrate_only_demo') IS NOT NULL", connection);
+        await using var command = new NpgsqlCommand("SELECT to_regclass(@table_name) IS NOT NULL", connection);
+        command.Parameters.AddWithValue("table_name", tableName);
         return (bool)(await command.ExecuteScalarAsync())!;
     }
 
@@ -410,11 +360,5 @@ public sealed class LocalSubstrateMigrateOnlyTests : IClassFixture<LocalSubstrat
             connection);
         command.Parameters.AddWithValue("column", column);
         return (bool)(await command.ExecuteScalarAsync())!;
-    }
-
-    private sealed record ServerRun(int ExitCode, JsonElement Summary, string StandardError)
-    {
-        public string Describe()
-            => $"summary: {Summary}{Environment.NewLine}stderr tail: {(StandardError.Length <= 4000 ? StandardError : StandardError[^4000..])}";
     }
 }
