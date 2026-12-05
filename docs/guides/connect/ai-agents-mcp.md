@@ -26,7 +26,7 @@ that also runs shell commands on the install host should follow
 [Work with AI coding agents](working-with-ai-agents.md), which the Compose
 package ships as `AGENTS.md`.
 
-The handshake methods (`initialize`, `tools/list`, `resources/list`, `resources/templates/list`) are open. Anonymous `tools/list` requests return an empty tools array with the selected view's metadata; the explicit `full` export requires authentication. Authenticate before discovering tools. `tools/call` and `resources/read` require an authenticated principal plus the matching operator grant. Obtain a scoped API key from your Honua administrator and send it in `X-API-Key`, or obtain an OAuth access token from the configured identity provider and send it in `Authorization: Bearer`. When both are present, the bearer token is evaluated first.
+The handshake methods (`initialize`, `tools/list`, `resources/list`, `resources/templates/list`) are open. Anonymous `tools/list` requests return an empty tools array with the selected view's metadata; the explicit `full` export requires authentication. With `Mcp:RequireAuthForDiscovery=true`, the production default and so the AWS Launch Stack's, the handshake methods need sign-in too. Authenticate before discovering tools. `tools/call` and `resources/read` require an authenticated principal plus the matching operator grant. Obtain a scoped API key from your Honua administrator and send it in `X-API-Key`, or obtain an OAuth access token from the configured identity provider and send it in `Authorization: Bearer`. When both are present, the bearer token is evaluated first.
 
 Layer references also require tenant-visible publications and shared resource access for the requested operation. Entity resolution and grounding rank only readable publications and omit services without readable publications or service metadata access. A layer-specific grant preserves the layer candidate while service candidates require service metadata access. `honua_render_map` checks every requested layer before invoking the renderer; layer-specific style operations use the same checked resolver. Rendering checks query access, catalog and layer discovery check metadata access, and applying a style preset checks administrative resource access in addition to its operation authorization.
 
@@ -106,7 +106,16 @@ deployment's port; in the packaged quickstart, admin work goes to the serving in
 instance for release status, upgrades and rollback; use it with `?view=operate`. View selection changes discovery only;
 every tool call still requires its usual authorization.
 
-**Agent API key.** In the authorized [API explorer](../../reference/openapi-and-explorer.md), run `POST /api/v1/admin/api-keys` with this body:
+### Sign in on the AWS Launch Stack
+
+MCP is enabled on a default [AWS Launch Stack](../deploy/cloud-deployments.md#launch-stack-aws)
+install; there is no switch to turn on. The endpoint is `/mcp` on the stack's public address.
+An agent signs in with an API key: an administrator creates it in Console under
+**Settings** > **API keys**, choosing the permissions below, and puts it in the agent's
+`X-API-Key` header. The key is shown once; keep it in the agent's secret store, out of
+prompts and transcripts.
+
+**Agent API key.** Create it in Console as above, or in the authorized [API explorer](../../reference/openapi-and-explorer.md), run `POST /api/v1/admin/api-keys` with this body:
 
 ```json
 {
@@ -493,6 +502,8 @@ So a non-agent automation key with `admin:write` can publish without any operato
 
 ## Harden the MCP endpoint (production)
 
+`Mcp:RequireAuthForDiscovery=true` (the production default) refuses anonymous `initialize`, `tools/list` and other discovery calls with `401`. The protected-resource metadata at `/.well-known/oauth-protected-resource/mcp` still answers anonymously, because a client reads it to learn where to sign in.
+
 `POST /mcp` issues a session id on `initialize` (returned on the `Mcp-Session-Id` header) and validates it on every later request. The defaults below bound host memory and bind each session to the caller so a public, anonymous-capable endpoint cannot be abused. Options live under the `Mcp` configuration section.
 
 | Setting | Default | Purpose |
@@ -585,7 +596,7 @@ Layer discovery, layer descriptions, feature pages, and counts use the shared RE
 
 ## Troubleshoot
 
-- **Empty anonymous `tools/list`, or `unauthenticated` on `tools/call` or `resources/read`** — obtain a scoped API key from your Honua administrator and attach it in `X-API-Key`, or obtain an OAuth access token from your configured identity provider and attach it in `Authorization: Bearer`. Discover the provider through `/.well-known/oauth-protected-resource/mcp`. See [troubleshooting](../deploy/troubleshooting.md).
+- **Empty anonymous `tools/list`, or `unauthenticated` on `tools/call` or `resources/read`** — obtain a scoped API key from your Honua administrator (on the AWS Launch Stack, created in Console under **Settings** > **API keys**) and attach it in `X-API-Key`, or obtain an OAuth access token from your configured identity provider and attach it in `Authorization: Bearer`. Discover the provider through `/.well-known/oauth-protected-resource/mcp`, which answers without signing in. See [troubleshooting](../deploy/troubleshooting.md).
 - **`permission_denied`** — the identity authenticates but lacks the operator grant for that tool family; grant the relevant operator permission to the calling identity.
 - **`insufficient_scope`** — distinct from `permission_denied`: the identity *is* authorized by grant, but the OAuth bearer token's scopes do not cover the operation (or the token carries no recognized `honua.mcp.*` scope, which is fail-closed). Mint a token whose `scope` claim includes the scope for that operation — see [OAuth scopes](#oauth-21-bearer-tokens-and-scope-mapping). Does not apply to X-API-Key callers.
 - **HTTP 202 with an empty body** — not an error: MCP notifications (`notifications/*` without an `id`) are acknowledged with 202 by design.
