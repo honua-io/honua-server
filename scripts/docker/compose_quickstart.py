@@ -370,6 +370,27 @@ def record_managed_keys(directory, roots):
                 raise ValueError('Another initialization selected different managed keys')
 
 
+def existing_install_secrets(directory, values):
+    """Check saved secret files and dotenv values before writing installation state."""
+    saved, legacy = {}, {}
+    for key in ALL_SECRET_KEYS:
+        path = secret_path(directory, key)
+        if key in values:
+            validate_secret(key, values[key])
+            legacy[key] = values[key]
+        if path.exists():
+            saved[key] = path.read_text().strip()
+            validate_secret(key, saved[key])
+            if key in legacy and not secrets.compare_digest(saved[key], legacy[key]):
+                raise ValueError(f'{key} differs between .env and its secrets file; keep one explicitly')
+    if legacy:
+        for name in COMPOSE_FILES:
+            compose = (directory / name).read_text()
+            if any(re.search(r'\$\{' + key + r'\b', compose) for key in legacy):
+                raise ValueError(f'{name} still reads secrets from .env; extract the new package files first')
+    return saved, legacy
+
+
 def initialize(directory, profiles=()):
     """Creates or migrates the install. Returns only non-secret settings."""
     directory = Path(directory).resolve()
@@ -405,25 +426,7 @@ def initialize(directory, profiles=()):
     if values.get('HONUA_COMPOSE_PROJECT_DIRECTORY', str(directory)) != str(directory):
         raise ValueError('Install directory moved; update the saved project path explicitly')
 
-    # Resolve every secret before changing anything: a saved file wins, an earlier install's
-    # .env value migrates unchanged, and only a missing secret is generated.
-    saved, legacy = {}, {}
-    for key in ALL_SECRET_KEYS:
-        path = secret_path(directory, key)
-        if key in values:
-            validate_secret(key, values[key])
-            legacy[key] = values[key]
-        if path.exists():
-            saved[key] = path.read_text().strip()
-            validate_secret(key, saved[key])
-            if key in legacy and not secrets.compare_digest(saved[key], legacy[key]):
-                raise ValueError(f'{key} differs between .env and its secrets file; keep one explicitly')
-    if legacy:
-        for name in COMPOSE_FILES:
-            compose = (directory / name).read_text()
-            if any(re.search(r'\$\{' + key + r'\b', compose) for key in legacy):
-                raise ValueError(f'{name} still reads secrets from .env; extract the new package files first')
-
+    saved, legacy = existing_install_secrets(directory, values)
     managed, roots = managed_key_settings(directory, values)
     additions = {key: value for key, value in defaults.items() if key not in values}
     additions.update(managed)
@@ -446,13 +449,9 @@ def initialize(directory, profiles=()):
     for name in COMPOSE_FILES:
         (directory / name).chmod(0o640)
 
-    resolved = {}
     for key in ALL_SECRET_KEYS:
-        if key in saved:
-            resolved[key] = saved[key]
-            continue
-        resolved[key] = legacy.get(key) or generate_secret(key)
-        write_secret(secret_path(directory, key), resolved[key])
+        if key not in saved:
+            write_secret(secret_path(directory, key), legacy.get(key) or generate_secret(key))
     if legacy:
         for key in legacy:
             values.pop(key)

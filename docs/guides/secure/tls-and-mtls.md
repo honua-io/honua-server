@@ -44,8 +44,8 @@ TLS 1.3 cipher suite do not identify the key exchange group.
 The production AWS ALB listener supports hybrid key exchange through the IaC
 policy. Helm delegates client TLS to the installed ingress controller, and its
 default backend to Honua uses HTTP. Direct container and Compose installations
-use their configured proxy or Kestrel listener. Managed database, cache and
-key-service connections need separate evidence from the application path. The
+use their configured proxy or Kestrel listener. Check PostgreSQL and the
+managed key service separately from the client-facing connection. The
 [deployment TLS qualification guide](https://github.com/honua-io/honua-iac/blob/trunk/docs/tls-qualification.md)
 lists the checks and platform boundaries.
 

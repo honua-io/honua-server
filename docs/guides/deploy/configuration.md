@@ -130,11 +130,10 @@ Operations__SecretChannel__VaultJwtFile=/run/honua/identity/token
 ```
 
 Enable provider-managed rotation in place and retain historical key versions
-for as long as any backup or surviving database row requires them. If upgrading
-from locally wrapped state, plan a controlled migration of existing
-credentials with the older deployment before presenting its database to this
-release. Follow [Back up and restore Honua](backup-and-restore.md)
-for custody and recovery.
+for as long as any backup or surviving database row requires them. Initialize
+a fresh database with these key identifiers. To restore a backup from this
+release, configure the replacement host with the identifiers that protected
+the backup. Follow [Back up and restore Honua](backup-and-restore.md).
 
 ## Secret references
 
