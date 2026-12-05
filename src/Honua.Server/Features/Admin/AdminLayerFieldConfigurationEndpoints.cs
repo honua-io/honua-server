@@ -17,7 +17,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Honua.Server.Features.Admin;
 
-internal static class AdminLayerFieldConfigurationEndpoints
+internal static partial class AdminLayerFieldConfigurationEndpoints
 {
     private const int MaxFieldAliasLength = 256;
 
@@ -39,6 +39,11 @@ internal static class AdminLayerFieldConfigurationEndpoints
             .WithAdminOperation(setFields.Definition)
             .AddAgentApprovalFilter(AgentApprovalFilter.AccessGrants)
             .WithSummary("Update persisted layer field aliases, domains, and visibility");
+
+        _ = group.MapPost("/{storageLayerId:int}/sync-schema", HandleSyncLayerSchema)
+            .WithName("SyncAdminLayerSchema")
+            .AddAgentApprovalFilter(AgentApprovalFilter.LayerState)
+            .WithSummary("Bring a source-backed layer's fields back in line with its source table");
     }
 
     private static async Task<IResult> HandleGetLayerFields(

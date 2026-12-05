@@ -135,7 +135,7 @@ internal static partial class FeatureServerEndpoints
 
             var result = await MetadataDocumentByteCache.GetOrBuildJsonAsync(
                 context,
-                CreateServiceMetadataCacheRequest(cacheInput)).ConfigureAwait(false);
+                CreateServiceMetadataCacheRequest(cacheInput).IndentedWhenRequested(context)).ConfigureAwait(false);
 
             FeatureServerLog.ServiceMetadataReturned(logger, service.Metadata.Name, cacheInput.Publications.Count);
             return result;
@@ -333,7 +333,7 @@ internal static partial class FeatureServerEndpoints
                         ExtrusionInfo = extrusionInfo,
                         Services = context.RequestServices,
                         CancellationToken = cancellationToken
-                    })).ConfigureAwait(false);
+                    }).IndentedWhenRequested(context)).ConfigureAwait(false);
 
             FeatureServerLog.LayerMetadataReturned(logger, serviceId, resolvedLayerId, resource.Metadata.Name);
             return result;

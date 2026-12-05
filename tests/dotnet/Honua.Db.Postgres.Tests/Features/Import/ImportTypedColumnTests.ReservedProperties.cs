@@ -27,10 +27,9 @@ public sealed partial class ImportTypedColumnTests
             """;
         var imported = await ImportAsync("reserved_source", "reserved.geojson", Encoding.UTF8.GetBytes(json));
 
-        imported.Result.Warnings.Should().ContainSingle(warning =>
-            warning.Contains($"'{name}'", StringComparison.Ordinal)
-            && warning.Contains("source_" + name.ToLowerInvariant(), StringComparison.Ordinal)
-            && warning.Contains("published", StringComparison.Ordinal));
+        imported.Result.Warnings.Should().ContainSingle(warning => name.Equals("id", StringComparison.OrdinalIgnoreCase)
+            ? warning == "The source 'id' property is available as 'source_id'; 'id' is the generated feature key."
+            : warning.Contains($"'{name}'", StringComparison.Ordinal) && warning.Contains("source_geometry", StringComparison.Ordinal));
         await using var connection = await fixture.DataSource.OpenConnectionAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = $"""

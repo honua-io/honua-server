@@ -403,6 +403,7 @@ internal static class ConsoleAccessEndpoints
         string environmentId,
         string permissionKey)
     {
+        var canonical = ToCanonicalOperation(permissionKey);
         foreach (var grant in grants)
         {
             if (!IsApplicable(grant, environmentId))
@@ -411,7 +412,7 @@ internal static class ConsoleAccessEndpoints
             }
 
             var operation = grant.Operation.Trim();
-            if (operation is "*" || string.Equals(operation, ToCanonicalOperation(permissionKey), StringComparison.OrdinalIgnoreCase))
+            if (operation is "*" || string.Equals(operation, canonical, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
@@ -598,14 +599,19 @@ internal static class ConsoleAccessEndpoints
         return $"console_access_role:{hash[..32]}";
     }
 
-    private static string ToCanonicalOperation(string permissionKey) => permissionKey switch
+    // Console permission keys become the operation names authorization checks (AuthorizationOperationExtensions.ToWireName).
+    internal static string ToCanonicalOperation(string permissionKey) => permissionKey?.Trim().ToLowerInvariant() switch
     {
-        "view-public" => "query",
-        "comment" => "write",
-        "draft" => "edit",
-        "publish" => "publish",
-        "manage-roles" => "administer",
-        _ => permissionKey,
+        "view-public" or "query" or "read" => "query",
+        "comment" or "insert" => "insert",
+        "draft" or "update" => "update",
+        "delete" => "delete",
+        "export" => "export",
+        "metadata" => "metadata",
+        "publish" or "approve" => "approve",
+        "manage-roles" or "admin" => "admin",
+        "*" => "*",
+        _ => permissionKey ?? string.Empty,
     };
 
     private static string? NormalizeDescription(string? description) =>

@@ -4,6 +4,7 @@
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
+using NetTopologySuite.Features;
 
 namespace Honua.Db.Postgres.Features.FileImport;
 
@@ -17,6 +18,29 @@ internal sealed partial class StreamingFileImportService
         }
         return ImportCoordinateSystem.FromDetection(
             srid, srid.HasValue ? ImportCrsProvenance.FileMetadata : ImportCrsProvenance.Unknown);
+    }
+
+    private sealed record PreviewCrs(ImportCoordinateSystem CoordinateSystem, string? Warning);
+
+    // The preview makes the import's WGS 84 assumption for undeclared text formats, judged on the rows it read.
+    private static PreviewCrs PreviewCoordinateSystem(
+        SupportedFileFormat format, ImportCoordinateSystem detected, IReadOnlyList<IFeature> features)
+    {
+        if (detected.DetectedSrid.HasValue || !CanDefaultUndeclaredCrs(format))
+        {
+            return new PreviewCrs(detected, null);
+        }
+
+        var scan = new CoordinateScan();
+        foreach (var feature in features)
+        {
+            scan.Add(feature);
+        }
+
+        var decision = DecideUndeclaredCrs(scan);
+        return decision.Srid is { } srid
+            ? new PreviewCrs(ImportCoordinateSystem.FromDetection(srid, ImportCrsProvenance.Assumed), UndeclaredCrsWarning)
+            : new PreviewCrs(detected, null);
     }
 
     private async Task<ImportCoordinateSystem> InspectFlatGeobufCoordinateSystemAsync(

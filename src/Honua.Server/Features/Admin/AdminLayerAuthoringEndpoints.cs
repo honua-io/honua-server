@@ -49,6 +49,7 @@ internal static partial class AdminLayerAuthoringEndpoints
         _ = group.MapGet("/{storageLayerId:int}/relationships", HandleGetRelationships).WithName("GetAdminLayerRelationships");
         _ = group.MapPut("/{storageLayerId:int}/relationships", HandleSetRelationships).WithName("SetAdminLayerRelationships");
         _ = group.MapPut("/relationships/batch", HandleSetRelationshipsBatch).WithName("SetAdminLayerRelationshipsBatch");
+        _ = group.MapGet("/{storageLayerId:int}/foreign-keys", HandleGetForeignKeys).WithName("GetAdminLayerForeignKeys");
     }
 
     // ---- popupInfo + drawingInfo (resource.Extensions documents) ----------------------------------------
