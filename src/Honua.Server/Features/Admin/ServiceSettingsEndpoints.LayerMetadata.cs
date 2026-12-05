@@ -46,15 +46,21 @@ internal static partial class ServiceSettingsEndpoints
             return new() { Error = TypedResults.NotFound(ApiResponse<object>.Failure($"Service '{serviceName}' not found.")) };
         var serviceIds = FindFeatureServiceIds(snapshot.Graph, services);
         if (serviceIds.Count == 0)
-            return new() { Error = TypedResults.Problem(title: "FeatureServer service not found",
-                detail: $"Service '{serviceName}' does not resolve to a FeatureServer service.", statusCode: 409) };
+            return new()
+            {
+                Error = TypedResults.Problem(title: "FeatureServer service not found",
+                    detail: $"Service '{serviceName}' does not resolve to a FeatureServer service.", statusCode: 409)
+            };
         var publications = FindLayerMetadataPublications(snapshot, serviceIds, serviceLayerIndex)
             .Where(publication => IsTenantVisibleResource(context, snapshot, publication.ResourceId))
             .ToArray();
         var resourceIds = publications.Select(publication => publication.ResourceId).Distinct(StringComparer.Ordinal).ToArray();
         if (resourceIds.Length > 1)
-            return new() { Error = TypedResults.Problem(title: "Ambiguous FeatureServer layer",
-                detail: $"Layer {serviceLayerIndex} in service '{serviceName}' resolves to multiple resources.", statusCode: 409) };
+            return new()
+            {
+                Error = TypedResults.Problem(title: "Ambiguous FeatureServer layer",
+                    detail: $"Layer {serviceLayerIndex} in service '{serviceName}' resolves to multiple resources.", statusCode: 409)
+            };
         if (resourceIds.Length == 1 && snapshot.Index.ResourcesById.TryGetValue(resourceIds[0], out var resource))
         {
             var publication = publications[0];

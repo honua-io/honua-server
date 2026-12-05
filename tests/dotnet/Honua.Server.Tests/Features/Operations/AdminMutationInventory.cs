@@ -153,6 +153,7 @@ internal static class AdminMutationInventory
         new("submitNetworkTopologyRebuild", Classification.MigrationBacklog, "Pending ADR 0089 migration (Network Datasets family)."),
         new("suggestLayerStyle", Classification.ReadOnlyPost, "Read-only style suggestion; persists no state."),
         new("suppressObservabilityAlert", Classification.MigrationBacklog, "Pending ADR 0089 migration (Observability family)."),
+        new("syncAdminLayerSchema", Classification.MigrationBacklog, "Pending ADR 0089 migration (Metadata family)."),
         new("testAlertRule", Classification.ReadOnlyPost, "Read-only draft alert rule validation; persists no state (ADR 0089)."),
         new("triggerShareExport", Classification.MigrationBacklog, "Pending ADR 0089 migration (Share family)."),
         new("unregisterCloudRaster", Classification.MigrationBacklog, "Pending ADR 0089 migration (Cloud Rasters family)."),
