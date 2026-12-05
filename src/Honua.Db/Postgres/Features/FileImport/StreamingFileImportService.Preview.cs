@@ -233,7 +233,7 @@ internal sealed partial class StreamingFileImportService
                 }
             }
 
-            coordinateSystem ??= FromDetectedSrid(format.Value, detectedSrid);
+            var previewCrs = PreviewCoordinateSystem(format.Value, coordinateSystem ?? FromDetectedSrid(format.Value, detectedSrid), features);
 
             return new FilePreview
             {
@@ -242,10 +242,10 @@ internal sealed partial class StreamingFileImportService
                     ? (int)Math.Min(geoParquetTotalRows.Value, int.MaxValue)
                     : headerFeatureCount ?? (needsFullCount ? totalStreamedCount : features.Count),
                 DetectedSrid = detectedSrid,
-                CoordinateSystem = coordinateSystem,
+                CoordinateSystem = previewCrs.CoordinateSystem,
                 SampleProperties = GetPreviewSampleProperties(features.FirstOrDefault()),
                 AvailableLayers = availableLayers,
-                Warnings = warnings
+                Warnings = previewCrs.Warning is null ? warnings : [.. warnings, previewCrs.Warning]
             };
         }
         finally

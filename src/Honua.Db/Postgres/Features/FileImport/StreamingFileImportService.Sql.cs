@@ -221,7 +221,7 @@ internal sealed partial class StreamingFileImportService
         return payload.ToString();
     }
 
-    private static void ObserveTypedColumns(ImportTypedColumnInference inference, IFeature feature)
+    private static void ObserveTypedColumns(ImportTypedColumnInference inference, IFeature feature, int sourceRow)
     {
         if (feature.Attributes is null)
         {
@@ -232,7 +232,7 @@ internal sealed partial class StreamingFileImportService
         var values = feature.Attributes.GetValues();
         for (var i = 0; i < names.Length; i++)
         {
-            inference.Observe(names[i], values[i]);
+            inference.Observe(names[i], values[i], sourceRow);
         }
     }
 

@@ -108,13 +108,19 @@ internal sealed partial class StreamingFileImportService
             source.Stream.Position = 0;
         }
 
+        return DecideUndeclaredCrs(scan);
+    }
+
+    // A file is taken to be projected only when most of its geometries are not degrees: a few impossible rows among
+    // longitude/latitude values are bad rows, which the row screen rejects one by one.
+    private static UndeclaredCrsDecision DecideUndeclaredCrs(CoordinateScan scan)
+    {
         if (scan.GeometryCount == 0)
         {
             return new UndeclaredCrsDecision { Srid = WorldGeodeticSrid };
         }
 
-        var beyondDegrees = scan.BeyondDegrees;
-        if (beyondDegrees is null)
+        if (scan.FirstBeyondDegrees is not { } beyondDegrees || scan.BeyondDegrees * 2 <= scan.GeometryCount)
         {
             return new UndeclaredCrsDecision { Srid = WorldGeodeticSrid, Warning = UndeclaredCrsWarning };
         }
@@ -122,9 +128,9 @@ internal sealed partial class StreamingFileImportService
         return new UndeclaredCrsDecision
         {
             RefusalMessage = FormattableString.Invariant(
-                $"No coordinate system was declared, and coordinates such as ({beyondDegrees.X}, {beyondDegrees.Y}) are not ")
-                + "longitude/latitude degrees, so the data is probably in a projected coordinate system. "
-                + "Supply the EPSG code of that coordinate system as sourceSrid."
+                $"No coordinate system was declared, and {scan.BeyondDegrees} of {scan.GeometryCount} geometries, such as one at ")
+                + FormattableString.Invariant($"({beyondDegrees.X}, {beyondDegrees.Y}), are not longitude/latitude degrees, ")
+                + "so the data is probably in a projected coordinate system. Supply the EPSG code of that coordinate system as sourceSrid."
         };
     }
 
@@ -139,30 +145,42 @@ internal sealed partial class StreamingFileImportService
             _ => GmlFormatReader.ReadStreamingAsync(source.Stream, cancellationToken)
         };
 
-    private readonly record struct CoordinateScan(int GeometryCount, Coordinate? BeyondDegrees);
-
-    // Every coordinate is checked before WGS 84 is assumed: one projected value anywhere in the file means the
-    // whole file is in a coordinate system that cannot be guessed.
-    private static async Task<CoordinateScan> ScanCoordinatesAsync(
-        IAsyncEnumerable<IFeature> features, CancellationToken cancellationToken)
+    private sealed class CoordinateScan
     {
-        var geometryCount = 0;
-        await foreach (var feature in features.WithCancellation(cancellationToken))
+        public int GeometryCount { get; private set; }
+
+        public int BeyondDegrees { get; private set; }
+
+        public Coordinate? FirstBeyondDegrees { get; private set; }
+
+        public void Add(IFeature feature)
         {
             if (feature.Geometry is not { IsEmpty: false } geometry)
             {
-                continue;
+                return;
             }
 
-            geometryCount++;
+            GeometryCount++;
             var beyond = Array.Find(geometry.Coordinates, static coordinate => !GeographicCoordinateRange.Contains(coordinate));
             if (beyond is not null)
             {
-                return new CoordinateScan(geometryCount, beyond);
+                BeyondDegrees++;
+                FirstBeyondDegrees ??= beyond;
             }
         }
+    }
 
-        return new CoordinateScan(geometryCount, null);
+    // Every geometry is counted, so the decision does not depend on where in the file the out-of-range rows are.
+    private static async Task<CoordinateScan> ScanCoordinatesAsync(
+        IAsyncEnumerable<IFeature> features, CancellationToken cancellationToken)
+    {
+        var scan = new CoordinateScan();
+        await foreach (var feature in features.WithCancellation(cancellationToken))
+        {
+            scan.Add(feature);
+        }
+
+        return scan;
     }
 
     // Geocoders answer in WGS 84, so addresses are placed in EPSG:4326 whatever sourceSrid says; storing them

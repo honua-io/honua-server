@@ -571,6 +571,6 @@ public sealed class ConsoleAccessEndpointsTests : IAsyncLifetime
     [InlineData("manage-roles", "admin")]
     [InlineData(" Export ", "export")]
     [InlineData("*", "*")]
-    public void ToCanonicalOperation_MapsConsoleKeysToAuthorizationOperations(string permissionKey, string operation)
+    public void ToCanonicalOperation_MapsConsoleKeysToAuthorizationNames(string permissionKey, string operation)
         => Assert.Equal(operation, ConsoleAccessEndpoints.ToCanonicalOperation(permissionKey));
 }

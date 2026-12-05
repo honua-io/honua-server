@@ -35,10 +35,14 @@ internal sealed partial class ImportTypedColumnInference(bool preserveStringScal
     private readonly Dictionary<string, Kind> _columns = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _exactNames = new(StringComparer.Ordinal);
 
-    public void Observe(string name, object? value)
-        => ObserveKind(name, Classify(value, preserveStringScalars, inferTemporalStrings));
+    public void Observe(string name, object? value, int sourceRow = 0)
+        => ObserveKind(name, ClassifyObserved(name, value, sourceRow));
 
-    public void ObserveText(string name) => ObserveKind(name, Kind.Text);
+    public void ObserveText(string name)
+    {
+        KeepAsText(name);
+        ObserveKind(name, Kind.Text);
+    }
 
     private void ObserveKind(string name, Kind observed)
     {
@@ -72,7 +76,7 @@ internal sealed partial class ImportTypedColumnInference(bool preserveStringScal
         var columns = new List<ImportTypedColumn>(_columns.Count);
         foreach (var (name, kind) in _columns)
         {
-            if (PostgresType(kind) is { } postgresType)
+            if (PostgresType(DecidedKind(name, kind)) is { } postgresType)
             {
                 columns.Add(new ImportTypedColumn { Name = name, PostgresType = postgresType });
             }
