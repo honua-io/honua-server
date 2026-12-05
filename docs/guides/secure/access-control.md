@@ -58,11 +58,11 @@ Operations: `query` (read), `insert`, `update`, `delete`, `export`, `metadata`, 
 
 ### 4. Add a user
 
-People are created in your identity provider and sign in through it; the admin API has no endpoint that creates users. An identity provider configured for SCIM can also provision users through `/scim/v2/Users` ([identity provider compatibility](../../reference/compatibility/idp-conformance-matrix.md)). Add the person there, with the role or group claim your installation maps (`Rbac__RoleClaimType`, default `roles`; `Oidc__AdminRoles` for administrators, default `admin` and `administrator`). On the AWS Launch Stack with its default Amazon Cognito sign-in, create the user in the stack's user pool (the `CognitoUserPoolId` output) and add them to the `admin` group; that pool holds administrators. Without SCIM, the user appears in `GET /api/v1/admin/users` after their first sign-in.
+People are created in your identity provider and sign in through it; the admin API has no endpoint that creates users. An identity provider configured for SCIM can also provision users through `/scim/v2/Users` ([identity provider compatibility](../../reference/compatibility/idp-conformance-matrix.md)). Add the person there, with the role or group claim your installation maps (`Rbac__RoleClaimType`, default `roles`; `Oidc__AdminRoles` for administrators, default `admin` and `administrator`). On the AWS Launch Stack with its default Amazon Cognito sign-in, create the user in the stack's user pool (the `CognitoUserPoolId` output) and add them to the `admin` group; that pool holds administrators. `GET /api/v1/admin/users` lists the users Honua manages, which are the ones provisioned through SCIM; a person who only signs in through the identity provider gets roles from the token's role claim and is not listed.
 
 ### 5. Assign roles to users
 
-Run `PUT /api/v1/admin/users/{userId}/roles`, substituting the user's OIDC id, with this body:
+Run `PUT /api/v1/admin/users/{userId}/roles`, substituting the user's id, with this body:
 
 ```json
 {
@@ -70,7 +70,7 @@ Run `PUT /api/v1/admin/users/{userId}/roles`, substituting the user's OIDC id, w
 }
 ```
 
-The list replaces the user's role set. `GET /api/v1/admin/users` lists known users (OIDC sign-ins appear after first login). Roles also flow from your IdP's token claims (`Rbac__RoleClaimType`, default `roles`). An API key is not a member of a role you create: giving a key a role's name as a permission does not let it pass `allowedWriteRoles` or use that role's grants.
+The list replaces the user's role set. `{userId}` is a user listed by `GET /api/v1/admin/users`. Roles also flow from your IdP's token claims (`Rbac__RoleClaimType`, default `roles`). An API key is not a member of a role you create: giving a key a role's name as a permission does not let it pass `allowedWriteRoles` or use that role's grants.
 
 ### 6. Restrict which rows a role can see (row-level security)
 
