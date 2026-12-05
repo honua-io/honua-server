@@ -72,4 +72,21 @@ public sealed partial class LayerPublishingIntegrationTests
         bbox[2].GetDouble().Should().BeGreaterThanOrEqualTo(50, bbox.GetRawText());
         bbox[3].GetDouble().Should().BeGreaterThanOrEqualTo(50, bbox.GetRawText());
     }
+
+    [IntegrationTest]
+    [Operation(Operations.GetMetadata)]
+    [Protocol(TestProtocols.Admin, TestProtocols.Stac)]
+    [Endpoint("GET /stac/collections/{collectionId}")]
+    public async Task StacCollection_SourceTableDroppedAfterPublish_ReportsTheMissingSource()
+    {
+        var layer = await PublishLayerAsync(SourceTablePublishRequest("Dropped source STAC"));
+        TrackPublishedLayer(layer);
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE public.{_tableName};");
+
+        using var response = await _client.GetAsync($"/stac/collections/{_layerId}");
+        var body = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadGateway, body);
+        body.Should().Contain("source table no longer exists");
+    }
 }
