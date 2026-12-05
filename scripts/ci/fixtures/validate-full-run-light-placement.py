@@ -18,6 +18,7 @@ from shard_time_budget import (  # noqa: E402
     TimeBudgetError,
     light_runners,
     load_light_placement,
+    packed_minutes,
     place_light,
 )
 
@@ -61,9 +62,10 @@ class LightPlacementTests(unittest.TestCase):
         matrix = [shard(f"s{index}", rank) for index, rank in enumerate([5.0] + [2.0] * 99)]
         hosted, light = place_light(matrix, POLICY, 8, 0.7)
         hosted_drain = sum(entry["dispatch_rank"] for entry in hosted) / POLICY["hosted_parallel"]
-        light_drain = sum(entry["dispatch_rank"] for entry in light) * POLICY["slowdown"] / 8
+        light_drain = packed_minutes([entry["dispatch_rank"] * POLICY["slowdown"] for entry in light], 8)
         self.assertLessEqual(light_drain, hosted_drain)
-        self.assertLess(hosted_drain - light_drain, 2.0 * POLICY["slowdown"] / 8 + 2.0 / POLICY["hosted_parallel"])
+        # The gap stays under one more light job plus one hosted job spread over the hosted slots.
+        self.assertLess(hosted_drain - light_drain, 2.0 * POLICY["slowdown"] + 2.0 / POLICY["hosted_parallel"])
         self.assertEqual(len(hosted) + len(light), len(matrix))
         self.assertIn(matrix[0], hosted)
 
@@ -77,6 +79,14 @@ class LightPlacementTests(unittest.TestCase):
         matrix = [shard("long", 9), shard("tight", 1, budget=2), shard("roomy", 1, budget=30)]
         _, light = place_light(matrix, {**POLICY, "hosted_parallel": 1}, 4, 0.7)
         self.assertEqual([entry["shard_name"] for entry in light], ["roomy"])
+
+    def test_light_estimate_packs_whole_jobs_onto_runners(self):
+        self.assertEqual(packed_minutes([6, 6, 6], 2), 12)
+        self.assertEqual(packed_minutes([], 2), 0)
+        matrix = [shard("long", 10)] + [shard(f"s{index}", 3) for index in range(5)]
+        hosted, light = place_light(matrix, {**POLICY, "hosted_parallel": 16}, 2, 0.7)
+        self.assertLessEqual(packed_minutes([entry["dispatch_rank"] * 2.0 for entry in light], 2), 10)
+        self.assertEqual(len(light), 2)
 
     def test_unranked_shards_stay_hosted(self):
         matrix = [shard("long", 9), {"shard_name": "new", "test_timeout_minutes": 30}]
@@ -158,6 +168,9 @@ esac
         for idle in (0, 5, 12):
             with self.subTest(idle=idle):
                 self.assertEqual(self.idle(idle=idle)[0], idle)
+
+    def test_integral_float_idle_count_prints_an_integer(self):
+        self.assertEqual(self.idle(idle=6.0)[0], 6)
 
     def test_any_doubt_reports_no_idle_runners(self):
         cases = ({"credential": False}, {"error": "host"}, {"error": "heartbeat"}, {"age": 100}, {"age": -100},

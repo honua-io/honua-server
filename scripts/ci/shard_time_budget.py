@@ -145,13 +145,22 @@ def light_runners(placement: dict[str, float], idle: int) -> int:
     return max(0, min(int(placement["max_runners"]), idle - int(placement["reserve_idle"])))
 
 
+def packed_minutes(durations: Sequence[float], runners: int) -> float:
+    """Wall clock of jobs started longest first, each on the runner that frees up first."""
+    loads = [0.0] * runners
+    for duration in sorted(durations, reverse=True):
+        loads[loads.index(min(loads))] += duration
+    return max(loads)
+
+
 def place_light(
     matrix: Sequence[dict[str, Any]], placement: dict[str, float], runners: int, target_utilization: float
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Split a full-run matrix into (hosted, light) so both pools drain at about the same time.
 
-    Shortest shards go light first, while the light estimate (dispatch_rank * slowdown spread over
-    the runners) stays within the hosted estimate (the remaining ranks spread over hosted_parallel).
+    Shortest shards go light first, while the light estimate (the slowed ranks packed longest first
+    onto the runners) stays within the hosted estimate (the remaining ranks spread over
+    hosted_parallel, never below the longest shard).
     The longest shard stays hosted, and so does a shard whose slowed rank would pass its test
     budget's target utilization.
     """
@@ -160,17 +169,16 @@ def place_light(
         return list(matrix), []
     slowdown = placement["slowdown"]
     longest = max(range(len(ranks)), key=ranks.__getitem__)
-    hosted_total, light_total = sum(ranks), 0.0
-    chosen = set()
+    hosted_total = sum(ranks)
+    chosen: list[int] = []
     for rank, index in sorted((rank, index) for index, rank in enumerate(ranks) if index != longest and rank > 0):
         if rank * slowdown > (matrix[index].get("test_timeout_minutes") or 0) * target_utilization:
             continue
-        light_drain = max((light_total + rank) * slowdown / runners, rank * slowdown)
+        light_drain = packed_minutes([ranks[i] * slowdown for i in chosen + [index]], runners)
         hosted_drain = max((hosted_total - rank) / placement["hosted_parallel"], ranks[longest])
         if light_drain > hosted_drain:
             break
-        chosen.add(index)
-        light_total += rank
+        chosen.append(index)
         hosted_total -= rank
     hosted = [entry for index, entry in enumerate(matrix) if index not in chosen]
     light = [entry for index, entry in enumerate(matrix) if index in chosen]

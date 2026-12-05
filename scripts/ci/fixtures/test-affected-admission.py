@@ -116,7 +116,7 @@ class AdmissionTests(unittest.TestCase):
         self.assertLessEqual(bound, admission.SIDE_JOB_BUDGET)
         for name in excluded - shard_jobs - {"merge-queue-gate"}:
             self.assertIn("github.event_name == 'schedule'", jobs[name]["if"])
-            self.assertIn("inputs.full_ci", jobs[name]["if"])
+            self.assertTrue("inputs.full_ci" in jobs[name]["if"] or "!inputs.selective_base)" in jobs[name]["if"])
 
 
 CANCELLATION = re.compile(r"gh run cancel|actions/runs/\S*/(force-)?cancel|cancelWorkflowRun|supersede_trailing_runs\.cancel\b"

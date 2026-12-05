@@ -42,13 +42,14 @@ def main():
     hosted, light, parallel = split(matrix, json.loads(args.catalog.read_text()), args.idle)
     line = summary(hosted, light, parallel, args.idle)
     print(line)
-    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-        output.write(f"hosted_include={json.dumps(hosted, separators=(',', ':'))}\n")
-        output.write(f"light_include={json.dumps(light, separators=(',', ':'))}\n")
-        output.write(f"light_max_parallel={max(parallel, 1)}\n")
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as step_summary:
             step_summary.write(line + "\n")
+    outputs = (f"hosted_include={json.dumps(hosted, separators=(',', ':'))}\n"
+               f"light_include={json.dumps(light, separators=(',', ':'))}\n"
+               f"light_max_parallel={max(parallel, 1)}\n")
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+        output.write(outputs)
 
 
 if __name__ == "__main__":

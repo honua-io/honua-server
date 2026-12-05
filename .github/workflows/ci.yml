@@ -1736,20 +1736,21 @@ jobs:
   # (ci-shards.json full_run_light_placement), planned from the light host's
   # fresh heartbeat while Build runs. A missing credential, any read failure,
   # a stale or replaced host, or too few idle runners keeps every shard hosted.
-  # Every step is continue-on-error, so server-tests always gets a selection.
+  # Every step is continue-on-error and both shares publish only when the split
+  # step succeeds, so server-tests always gets the whole selection or its part.
   shard-runner-split:
     name: Server Tests / Runner split
-    if: ${{ needs.changes.outputs.integration_changes == 'true' && needs.targeted-shards.outputs.schedule_shards != 'false' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (inputs.full_ci || !inputs.selective_base)) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && vars.HONUA_LIGHT_RUNNER != '' }}
+    if: ${{ needs.changes.outputs.integration_changes == 'true' && needs.targeted-shards.outputs.schedule_shards != 'false' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.selective_base) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && vars.HONUA_LIGHT_RUNNER != '' }}
     needs: [changes, targeted-shards]
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     permissions:
       contents: read
       id-token: write
     outputs:
-      hosted_include: ${{ steps.split.outputs.hosted_include }}
-      light_include: ${{ steps.split.outputs.light_include || '[]' }}
-      light_max_parallel: ${{ steps.split.outputs.light_max_parallel || '1' }}
+      hosted_include: ${{ steps.split.outcome == 'success' && steps.split.outputs.hosted_include || '' }}
+      light_include: ${{ steps.split.outcome == 'success' && steps.split.outputs.light_include || '[]' }}
+      light_max_parallel: ${{ steps.split.outcome == 'success' && steps.split.outputs.light_max_parallel || '1' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         continue-on-error: true
@@ -1793,7 +1794,7 @@ jobs:
 
   server-tests-light:
     name: Server Tests (${{ matrix.shard_name }})
-    if: ${{ needs.shard-runner-split.outputs.light_include != '[]' }}
+    if: ${{ needs.shard-runner-split.outputs.light_include != '[]' && needs.shard-runner-split.outputs.light_include != '' }}
     # Same steps as server-tests on the fork-guarded light pool. A queued job
     # waits for its planned runner; the reserve keeps the pool's other work moving.
     runs-on: ${{ vars.HONUA_LIGHT_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}
@@ -2161,6 +2162,7 @@ jobs:
       # check cannot then leave a foundation family un-gated (#3567).
       - dotnet-foundation-family-tests
       - dotnet-foundation-tests
+      - shard-runner-split
       - server-tests
       - server-tests-light
       - worker-gdal-tests
@@ -2221,7 +2223,13 @@ jobs:
           FOUNDATION_MATRIX_RESULT: ${{ needs.dotnet-foundation-family-tests.result }}
           FOUNDATION_RESULT: ${{ needs.dotnet-foundation-tests.result }}
           SERVER_TEST_RESULT: ${{ needs.server-tests.result }}
+          LIGHT_PLANNED: ${{ needs.shard-runner-split.outputs.light_include != '[]' && needs.shard-runner-split.outputs.light_include != '' }}
+          LIGHT_RESULT: ${{ needs.server-tests-light.result }}
         run: |
+          if [[ "${LIGHT_PLANNED}" == true && "${LIGHT_RESULT}" != success ]]; then
+            echo "::error::Planned light-pool server shards must succeed, got ${LIGHT_RESULT}."
+            exit 1
+          fi
           if [[ "${REQUIRE_TEST_LANES}" == true ]]; then
             if [[ "${FOUNDATION_MATRIX_RESULT}" != success || "${FOUNDATION_RESULT}" != success ]]; then
               echo "::error::Selected foundation lanes must succeed: foundation-matrix=${FOUNDATION_MATRIX_RESULT}, foundation=${FOUNDATION_RESULT}"

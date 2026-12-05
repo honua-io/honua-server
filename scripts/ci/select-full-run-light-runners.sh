@@ -27,5 +27,5 @@ proof="$(bash "$(dirname "${BASH_SOURCE[0]}")/gate-runner-heartbeat.sh" "${insta
 [[ "$(jq -r '.state' <<< "${proof}")" != booting ]] || emit 0 'stale, replaced or booting host'
 idle="$(jq -r --argjson max "${MAX_LIGHT_RUNNERS}" '
   if (.idle | type) == "number" and .idle == (.idle | floor) and .idle >= 0 and .idle <= $max
-  then .idle else 0 end' <<< "${heartbeat}")" || emit 0 'invalid idle count'
+  then .idle | floor else 0 end' <<< "${heartbeat}")" || emit 0 'invalid idle count'
 emit "${idle}" 'fresh heartbeat'

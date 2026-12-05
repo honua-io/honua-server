@@ -91,8 +91,9 @@ LIGHT_SHARD_RUNNER = (
     " && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository)"
     " && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}"
 )
-FULL_RUN = ("(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
-            " && (inputs.full_ci || !inputs.selective_base))")
+FULL_RUN_WITHOUT_AFFECTED_CAP = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.selective_base)"
+LIGHT_PLANNED = ("needs.shard-runner-split.outputs.light_include != '[]'"
+                 " && needs.shard-runner-split.outputs.light_include != ''")
 
 
 def ephemeral_port_jobs(workflow):
@@ -260,7 +261,7 @@ class FullRunLightShareTests(unittest.TestCase):
 
     def test_light_shards_take_only_the_planned_share_on_the_light_pool(self):
         self.assertEqual(self.light["runs-on"], LIGHT_SHARD_RUNNER)
-        self.assertEqual(self.light["if"], "${{ needs.shard-runner-split.outputs.light_include != '[]' }}")
+        self.assertEqual(self.light["if"], "${{ " + LIGHT_PLANNED + " }}")
         self.assertEqual(self.light["strategy"]["matrix"]["include"],
                          "${{ fromJson(needs.shard-runner-split.outputs.light_include) }}")
         self.assertEqual(self.light["strategy"]["max-parallel"],
@@ -301,7 +302,7 @@ process.stdout.write(JSON.stringify(new Function('github', 'vars', 'fromJSON', `
     def test_split_runs_hosted_only_for_full_runs_of_the_default_branch(self):
         self.assertEqual(self.split["runs-on"], "ubuntu-latest")
         self.assertEqual(self.split["needs"], ["changes", "targeted-shards"])
-        for clause in (FULL_RUN, "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
+        for clause in (FULL_RUN_WITHOUT_AFFECTED_CAP, "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
                        "vars.HONUA_LIGHT_RUNNER != ''"):
             self.assertIn(clause, self.split["if"])
         self.assertEqual(self.split["permissions"], {"contents": "read", "id-token": "write"})
@@ -313,9 +314,11 @@ process.stdout.write(JSON.stringify(new Function('github', 'vars', 'fromJSON', `
             with self.subTest(step=step.get("name") or step.get("uses")):
                 self.assertIs(step["continue-on-error"], True)
                 self.assertLessEqual(step["timeout-minutes"], 2)
-        self.assertLess(sum(step["timeout-minutes"] for step in self.split["steps"]), self.split["timeout-minutes"] + 2)
-        self.assertEqual(self.split["outputs"]["hosted_include"], "${{ steps.split.outputs.hosted_include }}")
-        self.assertEqual(self.split["outputs"]["light_include"], "${{ steps.split.outputs.light_include || '[]' }}")
+        self.assertLess(sum(step["timeout-minutes"] for step in self.split["steps"]), self.split["timeout-minutes"])
+        # Both shares come from one successful split step, or neither does.
+        for output, fallback in (("hosted_include", "''"), ("light_include", "'[]'"), ("light_max_parallel", "'1'")):
+            self.assertEqual(self.split["outputs"][output],
+                             "${{ steps.split.outcome == 'success' && steps.split.outputs." + output + " || " + fallback + " }}")
         credential = next(step for step in self.split["steps"]
                           if step.get("uses", "").startswith("aws-actions/configure-aws-credentials@"))
         self.assertEqual(credential["with"]["role-to-assume"], "${{ secrets.HONUA_PR_GATE_WAKE_ROLE_ARN }}")
@@ -324,6 +327,11 @@ process.stdout.write(JSON.stringify(new Function('github', 'vars', 'fromJSON', `
     def test_test_summary_gates_both_shard_jobs(self):
         self.assertIn("server-tests", self.jobs["test-all"]["needs"])
         self.assertIn("server-tests-light", self.jobs["test-all"]["needs"])
+        self.assertIn("shard-runner-split", self.jobs["test-all"]["needs"])
+        check = next(step for step in self.jobs["test-all"]["steps"] if step.get("name") == "Check required test job results")
+        self.assertEqual(check["env"]["LIGHT_PLANNED"], "${{ " + LIGHT_PLANNED + " }}")
+        self.assertEqual(check["env"]["LIGHT_RESULT"], "${{ needs.server-tests-light.result }}")
+        self.assertIn('if [[ "${LIGHT_PLANNED}" == true && "${LIGHT_RESULT}" != success ]]', check["run"])
 
 
 PR_GATE_SELECTED_JOBS = {"pr-gate", "server-test-producer"}
