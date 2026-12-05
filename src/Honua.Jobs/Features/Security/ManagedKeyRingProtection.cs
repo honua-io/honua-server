@@ -39,7 +39,7 @@ internal sealed class ManagedKeyRingProtection(IManagedWrappingKey wrappingKey) 
     }
 
     public Task VerifyKeyAsync(CancellationToken cancellationToken)
-        => _envelope.VerifyAsync(Purpose, connectionId: null, cancellationToken);
+        => _envelope.VerifyAsync(new ManagedKeyContext(Purpose), cancellationToken);
 
     public static async Task ValidateAsync(
         IReadOnlyCollection<XElement> elements, ManagedKeyRingProtection protection, CancellationToken cancellationToken = default)
@@ -73,7 +73,7 @@ internal sealed class ManagedKeyRingProtection(IManagedWrappingKey wrappingKey) 
         try
         {
             return new XElement(_ciphertextName, Convert.ToBase64String(
-                await _envelope.EncryptAsync(bytes, Purpose).ConfigureAwait(false)));
+                await _envelope.EncryptAsync(bytes, new ManagedKeyContext(Purpose)).ConfigureAwait(false)));
         }
         finally
         {
@@ -88,8 +88,8 @@ internal sealed class ManagedKeyRingProtection(IManagedWrappingKey wrappingKey) 
             throw new CryptographicException("The PostgreSQL key ring contains an unsupported key envelope.");
         }
 
-        var plaintext = await _envelope.DecryptAsync(Convert.FromBase64String(ciphertext.Value), Purpose,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+        var plaintext = await _envelope.DecryptAsync(Convert.FromBase64String(ciphertext.Value),
+            new ManagedKeyContext(Purpose), cancellationToken).ConfigureAwait(false);
         try
         {
             using var stream = new MemoryStream(plaintext, writable: false);
@@ -104,10 +104,8 @@ internal sealed class ManagedKeyRingProtection(IManagedWrappingKey wrappingKey) 
     public void Dispose() => (wrappingKey as IDisposable)?.Dispose();
 }
 
-/// <summary>Unwraps managed PostgreSQL Data Protection key entries.</summary>
-public sealed class ManagedKeyRingDecryptor(IServiceProvider services) : IXmlDecryptor
+internal sealed class ManagedKeyRingDecryptor(IServiceProvider services) : IXmlDecryptor
 {
-    /// <inheritdoc />
     public XElement Decrypt(XElement encryptedElement)
         => services.GetRequiredService<ManagedKeyRingProtection>().DecryptAsync(encryptedElement).GetAwaiter().GetResult();
 }

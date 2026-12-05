@@ -13,10 +13,18 @@ namespace Honua.Server.Startup;
 
 internal static class ManagedSecretStartup
 {
-    public static ManagedKeyProviderSettings ReadSettings(IConfiguration configuration, bool allowEphemeral)
+    internal readonly record struct PostgreSqlTarget(string ConnectionString, string? Schema);
+
+    private readonly record struct Storage(
+        NpgsqlDataSource DataSource, JobStoreDatabase Database, PostgresDataProtectionKeyRepository Repository);
+
+    private readonly record struct Keys(ManagedKeyRingProtection Ring, ManagedConnectionEncryptionService Connections);
+
+    public static ManagedKeyProviderSettings ReadSettings(IConfiguration configuration, ManagedKeyRequirement requirement)
     {
         var composesPostgres = SystemDatabaseComposition.PrimaryProviderComposesIt(configuration);
-        var settings = ManagedKeyProviderSettings.Read(configuration, allowEphemeral || !composesPostgres);
+        var settings = ManagedKeyProviderSettings.ReadServer(configuration,
+            composesPostgres ? requirement : ManagedKeyRequirement.AllowEphemeral);
         if (settings.IsManaged && !composesPostgres)
         {
             throw new InvalidOperationException("Managed key storage requires a PostgreSQL system database.");
@@ -46,11 +54,12 @@ internal static class ManagedSecretStartup
     {
         try
         {
-            await ValidateAsync(services.GetRequiredService<NpgsqlDataSource>(),
+            var storage = new Storage(services.GetRequiredService<NpgsqlDataSource>(),
                 services.GetRequiredService<JobStoreDatabase>(),
-                services.GetRequiredService<PostgresDataProtectionKeyRepository>(),
-                services.GetRequiredService<ManagedKeyRingProtection>(),
-                services.GetRequiredService<ManagedConnectionEncryptionService>(), token)
+                services.GetRequiredService<PostgresDataProtectionKeyRepository>());
+            var keys = new Keys(services.GetRequiredService<ManagedKeyRingProtection>(),
+                services.GetRequiredService<ManagedConnectionEncryptionService>());
+            await ValidateAsync(storage, keys, token)
                 .ConfigureAwait(false);
         }
         catch (Exception error) when (error is not OperationCanceledException and not OutOfMemoryException
@@ -60,17 +69,17 @@ internal static class ManagedSecretStartup
         }
     }
 
-    public static async Task ValidateMigrationsAsync(ManagedKeyProviderSettings settings, IConfiguration configuration,
-        string connectionString, CancellationToken token)
+    public static async Task ValidateMigrationsAsync(
+        ManagedKeyProviderSettings settings, PostgreSqlTarget target, CancellationToken token)
     {
         try
         {
-            await using var dataSource = NpgsqlDataSource.Create(connectionString);
-            var database = new JobStoreDatabase(dataSource, configuration["Database:Schema"]);
+            await using var dataSource = NpgsqlDataSource.Create(target.ConnectionString);
+            var database = new JobStoreDatabase(dataSource, target.Schema);
             using var ring = new ManagedKeyRingProtection(settings.CreateKeyRingKey(CreateAwsKey));
             using var saved = new ManagedConnectionEncryptionService(settings.CreateConnectionKey(CreateAwsKey));
-            await ValidateAsync(dataSource, database, new PostgresDataProtectionKeyRepository(dataSource, database),
-                ring, saved, token).ConfigureAwait(false);
+            var storage = new Storage(dataSource, database, new PostgresDataProtectionKeyRepository(dataSource, database));
+            await ValidateAsync(storage, new Keys(ring, saved), token).ConfigureAwait(false);
         }
         catch (Exception error) when (error is not OperationCanceledException and not OutOfMemoryException
             and not ManagedSecretValidationException)
@@ -79,19 +88,17 @@ internal static class ManagedSecretStartup
         }
     }
 
-    internal static async Task ValidateAsync(NpgsqlDataSource dataSource, JobStoreDatabase database,
-        PostgresDataProtectionKeyRepository repository, ManagedKeyRingProtection ring,
-        ManagedConnectionEncryptionService saved, CancellationToken token)
+    private static async Task ValidateAsync(Storage storage, Keys keys, CancellationToken token)
     {
-        await ValidateStepAsync("the configured key-ring wrapping key", ring.VerifyKeyAsync, token).ConfigureAwait(false);
-        await ValidateStepAsync("the configured saved-connection wrapping key", saved.VerifyKeyAsync, token)
+        await ValidateStepAsync("the configured key-ring wrapping key", keys.Ring.VerifyKeyAsync, token).ConfigureAwait(false);
+        await ValidateStepAsync("the configured saved-connection wrapping key", keys.Connections.VerifyKeyAsync, token)
             .ConfigureAwait(false);
         await ValidateStepAsync("the persisted key ring", async ct =>
         {
             // Read references first. A writer publishes a new key before persisting its ciphertext.
-            var references = await ManagedSecretKeyReferences.ReadAsync(dataSource, database, ct).ConfigureAwait(false);
-            var entries = await repository.ReadAllElementsAsync(allowMissing: true, ct).ConfigureAwait(false);
-            await ManagedKeyRingProtection.ValidateAsync(entries, ring, ct).ConfigureAwait(false);
+            var references = await ManagedSecretKeyReferences.ReadAsync(storage.DataSource, storage.Database, ct).ConfigureAwait(false);
+            var entries = await storage.Repository.ReadAllElementsIfPresentAsync(ct).ConfigureAwait(false);
+            await ManagedKeyRingProtection.ValidateAsync(entries, keys.Ring, ct).ConfigureAwait(false);
             var keyIds = entries.Where(entry => entry.Name == "key")
                 .Select(entry => Guid.Parse((string?)entry.Attribute("id") ?? string.Empty))
                 .ToHashSet();
@@ -101,14 +108,14 @@ internal static class ManagedSecretStartup
             }
         }, token).ConfigureAwait(false);
         await ValidateStepAsync("the saved-connection ciphertext",
-            ct => ValidateSavedConnectionsAsync(dataSource, saved, ct), token).ConfigureAwait(false);
+            ct => ValidateSavedConnectionsAsync(storage.DataSource, keys.Connections, ct), token).ConfigureAwait(false);
     }
 
     public static Task EnsureRingReadyAsync(IServiceProvider services, CancellationToken token)
         => ValidateStepAsync("the persisted key ring after migration", async ct =>
         {
             var repository = services.GetRequiredService<PostgresDataProtectionKeyRepository>();
-            _ = await repository.ReadAllElementsAsync(allowMissing: false, ct).ConfigureAwait(false);
+            _ = await repository.ReadAllElementsAsync(ct).ConfigureAwait(false);
             var protector = services.GetRequiredService<IDataProtectionProvider>()
                 .CreateProtector("Honua.Server.ManagedKeyStartup.v1");
             const string challenge = "Startup";
@@ -131,7 +138,8 @@ internal static class ManagedSecretStartup
             await using var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
             while (await reader.ReadAsync(token).ConfigureAwait(false))
             {
-                await saved.ValidatePersistedAsync(reader.GetGuid(0), reader.GetFieldValue<byte[]>(1), reader.GetInt32(2), token)
+                var encrypted = new SavedConnectionCiphertext(reader.GetGuid(0), reader.GetFieldValue<byte[]>(1), reader.GetInt32(2));
+                await saved.ValidatePersistedAsync(encrypted, token)
                     .ConfigureAwait(false);
             }
         }

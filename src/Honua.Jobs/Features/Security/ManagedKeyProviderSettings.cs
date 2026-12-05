@@ -5,6 +5,18 @@ using Microsoft.Extensions.Configuration;
 
 namespace Honua.ControlPlane.Security;
 
+internal enum ManagedKeyRequirement
+{
+    ManagedOnly,
+    AllowEphemeral
+}
+
+internal enum ManagedKeyUse
+{
+    Server,
+    Worker
+}
+
 internal sealed class ManagedKeyProviderSettings
 {
     private const string Section = "Operations:SecretChannel";
@@ -14,14 +26,21 @@ internal sealed class ManagedKeyProviderSettings
 
     public bool IsManaged => _awsRingKey is not null || _vault is not null;
 
-    public static ManagedKeyProviderSettings Read(IConfiguration configuration, bool allowEphemeral, bool keyRingOnly = false)
+    public static ManagedKeyProviderSettings ReadServer(IConfiguration configuration, ManagedKeyRequirement requirement)
+        => Read(configuration, requirement, ManagedKeyUse.Server);
+
+    public static ManagedKeyProviderSettings ReadWorker(IConfiguration configuration, ManagedKeyRequirement requirement)
+        => Read(configuration, requirement, ManagedKeyUse.Worker);
+
+    private static ManagedKeyProviderSettings Read(
+        IConfiguration configuration, ManagedKeyRequirement requirement, ManagedKeyUse use)
     {
         var section = configuration.GetSection(Section);
         return section["KeyRingProvider"]?.Trim() switch
         {
-            null or "" when allowEphemeral => new(),
-            "AwsKms" => ReadAws(section, keyRingOnly),
-            "VaultTransit" => new() { _vault = VaultTransitSettings.Read(section, keyRingOnly) },
+            null or "" when requirement == ManagedKeyRequirement.AllowEphemeral => new(),
+            "AwsKms" => ReadAws(section, use),
+            "VaultTransit" => new() { _vault = VaultTransitSettings.Read(section, use) },
             _ => throw new InvalidOperationException(
                 $"'{Section}:KeyRingProvider' must select AwsKms or VaultTransit.")
         };
@@ -52,10 +71,10 @@ internal sealed class ManagedKeyProviderSettings
             : new EphemeralWrappingKey();
     }
 
-    private static ManagedKeyProviderSettings ReadAws(IConfigurationSection section, bool keyRingOnly)
+    private static ManagedKeyProviderSettings ReadAws(IConfigurationSection section, ManagedKeyUse use)
     {
         var ring = ReadKeyArn(section, "AwsKmsKeyArn");
-        var connection = keyRingOnly ? null : ReadKeyArn(section, "AwsKmsConnectionKeyArn");
+        var connection = use == ManagedKeyUse.Server ? ReadKeyArn(section, "AwsKmsConnectionKeyArn") : null;
         if (connection is not null)
         {
             EnsureDistinct(ring, connection);

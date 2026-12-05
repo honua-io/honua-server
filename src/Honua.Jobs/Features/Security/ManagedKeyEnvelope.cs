@@ -7,11 +7,17 @@ using System.Text;
 
 namespace Honua.ControlPlane.Security;
 
+internal readonly record struct ManagedKeyContext(string Purpose, string? ConnectionId = null)
+{
+    public byte[] GetAssociatedData()
+        => Encoding.UTF8.GetBytes(ConnectionId is null ? Purpose : $"{Purpose}\n{ConnectionId}");
+}
+
 internal interface IManagedWrappingKey
 {
-    Task<byte[]> WrapAsync(byte[] plaintext, string purpose, string? connectionId, CancellationToken cancellationToken);
+    Task<byte[]> WrapAsync(byte[] plaintext, ManagedKeyContext context, CancellationToken cancellationToken);
 
-    Task<byte[]> UnwrapAsync(byte[] ciphertext, string purpose, string? connectionId, CancellationToken cancellationToken);
+    Task<byte[]> UnwrapAsync(byte[] ciphertext, ManagedKeyContext context, CancellationToken cancellationToken);
 }
 
 internal sealed class ManagedKeyEnvelope(IManagedWrappingKey wrappingKey)
@@ -24,12 +30,12 @@ internal sealed class ManagedKeyEnvelope(IManagedWrappingKey wrappingKey)
     private const byte Version = 1;
 
     public async Task<byte[]> EncryptAsync(
-        byte[] plaintext, string purpose, string? connectionId = null, CancellationToken cancellationToken = default)
+        byte[] plaintext, ManagedKeyContext context, CancellationToken cancellationToken = default)
     {
         var key = RandomNumberGenerator.GetBytes(KeyLength);
         try
         {
-            var wrapped = await wrappingKey.WrapAsync(key, purpose, connectionId, cancellationToken).ConfigureAwait(false);
+            var wrapped = await wrappingKey.WrapAsync(key, context, cancellationToken).ConfigureAwait(false);
             if (wrapped.Length is < 1 or > MaxWrappedKeyLength)
             {
                 throw new CryptographicException("The managed wrapping key returned an invalid envelope.");
@@ -45,7 +51,7 @@ internal sealed class ManagedKeyEnvelope(IManagedWrappingKey wrappingKey)
             RandomNumberGenerator.Fill(result.AsSpan(nonceOffset, NonceLength));
             using var aes = new AesGcm(key, TagLength);
             aes.Encrypt(result.AsSpan(nonceOffset, NonceLength), plaintext, result.AsSpan(ciphertextOffset),
-                result.AsSpan(tagOffset, TagLength), GetContext(purpose, connectionId));
+                result.AsSpan(tagOffset, TagLength), context.GetAssociatedData());
             return result;
         }
         finally
@@ -55,7 +61,7 @@ internal sealed class ManagedKeyEnvelope(IManagedWrappingKey wrappingKey)
     }
 
     public async Task<byte[]> DecryptAsync(
-        byte[] envelope, string purpose, string? connectionId = null, CancellationToken cancellationToken = default)
+        byte[] envelope, ManagedKeyContext context, CancellationToken cancellationToken = default)
     {
         if (envelope.Length < PrefixLength || envelope[0] != Version)
         {
@@ -70,7 +76,7 @@ internal sealed class ManagedKeyEnvelope(IManagedWrappingKey wrappingKey)
         }
 
         var key = await wrappingKey.UnwrapAsync(envelope.AsSpan(PrefixLength, wrappedLength).ToArray(),
-            purpose, connectionId, cancellationToken).ConfigureAwait(false);
+            context, cancellationToken).ConfigureAwait(false);
         try
         {
             if (key.Length != KeyLength)
@@ -84,7 +90,7 @@ internal sealed class ManagedKeyEnvelope(IManagedWrappingKey wrappingKey)
             var result = new byte[envelope.Length - ciphertextOffset];
             using var aes = new AesGcm(key, TagLength);
             aes.Decrypt(envelope.AsSpan(nonceOffset, NonceLength), envelope.AsSpan(ciphertextOffset),
-                envelope.AsSpan(tagOffset, TagLength), result, GetContext(purpose, connectionId));
+                envelope.AsSpan(tagOffset, TagLength), result, context.GetAssociatedData());
             return result;
         }
         finally
@@ -93,13 +99,13 @@ internal sealed class ManagedKeyEnvelope(IManagedWrappingKey wrappingKey)
         }
     }
 
-    public async Task VerifyAsync(string purpose, string? connectionId, CancellationToken cancellationToken)
+    public async Task VerifyAsync(ManagedKeyContext context, CancellationToken cancellationToken)
     {
         var challenge = RandomNumberGenerator.GetBytes(KeyLength);
         try
         {
-            var ciphertext = await EncryptAsync(challenge, purpose, connectionId, cancellationToken).ConfigureAwait(false);
-            var plaintext = await DecryptAsync(ciphertext, purpose, connectionId, cancellationToken).ConfigureAwait(false);
+            var ciphertext = await EncryptAsync(challenge, context, cancellationToken).ConfigureAwait(false);
+            var plaintext = await DecryptAsync(ciphertext, context, cancellationToken).ConfigureAwait(false);
             try
             {
                 if (!CryptographicOperations.FixedTimeEquals(plaintext, challenge))
@@ -117,9 +123,6 @@ internal sealed class ManagedKeyEnvelope(IManagedWrappingKey wrappingKey)
             CryptographicOperations.ZeroMemory(challenge);
         }
     }
-
-    internal static byte[] GetContext(string purpose, string? connectionId)
-        => Encoding.UTF8.GetBytes(connectionId is null ? purpose : $"{purpose}\n{connectionId}");
 }
 
 // This process-local key is used only by development and in-process test hosts.
@@ -127,14 +130,14 @@ internal sealed class EphemeralWrappingKey : IManagedWrappingKey
 {
     private static readonly byte[] Key = RandomNumberGenerator.GetBytes(32);
 
-    public Task<byte[]> WrapAsync(byte[] plaintext, string purpose, string? connectionId, CancellationToken cancellationToken)
+    public Task<byte[]> WrapAsync(byte[] plaintext, ManagedKeyContext context, CancellationToken cancellationToken)
     {
         using var aes = Aes.Create();
         aes.Key = Key;
         return Task.FromResult(aes.EncryptKeyWrapPadded(plaintext));
     }
 
-    public Task<byte[]> UnwrapAsync(byte[] ciphertext, string purpose, string? connectionId, CancellationToken cancellationToken)
+    public Task<byte[]> UnwrapAsync(byte[] ciphertext, ManagedKeyContext context, CancellationToken cancellationToken)
     {
         using var aes = Aes.Create();
         aes.Key = Key;

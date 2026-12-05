@@ -8,6 +8,8 @@ using Honua.Core.Features.Security.Abstractions;
 
 namespace Honua.Server.Features.Operations;
 
+internal readonly record struct SavedConnectionCiphertext(Guid ConnectionId, byte[] Value, int Version);
+
 internal sealed class ManagedConnectionEncryptionService(IManagedWrappingKey wrappingKey)
     : IConnectionEncryptionService, IDisposable
 {
@@ -18,11 +20,11 @@ internal sealed class ManagedConnectionEncryptionService(IManagedWrappingKey wra
     public async Task<byte[]> EncryptConnectionStringAsync(Guid connectionId, string connectionString)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        var binding = GetBinding(connectionId);
+        var binding = GetContext(connectionId);
         var plaintext = Encoding.UTF8.GetBytes(connectionString);
         try
         {
-            return await _envelope.EncryptAsync(plaintext, Purpose, binding).ConfigureAwait(false);
+            return await _envelope.EncryptAsync(plaintext, binding).ConfigureAwait(false);
         }
         finally
         {
@@ -32,7 +34,7 @@ internal sealed class ManagedConnectionEncryptionService(IManagedWrappingKey wra
 
     public async Task<string> DecryptConnectionStringAsync(Guid connectionId, byte[] encryptedData, int keyVersion)
     {
-        var plaintext = await DecryptAsync(connectionId, encryptedData, keyVersion, CancellationToken.None)
+        var plaintext = await DecryptAsync(new SavedConnectionCiphertext(connectionId, encryptedData, keyVersion), CancellationToken.None)
             .ConfigureAwait(false);
         try
         {
@@ -44,24 +46,24 @@ internal sealed class ManagedConnectionEncryptionService(IManagedWrappingKey wra
         }
     }
 
-    public async Task ValidatePersistedAsync(Guid connectionId, byte[] encryptedData, int keyVersion, CancellationToken token)
+    public async Task ValidatePersistedAsync(SavedConnectionCiphertext encrypted, CancellationToken token)
     {
-        var plaintext = await DecryptAsync(connectionId, encryptedData, keyVersion, token).ConfigureAwait(false);
+        var plaintext = await DecryptAsync(encrypted, token).ConfigureAwait(false);
         CryptographicOperations.ZeroMemory(plaintext);
     }
 
-    private Task<byte[]> DecryptAsync(Guid connectionId, byte[] encryptedData, int keyVersion, CancellationToken token)
+    private Task<byte[]> DecryptAsync(SavedConnectionCiphertext encrypted, CancellationToken token)
     {
-        if (keyVersion != EnvelopeVersion)
+        if (encrypted.Version != EnvelopeVersion)
         {
             throw new CryptographicException("The saved connection uses an unsupported encryption envelope.");
         }
 
-        return _envelope.DecryptAsync(encryptedData, Purpose, GetBinding(connectionId), token);
+        return _envelope.DecryptAsync(encrypted.Value, GetContext(encrypted.ConnectionId), token);
     }
 
     public Task VerifyKeyAsync(CancellationToken token)
-        => _envelope.VerifyAsync(Purpose, Guid.NewGuid().ToString("D"), token);
+        => _envelope.VerifyAsync(GetContext(Guid.NewGuid()), token);
 
     public Task<int> GetCurrentKeyVersionAsync() => Task.FromResult(EnvelopeVersion);
 
@@ -81,9 +83,9 @@ internal sealed class ManagedConnectionEncryptionService(IManagedWrappingKey wra
     public Task<int> RotateKeyAsync()
         => throw new NotSupportedException("Manage wrapping key rotation in AWS KMS or Vault Transit.");
 
-    private static string GetBinding(Guid connectionId)
+    private static ManagedKeyContext GetContext(Guid connectionId)
         => connectionId != Guid.Empty
-            ? connectionId.ToString("D")
+            ? new ManagedKeyContext(Purpose, connectionId.ToString("D"))
             : throw new CryptographicException("A saved connection identifier is required.");
 
     public void Dispose() => (wrappingKey as IDisposable)?.Dispose();

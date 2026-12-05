@@ -260,7 +260,9 @@ Honua.ControlPlane.Security.ManagedKeyProviderSettings managedSecretSettings;
 try
 {
     managedSecretSettings = ManagedSecretStartup.ReadSettings(
-        builder.Configuration, builder.Environment.IsDevelopment() || isTestEnvironment);
+        builder.Configuration, builder.Environment.IsDevelopment() || isTestEnvironment
+            ? Honua.ControlPlane.Security.ManagedKeyRequirement.AllowEphemeral
+            : Honua.ControlPlane.Security.ManagedKeyRequirement.ManagedOnly);
     ManagedSecretStartup.Configure(builder.Services, managedSecretSettings);
 }
 catch (InvalidOperationException exception)

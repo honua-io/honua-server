@@ -10,11 +10,19 @@ using Microsoft.Extensions.Configuration;
 
 namespace Honua.ControlPlane.Security;
 
-internal sealed record VaultTransitSettings(
-    Uri Address, string TransitMount, string RingKey, string? ConnectionKey,
-    string AuthMount, string Role, string JwtFile)
+internal sealed class VaultTransitSettings
 {
-    public static VaultTransitSettings Read(IConfigurationSection section, bool keyRingOnly)
+    private VaultTransitSettings() { }
+
+    public required Uri Address { get; init; }
+    public required string TransitMount { get; init; }
+    public required string RingKey { get; init; }
+    public string? ConnectionKey { get; init; }
+    public required string AuthMount { get; init; }
+    public required string Role { get; init; }
+    public required string JwtFile { get; init; }
+
+    public static VaultTransitSettings Read(IConfigurationSection section, ManagedKeyUse use)
     {
         var address = ManagedKeyProviderSettings.Require(section, "VaultAddress");
         if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps
@@ -25,14 +33,21 @@ internal sealed record VaultTransitSettings(
         }
 
         var ring = ReadName(section, "VaultTransitKey");
-        var connection = keyRingOnly ? null : ReadName(section, "VaultTransitConnectionKey");
+        var connection = use == ManagedKeyUse.Server ? ReadName(section, "VaultTransitConnectionKey") : null;
         if (connection is not null)
         {
             ManagedKeyProviderSettings.EnsureDistinct(ring, connection);
         }
-        return new VaultTransitSettings(uri, ReadName(section, "VaultTransitMount", "transit"), ring, connection,
-            ReadName(section, "VaultAuthMount", "jwt"), ManagedKeyProviderSettings.Require(section, "VaultRole"),
-            ManagedKeyProviderSettings.Require(section, "VaultJwtFile"));
+        return new VaultTransitSettings
+        {
+            Address = uri,
+            TransitMount = ReadName(section, "VaultTransitMount", "transit"),
+            RingKey = ring,
+            ConnectionKey = connection,
+            AuthMount = ReadName(section, "VaultAuthMount", "jwt"),
+            Role = ManagedKeyProviderSettings.Require(section, "VaultRole"),
+            JwtFile = ManagedKeyProviderSettings.Require(section, "VaultJwtFile")
+        };
     }
 
     private static string ReadName(IConfigurationSection section, string setting, string? fallback = null)
@@ -58,29 +73,31 @@ internal sealed class VaultTransitWrappingKey(VaultTransitSettings settings, str
     private string? _token;
     private DateTimeOffset _renewAfter;
 
-    public async Task<byte[]> WrapAsync(byte[] plaintext, string purpose, string? connectionId, CancellationToken cancellationToken)
-        => Encoding.UTF8.GetBytes(await TransitAsync("encrypt", "plaintext", Convert.ToBase64String(plaintext),
-            "ciphertext", purpose, connectionId, cancellationToken).ConfigureAwait(false));
+    public async Task<byte[]> WrapAsync(byte[] plaintext, ManagedKeyContext context, CancellationToken cancellationToken)
+        => Encoding.UTF8.GetBytes(await TransitAsync(
+            new TransitRequest("encrypt", "plaintext", Convert.ToBase64String(plaintext)), context, cancellationToken)
+            .ConfigureAwait(false));
 
-    public async Task<byte[]> UnwrapAsync(byte[] ciphertext, string purpose, string? connectionId, CancellationToken cancellationToken)
-        => Convert.FromBase64String(await TransitAsync("decrypt", "ciphertext", Encoding.UTF8.GetString(ciphertext),
-            "plaintext", purpose, connectionId, cancellationToken).ConfigureAwait(false));
+    public async Task<byte[]> UnwrapAsync(byte[] ciphertext, ManagedKeyContext context, CancellationToken cancellationToken)
+        => Convert.FromBase64String(await TransitAsync(
+            new TransitRequest("decrypt", "ciphertext", Encoding.UTF8.GetString(ciphertext)), context, cancellationToken)
+            .ConfigureAwait(false));
 
-    private async Task<string> TransitAsync(string operation, string inputName, string input, string output,
-        string purpose, string? connectionId, CancellationToken cancellationToken)
+    private async Task<string> TransitAsync(
+        TransitRequest transit, ManagedKeyContext context, CancellationToken cancellationToken)
     {
-        var context = Convert.ToBase64String(ManagedKeyEnvelope.GetContext(purpose, connectionId));
-        var path = $"v1/{settings.TransitMount}/{operation}/{keyName}";
+        var request = new VaultRequest($"v1/{settings.TransitMount}/{transit.Operation}/{keyName}",
+            (transit.InputName, transit.Input),
+            ("associated_data", Convert.ToBase64String(context.GetAssociatedData())));
+        var output = transit.Operation == "encrypt" ? "ciphertext" : "plaintext";
         try
         {
             var token = await GetTokenAsync(rejectedToken: null, cancellationToken).ConfigureAwait(false);
-            using var initial = await PostAsync(path, inputName, input, "associated_data", context,
-                token, cancellationToken).ConfigureAwait(false);
+            using var initial = await PostAsync(request, token, cancellationToken).ConfigureAwait(false);
             if (initial.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
             {
                 token = await GetTokenAsync(token, cancellationToken).ConfigureAwait(false);
-                using var retry = await PostAsync(path, inputName, input, "associated_data", context,
-                    token, cancellationToken).ConfigureAwait(false);
+                using var retry = await PostAsync(request, token, cancellationToken).ConfigureAwait(false);
                 return await ReadTransitResponseAsync(retry, output, cancellationToken).ConfigureAwait(false);
             }
 
@@ -111,8 +128,8 @@ internal sealed class VaultTransitWrappingKey(VaultTransitSettings settings, str
                 throw new CryptographicException("Vault workload identity is unavailable.");
             }
 
-            using var response = await PostAsync($"v1/auth/{settings.AuthMount}/login", "jwt", jwt, "role", settings.Role,
-                token: null, cancellationToken).ConfigureAwait(false);
+            var login = new VaultRequest($"v1/auth/{settings.AuthMount}/login", ("jwt", jwt), ("role", settings.Role));
+            using var response = await PostAsync(login, token: null, cancellationToken).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             using var body = await ParseAsync(response, cancellationToken).ConfigureAwait(false);
             var auth = body.RootElement.GetProperty("auth");
@@ -127,8 +144,7 @@ internal sealed class VaultTransitWrappingKey(VaultTransitSettings settings, str
         }
     }
 
-    private async Task<HttpResponseMessage> PostAsync(string path, string firstName, string firstValue,
-        string secondName, string secondValue, string? token, CancellationToken cancellationToken)
+    private async Task<HttpResponseMessage> PostAsync(VaultRequest form, string? token, CancellationToken cancellationToken)
     {
         var payload = new ArrayBufferWriter<byte>();
         try
@@ -136,12 +152,12 @@ internal sealed class VaultTransitWrappingKey(VaultTransitSettings settings, str
             using (var writer = new Utf8JsonWriter(payload))
             {
                 writer.WriteStartObject();
-                writer.WriteString(firstName, firstValue);
-                writer.WriteString(secondName, secondValue);
+                writer.WriteString(form.First.Name, form.First.Value);
+                writer.WriteString(form.Second.Name, form.Second.Value);
                 writer.WriteEndObject();
             }
 
-            using var request = new HttpRequestMessage(HttpMethod.Post, path);
+            using var request = new HttpRequestMessage(HttpMethod.Post, form.Path);
             request.Content = new ReadOnlyMemoryContent(payload.WrittenMemory);
             request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
             if (token is not null)
@@ -174,6 +190,11 @@ internal sealed class VaultTransitWrappingKey(VaultTransitSettings settings, str
         => element.GetProperty(name).GetString() is { Length: > 0 } value
             ? value
             : throw new CryptographicException("Vault returned an incomplete response.");
+
+    private readonly record struct TransitRequest(string Operation, string InputName, string Input);
+
+    private readonly record struct VaultRequest(string Path, (string Name, string Value) First,
+        (string Name, string Value) Second);
 
     public void Dispose()
     {

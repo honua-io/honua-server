@@ -21,7 +21,7 @@ internal sealed class AwsKmsWrappingKey(string keyArn) : IManagedWrappingKey, ID
 
     public static IManagedWrappingKey Create(string keyArn) => new AwsKmsWrappingKey(keyArn);
 
-    public async Task<byte[]> WrapAsync(byte[] plaintext, string purpose, string? connectionId, CancellationToken cancellationToken)
+    public async Task<byte[]> WrapAsync(byte[] plaintext, ManagedKeyContext context, CancellationToken cancellationToken)
     {
         using var input = new MemoryStream(plaintext, writable: false);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -32,7 +32,7 @@ internal sealed class AwsKmsWrappingKey(string keyArn) : IManagedWrappingKey, ID
             {
                 KeyId = keyArn,
                 Plaintext = input,
-                EncryptionContext = GetContext(purpose, connectionId)
+                EncryptionContext = GetEncryptionContext(context)
             }, timeout.Token).ConfigureAwait(false);
             using var ciphertext = response.CiphertextBlob;
             return ciphertext.ToArray();
@@ -44,7 +44,7 @@ internal sealed class AwsKmsWrappingKey(string keyArn) : IManagedWrappingKey, ID
         }
     }
 
-    public async Task<byte[]> UnwrapAsync(byte[] ciphertext, string purpose, string? connectionId, CancellationToken cancellationToken)
+    public async Task<byte[]> UnwrapAsync(byte[] ciphertext, ManagedKeyContext context, CancellationToken cancellationToken)
     {
         using var input = new MemoryStream(ciphertext, writable: false);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -55,7 +55,7 @@ internal sealed class AwsKmsWrappingKey(string keyArn) : IManagedWrappingKey, ID
             {
                 KeyId = keyArn,
                 CiphertextBlob = input,
-                EncryptionContext = GetContext(purpose, connectionId)
+                EncryptionContext = GetEncryptionContext(context)
             }, timeout.Token).ConfigureAwait(false);
             using var plaintext = response.Plaintext;
             var result = plaintext.ToArray();
@@ -73,10 +73,10 @@ internal sealed class AwsKmsWrappingKey(string keyArn) : IManagedWrappingKey, ID
         }
     }
 
-    private static Dictionary<string, string> GetContext(string purpose, string? connectionId)
+    private static Dictionary<string, string> GetEncryptionContext(ManagedKeyContext binding)
     {
-        var context = new Dictionary<string, string>(StringComparer.Ordinal) { ["HonuaPurpose"] = purpose };
-        if (connectionId is not null)
+        var context = new Dictionary<string, string>(StringComparer.Ordinal) { ["HonuaPurpose"] = binding.Purpose };
+        if (binding.ConnectionId is { } connectionId)
         {
             context.Add("ConnectionId", connectionId);
         }

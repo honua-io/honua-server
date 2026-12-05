@@ -28,22 +28,26 @@ internal sealed class PostgresDataProtectionKeyRepository(
         return elements;
     }
 
-    public async Task<IReadOnlyCollection<XElement>> ReadAllElementsAsync(
-        bool allowMissing, CancellationToken cancellationToken)
+    public async Task<IReadOnlyCollection<XElement>> ReadAllElementsAsync(CancellationToken cancellationToken)
+    {
+        await using var command = dataSource.CreateCommand($"SELECT element FROM {_keys} ORDER BY key_sequence");
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        var elements = new List<XElement>();
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            elements.Add(XElement.Parse(reader.GetString(0), LoadOptions.PreserveWhitespace));
+        }
+
+        return elements;
+    }
+
+    public async Task<IReadOnlyCollection<XElement>> ReadAllElementsIfPresentAsync(CancellationToken cancellationToken)
     {
         try
         {
-            await using var command = dataSource.CreateCommand($"SELECT element FROM {_keys} ORDER BY key_sequence");
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-            var elements = new List<XElement>();
-            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-            {
-                elements.Add(XElement.Parse(reader.GetString(0), LoadOptions.PreserveWhitespace));
-            }
-
-            return elements;
+            return await ReadAllElementsAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch (PostgresException exception) when (allowMissing && exception.SqlState is
+        catch (PostgresException exception) when (exception.SqlState is
             PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.InvalidSchemaName)
         {
             return [];
