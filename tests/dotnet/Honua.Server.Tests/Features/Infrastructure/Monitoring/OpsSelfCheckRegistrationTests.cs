@@ -37,27 +37,39 @@ public sealed class OpsSelfCheckRegistrationTests
         Assert.Contains(provider.GetServices<IHostedService>(), service => service is OpsSelfCheckSampler);
     }
 
-    [UnitTheory]
-    [InlineData(true, "aws_sns", true)]
-    [InlineData(true, "aws_sns,email", false)]
-    [InlineData(true, "email", false)]
-    [InlineData(false, "aws_sns", false)]
+    [UnitTest]
     [Operation(Operations.TestInfrastructure)]
-    public void Registration_AlertTopicCheck_RunsOnlyWhenTheTopicIsTheSoleOpsChannel(
-        bool opsEnabled, string channels, bool monitored)
+    public void Registration_AlertTopicIsTheSoleOpsChannel_ChecksTheTopic()
+    {
+        Assert.True(MonitorsAlertTopic(new AlertOpsOptions { Enabled = true, Channels = ["aws_sns"] }));
+    }
+
+    [UnitTheory]
+    [InlineData("aws_sns,email")]
+    [InlineData("email")]
+    [Operation(Operations.TestInfrastructure)]
+    public void Registration_AnotherChannelCarriesOpsNotices_SkipsTheTopicCheck(string channels)
+    {
+        var ops = new AlertOpsOptions { Enabled = true, Channels = channels.Split(',') };
+        Assert.False(MonitorsAlertTopic(ops));
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void Registration_OpsNoticesDisabled_SkipsTheTopicCheck()
+    {
+        Assert.False(MonitorsAlertTopic(new AlertOpsOptions { Channels = ["aws_sns"] }));
+    }
+
+    private static bool MonitorsAlertTopic(AlertOpsOptions ops)
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton(Substitute.For<IAlertSubscriptionHealthReader>());
-        services.Configure<AlertOptions>(options =>
-        {
-            options.Ops.Enabled = opsEnabled;
-            options.Ops.Channels = channels.Split(',');
-        });
+        services.Configure<AlertOptions>(options => options.Ops = ops);
         services.AddOpsSelfChecks(new ConfigurationBuilder().Build());
         using var provider = services.BuildServiceProvider();
-
-        Assert.Equal(monitored, provider.GetRequiredService<IOpsSelfCheckSource>().MonitorsAlertSubscription);
+        return provider.GetRequiredService<IOpsSelfCheckSource>().MonitorsAlertSubscription;
     }
 }
