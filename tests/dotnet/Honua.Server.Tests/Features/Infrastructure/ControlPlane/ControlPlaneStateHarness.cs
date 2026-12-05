@@ -175,7 +175,9 @@ internal sealed partial class ControlPlaneStateHarness : IAsyncDisposable
     public PostgresDataProtectionKeyRepository CreateKeyRepository() => new(DataSource, _jobs.Database);
 
     // Every node opens what another node protected, as with the shared key ring.
-    public PostgresSecurityTokenStore CreateSecurityTokenStore() => new(_jobs.Database, _sharedKeyRing);
+    public PostgresSecurityTokenStore CreateSecurityTokenStore(
+        IDataProtectionProvider? keyRing = null, ManagedKeyRingProtection? managedRing = null)
+        => new(_jobs.Database, keyRing ?? _sharedKeyRing, managedRing);
 
     public PostgresTokenReplayStore CreateTokenReplayStore() => new(DataSource, _jobs.Database);
 
@@ -249,11 +251,11 @@ internal sealed class SwitchableWrappingKey : IManagedWrappingKey
 {
     private readonly EphemeralWrappingKey _key = new();
     internal bool Online { get; set; } = true;
-    public Task<byte[]> WrapAsync(byte[] plaintext, string purpose, string? connectionId, CancellationToken cancellationToken)
-        => Online ? _key.WrapAsync(plaintext, purpose, connectionId, cancellationToken)
+    public Task<byte[]> WrapAsync(byte[] plaintext, ManagedKeyContext context, CancellationToken cancellationToken)
+        => Online ? _key.WrapAsync(plaintext, context, cancellationToken)
             : throw new CryptographicException("test key is offline");
 
-    public Task<byte[]> UnwrapAsync(byte[] ciphertext, string purpose, string? connectionId, CancellationToken cancellationToken)
-        => Online ? _key.UnwrapAsync(ciphertext, purpose, connectionId, cancellationToken)
+    public Task<byte[]> UnwrapAsync(byte[] ciphertext, ManagedKeyContext context, CancellationToken cancellationToken)
+        => Online ? _key.UnwrapAsync(ciphertext, context, cancellationToken)
             : throw new CryptographicException("test key is offline");
 }

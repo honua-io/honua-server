@@ -83,7 +83,8 @@ internal static class PostgresSharedStateRegistration
             provider.GetRequiredService<JobStoreDatabase>()));
         services.TryAddSingleton(provider => new PostgresSecurityTokenStore(
             provider.GetRequiredService<JobStoreDatabase>(),
-            provider.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>()));
+            provider.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(),
+            provider.GetService<ManagedKeyRingProtection>()));
         services.AddSharedOrLocal<ISecurityTokenStore, PostgresSecurityTokenStore>(static () => new InMemorySecurityTokenStore());
         services.AddSharedOrLocal<IIdempotencyReservationStore, PostgresIdempotencyReservationStore>(
             static () => new InMemoryIdempotencyReservationStore());
