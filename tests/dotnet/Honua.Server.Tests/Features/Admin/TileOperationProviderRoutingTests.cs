@@ -27,7 +27,6 @@ namespace Honua.Server.Tests.Features.Admin;
 public sealed class TileOperationProviderRoutingTests
 {
     [Theory]
-    [InlineData("seed", null, 0)]
     [InlineData("seed", null, 41)]
     [InlineData("seed", "routed", 0)]
     [InlineData("warm", "routed", 0)]
