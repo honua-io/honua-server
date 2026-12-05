@@ -12,7 +12,7 @@ using Honua.TestKit.Constants;
 namespace Honua.Server.Tests.Admin;
 
 // A table with an invalid row publishes: the check names the row and its PostGIS reason and says what happens to
-// it. A source-backed layer serves it as stored; a managed or editable copy stores it repaired.
+// it. A source-backed layer serves it as stored; a managed or editable copy stores it repaired, as the multi type.
 public sealed partial class LayerPublishingIntegrationTests
 {
     [IntegrationTest]
@@ -118,6 +118,62 @@ public sealed partial class LayerPublishingIntegrationTests
                 .Select(feature => feature.GetProperty("geometry").GetProperty("rings").GetArrayLength())
                 .Order()
                 .Should().Equal(1, 2);
+
+            data.GetProperty("geometryType").GetString().Should().Be("MultiPolygon");
+            using var collection = JsonDocument.Parse(await _client.GetStringAsync($"/ogc/features/collections/{_layerId}?f=json"));
+            collection.RootElement.GetProperty("geometryType").GetString().Should().Be("MultiPolygon");
+            using var items = JsonDocument.Parse(await _client.GetStringAsync($"/ogc/features/collections/{_layerId}/items?f=json"));
+            items.RootElement.GetProperty("features").EnumerateArray()
+                .Select(feature => feature.GetProperty("geometry").GetProperty("type").GetString())
+                .Should().Equal("MultiPolygon", "MultiPolygon");
+        }
+        finally
+        {
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS public.{table};");
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    public async Task PublishEditableCopy_WithALineThatCollapses_StoresOnlyMultiLineStrings()
+    {
+        var table = $"layer_collapsedline_{Guid.NewGuid():N}";
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
+            CREATE TABLE public.{table} (id integer PRIMARY KEY, name text NOT NULL, geom geometry(LineString, 4326) NOT NULL);
+            INSERT INTO public.{table} (id, name, geom) VALUES
+                (1, 'Road', ST_GeomFromText('LINESTRING(0 0, 1 1)', 4326)),
+                (7, 'Collapsed', ST_GeomFromText('LINESTRING(2 2, 2 2)', 4326));
+            """);
+        try
+        {
+            using var body = System.Net.Http.Json.JsonContent.Create(new PublishLayerRequest
+            {
+                Schema = _schema,
+                Table = table,
+                LayerName = $"Lines {table}",
+                ServiceName = _serviceName,
+                GeometryColumn = "geom",
+                GeometryType = "LineString",
+                Srid = 4326,
+                PrimaryKey = "id",
+                Fields = _idNameFields,
+                CreateEditableCopy = true
+            }, options: _jsonOptions);
+            using var response = await _client.PostAsync($"/api/v1/admin/connections/{_connectionId}/layers", body);
+            var payload = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.Created, payload);
+            using var created = JsonDocument.Parse(payload);
+            var data = created.RootElement.GetProperty("data");
+            _layerId = data.GetProperty("storageLayerId").GetInt32();
+
+            data.GetProperty("geometryType").GetString().Should().Be("MultiLineString");
+            using var items = JsonDocument.Parse(await _client.GetStringAsync($"/ogc/features/collections/{_layerId}/items?f=json"));
+            items.RootElement.GetProperty("features").EnumerateArray()
+                .Select(feature => feature.GetProperty("geometry"))
+                .Where(geometry => geometry.ValueKind == JsonValueKind.Object)
+                .Select(geometry => geometry.GetProperty("type").GetString())
+                .Should().OnlyContain(type => type == "MultiLineString");
         }
         finally
         {

@@ -381,6 +381,10 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             ("Polygon", "MULTIPOLYGON") => "MultiPolygon",
             _ => geometryType
         };
+        if (isManagedStore)
+        {
+            geometryType = ManagedCopyGeometryType(geometryType);
+        }
 
         var serviceSrid = await ResolveExistingServiceSridAsync(connection, serviceName, cancellationToken)
             .ConfigureAwait(false);
@@ -588,6 +592,12 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                     storage.IsManagedStore ? storage.Schema : null,
                     cancellationToken);
                 Log.LayerMaterialized(_logger, layerId, materializedCount);
+
+                if (storage.IsManagedStore)
+                {
+                    await NormalizeManagedRowsToMultiAsync(
+                        transaction, new ManagedLayerRows(storage.Schema, layerId, effectiveGeometryType), cancellationToken).ConfigureAwait(false);
+                }
 
                 if (managedSchema is not null)
                 {
