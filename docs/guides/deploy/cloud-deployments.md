@@ -9,10 +9,13 @@ You'll pick a 2026.1 deployment pattern for Honua — ECS Fargate (ARM64 / Gravi
 
 **Prerequisites:** A PostGIS database (for example Amazon RDS for PostgreSQL), the required env vars from [Configure Honua Server](configuration.md) (`ConnectionStrings__DefaultConnection`, `HONUA_ADMIN_PASSWORD`, `Security__ConnectionEncryption__MasterKey`, `Cors__AllowedOrigins__0`), and TLS terminated at the edge (ALB or API Gateway) — Honua does not terminate TLS.
 
-**The infrastructure-as-code for every pattern below is [honua-iac](https://github.com/honua-io/honua-iac),
-and it is public.** Start with its
-[operator deployment guide](https://github.com/honua-io/honua-iac/blob/trunk/docs/operator-deployment.md) — this page explains
-*which* pattern to pick and what each one implies; that guide is how you stand one up.
+**Customers install the certified target with the AWS Launch Stack** (see
+[Launch Stack (AWS)](#launch-stack-aws) below). The Terraform modules in the public
+[honua-iac](https://github.com/honua-io/honua-iac) repository are the self-managed option for
+teams that run their own infrastructure-as-code; its
+[operator deployment guide](https://github.com/honua-io/honua-iac/blob/trunk/docs/operator-deployment.md)
+is how you stand up a pattern that way. This page explains *which* pattern to pick and what each
+one implies.
 
 Modules are consumed by Git source pinned to a SemVer tag rather than from the public
 Terraform Registry, which the Fair Core License precludes
@@ -28,21 +31,38 @@ module "honua" {
 See [how modules are versioned and consumed](https://github.com/honua-io/honua-iac/blob/trunk/docs/module-versioning.md) for the
 ref policy, and [deployment presets](https://github.com/honua-io/honua-iac/blob/trunk/docs/deployment-presets.md) for sizing.
 
+## Launch Stack (AWS)
+
+The AWS Launch Stack is a CloudFormation template that installs Honua into your own AWS
+account. It is how customers install the certified 2026.1 target: ECS Fargate server tasks
+behind an internal ALB and a CloudFront distribution, encrypted RDS PostgreSQL with PostGIS,
+versioned S3 buckets for files and job outputs, generated secrets, and Console served
+from S3 through CloudFront. Administrators sign in through the identity provider the stack
+configures (Amazon Cognito by default, or your own OIDC provider); the break-glass
+administrator credential is sealed by default. Open the Launch Stack link for your release in
+the CloudFormation console, choose the parameters, and create the stack. Backups and restore
+for a Launch Stack install are described in
+[Back up and restore](backup-and-restore.md#launch-stack-aws).
+
+The Terraform `aws-ecs` module below deploys the same pattern for teams that manage their
+own infrastructure-as-code. It is the self-managed option, not the customer install path.
+
 ## Pick a pattern
 
-> **2026.1-rc.3 deployment scope:** Lambda and Kubernetes/Helm are not certified
-> in this release candidate. The supported production deployment is AWS ECS
-> Fargate (`ARM64` / Graviton primary, `x86_64` supported) with RDS PostGIS and Console in S3/CloudFront.
-> Docker Compose remains the local evaluation path, not a certified production target.
+> **2026.1 deployment scope:** ECS Fargate installed with the AWS Launch Stack is the only
+> certified production target. Lambda and Kubernetes/Helm are not certified. The production
+> deployment is AWS ECS Fargate (`ARM64` / Graviton primary, `x86_64` supported) with RDS
+> PostGIS and Console in S3/CloudFront. Docker Compose remains the local evaluation path, not a
+> certified production target.
 
-| Pattern | 2026.1 tier | Best for | Image family | Rollout mechanism | honua-iac module |
+| Pattern | 2026.1 tier | Best for | Image family | Rollout mechanism | honua-iac module (self-managed) |
 |---|---|---|---|---|---|
 | Docker Compose | Local evaluation | Dev/test on one host | generic web image | Recreate the container | — |
-| AWS ECS/Fargate + ALB | Certified rc.3 target | Steady production traffic | generic web image (multi-arch index; primary `ARM64` / Graviton, `x86_64` supported) | ALB weighted target groups (canary) | `aws-ecs` |
+| AWS ECS/Fargate + ALB | Certified (install with the [Launch Stack](#launch-stack-aws)) | Steady production traffic | generic web image (multi-arch index; primary `ARM64` / Graviton, `x86_64` supported) | ALB weighted target groups (canary) | `aws-ecs` |
 | AWS Lambda | Preview | Spiky/low traffic, scale-to-zero | `*-lambda-aot` (single-arch `x86_64`/amd64) | Alias weighted versions (canary) | `aws-serverless` |
 | Kubernetes (EKS) with Helm | Preview | Existing cluster estate | generic web image (`arm64` / `x86_64`) | See [Deploy on Kubernetes](kubernetes.md) | `aws-eks` |
 
-2026.1-rc.3 targets `ARM64` (AWS Graviton) as the primary ECS/Fargate deploy architecture, with `x86_64` also built and published in the same multi-arch generic web image index. Preview patterns stay available for evaluation and are outside GA operational, SLA, and scale commitments. A tier label does not remove routes or change authorization.
+2026.1 targets `ARM64` (AWS Graviton) as the primary ECS/Fargate deploy architecture, with `x86_64` also built and published in the same multi-arch generic web image index. Preview patterns stay available for evaluation and are outside GA operational, SLA, and scale commitments. A tier label does not remove routes or change authorization.
 
 The database and observability tiers are separate modules: `aws-data`
 for the managed PostGIS, and `observability-stack`.
@@ -113,7 +133,7 @@ Compose file derives it from `HONUA_HOST`).
 
 ## AWS ECS/Fargate
 
-The primary AWS runtime target for `2026.1-rc.3` is `ARM64` (AWS Graviton) Fargate behind an ALB. The release
+The primary AWS runtime target for 2026.1 is `ARM64` (AWS Graviton) Fargate behind an ALB. The release
 manifest (`platform-manifest.yaml` in honua-release) pins the generic multi-arch web image
 index — not an `*-ecs-aot` tag — which carries both `linux/arm64` and `linux/amd64` native-AOT
 manifests so `ARM64` (primary) and `X86_64` deployments run the same immutable digest.
