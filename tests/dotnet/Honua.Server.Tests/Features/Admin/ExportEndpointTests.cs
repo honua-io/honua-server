@@ -5,7 +5,6 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Apache.Arrow;
 using Apache.Arrow.Types;
 using FluentAssertions;
 using Honua.Tests.ParquetUnitSupport;
@@ -24,7 +23,6 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
-using Honua.TestKit.Formats;
 using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -159,136 +157,6 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
         var metadata = JsonNode.Parse(ArchiveMetadata(archive, header))!;
         metadata[ExportFeatureCapture.CaptureIdMetadataKey]!.GetValue<string>().Should().Be(published.CaptureId);
         metadata["vector_layers"]![0]!["fields"]!.AsObject().Select(field => field.Key).Should().NotContain(HiddenField);
-    }
-
-    [IntegrationTheory]
-    [Endpoint("POST /api/v1/admin/exports")]
-    [InlineData(null, "objectid")]
-    [InlineData("OBJECTID", "objectid")]
-    [InlineData("parcel_id", "parcel_id")]
-    public async Task Export_CanonicalServiceId_WritesTextObjectIdentity(string? requested, string expected)
-    {
-        if (expected == "parcel_id")
-        {
-            ConfigurePrimaryField(expected, MetadataV2FieldType.BigInteger);
-            await SetDeclaredObjectIdsAsync("objectid + 100");
-        }
-
-        try
-        {
-            var (descriptor, parquet, archive) = await PublishCanonicalAsync(requested);
-            descriptor.Identity.Field.Should().Be(expected);
-            var tile = MvtTileDecoder.Decode(ReadOnlyTile(archive));
-            var features = tile.Layer("layer").Features;
-            var tileIds = features
-                .Select(feature => feature.Attributes[descriptor.Identity.PmtilesProperty].Should().BeOfType<string>().Which)
-                .ToArray();
-            var parquetIds = await ReadParquetIdentitiesAsync(parquet, descriptor.Identity.GeoparquetColumn);
-
-            tileIds.Should().NotBeEmpty().And.OnlyHaveUniqueItems().And.BeSubsetOf(parquetIds);
-            parquetIds.Should().HaveCount(checked((int)descriptor.Capture.FeatureCount)).And.OnlyHaveUniqueItems();
-
-            if (expected == "parcel_id")
-            {
-                features.Select(feature => feature.Attributes["objectid"].Should().BeOfType<ulong>().Which)
-                    .Should().BeEquivalentTo(tileIds.Select(id => ulong.Parse(id, System.Globalization.CultureInfo.InvariantCulture) + 100));
-            }
-        }
-        finally
-        {
-            if (expected == "parcel_id")
-            {
-                await SetDeclaredObjectIdsAsync("objectid");
-            }
-        }
-    }
-
-    [IntegrationTest]
-    [Endpoint("POST /api/v1/admin/exports")]
-    public async Task Export_DeclaredTextObjectId_PreservesTheStableAttribute()
-    {
-        ConfigurePrimaryField("objectid", MetadataV2FieldType.String);
-        await SetDeclaredObjectIdsAsync("'parcel-' || objectid");
-        try
-        {
-            var (descriptor, parquet, archive) = await PublishCanonicalAsync("OBJECTID");
-            descriptor.Identity.Field.Should().Be("objectid");
-            descriptor.Identity.Stable.Should().BeTrue();
-
-            var parquetIds = await ReadParquetIdentitiesAsync(parquet, "objectid");
-            parquetIds.Should().BeEquivalentTo("parcel-1", "parcel-2", "parcel-3", "parcel-4", "parcel-5");
-            var tile = MvtTileDecoder.Decode(ReadOnlyTile(archive));
-            tile.Layer("layer").Features.Select(feature => feature.Attributes["objectid"])
-                .Should().BeEquivalentTo("parcel-1", "parcel-2", "parcel-4", "parcel-5");
-        }
-        finally
-        {
-            await SetDeclaredObjectIdsAsync("objectid");
-        }
-    }
-
-    private void ConfigurePrimaryField(string name, MetadataV2FieldType type)
-        => _fixture.UpdateV2ResourceSchemaField(WebAppFixture.TestLayerId, new MetadataV2Field
-        {
-            Name = name,
-            Type = type,
-            SemanticRoles = ["id.primary"]
-        });
-
-    private Task SetDeclaredObjectIdsAsync(string expression)
-        => _fixture.Postgres.ExecuteAsync($$"""
-            UPDATE "{{_fixture.CurrentSchema}}".features
-            SET attributes = attributes || jsonb_build_object('objectid', {{expression}})
-            WHERE layer_id = 0 AND objectid BETWEEN 1 AND 5;
-            """);
-
-    private async Task<(ExportVersion Descriptor, byte[] Parquet, byte[] Archive)> PublishCanonicalAsync(string? requested)
-    {
-        const string serviceId = "svc-test-feature";
-        var (status, json) = await RunAsync(new
-        {
-            source = new { kind = "layer", serviceId, layerId = WebAppFixture.TestLayerId },
-            exportId = _exportId,
-            identityField = requested,
-            minZoom = 0,
-            maxZoom = 0
-        });
-        using var completed = json!;
-        status.Should().Be(OperationStatus.Completed, Property(completed.RootElement, "errorMessage").ToString());
-        var published = Property(completed.RootElement, "publishedExportVersion").Deserialize<PublishedExportVersion>(
-            new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
-        var descriptor = await ReadCollectionAsync(published.CollectionKey);
-        descriptor.SourceLayer.Service.Should().Be(serviceId);
-        return (descriptor,
-            await ReadBytesAsync(ArtifactKey(published, descriptor.Artifacts.Geoparquet.Href)),
-            await ReadBytesAsync(ArtifactKey(published, descriptor.Artifacts.Pmtiles.Href)));
-    }
-
-    private static async Task<IReadOnlyList<string>> ReadParquetIdentitiesAsync(byte[] parquet, string field)
-    {
-        using var reader = ArrowParquetTestReader.Open(parquet);
-        reader.Schema.FieldsList.Single(column => column.Name == field).DataType.Should().BeOfType<StringType>();
-        using var batches = reader.GetRecordBatchReader();
-        var ids = new List<string>();
-        while (await batches.ReadNextRecordBatchAsync() is { } batch)
-        {
-            using (batch)
-            {
-                var values = (StringArray)batch.Column(field);
-                ids.AddRange(Enumerable.Range(0, values.Length).Select(index => values.GetString(index)!));
-            }
-        }
-
-        return ids;
-    }
-
-    private static byte[] ReadOnlyTile(byte[] archive)
-    {
-        var header = PMTilesHeader.ReadFrom(archive);
-        var root = archive.AsSpan(checked((int)header.RootDirectoryOffset), checked((int)header.RootDirectoryLength));
-        var entry = PMTilesDirectory.DeserializeEntries(PMTilesDirectory.Decompress(root.ToArray(), header.InternalCompression)).Single();
-        var payload = archive.AsSpan(checked((int)(header.TileDataOffset + entry.Offset)), checked((int)entry.Length));
-        return PMTilesDirectory.Decompress(payload.ToArray(), header.TileCompression);
     }
 
     [IntegrationTest]

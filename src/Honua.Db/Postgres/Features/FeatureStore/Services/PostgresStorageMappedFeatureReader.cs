@@ -518,7 +518,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             NativeAttributes = session.NativeAttributes,
             AttributesReader = new FeatureAttributeReadContext(),
             DistanceOrdinal = ResolveDistanceOrdinal(reader, session.NativeAttributes),
-            IsDistinctRow = session.ReadsDistinctRows
+            IsDistinctRow = session.ReadsDistinctRows,
+            PreserveDeclaredObjectId = query.PreserveDeclaredObjectId
         };
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
