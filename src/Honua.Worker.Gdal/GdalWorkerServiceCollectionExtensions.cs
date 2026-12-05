@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.ControlPlane.Security;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
@@ -49,7 +50,8 @@ internal static class GdalWorkerServiceCollectionExtensions
     // native-profile GDAL executors.
     public static IServiceCollection AddGdalWorker(
         this IServiceCollection services,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        ManagedKeyRequirement keyRequirement = ManagedKeyRequirement.ManagedOnly)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
@@ -66,13 +68,14 @@ internal static class GdalWorkerServiceCollectionExtensions
         else
         {
             AddLicenseSecretResolvers(services, configuration);
-            services.TryAddSingleton<IEd25519Verifier, BouncyCastleEd25519Verifier>();
+            services.TryAddSingleton<ILicenseSignatureVerifier, MlDsaLicenseSignatureVerifier>();
             services.TryAddSingleton<FileBackedLicenseService>();
             services.TryAddSingleton<ILicenseOperationPolicy>(sp => sp.GetRequiredService<FileBackedLicenseService>());
             services.AddHostedService(sp => sp.GetRequiredService<FileBackedLicenseService>());
         }
 
         services.AddJobHostSystemDataSource(configuration);
+        services.AddGdalWorkerKeyRing(configuration, keyRequirement);
         services.TryAddPostgresExecutionJobStore(configuration);
         services.TryAddPostgresJobQueueAndLogStore();
 

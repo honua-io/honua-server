@@ -11,6 +11,7 @@ using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Styling.Domain;
+using Honua.Core.Features.Validation.Abstractions;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Services;
 using Honua.Ai.Protocols.Mcp.Models;
@@ -114,7 +115,14 @@ internal sealed class RenderMapTool : IMcpTool
                 .ConfigureAwait(false);
             EnsureDistinctStorageIdentity(resolvedLayers, i, resolved);
             storageLayerIds[i] = resolved.StorageLayerId;
-            resolvedLayers[i] = new ResolvedMapLayer(resolved.StorageLayerId, resolved.Resource.Metadata.Id);
+            resolvedLayers[i] = new ResolvedMapLayer(resolved.StorageLayerId, resolved.Resource.Metadata.Id)
+            {
+                Source = new MetadataV2ServiceLayerTriple(resolved.Service, resolved.Publication, resolved.Resource)
+                {
+                    StorageLayerId = resolved.StorageLayerId,
+                    Snapshot = snapshot
+                }
+            };
             if (IsRasterCoverage(resolved.Resource))
             {
                 hasRasterCoverage = true;

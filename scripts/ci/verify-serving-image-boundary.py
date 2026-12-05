@@ -376,6 +376,9 @@ def _smoke_worker_entrypoint(image: str, database_connection: str) -> list[str]:
             container_name,
             "--network",
             "host",
+            # This boundary probe starts against a disposable database without a serving host.
+            "--env",
+            "DOTNET_ENVIRONMENT=Test",
             "--env",
             f"ConnectionStrings__DefaultConnection={database_connection}",
             image,

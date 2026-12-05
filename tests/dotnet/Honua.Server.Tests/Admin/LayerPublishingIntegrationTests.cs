@@ -3134,7 +3134,8 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
             throw new InvalidOperationException("Connection string is missing required connection details.");
         }
 
-        var encrypted = await encryptionService.EncryptConnectionStringAsync(connectionString);
+        var connectionId = Guid.NewGuid();
+        var encrypted = await encryptionService.EncryptConnectionStringAsync(connectionId, connectionString);
         var keyVersion = await encryptionService.GetCurrentKeyVersionAsync();
         var sslRequired = builder.SslMode is Npgsql.SslMode.Require or Npgsql.SslMode.VerifyCA or Npgsql.SslMode.VerifyFull;
         var sslMode = Enum.Parse<CoreSslMode>(builder.SslMode.ToString(), true);
@@ -3153,6 +3154,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
             description: "Layer publishing integration test connection",
             sslRequired: sslRequired,
             sslMode: sslMode);
+        connection.ConnectionId = connectionId;
 
         var created = await registry.CreateConnectionAsync(connection);
         _connectionId = created.ConnectionId;
@@ -3220,7 +3222,8 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         var encryptionService = scope.ServiceProvider.GetRequiredService<IConnectionEncryptionService>();
 
         var builder = new NpgsqlConnectionStringBuilder(connectionString);
-        var encrypted = await encryptionService.EncryptConnectionStringAsync(connectionString);
+        var connectionId = Guid.NewGuid();
+        var encrypted = await encryptionService.EncryptConnectionStringAsync(connectionId, connectionString);
         var keyVersion = await encryptionService.GetCurrentKeyVersionAsync();
         var sslRequired = builder.SslMode is Npgsql.SslMode.Require or Npgsql.SslMode.VerifyCA or Npgsql.SslMode.VerifyFull;
         var sslMode = Enum.Parse<CoreSslMode>(builder.SslMode.ToString(), true);
@@ -3237,6 +3240,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
             description: "Transient external layer publishing integration test connection",
             sslRequired: sslRequired,
             sslMode: sslMode);
+        connection.ConnectionId = connectionId;
 
         var created = await registry.CreateConnectionAsync(connection);
         return created.ConnectionId;

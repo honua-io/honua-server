@@ -37,6 +37,7 @@ public sealed class ControlPlaneLambdaEventRedisOffHostTests(ITestOutputHelper o
     {
         _fixture
             .UseEnvironment(Environments.Production)
+            .UseInProcessTestKeyCustody()
             .ConfigureWebHost(builder =>
             {
                 builder.UseSetting("Licensing:Mode", "Disabled");

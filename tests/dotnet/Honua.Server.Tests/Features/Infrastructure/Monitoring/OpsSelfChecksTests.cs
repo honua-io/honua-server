@@ -1,8 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Observability.Domain;
@@ -17,61 +15,42 @@ namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
 [Protocol(TestProtocols.TestQuality)]
 public sealed class OpsSelfChecksTests
 {
-    [UnitTheory]
-    [InlineData(60, OpsFindingSeverity.Warning)]
-    [InlineData(31, OpsFindingSeverity.Warning)]
-    [InlineData(30, OpsFindingSeverity.Critical)]
-    [InlineData(10, OpsFindingSeverity.Critical)]
-    [InlineData(7, OpsFindingSeverity.Critical)]
-    [InlineData(0, OpsFindingSeverity.Critical)]
-    [InlineData(-1, OpsFindingSeverity.Critical)]
+    [UnitTest]
     [Operation(Operations.TestInfrastructure)]
-    public async Task Certificate_ExpiryWindows_ProduceHumanActionFinding(int days, OpsFindingSeverity severity)
+    public async Task Evaluate_HealthyManagedKey_ProbesCustodyOnce()
+    {
+        var source = new FakeSource { HasManagedKey = true };
+        using var checks = new OpsSelfChecks(new TestClock(), source);
+        Assert.Empty(await checks.EvaluateAsync());
+        Assert.Equal(1, source.KeyReads);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Evaluate_UnconfiguredKey_SkipsCustodyProbe()
+    {
+        var source = new FakeSource { HasManagedKey = false };
+        using var checks = new OpsSelfChecks(new TestClock(), source);
+        Assert.Empty(await checks.EvaluateAsync());
+        Assert.Equal(0, source.KeyReads);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Evaluate_ManagedKeyOutage_ReportsAndClearsAfterRecovery()
     {
         var clock = new TestClock();
-        using var key = RSA.Create(2048);
-        var request = new CertificateRequest("CN=self-check-test", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        using var certificate = request.CreateSelfSigned(clock.Now.AddDays(-90), clock.Now.AddDays(days));
-        var source = new FakeSource { CertificateExpiresAt = new DateTimeOffset(certificate.NotAfter.ToUniversalTime()) };
-
+        var source = new FakeSource { HasManagedKey = true, KeyOnline = false };
         using var checks = new OpsSelfChecks(clock, source);
         var finding = Assert.Single(await checks.EvaluateAsync());
-
-        Assert.Equal(OpsSelfChecks.CertificateRule, finding.Rule);
-        Assert.Equal(severity, finding.Severity);
-        Assert.Null(finding.RecommendedAction);
-        Assert.Contains("certificate", finding.Title, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("rotate", finding.Explanation, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [UnitTest]
-    [Operation(Operations.TestInfrastructure)]
-    public async Task Certificate_OutsideWindowOrNotConfigured_ProducesNoFinding()
-    {
-        var clock = new TestClock();
-        var source = new FakeSource { CertificateExpiresAt = clock.Now.AddDays(61) };
-        using var checks = new OpsSelfChecks(clock, source);
+        Assert.Equal(OpsSelfChecks.ManagedKeyRule, finding.Rule);
+        Assert.Equal(OpsFindingSeverity.Critical, finding.Severity);
+        source.KeyOnline = true;
+        clock.Advance(TimeSpan.FromSeconds(59));
+        Assert.Equal(finding.Id, Assert.Single(await checks.EvaluateAsync()).Id);
+        clock.Advance(TimeSpan.FromSeconds(1));
         Assert.Empty(await checks.EvaluateAsync());
-        source.CertificateExpiresAt = null;
-        Assert.Empty(await checks.EvaluateAsync());
-    }
-
-    [UnitTest]
-    [Operation(Operations.TestInfrastructure)]
-    public async Task Certificate_CrossesThreshold_ChangesFindingIdentityForNotification()
-    {
-        var clock = new TestClock();
-        var source = new FakeSource { CertificateExpiresAt = clock.Now.AddDays(31) };
-        using var checks = new OpsSelfChecks(clock, source);
-        var warning = Assert.Single(await checks.EvaluateAsync());
-        clock.Advance(TimeSpan.FromDays(1));
-        var critical = Assert.Single(await checks.EvaluateAsync());
-        Assert.NotEqual(warning.Id, critical.Id);
-        clock.Advance(TimeSpan.FromDays(23));
-        var urgent = Assert.Single(await checks.EvaluateAsync());
-        Assert.NotEqual(critical.Id, urgent.Id);
-        clock.Advance(TimeSpan.FromDays(8));
-        Assert.NotEqual(urgent.Id, Assert.Single(await checks.EvaluateAsync()).Id);
+        Assert.Equal(2, source.KeyReads);
     }
 
     [UnitTest]
@@ -390,7 +369,16 @@ public sealed class OpsSelfChecksTests
 
     private sealed class FakeSource : IOpsSelfCheckSource
     {
-        public DateTimeOffset? CertificateExpiresAt { get; set; }
+        public bool HasManagedKey { get; init; }
+        public bool KeyOnline { get; set; } = true;
+        public int KeyReads { get; private set; }
+
+        public Task<bool> ReadManagedKeyHealthAsync(CancellationToken cancellationToken)
+        {
+            KeyReads++;
+            return Task.FromResult(KeyOnline);
+        }
+
         public string CurrentVersion { get; init; } = "2026.1";
         public IReadOnlyList<OpsIdentityProviderHealth> Providers { get; set; } = [];
         public OpsPublishedRelease? Release { get; set; }

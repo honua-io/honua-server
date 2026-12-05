@@ -239,9 +239,9 @@ internal sealed class PostgreSqlTableDiscoveryService(
         IEnumerable<(string Schema, string Table, string GeometryColumn, string GeometryType, int Srid)> discovered,
         CancellationToken cancellationToken)
     {
-        var serverTable = await FindServerFeatureTableAsync(connection, cancellationToken).ConfigureAwait(false);
+        var serverOwned = await FindServerOwnedTablesAsync(connection, cancellationToken).ConfigureAwait(false);
         var tables = new List<TableInfo>();
-        foreach (var table in discovered.Where(table => new DatabaseTableName(table.Schema, table.Table) != serverTable))
+        foreach (var table in discovered.Where(table => !serverOwned.Contains(new DatabaseTableName(table.Schema, table.Table))))
         {
             tables.Add(new TableInfo
             {
@@ -258,21 +258,28 @@ internal sealed class PostgreSqlTableDiscoveryService(
         return tables;
     }
 
-    private async Task<DatabaseTableName?> FindServerFeatureTableAsync(
+    private async Task<IReadOnlySet<DatabaseTableName>> FindServerOwnedTablesAsync(
         NpgsqlConnection connection, CancellationToken cancellationToken)
         => options.ServerFeatureTable is null
-            ? null
-            : await options.ServerFeatureTable.FindOnAsync(connection, cancellationToken).ConfigureAwait(false);
+            ? new HashSet<DatabaseTableName>()
+            : await options.ServerFeatureTable.FindAllOnAsync(connection, cancellationToken).ConfigureAwait(false);
 
-    // A lookup matches the table name case-insensitively and prefers the exact name, so the
-    // server's table stays hidden under any casing that does not name another existing table.
+    // A lookup matches the table name case-insensitively and prefers the exact name, so a
+    // server-owned table stays hidden under any casing that does not name another existing table.
     private async Task<bool> IsDiscoverableAsync(
         NpgsqlConnection connection, PostGisTableLookup lookup, CancellationToken cancellationToken)
-        => CommittedSinkSchemaGate.Allows(_schemaConfiguration, _schemaContext?.CurrentSchema, lookup.Schema)
-            && !(await FindServerFeatureTableAsync(connection, cancellationToken).ConfigureAwait(false) is { } serverTable
-                && string.Equals(serverTable.Schema, lookup.Schema, StringComparison.Ordinal)
-                && string.Equals(serverTable.Table, lookup.Table, StringComparison.OrdinalIgnoreCase)
-                && (serverTable.Table == lookup.Table || !await RelationExistsAsync(connection, lookup, cancellationToken).ConfigureAwait(false)));
+    {
+        if (!CommittedSinkSchemaGate.Allows(_schemaConfiguration, _schemaContext?.CurrentSchema, lookup.Schema))
+        {
+            return false;
+        }
+
+        var serverOwned = (await FindServerOwnedTablesAsync(connection, cancellationToken).ConfigureAwait(false))
+            .FirstOrDefault(owned => string.Equals(owned.Schema, lookup.Schema, StringComparison.Ordinal)
+                && string.Equals(owned.Table, lookup.Table, StringComparison.OrdinalIgnoreCase));
+        return serverOwned is null
+            || (serverOwned.Table != lookup.Table && await RelationExistsAsync(connection, lookup, cancellationToken).ConfigureAwait(false));
+    }
 
     private static async Task<bool> RelationExistsAsync(
         NpgsqlConnection connection, PostGisTableLookup lookup, CancellationToken cancellationToken)

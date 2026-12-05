@@ -88,7 +88,7 @@ internal sealed class PostgresRasterImportService : IRasterImportService
             ReportProgress(progress, operationId, startedAt, RasterImportPhase.Ingesting, OperationStatus.Processing, "Loading raster into PostGIS");
 
             await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-            await EnsureRasterStorageAsync(connection, cancellationToken).ConfigureAwait(false);
+            await EnsureRasterStorageAsync(connection, request, cancellationToken).ConfigureAwait(false);
             await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken).ConfigureAwait(false);
 
             long rasterId;
@@ -150,6 +150,8 @@ internal sealed class PostgresRasterImportService : IRasterImportService
                 {
                     ReportProgress(progress, operationId, startedAt, RasterImportPhase.GeneratingTiles, OperationStatus.Processing,
                         "Pre-generating tiles", rasterId: rasterId);
+                    await EnsureGdalDriversEnabledAsync(connection, [PostgresRasterGdalDriverProbe.Png], cancellationToken)
+                        .ConfigureAwait(false);
 
                     tilesGenerated = await GenerateAndStoreTilesAsync(
                         connection, transaction, rasterId, srid, request.TileZoomLevels,
@@ -259,8 +261,12 @@ internal sealed class PostgresRasterImportService : IRasterImportService
     }
 
     // A feature-only install has no raster tables: refuse with the operator action before
-    // the schema floor, which would otherwise report them as missing schema.
-    private async Task EnsureRasterStorageAsync(DbConnection connection, CancellationToken cancellationToken)
+    // the schema floor, which would otherwise report them as missing schema. A disabled GDAL
+    // driver makes PostGIS reject every file as unreadable, so it is named before the insert.
+    private async Task EnsureRasterStorageAsync(
+        DbConnection connection,
+        RasterImportRequest request,
+        CancellationToken cancellationToken)
     {
         if (!await PostgresRasterStorageProbe.IsInstalledAsync(connection, cancellationToken).ConfigureAwait(false))
         {
@@ -271,7 +277,30 @@ internal sealed class PostgresRasterImportService : IRasterImportService
             connection,
             DatabaseSchemaRequirement.RasterExternalStorage,
             cancellationToken).ConfigureAwait(false);
+
+        await EnsureGdalDriversEnabledAsync(connection, [ReaderDriver(request.Format)], cancellationToken)
+            .ConfigureAwait(false);
     }
+
+    private static async Task EnsureGdalDriversEnabledAsync(
+        DbConnection connection,
+        IReadOnlyCollection<string> requiredDrivers,
+        CancellationToken cancellationToken)
+    {
+        var disabledDrivers = await PostgresRasterGdalDriverProbe.FindDisabledAsync(
+            connection, requiredDrivers, cancellationToken).ConfigureAwait(false);
+        if (disabledDrivers.Count > 0)
+        {
+            throw RasterStorageUnavailableException.ForDisabledGdalDrivers(disabledDrivers);
+        }
+    }
+
+    internal static string ReaderDriver(SupportedRasterFormat format) => format switch
+    {
+        SupportedRasterFormat.PngWorldFile => PostgresRasterGdalDriverProbe.Png,
+        SupportedRasterFormat.JpegWorldFile => PostgresRasterGdalDriverProbe.Jpeg,
+        _ => PostgresRasterGdalDriverProbe.GeoTiff,
+    };
 
     // =============================================================================
     // Validation

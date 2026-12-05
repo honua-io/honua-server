@@ -42,6 +42,19 @@ public sealed class OpsFindingsOptions
     [Range(1, long.MaxValue)]
     public long ServingLatencyMinSampleCount { get; set; } = 20;
 
+    // The rolling window each persisted latency bucket covers; keep it equal to Tracing:ServingLatencyWindowSeconds.
     [Range(1, 1440)]
     public double ServingLatencyLookbackMinutes { get; set; } = 5;
+
+    // A breach must hold over this many consecutive lookback windows before a finding opens.
+    [Range(1, 60)]
+    public int ServingLatencyBreachWindowCount { get; set; } = 3;
+
+    // Requests that finish within this long after the process starts do not count toward serving latency.
+    [Range(0, 120)]
+    public double ServingLatencyWarmUpMinutes { get; set; } = 10;
+
+    // The cache hit ratio is not judged until the cache has seen this many lookups.
+    [Range(1, long.MaxValue)]
+    public long CacheHitRatioMinLookups { get; set; } = 200;
 }

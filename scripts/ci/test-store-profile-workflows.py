@@ -404,19 +404,28 @@ class StoreProfileWorkflowTests(unittest.TestCase):
                                 text=True, capture_output=True)
         self.assertNotEqual(result.returncode, 0)
 
-    def test_lifecycle_proves_manual_legacy_and_automated_compatible_rollback(self):
-        steps = workflow('compose-release-lifecycle.yml')['jobs']['compose-release-lifecycle']['steps']
-        catalog = next(step for step in steps if step.get('with', {}).get('repository') == 'honua-io/honua-release')
-        self.assertRegex(catalog['with']['ref'], r'^[a-f0-9]{40}$')
-        self.assertEqual(catalog['with']['persist-credentials'], 'false')
-        journey = next(step for step in steps if 'tests/integration/test_compose_release_lifecycle.py' in step.get('run', ''))
-        self.assertIn('install pytest jsonschema', journey['run'])
-        self.assertIn('HONUA_DEPLOYMENT_CONFIGURATION_ROOT', journey['env'])
-        self.assertLess(journey['run'].index('tests/integration/test_compose_manual_rc1_rollback.py'),
-                        journey['run'].index('tests/integration/test_compose_release_lifecycle.py'))
+    def test_lifecycle_proves_fresh_managed_candidate_and_postgres_recovery(self):
+        job = workflow('compose-release-lifecycle.yml')['jobs']['compose-release-lifecycle']
+        steps = job['steps']
+        self.assertNotIn('continue-on-error', job)
         candidate = next(step for step in steps if step.get('name') == 'Build production candidate image')
         self.assertEqual(candidate['with']['file'], 'docker/Dockerfile.aot')
         self.assertIn('buildcache:honua-aot-amd64', candidate['with']['cache-from'])
+        managed_test = 'tests/integration/test_compose_managed_custody_lifecycle.py'
+        partitioned_restore = ('tests/integration/test_compose_manual_rc1_rollback.py'
+                               '::test_manual_database_restore_replaces_partitioned_schema')
+        journey = next(step for step in steps if managed_test in step.get('run', ''))
+        self.assertNotIn('if', journey)
+        self.assertNotIn('continue-on-error', journey)
+        self.assertIn('install pytest jsonschema', journey['run'])
+        self.assertIn("docker image inspect --format '{{.Id}}' honua-lifecycle:candidate", journey['run'])
+        self.assertIn(partitioned_restore, journey['run'])
+        scripts = '\n'.join(step.get('run', '') for step in steps)
+        self.assertNotIn('build-lifecycle-prior.sh', scripts)
+        self.assertNotIn('HONUA_DEPLOYMENT_CONFIGURATION_ROOT', scripts)
+        self.assertNotIn('tests/integration/test_compose_release_lifecycle.py', scripts)
+        scope = next(step for step in steps if step.get('name') == 'Report lifecycle qualification scope')
+        self.assertIn('outside this qualification', scope['run'])
 
     def test_store_measurement_verifies_arm64_aot_as_primary(self):
         jobs = workflow('store-image-size.yml')['jobs']

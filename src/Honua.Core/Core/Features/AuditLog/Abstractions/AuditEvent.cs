@@ -8,6 +8,11 @@ public sealed record AuditEvent
 {
     public const string AnonymousActor = "anonymous";
 
+    // Details keys naming the person behind Actor: their display name and the identity provider's subject as issued.
+    public const string ActorNameDetail = "actorName";
+
+    public const string ActorSubjectDetail = "actorSubject";
+
     // The caller stamps the timestamp so a retry or a queue does not re-stamp the event.
     public required DateTimeOffset Timestamp { get; init; }
 

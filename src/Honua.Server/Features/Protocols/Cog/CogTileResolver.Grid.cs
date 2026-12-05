@@ -54,6 +54,8 @@ internal sealed record CogTileResolverDependencies
     public ILicenseEntitlementService? LicenseEntitlementService { get; init; }
 
     public IRasterAdmissionPolicy? AdmissionPolicy { get; init; }
+
+    public NativeGeoprocessingWorkers? NativeWorkers { get; init; }
 }
 
 internal sealed partial class CogTileResolver
@@ -238,18 +240,25 @@ internal sealed partial class CogTileResolver
         return true;
     }
 
-    private RasterAdmissionDecision? AdmitTileWork(TileReadSpec spec, long tileByteLength)
+    private async Task<RasterAdmissionDecision?> AdmitTileWorkAsync(
+        TileReadSpec spec,
+        long tileByteLength,
+        CancellationToken cancellationToken)
     {
         if (_admissionPolicy is null)
         {
             return null;
         }
 
+        var promotionProcessId = _nativeWorkers is null
+            ? null
+            : await _nativeWorkers.PromotionProcessIdAsync(CogSupportMatrix.DefaultPromotionProcessId, cancellationToken)
+                .ConfigureAwait(false);
         var estimate = RasterWorkEstimators.ForCogTile(spec.Pinned.Metadata, tileByteLength) with
         {
             TenantId = spec.Request.TenantId,
             AsyncRequested = spec.Request.AsyncRequested,
-            PromotionProcessId = CogSupportMatrix.DefaultPromotionProcessId
+            PromotionProcessId = promotionProcessId
         };
         return _admissionPolicy.Admit(estimate);
     }

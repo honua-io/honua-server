@@ -702,7 +702,7 @@ internal static partial class ImportEndpoints
                 await ReportAcceptedUploadAsync(context, uploadId, request, cancellationToken).ConfigureAwait(false);
             }
 
-            var importRequest = new ImportRequest
+            var importRequest = ImportRequester.Attach(context, new ImportRequest
             {
                 OperationInstanceId = ReadLineageHeader(context, "X-Honua-Operation-Instance-Id"),
                 TenantId = context.RequestServices.GetService<ITenantContext>()?.TenantId,
@@ -726,8 +726,7 @@ internal static partial class ImportEndpoints
                 TargetSrid = request.TargetSrid,
                 LoadMode = request.LoadMode,
                 ReportId = uploadId,
-                RequestedBy = CanonicalSecurityActor.Resolve(context.User)?.ActorId
-            };
+            });
 
             if (shouldQueueBackground)
             {
