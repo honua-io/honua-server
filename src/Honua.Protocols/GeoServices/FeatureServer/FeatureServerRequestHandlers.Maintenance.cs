@@ -737,55 +737,38 @@ internal static partial class FeatureServerEndpoints
                 ["This provider cannot apply a calculate across multiple edit batches in one transaction. Narrow the where clause and retry."]);
         }
 
-        var ambient = new AmbientFeatureEditTransaction { Transaction = transaction };
-        var committed = false;
-        await using (transaction.ConfigureAwait(false))
-        {
-            try
+        return await RunInSharedEditTransactionAsync(
+            new SharedEditTransactionWork
             {
-                var batchResult = await ApplyCalculateBatchLoopAsync(
-                    editsHandler,
-                    serviceId,
-                    layerId,
-                    updates,
-                    gdbVersion,
-                    calculateIdempotencyKey,
-                    editLimits,
-                    batchSize,
-                    ambient,
-                    cancellationToken).ConfigureAwait(false);
-                if (!batchResult.Succeeded)
+                EditsHandler = editsHandler,
+                Transaction = transaction,
+                StageAsync = async (ambient, ct) =>
                 {
-                    return batchResult.Result!;
-                }
-
-                committed = await editsHandler.CommitAmbientEditTransactionAsync(ambient, cancellationToken)
-                    .ConfigureAwait(false);
-                if (!committed)
-                {
-                    // The provider could not confirm the commit. Keep reservations and do not
-                    // roll back: the rows may already be durable.
-                    ambient.PreserveReservations = true;
-                    return Results.Json(
-                        new CalculateResponse { Success = false, UpdatedFeatureCount = 0 },
-                        FeatureServerJsonContext.Default.CalculateResponse,
-                        contentType: "application/json");
-                }
-
-                return Results.Json(
-                    new CalculateResponse { Success = true, UpdatedFeatureCount = batchResult.UpdatedCount },
-                    FeatureServerJsonContext.Default.CalculateResponse,
-                    contentType: "application/json");
-            }
-            finally
-            {
-                if (!committed && !ambient.PreserveReservations)
-                {
-                    await editsHandler.RollbackAmbientEditTransactionAsync(ambient).ConfigureAwait(false);
-                }
-            }
-        }
+                    var batchResult = await ApplyCalculateBatchLoopAsync(
+                        editsHandler,
+                        serviceId,
+                        layerId,
+                        updates,
+                        gdbVersion,
+                        calculateIdempotencyKey,
+                        editLimits,
+                        batchSize,
+                        ambient,
+                        ct).ConfigureAwait(false);
+                    return batchResult.Succeeded
+                        ? SharedEditStage.CommitThenReturn(CalculateResult(success: true, batchResult.UpdatedCount))
+                        : SharedEditStage.ReturnWithoutCommit(batchResult.Result!);
+                },
+                CommitOutcomeUnknown = () => CalculateResult(success: false, updatedCount: 0),
+            },
+            cancellationToken).ConfigureAwait(false);
     }
+
+    private static IResult CalculateResult(bool success, int updatedCount)
+        => Results.Json(
+            new CalculateResponse { Success = success, UpdatedFeatureCount = updatedCount },
+            FeatureServerJsonContext.Default.CalculateResponse,
+            contentType: "application/json");
 
     private static async Task<(IResult? Result, int UpdatedCount, bool Succeeded)> ApplyCalculateBatchLoopAsync(
         FeatureServerEditsHandler editsHandler,
@@ -871,11 +854,8 @@ internal static partial class FeatureServerEndpoints
     }
 
     private static string DeriveCalculateBatchKey(string header, int batchIndex)
-        => DeriveScopedIdempotencyKey(header, ":batch" + batchIndex.ToString(CultureInfo.InvariantCulture));
-
-    // A derived key keeps one request's receipts apart from a standalone edit that reused the caller's key.
-    private static string DeriveScopedIdempotencyKey(string header, string suffix)
     {
+        var suffix = ":batch" + batchIndex.ToString(CultureInfo.InvariantCulture);
         var combined = header + suffix;
         if (combined.Length <= ApplyEditsIdempotency.MaxKeyLength)
         {

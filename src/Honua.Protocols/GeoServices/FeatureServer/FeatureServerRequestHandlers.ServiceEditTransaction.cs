@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Cryptography;
+using System.Text;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Infrastructure.Models;
@@ -71,50 +73,38 @@ internal static partial class FeatureServerEndpoints
                 ["This data store cannot apply edits to several layers in one transaction. Set rollbackOnFailure=false or submit each layer separately."]);
         }
 
-        var ambient = new AmbientFeatureEditTransaction { Transaction = transaction };
-        var committed = false;
-        await using (transaction.ConfigureAwait(false))
-        {
-            try
+        var serviceEditsKey = new ApplyEditsIdempotencyChoice(
+            idempotencyKey is null ? null : ServiceEditsIdempotencyKey(idempotencyKey));
+        return await RunInSharedEditTransactionAsync(
+            new SharedEditTransactionWork
             {
-                var batchKey = new ApplyEditsIdempotencyChoice(
-                    idempotencyKey is null ? null : DeriveScopedIdempotencyKey(idempotencyKey, ":service-edits"));
-                var staged = await StageServiceLayerEditsAsync(request, new SharedServiceEdits(ambient, batchKey), cancellationToken)
-                    .ConfigureAwait(false);
-                if (staged.Error is not null)
+                EditsHandler = request.EditsHandler,
+                Transaction = transaction,
+                StageAsync = async (ambient, ct) =>
                 {
-                    return staged.Error;
-                }
+                    var staged = await StageServiceLayerEditsAsync(request, new SharedServiceEdits(ambient, serviceEditsKey), ct)
+                        .ConfigureAwait(false);
+                    if (staged.Error is not null)
+                    {
+                        return SharedEditStage.ReturnWithoutCommit(staged.Error);
+                    }
 
-                if (staged.FailedLayerIndex is { } failedLayerIndex)
-                {
-                    return CreateServiceApplyEditsResult(
-                        BuildRolledBackServiceResults(request.Layers, staged.Results, failedLayerIndex));
-                }
-
-                committed = await request.EditsHandler.CommitAmbientEditTransactionAsync(ambient, cancellationToken)
-                    .ConfigureAwait(false);
-                if (!committed)
-                {
-                    // The rows may already be durable, so keep the idempotency reservations and do not roll back.
-                    ambient.PreserveReservations = true;
-                    return CreateServiceApplyEditsResult(BuildLayerFailureResults(
-                        request.Layers,
-                        ServiceEditsCommitUnknownDescription,
-                        GeoServicesEditErrorCodes.CommitOutcomeUnknown));
-                }
-
-                return CreateServiceApplyEditsResult(staged.Results!);
-            }
-            finally
-            {
-                if (!committed && !ambient.PreserveReservations)
-                {
-                    await request.EditsHandler.RollbackAmbientEditTransactionAsync(ambient).ConfigureAwait(false);
-                }
-            }
-        }
+                    return staged.FailedLayerIndex is { } failedLayerIndex
+                        ? SharedEditStage.ReturnWithoutCommit(CreateServiceApplyEditsResult(
+                            BuildRolledBackServiceResults(request.Layers, staged.Results, failedLayerIndex)))
+                        : SharedEditStage.CommitThenReturn(CreateServiceApplyEditsResult(staged.Results!));
+                },
+                CommitOutcomeUnknown = () => CreateServiceApplyEditsResult(BuildLayerFailureResults(
+                    request.Layers,
+                    ServiceEditsCommitUnknownDescription,
+                    GeoServicesEditErrorCodes.CommitOutcomeUnknown)),
+            },
+            cancellationToken).ConfigureAwait(false);
     }
+
+    // Caller keys cannot hold control characters, so this prefix keeps a multi-layer request's receipts out of reach of any standalone edit key.
+    private static string ServiceEditsIdempotencyKey(string callerKey)
+        => "\u001fservice-edits\u001f" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(callerKey))).ToLowerInvariant();
 
     private static async Task<StagedServiceEdits> StageServiceLayerEditsAsync(
         ServiceEditTransactionRequest request,
