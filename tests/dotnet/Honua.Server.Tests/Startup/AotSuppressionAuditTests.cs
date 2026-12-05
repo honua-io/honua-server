@@ -79,24 +79,46 @@ public sealed class AotSuppressionAuditTests
     }
 
     [UnitTest]
-    public void AotVerificationPublishInCi_PublishesTheDefaultImageProfile()
+    public void AotVerificationPublishes_UseTheDefaultImageProfile()
     {
-        var dockerfile = File.ReadAllText(RepositoryPaths.Resolve("docker", "Dockerfile.aot"));
-        var imageProfileArguments = Regex.Match(dockerfile, @"set -- (""-p:HonuaStoreProfile=[^\n]*?) &&").Groups[1].Value
-            + " " + Regex.Match(dockerfile, @"= postgis \]; then set -- ""\$@"" (""-p:[^""]+"")").Groups[1].Value;
-        var defaultImageProperties = Regex.Matches(
-                imageProfileArguments, @"""-p:(?<name>\w+)=(?:\$\{\w+:-(?<value>[^}]+)\}|(?<value>[^""$]+))""")
-            .Select(match => $"-p:{match.Groups["name"].Value}={match.Groups["value"].Value}")
-            .ToList();
+        var defaultImageProperties = DefaultAotImagePublishProperties();
         var ciWorkflow = File.ReadAllText(RepositoryPaths.Resolve(".github", "workflows", "ci.yml"));
-        var verificationPublish = ciWorkflow[
-            ciWorkflow.IndexOf("- name: Publish AOT", StringComparison.Ordinal)..ciWorkflow.IndexOf(
-                "- name: Check package trim and AOT warnings", StringComparison.Ordinal)];
+        var prePrCheck = File.ReadAllText(RepositoryPaths.Resolve("scripts", "ci", "pre-pr-check.sh"));
+        var verificationPublishes = new Dictionary<string, string>
+        {
+            ["ci.yml AOT Build Verification"] = TextBetween(ciWorkflow, "- name: Publish AOT", "- name: Check package trim and AOT warnings"),
+            ["pre-pr-check.sh AOT build"] = TextBetween(prePrCheck, "Testing AOT build", "-o ./publish"),
+        };
 
         defaultImageProperties.Should().Contain("-p:HonuaStoreProfile=postgis").And.Contain("-p:InvariantGlobalization=true");
-        defaultImageProperties.Should().AllSatisfy(property => verificationPublish.Should().Contain(
-            property,
-            "the allow-list is reviewed for the default image, so a publish with other stores or event brokers reports packages that image never ships"));
+        foreach (var (verification, publish) in verificationPublishes)
+        {
+            defaultImageProperties.Should().AllSatisfy(property => publish.Should().Contain(
+                property,
+                $"{verification} must publish the default image's package closure, which the allow-list is reviewed for"));
+        }
+    }
+
+    private static List<string> DefaultAotImagePublishProperties()
+    {
+        var dockerfile = File.ReadAllText(RepositoryPaths.Resolve("docker", "Dockerfile.aot"));
+        var publishRun = dockerfile[dockerfile.IndexOf("ARG AOT_PUBLISH_MAX_ATTEMPTS", StringComparison.Ordinal)..];
+        var profileArgumentList = Regex.Match(publishRun, @"set -- (""-p:HonuaStoreProfile=[^\n]*?) &&").Groups[1].Value;
+        var postgisOnlyArgument = Regex.Match(publishRun, @"= postgis \]; then set -- ""\$@"" (""-p:[^""]+"")").Groups[1].Value;
+        var quotedPropertyWithDefault = @"""-p:(?<name>\w+)=(?:\$\{\w+:-(?<value>[^}]+)\}|(?<value>[^""$]+))""";
+
+        return Regex.Matches($"{profileArgumentList} {postgisOnlyArgument}", quotedPropertyWithDefault)
+            .Select(match => $"-p:{match.Groups["name"].Value}={match.Groups["value"].Value}")
+            .ToList();
+    }
+
+    private static string TextBetween(string text, string start, string end)
+    {
+        var startIndex = text.IndexOf(start, StringComparison.Ordinal);
+        startIndex.Should().BeGreaterThanOrEqualTo(0, $"'{start}' marks the AOT publish");
+        var endIndex = text.IndexOf(end, startIndex, StringComparison.Ordinal);
+        endIndex.Should().BeGreaterThan(startIndex, $"'{end}' ends the AOT publish");
+        return text[startIndex..endIndex];
     }
 
     [Fact]
