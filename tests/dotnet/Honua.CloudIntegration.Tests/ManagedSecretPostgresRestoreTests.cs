@@ -177,9 +177,12 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
         (await documents.WriteAsync(_configuration, new(suffix, 0, sample.ConfigValue), CancellationToken.None))
             .Should().BeTrue();
 
-        var operationSecret = services.GetRequiredService<PostgresOperationSecretStore>()
-            .Store(sample.Binding, "credential", sample.SecretValue, TimeSpan.FromHours(1));
-        return sample with { OperationSecret = operationSecret };
+        var secrets = services.GetRequiredService<PostgresOperationSecretStore>();
+        return sample with
+        {
+            OperationSecret = secrets.Store(sample.Binding, "credential", sample.SecretValue, TimeSpan.FromHours(1)),
+            RevokedOperationSecret = secrets.Store(sample.Binding, "revoked", sample.SecretValue, TimeSpan.FromHours(1))
+        };
     }
 
     private static async Task WriteSavedConnectionAsync(IServiceProvider services, RestoreSample sample)
@@ -235,7 +238,6 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
         var config = reader.GetRequiredService<PostgresConfigurationDocuments>();
         var secrets = reader.GetRequiredService<PostgresOperationSecretStore>();
         var jobs = reader.GetRequiredService<PostgresExecutionJobStore>();
-        await VerifyRestoredCredentialsAsync(reader, samples);
         foreach (var sample in samples)
         {
             await using var command = dataSource.CreateCommand("""
@@ -257,6 +259,8 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
             job.Audit.SubmitterSecurityContext!.PrincipalId.Should().Be("operator");
             job.Spec.Parameters[ExecutionJobSecretParameters.JobToken].Should().Be(sample.JobToken);
         }
+
+        await VerifyRestoredCredentialsAsync(reader, samples);
     }
 
     private static async Task WriteCredentialsAsync(IServiceProvider services, string suffix)
@@ -283,8 +287,12 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
         }
 
         var commands = new RestoreCredentialCommands(services.GetRequiredService<JobStoreDatabase>().Schema);
-        await using var scrub = services.GetRequiredService<NpgsqlDataSource>().CreateCommand(commands.DeleteSql);
+        var dataSource = services.GetRequiredService<NpgsqlDataSource>();
+        await using var count = dataSource.CreateCommand(commands.CountSql);
+        (await count.ExecuteScalarAsync()).Should().Be((long)(handles.Length + samples.Length));
+        await using var scrub = dataSource.CreateCommand(commands.DeleteSql);
         await scrub.ExecuteNonQueryAsync();
+        (await count.ExecuteScalarAsync()).Should().Be(0L);
 
         foreach (var handle in handles)
         {
@@ -292,8 +300,10 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
         }
 
         var portal = services.GetRequiredService<PortalOAuthStore>();
+        var secrets = services.GetRequiredService<PostgresOperationSecretStore>();
         foreach (var sample in samples)
         {
+            secrets.Consume(sample.RevokedOperationSecret!, sample.Binding).Should().BeNull();
             (await portal.IsPrincipalRefreshRevokedAsync(sample.Suffix, DateTimeOffset.UnixEpoch, CancellationToken.None))
                 .Should().BeTrue();
         }
@@ -341,6 +351,7 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
     private sealed record RestoreSample(string Suffix, Guid ConnectionId)
     {
         public OperationSecretReference? OperationSecret { get; init; }
+        public OperationSecretReference? RevokedOperationSecret { get; init; }
         public string ConnectionString => $"Host=db;Database=demo;Username=demo;Password=connection-{Suffix}";
         public string ConfigValue => $"configuration-{Suffix}";
         public OperationSecretBinding Binding => new($"restore-{Suffix}", "admin.connection.create", "operator", "public");
