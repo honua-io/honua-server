@@ -3,11 +3,13 @@
 
 using System.Net;
 using System.Text.Json;
+using Honua.ControlPlane.Security;
 using Honua.Core.Features.Guardrails.Abstractions;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Infrastructure.Licensing;
+using Honua.Server.Features.Operations;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -29,7 +31,6 @@ namespace Honua.Server.Tests.Features.Licensing;
 public sealed class DisabledLicenseIntegrationTests
 {
     private const string AdminPassword = "Synthetic-Disabled-License-4721!";
-    private const string KeyRingPassword = "Synthetic-Disabled-License-KeyRing";
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/license")]
@@ -44,11 +45,10 @@ public sealed class DisabledLicenseIntegrationTests
         var postgres = new PostgresFixture();
         await postgres.InitializeAsync();
         var schema = await postgres.CreateIsolatedSchemaAsync(nameof(DisabledLicenseIntegrationTests));
-        var keyRingPath = TestKeyRingCertificate.Write(KeyRingPassword);
         try
         {
             await postgres.ApplySeedAsync(RepositoryPaths.Resolve("tests", "seed", "server.yaml"), schema);
-            await using var fixture = new ProductionLicenseFactory(postgres.ConnectionString, schema, keyRingPath);
+            await using var fixture = new ProductionLicenseFactory(postgres.ConnectionString, schema);
             Assert.Equal(Environments.Production, fixture.Services.GetRequiredService<IHostEnvironment>().EnvironmentName);
             Assert.All(FeatureCatalog.All, feature =>
                 Assert.True(LicenseGate.CheckEntitlement(fixture.Services, feature.Key).IsActive));
@@ -116,13 +116,12 @@ public sealed class DisabledLicenseIntegrationTests
         }
         finally
         {
-            File.Delete(keyRingPath);
             await postgres.DropSchemaAsync(schema);
             await postgres.DisposeAsync();
         }
     }
 
-    private sealed class ProductionLicenseFactory(string connectionString, string schema, string keyRingPath) : WebApplicationFactory<Program>
+    private sealed class ProductionLicenseFactory(string connectionString, string schema) : WebApplicationFactory<Program>
     {
         protected override IHost CreateHost(IHostBuilder builder)
         {
@@ -138,8 +137,10 @@ public sealed class DisabledLicenseIntegrationTests
             settings["Licensing:DevGrantEdition"] = string.Empty;
             settings["HONUA_DEV_AUTH"] = "false";
             settings["HONUA_ADMIN_PASSWORD"] = AdminPassword;
-            settings[TestKeyRingCertificate.PathKey] = keyRingPath;
-            settings[TestKeyRingCertificate.PasswordKey] = KeyRingPassword;
+            settings["Database:Schema"] = schema;
+            settings["Operations:SecretChannel:KeyRingProvider"] = "AwsKms";
+            settings["Operations:SecretChannel:AwsKmsKeyArn"] = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-4111-8111-111111111111";
+            settings["Operations:SecretChannel:AwsKmsConnectionKeyArn"] = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-4222-8222-222222222222";
             builder.ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection(settings));
             return base.CreateHost(builder);
         }
@@ -148,8 +149,12 @@ public sealed class DisabledLicenseIntegrationTests
         {
             builder.UseEnvironment(Environments.Production);
             TestHostHttpClientLifetime.Apply(builder);
-            builder.ConfigureTestServices(services => WebAppFixturePostgresWiringMixin.ConfigureIsolatedTestServices(
-                services, connectionString, () => schema, []));
+            builder.ConfigureTestServices(services =>
+            {
+                WebAppFixturePostgresWiringMixin.ConfigureIsolatedTestServices(services, connectionString, () => schema, []);
+                services.AddSingleton(_ => new ManagedKeyRingProtection(new EphemeralWrappingKey()));
+                services.AddSingleton(_ => new ManagedConnectionEncryptionService(new EphemeralWrappingKey()));
+            });
         }
     }
 

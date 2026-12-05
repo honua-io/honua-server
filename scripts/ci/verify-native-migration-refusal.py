@@ -6,15 +6,14 @@ import argparse
 import json
 import re
 import subprocess
-import tempfile
 import time
 import uuid
 from pathlib import Path
 
 REFUSAL = "Migration safety gate blocked pending contract-phase migration(s) on an existing database:"
 CONTRACT = "038_DropV1MetadataGraphTables"
-KEY_RING_PATH = "/tmp/honua-refusal-key-ring.pfx"
-KEY_RING_PASSWORD = "refusal-key-ring"
+# The migration gate must run before contacting either key. Use syntactically valid references.
+KMS_KEY_PREFIX = "arn:aws:kms:us-east-1:111122223333:key/"
 CONTAINER_LIMITS = ("--memory", "1g", "--memory-swap", "1g", "--cpus", "1", "--pids-limit", "256",
                     "--log-opt", "max-size=10m", "--log-opt", "max-file=1")
 DUMP_LIMIT_BYTES = 64 * 1024 * 1024
@@ -50,18 +49,6 @@ def validate(exit_code: int, logs: str, dumps: list[str], oom: bool) -> None:
         raise ValueError("refused boot served requests or propagated an unhandled exception")
     if dumps:
         raise ValueError(f"crash dumps created: {dumps}")
-
-
-def write_key_ring_certificate(directory: Path) -> Path:
-    key, cert, pfx = (directory / name for name in ("key.pem", "cert.pem", "key-ring.pfx"))
-    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                    "-subj", "/CN=Honua refusal key ring", "-keyout", str(key), "-out", str(cert)],
-                   check=True, capture_output=True, timeout=60)
-    subprocess.run(["openssl", "pkcs12", "-export", "-inkey", str(key), "-in", str(cert),
-                    "-out", str(pfx), "-passout", f"pass:{KEY_RING_PASSWORD}"],
-                   check=True, capture_output=True, timeout=60)
-    pfx.chmod(0o644)  # the server runs as a non-root user
-    return pfx
 
 
 def is_dump(path: str) -> bool:
@@ -123,18 +110,13 @@ def main() -> None:
                "-e", "ASPNETCORE_ENVIRONMENT=Production", "-e", "DOTNET_ENVIRONMENT=Production",
                "-e", f"ConnectionStrings__DefaultConnection=Host={pg};Database=honua_refusal;Username=postgres;Password=refusal-test",
                "-e", "DataSource__Provider=postgis", "-e", "HONUA_ADMIN_PASSWORD=GatedBoot-Refusal-1a",
-               "-e", "Security__ConnectionEncryption__MasterKey=gated-boot-refusal-connection-encryption-key",
-               "-e", "Security__ConnectionEncryption__Salt=Z2F0ZWQtYm9vdC1yZWZ1c2FsLXNhbHQ=",
                "-e", "DOTNET_DbgEnableMiniDump=1", "-e", "COMPlus_DbgEnableMiniDump=1",
                "-e", "DOTNET_DbgMiniDumpName=/tmp/gated-boot.dmp",
                "-e", "COMPlus_DbgMiniDumpName=/tmp/gated-boot.dmp",
-               "-e", f"Operations__SecretChannel__KeyRingCertificatePath={KEY_RING_PATH}",
-               "-e", f"Operations__SecretChannel__KeyRingCertificatePassword={KEY_RING_PASSWORD}",
+               "-e", "Operations__SecretChannel__KeyRingProvider=AwsKms",
+               "-e", f"Operations__SecretChannel__AwsKmsKeyArn={KMS_KEY_PREFIX}11111111-1111-4111-8111-111111111111",
+               "-e", f"Operations__SecretChannel__AwsKmsConnectionKeyArn={KMS_KEY_PREFIX}22222222-2222-4222-8222-222222222222",
                image["Id"])
-        # Production refuses to start without an operation key-ring certificate
-        # once a database is configured; supply one so boot reaches the migration gate.
-        with tempfile.TemporaryDirectory() as scratch:
-            docker("cp", str(write_key_ring_certificate(Path(scratch))), f"{server}:{KEY_RING_PATH}")
         docker("start", server)
         docker("wait", server, timeout=args.timeout)
         state = json.loads(docker("inspect", server))[0]["State"]

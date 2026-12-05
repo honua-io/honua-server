@@ -7,7 +7,9 @@ namespace Honua.Infrastructure.Monitoring;
 
 internal interface IOpsSelfCheckSource
 {
-    DateTimeOffset? CertificateExpiresAt { get; }
+    bool HasManagedKey { get; }
+
+    Task<bool> ReadManagedKeyHealthAsync(CancellationToken cancellationToken);
 
     string CurrentVersion { get; }
 
@@ -24,7 +26,7 @@ internal sealed record OpsSelfCheckEvaluation(IReadOnlyList<OpsFinding> Findings
 
 internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSource source, ILogger<OpsSelfChecks>? logger = null) : IDisposable
 {
-    internal const string CertificateRule = "key-ring-certificate-expiry";
+    internal const string ManagedKeyRule = "key-ring-unavailable";
     internal const string IdentityProviderRule = "idp-unreachable";
     internal const string ReleaseRule = "honua-release-available";
     internal const string CollectionRule = "self-check-unavailable";
@@ -32,7 +34,8 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     private readonly SemaphoreSlim _gate = new(1, 1);
     // ADR-0086 exception: these sampled health observations never authorize requests.
     // Persisted providers refresh before every five-minute probe; the configuration-independent
-    // public release feed is sampled daily. Certificate lifetime is immutable and evaluated fresh.
+    // public release feed is sampled daily. Key-custody probes run once a minute.
+    private DateTimeOffset? _keyReadAt;
     private DateTimeOffset? _providersReadAt;
     private DateTimeOffset? _releaseReadAt;
     // A failed feed read retries after five minutes, doubling to hourly, instead of leaving its warning up for a day;
@@ -43,6 +46,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     private static readonly TimeSpan MaximumReleaseRetry = TimeSpan.FromHours(1);
     private readonly ILogger _logger = logger ?? (ILogger)Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
     private readonly OpsFindingsCollectionLedger _ledger = new();
+    private OpsSelfCheckEvaluation _keySample = new([], []);
     private OpsSelfCheckEvaluation _providerSample = new([], []);
     private OpsSelfCheckEvaluation _releaseSample = new([], []);
 
@@ -66,9 +70,13 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
                 _releaseReadAt = now;
                 _releaseInterval = succeeded ? ReleaseInterval : NextReleaseRetry(_releaseInterval);
             }
-            var findings = new List<OpsFinding>(_providerSample.Findings.Concat(_releaseSample.Findings));
-            AddCertificateFinding(now, findings);
-            return new(findings, [.. _providerSample.Sources, .. _releaseSample.Sources]);
+            if (source.HasManagedKey && (_keyReadAt is null || now - _keyReadAt >= TimeSpan.FromMinutes(1)))
+            {
+                (_keySample, _) = await CollectAsync(new(ReadManagedKeyAsync, "key-ring", TimeSpan.FromMinutes(1)), now, cancellationToken).ConfigureAwait(false);
+                _keyReadAt = now;
+            }
+            return new([.. _providerSample.Findings, .. _releaseSample.Findings, .. _keySample.Findings],
+                [.. _providerSample.Sources, .. _releaseSample.Sources, .. _keySample.Sources]);
         }
         finally
         {
@@ -120,20 +128,15 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     [LoggerMessage(9499, LogLevel.Warning, "Scheduled health check {Component} could not finish ({FailureClass})")]
     private static partial void SelfCheckFailed(ILogger logger, string component, string failureClass);
 
-    private void AddCertificateFinding(DateTimeOffset now, List<OpsFinding> findings)
+    private async Task<IReadOnlyList<OpsFinding>> ReadManagedKeyAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
-        if (source.CertificateExpiresAt is not { } expiry || expiry - now > TimeSpan.FromDays(60))
+        if (await source.ReadManagedKeyHealthAsync(cancellationToken).ConfigureAwait(false))
         {
-            return;
+            return [];
         }
-        var remaining = expiry - now;
-        var window = remaining <= TimeSpan.Zero ? "expired" : remaining <= TimeSpan.FromDays(7) ? "7"
-            : remaining <= TimeSpan.FromDays(30) ? "30" : "60";
-        var subject = new OpsFindingSubject { WorkloadId = $"key-ring-certificate:{expiry.UtcTicks}:{window}" };
-        findings.Add(CreateFinding(new(CertificateRule, subject, now), new(
-            remaining <= TimeSpan.FromDays(30) ? OpsFindingSeverity.Critical : OpsFindingSeverity.Warning,
-            remaining <= TimeSpan.Zero ? "The key-ring certificate has expired" : "The key-ring certificate needs renewal",
-            $"The certificate protecting stored secrets expires at {expiry:O}. Ask an administrator to rotate it before expiry; keep the old key available to read existing secrets.")));
+        return [CreateFinding(new(ManagedKeyRule, new() { WorkloadId = "data-protection-key-ring" }, now), new(
+            OpsFindingSeverity.Critical, "Honua cannot access the key-ring wrapping key",
+            "Check the managed key service and restore this deployment's access to its retained wrapping key."))];
     }
 
     private async Task<IReadOnlyList<OpsFinding>> ReadProvidersAsync(DateTimeOffset now, CancellationToken cancellationToken)

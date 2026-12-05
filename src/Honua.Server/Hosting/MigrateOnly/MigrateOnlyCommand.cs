@@ -71,8 +71,8 @@ internal static class MigrateOnlyCommand
         TextWriter summaryWriter,
         Func<string, string?>? environment = null,
         Assembly? migrationsAssembly = null,
-        CancellationToken cancellationToken = default,
-        bool requireManagedKeys = false)
+        bool requireManagedKeys = false,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(summaryWriter);

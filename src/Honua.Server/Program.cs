@@ -199,13 +199,12 @@ var operateObservabilityFixtureEnabled =
             $"{Honua.Server.Features.Admin.OperateFixtures.OperateObservabilityFixtureOptions.SectionName}:Enabled"));
 var hostManagesOwnMigrations = !builder.Configuration.GetValue<bool>("HONUA_SKIP_MIGRATIONS");
 
-ar serveApiDocs = builder.Configuration.GetValue(
+var serveApiDocs = builder.Configuration.GetValue(
     "ServeApiDocs",
     builder.Configuration.GetValue("HONUA_SERVE_API_DOCS", builder.Environment.IsDevelopment()));
 // The AWS serverless module injects these values as aws:secretsmanager: references. Validate the
-// admin credential while preserving its refreshable reference, and snapshot the encryption master
-// key and audit-chain key before their direct consumers can mistake the reference text for key
-// material.
+// admin credential while preserving its refreshable reference, and resolve the audit-chain key
+// before its consumer can mistake the reference text for key material.
 await StartupConfigurationHelpers.ResolveSecuritySecretReferencesAsync(
     builder.Configuration,
     builder.Environment.EnvironmentName);

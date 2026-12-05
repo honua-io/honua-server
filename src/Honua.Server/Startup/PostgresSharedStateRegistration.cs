@@ -7,6 +7,7 @@ using Honua.Core.Features.Collaboration.FeatureLocks;
 using Honua.Server.Features.Collaboration.FeatureLocks;
 using Honua.Ai.Protocols.Mcp;
 using Honua.ControlPlane;
+using Honua.ControlPlane.Security;
 using Honua.Infrastructure.Authentication;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -74,7 +75,8 @@ internal static class PostgresSharedStateRegistration
         services.TryAddSingleton(provider => new PostgresOperationSecretStore(
             provider.GetRequiredService<NpgsqlDataSource>(),
             provider.GetRequiredService<JobStoreDatabase>(),
-            provider.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>()));
+            provider.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(),
+            provider.GetService<ManagedKeyRingProtection>()));
         services.TryAddSingleton<PostgresUniversalProgressStore>();
         services.TryAddSingleton(provider => new PostgresTokenReplayStore(
             provider.GetRequiredService<NpgsqlDataSource>(),

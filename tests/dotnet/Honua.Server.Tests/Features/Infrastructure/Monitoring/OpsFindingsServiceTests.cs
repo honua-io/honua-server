@@ -35,7 +35,8 @@ public sealed partial class OpsFindingsServiceTests
     public async Task Evaluate_ScheduledSelfChecks_AppearOnSharedFindingsSurface()
     {
         var source = Substitute.For<IOpsSelfCheckSource>();
-        source.CertificateExpiresAt.Returns(DateTimeOffset.UtcNow.AddDays(10));
+        source.HasManagedKey.Returns(true);
+        source.ReadManagedKeyHealthAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult(false));
         source.CurrentVersion.Returns("2026.1");
         source.ReadIdentityProvidersAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<OpsIdentityProviderHealth>());
         source.ReadLatestReleaseAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<OpsPublishedRelease?>(null));
@@ -47,7 +48,7 @@ public sealed partial class OpsFindingsServiceTests
 
         var evaluation = await service.EvaluateWithEvidenceAsync();
 
-        var finding = Assert.Single(evaluation.Findings, finding => finding.Rule == OpsSelfChecks.CertificateRule);
+        var finding = Assert.Single(evaluation.Findings, finding => finding.Rule == OpsSelfChecks.ManagedKeyRule);
         Assert.Equal(OpsFindingSeverity.Critical, finding.Severity);
         Assert.Null(finding.RecommendedAction);
     }

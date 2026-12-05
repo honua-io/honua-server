@@ -3315,7 +3315,6 @@ jobs:
             -e ConnectionStrings__DefaultConnection="Host=localhost;Port=${PGPORT};Database=honua_test;Username=honua;Password=honua" \
             -e ASPNETCORE_ENVIRONMENT=Development \
             -e HONUA_ADMIN_PASSWORD=ci-docker-admin-password \
-            -e Security__ConnectionEncryption__MasterKey="0123456789abcdef0123456789abcdef" \
             -e "ASPNETCORE_URLS=$SERVER_URL" \
             -e "Kestrel__Endpoints__Http__Url=$SERVER_URL" \
             -e "Kestrel__Endpoints__Grpc__Url=http://127.0.0.1:$GRPC_PORT" \

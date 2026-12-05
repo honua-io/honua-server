@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Honua.ControlPlane;
+using Honua.ControlPlane.Security;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Microsoft.AspNetCore.DataProtection;
@@ -21,7 +22,8 @@ internal sealed record ConfigurationWrite<T>(string Key, long ExpectedRevision, 
 internal sealed record ConfigurationChange(string Kind, string Key, long ExpectedRevision, byte[]? Payload);
 
 internal sealed partial class PostgresConfigurationDocuments(
-    JobStoreDatabase database, IDataProtectionProvider protection, ILogger<PostgresConfigurationDocuments>? logger = null)
+    JobStoreDatabase database, IDataProtectionProvider protection, ILogger<PostgresConfigurationDocuments>? logger = null,
+    ManagedKeyRingProtection? managedRing = null)
     : IConfigurationGenerationSource
 {
     private readonly ILogger _logger = logger ?? (ILogger)NullLogger.Instance;
@@ -173,6 +175,10 @@ internal sealed partial class PostgresConfigurationDocuments(
 
     private async Task<long> LockGenerationAsync(NpgsqlConnection connection, CancellationToken token)
     {
+        if (managedRing is not null)
+        {
+            await managedRing.VerifyKeyAsync(token).ConfigureAwait(false);
+        }
         await using var command = new NpgsqlCommand($"SELECT generation FROM {_generation} WHERE singleton FOR UPDATE", connection);
         return (long)(await command.ExecuteScalarAsync(token).ConfigureAwait(false)
             ?? throw new InvalidOperationException("Configuration generation is unavailable."));

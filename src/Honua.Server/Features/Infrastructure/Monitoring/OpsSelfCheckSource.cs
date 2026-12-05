@@ -6,15 +6,14 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Honua.ControlPlane.Security;
 using Honua.Core.Features.Identity.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Infrastructure.Configuration;
 
 namespace Honua.Infrastructure.Monitoring;
 
-internal sealed record OpsKeyRingCertificateLifetime(DateTimeOffset ExpiresAt);
-
-internal sealed record OpsSelfCheckEnvironment(DateTimeOffset? CertificateExpiresAt, string CurrentVersion)
+internal sealed record OpsSelfCheckEnvironment(ManagedKeyRingProtection? Ring, string CurrentVersion)
 {
     public static string ReadVersion() => typeof(OpsSelfCheckSource).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
@@ -30,7 +29,24 @@ internal sealed class OpsSelfCheckSource(
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(5);
     private const string ReleasesEndpoint = "https://api.github.com/repos/honua-io/honua-server/releases/latest";
 
-    public DateTimeOffset? CertificateExpiresAt => environment.CertificateExpiresAt;
+    public bool HasManagedKey => environment.Ring is not null;
+
+    public async Task<bool> ReadManagedKeyHealthAsync(CancellationToken cancellationToken)
+    {
+        var ring = environment.Ring ?? throw new InvalidOperationException("Key-ring protection is not configured.");
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budget.CancelAfter(RequestTimeout);
+        try
+        {
+            await ring.VerifyKeyAsync(budget.Token).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
+
     public string CurrentVersion => environment.CurrentVersion;
 
     public async Task<IReadOnlyList<OpsIdentityProviderHealth>> ReadIdentityProvidersAsync(CancellationToken cancellationToken)

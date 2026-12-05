@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.ControlPlane;
+using Honua.ControlPlane.Security;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Microsoft.AspNetCore.DataProtection;
@@ -14,7 +15,8 @@ namespace Honua.Server.Features.Operations;
 internal sealed class PostgresOperationSecretStore(
     NpgsqlDataSource dataSource,
     JobStoreDatabase database,
-    IDataProtectionProvider dataProtectionProvider) : IOperationSecretStore, IExpiredRowSweep
+    IDataProtectionProvider dataProtectionProvider,
+    ManagedKeyRingProtection? managedRing = null) : IOperationSecretStore, IExpiredRowSweep
 {
     private const string AnonymousPrincipal = "anonymous";
     private static readonly TimeSpan _defaultLifetime = TimeSpan.FromMinutes(15);
@@ -32,6 +34,7 @@ internal sealed class PostgresOperationSecretStore(
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentException.ThrowIfNullOrWhiteSpace(value);
 
+        VerifyCustody();
         var reference = new OperationSecretReference
         {
             ReferenceId = $"opsecret-{Guid.NewGuid():N}",
@@ -75,6 +78,7 @@ internal sealed class PostgresOperationSecretStore(
         }
 
         // A failed unwrap rolls back the deletion. Concurrent consumers wait for this transaction.
+        VerifyCustody();
         var value = _protector.Unprotect(protectedValue);
         transaction.Commit();
         return value;
@@ -93,6 +97,9 @@ internal sealed class PostgresOperationSecretStore(
         command.Parameters.Add(new NpgsqlParameter("batch_size", NpgsqlDbType.Integer) { Value = batchSize });
         return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    // Data Protection caches unwrapped keys. An online custody check is required even on an already warm host.
+    private void VerifyCustody() => managedRing?.VerifyKeyAsync(CancellationToken.None).GetAwaiter().GetResult();
 
     private static void AddBindingParameters(NpgsqlCommand command, string referenceId, OperationSecretBinding binding)
     {

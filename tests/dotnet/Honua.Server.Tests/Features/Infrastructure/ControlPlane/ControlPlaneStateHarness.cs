@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Cryptography;
 using Honua.ControlPlane;
 using Honua.ControlPlane.Security;
 using Honua.Infrastructure.Authentication;
@@ -161,8 +162,9 @@ internal sealed partial class ControlPlaneStateHarness : IAsyncDisposable
     public PostgresOperationInstanceStore CreateInstanceStore()
         => new(_jobs.Database, Leases, Options.Create(Retention));
 
-    public PostgresOperationSecretStore CreateSecretStore(IDataProtectionProvider dataProtectionProvider)
-        => new(DataSource, _jobs.Database, dataProtectionProvider);
+    public PostgresOperationSecretStore CreateSecretStore(
+        IDataProtectionProvider dataProtectionProvider, ManagedKeyRingProtection? managedRing = null)
+        => new(DataSource, _jobs.Database, dataProtectionProvider, managedRing);
 
     public PostgresWorkflowOperationStore CreateWorkflowOperationStore(IControlPlaneRealtimeWriter? realtime = null)
         => new(
@@ -184,6 +186,7 @@ internal sealed partial class ControlPlaneStateHarness : IAsyncDisposable
         => new(_jobs.Database, options, timeProvider ?? TimeProvider.System);
 
     public PostgresConfigurationDocuments CreateConfigurationDocuments() => new(_jobs.Database, _sharedKeyRing);
+    public PostgresConfigurationDocuments CreateConfigurationDocuments(ManagedKeyRingProtection managedRing) => new(_jobs.Database, _sharedKeyRing, managedRing: managedRing);
     public PostgresConfigurationDocuments CreateConfigurationDocuments(IDataProtectionProvider keyRing) => new(_jobs.Database, keyRing);
     public JobStoreDatabase Database => _jobs.Database;
     public PostgresOidcProviderStore CreateOidcStore() => new(CreateConfigurationDocuments());
@@ -241,3 +244,16 @@ internal sealed partial class ControlPlaneStateHarness : IAsyncDisposable
 }
 
 internal readonly record struct StoredTextScan(long RowsScanned, long RowsContainingText);
+
+internal sealed class SwitchableWrappingKey : IManagedWrappingKey
+{
+    private readonly EphemeralWrappingKey _key = new();
+    internal bool Online { get; set; } = true;
+    public Task<byte[]> WrapAsync(byte[] plaintext, string purpose, string? connectionId, CancellationToken cancellationToken)
+        => Online ? _key.WrapAsync(plaintext, purpose, connectionId, cancellationToken)
+            : throw new CryptographicException("test key is offline");
+
+    public Task<byte[]> UnwrapAsync(byte[] ciphertext, string purpose, string? connectionId, CancellationToken cancellationToken)
+        => Online ? _key.UnwrapAsync(ciphertext, purpose, connectionId, cancellationToken)
+            : throw new CryptographicException("test key is offline");
+}

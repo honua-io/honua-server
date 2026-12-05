@@ -45,7 +45,7 @@ public sealed class GdalWorkerLicensingTests(PostgresFixture postgres) : IClassF
             ["Licensing:LicenseContent"] = licenseContent,
             ["Licensing:LicenseContentSecretRef"] = null
         });
-        builder.Services.AddGdalWorker(builder.Configuration);
+        builder.Services.AddGdalWorker(builder.Configuration, allowEphemeral: true);
         using var host = builder.Build();
         await host.StartAsync();
         try
@@ -79,7 +79,7 @@ public sealed class GdalWorkerLicensingTests(PostgresFixture postgres) : IClassF
             ["ConnectionStrings:DefaultConnection"] = postgres.ConnectionString,
             ["Licensing:Mode"] = "Disabled",
         });
-        builder.Services.AddGdalWorker(builder.Configuration);
+        builder.Services.AddGdalWorker(builder.Configuration, allowEphemeral: true);
         var operationId = $"native-assigned-{Guid.NewGuid():N}";
         builder.Services.AddAssignedExecutionWorker(new ExecutionWorkerLaunch
         {
@@ -148,7 +148,7 @@ public sealed class GdalWorkerLicensingTests(PostgresFixture postgres) : IClassF
             }).Build();
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddGdalWorker(configuration);
+        services.AddGdalWorker(configuration, allowEphemeral: true);
         using var provider = services.BuildServiceProvider();
 
         var policy = provider.GetRequiredService<ILicenseOperationPolicy>();

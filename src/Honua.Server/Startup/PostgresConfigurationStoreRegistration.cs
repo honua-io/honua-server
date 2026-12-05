@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.ControlPlane;
+using Honua.ControlPlane.Security;
 using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -23,7 +24,8 @@ internal static class PostgresConfigurationStoreRegistration
         services.TryAddSingleton(provider => new PostgresConfigurationDocuments(
             provider.GetRequiredService<JobStoreDatabase>(),
             provider.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(),
-            provider.GetService<ILogger<PostgresConfigurationDocuments>>()));
+            provider.GetService<ILogger<PostgresConfigurationDocuments>>(),
+            provider.GetService<ManagedKeyRingProtection>()));
         services.AddOptions<ConfigurationGenerationOptions>()
             .BindConfiguration(ConfigurationGenerationOptions.SectionName);
         services.AddHttpContextAccessor();
