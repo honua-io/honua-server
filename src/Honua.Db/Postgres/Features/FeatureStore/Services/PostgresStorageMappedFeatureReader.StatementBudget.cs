@@ -33,12 +33,18 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         }
         catch
         {
-            if (transaction is not null)
+            try
             {
-                await transaction.DisposeAsync().ConfigureAwait(false);
+                if (transaction is not null)
+                {
+                    await transaction.DisposeAsync().ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                await owner.DisposeAsync().ConfigureAwait(false);
             }
 
-            await owner.DisposeAsync().ConfigureAwait(false);
             throw;
         }
     }

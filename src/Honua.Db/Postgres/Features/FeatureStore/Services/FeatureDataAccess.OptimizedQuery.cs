@@ -163,7 +163,7 @@ internal sealed partial class FeatureDataAccess
             Transaction = budgetTransaction ?? connection.Transaction,
             CommandTimeoutSeconds = budgetTransaction is null
                 ? _queryTimeoutSeconds
-                : (int)Math.Ceiling(request.FeatureQuery.StatementBudget!.Value.TotalSeconds)
+                : TransactionStatementBudget.CommandTimeoutSeconds(request.FeatureQuery.StatementBudget!.Value)
         };
 
         await using (var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false))

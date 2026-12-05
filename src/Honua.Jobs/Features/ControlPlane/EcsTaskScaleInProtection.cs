@@ -28,14 +28,14 @@ internal sealed partial class EcsTaskScaleInProtection(
 
     private Uri? Endpoint => StateEndpoint ?? _stateEndpoint;
 
-    public async Task<IAsyncDisposable> HoldAsync(TimeSpan jobDuration, CancellationToken cancellationToken)
+    public async Task<IAsyncDisposable> HoldAsync(TimeSpan jobDuration)
     {
         if (Endpoint is null)
         {
             return NoHold.Instance;
         }
 
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
             _activeHolds++;
@@ -43,8 +43,10 @@ internal sealed partial class EcsTaskScaleInProtection(
             if (needed > _protectedUntil)
             {
                 var minutes = (int)Math.Min(MaxExpiryMinutes, Math.Ceiling((needed - DateTimeOffset.UtcNow).TotalMinutes));
-                await SetProtectionAsync(minutes).ConfigureAwait(false);
-                _protectedUntil = DateTimeOffset.UtcNow.AddMinutes(minutes);
+                if (await SetProtectionAsync(minutes).ConfigureAwait(false))
+                {
+                    _protectedUntil = DateTimeOffset.UtcNow.AddMinutes(minutes);
+                }
             }
         }
         finally
@@ -63,7 +65,7 @@ internal sealed partial class EcsTaskScaleInProtection(
 
     private async Task ReleaseAsync()
     {
-        await _gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
             if (--_activeHolds == 0)
@@ -78,7 +80,7 @@ internal sealed partial class EcsTaskScaleInProtection(
         }
     }
 
-    private async Task SetProtectionAsync(int? expiryMinutes)
+    private async Task<bool> SetProtectionAsync(int? expiryMinutes)
     {
         var body = expiryMinutes is { } minutes
             ? $"{{\"ProtectionEnabled\":true,\"ExpiresInMinutes\":{minutes.ToString(CultureInfo.InvariantCulture)}}}"
@@ -87,15 +89,19 @@ internal sealed partial class EcsTaskScaleInProtection(
         {
             using var content = new StringContent(body, Encoding.UTF8, "application/json");
             using var response = await _agent.PutAsync(Endpoint, content, CancellationToken.None).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
+            if (response.IsSuccessStatusCode)
             {
-                ProtectionRefused(logger, expiryMinutes is not null, (int)response.StatusCode);
+                return true;
             }
+
+            ProtectionRefused(logger, expiryMinutes is not null, (int)response.StatusCode);
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
         {
             ProtectionUnavailable(logger, expiryMinutes is not null, exception);
         }
+
+        return false;
     }
 
     private static Uri? ResolveStateEndpoint(string? agentUri)

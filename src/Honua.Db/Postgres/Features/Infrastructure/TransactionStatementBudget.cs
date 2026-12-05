@@ -18,6 +18,9 @@ internal static class TransactionStatementBudget
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    // The client-side command timeout must not cancel a read the server still allows.
+    internal static int CommandTimeoutSeconds(TimeSpan budget) => (int)Math.Ceiling(budget.TotalSeconds);
+
     internal static string ToSetting(TimeSpan budget)
         => ((long)Math.Ceiling(budget.TotalMilliseconds)).ToString(CultureInfo.InvariantCulture) + "ms";
 }

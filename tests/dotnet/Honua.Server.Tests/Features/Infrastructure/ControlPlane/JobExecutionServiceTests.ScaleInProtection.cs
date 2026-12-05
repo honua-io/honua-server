@@ -21,8 +21,8 @@ public sealed partial class JobExecutionServiceTests
             StateEndpoint = ProtectionEndpoint
         };
 
-        var first = await protection.HoldAsync(TimeSpan.FromHours(1), CancellationToken.None);
-        var second = await protection.HoldAsync(TimeSpan.FromMinutes(10), CancellationToken.None);
+        var first = await protection.HoldAsync(TimeSpan.FromHours(1));
+        var second = await protection.HoldAsync(TimeSpan.FromMinutes(10));
         await first.DisposeAsync();
         var whileSecondRuns = agent.Bodies.Count;
         await second.DisposeAsync();
@@ -42,11 +42,28 @@ public sealed partial class JobExecutionServiceTests
             StateEndpoint = ProtectionEndpoint
         };
 
-        await using (await protection.HoldAsync(TimeSpan.FromMinutes(30), CancellationToken.None))
+        await using (await protection.HoldAsync(TimeSpan.FromMinutes(30)))
         {
         }
 
         Assert.Equal(2, agent.Bodies.Count);
+    }
+
+    [UnitTest]
+    public async Task ScaleInProtection_RefusedEnable_IsAskedAgainByTheNextJob()
+    {
+        using var agent = new RecordingAgent { Status = HttpStatusCode.BadRequest };
+        using var protection = new EcsTaskScaleInProtection(NullLogger<EcsTaskScaleInProtection>.Instance, agent)
+        {
+            StateEndpoint = ProtectionEndpoint
+        };
+
+        var first = await protection.HoldAsync(TimeSpan.FromMinutes(30));
+        var second = await protection.HoldAsync(TimeSpan.FromMinutes(10));
+        await first.DisposeAsync();
+        await second.DisposeAsync();
+
+        Assert.Equal(2, agent.Bodies.Count(body => body.Contains("\"ProtectionEnabled\":true", StringComparison.Ordinal)));
     }
 
     [UnitTest]
@@ -55,7 +72,7 @@ public sealed partial class JobExecutionServiceTests
         using var agent = new RecordingAgent();
         using var protection = new EcsTaskScaleInProtection(NullLogger<EcsTaskScaleInProtection>.Instance, agent);
 
-        await using (await protection.HoldAsync(TimeSpan.FromMinutes(30), CancellationToken.None))
+        await using (await protection.HoldAsync(TimeSpan.FromMinutes(30)))
         {
         }
 

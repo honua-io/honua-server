@@ -559,6 +559,8 @@ internal sealed partial class JobExecutionService(
             }
         }
 
+        // Held until the outcome is durable, so the task stays protected through the terminal write or hand-back.
+        await using var scaleInHold = await HoldScaleInProtectionAsync(timeoutPolicy).ConfigureAwait(false);
         try
         {
             licenseCancellation.ThrowIfCancellationRequested();
@@ -573,11 +575,7 @@ internal sealed partial class JobExecutionService(
             var executorCancellationToken = ExecutionQualificationBarrier.IgnoresOperatorCancellation
                 ? qualificationCts.Token
                 : jobCts.Token;
-            JobExecutionResult result;
-            await using (await HoldScaleInProtectionAsync(timeoutPolicy, jobCts.Token).ConfigureAwait(false))
-            {
-                result = await executor.ExecuteAsync(running, context, executorCancellationToken).ConfigureAwait(false);
-            }
+            var result = await executor.ExecuteAsync(running, context, executorCancellationToken).ConfigureAwait(false);
 
             if (result.Status == ExecutionJobStatus.Succeeded)
             {
@@ -1225,7 +1223,7 @@ internal sealed partial class JobExecutionService(
                     ? Math.Max(0, latestBeforeRequeue.AttemptCount - 1)
                     : latestBeforeRequeue.AttemptCount,
                 NextRetryAt = delay > TimeSpan.Zero ? now.Add(delay) : null,
-                DrainHandoffRevision = DrainHandoffRevisionFor(reason)
+                DrainHandoffRevision = DrainHandoffRevisionFor(reason) ?? latestBeforeRequeue.DrainHandoffRevision
             };
             if (!await jobStore.TrySetAsync(abandoned, cancellationToken: cancellationToken).ConfigureAwait(false))
             {
