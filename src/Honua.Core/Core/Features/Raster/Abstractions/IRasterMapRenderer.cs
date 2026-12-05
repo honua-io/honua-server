@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Validation.Abstractions;
 
 namespace Honua.Core.Features.Raster.Abstractions;
 
@@ -67,4 +68,8 @@ public readonly record struct MapRenderRequest
     }
 }
 
-public readonly record struct ResolvedMapLayer(int LayerId, string ResourceId);
+public readonly record struct ResolvedMapLayer(int LayerId, string ResourceId)
+{
+    // The publication the layer was resolved through; a layer published from a customer's table is drawn from that table.
+    public MetadataV2ServiceLayerTriple? Source { get; init; }
+}

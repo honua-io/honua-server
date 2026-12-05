@@ -1016,7 +1016,10 @@ internal static partial class ServiceCollectionExtensions
             new HonuaLayerDagSource(
                 serviceProvider.GetRequiredService<IStreamingFeatureStore>(),
                 serviceProvider.GetService<Honua.Core.Features.Metadata.Abstractions.IMetadataV2GraphProvider>(),
-                serviceProvider.GetService<ILayerSelectionFilterTranslator>()));
+                serviceProvider.GetService<ILayerSelectionFilterTranslator>())
+            {
+                Router = serviceProvider.GetService<FeatureProviderQueryRouter>()
+            });
         services.AddScoped<IDagFeatureSource, ExternalPostgisDagSource>(_ =>
             new ExternalPostgisDagSource());
 
