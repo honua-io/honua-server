@@ -237,9 +237,11 @@ public sealed class FeatureChangePrefixDriverTests(FeatureChangeDatabaseFixture 
     }
 
     [IntegrationTheory(Timeout = 120000)]
-    [InlineData(0)]
-    [InlineData(2)]
-    public async Task WriteOutboxRow_InvalidJoinCardinality_ReportsEventWithoutWakingDispatcher(int matches)
+    [InlineData(0, true)]
+    [InlineData(2, true)]
+    [InlineData(2, false)]
+    public async Task WriteOutboxRow_InvalidJoinCardinality_RejectsWriteWithoutWakingDispatcher(
+        int matches, bool enforceEventUniqueness)
     {
         var wake = new PollWakeSignal<IFeatureChangeOutboxRepository>();
         await using var provider = new GatedProvider(database.ConnectionString);
@@ -247,6 +249,13 @@ public sealed class FeatureChangePrefixDriverTests(FeatureChangeDatabaseFixture 
         await using var writer = await database.DataSource.OpenConnectionAsync();
         await using var transaction = await writer.BeginTransactionAsync();
         await AllocateAsync(writer);
+        if (!enforceEventUniqueness)
+        {
+            // Exercise the driver's row-count check independently of the schema constraint.
+            // The fixture rolls back this DDL with the rejected write.
+            await using var removeIndex = new NpgsqlCommand("DROP INDEX honua.ux_feature_changes_event_id", writer, transaction);
+            await removeIndex.ExecuteNonQueryAsync();
+        }
         await using var seed = new NpgsqlCommand("""
             INSERT INTO honua.feature_changes (generation, layer_id, objectid, operation, changed_at)
             SELECT currval('honua.sync_generation'), 734401, 2, 1, now() FROM generate_series(1, $1);
@@ -257,8 +266,18 @@ public sealed class FeatureChangePrefixDriverTests(FeatureChangeDatabaseFixture 
 
         var write = () => repository.WriteOutboxRowAsync(writer, transaction, entry, CancellationToken.None);
 
-        await write.Should().ThrowAsync<InvalidOperationException>()
-            .WithMessage("Feature event invalid-join did not join exactly one change-log row.");
+        if (matches > 1 && enforceEventUniqueness)
+        {
+            var error = (await write.Should().ThrowAsync<PostgresException>()).Which;
+            error.SqlState.Should().Be(PostgresErrorCodes.UniqueViolation);
+            error.ConstraintName.Should().Be("ux_feature_changes_event_id");
+        }
+        else
+        {
+            await write.Should().ThrowAsync<InvalidOperationException>()
+                .WithMessage("Feature event invalid-join did not join exactly one change-log row.");
+        }
+
         wake.Version.Should().Be(0);
         await transaction.RollbackAsync();
         (await TickAsync(repository)).Should().BeEmpty();
