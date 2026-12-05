@@ -354,15 +354,15 @@ internal sealed class ProductionMetricsHealthCheck : IHealthCheck
             {
                 ["memoryUsageMB"] = healthMetrics.MemoryUsageBytes / (1024 * 1024),
                 ["memoryPressureLevel"] = healthMetrics.MemoryPressureLevel,
-                ["hasCacheSamples"] = healthMetrics.HasCacheSamples,
-                ["cacheSampleStatus"] = healthMetrics.HasCacheSamples ? "available" : "no samples yet",
+                ["cacheLookups"] = healthMetrics.CacheLookups,
+                ["cacheSampleStatus"] = healthMetrics.HasEnoughCacheLookups ? "available" : "not enough traffic yet",
                 ["errorRate"] = healthMetrics.ErrorRate,
                 ["dbPoolUtilization"] = healthMetrics.DatabaseConnectionPoolUtilization,
                 ["activeAlerts"] = alertConditions.Count,
                 ["isHealthy"] = healthMetrics.IsHealthy()
             };
 
-            if (healthMetrics.HasCacheSamples)
+            if (healthMetrics.HasEnoughCacheLookups)
             {
                 data["cacheHitRatio"] = healthMetrics.CacheHitRatio;
             }
@@ -374,9 +374,9 @@ internal sealed class ProductionMetricsHealthCheck : IHealthCheck
                     data: data);
             }
 
-            return HealthCheckResult.Healthy(healthMetrics.HasCacheSamples
+            return HealthCheckResult.Healthy(healthMetrics.HasEnoughCacheLookups
                 ? "Production metrics are healthy"
-                : "Production metrics are healthy; cache has no samples yet", data);
+                : "Production metrics are healthy; the cache has not seen enough traffic to judge yet", data);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

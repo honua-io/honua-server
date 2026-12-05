@@ -777,25 +777,16 @@ public sealed partial class OpsFindingsServiceTests
     {
         var now = DateTimeOffset.UtcNow;
         var rollupStore = Substitute.For<IOpsHealthRollupStore>();
-        rollupStore.ReadLatencyAsync(OpsHealthRollupTier.OneMinute, Arg.Any<DateTimeOffset>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>())
-            .Returns(new List<OpsHealthLatencyRow>
-            {
-                new()
-                {
-                    ReplicaId = "replica-1",
-                    BucketStart = now.AddMinutes(-1),
-                    Point = new OpsHealthLatencyPoint
-                    {
-                        Protocol = "OgcApiFeatures",
-                        RequestCount = 100,
-                        ErrorCount = 0,
-                        P50Ms = 100,
-                        P95Ms = 5000,
-                        P99Ms = 6000,
-                        MaxMs = 7000,
-                    },
-                },
-            });
+        ReturnsSustainedLatency(rollupStore, now, new OpsHealthLatencyPoint
+        {
+            Protocol = "OgcApiFeatures",
+            RequestCount = 100,
+            ErrorCount = 0,
+            P50Ms = 100,
+            P95Ms = 5000,
+            P99Ms = 6000,
+            MaxMs = 7000,
+        });
         var service = CreateService(rollupStore: rollupStore);
 
         var findings = await service.EvaluateAsync();
@@ -812,25 +803,16 @@ public sealed partial class OpsFindingsServiceTests
     {
         var now = DateTimeOffset.UtcNow;
         var rollupStore = Substitute.For<IOpsHealthRollupStore>();
-        rollupStore.ReadLatencyAsync(OpsHealthRollupTier.OneMinute, Arg.Any<DateTimeOffset>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>())
-            .Returns(new List<OpsHealthLatencyRow>
-            {
-                new()
-                {
-                    ReplicaId = "replica-1",
-                    BucketStart = now.AddMinutes(-1),
-                    Point = new OpsHealthLatencyPoint
-                    {
-                        Protocol = "WMS",
-                        RequestCount = 100,
-                        ErrorCount = 8,
-                        P50Ms = 50,
-                        P95Ms = 150,
-                        P99Ms = 200,
-                        MaxMs = 250,
-                    },
-                },
-            });
+        ReturnsSustainedLatency(rollupStore, now, new OpsHealthLatencyPoint
+        {
+            Protocol = "WMS",
+            RequestCount = 100,
+            ErrorCount = 8,
+            P50Ms = 50,
+            P95Ms = 150,
+            P99Ms = 200,
+            MaxMs = 250,
+        });
         var service = CreateService(rollupStore: rollupStore);
 
         var findings = await service.EvaluateAsync();
@@ -914,25 +896,16 @@ public sealed partial class OpsFindingsServiceTests
         // The p99 tail catches a slow-outlier regression that a p95-only check misses.
         var now = DateTimeOffset.UtcNow;
         var rollupStore = Substitute.For<IOpsHealthRollupStore>();
-        rollupStore.ReadLatencyAsync(OpsHealthRollupTier.OneMinute, Arg.Any<DateTimeOffset>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>())
-            .Returns(new List<OpsHealthLatencyRow>
-            {
-                new()
-                {
-                    ReplicaId = "replica-1",
-                    BucketStart = now.AddMinutes(-1),
-                    Point = new OpsHealthLatencyPoint
-                    {
-                        Protocol = "OgcApiFeatures",
-                        RequestCount = 500,
-                        ErrorCount = 0,
-                        P50Ms = 50,
-                        P95Ms = 200,      // below the 2000ms p95 threshold
-                        P99Ms = 8000,     // above the 5000ms p99 threshold
-                        MaxMs = 12000,
-                    },
-                },
-            });
+        ReturnsSustainedLatency(rollupStore, now, new OpsHealthLatencyPoint
+        {
+            Protocol = "OgcApiFeatures",
+            RequestCount = 500,
+            ErrorCount = 0,
+            P50Ms = 50,
+            P95Ms = 200,      // below the 2000ms p95 threshold
+            P99Ms = 8000,     // above the 5000ms p99 threshold
+            MaxMs = 12000,
+        });
         var service = CreateService(rollupStore: rollupStore);
 
         var findings = await service.EvaluateAsync();
@@ -1727,6 +1700,12 @@ public sealed partial class OpsFindingsServiceTests
             });
         return gateway;
     }
+
+    private static void ReturnsSustainedLatency(IOpsHealthRollupStore rollupStore, DateTimeOffset now, OpsHealthLatencyPoint point)
+        => rollupStore.ReadLatencyAsync(OpsHealthRollupTier.OneMinute, Arg.Any<DateTimeOffset>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>())
+            .Returns(Enumerable.Range(1, (int)(new OpsFindingsOptions().ServingLatencyBreachWindowCount * new OpsFindingsOptions().ServingLatencyLookbackMinutes))
+                .Select(minutesAgo => new OpsHealthLatencyRow { ReplicaId = "replica-1", BucketStart = now.AddMinutes(-minutesAgo), Point = point })
+                .ToList());
 
     private static OpsFindingsService CreateService(
         OpsFindingsOptions? options = null,

@@ -59,6 +59,41 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
     }
 
     [IntegrationTest]
+    public async Task SustainedFlappingBreach_NotifiesOnceAndClosesOnRecovery()
+    {
+        await using var harness = await ControlPlaneStateHarness.CreateAsync(database, nameof(OpsNotificationReminderRunnerTests));
+        var start = DateTimeOffset.UtcNow;
+        var clock = new ReminderClock(start);
+        var findings = CreateFindings();
+        var breach = Finding(start, OpsFindingSeverity.Warning);
+        var breaching = true;
+        findings.EvaluateAsync(Arg.Any<CancellationToken>())
+            .Returns(_ => breaching ? new[] { breach } : Array.Empty<OpsFinding>());
+        var outbox = Substitute.For<IAlertOutboxWriter>();
+        var notifications = CreateNotifications(outbox, new AlertOptions
+        {
+            Enabled = true,
+            Ops = new AlertOpsOptions { Enabled = true, Channels = ["webhook"] }
+        });
+        var runner = new OpsNotificationReminderRunner(harness.CreateNotificationStore(), findings,
+            harness.CreateProposalStore(), notifications, clock, Substitute.For<IAlertDispatchHealth>());
+
+        for (var minute = 0; minute <= 180; minute += 5)
+        {
+            clock.Now = start.AddMinutes(minute);
+            breaching = minute % 60 < 40;
+            await runner.RunAsync(CancellationToken.None);
+        }
+
+        await outbox.Received(1).CommitEvaluationAsync(Arg.Any<IReadOnlyCollection<AlertStateSnapshot>>(),
+            Arg.Any<IReadOnlyList<AlertOutboxEntry>>(), Arg.Any<CancellationToken>());
+        breaching = false;
+        clock.Now = start.AddMinutes(200);
+        await runner.RunAsync(CancellationToken.None);
+        (await harness.CreateNotificationStore().ListDueAsync(clock.Now.AddDays(2), 100)).Should().BeEmpty();
+    }
+
+    [IntegrationTest]
     public async Task ExpiredApproval_EmitsOneTerminalNoticeWithoutClosingFindingOrExecuting()
     {
         await using var harness = await ControlPlaneStateHarness.CreateAsync(database, nameof(OpsNotificationReminderRunnerTests));
