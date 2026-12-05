@@ -649,27 +649,15 @@ internal sealed partial class StudioAiProxyService
                 yield break;
             }
 
-            StudioAiSignedTranscript? provenance = null;
-            var errorCode = StudioAiTranscriptSigner.UnavailableCode;
-            var errorMessage = "Transcript provenance signing is unavailable.";
-            try
+            var signingInput = new StudioAiTranscriptSigner.TranscriptInput
             {
-                var input = new StudioAiTranscriptSigner.TranscriptInput
-                {
-                    Request = request,
-                    Provider = providerName,
-                    Model = providerReportedModel,
-                    Events = transcriptEvents!
-                };
-                provenance = await _transcriptSigner.SignAsync(signingKey, input, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch (InvalidOperationException)
-            {
-                errorCode = "studio_ai/provenance_validation_failed";
-                errorMessage = "Transcript provenance validation failed.";
-            }
-
+                Request = request,
+                Provider = providerName,
+                Model = providerReportedModel,
+                Events = transcriptEvents!
+            };
+            var (provenance, errorCode, errorMessage) = await SignTranscriptAsync(signingKey, signingInput, cancellationToken)
+                .ConfigureAwait(false);
             if (provenance is null)
             {
                 summary.Succeeded = false;
@@ -718,6 +706,24 @@ internal sealed partial class StudioAiProxyService
 
         ApplySummary(summary, providerName, successfulTerminal);
         yield return successfulTerminal;
+    }
+
+    private async Task<(StudioAiSignedTranscript? Provenance, string? ErrorCode, string? ErrorMessage)> SignTranscriptAsync(
+        StudioAiTranscriptSigner.SigningKey signingKey,
+        StudioAiTranscriptSigner.TranscriptInput input,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var provenance = await _transcriptSigner.SignAsync(signingKey, input, cancellationToken).ConfigureAwait(false);
+            return provenance is null
+                ? (null, StudioAiTranscriptSigner.UnavailableCode, "Transcript provenance signing is unavailable.")
+                : (provenance, null, null);
+        }
+        catch (InvalidOperationException)
+        {
+            return (null, "studio_ai/provenance_validation_failed", "Transcript provenance validation failed.");
+        }
     }
 
     private static long EventCharacterCount(StudioAiChatEvent evt)
