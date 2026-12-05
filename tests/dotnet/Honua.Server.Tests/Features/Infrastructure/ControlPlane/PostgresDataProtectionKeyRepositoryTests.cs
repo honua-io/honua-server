@@ -128,14 +128,14 @@ public sealed class PostgresDataProtectionKeyRepositoryTests(DatabaseFixtureAdap
     private sealed class FakeWrappingKey(byte[] key) : IManagedWrappingKey
     {
         public Task<byte[]> WrapAsync(byte[] plaintext, ManagedKeyContext context, CancellationToken cancellationToken)
-            {
+        {
             using var aes = Aes.Create();
             aes.Key = key;
             return Task.FromResult(aes.EncryptKeyWrapPadded(plaintext));
         }
 
         public Task<byte[]> UnwrapAsync(byte[] ciphertext, ManagedKeyContext context, CancellationToken cancellationToken)
-            {
+        {
             using var aes = Aes.Create();
             aes.Key = key;
             return Task.FromResult(aes.DecryptKeyWrapPadded(ciphertext));

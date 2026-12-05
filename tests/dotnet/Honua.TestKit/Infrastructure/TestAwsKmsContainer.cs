@@ -16,23 +16,16 @@ internal sealed class TestAwsKmsContainer : IAsyncDisposable
     private readonly IContainer _container;
     private readonly string _name;
 
-    private TestAwsKmsContainer(string network)
+    private TestAwsKmsContainer(string name, IContainer container, string ringKeyArn, string? connectionKeyArn)
     {
-        _name = $"{network}-kms";
-        _container = new ContainerBuilder()
-            .WithName(_name)
-            .WithNetwork(network)
-            .WithImage("localstack/localstack:3.6.0")
-            .WithEnvironment("SERVICES", "kms")
-            .WithEnvironment("AWS_DEFAULT_REGION", Region)
-            .WithEnvironment("AWS_ACCESS_KEY_ID", Credential)
-            .WithEnvironment("AWS_SECRET_ACCESS_KEY", Credential)
-            .WithWaitStrategy(Wait.ForUnixContainer().UntilCommandIsCompleted("awslocal", "kms", "list-keys"))
-            .Build();
+        _name = name;
+        _container = container;
+        RingKeyArn = ringKeyArn;
+        ConnectionKeyArn = connectionKeyArn;
     }
 
-    private string RingKeyArn { get; set; } = string.Empty;
-    private string? ConnectionKeyArn { get; set; }
+    private string RingKeyArn { get; }
+    private string? ConnectionKeyArn { get; }
 
     public IReadOnlyDictionary<string, string> Environment
     {
@@ -68,44 +61,45 @@ internal sealed class TestAwsKmsContainer : IAsyncDisposable
 
     private static async Task<TestAwsKmsContainer> StartAsync(string network, FixtureKeys keys)
     {
-        TestAwsKmsContainer? pending = null;
+        var name = $"{network}-kms";
+        var container = new ContainerBuilder()
+            .WithName(name)
+            .WithNetwork(network)
+            .WithImage("localstack/localstack:3.6.0")
+            .WithEnvironment("SERVICES", "kms")
+            .WithEnvironment("AWS_DEFAULT_REGION", Region)
+            .WithEnvironment("AWS_ACCESS_KEY_ID", Credential)
+            .WithEnvironment("AWS_SECRET_ACCESS_KEY", Credential)
+            .WithWaitStrategy(Wait.ForUnixContainer().UntilCommandIsCompleted("awslocal", "kms", "list-keys"))
+            .Build();
         try
         {
-            pending = new TestAwsKmsContainer(network);
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-            await pending._container.StartAsync(timeout.Token);
-            pending.RingKeyArn = await pending.CreateKeyAsync(timeout.Token);
-            if (keys == FixtureKeys.Server)
-            {
-                pending.ConnectionKeyArn = await pending.CreateKeyAsync(timeout.Token);
-            }
-
-            var started = pending;
-            pending = null;
-            return started;
+            await container.StartAsync(timeout.Token);
+            var ringKeyArn = await CreateKeyAsync(container, timeout.Token);
+            var connectionKeyArn = keys == FixtureKeys.Server ? await CreateKeyAsync(container, timeout.Token) : null;
+            return new TestAwsKmsContainer(name, container, ringKeyArn, connectionKeyArn);
         }
-        finally
+        catch
         {
-            if (pending is not null)
-            {
-                await pending.DisposeAsync();
-            }
+            await container.DisposeAsync();
+            throw;
         }
     }
 
     public IManagedWrappingKey CreateRingWriter() => new RingWriter(this);
 
-    private async Task<string> CreateKeyAsync(CancellationToken cancellationToken)
+    private static async Task<string> CreateKeyAsync(IContainer container, CancellationToken cancellationToken)
     {
-        var arn = await ExecuteAsync(["awslocal", "kms", "create-key", "--query", "KeyMetadata.Arn", "--output", "text"], cancellationToken);
+        var arn = await ExecuteAsync(container, ["awslocal", "kms", "create-key", "--query", "KeyMetadata.Arn", "--output", "text"], cancellationToken);
         return arn.StartsWith("arn:aws:kms:", StringComparison.Ordinal)
             ? arn
             : throw new InvalidOperationException("The local KMS failed to create a symmetric key ARN.");
     }
 
-    private async Task<string> ExecuteAsync(string[] arguments, CancellationToken cancellationToken)
+    private static async Task<string> ExecuteAsync(IContainer container, string[] arguments, CancellationToken cancellationToken)
     {
-        var result = await _container.ExecAsync(arguments, cancellationToken);
+        var result = await container.ExecAsync(arguments, cancellationToken);
         if (result.ExitCode != 0)
         {
             throw new InvalidOperationException($"Local KMS command failed with exit code {result.ExitCode}.");
@@ -124,7 +118,7 @@ internal sealed class TestAwsKmsContainer : IAsyncDisposable
             var input = $"/tmp/honua-kms-plaintext-{Guid.NewGuid():N}";
             await kms._container.CopyAsync(plaintext, input,
                 fileMode: UnixFileModes.UserRead | UnixFileModes.UserWrite, ct: cancellationToken);
-            var ciphertext = await kms.ExecuteAsync(
+            var ciphertext = await ExecuteAsync(kms._container,
                 [
                     "sh", "-c", """
                     trap 'rm -f "$1"' EXIT

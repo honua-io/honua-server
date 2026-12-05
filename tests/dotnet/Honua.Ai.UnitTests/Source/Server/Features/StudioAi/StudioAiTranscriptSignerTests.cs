@@ -122,13 +122,13 @@ public sealed class StudioAiTranscriptSignerTests
     {
         client.GetPublicKeyAsync(Arg.Is<GetPublicKeyRequest>(request => request.KeyId == LocalMlDsaSigningKey.KeyArn),
             Arg.Any<CancellationToken>()).Returns(new GetPublicKeyResponse
-        {
-            KeyId = LocalMlDsaSigningKey.KeyArn,
-            KeySpec = KeySpec.ML_DSA_65,
-            KeyUsage = KeyUsageType.SIGN_VERIFY,
-            SigningAlgorithms = [SigningAlgorithmSpec.ML_DSA_SHAKE_256],
-            PublicKey = keyData
-        });
+            {
+                KeyId = LocalMlDsaSigningKey.KeyArn,
+                KeySpec = KeySpec.ML_DSA_65,
+                KeyUsage = KeyUsageType.SIGN_VERIFY,
+                SigningAlgorithms = [SigningAlgorithmSpec.ML_DSA_SHAKE_256],
+                PublicKey = keyData
+            });
     }
 
     private static void ConfigureKmsSignature(
