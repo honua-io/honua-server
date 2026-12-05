@@ -105,13 +105,10 @@ class MonitorMatrixTests(unittest.TestCase):
         self.assertEqual(["linux/arm64", "linux/amd64"], [item["platform"] for item in matrix["include"]])
         self.assertTrue(all(item["registered"] == "true" for item in matrix["include"]))
 
-    def test_empty_inventory_falls_back_to_arm64_latest(self) -> None:
+    def test_empty_inventory_scans_nothing(self) -> None:
         matrix, count = mt.build_monitor_matrix(_inventory(), {})
-        self.assertEqual(1, count)
-        entry = matrix["include"][0]
-        self.assertEqual("linux/arm64", entry["platform"])
-        self.assertEqual(mt.DEFAULT_FALLBACK_IMAGE, entry["image"])
-        self.assertEqual("false", entry["registered"])
+        self.assertEqual(0, count)
+        self.assertEqual([], matrix["include"])
 
     def test_manual_override_uses_requested_image_and_defaults_to_arm64(self) -> None:
         matrix, count = mt.build_monitor_matrix(_inventory(), {"image": ARM_IMAGE, "release": "2026.1-rc.2"})
