@@ -414,6 +414,10 @@ internal static partial class RasterMapRenderingPipeline
     // Source is the publication the layer was resolved through; a layer published from a customer's table is drawn from it.
     internal readonly record struct VectorCollectionLayer(int LayerId, MetadataV2ServiceLayerTriple? Source);
 
+    // Skia returns no surface when it cannot allocate one at this size.
+    private static SKSurface? CreateRenderSurface(int imageWidth, int imageHeight)
+        => SKSurface.Create(new SKImageInfo(imageWidth, imageHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
+
     internal static async Task<VectorCollectionRenderResult> RenderVectorCollectionAsync(
         HttpContext context,
         VectorCollectionLayer layer,
@@ -463,7 +467,7 @@ internal static partial class RasterMapRenderingPipeline
             queryExtent = extentTransformResult.Extent;
         }
 
-        using var surface = SKSurface.Create(new SKImageInfo(imageWidth, imageHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
+        using var surface = CreateRenderSurface(imageWidth, imageHeight);
         if (surface is null)
         {
             return VectorCollectionRenderResult.Failure(
