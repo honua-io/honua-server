@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Temporal.Abstractions;
 using Honua.Core.Features.Temporal.Domain;
 
@@ -15,13 +16,16 @@ public sealed class TemporalRollbackRunner : ITemporalRollbackRunner
     private readonly IFeatureWriter _featureWriter;
     private readonly IChangeTracker _changeTracker;
     private readonly ITemporalCorrectiveJobSink _jobSink;
+    private readonly ITenantContext? _tenantContext;
 
     public TemporalRollbackRunner(
         ITemporalHistoryStore historyStore,
         IFeatureWriter featureWriter,
         IChangeTracker changeTracker,
-        ITemporalCorrectiveJobSink jobSink)
+        ITemporalCorrectiveJobSink jobSink,
+        ITenantContext? tenantContext = null)
     {
+        _tenantContext = tenantContext;
         _historyStore = historyStore ?? throw new ArgumentNullException(nameof(historyStore));
         _featureWriter = featureWriter ?? throw new ArgumentNullException(nameof(featureWriter));
         _changeTracker = changeTracker ?? throw new ArgumentNullException(nameof(changeTracker));
@@ -48,11 +52,15 @@ public sealed class TemporalRollbackRunner : ITemporalRollbackRunner
 
         var (jobId, status) = await _jobSink
             .SubmitAsync(
-                operationName: "temporal.rollback",
-                serviceId: serviceId,
-                layerId: layerId,
-                work: ct => ApplyCorrectiveEditsAsync(storageLayerId, correctiveDeletes, ct),
-                cancellationToken: cancellationToken)
+                new TemporalCorrectiveJob(
+                    "temporal.rollback",
+                    serviceId,
+                    layerId,
+                    ct => ApplyCorrectiveEditsAsync(storageLayerId, correctiveDeletes, ct))
+                {
+                    TenantId = string.IsNullOrWhiteSpace(_tenantContext?.TenantId) ? null : _tenantContext.TenantId
+                },
+                cancellationToken)
             .ConfigureAwait(false);
 
         return new TemporalRollbackJobHandle(

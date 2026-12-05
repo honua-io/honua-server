@@ -1048,7 +1048,7 @@ internal sealed partial class TileOperationExecutionCore
             case PMTilesUrlStrategy.SignedUrl:
             default:
                 // Signing once proves the provider can sign this artifact; the link itself is signed again on every status read.
-                var signedUrl = await cloudStorage.GetPresignedUrlAsync(artifactId, ProgressDownloadLinks.Lifetime, cancellationToken)
+                var signedUrl = await cloudStorage.GetPresignedUrlAsync(artifactId, publishOptions.SignedUrlLifetime, cancellationToken)
                     .ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(signedUrl))
                 {

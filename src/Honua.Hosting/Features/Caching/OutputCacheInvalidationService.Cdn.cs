@@ -199,7 +199,7 @@ internal sealed partial class OutputCacheInvalidationService
             .Distinct()
             .ToArray();
         var servicePaths = services
-            .Select(service => MetadataV2ServicePaths.GeoServicesPath(snapshot.Graph, service))
+            .SelectMany(service => MetadataV2ServicePaths.GeoServicesPaths(snapshot.Graph, service))
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         return (serviceNames, servicePaths, storageLayerIds);

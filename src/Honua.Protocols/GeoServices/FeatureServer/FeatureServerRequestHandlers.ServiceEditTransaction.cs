@@ -5,6 +5,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Infrastructure.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
+using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Microsoft.AspNetCore.Http.HttpResults;
 
 namespace Honua.Protocols.GeoServices.FeatureServer;
@@ -37,6 +38,11 @@ internal static partial class FeatureServerEndpoints
         CancellationToken cancellationToken)
     {
         var context = request.Context;
+        if (!ApplyEditsIdempotency.TryResolveKey(context, out var idempotencyKey, out var idempotencyError))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, idempotencyError!);
+        }
+
         var (versionContext, versionError) = await FeatureServerVersioning.ResolveEditVersionAsync(
             context, request.SharedOptions.GdbVersion, cancellationToken).ConfigureAwait(false);
         if (versionError is not null)
@@ -71,7 +77,10 @@ internal static partial class FeatureServerEndpoints
         {
             try
             {
-                var staged = await StageServiceLayerEditsAsync(request, ambient, cancellationToken).ConfigureAwait(false);
+                var batchKey = new ApplyEditsIdempotencyChoice(
+                    idempotencyKey is null ? null : DeriveScopedIdempotencyKey(idempotencyKey, ":service-edits"));
+                var staged = await StageServiceLayerEditsAsync(request, new SharedServiceEdits(ambient, batchKey), cancellationToken)
+                    .ConfigureAwait(false);
                 if (staged.Error is not null)
                 {
                     return staged.Error;
@@ -109,7 +118,7 @@ internal static partial class FeatureServerEndpoints
 
     private static async Task<StagedServiceEdits> StageServiceLayerEditsAsync(
         ServiceEditTransactionRequest request,
-        AmbientFeatureEditTransaction ambient,
+        SharedServiceEdits shared,
         CancellationToken cancellationToken)
     {
         var results = new ServiceLayerEditResult[request.Layers.Length];
@@ -121,8 +130,8 @@ internal static partial class FeatureServerEndpoints
                 entry.Id,
                 CreateLayerApplyEditsRequest(entry, request.SharedOptions),
                 request.EditLimits,
-                idempotencyOverride: null,
-                ambient,
+                shared.IdempotencyKey,
+                shared.Ambient,
                 cancellationToken).ConfigureAwait(false);
 
             if (layerResult is not JsonHttpResult<ApplyEditsResponse> { Value: { } response })
@@ -203,6 +212,8 @@ internal static partial class FeatureServerEndpoints
 
         public required FeatureServerEditsHandler EditsHandler { get; init; }
     }
+
+    private sealed record SharedServiceEdits(AmbientFeatureEditTransaction Ambient, ApplyEditsIdempotencyChoice IdempotencyKey);
 
     private sealed class StagedServiceEdits
     {

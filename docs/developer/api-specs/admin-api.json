@@ -12173,6 +12173,14 @@
         "responses": {
           "202": {
             "description": "The rebuild was accepted and a durable execution job was created.",
+            "headers": {
+              "Location": {
+                "description": "Relative URL for polling the rebuild attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -44100,6 +44108,10 @@
             "type": "integer",
             "format": "int64",
             "description": "Newly created rebuild attempt number."
+          },
+          "statusUrl": {
+            "type": "string",
+            "description": "Relative URL for polling the rebuild attempt; also sent as the Location header."
           }
         }
       },

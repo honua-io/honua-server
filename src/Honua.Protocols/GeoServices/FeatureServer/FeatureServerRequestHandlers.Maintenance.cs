@@ -871,8 +871,11 @@ internal static partial class FeatureServerEndpoints
     }
 
     private static string DeriveCalculateBatchKey(string header, int batchIndex)
+        => DeriveScopedIdempotencyKey(header, ":batch" + batchIndex.ToString(CultureInfo.InvariantCulture));
+
+    // A derived key keeps one request's receipts apart from a standalone edit that reused the caller's key.
+    private static string DeriveScopedIdempotencyKey(string header, string suffix)
     {
-        var suffix = ":batch" + batchIndex.ToString(CultureInfo.InvariantCulture);
         var combined = header + suffix;
         if (combined.Length <= ApplyEditsIdempotency.MaxKeyLength)
         {

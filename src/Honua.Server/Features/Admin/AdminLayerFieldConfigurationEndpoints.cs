@@ -101,11 +101,8 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
         }
 
         var layerFields = SchemaFieldsByName(layerResult.Resource);
-        var storedFields = (await fieldConfigurationStore.GetFieldConfigurationsAsync(storageLayerId, cancellationToken)
-                .ConfigureAwait(false))
-            .ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
         var updates = request.Fields
-            .Select(field => ToFieldUpdate(field, layerFields[field.Name.Trim()], storedFields.GetValueOrDefault(field.Name.Trim())))
+            .Select(field => ToFieldUpdate(field, layerFields[field.Name.Trim()]))
             .ToArray();
 
         var applied = await ApplyUpdatedFieldConfigurationsAsync(
@@ -134,13 +131,16 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
 
     private static LayerFieldConfigurationUpdate ToFieldUpdate(
         LayerFieldConfigurationUpdateItem field,
-        MetadataV2Field layerField,
-        LayerFieldConfiguration? stored)
+        MetadataV2Field layerField)
         => new(
             field.Name.Trim(),
-            field.AliasSpecified ? NormalizeAlias(field.Alias) : stored is null ? layerField.Alias : stored.Alias,
-            field.DomainSpecified ? LayerFieldDomainRules.Normalize(layerField, field.Domain) : stored is null ? layerField.Domain : stored.Domain,
-            field.Hidden);
+            field.AliasSpecified ? NormalizeAlias(field.Alias) : null,
+            field.DomainSpecified ? LayerFieldDomainRules.Normalize(layerField, field.Domain) : null,
+            field.Hidden)
+        {
+            KeepsAlias = !field.AliasSpecified,
+            KeepsDomain = !field.DomainSpecified,
+        };
 
     private static Dictionary<string, MetadataV2Field> SchemaFieldsByName(MetadataV2Object resource)
         => resource.SchemaFields.ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
@@ -292,8 +292,8 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
 
             merged.Add(field with
             {
-                Alias = update.Alias,
-                Domain = update.Domain,
+                Alias = update.KeepsAlias ? field.Alias : update.Alias,
+                Domain = update.KeepsDomain ? field.Domain : update.Domain,
                 Hidden = update.Hidden ?? field.Hidden,
             });
         }

@@ -296,9 +296,10 @@ public sealed partial class TileCacheJobExecutorPublishTests
         descriptor.UrlStrategy.Should().Be(PMTilesUrlStrategy.SignedUrl);
         descriptor.AccessUrl.Should().BeNull("the stored job keeps the artifact id, not a signed link");
         descriptor.AccessUrlExpiresAt.Should().BeNull();
-        var signed = (await ProgressDownloadLinks.SignAsync(stub, progress, CancellationToken.None)).PublishedArtifact!;
-        signed.AccessUrl.Should().StartWith("https://signed.example/");
-        signed.AccessUrlExpiresAt.Should().BeCloseTo(DateTimeOffset.UtcNow.Add(ProgressDownloadLinks.Lifetime), TimeSpan.FromMinutes(1));
+        var signer = new ProgressLinkSigner(stub, TimeSpan.FromMinutes(5));
+        var signed = (await ProgressDownloadLinks.SignAsync(signer, progress, CancellationToken.None)).PublishedArtifact!;
+        signed.AccessUrl.Should().Be($"https://signed.example/{descriptor.ArtifactId}?ttl=300");
+        signed.AccessUrlExpiresAt.Should().BeCloseTo(DateTimeOffset.UtcNow.AddMinutes(5), TimeSpan.FromMinutes(1));
         await sut.LastContext!.Received().TryPublishArtifactAsync(descriptor.ArtifactId, Arg.Any<CancellationToken>());
         await sut.LastContext.DidNotReceive().TryPublishArtifactAsync(Arg.Is<string>(artifact => artifact.StartsWith("https://", StringComparison.Ordinal)), Arg.Any<CancellationToken>());
         descriptor.ContentType.Should().Be("application/vnd.pmtiles");
