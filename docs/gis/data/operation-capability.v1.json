@@ -7,11 +7,11 @@
     "capabilities": "docs/gis/data/feature-catalog.json"
   },
   "summary": {
-    "operationCount": 561,
+    "operationCount": 565,
     "unresolvedCount": 0,
     "capabilityCount": 25,
     "perSpec": {
-      "admin-api": 463,
+      "admin-api": 467,
       "ogc-api-coverages": 8,
       "ogc-api-features": 20,
       "ogc-api-maps": 10,
@@ -21,7 +21,7 @@
       "studio-api": 27
     },
     "perCapability": {
-      "admin.control-plane": 324,
+      "admin.control-plane": 328,
       "admin.multi-tenancy": 7,
       "alerts.evaluation": 18,
       "analytics.h3": 1,
@@ -2392,6 +2392,16 @@
     {
       "spec": "admin-api",
       "method": "GET",
+      "path": "/api/v1/admin/metadata/layers/{storageLayerId}/foreign-keys",
+      "operationId": "getAdminLayerForeignKeys",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "get-api-v1-admin-metadata-layers-storagelayerid-foreign-keys"
+    },
+    {
+      "spec": "admin-api",
+      "method": "GET",
       "path": "/api/v1/admin/metadata/layers/{storageLayerId}/history",
       "operationId": "getAdminLayerMetadataHistory",
       "capability": "admin.control-plane",
@@ -2508,6 +2518,16 @@
       "family": "Admin API",
       "maturity": "implemented",
       "catalogEntryId": "post-api-v1-admin-metadata-layers-storagelayerid-suggest-style"
+    },
+    {
+      "spec": "admin-api",
+      "method": "POST",
+      "path": "/api/v1/admin/metadata/layers/{storageLayerId}/sync-schema",
+      "operationId": "syncAdminLayerSchema",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "post-api-v1-admin-metadata-layers-storagelayerid-sync-schema"
     },
     {
       "spec": "admin-api",
@@ -4098,6 +4118,26 @@
       "family": "Admin API",
       "maturity": "experimental",
       "catalogEntryId": "post-api-v1-admin-security-client-certificates-validate"
+    },
+    {
+      "spec": "admin-api",
+      "method": "GET",
+      "path": "/api/v1/admin/security/cors",
+      "operationId": "getRuntimeCorsSettings",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "get-api-v1-admin-security-cors"
+    },
+    {
+      "spec": "admin-api",
+      "method": "PUT",
+      "path": "/api/v1/admin/security/cors",
+      "operationId": "updateRuntimeCorsSettings",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "put-api-v1-admin-security-cors"
     },
     {
       "spec": "admin-api",
