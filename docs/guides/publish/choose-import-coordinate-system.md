@@ -41,8 +41,11 @@ describes supported formats and background jobs.
 2. If the source is unknown or wrong, supply an explicit `sourceSrid` override
    from the dataset's authoritative metadata. Use the server's supported
    coordinate-system lookup where the client exposes it. GeoJSON, KML and GPX
-   can use format-defined WGS 84; an undeclared CSV or plain WKT must not be
-   guessed to be WGS 84.
+   can use format-defined WGS 84. An undeclared CSV, plain WKT or GML file
+   whose coordinates fit longitude/latitude is read as WGS 84: the preview
+   reports `detectionMethod: assumed` with a warning, and the import does the
+   same. When most coordinates cannot be degrees, the import refuses and asks
+   for `sourceSrid`; a few impossible rows are rejected one by one instead.
 3. Choose the storage behavior:
 
    | Intent | Updated import request | Expected result for an EPSG:2193 source |
