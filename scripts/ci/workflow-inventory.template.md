@@ -975,7 +975,7 @@ stay free for the review, hygiene and docs workflows on that pool, at most
 `dispatch_rank * slowdown` over those runners drains no later than the hosted
 remainder over `hosted_parallel`. The longest shard stays hosted. A missing
 credential, a stale or replaced host, any read failure or a failed split leaves
-the whole selection in `server-tests`; both shares publish only from a
+the whole selection in `server-tests`; one plan holding both shares publishes only from a
 successful split step. Forks, affected runs, dispatches with `selective_base`
 and other refs never plan a light share. `Test Suite Summary` fails when a
 planned light share did not succeed. Setting `max_runners` to 0 turns the share

@@ -121,18 +121,21 @@ class SplitOutputTests(unittest.TestCase):
 
     def test_outputs_cover_the_selection_once_without_test_filters(self):
         matrix, outputs = self.run_split(12)
-        hosted, light = json.loads(outputs["hosted_include"]), json.loads(outputs["light_include"])
+        plan = json.loads(outputs["plan"])
+        hosted, light = plan["hosted"], plan["light"]
         self.assertTrue(light)
         self.assertEqual(sorted(entry["shard_name"] for entry in hosted + light),
                          sorted(entry["shard_name"] for entry in matrix))
         self.assertFalse(any("filter" in entry for entry in hosted + light))
-        self.assertEqual(int(outputs["light_max_parallel"]), min(8, len(light)))
+        self.assertEqual(set(outputs), {"plan"})
+        self.assertEqual(plan["max_parallel"], min(8, len(light)))
 
     def test_no_idle_runners_keep_every_shard_hosted(self):
         matrix, outputs = self.run_split(0)
-        self.assertEqual(json.loads(outputs["light_include"]), [])
-        self.assertEqual(len(json.loads(outputs["hosted_include"])), len(matrix))
-        self.assertEqual(outputs["light_max_parallel"], "1")
+        plan = json.loads(outputs["plan"])
+        self.assertEqual(plan["light"], [])
+        self.assertEqual(len(plan["hosted"]), len(matrix))
+        self.assertEqual(plan["max_parallel"], 1)
 
 
 class LightAdmissionTests(unittest.TestCase):

@@ -92,8 +92,8 @@ LIGHT_SHARD_RUNNER = (
     " && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}"
 )
 FULL_RUN_WITHOUT_AFFECTED_CAP = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.selective_base)"
-LIGHT_PLANNED = ("needs.shard-runner-split.outputs.light_include != '[]'"
-                 " && needs.shard-runner-split.outputs.light_include != ''")
+PLAN = "needs.shard-runner-split.outputs.plan"
+LIGHT_PLANNED = PLAN + " && fromJson(" + PLAN + ").light[0]"
 
 
 def ephemeral_port_jobs(workflow):
@@ -261,11 +261,9 @@ class FullRunLightShareTests(unittest.TestCase):
 
     def test_light_shards_take_only_the_planned_share_on_the_light_pool(self):
         self.assertEqual(self.light["runs-on"], LIGHT_SHARD_RUNNER)
-        self.assertEqual(self.light["if"], "${{ " + LIGHT_PLANNED + " }}")
-        self.assertEqual(self.light["strategy"]["matrix"]["include"],
-                         "${{ fromJson(needs.shard-runner-split.outputs.light_include) }}")
-        self.assertEqual(self.light["strategy"]["max-parallel"],
-                         "${{ fromJson(needs.shard-runner-split.outputs.light_max_parallel) }}")
+        self.assertEqual(self.light["if"], "${{ " + LIGHT_PLANNED + " && true || false }}")
+        self.assertEqual(self.light["strategy"]["matrix"]["include"], "${{ fromJson(" + PLAN + ").light }}")
+        self.assertEqual(self.light["strategy"]["max-parallel"], "${{ fromJson(" + PLAN + ").max_parallel }}")
         for pool in ("HONUA_HEAVY_RUNNER", "HONUA_PR_GATE_RUNNER", "HONUA_CI_HEAVY_RUNNER", "honua-build", "honua-heavy"):
             self.assertNotIn(pool, self.light["runs-on"])
 
@@ -296,8 +294,36 @@ process.stdout.write(JSON.stringify(new Function('github', 'vars', 'fromJSON', `
             " && needs.build.result == 'success' && "))
         self.assertNotIn("shard-runner-split.result", self.hosted["if"])
         self.assertEqual(self.hosted["strategy"]["matrix"]["include"],
-                         "${{ fromJson(needs.shard-runner-split.outputs.hosted_include"
-                         " || needs.targeted-shards.outputs.matrix_include) }}")
+                         "${{ needs.shard-runner-split.result == 'success' && " + PLAN + " && fromJson(" + PLAN
+                         + ").hosted || fromJson(needs.targeted-shards.outputs.matrix_include) }}")
+
+    def test_every_shard_runs_exactly_once_whatever_the_split_produced(self):
+        probe = """const {expressions, split, plan} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const needs = {'shard-runner-split': {result: split, outputs: {plan}},
+               'targeted-shards': {outputs: {matrix_include: JSON.stringify(['a', 'b', 'c'])}}};
+const evaluate = (expression) => new Function('needs', 'fromJson', `return (${expression
+  .replace(/needs\\.([a-z-]+)/g, "needs['$1']")});`)(needs, JSON.parse);
+// A skipped job never evaluates its matrix.
+const attempt = (expression) => { try { return evaluate(expression); } catch { return null; } };
+process.stdout.write(JSON.stringify(expressions.map(attempt)));
+"""
+        check = next(step for step in self.jobs["test-all"]["steps"] if step.get("name") == "Check required test job results")
+        expressions = [self.hosted["strategy"]["matrix"]["include"], self.light["if"],
+                       self.light["strategy"]["matrix"]["include"], check["env"]["LIGHT_PLANNED"]]
+        expressions = [expression[3:-2].strip() for expression in expressions]
+        split_plan = json.dumps({"hosted": ["a"], "light": ["b", "c"], "max_parallel": 2})
+        hosted_only = json.dumps({"hosted": ["a", "b", "c"], "light": [], "max_parallel": 1})
+        cases = [("success", split_plan, True), ("success", hosted_only, False), ("success", "", False),
+                 ("failure", "", False), ("skipped", "", False)]
+        for split, plan, light in cases:
+            with self.subTest(split=split, plan=plan):
+                result = subprocess.run(["node", "-e", probe], text=True, capture_output=True, check=True,
+                                        input=json.dumps({"expressions": expressions, "split": split, "plan": plan}))
+                hosted, runs_light, light_include, planned = json.loads(result.stdout)
+                ran = hosted + (light_include if runs_light and split == "success" else [])
+                self.assertEqual(sorted(ran), ["a", "b", "c"])
+                self.assertIs(runs_light, light)
+                self.assertEqual(planned, "true" if light else "false")
 
     def test_split_runs_hosted_only_for_full_runs_of_the_default_branch(self):
         self.assertEqual(self.split["runs-on"], "ubuntu-latest")
@@ -315,10 +341,12 @@ process.stdout.write(JSON.stringify(new Function('github', 'vars', 'fromJSON', `
                 self.assertIs(step["continue-on-error"], True)
                 self.assertLessEqual(step["timeout-minutes"], 2)
         self.assertLess(sum(step["timeout-minutes"] for step in self.split["steps"]), self.split["timeout-minutes"])
-        # Both shares come from one successful split step, or neither does.
-        for output, fallback in (("hosted_include", "''"), ("light_include", "'[]'"), ("light_max_parallel", "'1'")):
-            self.assertEqual(self.split["outputs"][output],
-                             "${{ steps.split.outcome == 'success' && steps.split.outputs." + output + " || " + fallback + " }}")
+        # One plan holds both shares; a failed split step publishes none.
+        self.assertEqual(self.split["outputs"], {"plan": "${{ steps.split.outcome == 'success' && steps.split.outputs.plan || '' }}"})
+        split = next(step for step in self.split["steps"] if step.get("id") == "split")
+        self.assertEqual(split["if"], "steps.checkout.outcome == 'success' && steps.matrix.outcome == 'success'")
+        self.assertEqual(split["env"]["CREDENTIAL_OUTCOME"], "${{ steps.credential.outcome }}")
+        self.assertIn('if [[ "${CREDENTIAL_OUTCOME}" == success ]]; then', split["run"])
         credential = next(step for step in self.split["steps"]
                           if step.get("uses", "").startswith("aws-actions/configure-aws-credentials@"))
         self.assertEqual(credential["with"]["role-to-assume"], "${{ secrets.HONUA_PR_GATE_WAKE_ROLE_ARN }}")
@@ -329,7 +357,8 @@ process.stdout.write(JSON.stringify(new Function('github', 'vars', 'fromJSON', `
         self.assertIn("server-tests-light", self.jobs["test-all"]["needs"])
         self.assertIn("shard-runner-split", self.jobs["test-all"]["needs"])
         check = next(step for step in self.jobs["test-all"]["steps"] if step.get("name") == "Check required test job results")
-        self.assertEqual(check["env"]["LIGHT_PLANNED"], "${{ " + LIGHT_PLANNED + " }}")
+        self.assertEqual(check["env"]["LIGHT_PLANNED"],
+                         "${{ needs.shard-runner-split.result == 'success' && " + LIGHT_PLANNED + " && 'true' || 'false' }}")
         self.assertEqual(check["env"]["LIGHT_RESULT"], "${{ needs.server-tests-light.result }}")
         self.assertIn('if [[ "${LIGHT_PLANNED}" == true && "${LIGHT_RESULT}" != success ]]', check["run"])
 

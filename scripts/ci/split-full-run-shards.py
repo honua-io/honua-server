@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Split a full-run server-test matrix between hosted runners and idle honua-light runners.
 
-Reads the selected shard matrix file (test filters stay in that file) and writes
-`hosted_include`, `light_include` and `light_max_parallel` to GITHUB_OUTPUT. Too few idle
+Reads the selected shard matrix file (test filters stay in that file) and writes one `plan`
+output, {"hosted": [...], "light": [...], "max_parallel": n}, to GITHUB_OUTPUT. Too few idle
 runners, or a policy that sends nothing light, keeps the whole matrix hosted.
 """
 import argparse
@@ -45,11 +45,9 @@ def main():
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as step_summary:
             step_summary.write(line + "\n")
-    outputs = (f"hosted_include={json.dumps(hosted, separators=(',', ':'))}\n"
-               f"light_include={json.dumps(light, separators=(',', ':'))}\n"
-               f"light_max_parallel={max(parallel, 1)}\n")
+    plan = {"hosted": hosted, "light": light, "max_parallel": max(parallel, 1)}
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-        output.write(outputs)
+        output.write(f"plan={json.dumps(plan, separators=(',', ':'))}\n")
 
 
 if __name__ == "__main__":
