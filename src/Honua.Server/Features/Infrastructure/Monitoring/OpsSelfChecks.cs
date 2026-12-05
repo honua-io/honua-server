@@ -34,6 +34,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     internal const string ReleaseRule = "honua-release-available";
     internal const string AlertSubscriptionRule = "ops-alert-subscription-unconfirmed";
     internal const string CollectionRule = "self-check-unavailable";
+    private const string AlertSubscriptionComponent = "alert-subscription";
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     // ADR-0086 exception: these sampled health observations never authorize requests.
@@ -76,7 +77,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
             }
             if (source.MonitorsAlertSubscription && (_subscriptionReadAt is null || now - _subscriptionReadAt >= TimeSpan.FromMinutes(5)))
             {
-                (_subscriptionSample, _) = await CollectAsync(new(ReadAlertSubscriptionAsync, "alert-subscription", TimeSpan.FromMinutes(5)), now, cancellationToken).ConfigureAwait(false);
+                _subscriptionSample = await SampleAlertSubscriptionAsync(now, cancellationToken).ConfigureAwait(false);
                 _subscriptionReadAt = now;
             }
             var findings = new List<OpsFinding>(
@@ -171,9 +172,27 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
             $"Honua {release.Version} is available. Read the release notes at {release.ReleaseNotes.AbsoluteUri}. An administrator must approve an upgrade; this notice does not install it."))];
     }
 
-    private async Task<IReadOnlyList<OpsFinding>> ReadAlertSubscriptionAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    // A topic the server may not read is unknown, not healthy: the source is unavailable and an earlier finding stays.
+    private async Task<OpsSelfCheckEvaluation> SampleAlertSubscriptionAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
-        var subscription = await source.ReadAlertSubscriptionAsync(cancellationToken).ConfigureAwait(false);
+        var read = false;
+        var (sample, succeeded) = await CollectAsync(new(async (time, token) =>
+        {
+            var subscription = await source.ReadAlertSubscriptionAsync(token).ConfigureAwait(false);
+            read = subscription is not null;
+            return AlertSubscriptionFindings(subscription, time);
+        }, AlertSubscriptionComponent, TimeSpan.FromMinutes(5)), now, cancellationToken).ConfigureAwait(false);
+        if (!succeeded || read)
+        {
+            return sample;
+        }
+        return new(_subscriptionSample.Findings, [EvidencePostureFactory.Unavailable(
+            "honua_ops_findings.self-check." + AlertSubscriptionComponent, EvidencePostureVocabulary.BackendKinds.InProcess,
+            AlertSubscriptionComponent, EvidencePostureVocabulary.ReasonCodes.SourceUnavailable)]);
+    }
+
+    private static IReadOnlyList<OpsFinding> AlertSubscriptionFindings(AlertSubscriptionHealth? subscription, DateTimeOffset now)
+    {
         if (subscription is null || subscription.Confirmed > 0)
         {
             return [];

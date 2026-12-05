@@ -350,6 +350,24 @@ public sealed class OpsSelfChecksTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
+    public async Task AlertSubscription_BecomesUnreadable_KeepsFindingAndReportsSourceUnavailable()
+    {
+        var source = new FakeSource { MonitorsAlertSubscription = true, AlertSubscription = new(1, 0) };
+        var clock = new TestClock();
+        using var checks = new OpsSelfChecks(clock, source);
+        Assert.Single(await checks.EvaluateAsync());
+
+        source.AlertSubscription = null;
+        clock.Advance(TimeSpan.FromMinutes(5));
+        var evaluation = await checks.EvaluateWithEvidenceAsync();
+
+        Assert.Equal(OpsSelfChecks.AlertSubscriptionRule, Assert.Single(evaluation.Findings).Rule);
+        var evidence = Assert.Single(evaluation.Sources, item => item.SourceId.EndsWith("alert-subscription", StringComparison.Ordinal));
+        Assert.Equal(EvidencePostureVocabulary.Completeness.Unavailable, evidence.Completeness);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
     public async Task AlertSubscription_NotMonitored_PublishesNoEvidenceSource()
     {
         var source = new FakeSource { AlertSubscription = new(1, 0) };
