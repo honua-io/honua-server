@@ -5,6 +5,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Infrastructure.Helpers;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Import.FileImport;
@@ -24,6 +25,13 @@ internal static partial class ImportEndpoints
             return null;
         }
 
+        // The preview owns its multipart limits: the file may be as large as an upload and is staged to disk, while
+        // ordinary form fields keep the upload reader's field cap.
+        context.Features.Set<IFormFeature>(new FormFeature(context.Request, new FormOptions
+        {
+            MultipartBodyLengthLimit = ResolveMaxImportBytes(context.RequestServices),
+            ValueLengthLimit = MultipartParsingHelpers.MaxFormFieldBytes
+        }));
         try
         {
             return await context.Request.ReadFormAsync(cancellationToken);

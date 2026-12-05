@@ -29,7 +29,7 @@ public sealed class ImportPayloadSizeTests
         ImportPayloadSize.Resolve("/api/v1/admin/import/upload", options)
             .Should().Be(options.Imports.MaxImportSize);
         ImportPayloadSize.Resolve("/api/v1/admin/import/preview", options)
-            .Should().Be(options.Imports.MaxPreviewSize);
+            .Should().Be(options.Imports.MaxImportSize, "a preview reads only the head of any file an upload accepts");
         ImportPayloadSize.Resolve("/api/v1/admin/features/0/applyEdits", options)
             .Should().Be(options.Edits.MaxPayloadSize);
     }

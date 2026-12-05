@@ -273,7 +273,7 @@ internal static partial class ImportEndpoints
         var securityOptions = context.RequestServices.GetRequiredService<IOptions<FileUploadSecurityOptions>>();
         var previewValidation = await FileUploadSecurity.ValidateFileAsync(
             file,
-            importService.Limits.MaxPreviewSizeBytes,
+            ResolveMaxImportBytes(context.RequestServices),
             securityOptions.Value.MaxSecurityScanSizeBytes,
             cancellationToken);
         if (!previewValidation.IsValid)

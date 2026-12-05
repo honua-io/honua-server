@@ -56,7 +56,10 @@ internal sealed partial class StreamingFileImportService
         var sourceSrid = inputs.Request.SourceSrid ?? inputs.DetectedSrid;
         if (sourceSrid.HasValue)
         {
-            return new SourceCrsResolution(sourceSrid, inputs.Warnings, string.Empty);
+            return new SourceCrsResolution(
+                sourceSrid,
+                DescribeStatedSourceSridMismatch(inputs) is { } mismatch ? [.. inputs.Warnings, mismatch] : inputs.Warnings,
+                string.Empty);
         }
 
         if (!CanDefaultUndeclaredCrs(inputs.Format))
@@ -68,6 +71,24 @@ internal sealed partial class StreamingFileImportService
         string[] warnings = undeclared.Warning is null ? inputs.Warnings : [.. inputs.Warnings, undeclared.Warning];
         return new SourceCrsResolution(undeclared.Srid, warnings, undeclared.RefusalMessage ?? DescribeMissingSourceCrs(inputs.Format, inputs.Shapefile));
     }
+
+    // A stated sourceSrid wins over the file's declaration, so a plausible wrong pick (a neighbouring State Plane
+    // zone) would store shifted geometry silently. For GeoJSON, GeoParquet, KML and GPX a detected WGS 84 can be
+    // the format's default rather than a declaration, so only another detected system counts as declared there.
+    private static string? DescribeStatedSourceSridMismatch(SourceCrsInputs inputs)
+        => inputs.Request.SourceSrid is { } stated
+            && inputs.DetectedSrid is { } declared
+            && stated != declared
+            && !(declared == WorldGeodeticSrid && HasWorldGeodeticDefault(inputs.Format))
+                ? FormattableString.Invariant(
+                    $"sourceSrid {stated} was used, but the file declares EPSG:{declared}. The coordinates were read as ")
+                    + FormattableString.Invariant(
+                        $"EPSG:{stated}; if the file's declaration is right, import again without sourceSrid or with sourceSrid {declared}.")
+                : null;
+
+    private static bool HasWorldGeodeticDefault(SupportedFileFormat format)
+        => format is SupportedFileFormat.GeoJson or SupportedFileFormat.GeoParquet
+            or SupportedFileFormat.Kml or SupportedFileFormat.Gpx;
 
     // Text and GML files often carry plain longitude/latitude without naming a CRS. Those default to WGS 84
     // with a warning; coordinates that cannot be degrees stay refused, because a projected CRS is never guessed.

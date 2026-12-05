@@ -4,9 +4,6 @@ namespace Honua.Core.Configuration;
 
 public class ImportSizeLimits
 {
-    [Range(1_048_576, 52_428_800)]
-    public long MaxPreviewSize { get; set; } = FileSizeConstants.TenMB;
-
     [Range(10_485_760, 524_288_000)]
     public long MaxSyncImportSize { get; set; } = FileSizeConstants.FiftyMB;
 
