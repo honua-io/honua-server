@@ -654,8 +654,14 @@ internal sealed partial class StudioAiProxyService
             var errorMessage = "Transcript provenance signing is unavailable.";
             try
             {
-                provenance = await _transcriptSigner.SignAsync(
-                    signingKey, new(request, providerName, providerReportedModel, transcriptEvents!), cancellationToken)
+                var input = new StudioAiTranscriptSigner.TranscriptInput
+                {
+                    Request = request,
+                    Provider = providerName,
+                    Model = providerReportedModel,
+                    Events = transcriptEvents!
+                };
+                provenance = await _transcriptSigner.SignAsync(signingKey, input, cancellationToken)
                     .ConfigureAwait(false);
             }
             catch (InvalidOperationException)

@@ -315,6 +315,11 @@ internal sealed class StudioAiTranscriptSigner(
 
     internal sealed record SigningKey(string KeyId, byte[] PublicKey);
 
-    internal sealed record TranscriptInput(
-        StudioAiChatRequest Request, string Provider, string Model, IReadOnlyList<StudioAiChatEvent> Events);
+    internal sealed class TranscriptInput
+    {
+        public required StudioAiChatRequest Request { get; init; }
+        public required string Provider { get; init; }
+        public required string Model { get; init; }
+        public required IReadOnlyList<StudioAiChatEvent> Events { get; init; }
+    }
 }

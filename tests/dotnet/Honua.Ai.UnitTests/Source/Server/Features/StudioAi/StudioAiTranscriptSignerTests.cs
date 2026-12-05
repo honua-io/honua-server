@@ -62,7 +62,7 @@ public sealed class StudioAiTranscriptSignerTests
         var key = await signer.ResolveKeyAsync(CancellationToken.None);
 
         key.Should().NotBeNull();
-        var signed = (await signer.SignAsync(key!, new(Request(), "provider-a", "model-v1", Events()), CancellationToken.None))!;
+        var signed = (await signer.SignAsync(key!, Transcript(Request(), Events()), CancellationToken.None))!;
         var canonical = Convert.FromBase64String(signed.CanonicalTranscript);
         using var envelope = JsonDocument.Parse(canonical);
         var root = envelope.RootElement;
@@ -175,7 +175,7 @@ public sealed class StudioAiTranscriptSignerTests
         };
 
         var sign = () => CreateSigner(provider)
-            .SignAsync(key, new(Request(), "provider-a", "model-v1", events), CancellationToken.None);
+            .SignAsync(key, Transcript(Request(), events), CancellationToken.None);
 
         (await sign.Should().ThrowAsync<InvalidOperationException>())
             .WithMessage("*does not match the certified candidate*");
@@ -202,7 +202,7 @@ public sealed class StudioAiTranscriptSignerTests
         };
 
         var sign = () => CreateSigner(provider)
-            .SignAsync(key, new(request, "provider-a", "model-v1", Events()), CancellationToken.None);
+            .SignAsync(key, Transcript(request, Events()), CancellationToken.None);
 
         (await sign.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*requesting actor*");
     }
@@ -215,7 +215,7 @@ public sealed class StudioAiTranscriptSignerTests
         var raw = "{ \"messages\" : [ { \"content\" : \"caf\\u00e9\", \"role\" : \"user\" } ], \"certification\" : { \"runNonce\" : \"run-nonce-unique\", \"releaseId\" : \"release-9\", \"endpointIdentity\" : \"honua.example/api/v1/studio/ai/chat\", \"candidateId\" : \"candidate-7\", \"actionId\" : \"compose-map\" } }";
         var request = WithAcceptedJson(System.Text.Encoding.UTF8.GetBytes(raw));
 
-        var signed = (await signer.SignAsync(key!, new(request, "provider-a", "model-v1", Events()), CancellationToken.None))!;
+        var signed = (await signer.SignAsync(key!, Transcript(request, Events()), CancellationToken.None))!;
         using var envelope = JsonDocument.Parse(Convert.FromBase64String(signed.CanonicalTranscript));
         var signedRequest = envelope.RootElement.GetProperty("request").GetBytesFromBase64();
 
@@ -267,6 +267,16 @@ public sealed class StudioAiTranscriptSignerTests
 
     private static StudioAiTranscriptSigner CreateSigner(IManagedMlDsaSigningKey? provider)
         => new(Options.Create(Configuration()), TimeProvider.System, provider);
+
+    private static StudioAiTranscriptSigner.TranscriptInput Transcript(
+        StudioAiChatRequest request, IReadOnlyList<StudioAiChatEvent> events)
+        => new()
+        {
+            Request = request,
+            Provider = "provider-a",
+            Model = "model-v1",
+            Events = events
+        };
 
     private static StudioAiProxyConfiguration Configuration() => new()
     {
