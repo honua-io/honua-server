@@ -101,12 +101,11 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
         }
 
         var layerFields = SchemaFieldsByName(layerResult.Resource);
+        var storedFields = (await fieldConfigurationStore.GetFieldConfigurationsAsync(storageLayerId, cancellationToken)
+                .ConfigureAwait(false))
+            .ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
         var updates = request.Fields
-            .Select(field => new LayerFieldConfigurationUpdate(
-                field.Name.Trim(),
-                NormalizeAlias(field.Alias),
-                LayerFieldDomainRules.Normalize(layerFields[field.Name.Trim()], field.Domain),
-                field.Hidden))
+            .Select(field => ToFieldUpdate(field, layerFields[field.Name.Trim()], storedFields.GetValueOrDefault(field.Name.Trim())))
             .ToArray();
 
         var applied = await ApplyUpdatedFieldConfigurationsAsync(
@@ -132,6 +131,16 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
             ApiResponse<LayerFieldConfigurationResponse>.CreateSuccess(response),
             LayerFieldConfigurationJsonContext.Default.ApiResponseLayerFieldConfigurationResponse);
     }
+
+    private static LayerFieldConfigurationUpdate ToFieldUpdate(
+        LayerFieldConfigurationUpdateItem field,
+        MetadataV2Field layerField,
+        LayerFieldConfiguration? stored)
+        => new(
+            field.Name.Trim(),
+            field.AliasSpecified ? NormalizeAlias(field.Alias) : stored is null ? layerField.Alias : stored.Alias,
+            field.DomainSpecified ? LayerFieldDomainRules.Normalize(layerField, field.Domain) : stored is null ? layerField.Domain : stored.Domain,
+            field.Hidden);
 
     private static Dictionary<string, MetadataV2Field> SchemaFieldsByName(MetadataV2Object resource)
         => resource.SchemaFields.ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);

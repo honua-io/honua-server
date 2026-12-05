@@ -84,9 +84,9 @@ internal sealed record DiscoveryMetadataTarget(
     private static MetadataV2ObjectMetadata ApplyFields(MetadataV2ObjectMetadata metadata,
         DiscoveryMetadataUpdateRequest request) => metadata with
         {
-            Title = request.Title,
-            Description = request.Description,
-            Keywords = request.Keywords,
+            Title = request.TitleSpecified ? request.Title : metadata.Title,
+            Description = request.DescriptionSpecified ? request.Description : metadata.Description,
+            Keywords = request.KeywordsSpecified ? request.Keywords ?? [] : metadata.Keywords,
             License = request.License is null ? metadata.License : NormalizeLicense(request.License),
             Attribution = request.Attribution is null ? metadata.Attribution : NormalizeText(request.Attribution),
             Publisher = request.Publisher is null ? metadata.Publisher : NormalizeText(request.Publisher),
