@@ -459,7 +459,7 @@ internal sealed partial class StreamingGeoJsonReader
                     if (isCollectingFeature)
                     {
                         var featureEnd = (int)reader.BytesConsumed;
-                        Feature? feature;
+                        IFeature? feature;
                         if (featureBuffer != null)
                         {
                             BufferFeatureBytes(featureEnd);
@@ -680,7 +680,7 @@ internal sealed partial class StreamingGeoJsonReader
 
     }
 
-    private Feature? ParseFeature(ReadOnlyMemory<byte> featureJson)
+    private IFeature? ParseFeature(ReadOnlyMemory<byte> featureJson)
     {
         try
         {
