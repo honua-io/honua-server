@@ -26360,6 +26360,191 @@
           }
         }
       }
+    },
+    "/metadata/layers/{storageLayerId}/sync-schema": {
+      "post": {
+        "tags": [
+          "Metadata"
+        ],
+        "summary": "Sync Layer Schema With Its Source Table",
+        "description": "Refreshes a layer read from a table on a registered connection: published fields the table no longer has are removed, retyped and added columns are followed, and the feature snapshot is rebuilt, in the same refresh as the connection's feature refresh. Returns the added, removed and updated field names and the resulting field configuration.",
+        "operationId": "syncAdminLayerSchema",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AdminAuthoringLayerId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Schema sync summary and refreshed field configuration.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/metadata/layers/{storageLayerId}/foreign-keys": {
+      "get": {
+        "tags": [
+          "Metadata"
+        ],
+        "summary": "List Layer Foreign Key Candidates",
+        "description": "Lists the single-column foreign keys declared on the layer's PostgreSQL table, in both directions, with the visible published layer for each related table and a suggested relationship. Read-only.",
+        "operationId": "getAdminLayerForeignKeys",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AdminAuthoringLayerId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Foreign key relationship candidates for the layer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "description": "The layer's database could not be read."
+          }
+        }
+      }
+    },
+    "/security/cors": {
+      "get": {
+        "tags": [
+          "Security"
+        ],
+        "summary": "Get Cross-Origin Settings",
+        "description": "Returns the cross-origin settings in force: the origins saved at runtime, or the configured ones until an administrator saves origins. Platform administrators only.",
+        "operationId": "getRuntimeCorsSettings",
+        "responses": {
+          "200": {
+            "description": "Effective runtime CORS settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Security"
+        ],
+        "summary": "Update Cross-Origin Settings",
+        "description": "Replaces the configured production cross-origin settings on every server task without a restart. Origins follow the configured rules: explicit origins, and subdomain wildcards only when credentials are not allowed; any other origin is refused. Platform administrators only; every change is audited.",
+        "operationId": "updateRuntimeCorsSettings",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "allowedOrigins"
+                ],
+                "properties": {
+                  "allowedOrigins": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "allowCredentials": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "preflightMaxAgeMinutes": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0,
+                    "maximum": 1440,
+                    "default": 10
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated runtime CORS settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
     }
   },
   "components": {

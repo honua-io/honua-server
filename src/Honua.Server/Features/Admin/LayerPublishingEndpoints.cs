@@ -584,87 +584,83 @@ internal static class LayerPublishingEndpoints
         }
     }
 
-    private static async Task<IResult>
-        HandleRefreshLayerFeatures(
-            string id,
-            int storageLayerId,
-            [FromServices] ISecureConnectionResolver resolver,
-            [FromServices] ILayerPublishingService publishingService,
-            [FromServices] IDatabaseMigrationRunner migrationRunner,
-            HttpContext context,
-            [FromServices] ILogger<LayerPublishingEndpointsLog> logger)
+    private static Task<IResult> HandleRefreshLayerFeatures(string id, int storageLayerId, HttpContext context)
+        => RefreshLayerFeaturesAsync(new LayerFeatureRefreshTarget(id, storageLayerId), context, RefreshedLayerResultAsync);
+
+    // The one path that brings a source-backed layer's fields, catalog graph and feature snapshot back in line
+    // with its table; schema sync answers with its own body through the same refresh.
+    internal static async Task<IResult> RefreshLayerFeaturesAsync(
+        LayerFeatureRefreshTarget target,
+        HttpContext context,
+        Func<HttpContext, MaterializedFeatureRefreshResult, Task<IResult>> respond)
     {
         var gate = context.RequestServices.GetRequiredService<OperatorApprovalGate>();
         var approvalResult = gate.EvaluateApproval(
             context, OperatorResourceType.Catalog, OperatorOperation.Publish);
         if (approvalResult != null) return approvalResult;
 
+        var logger = context.RequestServices.GetRequiredService<ILogger<LayerPublishingEndpointsLog>>();
         try
         {
-            var connectionId = await ResolveConnectionIdAsync(id, context).ConfigureAwait(false);
-            var connectionString = await resolver.ResolveConnectionStringAsync(connectionId, context.RequestAborted);
-            var migrationResult = await migrationRunner.RunMigrationsAsync(
-                connectionString,
-                typeof(Program).Assembly,
-                context.RequestAborted);
+            var result = await RefreshTargetAsync(target, context, logger).ConfigureAwait(false);
+            return result.Problem ?? await respond(context, result.Refreshed!).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (MapRefreshFailure(ex, logger) is { } problem)
+        {
+            return problem;
+        }
+    }
 
-            if (!migrationResult.Successful)
-            {
-                LayerPublishingLog.LayerFeatureRefreshMigrationFailed(
-                    logger,
-                    migrationResult.ErrorMessage,
-                    migrationResult.Error);
-                return TypedResults.BadRequest(ApiResponse<object>.Failure(LayerCatalogMigrationFailure.Describe(migrationResult)));
-            }
+    private static async Task<LayerFeatureRefreshOutcome> RefreshTargetAsync(
+        LayerFeatureRefreshTarget target, HttpContext context, ILogger<LayerPublishingEndpointsLog> logger)
+    {
+        var connectionId = await ResolveConnectionIdAsync(target.ConnectionKey, context).ConfigureAwait(false);
+        var connectionString = await context.RequestServices.GetRequiredService<ISecureConnectionResolver>()
+            .ResolveConnectionStringAsync(connectionId, context.RequestAborted).ConfigureAwait(false);
+        var migrationResult = await context.RequestServices.GetRequiredService<IDatabaseMigrationRunner>()
+            .RunMigrationsAsync(connectionString, typeof(Program).Assembly, context.RequestAborted).ConfigureAwait(false);
+        if (!migrationResult.Successful)
+        {
+            LayerPublishingLog.LayerFeatureRefreshMigrationFailed(logger, migrationResult.ErrorMessage, migrationResult.Error);
+            return new(Problem: TypedResults.BadRequest(ApiResponse<object>.Failure(LayerCatalogMigrationFailure.Describe(migrationResult))));
+        }
 
-            var result = await publishingService.RefreshMaterializedFeaturesAsync(
-                connectionString,
-                storageLayerId,
-                connectionId,
-                context.RequestAborted);
+        var result = await context.RequestServices.GetRequiredService<ILayerPublishingService>()
+            .RefreshMaterializedFeaturesAsync(connectionString, target.StorageLayerId, connectionId, context.RequestAborted)
+            .ConfigureAwait(false);
+        return result == null
+            ? new(Problem: TypedResults.NotFound(ApiResponse<object>.Failure("Published layer not found.")))
+            : new(Refreshed: result);
+    }
 
-            if (result == null)
-            {
-                return TypedResults.NotFound(ApiResponse<object>.Failure("Published layer not found."));
-            }
-
-            return await RefreshedLayerResultAsync(context, result).ConfigureAwait(false);
-        }
-        catch (LayerPublishingException ex) when (ex.ErrorKind == LayerPublishingErrorKind.NotFound)
+    private static IResult? MapRefreshFailure(Exception exception, ILogger<LayerPublishingEndpointsLog> logger)
+    {
+        switch (exception)
         {
-            LayerPublishingLog.LayerFeatureRefreshNotFound(logger, ex);
-            return TypedResults.NotFound(ApiResponse<object>.Failure(GetSafeLayerPublishingMessage(ex)));
-        }
-        catch (LayerPublishingException ex)
-        {
-            LayerPublishingLog.LayerFeatureRefreshFailed(logger, ex);
-            return TypedResults.BadRequest(ApiResponse<object>.Failure(GetSafeLayerPublishingMessage(ex)));
-        }
-        catch (ArgumentException ex)
-        {
-            LayerPublishingLog.LayerFeatureRefreshInvalidRequest(logger, ex);
-            return TypedResults.BadRequest(ApiResponse<object>.Failure("Invalid request parameters."));
-        }
-        catch (ResourceNotFoundException ex)
-        {
-            LayerPublishingLog.LayerFeatureRefreshConnectionNotFound(logger, ex);
-            return TypedResults.NotFound(ApiResponse<object>.Failure("The requested resource was not found."));
-        }
-        catch (MetadataV2GraphConcurrencyException ex)
-        {
-            return CatalogConcurrencyConflict(logger, LayerPublishingLog.LayerFeatureRefreshInvalidOperation, ex);
-        }
-        catch (InvalidOperationException ex)
-        {
-            LayerPublishingLog.LayerFeatureRefreshInvalidOperation(logger, ex);
-            return TypedResults.Problem(
-                title: "Layer feature refresh failed",
-                detail: "An internal error occurred while refreshing layer features.",
-                statusCode: StatusCodes.Status500InternalServerError);
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return TypedResults.Forbid();
+            case LayerPublishingException { ErrorKind: LayerPublishingErrorKind.NotFound } notFound:
+                LayerPublishingLog.LayerFeatureRefreshNotFound(logger, notFound);
+                return TypedResults.NotFound(ApiResponse<object>.Failure(GetSafeLayerPublishingMessage(notFound)));
+            case LayerPublishingException failed:
+                LayerPublishingLog.LayerFeatureRefreshFailed(logger, failed);
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(GetSafeLayerPublishingMessage(failed)));
+            case ArgumentException invalid:
+                LayerPublishingLog.LayerFeatureRefreshInvalidRequest(logger, invalid);
+                return TypedResults.BadRequest(ApiResponse<object>.Failure("Invalid request parameters."));
+            case ResourceNotFoundException missing:
+                LayerPublishingLog.LayerFeatureRefreshConnectionNotFound(logger, missing);
+                return TypedResults.NotFound(ApiResponse<object>.Failure("The requested resource was not found."));
+            case MetadataV2GraphConcurrencyException conflict:
+                return CatalogConcurrencyConflict(logger, LayerPublishingLog.LayerFeatureRefreshInvalidOperation, conflict);
+            case InvalidOperationException invalidOperation:
+                LayerPublishingLog.LayerFeatureRefreshInvalidOperation(logger, invalidOperation);
+                return TypedResults.Problem(
+                    title: "Layer feature refresh failed",
+                    detail: "An internal error occurred while refreshing layer features.",
+                    statusCode: StatusCodes.Status500InternalServerError);
+            case UnauthorizedAccessException:
+                return TypedResults.Forbid();
+            default:
+                return null;
         }
     }
 
@@ -672,14 +668,18 @@ internal static class LayerPublishingEndpoints
     // log the failing reads wrote it to.
     private static async Task<IResult> RefreshedLayerResultAsync(HttpContext context, MaterializedFeatureRefreshResult result)
     {
+        await ClearRecordedSourceChangeAsync(context, result).ConfigureAwait(false);
+        return Results.Json(
+            ApiResponse<MaterializedFeatureRefreshResult>.CreateSuccess(result),
+            LayerPublishingJsonContext.Default.ApiResponseMaterializedFeatureRefreshResult);
+    }
+
+    internal static async Task ClearRecordedSourceChangeAsync(HttpContext context, MaterializedFeatureRefreshResult result)
+    {
         if (context.RequestServices.GetService<ILayerSourceChangeLog>() is { } sourceChanges)
         {
             await sourceChanges.ClearAsync(result.StorageLayerId, context.RequestAborted).ConfigureAwait(false);
         }
-
-        return Results.Json(
-            ApiResponse<MaterializedFeatureRefreshResult>.CreateSuccess(result),
-            LayerPublishingJsonContext.Default.ApiResponseMaterializedFeatureRefreshResult);
     }
 
     private static async Task<Results<Ok<ApiResponse<PublishedLayerSummary>>, NotFound<ApiResponse<object>>, BadRequest<ApiResponse<object>>, Conflict<ApiResponse<object>>, ProblemHttpResult, ForbidHttpResult>>
@@ -939,3 +939,7 @@ internal static class LayerPublishingEndpoints
                message.Contains("password", StringComparison.OrdinalIgnoreCase);
     }
 }
+
+internal sealed record LayerFeatureRefreshTarget(string ConnectionKey, int StorageLayerId);
+
+internal sealed record LayerFeatureRefreshOutcome(MaterializedFeatureRefreshResult? Refreshed = null, IResult? Problem = null);

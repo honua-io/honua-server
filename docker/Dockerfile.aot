@@ -13,13 +13,13 @@
 # they cannot load. On Alpine every f=parquet request returned the typed 501, and gcompat +
 # libatomic loaded the library but segfaulted the server on the first request. The SDK digest
 # and the full-profile runtime-deps digest match docker/Dockerfile.lambda.aot.
-ARG DOTNET_SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0.100-resolute@sha256:65f3c7c6a25a239ab3e6719f2896147e7b68242ff2d8818dd70498bde6ef8bea
+ARG DOTNET_SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0.100-resolute@sha256:df45bb838cf806ad4436aac1bf2246187824dd6b87c7c6d08b35238a33a57112
 # The default (postgis) image is published with invariant globalization, so it uses the plain
 # chiseled base without ICU (about 41 MB less); stage-runtime.sh adds tzdata because IANA time
 # zone IDs still need it. ICU is only needed by SQL Server and Oracle, which only the full
 # profile can contain, so the full profile keeps chiseled-extra.
-ARG DOTNET_RUNTIME_DEPS_IMAGE=mcr.microsoft.com/dotnet/runtime-deps:11.0.0-resolute-chiseled@sha256:24534e1f18024d3f8026061537fa21ba424f46cc0cdab4297c5528937b1ae960
-ARG DOTNET_RUNTIME_DEPS_FULL_IMAGE=mcr.microsoft.com/dotnet/runtime-deps:11.0.0-resolute-chiseled-extra@sha256:661d3e8cfdab9503453095a5b53b17f63402400266c0e0f6f2d1b1192e6da5c9
+ARG DOTNET_RUNTIME_DEPS_IMAGE=mcr.microsoft.com/dotnet/runtime-deps:11.0.0-resolute-chiseled@sha256:6f6dde9333aee4931d59d4aae8638151764dca2ca919962b05b291ec44e39cce
+ARG DOTNET_RUNTIME_DEPS_FULL_IMAGE=mcr.microsoft.com/dotnet/runtime-deps:11.0.0-resolute-chiseled-extra@sha256:511cb28cc66a44f7dcc6a12e9d49e6d4373f9a6ad29720074d4ab2be06a693ed
 
 ARG HONUA_STORE_PROFILE=postgis
 

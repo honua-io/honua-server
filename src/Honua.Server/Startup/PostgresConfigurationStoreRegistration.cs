@@ -3,9 +3,10 @@
 
 using Honua.ControlPlane;
 using Honua.ControlPlane.Security;
+using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Identity.Abstractions;
-using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.RateLimiting.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Authentication.ClientCertificates;
@@ -50,6 +51,10 @@ internal static class PostgresConfigurationStoreRegistration
         services.RemoveAll<IRateLimitPolicyStore>();
         services.AddSingleton<IRateLimitPolicyStore>(provider => HasDatabase(provider)
             ? provider.GetRequiredService<PostgresRateLimitPolicyStore>() : new InMemoryRateLimitPolicyStore());
+        services.TryAddSingleton<PostgresRuntimeCorsSettingsStore>();
+        services.RemoveAll<IRuntimeCorsSettingsStore>();
+        services.AddSingleton<IRuntimeCorsSettingsStore>(provider => HasDatabase(provider)
+            ? provider.GetRequiredService<PostgresRuntimeCorsSettingsStore>() : new InMemoryRuntimeCorsSettingsStore());
         services.RemoveAll<IClientCertificateTrustStore>();
         services.AddSingleton<IClientCertificateTrustStore>(provider => HasDatabase(provider)
             ? provider.GetRequiredService<PostgresClientCertificateTrustStore>()
