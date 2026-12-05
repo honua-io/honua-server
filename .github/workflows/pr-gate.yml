@@ -1321,6 +1321,19 @@ jobs:
           scripts/ci/validate-ci-router.sh
           bash scripts/ci/validate-single-merge-authority.sh
 
+      # Dependency bumps, including Dependabot's, do not regenerate the notices themselves.
+      - name: Classify package-reference diff
+        id: packages
+        if: env.REVIEW_FIRST_MODE != 'enforce' || github.run_attempt > 1
+        run: |
+          if git diff --name-only HEAD^1 HEAD | grep -qE '(^|/)(Directory\.Packages\.props|[^/]+\.csproj|packages\.lock\.json)$|^(scripts/ci/generate-third-party-notices\.py|THIRD-PARTY-NOTICES\.md)$'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Require current third-party notices
+        if: (env.REVIEW_FIRST_MODE != 'enforce' || github.run_attempt > 1) && steps.packages.outputs.changed == 'true'
+        run: python3 scripts/ci/generate-third-party-notices.py --check
+
   required:
     # Keep the exact branch-protection context stable while both independent
     # verification paths fail closed into it. A draft run reports its light
