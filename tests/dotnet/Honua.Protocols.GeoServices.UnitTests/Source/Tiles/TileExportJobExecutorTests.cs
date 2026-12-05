@@ -120,6 +120,44 @@ public sealed class TileExportJobExecutorTests
 
     [UnitTest]
     [Operation(Operations.Export)]
+    public async Task ExecuteAsync_MapReadingLiveSourceTable_RendersForEachJob()
+    {
+        var plan = CreatePlan();
+        var storage = Substitute.For<ICloudFileStorage>();
+        storage.GetMetadataAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => StoredFile(call.Arg<string>(), plan, DateTimeOffset.UtcNow.AddHours(2)));
+        storage.UploadAsync(Arg.Any<FileUploadRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => UploadResult.CreateSuccess(StoredFile(
+                call.Arg<FileUploadRequest>().ObjectKeyOverride!, plan, DateTimeOffset.UtcNow.AddHours(2))));
+        var producer = Substitute.For<ITileExportPackageProducer>();
+        producer.CanProduce(Arg.Any<TileExportJobPlan>()).Returns(true);
+        producer.ProduceAsync(Arg.Any<TileExportJobPlan>(), Arg.Any<Stream>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<Stream>().WriteAsync(new byte[] { 1 }).AsTask());
+        var fence = Substitute.For<ITileExportSourceFence>();
+        fence.SourceKind.Returns(TileExportSourceKind.Map);
+        fence.IsAvailableAsync(Arg.Any<TileExportJobPlan>(), Arg.Any<CancellationToken>()).Returns(true);
+        fence.ReadsLiveSourceAsync(Arg.Any<TileExportJobPlan>(), Arg.Any<CancellationToken>()).Returns(true);
+        var policies = Substitute.For<IRlsPolicyStore>();
+        policies.ListPoliciesAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<IReadOnlyList<RlsPolicy>>([]));
+        var masks = Substitute.For<IFieldMaskPolicyStore>();
+        masks.ListPoliciesAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<IReadOnlyList<FieldMaskPolicy>>([]));
+        await using var services = new ServiceCollection().AddLogging().AddSingleton(TimeProvider.System)
+            .AddSingleton(storage).AddSingleton(producer).AddSingleton(fence)
+            .AddSingleton(policies).AddSingleton(masks).AddSingleton<TileExportJobExecutor>()
+            .BuildServiceProvider();
+        var executor = services.GetRequiredService<TileExportJobExecutor>();
+
+        var first = await executor.ExecuteAsync(JobFor(plan, "export-source-a"), new RecordingContext("export-source-a"), default);
+        var second = await executor.ExecuteAsync(JobFor(plan, "export-source-b"), new RecordingContext("export-source-b"), default);
+
+        first.Status.Should().Be(ExecutionJobStatus.Succeeded);
+        second.Status.Should().Be(ExecutionJobStatus.Succeeded);
+        await producer.Received(2).ProduceAsync(Arg.Any<TileExportJobPlan>(), Arg.Any<Stream>(), Arg.Any<CancellationToken>());
+        await storage.DidNotReceiveWithAnyArgs().GetMetadataAsync(default!, default);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
     public void BuildAndTryParse_RoundTripsValidatedPlanWithStableIdentity()
     {
         var plan = CreatePlan();

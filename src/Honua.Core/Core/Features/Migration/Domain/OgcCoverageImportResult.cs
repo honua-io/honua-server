@@ -49,4 +49,18 @@ public sealed record OgcCoverageImportRecord
     public string[] Warnings { get; init; } = [];
 
     public string? ErrorMessage { get; init; }
+
+    // Why a failed coverage failed; one of OgcCoverageFailureKinds.
+    public string? FailureKind { get; init; }
+}
+
+public static class OgcCoverageFailureKinds
+{
+    public const string SourceUnavailable = "source_unavailable";
+
+    public const string SourceTimeout = "source_timeout";
+
+    public const string Data = "data";
+
+    public static bool IsSource(string? failureKind) => failureKind is SourceUnavailable or SourceTimeout;
 }

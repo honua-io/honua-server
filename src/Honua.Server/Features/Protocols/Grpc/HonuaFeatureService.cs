@@ -907,6 +907,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         var query = GrpcConversionHelpers.ToFeatureQuery(request) with
         {
             SqlFilter = whereFilter,
+            JsonFields = FeatureQuery.JsonFieldsOf(layer.Resource.SchemaFields),
             SpatialReferenceSrid = layer.SpatialReference.ToSrid(),
             Offset = pagination.Offset,
             // Streaming pages the full result set itself, and ids-only responses carry no

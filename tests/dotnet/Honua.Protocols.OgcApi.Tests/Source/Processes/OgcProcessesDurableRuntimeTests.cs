@@ -125,6 +125,7 @@ public sealed class OgcProcessesDurableRuntimeTests
             var status = doc.RootElement.GetProperty("status").GetString();
             if (status == "successful")
             {
+                response.Headers.GetValues("Honua-Job-Store").Should().Equal("postgresql");
                 return JsonDocument.Parse(body);
             }
 

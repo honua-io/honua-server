@@ -165,9 +165,10 @@ public static class HonuaTelemetry
         PerformanceMetrics.ApplicationErrors.Add(1, appErrorTags);
     }
 
+    // Every serving request counts toward the exported request volume, the denominator of the error-rate alerts.
     public static void RecordServingRequest(string protocol, string? operation, int statusCode, double durationMs)
     {
-        if (string.IsNullOrWhiteSpace(protocol) || durationMs < 0)
+        if (!IsServingSample(protocol, durationMs))
         {
             return;
         }
@@ -179,12 +180,21 @@ public static class HonuaTelemetry
             { "status_class", ClassifyStatus(statusCode) },
         };
         ServingRequestDuration.Record(durationMs, tags);
-
-        // Also feed the in-process rolling-window aggregation that backs the admin
-        // ops-health snapshot (per-protocol p50/p95/p99 + error rate). Allocation-free
-        // hot path after the first sample per protocol; see ServingLatencyAggregator.
-        _servingLatency.Record(protocol, durationMs, statusCode);
     }
+
+    // Feeds the in-process rolling-window aggregation that backs the admin ops-health snapshot and judges serving
+    // latency (per-protocol p50/p95/p99 + error rate). Allocation-free hot path after the first sample per
+    // protocol; see ServingLatencyAggregator.
+    public static void RecordServingLatencySample(string protocol, int statusCode, double durationMs)
+    {
+        if (IsServingSample(protocol, durationMs))
+        {
+            _servingLatency.Record(protocol, durationMs, statusCode);
+        }
+    }
+
+    private static bool IsServingSample(string protocol, double durationMs)
+        => !string.IsNullOrWhiteSpace(protocol) && durationMs >= 0;
 
     private static string ClassifyStatus(int statusCode) => statusCode switch
     {

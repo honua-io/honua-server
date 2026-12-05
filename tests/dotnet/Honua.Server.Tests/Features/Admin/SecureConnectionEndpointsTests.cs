@@ -1306,7 +1306,7 @@ public partial class SecureConnectionEndpointsTests : IClassFixture<SecureConnec
         private readonly Exception _exception = exception;
         private readonly string _failureTrigger = failureTrigger;
 
-        public Task<byte[]> EncryptConnectionStringAsync(string connectionString)
+        public Task<byte[]> EncryptConnectionStringAsync(Guid connectionId, string connectionString)
         {
             if (connectionString.Contains(_failureTrigger, StringComparison.Ordinal))
             {
@@ -1318,7 +1318,7 @@ public partial class SecureConnectionEndpointsTests : IClassFixture<SecureConnec
             return Task.FromResult(Encoding.UTF8.GetBytes("test-encrypted-payload"));
         }
 
-        public Task<string> DecryptConnectionStringAsync(byte[] encryptedData, int keyVersion)
+        public Task<string> DecryptConnectionStringAsync(Guid connectionId, byte[] encryptedData, int keyVersion)
             => Task.FromException<string>(new NotSupportedException());
 
         public Task<int> GetCurrentKeyVersionAsync()

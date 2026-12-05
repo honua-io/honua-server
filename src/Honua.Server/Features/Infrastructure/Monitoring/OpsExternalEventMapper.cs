@@ -78,7 +78,8 @@ internal static class OpsExternalEventMapper
                 IncidentId: f.Rule == "watchdog-incident" ? f.Subject.OperationId : null))
             .Select(g => g.OrderByDescending(f => f.DetectedAt)
                 .ThenByDescending(OpsWatchdogEventMapper.StageOrder)
-                .ThenByDescending(f => f.Severity).ThenBy(f => f.Id, StringComparer.Ordinal).First()));
+                .ThenByDescending(f => f.Severity).ThenBy(f => f.Id, StringComparer.Ordinal).First())
+            .Where(latest => !ResolvedStateRules.Contains(latest.Rule)));
         var crashes = findings.Where(f => f.Rule is "ecs-task-stopped" or "ecs-task-oom")
             .Where(f => f.DetectedAt >= now - TimeSpan.FromMinutes(15) && f.DetectedAt <= now)
             .Where(f => !string.IsNullOrWhiteSpace(f.Subject.OperationId))
@@ -101,6 +102,15 @@ internal static class OpsExternalEventMapper
 
         return findings;
     }
+
+    // A resource whose latest state is one of these is healthy: the event closes that resource's
+    // earlier finding and stays in the event history, but is never itself an open finding.
+    private static readonly HashSet<string> ResolvedStateRules = new(StringComparer.Ordinal)
+    {
+        "cloudwatch-alarm-recovered",
+        "ecs-deployment-completed",
+        "ecs-deployment-rollback-completed",
+    };
 
     private static string? StateFamily(OpsFinding finding) => finding.Rule switch
     {

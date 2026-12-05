@@ -25,6 +25,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Middleware;
+using Honua.Infrastructure.Monitoring;
 using Honua.Server.Features.Admin.Services;
 using Honua.ServiceDefaults;
 using Honua.TestKit;
@@ -69,6 +70,7 @@ public sealed class AuditTelemetryCoverageTests
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Test" });
         builder.WebHost.UseTestServer();
+        builder.Services.Configure<OpsFindingsOptions>(options => options.ServingLatencyWarmUpMinutes = 0);
         await using var app = builder.Build();
         app.UseMiddleware<CorrelationIdMiddleware>();
         app.MapMethods("/mcp", [method], (HttpContext context) =>
@@ -442,6 +444,7 @@ public sealed class AuditTelemetryCoverageTests
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Test" });
         builder.WebHost.UseTestServer();
         builder.Services.AddGrpc();
+        builder.Services.Configure<OpsFindingsOptions>(options => options.ServingLatencyWarmUpMinutes = 0);
         var app = builder.Build();
         app.UseMiddleware<CorrelationIdMiddleware>();
         app.UseGrpcWeb(new GrpcWebOptions { DefaultEnabled = true });

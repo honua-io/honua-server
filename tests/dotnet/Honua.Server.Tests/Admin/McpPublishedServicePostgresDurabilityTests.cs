@@ -200,17 +200,19 @@ public sealed partial class McpPublishedServicePostgresDurabilityTests : IAsyncL
         };
         await using var scope = _fixture.Services.CreateAsyncScope();
         var encryption = scope.ServiceProvider.GetRequiredService<IConnectionEncryptionService>();
+        var connectionId = Guid.NewGuid();
         var connection = DataConnection.CreateWithEncryptedCredentials(
             name: _serviceName,
             host: builder.Host!,
             port: builder.Port,
             databaseName: builder.Database!,
             username: builder.Username!,
-            encryptedConnectionString: await encryption.EncryptConnectionStringAsync(builder.ConnectionString),
+            encryptedConnectionString: await encryption.EncryptConnectionStringAsync(connectionId, builder.ConnectionString),
             encryptionKeyVersion: await encryption.GetCurrentKeyVersionAsync(),
             createdBy: nameof(McpPublishedServicePostgresDurabilityTests),
             sslRequired: builder.SslMode is Npgsql.SslMode.Require or Npgsql.SslMode.VerifyCA or Npgsql.SslMode.VerifyFull,
             sslMode: Enum.Parse<CoreSslMode>(builder.SslMode.ToString(), true));
+        connection.ConnectionId = connectionId;
         var created = await scope.ServiceProvider.GetRequiredService<ISecureConnectionRegistry>()
             .CreateConnectionAsync(connection);
         _connectionId = created.ConnectionId;

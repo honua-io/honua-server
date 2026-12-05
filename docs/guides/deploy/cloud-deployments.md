@@ -7,7 +7,7 @@ description: "You'll pick a 2026.1 deployment pattern for Honua — ECS Fargate 
 
 You'll pick a 2026.1 deployment pattern for Honua — ECS Fargate (ARM64 / Graviton primary) is the certified 2026.1 production target, Compose is for local evaluation, Lambda and Kubernetes are Preview, Azure is not offered — and know which image, configuration, and rollout mechanism each one uses.
 
-**Prerequisites:** A PostGIS database (for example Amazon RDS for PostgreSQL), the required env vars from [Configure Honua Server](configuration.md) (`ConnectionStrings__DefaultConnection`, `HONUA_ADMIN_PASSWORD`, `Security__ConnectionEncryption__MasterKey`, `Cors__AllowedOrigins__0`), and TLS terminated at the edge (ALB or API Gateway) — Honua does not terminate TLS.
+**Prerequisites:** A PostGIS database (for example Amazon RDS for PostgreSQL), the required env vars from [Configure Honua Server](configuration.md) (`ConnectionStrings__DefaultConnection`, `HONUA_ADMIN_PASSWORD`, `Cors__AllowedOrigins__0`), [managed wrapping keys](configuration.md#managed-wrapping-keys), and TLS terminated at the edge (ALB or API Gateway).
 
 **Customers install the certified target with the AWS Launch Stack** (see
 [Launch Stack (AWS)](#launch-stack-aws) below). The Terraform modules in the public
@@ -100,7 +100,7 @@ promotion moves. The exact digest is in the release's `customer-install-manifest
 ## Pattern by team size
 
 - **Dev/test (1–5 people)**: single host with [Docker Compose](docker-compose.md); no HA, local volumes.
-- **Production, single region (5–50)**: managed Postgres with backups for data and durable control-plane state, ECS/Fargate, edge TLS and rate limiting. Configure the shared operation key ring described below.
+- **Production, single region (5–50)**: managed Postgres with backups for data and durable control-plane state, ECS/Fargate, edge TLS and rate limiting. Configure the [managed wrapping keys](configuration.md#managed-wrapping-keys).
 - **Enterprise (50+)**: multi-region or active/standby, database replication and failover, global load balancing/WAF, centralized logging and alerting. Honua replicas stay stateless in every tier — scale-out is adding replicas.
 
 ## Serve Honua on your own domain
@@ -142,7 +142,7 @@ manifests so `ARM64` (primary) and `X86_64` deployments run the same immutable d
 - Keep the default .NET 11 container GC settings (Server GC with DATAS enabled, no `DOTNET_GC*` overrides required); see [container garbage collection](scaling-and-performance.md#container-garbage-collection-gc) for benchmark findings and optional override knobs.
 - Health checks: ALB target group on `/healthz/ready`; container health on `/healthz/live`.
 - Inject secrets via ECS task-definition `secrets` from Secrets Manager or SSM Parameter Store.
-- Supply the operation key-ring certificate: any deployment with a database outside Development and Test refuses to start without `Operations__SecretChannel__KeyRingCertificatePath` (a mounted PKCS#12), or `Operations__SecretChannel__KeyRingCertificatePkcs12` set to a Secrets Manager reference when the task cannot mount the file. Where no certificate can be created, set `Operations__SecretChannel__KeyRingSecret` instead to a random secret of at least 43 characters (for example a Secrets Manager generated string injected through task-definition `secrets`). Keep that secret for the life of the database and restore it with every database restore: a ring wrapped with one secret cannot be read with another, so turn secret rotation off; the server refuses to use the ring and names both fingerprints when they differ. A build older than this setting cannot start on a secret-only install, so application rollback past it needs a certificate-based install. When a certificate is also configured it keeps wrapping new keys, and keys wrapped with either stay readable. Retain that certificate and its private key while certificate-wrapped keys remain: setting `KeyRingSecret` does not rewrap existing keys, and startup refuses a secret-only configuration for such a ring.
+- Configure [the AWS KMS key pair](configuration.md#aws-kms) on every Honua task. Keep both keys in a retained custody stack and grant encrypt/decrypt to the task role for the corresponding key and purpose. Use the same pair for supported Honua Batch workers that share system state.
 - Behind CloudFront to an ALB over HTTP, the ALB overwrites `X-Forwarded-Proto` with `http` for its own hop, so token issuance and other HTTPS-only surfaces refuse requests. Forward the `CloudFront-Forwarded-Proto` header in the origin request policy, set the ALB's `routing.http.xff_header_processing.mode` attribute to `preserve`, and trust forwarded headers only from the VPC. The ALB must be reachable only through CloudFront: use an internal ALB behind a CloudFront VPC origin, or protect a public ALB with both a security group admitting only the `com.amazonaws.global.cloudfront.origin-facing` prefix list and a secret origin header set by your distribution. For the public ALB, forward to the target group only when the listener matches that secret header; the default listener action must return `403`. Keep the header name and value secret, and use HTTPS from CloudFront to the public ALB to protect them in transit. The prefix list admits every CloudFront distribution, so it cannot authenticate your distribution on its own. Follow [AWS's origin access guidance](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/restrict-access-to-load-balancer.html) before trusting these headers:
 
   ```bash
@@ -248,9 +248,9 @@ How the document behaves:
   override never needs a document edit.
 - **References inside the document:** a value can itself be an `aws:secretsmanager:` reference.
   Startup resolves it exactly as if it had come from the environment (the admin password,
-  connection-encryption master key, audit-chain key, database connection strings,
-  license content, key-ring certificate). Keep key material in its own secret and reference it;
-  do not paste plaintext keys into the document.
+  audit-chain key, database connection strings and license content). The managed
+  wrapping settings carry KMS key ARNs or Vault key names and workload identity
+  configuration.
 - **Fail-closed:** an unreadable secret, a value that is not JSON, a root that is not a JSON
   object, a document larger than 64 KB, a key set twice, or a document that names another document
   refuses startup. The error names the document reference, never its content.
@@ -349,9 +349,9 @@ See [Connection poolers and proxies](../../reference/configuration/data-sources/
 
 ## Ops control plane and batch-compute backends
 
-**ECS uses PostgreSQL for durable control-plane state.** Configure `ConnectionStrings__DefaultConnection` for every serving task. Durable execution jobs, queued imports, leases, deploy workflows and operation proposals share the system database. Use the same `Database__Schema` when overriding the default system schema. Back up and restore this database together with the operation key-ring material described above. Database availability and its backup/failover policy determine the durability of this state.
+**ECS uses PostgreSQL for durable control-plane state.** Configure `ConnectionStrings__DefaultConnection` for every serving task. Durable execution jobs, queued imports, leases, deploy workflows and operation proposals share the system database. Use the same `Database__Schema` when overriding the default system schema. Back up and restore this database together with the managed wrapping keys and their historical versions. Database availability and its backup/failover policy determine the durability of this state.
 
-**Share the operation key ring across tasks and workers.** Outside Development and Test, a configured system database requires `Operations__SecretChannel__KeyRingCertificatePath` (with the PKCS#12 file mounted), `Operations__SecretChannel__KeyRingCertificatePkcs12`, or `Operations__SecretChannel__KeyRingSecret`. Use the same configured material on the serving tasks and Batch workers, and retain it for the lifetime of the database. The scoped capability handed to a custom-code job is stored in the job record protected with this ring, so database readers and backups do not hold it; a task that cannot read the ring never sees a usable capability, so such a job fails closed until a task holding the ring handles it. The AWS Batch job itself receives only a single-use redemption code that the worker exchanges for the capability when it starts, so `batch:DescribeJobs` does not reveal a live capability; deploy the custom-code worker images from the same release as the server, because an older worker image expects the capability in its environment and refuses to start. See the production key-ring guidance above before changing or restoring it. Shared job state does not make host-local files accessible to another task: use shared file storage for staged uploads and job outputs.
+**Share managed wrapping key configuration across Honua tasks and execution workers.** The PostgreSQL database stores the protected key ring and the job credentials it protects. AWS Batch custom-code workers receive a single-use redemption code and exchange it with Honua when they start. Run worker images from the same release as the server. Use shared file storage for staged uploads and job outputs.
 
 **The local batch-compute backends are single-host only.** The in-process `local` backend and the child-process `honua-local-process` pool track launched jobs in an in-process registry that cannot survive a host restart or be observed from another node. They are the zero-dependency executors for single-host / air-gapped deployments; they **cannot** work on:
 
@@ -360,7 +360,7 @@ See [Connection poolers and proxies](../../reference/configuration/data-sources/
 
 On those substrates, route geoprocessing/import workloads to a remote batch backend (`honua-aws-batch` or a Kubernetes Job) instead. Declare the substrate so the server can fail closed rather than churn: set `ControlPlane:Substrate:Profile` to `MultiNode` or `Serverless` (serverless runtimes are also auto-detected from `AWS_LAMBDA_FUNCTION_NAME` / `K_SERVICE`), and `ControlPlane:Substrate:SharedWorkDir=true` if a multi-node deployment provides shared storage. When a local backend is registered on an incompatible substrate, the server raises a persistent Critical ops finding (`local-backend-substrate-incompatible`, visible via `GET /monitoring/health/comprehensive` and the ops-findings feed) instead of silently re-queuing doomed jobs.
 
-**The remote batch worker runs a worker-only profile.** Every remote backend (AWS Batch, a Kubernetes Job, the local process pool) launches the same server image for one job and passes `HONUA_OPERATION_ID`, `HONUA_JOB_KIND`, `HONUA_WORKLOAD_NAME`, `HONUA_EXECUTION_ATTEMPT` and `HONUA_CONTRACT_VERSION`. Workload `env.*` parameters cannot override these. When `HONUA_OPERATION_ID` is set, the process starts as a single-job execution worker. It claims only the launched attempt in the shared PostgreSQL job store, runs its executor, records the result or the typed failure there, and exits. It serves no HTTP and runs no migrations. It never submits jobs to a batch backend, runs the control-plane reconcilers or scheduled background services, or starts the proposal gateway. Give the worker the same system database (`ConnectionStrings__DefaultConnection` and, if configured, `Database__Schema`) and operation key-ring material as the server. It refuses to start without a composed durable job store; configure the system database so it can claim the job and report its outcome. It does not need `batch:SubmitJob`. On a Kubernetes Job, give the worker those credentials through Secret references; see [Geoprocessing on Kubernetes Jobs](kubernetes.md#geoprocessing-on-kubernetes-jobs).
+**The remote batch worker runs a worker-only profile.** Every remote backend (AWS Batch, a Kubernetes Job, the local process pool) launches the same server image for one job and passes `HONUA_OPERATION_ID`, `HONUA_JOB_KIND`, `HONUA_WORKLOAD_NAME`, `HONUA_EXECUTION_ATTEMPT` and `HONUA_CONTRACT_VERSION`. Workload `env.*` parameters cannot override these. When `HONUA_OPERATION_ID` is set, the process starts as a single-job execution worker. It claims only the launched attempt in the shared PostgreSQL job store, runs its executor, records the result or the typed failure there, and exits. It serves no HTTP and runs no migrations. It never submits jobs to a batch backend, runs the control-plane reconcilers or scheduled background services, or starts the proposal gateway. Give the worker the same system database (`ConnectionStrings__DefaultConnection` and, if configured, `Database__Schema`) and managed wrapping key configuration as the server. It refuses to start without a composed durable job store; configure the system database so it can claim the job and report its outcome. It does not need `batch:SubmitJob`. On a Kubernetes Job, give the worker those credentials through Secret references; see [Geoprocessing on Kubernetes Jobs](kubernetes.md#geoprocessing-on-kubernetes-jobs).
 
 ## Verify
 
@@ -373,7 +373,7 @@ against a deployed environment.
 ## Troubleshoot
 
 - **Serverless cold starts time out** — use the `-aot` image variants and confirm `HONUA_SKIP_MIGRATIONS=true`; migrations during cold start are the usual culprit.
-- **Job/import endpoints return `503`** — on ECS, check the system PostgreSQL connection, shared operation key-ring configuration and required shared file storage.
+- **Job/import endpoints return `503`** — on ECS, check the system PostgreSQL connection, managed wrapping provider configuration and required shared file storage.
 - **Admin calls return 401** — confirm the secret store value actually reaches the container env as `HONUA_ADMIN_PASSWORD` and requests send it in the `X-API-Key` header.
 
 ## Next steps

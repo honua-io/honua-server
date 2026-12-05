@@ -37,6 +37,7 @@ internal static class AlertsServiceCollectionExtensions
             .ValidateOnStart();
 
         services.AddSingleton<IValidateOptions<AlertOptions>, AlertOptionsValidator>();
+        services.AddSingleton<IValidateOptions<AlertOptions>, Honua.Alerts.Ops.OpsConsoleAddressValidator>();
         services
             .AddOptions<AlertDeliveryOptions>()
             .Bind(configuration.GetSection(AlertDeliveryOptions.SectionName))

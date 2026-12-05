@@ -4,6 +4,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Honua.ControlPlane;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Infrastructure.Security;
 using Microsoft.AspNetCore.DataProtection;
 using Npgsql;
@@ -13,13 +14,15 @@ namespace Honua.Server.Features.Infrastructure.SecurityState;
 
 // Payloads carry identity-provider tokens and PKCE verifiers, so they are protected with the shared
 // key ring before they reach the database; the bearer value itself is kept only as a digest.
-internal sealed class PostgresSecurityTokenStore(JobStoreDatabase database, IDataProtectionProvider dataProtection)
+internal sealed class PostgresSecurityTokenStore(
+    JobStoreDatabase database,
+    ManagedDataProtection protection)
     : ISecurityTokenStore, IExpiredRowSweep
 {
     private const string LiveToken = "kind = @kind AND token_hash = @token_hash AND expires_at > now()";
 
     private readonly string _tokens = database.Table("security_tokens");
-    private readonly IDataProtector _payloadProtector = dataProtection.CreateProtector("Honua.SecurityTokens.Payload");
+    private readonly IDataProtector _payloadProtector = protection.Provider.CreateProtector("Honua.SecurityTokens.Payload");
 
     public Task StoreAsync(SecurityTokenKey key, ReadOnlyMemory<byte> payload, TimeSpan lifetime, CancellationToken cancellationToken)
         => WriteAsync(
@@ -37,16 +40,34 @@ internal sealed class PostgresSecurityTokenStore(JobStoreDatabase database, IDat
             cancellationToken);
 
     public Task<StoredSecurityToken?> FindAsync(SecurityTokenKey key, CancellationToken cancellationToken)
-        => ReadAsync(
-            $"SELECT payload, expires_at FROM {_tokens} WHERE {LiveToken}",
-            key,
+        => database.ExecuteAsync(
+            async (connection, _, token) =>
+            {
+                await using var command = new NpgsqlCommand(
+                    $"SELECT payload, expires_at FROM {_tokens} WHERE {LiveToken}", connection);
+                return await ReadAsync(command, key, token).ConfigureAwait(false);
+            },
             StatementRepeat.SafeToRepeat,
             cancellationToken);
 
     public Task<StoredSecurityToken?> ConsumeAsync(SecurityTokenKey key, CancellationToken cancellationToken)
-        => ReadAsync(
-            $"DELETE FROM {_tokens} WHERE {LiveToken} RETURNING payload, expires_at",
-            key,
+        => database.ExecuteAsync<StoredSecurityToken?>(
+            async (connection, _, token) =>
+            {
+                await using var transaction = await connection.BeginTransactionAsync(token).ConfigureAwait(false);
+                await using var command = new NpgsqlCommand(
+                    $"DELETE FROM {_tokens} WHERE {LiveToken} RETURNING payload, expires_at", connection, transaction);
+                var stored = await ReadAsync(command, key, token).ConfigureAwait(false);
+                if (stored is null)
+                {
+                    return null;
+                }
+
+                // Keep the row when custody cannot be verified, even if Data Protection opened it with a cached key.
+                await protection.VerifyCustodyAsync(token).ConfigureAwait(false);
+                await transaction.CommitSafelyAsync(token).ConfigureAwait(false);
+                return stored;
+            },
             StatementRepeat.NotAfterSend,
             cancellationToken);
 
@@ -87,6 +108,7 @@ internal sealed class PostgresSecurityTokenStore(JobStoreDatabase database, IDat
         => database.ExecuteAsync(
             async (connection, token) =>
             {
+                await protection.VerifyCustodyAsync(token).ConfigureAwait(false);
                 await using var command = new NpgsqlCommand(
                     $"""
                     INSERT INTO {_tokens} (kind, token_hash, payload, expires_at)
@@ -105,33 +127,26 @@ internal sealed class PostgresSecurityTokenStore(JobStoreDatabase database, IDat
             StatementRepeat.SafeToRepeat,
             cancellationToken);
 
-    private Task<StoredSecurityToken?> ReadAsync(
-        string statement,
+    private async Task<StoredSecurityToken?> ReadAsync(
+        NpgsqlCommand command,
         SecurityTokenKey key,
-        StatementRepeat repeat,
         CancellationToken cancellationToken)
-        => database.ExecuteAsync(
-            async (connection, _, token) =>
-            {
-                await using var command = new NpgsqlCommand(statement, connection);
-                AddKeyParameters(command, key);
-                await using var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
-                return await reader.ReadAsync(token).ConfigureAwait(false)
-                    ? Unprotect(reader.GetFieldValue<byte[]>(0), reader.GetFieldValue<DateTimeOffset>(1))
-                    : null;
-            },
-            repeat,
-            cancellationToken);
-
-    // A payload the key ring cannot open reads as an absent token, so the caller signs in again.
-    private StoredSecurityToken? Unprotect(byte[] protectedPayload, DateTimeOffset expiresAt)
     {
+        AddKeyParameters(command, key);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
         try
         {
-            return new StoredSecurityToken(_payloadProtector.Unprotect(protectedPayload), expiresAt);
+            return new StoredSecurityToken(
+                _payloadProtector.Unprotect(reader.GetFieldValue<byte[]>(0)), reader.GetFieldValue<DateTimeOffset>(1));
         }
-        catch (CryptographicException)
+        catch (CryptographicException) when (key.Kind != SecurityTokenKind.PortalPrincipalRevocation)
         {
+            // An unreadable credential refuses authentication. Revocation checks must surface the failure.
             return null;
         }
     }

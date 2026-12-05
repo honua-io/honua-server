@@ -297,7 +297,9 @@ internal static class GeoParquetReader
     {
         if (customMetadata == null || !customMetadata.TryGetValue("geo", out var geoJson))
         {
-            throw new InvalidDataException("GeoParquet file is missing required 'geo' metadata key.");
+            throw new InvalidDataException(
+                "GeoParquet file is missing required 'geo' metadata key. A file that carries only native Parquet GEOMETRY or "
+                + "GEOGRAPHY columns (GeoParquet 2.0 without metadata) is not supported yet; write it as GeoParquet 1.1 and import again.");
         }
 
         if (Encoding.UTF8.GetByteCount(geoJson) > 1048576)
@@ -334,6 +336,12 @@ internal static class GeoParquetReader
         var root = doc.RootElement;
         ValidateUniqueMetadataProperties(root, ["version", "primary_column", "columns"]);
         var version = RequiredString(root, "version");
+        if (version.StartsWith("2.", StringComparison.Ordinal))
+        {
+            throw new NotSupportedException(
+                "GeoParquet 2.0 files are not supported yet; write the file as GeoParquet 1.1 (WKB geometry with 'geo' metadata) and import again.");
+        }
+
         if (version is not ("1.0.0" or "1.1.0"))
         {
             throw new NotSupportedException("GeoParquet metadata version is not supported; expected 1.0.0 or 1.1.0.");

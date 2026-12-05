@@ -538,7 +538,8 @@ internal static partial class SecureConnectionEndpoints
                         request.Password,
                         parsedSslMode);
 
-                var encryptedData = await encryptionService.EncryptConnectionStringAsync(connectionString);
+                var connectionId = Guid.NewGuid();
+                var encryptedData = await encryptionService.EncryptConnectionStringAsync(connectionId, connectionString);
                 var keyVersion = await encryptionService.GetCurrentKeyVersionAsync();
 
                 connection = DataConnection.CreateWithEncryptedCredentials(
@@ -553,6 +554,8 @@ internal static partial class SecureConnectionEndpoints
                     request.Description,
                     request.SslRequired,
                     parsedSslMode);
+                connection.ConnectionId = connectionId;
+                connection.Id = connectionId.ToString("D");
             }
 
             connection.Provider = DataProviderNames.Normalize(request.Provider);
@@ -852,7 +855,7 @@ internal static partial class SecureConnectionEndpoints
                         request.Password,
                         sslMode);
 
-                encryptedConnection = await encryptionService.EncryptConnectionStringAsync(connectionString);
+                encryptedConnection = await encryptionService.EncryptConnectionStringAsync(existing.ConnectionId, connectionString);
                 encryptionVersion = await encryptionService.GetCurrentKeyVersionAsync();
                 secretRef = null;
                 secretType = null;

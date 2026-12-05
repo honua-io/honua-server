@@ -42,6 +42,23 @@ public sealed class OgcGmlImportRoundTripTests
     }
 
     [UnitTest]
+    public async Task OgcFeaturesGml_FieldNamesWithSpacesAndMarkup_ImportBackExactly()
+    {
+        var gml = OgcResponseFormatter.BuildGmlFeatureCollection(
+        [
+            GmlFeature.Create(1, PointGml, ImmutableDictionary<string, object?>.Empty
+                .Add("site name", "Honolulu Hale").Add("site_name", "Iolani Palace").Add("a<b & \"c\"", "marked").Add("tab\there", "tabbed")),
+        ]);
+
+        var feature = (await ReadAsync(gml)).Should().ContainSingle().Subject;
+
+        feature.Attributes["site name"].Should().Be("Honolulu Hale");
+        feature.Attributes["site_name"].Should().Be("Iolani Palace");
+        feature.Attributes["a<b & \"c\""].Should().Be("marked");
+        feature.Attributes["tab\there"].Should().Be("tabbed");
+    }
+
+    [UnitTest]
     public async Task WfsGml32Members_ImportBackWithEncodedNamesNullsAndRepeatedValues()
     {
         const string gml = """

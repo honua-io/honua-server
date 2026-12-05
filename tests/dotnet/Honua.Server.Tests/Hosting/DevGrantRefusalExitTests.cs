@@ -6,7 +6,6 @@ using FluentAssertions;
 using Honua.Server.Hosting;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
-using Honua.TestKit.Infrastructure;
 
 namespace Honua.Server.Tests.Hosting;
 
@@ -25,7 +24,6 @@ public sealed class DevGrantRefusalExitTests
         "HONUA_DEV_AUTH",
         "AWS_LAMBDA_FUNCTION_NAME",
         "Licensing__DevGrantEdition",
-        "Operations__SecretChannel__KeyRingSecret",
     ];
 
     [IntegrationTest]
@@ -33,16 +31,7 @@ public sealed class DevGrantRefusalExitTests
     public async Task DevGrantInProduction_RefusesWithRefusalExitCodeAndTheSetting()
     {
         var start = ServerStart();
-        var keyRingPath = TestKeyRingCertificate.AddToEnvironment(start.Environment, "DevGrant-Refusal-KeyRing");
-        RefusedBootRun run;
-        try
-        {
-            run = await RefusedBootRun.RunAsync(start, TimeSpan.FromMinutes(4));
-        }
-        finally
-        {
-            File.Delete(keyRingPath);
-        }
+        var run = await RefusedBootRun.RunAsync(start, TimeSpan.FromMinutes(4));
 
         run.Exited.Should().BeTrue("a refused boot must exit instead of serving. Output tail:{0}{1}", Environment.NewLine, run.Tail);
         run.ExitCode.Should().Be(
@@ -63,8 +52,7 @@ public sealed class DevGrantRefusalExitTests
             "Host=127.0.0.1;Port=5432;Database=honua;Username=honua;Password=unused", InheritedKeysToRemove);
         start.Environment["Licensing__DevGrantEdition"] = "Enterprise";
         start.Environment["HONUA_ADMIN_PASSWORD"] = "DevGrant-Refusal-1a";
-        start.Environment["Security__ConnectionEncryption__MasterKey"] = "devgrant-refusal-connection-encryption-key";
-        start.Environment["Security__ConnectionEncryption__Salt"] = "ZGV2Z3JhbnQtcmVmdXNhbC1zYWx0";
+        RefusedBootRun.ConfigureManagedKeys(start);
         return start;
     }
 }

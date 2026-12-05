@@ -98,7 +98,7 @@ public sealed class LicenseOperationMiddlewareTests
             Edition = edition,
             LicenseContent = Encoding.UTF8.GetString(license.LicenseData),
             TrustedKeys = new() { [LicenseTestSupport.KeyId] = license.PublicKeySetting }
-        }), new BouncyCastleEd25519Verifier(), NullLogger<FileBackedLicenseService>.Instance, timeProvider: clock);
+        }), new MlDsaLicenseSignatureVerifier(), NullLogger<FileBackedLicenseService>.Instance, timeProvider: clock);
         await policy.StartAsync(CancellationToken.None);
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Test" });
         builder.WebHost.UseTestServer();
@@ -204,7 +204,7 @@ public sealed class LicenseOperationMiddlewareTests
                 EnableHotReloadWatcher = false,
                 TrustedKeys = new() { [LicenseTestSupport.KeyId] = license.PublicKeySetting },
             }),
-            new BouncyCastleEd25519Verifier(),
+            new MlDsaLicenseSignatureVerifier(),
             NullLogger<FileBackedLicenseService>.Instance,
             timeProvider: clock);
         await policy.StartAsync(CancellationToken.None);

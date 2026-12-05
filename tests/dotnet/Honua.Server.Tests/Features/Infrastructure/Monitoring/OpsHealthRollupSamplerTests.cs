@@ -75,9 +75,8 @@ public sealed class OpsHealthRollupSamplerTests
         // Warm the shared in-process aggregator with representative traffic.
         for (var i = 0; i < 5000; i++)
         {
-            HonuaTelemetry.RecordServingRequest(
+            HonuaTelemetry.RecordServingLatencySample(
                 HonuaTelemetry.Protocols.FeatureServer,
-                operation: "query",
                 statusCode: i % 50 == 0 ? 500 : 200,
                 durationMs: 5 + (i % 40));
         }

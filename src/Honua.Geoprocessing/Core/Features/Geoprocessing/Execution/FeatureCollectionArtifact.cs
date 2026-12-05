@@ -10,6 +10,8 @@ internal static class FeatureCollectionArtifact
 {
     public const string DataUriPrefix = "data:application/geo+json;base64,";
 
+    private const int UnknownSrid = 0;
+
     // The base64 length is checked before decoding so an over-limit payload is rejected without allocating the decoded buffer.
     public static bool TryParseDataUri(
         string? value,
@@ -200,14 +202,14 @@ internal static class FeatureCollectionArtifact
             return 4326;
         }
 
+        // A producer that could not verify its coordinate frame says so; reading it as WGS 84 would mislabel it.
         if (document.RootElement.TryGetProperty(FeatureArtifactSpatialReference.MemberName, out var spatialRef)
             && spatialRef.ValueKind == System.Text.Json.JsonValueKind.Object)
         {
-            if (TryReadPositiveSrid(spatialRef, "srid", out var srid)
-                || TryReadPositiveSrid(spatialRef, "wkid", out srid))
-            {
-                return srid;
-            }
+            return TryReadPositiveSrid(spatialRef, "srid", out var srid)
+                || TryReadPositiveSrid(spatialRef, "wkid", out srid)
+                ? srid
+                : UnknownSrid;
         }
 
         if (TryReadPositiveSrid(document.RootElement, "srid", out var topLevelSrid))
@@ -215,6 +217,7 @@ internal static class FeatureCollectionArtifact
             return topLevelSrid;
         }
 
+        // Plain GeoJSON without a producer frame is RFC 7946 longitude/latitude.
         return 4326;
     }
 
