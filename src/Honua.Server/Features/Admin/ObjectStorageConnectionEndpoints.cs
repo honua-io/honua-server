@@ -85,8 +85,12 @@ internal static class ObjectStorageConnectionEndpoints
             ExternalId = setup.ExternalId,
             QuickCreateUrl = QuickCreateUrl(options, setup),
             RoleNamePrefix = ObjectStorageConnectionKinds.RoleNamePrefix,
+            TrustedPrincipalArn = NullIfBlank(options.TrustedPrincipalArn),
+            InstallationId = NullIfBlank(options.InstallationId),
         }));
     }
+
+    private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static ObjectStorageConnectionSetup NewSetup(HttpContext context, string bucket, string prefix) => new()
     {

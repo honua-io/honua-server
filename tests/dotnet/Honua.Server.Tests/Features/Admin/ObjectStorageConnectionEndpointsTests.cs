@@ -21,6 +21,8 @@ public sealed class ObjectStorageConnectionEndpointsTests(ObjectStorageConnectio
 {
     private const string AdminPassword = "object-storage-connection-admin-key";
     private const string RoleArn = "arn:aws:iam::123456789012:role/honua-connection-imports";
+    private const string TrustedPrincipalArn = "arn:aws:iam::123456789012:role/honua-server-task";
+    private const string InstallationId = "inst-0123456789abcdef";
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/connections/object-storage/setup")]
@@ -36,6 +38,18 @@ public sealed class ObjectStorageConnectionEndpointsTests(ObjectStorageConnectio
         first.GetProperty("roleNamePrefix").GetString().Should().Be("honua-connection-");
         (first.TryGetProperty("quickCreateUrl", out var quickCreate) ? quickCreate.ValueKind : JsonValueKind.Null)
             .Should().Be(JsonValueKind.Null, "no template URL is configured");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/connections/object-storage/setup")]
+    public async Task Setup_NamesTheTrustedPrincipalAndInstallationTheRoleNeeds()
+    {
+        using var client = await host.ClientAsync();
+
+        var setup = await DataAsync(await client.PostAsync("/api/v1/admin/connections/object-storage/setup?bucket=customer-imports&prefix=parcels", content: null));
+
+        setup.GetProperty("trustedPrincipalArn").GetString().Should().Be(TrustedPrincipalArn);
+        setup.GetProperty("installationId").GetString().Should().Be(InstallationId);
     }
 
     [IntegrationTest]
@@ -225,6 +239,8 @@ public sealed class ObjectStorageConnectionEndpointsTests(ObjectStorageConnectio
                 builder.UseEnvironment("Test");
                 builder.UseSetting("HONUA_DEV_AUTH", "false");
                 builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);
+                builder.UseSetting("Connections:ObjectStorage:TrustedPrincipalArn", TrustedPrincipalArn);
+                builder.UseSetting("Connections:ObjectStorage:InstallationId", InstallationId);
             });
 
         private readonly Lazy<Task> _startup;
