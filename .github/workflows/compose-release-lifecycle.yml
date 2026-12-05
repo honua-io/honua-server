@@ -118,7 +118,7 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: python3 -m unittest discover -s scripts/docker -p 'test_compose_quickstart.py' -v
-      - name: Run immutable-image and partitioned PostgreSQL recovery journeys
+      - name: Run approved restart and PostgreSQL recovery journeys
         run: |
           export TMPDIR="${RUNNER_TEMP}"
           python3 -m venv "${RUNNER_TEMP}/honua-lifecycle-venv"
@@ -133,8 +133,10 @@ jobs:
         run: |
           cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
           ### Compose lifecycle qualification scope
-          The recovery tests cover a fresh production candidate with PostgreSQL and a disposable LocalStack KMS emulator,
-          then backup and rollback to the restored state using the identical immutable candidate image.
+          The default package boots the serving and manager containers with their own PostgreSQL databases
+          and a disposable LocalStack KMS emulator. It proves that the executor restarts the serving
+          container after human approval. A separate serving database backup and restore drill verifies
+          cold recovery with the identical immutable candidate image and the original wrapping keys.
           Both pinned historical upgrade and downgrade paths (published RC1 and private schema 140) are
           outside this qualification. They use the retired custody contract. This job makes no
           cross-version application rollback claim.
