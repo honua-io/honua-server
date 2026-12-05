@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin.Models;
 
@@ -17,8 +18,8 @@ internal static partial class ServiceSettingsEndpoints
         var snapshot = await GetSnapshotForServiceAsync(provider, store, serviceName, context.RequestAborted)
             .ConfigureAwait(false);
         var target = ResolveFeatureLayerTarget(snapshot, serviceName, serviceLayerIndex);
-        if (target.Error is not null)
-            return target.Error;
+        if ((target.Error ?? RefuseTenantHiddenLayer(context, snapshot, target)) is { } refusal)
+            return refusal;
         context.Response.Headers.ETag = snapshot.Etag;
         return Results.Json(ApiResponse<LayerMetadataResponse>.CreateSuccess(BuildLayerMetadataResponse(serviceLayerIndex, target)),
             ServiceSettingsJsonContext.Default.ApiResponseLayerMetadataResponse);
@@ -70,6 +71,12 @@ internal static partial class ServiceSettingsEndpoints
             publication.PublicationType == MetadataV2LayerType.EsriFeatureLayer &&
             snapshot.IsRoutable(publication) && publication.LayerIndex == serviceLayerIndex)
         .ToArray();
+
+    // A layer outside the caller's tenant answers as if it did not exist.
+    private static IResult? RefuseTenantHiddenLayer(HttpContext context, MetadataV2GraphSnapshot snapshot, FeatureLayerTarget target)
+        => ServiceResourceValidationHelpers.IsAdminResourceTenantVisible(context, snapshot, target.Resource!)
+            ? null
+            : TypedResults.NotFound(ApiResponse<object>.Failure("Layer not found."));
 
     // Edit capabilities come from the service and publication; attachment support from the resource.
     private static LayerMetadataEditingPolicyResponse BuildEditingPolicy(FeatureLayerTarget target)

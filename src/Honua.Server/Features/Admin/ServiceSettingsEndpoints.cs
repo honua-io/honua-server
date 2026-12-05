@@ -369,8 +369,8 @@ internal static partial class ServiceSettingsEndpoints
         {
             var snapshot = await GetSnapshotForServiceAsync(graphProvider, graphStore, serviceName, context.RequestAborted).ConfigureAwait(false);
             var target = ResolveFeatureLayerTarget(snapshot, serviceName, serviceLayerIndex);
-            if (target.Error is not null)
-                return target.Error;
+            if ((target.Error ?? RefuseTenantHiddenLayer(context, snapshot, target)) is { } refusal)
+                return refusal;
             var resource = target.Resource!;
 
             // Raster mosaic settings have no Metadata v2 home. Refuse the whole

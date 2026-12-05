@@ -62,7 +62,7 @@ internal static partial class AdminLayerAuthoringEndpoints
             ApiResponse<LayerForeignKeysResponse>.CreateSuccess(response),
             LayerAuthoringJsonContext.Default.ApiResponseLayerForeignKeysResponse);
 
-    internal static LayerForeignKeyCandidate[] BuildForeignKeyCandidates(
+    private static LayerForeignKeyCandidate[] BuildForeignKeyCandidates(
         MetadataV2Object resource,
         IReadOnlyList<IntrospectedForeignKey> foreignKeys,
         IReadOnlyDictionary<(string Schema, string Table), PublishedTableLayer> publishedTables)
@@ -124,6 +124,6 @@ internal static partial class AdminLayerAuthoringEndpoints
     private static string DisplayName(MetadataV2Object resource)
         => string.IsNullOrWhiteSpace(resource.Metadata.Title) ? resource.Metadata.Name : resource.Metadata.Title;
 
-    private static (string Schema, string Table) TableKey(string schema, string table)
-        => (schema.Trim().ToLowerInvariant(), table.Trim().ToLowerInvariant());
+    // PostgreSQL names are case-sensitive once quoted, so tables match only by their exact catalog names.
+    private static (string Schema, string Table) TableKey(string schema, string table) => (schema, table);
 }
