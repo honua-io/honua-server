@@ -53,7 +53,7 @@ public sealed class UniversalImportJobServiceDurableDispatchTests
         SourceSrid = 4326,
         SourceLayer = "layer_b",
         TargetSrid = 3857,
-        OverwriteExisting = true,
+        LoadMode = ImportLoadMode.Replace,
         CorrelationId = "corr-1",
         OperationInstanceId = "opinst-1",
     };
@@ -171,7 +171,7 @@ public sealed class UniversalImportJobServiceDurableDispatchTests
             [FileImportJobParameters.TargetSchema] = "honua_data",
             [FileImportJobParameters.SourceSrid] = "4326",
             [FileImportJobParameters.TargetSrid] = "3857",
-            [FileImportJobParameters.OverwriteExisting] = "true",
+            [FileImportJobParameters.LoadMode] = "Replace",
             [FileImportJobParameters.SourceUrl] = "https://example.test/large.geojson",
             [FileImportJobParameters.FileSizeBytes] = "85688964",
             [FileImportJobParameters.Runner] = ImportJobRunners.Batch,

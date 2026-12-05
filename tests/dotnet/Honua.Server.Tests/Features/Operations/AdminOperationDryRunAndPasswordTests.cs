@@ -8,9 +8,12 @@ using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Operations.Services;
+using Honua.Core.Features.Security;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Server.Features.Operations;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.OperationsToolset;
@@ -83,6 +86,37 @@ public sealed class AdminOperationDryRunAndPasswordTests
         plain.SubmitCalls.Should().Be(0);
         synthetic.Status.Should().Be(OperationHandleStatus.Completed);
         synthetic.Reason.Should().Be("Dry run completed; no actuator was invoked.");
+    }
+
+    [UnitTest]
+    public async Task Validate_SecretReferenceRefusedByAnEmptyAllowlist_IsRejectedBeforeAnyProposal()
+    {
+        var definition = AdminConnectImportOperationCatalog.Definitions.Single(item => item.OperationId == "admin.connections.create");
+        var executor = new AdminConnectImportOperationExecutor(
+            definition,
+            new AdminConnectImportDependencies
+            {
+                HttpClientFactory = Substitute.For<IHttpClientFactory>(),
+                HttpContextAccessor = Substitute.For<IHttpContextAccessor>(),
+                AdminApiKeyStore = Substitute.For<IAdminApiKeyStore>(),
+                Clock = TimeProvider.System,
+                LineageAttestationStore = new OperationLineageAttestationStore(TimeProvider.System),
+                SecretReferences = new RequestSecretReferenceResolver(
+                    Substitute.For<IConnectionSecretResolver>(),
+                    new RequestSecretReferenceOptions(),
+                    NullLogger<RequestSecretReferenceResolver>.Instance),
+            });
+
+        var validation = await executor.ValidateAsync(
+            new OperationRequest
+            {
+                OperationId = definition.OperationId,
+                Parameters = new Dictionary<string, string?> { ["secretReference"] = "env:ANY_DATABASE_PASSWORD" },
+            });
+
+        validation.IsValid.Should().BeFalse();
+        validation.Messages.Should().ContainSingle(message =>
+            message.StartsWith("secretReference:", StringComparison.Ordinal) && message.Contains("Console", StringComparison.Ordinal));
     }
 
     [UnitTest]
@@ -172,12 +206,16 @@ public sealed class AdminOperationDryRunAndPasswordTests
         var definition = AdminConnectImportOperationCatalog.Definitions.Single(item => item.OperationId == operationId);
         return new AdminConnectImportOperationExecutor(
             definition,
-            Substitute.For<IHttpClientFactory>(),
-            Substitute.For<IHttpContextAccessor>(),
-            Substitute.For<IAdminApiKeyStore>(),
-            TimeProvider.System,
-            new OperationLineageAttestationStore(TimeProvider.System),
-            jobs);
+            new AdminConnectImportDependencies
+            {
+                HttpClientFactory = Substitute.For<IHttpClientFactory>(),
+                HttpContextAccessor = Substitute.For<IHttpContextAccessor>(),
+                AdminApiKeyStore = Substitute.For<IAdminApiKeyStore>(),
+                Clock = TimeProvider.System,
+                LineageAttestationStore = new OperationLineageAttestationStore(TimeProvider.System),
+                SecretReferences = new PermitAllSecretReferences(),
+                ImportJobs = jobs,
+            });
     }
 
     private static OperationHandle Handle(OperationHandleStatus status, string? jobId) => new()

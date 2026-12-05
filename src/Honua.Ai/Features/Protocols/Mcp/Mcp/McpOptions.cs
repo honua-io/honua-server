@@ -15,11 +15,11 @@ internal sealed class McpOptions
     public const string SectionName = "Mcp";
 
     // Runtime switch for /mcp and /.well-known/oauth-protected-resource/mcp registration.
-    // Hardened production configuration (appsettings.Production.json) sets this to false until opted in.
     public bool Enabled { get; set; } = true;
 
     // When true, unauthenticated callers cannot invoke /mcp discovery (initialize, tools/list,
-    // server/discover, etc.) or fetch RFC 9728 protected-resource metadata; they receive HTTP 401.
+    // server/discover, etc.); they receive HTTP 401. RFC 9728 protected-resource metadata stays
+    // public, because a client reads it to learn where to sign in.
     public bool RequireAuthForDiscovery { get; set; }
 
     internal static bool IsEnabled(IConfiguration configuration)

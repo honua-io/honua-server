@@ -118,7 +118,6 @@ public sealed class ImportEndpointDurableRunnerWithoutRedisTests(DatabaseFixture
         {
             { file, "File", $"{tableName}.geojson" },
             { new StringContent(tableName), "TableName" },
-            { new StringContent("true"), "OverwriteExisting" },
             { new StringContent("true"), "ForceBackground" },
         };
     }

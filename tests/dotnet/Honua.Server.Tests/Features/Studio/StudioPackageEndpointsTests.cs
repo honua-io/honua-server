@@ -1901,6 +1901,29 @@ public sealed partial class StudioPackageEndpointsTests : IClassFixture<StudioPa
         (await ReadPublishedAsync(anonymous, movedUrl)).VersionId.Should().Be(version.VersionId);
     }
 
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/studio/content-items/{itemId}/versions/{versionId}/publish-requests")]
+    [Endpoint("GET /api/v1/operations/handles/{handleId}")]
+    [Endpoint("GET /api/v1/studio/published/{*route}")]
+    public async Task PublishedRoute_SignedInNonAdmin_ReadsOrganizationAndTeamMaps_NotPersonal_WithEndUserAuthoringOff()
+    {
+        _fixture.GetService<IStudioAuthorizationService>().IsEndUserAuthorizationEnabled.Should().BeFalse();
+        var key = await _fixture.Services.GetRequiredService<IAdminApiKeyStore>().CreateAsync(
+            $"studio-reader-{Guid.NewGuid():N}", [$"read:{WebAppFixture.TestServiceId}"], null, null, CancellationToken.None);
+        using var colleague = _fixture.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", key.Key));
+
+        foreach (var visibility in new[] { "organization", "team" })
+        {
+            var shared = await SaveNewItemVersionAsync($"{visibility}-route-{Guid.NewGuid():N}", "1=1");
+            var sharedUrl = await PublishAndReadActiveUrlAsync(shared, $"/maps/{visibility}-{Guid.NewGuid():N}", visibility);
+            (await ReadPublishedAsync(colleague, sharedUrl)).VersionId.Should().Be(shared.VersionId);
+        }
+
+        var personal = await SaveNewItemVersionAsync($"personal-route-{Guid.NewGuid():N}", "1=1");
+        var personalUrl = await PublishAndReadActiveUrlAsync(personal, $"/maps/personal-{Guid.NewGuid():N}", "personal");
+        (await colleague.GetAsync(personalUrl)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
     // The publish-request read a client polls to Active must carry the final
     // publication URL -- the same activeUrl the operation handle names -- and only once the
     // request is accepted; a pending or rejected request has no URL.
