@@ -463,7 +463,14 @@ public class RasterImportEndpointTests : IAsyncLifetime
         await fixture.InitializeAsync();
         try
         {
-            using var content = CreateGeoTiffUpload();
+            using var content = new MultipartFormDataContent();
+            using var fileContent = new ByteArrayContent(CreateMinimalGeoTiffBytes());
+            using var layerId = new StringContent("1");
+            using var name = new StringContent("test-raster");
+            fileContent.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data") { Name = "file", FileName = "test.tif" };
+            content.Add(fileContent);
+            content.Add(layerId, "layerId");
+            content.Add(name, "name");
             using var response = await fixture.Client.PostAsync("/api/v1/admin/import/raster", content);
 
             response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
@@ -475,22 +482,6 @@ public class RasterImportEndpointTests : IAsyncLifetime
         {
             await fixture.DisposeAsync();
         }
-    }
-
-    private static MultipartFormDataContent CreateGeoTiffUpload()
-    {
-        var fileContent = new ByteArrayContent(CreateMinimalGeoTiffBytes());
-        fileContent.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data")
-        {
-            Name = "file",
-            FileName = "test.tif"
-        };
-        return new MultipartFormDataContent
-        {
-            fileContent,
-            { new StringContent("1"), "layerId" },
-            { new StringContent("test-raster"), "name" },
-        };
     }
 
     [IntegrationTest]
