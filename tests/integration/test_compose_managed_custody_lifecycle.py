@@ -1,6 +1,6 @@
 # Copyright (c) Honua Geo Inc. All rights reserved.
 # Licensed under the Fair Core License, Version 1.0, ALv2 Future License.
-"""Exercise the packaged production image on disposable PostgreSQL and AWS KMS."""
+"""Exercise the packaged production image with disposable PostgreSQL and LocalStack KMS."""
 
 from contextlib import contextmanager
 import json

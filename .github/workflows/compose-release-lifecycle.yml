@@ -133,7 +133,7 @@ jobs:
         run: |
           cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
           ### Compose lifecycle qualification scope
-          The recovery tests cover a fresh production candidate with PostgreSQL and disposable AWS KMS,
+          The recovery tests cover a fresh production candidate with PostgreSQL and a disposable LocalStack KMS emulator,
           then backup and rollback to the restored state using the identical immutable candidate image.
           Both pinned historical upgrade and downgrade paths (published RC1 and private schema 140) are
           outside this qualification. They use the retired custody contract. This job makes no
