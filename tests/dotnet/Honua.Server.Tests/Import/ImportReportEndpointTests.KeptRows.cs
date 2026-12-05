@@ -23,12 +23,12 @@ public sealed partial class ImportReportEndpointTests
         {
             rows.Append(FormattableString.Invariant($"p{row},{row},\"POINT (1 2)\"\n"));
         }
-        rows.Append("late,not a number,\"POINT (1 2)\"\n");
+        rows.Append("late,1.5,\"POINT (1 2)\"\n");
 
         var upsert = await ImportThroughServiceAsync(
             new ImportReportUpload("rows.csv", rows.ToString(), table), ImportLoadMode.Upsert);
 
-        upsert.Success.Should().BeFalse();
+        upsert.Success.Should().BeFalse("an upsert never widens the whole-number column for a late decimal");
         var kept = (await ImportReportTestFiles.StoredNamesAsync(_fixture, seed.PhysicalTableName!)).Count - 1;
         kept.Should().BePositive("the upsert writes each batch straight to the table");
         var report = await GetJsonAsync(upsert.ReportUrl!);
