@@ -538,6 +538,12 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
     public Task InstallRasterBlocksAsync(string schemaName)
         => RunUnderSchemaMutationLockAsync(() => ExecuteAsync(RasterBlockStorage.Ddl(schemaName), schemaName));
 
+    public async Task CreateRasterDataTableAsync(string schemaName)
+    {
+        await ExecuteAsync(RasterBlockStorage.RasterDataTableDdl, schemaName);
+        await InstallRasterBlocksAsync(schemaName);
+    }
+
     public async Task RunUnderSchemaMutationLockAsync(Func<Task> action, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(action);

@@ -10,6 +10,23 @@ namespace Honua.TestKit;
 // (table, write trigger and NoData restore function) installs beside it.
 public static class RasterBlockStorage
 {
+    public const string RasterDataTableDdl = """
+        CREATE TABLE IF NOT EXISTS raster_data (
+            id BIGSERIAL PRIMARY KEY,
+            layer_id INTEGER NOT NULL,
+            name VARCHAR(255) NOT NULL,
+            raster raster NOT NULL,
+            acquisition_date TIMESTAMPTZ,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ,
+            width INTEGER GENERATED ALWAYS AS (ST_Width(raster)) STORED,
+            height INTEGER GENERATED ALWAYS AS (ST_Height(raster)) STORED,
+            band_count INTEGER GENERATED ALWAYS AS (ST_NumBands(raster)) STORED,
+            pixel_type VARCHAR(10) GENERATED ALWAYS AS (ST_BandPixelType(raster, 1)) STORED,
+            srid INTEGER GENERATED ALWAYS AS (ST_SRID(raster)) STORED
+        );
+        """;
+
     public static string Ddl(string schemaName)
     {
         var quotedSchema = SchemaSearchPath.ValidateAndQuote(schemaName);

@@ -22,6 +22,42 @@ public sealed class PostgresRasterBlockStorageTests(PostgresFixture fixture)
     private const string CheckerValues = "((x * 7 + y * 13) % 256)";
     private const string RampValues = "LEAST(255, (x + y) / 8)";
 
+    private const string SchemaDdl = """
+        CREATE TABLE raster_data (
+            id BIGSERIAL PRIMARY KEY,
+            layer_id INTEGER NOT NULL,
+            name VARCHAR(255) NOT NULL,
+            raster raster NOT NULL,
+            acquisition_date TIMESTAMPTZ,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            second_band_is_alpha BOOLEAN NOT NULL DEFAULT FALSE
+        );
+        CREATE TABLE raster_statistics (
+            id BIGSERIAL PRIMARY KEY,
+            raster_data_id BIGINT NOT NULL,
+            band_number INTEGER NOT NULL,
+            min_value DOUBLE PRECISION,
+            max_value DOUBLE PRECISION,
+            mean_value DOUBLE PRECISION,
+            std_dev DOUBLE PRECISION,
+            valid_pixel_count BIGINT,
+            nodata_pixel_count BIGINT,
+            computed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            CONSTRAINT raster_statistics_unique_band UNIQUE (raster_data_id, band_number)
+        );
+        CREATE TABLE raster_tiles (
+            id BIGSERIAL PRIMARY KEY,
+            raster_data_id BIGINT NOT NULL,
+            zoom_level INTEGER NOT NULL,
+            tile_x INTEGER NOT NULL,
+            tile_y INTEGER NOT NULL,
+            tile_data BYTEA NOT NULL,
+            content_type VARCHAR(50) NOT NULL DEFAULT 'image/png',
+            renderer_version INTEGER NOT NULL DEFAULT 0,
+            renderer_payload_sha256 BYTEA
+        );
+        """;
+
     [IntegrationTest]
     public async Task InsertedRaster_IsStoredAsFixedSizeBlocksWithOverviews()
     {
@@ -29,27 +65,13 @@ public sealed class PostgresRasterBlockStorageTests(PostgresFixture fixture)
         try
         {
             var rasterId = await InsertRasterAsync(schemaName, CheckerValues);
+
+            (await ReadBlockLevelsAsync(schemaName, rasterId))
+                .Should().Equal((1, 16, 256, 256), (2, 4, 256, 256), (4, 1, 256, 256));
+
             await using var connection = await fixture.GetConnectionAsync(schemaName);
             await using var command = connection.CreateCommand();
             command.Parameters.AddWithValue("rasterId", rasterId);
-            command.CommandText = """
-                SELECT overview_factor, count(*)::integer, max(ST_Width(rast)), max(ST_Height(rast))
-                FROM raster_blocks
-                WHERE raster_data_id = @rasterId
-                GROUP BY overview_factor
-                ORDER BY overview_factor
-                """;
-            var levels = new List<(int Factor, int Blocks, int Width, int Height)>();
-            await using (var reader = await command.ExecuteReaderAsync())
-            {
-                while (await reader.ReadAsync())
-                {
-                    levels.Add((reader.GetInt32(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3)));
-                }
-            }
-
-            levels.Should().Equal((1, 16, 256, 256), (2, 4, 256, 256), (4, 1, 256, 256));
-
             command.CommandText = """
                 SELECT ST_AsBinary(restore_block_nodata(ST_Union(b.rast), max(b.band_nodata))) = ST_AsBinary(rd.raster)
                 FROM raster_data rd
@@ -106,7 +128,7 @@ public sealed class PostgresRasterBlockStorageTests(PostgresFixture fixture)
             var tile = new TileAddress(12, 2050, 2050);
 
             var read = await CountBlocksReadAsync(schemaName, rasterId, tile);
-            var intersecting = await CountIntersectingBlocksAsync(schemaName, rasterId, tile, overviewFactor: 1);
+            var intersecting = await CountIntersectingBlocksAsync(schemaName, rasterId, new BlockLevelRequest(tile, OverviewFactor: 1));
 
             intersecting.Should().Be(4, "this tile straddles one block corner");
             read.Should().Be(intersecting, "the tile must read only the native blocks it meets, not all sixteen");
@@ -164,7 +186,7 @@ public sealed class PostgresRasterBlockStorageTests(PostgresFixture fixture)
             var tile = new TileAddress(9, 256, 256);
 
             var read = await CountBlocksReadAsync(schemaName, rasterId, tile);
-            read.Should().Be(await CountIntersectingBlocksAsync(schemaName, rasterId, tile, overviewFactor: 2),
+            read.Should().Be(await CountIntersectingBlocksAsync(schemaName, rasterId, new BlockLevelRequest(tile, OverviewFactor: 2)),
                 "a z9 tile asks for about 306 m cells, so it reads the 160 m overview");
 
             var blockTile = await CreateStore(schemaName).GetImageTileAsync(LayerId, rasterId, tile.Zoom, tile.Row, tile.Column);
@@ -180,6 +202,30 @@ public sealed class PostgresRasterBlockStorageTests(PostgresFixture fixture)
     }
 
     private sealed record TileAddress(int Zoom, int Column, int Row);
+
+    private sealed record BlockLevelRequest(TileAddress Tile, int OverviewFactor);
+
+    private async Task<List<(int Factor, int Blocks, int Width, int Height)>> ReadBlockLevelsAsync(string schemaName, long rasterId)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var command = connection.CreateCommand();
+        command.Parameters.AddWithValue("rasterId", rasterId);
+        command.CommandText = """
+            SELECT overview_factor, count(*)::integer, max(ST_Width(rast)), max(ST_Height(rast))
+            FROM raster_blocks
+            WHERE raster_data_id = @rasterId
+            GROUP BY overview_factor
+            ORDER BY overview_factor
+            """;
+        var levels = new List<(int Factor, int Blocks, int Width, int Height)>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            levels.Add((reader.GetInt32(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3)));
+        }
+
+        return levels;
+    }
 
     private async Task<long> CountBlocksReadAsync(string schemaName, long rasterId, TileAddress tile)
     {
@@ -213,7 +259,7 @@ public sealed class PostgresRasterBlockStorageTests(PostgresFixture fixture)
         return rows;
     }
 
-    private async Task<long> CountIntersectingBlocksAsync(string schemaName, long rasterId, TileAddress tile, int overviewFactor)
+    private async Task<long> CountIntersectingBlocksAsync(string schemaName, long rasterId, BlockLevelRequest request)
     {
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
@@ -223,8 +269,8 @@ public sealed class PostgresRasterBlockStorageTests(PostgresFixture fixture)
             WHERE raster_data_id = @rasterId AND overview_factor = @factor
               AND ST_Intersects(extent, ST_SetSRID(ST_TileEnvelope(@level, @col, @row), 0))
             """;
-        AddTileParameters(command, rasterId, tile);
-        command.Parameters.AddWithValue("factor", overviewFactor);
+        AddTileParameters(command, rasterId, request.Tile);
+        command.Parameters.AddWithValue("factor", request.OverviewFactor);
         return (long)(await command.ExecuteScalarAsync())!;
     }
 
@@ -280,41 +326,7 @@ public sealed class PostgresRasterBlockStorageTests(PostgresFixture fixture)
     private async Task<string> CreateSchemaAsync()
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterBlockStorageTests));
-        await fixture.ExecuteAsync("""
-            CREATE TABLE raster_data (
-                id BIGSERIAL PRIMARY KEY,
-                layer_id INTEGER NOT NULL,
-                name VARCHAR(255) NOT NULL,
-                raster raster NOT NULL,
-                acquisition_date TIMESTAMPTZ,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                second_band_is_alpha BOOLEAN NOT NULL DEFAULT FALSE
-            );
-            CREATE TABLE raster_statistics (
-                id BIGSERIAL PRIMARY KEY,
-                raster_data_id BIGINT NOT NULL,
-                band_number INTEGER NOT NULL,
-                min_value DOUBLE PRECISION,
-                max_value DOUBLE PRECISION,
-                mean_value DOUBLE PRECISION,
-                std_dev DOUBLE PRECISION,
-                valid_pixel_count BIGINT,
-                nodata_pixel_count BIGINT,
-                computed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                CONSTRAINT raster_statistics_unique_band UNIQUE (raster_data_id, band_number)
-            );
-            CREATE TABLE raster_tiles (
-                id BIGSERIAL PRIMARY KEY,
-                raster_data_id BIGINT NOT NULL,
-                zoom_level INTEGER NOT NULL,
-                tile_x INTEGER NOT NULL,
-                tile_y INTEGER NOT NULL,
-                tile_data BYTEA NOT NULL,
-                content_type VARCHAR(50) NOT NULL DEFAULT 'image/png',
-                renderer_version INTEGER NOT NULL DEFAULT 0,
-                renderer_payload_sha256 BYTEA
-            );
-            """, schemaName);
+        await fixture.ExecuteAsync(SchemaDdl, schemaName);
         await fixture.InstallRasterBlocksAsync(schemaName);
         return schemaName;
     }

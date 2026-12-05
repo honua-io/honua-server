@@ -6,9 +6,7 @@ using Honua.Db.Postgres.Features.Infrastructure;
 
 namespace Honua.Db.Postgres.Features.Raster;
 
-// A request window over one raster_data row. Row is the raster_data alias, Geometry any geometry
-// with a known SRID (or the raster's own), and Columns/Rows the output size the window is rendered at.
-internal sealed record RasterBlockWindow(string Row, string Geometry, string Columns, string Rows);
+internal readonly record struct RasterOutputSize(int Columns, int Rows);
 
 // Builds scalar SQL expressions that assemble a raster from the raster_blocks rows of one
 // raster_data row. Only blocks whose extent meets the window are read.
@@ -51,20 +49,23 @@ internal sealed class RasterBlockSql
     public string NativeWindow(string row, string geometry)
         => Window(row, geometry, "1");
 
-    // Reads the coarsest overview level whose cells are no larger than the window's output cells.
-    public string RequestWindow(RasterBlockWindow window)
+    // Reads the coarsest overview level whose cells are no larger than the cells of the window
+    // rendered at outputSize. Geometry needs a known SRID, or SRID 0 for the raster's own.
+    public string RequestWindow(string row, string geometry, RasterOutputSize outputSize)
     {
+        var columns = outputSize.Columns.ToString(CultureInfo.InvariantCulture);
+        var rows = outputSize.Rows.ToString(CultureInfo.InvariantCulture);
         var requestCell = $"""
             LEAST(
-                (ST_XMax(window_request.geom) - ST_XMin(window_request.geom)) / ({window.Columns})::double precision,
-                (ST_YMax(window_request.geom) - ST_YMin(window_request.geom)) / ({window.Rows})::double precision)
+                (ST_XMax(window_request.geom) - ST_XMin(window_request.geom)) / {columns}.0,
+                (ST_YMax(window_request.geom) - ST_YMin(window_request.geom)) / {rows}.0)
             """;
         var factor = $"""
             LEAST(
-                (SELECT max(levels.overview_factor) FROM {_blocksTable} levels WHERE levels.raster_data_id = {window.Row}.id),
+                (SELECT max(levels.overview_factor) FROM {_blocksTable} levels WHERE levels.raster_data_id = {row}.id),
                 power(2, floor(ln(GREATEST({requestCell} / window_request.cell, 1.0)) / ln(2.0) + 1e-9)))::integer
             """;
-        return Window(window.Row, window.Geometry, factor);
+        return Window(row, geometry, factor);
     }
 
     private string Window(string row, string geometry, string factor)

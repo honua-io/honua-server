@@ -2712,9 +2712,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
     // Also used by the block-read integration test to inspect the executed plan.
     internal string BuildImageTileCommandText(ImageTileCommand tile)
     {
-        var columns = tile.Columns.ToString(CultureInfo.InvariantCulture);
-        var rows = tile.Rows.ToString(CultureInfo.InvariantCulture);
-        var pixels = _blocks.RequestWindow(new RasterBlockWindow("rd", "tb.geom", columns, rows));
+        var pixels = _blocks.RequestWindow("rd", "tb.geom", new RasterOutputSize(tile.Columns, tile.Rows));
         var sampled = RasterCorrectedNearestSql.Sample("tile_source.pixels", "tile_ref.rast");
         return $"""
             {tile.TileCtes}
@@ -2731,8 +2729,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore
 
     private string BuildMosaicTileSourceSelect(int columns, int rows)
     {
-        var pixels = _blocks.RequestWindow(new RasterBlockWindow(
-            "rd", "tb.geom", columns.ToString(CultureInfo.InvariantCulture), rows.ToString(CultureInfo.InvariantCulture)));
+        var pixels = _blocks.RequestWindow("rd", "tb.geom", new RasterOutputSize(columns, rows));
         return $"""
             SELECT {RasterCorrectedNearestSql.Sample("tile_source.pixels", "tile_ref.rast", preserveCoverageMask: true)} AS rast,
                    tile_source.pixels AS original,
