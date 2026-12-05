@@ -285,6 +285,10 @@ def aws_wrapping_keys(setting):
                             r'(?:[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|mrk-[0-9a-fA-F]{32})', arn)
                for arn in (ring, connections)):
         raise ValueError('Use immutable AWS KMS key ARNs for both wrapping keys')
+    ring_id = ring.rsplit('/', 1)[1].lower()
+    connection_id = connections.rsplit('/', 1)[1].lower()
+    if ring_id.startswith('mrk-') and ring_id == connection_id:
+        raise ValueError('Use distinct managed keys for the key ring and saved connections')
     return ring, connections
 
 

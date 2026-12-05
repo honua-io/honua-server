@@ -448,11 +448,15 @@ class ComposeQuickstartTests(QuickstartFixture, unittest.TestCase):
 
     def test_missing_or_reused_managed_keys_refuse_before_generating_secrets(self):
         prefix = 'Operations__SecretChannel__'
+        multi_region_key_id = 'mrk-' + 'a' * 32
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
             package(path, PACKAGE_IMAGES, 'test')
             for settings in ({prefix + 'KeyRingProvider': ''}, {prefix + 'AwsKmsKeyArn': ''},
-                             {prefix + 'AwsKmsConnectionKeyArn': os.environ[prefix + 'AwsKmsKeyArn']}):
+                             {prefix + 'AwsKmsConnectionKeyArn': os.environ[prefix + 'AwsKmsKeyArn']},
+                             {prefix + 'AwsKmsKeyArn': f'arn:aws:kms:us-east-1:123456789012:key/{multi_region_key_id}',
+                              prefix + 'AwsKmsConnectionKeyArn':
+                                  f'arn:aws:kms:us-west-2:123456789012:key/{multi_region_key_id}'}):
                 with self.subTest(settings=list(settings)), patch.dict(os.environ, settings):
                     with self.assertRaises(ValueError):
                         initialize(path)
