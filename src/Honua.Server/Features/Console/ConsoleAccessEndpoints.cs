@@ -105,7 +105,10 @@ internal static class ConsoleAccessEndpoints
             BuiltInRoleCount = roles.Count(static role => role.IsBuiltIn),
             CustomRoleCount = roles.Count(static role => !role.IsBuiltIn),
             MembersAffected = users.Count(user => user.IsActive && user.Roles.Any(environmentRoleNames.Contains)),
-            CanManageRoles = true,
+            // A stored custom role reaches no authorization decision and no principal can be assigned
+            // one, so authoring is not offered: access is administrator-only, and per-service read and
+            // write roles come from identity-provider groups named in service access policies.
+            CanManageRoles = false,
         };
 
         return Results.Ok(ApiResponse<ConsoleRbacOverview>.CreateSuccess(overview));
@@ -433,11 +436,12 @@ internal static class ConsoleAccessEndpoints
             && string.Equals(grant.Layer, environmentId, StringComparison.Ordinal)
             && string.Equals(grant.Operation, EnvironmentMembershipOperation, StringComparison.Ordinal));
 
+    // Built-in roles hold in every environment, so a user holding only admin is a member of each.
     private static HashSet<string> GetEnvironmentRoleNames(
         IReadOnlyList<RoleDefinition> roles,
         string environmentId) =>
         roles
-            .Where(role => !role.IsBuiltIn && IsOwnedByEnvironment(role, environmentId))
+            .Where(role => role.IsBuiltIn || IsOwnedByEnvironment(role, environmentId))
             .Select(static role => role.Name)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 

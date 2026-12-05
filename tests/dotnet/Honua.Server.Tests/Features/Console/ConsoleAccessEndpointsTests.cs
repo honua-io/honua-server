@@ -91,7 +91,7 @@ public sealed class ConsoleAccessEndpointsTests : IAsyncLifetime
         Assert.Equal(EnvironmentId, overview.EnvironmentId);
         Assert.Contains(overview.Roles, static role => role.Name == "admin" && !role.IsCustom);
         Assert.Contains(overview.Permissions, static permission => permission.Key == "manage-roles");
-        Assert.True(overview.CanManageRoles);
+        Assert.False(overview.CanManageRoles);
 
         var membersResponse = await _client.GetAsync($"/api/v1/console/access/{EnvironmentId}/members");
         Assert.Equal(HttpStatusCode.OK, membersResponse.StatusCode);
@@ -473,7 +473,7 @@ public sealed class ConsoleAccessEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/console/access/{environmentId}/members")]
-    public async Task ConsoleAccess_Members_OnlyIncludeRolesAssignedInRequestedEnvironment()
+    public async Task ConsoleAccess_Members_IncludeBuiltInRolesAndOnlyCustomRolesOfRequestedEnvironment()
     {
         const string firstEnvironment = "members-first";
         const string secondEnvironment = "members-second";
@@ -511,7 +511,8 @@ public sealed class ConsoleAccessEndpointsTests : IAsyncLifetime
         Assert.Contains(firstMembership.Members, member =>
             member.Id == both.UserId && member.RoleName == firstRole.Name);
         Assert.DoesNotContain(firstMembership.Members, member => member.Id == secondOnly.UserId);
-        Assert.DoesNotContain(firstMembership.Members, member => member.Id == builtInOnly.UserId);
+        Assert.Contains(firstMembership.Members, member =>
+            member.Id == builtInOnly.UserId && member.RoleName == "admin" && !member.IsCustomRole);
 
         var secondMembership = await ReadAsync<ConsoleTeamMembership>(
             await _client.GetAsync($"/api/v1/console/access/{secondEnvironment}/members"));
@@ -519,14 +520,14 @@ public sealed class ConsoleAccessEndpointsTests : IAsyncLifetime
         Assert.Contains(secondMembership.Members, member =>
             member.Id == both.UserId && member.RoleName == secondRole.Name);
         Assert.DoesNotContain(secondMembership.Members, member => member.Id == firstOnly.UserId);
-        Assert.DoesNotContain(secondMembership.Members, member => member.Id == builtInOnly.UserId);
+        Assert.Contains(secondMembership.Members, member => member.Id == builtInOnly.UserId);
 
         var firstOverview = await ReadAsync<ConsoleRbacOverview>(
             await _client.GetAsync($"/api/v1/console/access/{firstEnvironment}/roles"));
         var secondOverview = await ReadAsync<ConsoleRbacOverview>(
             await _client.GetAsync($"/api/v1/console/access/{secondEnvironment}/roles"));
-        Assert.Equal(2, firstOverview.MembersAffected);
-        Assert.Equal(2, secondOverview.MembersAffected);
+        Assert.Equal(firstMembership.ActiveCount, firstOverview.MembersAffected);
+        Assert.Equal(secondMembership.ActiveCount, secondOverview.MembersAffected);
     }
 
     private async Task<ConsoleRbacRole> CreateRoleAsync(string environmentId, string name)
