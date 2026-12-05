@@ -753,6 +753,19 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 stopwatch.Elapsed, warnings, ImportValidationErrorCodes.TargetExists);
             return result;
         }
+        catch (UnreadableSourceAfterSkippedFeaturesException ex)
+        {
+            ImportLog.ImportFailedWithException(_logger, ex.InnerException!, jobId, request.TableName);
+            errorMessage = UnreadableSourceMessage(ex.InnerException!);
+            result = ImportResult.CreateFailure(
+                request.TableName,
+                format ?? SupportedFileFormat.GeoJson,
+                errorMessage,
+                stopwatch.Elapsed,
+                [.. warnings, ex.SkippedWarning],
+                validationErrors: ex.SkippedIssues);
+            return result;
+        }
         catch (Exception ex) when (IsUnreadableSource(ex))
         {
             // Preserve the specific message (e.g. "Row X in row group Y contains
