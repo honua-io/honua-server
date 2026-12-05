@@ -24,17 +24,25 @@ namespace Honua.Server.Tests.Features.OperationsToolset;
 // service's role list, or missing update rights on it, must still refuse the proposal.
 public sealed partial class FolderOperationIntegrationTests
 {
-    // Deleted roles keep their name as a tombstone, so every test needs a fresh one.
-    private readonly string _catalogPublisherRole = $"catalog-publisher-{Guid.NewGuid():N}";
+    public enum PublisherServiceAccess
+    {
+        Excluded,
+        ReadOnly,
+    }
+
     private const string ServiceOwnerRole = "service-owner";
     private const string AffectedServiceRefusal = "The requester does not have access to every affected service.";
 
+    // Deleted roles keep their name as a tombstone, so every test needs a fresh one.
+    private readonly string _catalogPublisherRole = $"catalog-publisher-{Guid.NewGuid():N}";
+
     [IntegrationTheory]
     [Endpoint("POST /api/v1/operations/{id}/submit")]
-    [InlineData("service.move", false)]
-    [InlineData("folder.update", false)]
-    [InlineData("service.move", true)]
-    public async Task SubmitFolderOperation_PublisherOutsideServiceAccess_DoesNotAcceptProposal(string operationId, bool readOnlyMember)
+    [InlineData("service.move", PublisherServiceAccess.Excluded)]
+    [InlineData("folder.update", PublisherServiceAccess.Excluded)]
+    [InlineData("service.move", PublisherServiceAccess.ReadOnly)]
+    public async Task SubmitFolderOperation_PublisherOutsideServiceAccess_DoesNotAcceptProposal(
+        string operationId, PublisherServiceAccess access)
     {
         var initial = await SnapshotAsync();
         await ApplyAsync("folder.create", new() { ["name"] = "Destination", ["If-Match"] = initial.Etag });
@@ -43,7 +51,7 @@ public sealed partial class FolderOperationIntegrationTests
         if (operationId == "folder.update")
             await ApplyAsync("service.move", new() { ["folderId"] = folderId, ["If-Match"] = created.Etag });
 
-        var restricted = await RestrictServiceAsync(readOnlyMember
+        var restricted = await RestrictServiceAsync(access == PublisherServiceAccess.ReadOnly
             ? new AccessPolicy { AllowedRoles = [_catalogPublisherRole, ServiceOwnerRole], AllowedWriteRoles = [ServiceOwnerRole] }
             : new AccessPolicy { AllowedRoles = [ServiceOwnerRole], AllowedWriteRoles = [ServiceOwnerRole] });
         var parameters = new Dictionary<string, string?> { ["If-Match"] = restricted.Etag };
