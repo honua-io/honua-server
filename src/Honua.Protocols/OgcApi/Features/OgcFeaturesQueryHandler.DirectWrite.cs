@@ -23,6 +23,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         public ImmutableHashSet<string>? ProjectedProperties { get; init; }
         public ImmutableArray<Link> Links { get; init; }
         public long? NumberMatched { get; init; }
+        public bool NormalizeFeatureIds { get; init; }
         public OgcFeatureLinkTemplate? LinkTemplate { get; init; }
         public GeoJsonFeatureBaseBuilder.PreparedSchema? Schema { get; init; }
     }
@@ -75,7 +76,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         WriteCollectionHeader(writer);
         foreach (var feature in features)
         {
-            WriteDirectFeature(writer, feature, plan);
+            WriteDirectFeature(writer, feature, plan, context.NormalizeFeatureIds);
         }
 
         return CompleteCollectionPayload(
@@ -100,17 +101,31 @@ internal sealed partial class OgcFeaturesQueryHandler
     private static void WriteDirectFeature(
         Utf8JsonWriter writer,
         Feature feature,
-        DirectFeatureWritePlan plan)
+        DirectFeatureWritePlan plan,
+        bool normalizeFeatureIds)
     {
         writer.WriteStartObject();
         writer.WriteString("type", "Feature");
-        writer.WritePropertyName("id");
-        WriteDirectValue(writer, OgcFeatureIdentifierResolver.GetPublicId(feature, plan.Resource));
+        WriteDirectFeatureId(writer, OgcFeatureIdentifierResolver.GetPublicId(feature, plan.Resource), normalizeFeatureIds);
         writer.WritePropertyName("geometry");
         WriteDirectGeometry(writer, feature.Geometry, plan);
         writer.WritePropertyName("properties");
         WriteDirectProperties(writer, feature, plan);
         writer.WriteEndObject();
+    }
+
+    internal static void WriteDirectFeatureId(Utf8JsonWriter writer, object? id, bool normalize)
+    {
+        if (normalize)
+        {
+            id = OgcExtensions.NormalizeFeatureId(id);
+            if (id is null)
+            {
+                return;
+            }
+        }
+        writer.WritePropertyName("id");
+        WriteDirectValue(writer, id);
     }
 
     private static void WriteDirectGeometry(

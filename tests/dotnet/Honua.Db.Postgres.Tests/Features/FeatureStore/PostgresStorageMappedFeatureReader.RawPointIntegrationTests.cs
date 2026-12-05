@@ -6,7 +6,10 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Shared.Models;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.TestKit.Attributes;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
@@ -76,6 +79,71 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         attributes["name"].Should().Be("Honolulu");
         feature.AttributesJson.Should().BeNull();
         page.HasMoreResults.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("scoped")]
+    [InlineData("borrowed")]
+    [InlineData("ambient")]
+    public async Task QueryGeoServicesRawPointPageAsync_PreparedNativeBboxSurvivesSourceTypeChange(string transactionMode)
+    {
+        var settings = NativeAutoPrepareSettings();
+        settings.NoResetOnClose = true;
+        var connections = new FixtureConnectionProvider(settings.ConnectionString);
+        var raw = CreateReader(connectionProvider: connections, preferSerialPlan: true, sourceBacked: true);
+        var query = new FeatureQuery
+        {
+            PreferNativePointAttributes = true,
+            Limit = 100,
+            SpatialFilter = new SpatialFilter
+            {
+                Geometry = [], Srid = 4326, IsSimpleEnvelope = true, SpatialRelationship = SpatialRelationship.Intersects,
+                EnvelopeMinX = -180, EnvelopeMinY = -90, EnvelopeMaxX = 180, EnvelopeMaxY = 90
+            }
+        };
+        await using (var lease = await connections.OpenNpgsqlConnectionAsync())
+        {
+            await using var command = new NpgsqlCommand("SET max_parallel_workers_per_gather = 2", lease);
+            await command.ExecuteNonQueryAsync();
+        }
+        for (var i = 0; i < 6; i++)
+        {
+            var page = await raw.QueryGeoServicesRawPointPageAsync(1, query);
+            page.Items[0].NativeAttributes.Should().NotBeNull();
+        }
+        await AssertNativeAutoPreparedAsync(settings.ConnectionString);
+        await _fixture.ExecuteAsync($"ALTER TABLE {_schema}.cities ALTER COLUMN population TYPE bigint USING population::bigint + 2147483648;");
+
+        async Task ReadStablePageAsync()
+        {
+            var page = await raw.QueryGeoServicesRawPointPageAsync(1, query);
+            page.Items.Select(item => item.Id).Should().Equal(1, 2);
+            page.Items[0].NativeAttributes.Should().BeNull();
+            using var document = JsonDocument.Parse(page.Items[0].AttributesJson!);
+            document.RootElement.GetProperty("population").GetInt64().Should().Be(2147833648L);
+            await using var lease = await connections.OpenNpgsqlConnectionAsync();
+            await using var check = new NpgsqlCommand("SHOW max_parallel_workers_per_gather", lease);
+            (await check.ExecuteScalarAsync()).Should().Be("2");
+        }
+
+        if (transactionMode == "ambient")
+        {
+            using var scope = new System.Transactions.TransactionScope(System.Transactions.TransactionScopeAsyncFlowOption.Enabled);
+            await ReadStablePageAsync();
+            scope.Complete();
+        }
+        else if (transactionMode == "borrowed")
+        {
+            await PostgresMutationTransaction.ExecuteAsync(connections, async () =>
+            {
+                await ReadStablePageAsync();
+                return true;
+            }, _ => true, CancellationToken.None);
+        }
+        else
+        {
+            await ReadStablePageAsync();
+        }
     }
 
     [IntegrationTest]

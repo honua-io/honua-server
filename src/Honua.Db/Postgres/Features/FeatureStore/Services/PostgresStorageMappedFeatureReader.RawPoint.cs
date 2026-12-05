@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Db.Postgres.Features.Infrastructure.Caching;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
@@ -25,8 +26,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
 
         query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
         var probeLimit = query.Limit is > 0 and < int.MaxValue;
-        var sql = BuildRawPointSelect(query, probeLimit);
-        var features = await ReadRawPointsAsync(query, sql, cancellationToken).ConfigureAwait(false);
+        var features = await ReadRawPointsAsync(query, probeLimit, cancellationToken).ConfigureAwait(false);
         if (features.Count == 0)
         {
             return PagedQueryResult<RawGeoServicesFeature>.Empty();
@@ -42,27 +42,61 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
     }
 
     private async Task<List<RawGeoServicesFeature>> ReadRawPointsAsync(
-        FeatureQuery query, SqlBuilder sql, CancellationToken cancellationToken)
+        FeatureQuery query, bool probeLimit, CancellationToken cancellationToken)
     {
         var features = new List<RawGeoServicesFeature>(
             query.Limit is > 0 and < int.MaxValue ? query.Limit.Value + 1 : 16);
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        if (query.PreferNativePointAttributes &&
+            (connection.Transaction is not null || System.Transactions.Transaction.Current is not null))
+        {
+            // A stale result descriptor would abort the caller's transaction.
+            query = query with { PreferNativePointAttributes = false };
+        }
+
+        var sql = BuildRawPointSelect(query, probeLimit);
+        const string operation = "storage_mapped_raw_points";
         // Eligibility uses the caller's page size, not the probe row. A caller-owned
         // transaction would retain SET LOCAL beyond this page, so it keeps one command.
         if (connection.Transaction is null && ShouldUseSerialSpatialPlan(query))
         {
-            await using var batch = CreateRawPointSpatialReadBatch(connection, sql, query);
-            await using var scoped = await batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-            if (!await scoped.NextResultAsync(cancellationToken).ConfigureAwait(false))
+            for (var attempt = 0; ; attempt++)
             {
-                throw new InvalidOperationException("The scoped planner batch did not return raw point results.");
-            }
+                try
+                {
+                    await using var batch = CreateRawPointSpatialReadBatch(connection, sql, query);
+                    await using var reader = await batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                    if (!await reader.NextResultAsync(cancellationToken).ConfigureAwait(false))
+                    {
+                        throw new InvalidOperationException("The scoped planner batch did not return raw point results.");
+                    }
 
-            await AddRawPointsAsync(sql, scoped, features, cancellationToken).ConfigureAwait(false);
-            return features;
+                    await AddRawPointsAsync(sql, reader, features, cancellationToken).ConfigureAwait(false);
+                    if (attempt > 0)
+                    {
+                        PostgresCachedPlanHealer.RecordHealOutcome(operation, "healed");
+                    }
+
+                    return features;
+                }
+                catch (PostgresException exception) when (attempt == 0 && sql.NativeAttributeNames.Length > 0 &&
+                    features.Count == 0 && !cancellationToken.IsCancellationRequested && CanHealStorageMappedSelect(connection, exception))
+                {
+                    // Only a top-level plan revalidation failure precedes row execution.
+                    // The failed batch has been disposed, including its implicit transaction.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    PostgresCachedPlanHealer.HealConnection(connection.Connection, _planHealContext, operation);
+                    sql = BuildRawPointSelect(query with { PreferNativePointAttributes = false }, probeLimit);
+                }
+                catch (Exception exception) when (attempt > 0 && exception is not OutOfMemoryException)
+                {
+                    PostgresCachedPlanHealer.RecordHealOutcome(operation, "retry_failed");
+                    throw;
+                }
+            }
         }
 
-        var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_raw_points");
+        var readRequest = CreateCachedPlanReadRequest(connection, sql, operation);
         await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
         await AddRawPointsAsync(sql, ownedReader.Reader, features, cancellationToken).ConfigureAwait(false);
         return features;

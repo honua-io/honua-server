@@ -487,7 +487,16 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             if (directFeatureWrite)
             {
-                var payload = CreateDirectFeatureCollectionPayload(featureItems!.Value, new() { Resource = resource, AxisOrder = outputAxisOrder, GeometryServices = _geometryServices, ProjectedProperties = projectedProperties, Links = links, NumberMatched = queryTotalCount });
+                var payload = CreateDirectFeatureCollectionPayload(featureItems!.Value, new()
+                {
+                    Resource = resource,
+                    AxisOrder = outputAxisOrder,
+                    GeometryServices = _geometryServices,
+                    ProjectedProperties = projectedProperties,
+                    Links = links,
+                    NumberMatched = queryTotalCount,
+                    NormalizeFeatureIds = pagedFeatureResult.HasValue
+                });
                 return await CreateRawCollectionResultAsync(context, payload, cacheTarget);
             }
 
