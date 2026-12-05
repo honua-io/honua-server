@@ -10,10 +10,11 @@ import re
 import secrets
 import subprocess
 import sys
+from tempfile import NamedTemporaryFile
+from urllib.parse import urlsplit
 
 SECRET_KEYS = ('POSTGRES_PASSWORD', 'HONUA_ADMIN_PASSWORD', 'HONUA_MANAGER_ADMIN_PASSWORD',
-               'HONUA_MANAGER_POSTGRES_PASSWORD', 'HONUA_MASTER_KEY', 'HONUA_MANAGER_MASTER_KEY',
-               'HONUA_KEYRING_PASSWORD')
+               'HONUA_MANAGER_POSTGRES_PASSWORD')
 AUDIT_KEYS = ('HONUA_AUDIT_CHAIN_KEY', 'HONUA_MANAGER_AUDIT_CHAIN_KEY')
 # Each secret lives in its own file, secrets/<lower-case key>. Compose mounts the files at
 # /run/secrets; none is a Compose interpolation variable, so `docker compose config` cannot print one.
@@ -53,7 +54,7 @@ def generate_secret(key):
 
 
 def write_secret(path, value):
-    # Owner read/write, group read: the one-shot keyring-init step moves the group to the
+    # Owner read/write, group read: the one-shot secrets-init step moves the group to the
     # containers' gid 1001 so the servers (uid 1001) and executor (uid 1002) can read the mount.
     pending = path.with_name('.' + path.name + '.pending')
     pending.unlink(missing_ok=True)
@@ -270,23 +271,83 @@ def openssl_runner(environment):
     return openssl
 
 
-def ensure_keyring(directory, openssl):
-    pfx = directory / 'secrets/keyring.pfx'
-    if pfx.exists():
+KEY_PREFIX = 'Operations__SecretChannel__'
+KEY_MANIFEST = 'managed-keys.json'
+
+
+def managed_key_settings(directory, saved):
+    """Resolve references on the first install and detect accidental replacement on later starts."""
+    env = {**saved, **os.environ}
+    settings, roots = {}, {}
+
+    def setting(name, default='', *, immutable=True):
+        value = env.get(KEY_PREFIX + name) or default
+        if not value or any(c in value for c in '\r\n$#\"\''):
+            raise ValueError(f'Set {KEY_PREFIX}{name} to a managed key or identity reference')
+        settings[KEY_PREFIX + name] = value
+        if immutable:
+            roots[name] = value
+        return value
+
+    provider = setting('KeyRingProvider')
+    if provider == 'AwsKms':
+        ring, connections = (setting(k) for k in ('AwsKmsKeyArn', 'AwsKmsConnectionKeyArn'))
+        if not all(re.fullmatch(r'arn:aws(?:-[a-z0-9-]+)?:kms:[a-z0-9-]+:[0-9]{12}:key/'
+                                r'(?:[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|mrk-[0-9a-fA-F]{32})', arn)
+                   for arn in (ring, connections)):
+            raise ValueError('Use immutable AWS KMS key ARNs for both wrapping keys')
+        role, jwt = (env.get(k) for k in ('AWS_ROLE_ARN', 'AWS_WEB_IDENTITY_TOKEN_FILE'))
+        if bool(role) != bool(jwt) or (jwt and jwt != '/run/honua/identity/token'):
+            raise ValueError('Set AWS_ROLE_ARN with AWS_WEB_IDENTITY_TOKEN_FILE=/run/honua/identity/token')
+        if role:
+            settings.update(AWS_ROLE_ARN=role, AWS_WEB_IDENTITY_TOKEN_FILE=jwt)
+    elif provider == 'VaultTransit':
+        origin = urlsplit(setting('VaultAddress'))
+        if (origin.scheme != 'https' or not origin.hostname or origin.username is not None or
+                origin.password is not None or origin.path not in ('', '/') or origin.query or origin.fragment):
+            raise ValueError('VaultAddress must be an HTTPS origin')
+        ring, connections = (setting(k) for k in ('VaultTransitKey', 'VaultTransitConnectionKey'))
+        mount = setting('VaultTransitMount', 'transit')
+        auth = setting('VaultAuthMount', 'jwt', immutable=False)
+        if not all(re.fullmatch(r'[a-zA-Z0-9_-]+', k) for k in (ring, connections, mount, auth)):
+            raise ValueError('Use Vault mount and key names containing letters, digits, underscores or hyphens')
+        setting('VaultRole', immutable=False)
+        if setting('VaultJwtFile', '/run/honua/identity/token', immutable=False) != '/run/honua/identity/token':
+            raise ValueError('Mount the projected Vault identity at /run/honua/identity/token')
+    else:
+        raise ValueError('Select AwsKms or VaultTransit as the key ring provider')
+    if ring.lower() == connections.lower():
+        raise ValueError('Use distinct managed keys for the key ring and saved connections')
+
+    manifest = directory / KEY_MANIFEST
+    if manifest.exists():
+        if json.loads(manifest.read_text()) != roots:
+            raise ValueError('Managed key references differ from the recorded installation. Restore the original references.')
+        if not (directory / '.env').exists() and any(secret_path(directory, key).exists() for key in ALL_SECRET_KEYS):
+            raise ValueError('Restore the saved .env before restarting this installation')
+    elif (saved.get('HONUA_COMPOSE_PROJECT_DIRECTORY') or
+          any(secret_path(directory, key).exists() for key in ALL_SECRET_KEYS) or
+          (directory / 'secrets/keyring.pfx').exists()):
+        raise ValueError('Existing installation has no managed key manifest. Restore its configuration before starting.')
+    return settings, roots
+
+
+def record_managed_keys(directory, roots):
+    manifest = directory / KEY_MANIFEST
+    if manifest.exists():
+        if json.loads(manifest.read_text()) != roots:
+            raise ValueError('Another initialization selected different managed keys')
         return
-    pem, crt = directory / 'secrets/keyring.pem', directory / 'secrets/keyring.crt'
-    pending_pfx = directory / 'secrets/keyring.pfx.pending'
-    try:
-        openssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=honua-quickstart',
-                '-keyout', str(pem), '-out', str(crt), '-days', '3650')
-        openssl('pkcs12', '-export', '-inkey', str(pem), '-in', str(crt),
-                '-out', str(pending_pfx), '-passout', 'env:HONUA_KEYRING_PASSWORD')
-        pending_pfx.chmod(0o600)
-        os.replace(pending_pfx, pfx)
-    finally:
-        pem.unlink(missing_ok=True)
-        crt.unlink(missing_ok=True)
-        pending_pfx.unlink(missing_ok=True)
+    with NamedTemporaryFile(mode='w', dir=directory) as pending:
+        json.dump(roots, pending, sort_keys=True, indent=2)
+        pending.write('\n')
+        pending.flush()
+        os.fsync(pending.fileno())
+        try:
+            os.link(pending.name, manifest)
+        except FileExistsError:
+            if json.loads(manifest.read_text()) != roots:
+                raise ValueError('Another initialization selected different managed keys')
 
 
 def initialize(directory, profiles=()):
@@ -343,12 +404,15 @@ def initialize(directory, profiles=()):
             if any(re.search(r'\$\{' + key + r'\b', compose) for key in legacy):
                 raise ValueError(f'{name} still reads secrets from .env; extract the new package files first')
 
+    managed, roots = managed_key_settings(directory, values)
     additions = {key: value for key, value in defaults.items() if key not in values}
+    additions.update(managed)
     console_enabled, console_additions, retired = console_changes(directory, profiles, dict(defaults, **values))
     additions.update(console_additions)
     values.update(additions)
     for key in retired:
         values.pop(key)
+    record_managed_keys(directory, roots)
     update_environment(env_file, additions, retired)
     if not console_enabled:
         # A restart left pending for a Console that is now off must not start it again.
@@ -378,10 +442,8 @@ def initialize(directory, profiles=()):
     if not image_override.exists():
         image_override.write_text('services:\n  honua:\n    image: ' + values['HONUA_IMAGE'] + '\n')
         image_override.chmod(0o640)
-    openssl = openssl_runner(dict(os.environ, HONUA_KEYRING_PASSWORD=resolved['HONUA_KEYRING_PASSWORD']))
-    ensure_keyring(directory, openssl)
     if console_enabled:
-        write_console_files(directory, values, openssl)
+        write_console_files(directory, values, openssl_runner(os.environ.copy()))
     return values
 
 
