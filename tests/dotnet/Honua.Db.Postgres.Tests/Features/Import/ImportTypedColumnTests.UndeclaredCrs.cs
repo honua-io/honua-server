@@ -55,7 +55,7 @@ public sealed partial class ImportTypedColumnTests
 
     [IntegrationTest]
     [Operation(Operations.Import)]
-    public async Task ImportFileAsync_ProjectedCoordinateAfterAThousandDegreeRows_IsRefused()
+    public async Task ImportFileAsync_ImpossibleRowAfterAThousandDegreeRows_IsRejectedAndTheRestReadAsWgs84()
     {
         var csv = new StringBuilder("name,x,y\n");
         for (var row = 0; row < 1_000; row++)
@@ -67,9 +67,11 @@ public sealed partial class ImportTypedColumnTests
 
         var imported = await TryImportAsync(new ImportSource("late_feet", "late.csv", Encoding.UTF8.GetBytes(csv.ToString())) { SourceSrid = null });
 
-        imported.Result.Success.Should().BeFalse();
-        imported.Result.ErrorCode.Should().Be(ImportValidationErrorCodes.SourceSridRequired);
-        imported.Result.ErrorMessage.Should().Contain("(6000000.5, 2100000.25)");
+        imported.Result.Success.Should().BeTrue(imported.Result.ErrorMessage);
+        imported.Result.SourceSrid.Should().Be(4326);
+        imported.Result.FeatureCount.Should().Be(1_000);
+        imported.Result.Warnings.Should().Contain(warning => warning.StartsWith(WgsDefaultWarning, StringComparison.Ordinal));
+        imported.Result.Warnings.Should().NotContain(warning => warning.Contains("projected coordinate system", StringComparison.Ordinal));
     }
 
     [IntegrationTest]

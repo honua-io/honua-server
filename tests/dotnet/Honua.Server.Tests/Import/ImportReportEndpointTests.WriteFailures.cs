@@ -20,7 +20,7 @@ public sealed partial class ImportReportEndpointTests
     {
         var table = NewTable();
         var seed = await ImportThroughServiceAsync(
-            new ImportReportUpload("seed.csv", $"name,wkt\nzulu,\"{ImportReportTestFiles.Square(90)}\"\n", table), ImportLoadMode.Replace);
+            new ImportReportUpload("seed.csv", $"name,wkt\nzulu,\"{ImportReportTestFiles.Square(80)}\"\n", table), ImportLoadMode.Replace);
         seed.Success.Should().BeTrue(seed.ErrorMessage);
         await RefuseNameAsync(seed, "bravo");
 
