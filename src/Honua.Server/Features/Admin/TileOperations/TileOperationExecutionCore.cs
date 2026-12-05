@@ -782,6 +782,7 @@ internal sealed partial class TileOperationExecutionCore
             ? HiddenFieldMask(tileSources[layerId].Resource ?? resource)
             : new FeatureQuery { EnforcedMaskedFields = inputs.MaskedFields, EnforcedSqlFilter = inputs.Filter };
         var tileLimits = inputs?.Limits ?? _tileLimits;
+        var deepestZoom = tileCoordinates.Max(coordinate => coordinate.Z);
 
         var writer = new PMTilesWriter(tileCompression: tileCompression);
         foreach (var coordinate in tileCoordinates)
@@ -796,7 +797,7 @@ internal sealed partial class TileOperationExecutionCore
                     coordinate.Z,
                     tileQuery,
                     _tileOptions,
-                    tileLimits,
+                    coordinate.Z < deepestZoom && inputs?.OverviewLimits is { } overviewLimits ? overviewLimits : tileLimits,
                     cancellationToken: cancellationToken).ConfigureAwait(false);
 
                 if (tileData is { Length: > 0 })
@@ -1273,6 +1274,8 @@ internal sealed partial class TileOperationExecutionCore
         TileLimits Limits)
     {
         public SqlFragment? Filter { get; init; }
+
+        public TileLimits? OverviewLimits { get; init; }
     }
 
     private sealed record PMTilesBuildResult
