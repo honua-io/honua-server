@@ -8,20 +8,26 @@ on:
       - 'src/Honua.Server/Features/ControlPlane/**'
       - 'src/Honua.Server/Features/Infrastructure/Monitoring/McpPlatformOpsReader.cs'
       - 'src/Honua.Core/Core/Features/ControlPlane/**'
+      - 'src/Honua.Cloud/Aws/Security/**'
+      - 'src/Honua.Jobs/Features/Security/**'
+      - 'src/Honua.Server/Startup/ManagedSecret*.cs'
+      - 'src/Honua.Db/Postgres/Migrations/**'
+      - 'src/Honua.Server/Migrations/**'
       - 'docs/get-started/compose.executor.yaml'
       - 'docs/get-started/compose.console.yaml'
       - 'docs/get-started/quickstart.md'
       - 'docs/guides/connect/working-with-ai-agents.md'
       - 'docs/guides/connect/operating-skills.md'
+      - 'tests/integration/test_compose_managed_custody_lifecycle.py'
       - 'tests/integration/test_compose_release_lifecycle.py'
       - 'tests/integration/test_compose_manual_rc1_rollback.py'
-      - 'scripts/docker/build-lifecycle-prior.sh'
       - 'scripts/docker/prepare_lifecycle_prior.py'
       - 'scripts/docker/test_lifecycle_prior.py'
       - '.github/workflows/compose-release-lifecycle.yml'
       - '.github/workflows/nightly-container-build.yml'
       - 'Dockerfile'
       - 'docker/runtime/**'
+      - 'docker/Dockerfile.aot'
       - 'docker/Dockerfile.compose-executor'
       - 'scripts/docker/*quickstart*.py'
       - 'scripts/docker/*shipped_images.py'
@@ -102,12 +108,8 @@ jobs:
           cache-from: type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-aot-amd64
           provenance: false
           sbom: false
-      - name: Build private schema-140 prior fixture (never published)
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          python3 -m unittest discover -s scripts/docker -p 'test_lifecycle_prior.py' -v
-          bash scripts/docker/build-lifecycle-prior.sh
+      - name: Verify pinned historical fixture metadata
+        run: python3 -m unittest discover -s scripts/docker -p 'test_lifecycle_prior.py' -v
       - name: Build the dedicated customer executor image
         run: |
           docker build --file docker/Dockerfile.compose-executor --tag honua-lifecycle:executor \
@@ -116,22 +118,24 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: python3 -m unittest discover -s scripts/docker -p 'test_compose_quickstart.py' -v
-      - name: Check out trusted rollback configuration catalog
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: honua-io/honua-release
-          ref: 2f9c3da901dc2e39f684b511e3243615e2631a22
-          path: artifacts/deployment-configurations
-          persist-credentials: false
-      - name: Run immutable-image manual and MCP restore journeys
-        env:
-          HONUA_DEPLOYMENT_CONFIGURATION_ROOT: ${{ github.workspace }}/artifacts/deployment-configurations
+      - name: Run immutable-image and partitioned PostgreSQL recovery journeys
         run: |
           export TMPDIR="${RUNNER_TEMP}"
           python3 -m venv "${RUNNER_TEMP}/honua-lifecycle-venv"
           "${RUNNER_TEMP}/honua-lifecycle-venv/bin/pip" install pytest jsonschema
-          export HONUA_LIFECYCLE_PRIOR_IMAGE="$(docker image inspect --format '{{.Id}}' honua-lifecycle:prior)"
           export HONUA_LIFECYCLE_EXECUTOR_IMAGE="$(docker image inspect --format '{{.Id}}' honua-lifecycle:executor)"
           export HONUA_LIFECYCLE_IMAGE="$(docker image inspect --format '{{.Id}}' honua-lifecycle:candidate)"
-          "${RUNNER_TEMP}/honua-lifecycle-venv/bin/pytest" -q --tb=short --no-showlocals tests/integration/test_compose_manual_rc1_rollback.py
-          "${RUNNER_TEMP}/honua-lifecycle-venv/bin/pytest" -q --tb=short --no-showlocals tests/integration/test_compose_release_lifecycle.py
+          "${RUNNER_TEMP}/honua-lifecycle-venv/bin/pytest" -q --tb=short --no-showlocals \
+            tests/integration/test_compose_managed_custody_lifecycle.py \
+            tests/integration/test_compose_manual_rc1_rollback.py::test_manual_database_restore_replaces_partitioned_schema
+      - name: Report lifecycle qualification scope
+        if: always()
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          ### Compose lifecycle qualification scope
+          The recovery tests cover a fresh production candidate with PostgreSQL and disposable AWS KMS,
+          then backup and rollback to the restored state using the identical immutable candidate image.
+          Both pinned historical upgrade and downgrade paths (published RC1 and private schema 140) are
+          outside this qualification. They use the retired custody contract. This job makes no
+          cross-version application rollback claim.
+          EOF
