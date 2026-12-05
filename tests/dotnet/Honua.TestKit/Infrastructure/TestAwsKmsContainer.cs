@@ -14,11 +14,9 @@ internal sealed class TestAwsKmsContainer : IAsyncDisposable
     private const string Credential = "test";
     private const int Port = 4566;
     private readonly IContainer _container;
-    private readonly string _name;
 
-    private TestAwsKmsContainer(string name, IContainer container, string ringKeyArn, string? connectionKeyArn)
+    private TestAwsKmsContainer(IContainer container, string ringKeyArn, string? connectionKeyArn)
     {
-        _name = name;
         _container = container;
         RingKeyArn = ringKeyArn;
         ConnectionKeyArn = connectionKeyArn;
@@ -36,7 +34,7 @@ internal sealed class TestAwsKmsContainer : IAsyncDisposable
                 ["AWS_REGION"] = Region,
                 ["AWS_ACCESS_KEY_ID"] = Credential,
                 ["AWS_SECRET_ACCESS_KEY"] = Credential,
-                ["AWS_ENDPOINT_URL_KMS"] = $"http://{_name}:{Port}",
+                ["AWS_ENDPOINT_URL_KMS"] = $"http://{_container.Name.TrimStart('/')}:{Port}",
                 ["Operations__SecretChannel__KeyRingProvider"] = "AwsKms",
                 ["Operations__SecretChannel__AwsKmsKeyArn"] = RingKeyArn,
             };
@@ -61,9 +59,8 @@ internal sealed class TestAwsKmsContainer : IAsyncDisposable
 
     private static async Task<TestAwsKmsContainer> StartAsync(string network, FixtureKeys keys)
     {
-        var name = $"{network}-kms";
         var container = new ContainerBuilder()
-            .WithName(name)
+            .WithName($"{network}-kms")
             .WithNetwork(network)
             .WithImage("localstack/localstack:3.6.0")
             .WithEnvironment("SERVICES", "kms")
@@ -78,7 +75,7 @@ internal sealed class TestAwsKmsContainer : IAsyncDisposable
             await container.StartAsync(timeout.Token);
             var ringKeyArn = await CreateKeyAsync(container, timeout.Token);
             var connectionKeyArn = keys == FixtureKeys.Server ? await CreateKeyAsync(container, timeout.Token) : null;
-            return new TestAwsKmsContainer(name, container, ringKeyArn, connectionKeyArn);
+            return new TestAwsKmsContainer(container, ringKeyArn, connectionKeyArn);
         }
         catch
         {
