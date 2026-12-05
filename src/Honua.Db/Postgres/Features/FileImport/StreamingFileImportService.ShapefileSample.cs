@@ -10,89 +10,112 @@ internal sealed partial class StreamingFileImportService
 {
     private const int DbfRecordCountOffset = 4;
 
+    private sealed record ShapefileSampleTarget(
+        ShapefileArchiveDataset Entries,
+        string ScratchDirectory,
+        ArchiveExtractionBudget Budget,
+        int Records)
+    {
+        public FileStream Create(string extension)
+            => File.Create(CombineScratchComponentPath(ScratchDirectory, Entries.BaseName + extension));
+    }
+
+    private sealed record EntryPrefixCopy(Stream Source, Stream Destination, long ByteCount, string EntryName);
+
     // A preview reads only its sample. When the .dbf declares more records than the sample, the .shp, .shx and
     // .dbf are extracted as their first records with headers rewritten to match, so the structure checks and the
     // reader see a complete small shapefile and the rest of a large archive is never inflated. The headers of the
     // whole .shp and .dbf are still checked against their sizes, and every entry's declared size against the
-    // archive limits, before anything is inflated; damage inside records past the sample is
-    // reported by the import. Returns false, extracting nothing, when the whole shapefile fits the sample.
-    private static async Task<bool> TryExtractShapefileSampleAsync(
-        ShapefileArchiveDataset entries,
-        string scratchDir,
-        ArchiveExtractionBudget budget,
-        int sampleRecords,
-        CancellationToken cancellationToken)
+    // archive limits, before anything is inflated; damage inside records past the sample is reported by the
+    // import. Returns false, extracting nothing, when the whole shapefile fits the sample.
+    private static async Task<bool> TryExtractShapefileSampleAsync(ShapefileSampleTarget target, CancellationToken cancellationToken)
     {
-        var declaredBytes = budget.TotalExtractedBytes;
-        foreach (var entry in new[] { entries.ShpEntry, entries.DbfEntry, entries.ShxEntry }.OfType<ZipArchiveEntry>())
-        {
-            EnsureEntryFitsBudget(entry, budget, declaredBytes);
-            declaredBytes += entry.Length;
-        }
-
-        await using var dbf = entries.DbfEntry.Open();
-        var dbfFixedHeader = await ReadHeaderBytesAsync(dbf, DbfStructure.FileHeaderLength, cancellationToken);
-        var dbfHeader = DbfStructure.ParseHeader(dbfFixedHeader, entries.DbfEntry.Length);
-        if (dbfHeader.RecordCount <= sampleRecords)
+        EnsureSampleEntriesFitBudget(target);
+        if (!await TryExtractDbfSampleAsync(target, cancellationToken))
         {
             return false;
         }
 
-        DbfStructure.EnsureDeclaredRecordsPresent(dbfHeader, entries.DbfEntry.Length);
-        BinaryPrimitives.WriteUInt32LittleEndian(dbfFixedHeader.AsSpan(DbfRecordCountOffset), (uint)sampleRecords);
-        await using (var dbfSample = File.Create(CombineScratchComponentPath(scratchDir, entries.BaseName + ".dbf")))
-        {
-            await dbfSample.WriteAsync(dbfFixedHeader, cancellationToken);
-            var dbfSampleBytes = dbfHeader.HeaderLength - DbfStructure.FileHeaderLength + ((long)sampleRecords * dbfHeader.RecordLength);
-            await CopyEntryPrefixAsync(dbf, dbfSample, dbfSampleBytes, budget, entries.DbfEntry.FullName, cancellationToken);
-        }
-
-        await ExtractShpSampleAsync(entries, scratchDir, budget, sampleRecords, cancellationToken);
-        if (entries.ShxEntry is { } shxEntry)
-        {
-            await using var shx = shxEntry.Open();
-            await using var shxSample = File.Create(CombineScratchComponentPath(scratchDir, entries.BaseName + ".shx"));
-            var shxHeader = await ReadHeaderBytesAsync(shx, ShapefileStructure.MainHeaderLength, cancellationToken);
-            await shxSample.WriteAsync(shxHeader, cancellationToken);
-            await CopyEntryPrefixAsync(shx, shxSample, (long)sampleRecords * ShapefileStructure.IndexEntryLength, budget, shxEntry.FullName, cancellationToken);
-            await RewriteMainHeaderLengthAsync(shxSample, shxHeader, cancellationToken);
-        }
-
+        await ExtractShpSampleAsync(target, cancellationToken);
+        await ExtractShxSampleAsync(target, cancellationToken);
         return true;
     }
 
-    private static async Task ExtractShpSampleAsync(
-        ShapefileArchiveDataset entries,
-        string scratchDir,
-        ArchiveExtractionBudget budget,
-        int sampleRecords,
-        CancellationToken cancellationToken)
+    private static void EnsureSampleEntriesFitBudget(ShapefileSampleTarget target)
     {
-        await using var shp = entries.ShpEntry.Open();
-        await using var shpSample = File.Create(CombineScratchComponentPath(scratchDir, entries.BaseName + ".shp"));
+        var entries = target.Entries;
+        var declaredBytes = target.Budget.TotalExtractedBytes;
+        foreach (var entry in new[] { entries.ShpEntry, entries.DbfEntry, entries.ShxEntry }.OfType<ZipArchiveEntry>())
+        {
+            EnsureEntryFitsBudget(entry, target.Budget, declaredBytes);
+            declaredBytes += entry.Length;
+        }
+    }
+
+    private static async Task<bool> TryExtractDbfSampleAsync(ShapefileSampleTarget target, CancellationToken cancellationToken)
+    {
+        var entry = target.Entries.DbfEntry;
+        await using var dbf = entry.Open();
+        var fixedHeader = await ReadHeaderBytesAsync(dbf, DbfStructure.FileHeaderLength, cancellationToken);
+        var header = DbfStructure.ParseHeader(fixedHeader, entry.Length);
+        if (header.RecordCount <= target.Records)
+        {
+            return false;
+        }
+
+        DbfStructure.EnsureDeclaredRecordsPresent(header, entry.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(fixedHeader.AsSpan(DbfRecordCountOffset), (uint)target.Records);
+        await using var sample = target.Create(".dbf");
+        await sample.WriteAsync(fixedHeader, cancellationToken);
+        var sampleBytes = header.HeaderLength - DbfStructure.FileHeaderLength + ((long)target.Records * header.RecordLength);
+        await CopyEntryPrefixAsync(new EntryPrefixCopy(dbf, sample, sampleBytes, entry.FullName), target.Budget, cancellationToken);
+        return true;
+    }
+
+    private static async Task ExtractShpSampleAsync(ShapefileSampleTarget target, CancellationToken cancellationToken)
+    {
+        var entry = target.Entries.ShpEntry;
+        await using var shp = entry.Open();
+        await using var sample = target.Create(".shp");
         var mainHeader = await ReadHeaderBytesAsync(shp, ShapefileStructure.MainHeaderLength, cancellationToken);
-        await shpSample.WriteAsync(mainHeader, cancellationToken);
+        await sample.WriteAsync(mainHeader, cancellationToken);
         if (mainHeader.Length < ShapefileStructure.MainHeaderLength)
         {
             return;
         }
 
-        ShapefileStructure.EnsureDeclaredLength(mainHeader, entries.ShpEntry.Length);
+        ShapefileStructure.EnsureDeclaredLength(mainHeader, entry.Length);
         var recordHeader = new byte[ShapefileStructure.RecordHeaderLength];
-        for (var record = 0; record < sampleRecords; record++)
+        for (var record = 0; record < target.Records; record++)
         {
             var read = await shp.ReadAtLeastAsync(recordHeader, recordHeader.Length, throwOnEndOfStream: false, cancellationToken);
-            await shpSample.WriteAsync(recordHeader.AsMemory(0, read), cancellationToken);
+            await sample.WriteAsync(recordHeader.AsMemory(0, read), cancellationToken);
             if (read < recordHeader.Length)
             {
                 break;
             }
 
             var contentBytes = 2L * BinaryPrimitives.ReadInt32BigEndian(recordHeader.AsSpan(4));
-            await CopyEntryPrefixAsync(shp, shpSample, contentBytes, budget, entries.ShpEntry.FullName, cancellationToken);
+            await CopyEntryPrefixAsync(new EntryPrefixCopy(shp, sample, contentBytes, entry.FullName), target.Budget, cancellationToken);
         }
 
-        await RewriteMainHeaderLengthAsync(shpSample, mainHeader, cancellationToken);
+        await RewriteMainHeaderLengthAsync(sample, mainHeader, cancellationToken);
+    }
+
+    private static async Task ExtractShxSampleAsync(ShapefileSampleTarget target, CancellationToken cancellationToken)
+    {
+        if (target.Entries.ShxEntry is not { } entry)
+        {
+            return;
+        }
+
+        await using var shx = entry.Open();
+        await using var sample = target.Create(".shx");
+        var mainHeader = await ReadHeaderBytesAsync(shx, ShapefileStructure.MainHeaderLength, cancellationToken);
+        await sample.WriteAsync(mainHeader, cancellationToken);
+        var indexBytes = (long)target.Records * ShapefileStructure.IndexEntryLength;
+        await CopyEntryPrefixAsync(new EntryPrefixCopy(shx, sample, indexBytes, entry.FullName), target.Budget, cancellationToken);
+        await RewriteMainHeaderLengthAsync(sample, mainHeader, cancellationToken);
     }
 
     private static async Task<byte[]> ReadHeaderBytesAsync(Stream source, int length, CancellationToken cancellationToken)
@@ -114,39 +137,37 @@ internal sealed partial class StreamingFileImportService
         await sample.WriteAsync(mainHeader, cancellationToken);
     }
 
-    private static async Task CopyEntryPrefixAsync(
-        Stream source,
-        Stream destination,
-        long byteCount,
-        ArchiveExtractionBudget budget,
-        string entryName,
-        CancellationToken cancellationToken)
+    private static async Task CopyEntryPrefixAsync(EntryPrefixCopy copy, ArchiveExtractionBudget budget, CancellationToken cancellationToken)
     {
         var buffer = new byte[64 * 1024];
-        var remaining = byteCount;
+        var remaining = copy.ByteCount;
         while (remaining > 0)
         {
-            var read = await source.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining)), cancellationToken);
+            var read = await copy.Source.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining)), cancellationToken);
             if (read <= 0)
             {
                 return;
             }
 
-            if (destination.Length + read > budget.MaxEntryBytes)
-            {
-                throw new InvalidDataException(
-                    $"Archive entry '{entryName}' exceeds maximum uncompressed size ({budget.MaxEntryBytes:N0} bytes).");
-            }
-
-            if (read > budget.MaxTotalBytes - budget.TotalExtractedBytes)
-            {
-                throw new InvalidDataException(
-                    $"Archive extraction exceeds maximum total uncompressed size ({budget.MaxTotalBytes:N0} bytes).");
-            }
-
-            await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+            EnsurePrefixChunkFitsBudget(copy, budget, read);
+            await copy.Destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
             budget.TotalExtractedBytes += read;
             remaining -= read;
+        }
+    }
+
+    private static void EnsurePrefixChunkFitsBudget(EntryPrefixCopy copy, ArchiveExtractionBudget budget, int chunkBytes)
+    {
+        if (copy.Destination.Length + chunkBytes > budget.MaxEntryBytes)
+        {
+            throw new InvalidDataException(
+                $"Archive entry '{copy.EntryName}' exceeds maximum uncompressed size ({budget.MaxEntryBytes:N0} bytes).");
+        }
+
+        if (chunkBytes > budget.MaxTotalBytes - budget.TotalExtractedBytes)
+        {
+            throw new InvalidDataException(
+                $"Archive extraction exceeds maximum total uncompressed size ({budget.MaxTotalBytes:N0} bytes).");
         }
     }
 }

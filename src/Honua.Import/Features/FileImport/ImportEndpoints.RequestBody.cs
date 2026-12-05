@@ -5,6 +5,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Infrastructure.Helpers;
+using Honua.Infrastructure.Security;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
 
@@ -44,6 +45,42 @@ internal static partial class ImportEndpoints
                 MultipartBodyFailure.StatusCodeFor(ex));
             return null;
         }
+    }
+
+    private sealed record PreviewFileProblem(string Message, int StatusCode);
+
+    private static async Task<PreviewFileProblem?> FindPreviewFileProblemAsync(
+        IServiceProvider services, IFormFile file, CancellationToken cancellationToken)
+    {
+        if (file.Length == 0)
+        {
+            return new PreviewFileProblem("File is empty", StatusCodes.Status400BadRequest);
+        }
+
+        var securityOptions = services.GetRequiredService<IOptions<FileUploadSecurityOptions>>().Value;
+        var validation = await FileUploadSecurity.ValidateFileAsync(
+            file, ResolveMaxImportBytes(services), securityOptions.MaxSecurityScanSizeBytes, cancellationToken);
+        if (!validation.IsValid)
+        {
+            return new PreviewFileProblem(validation.ErrorMessage ?? "File validation failed", StatusCodes.Status400BadRequest);
+        }
+
+        var safeFileName = FileUploadSecurity.SanitizeFileName(file.FileName);
+        var extension = Path.GetExtension(safeFileName);
+        if (string.Equals(extension, ".shp", StringComparison.OrdinalIgnoreCase))
+        {
+            return new PreviewFileProblem(BareShapefileMessage, StatusCodes.Status400BadRequest);
+        }
+
+        var importService = services.GetRequiredService<IFileImportService>();
+        if (importService.DetectFormat(safeFileName) is not { } format)
+        {
+            return new PreviewFileProblem($"Unsupported file format: {extension}", StatusCodes.Status400BadRequest);
+        }
+
+        return importService.Limits.FitsInMemoryBoundReader(format, file.Length)
+            ? null
+            : new PreviewFileProblem(importService.Limits.InMemoryLimitMessage(format), StatusCodes.Status413PayloadTooLarge);
     }
 
     // Uploads and previews are received on RequestAborted at the client's pace. The request-timeout budget

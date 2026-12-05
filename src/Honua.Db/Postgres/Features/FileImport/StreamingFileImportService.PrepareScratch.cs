@@ -77,25 +77,26 @@ internal sealed partial class StreamingFileImportService
             var dbfPath = CombineScratchComponentPath(scratchDir, entries.BaseName + ".dbf");
 
             var sampled = source.SampleRecords is { } sampleRecords
-                && await TryExtractShapefileSampleAsync(entries, scratchDir, extractionBudget, sampleRecords, cancellationToken);
+                && await TryExtractShapefileSampleAsync(
+                    new ShapefileSampleTarget(entries, scratchDir, extractionBudget, sampleRecords), cancellationToken);
             if (!sampled)
             {
-                await ExtractEntryAsync(entries.ShpEntry, shpPath, extractionBudget, cancellationToken);
-                await ExtractEntryAsync(entries.DbfEntry, dbfPath, extractionBudget, cancellationToken);
+                await ExtractEntryAsync(new ArchiveEntryExtraction(entries.ShpEntry, shpPath), extractionBudget, cancellationToken);
+                await ExtractEntryAsync(new ArchiveEntryExtraction(entries.DbfEntry, dbfPath), extractionBudget, cancellationToken);
                 if (entries.ShxEntry != null)
                 {
-                    await ExtractEntryAsync(entries.ShxEntry, CombineScratchComponentPath(scratchDir, entries.BaseName + ".shx"), extractionBudget, cancellationToken);
+                    await ExtractEntryAsync(new ArchiveEntryExtraction(entries.ShxEntry, CombineScratchComponentPath(scratchDir, entries.BaseName + ".shx")), extractionBudget, cancellationToken);
                 }
             }
 
             if (entries.PrjEntry != null)
             {
-                await ExtractEntryAsync(entries.PrjEntry, CombineScratchComponentPath(scratchDir, entries.BaseName + ".prj"), extractionBudget, cancellationToken);
+                await ExtractEntryAsync(new ArchiveEntryExtraction(entries.PrjEntry, CombineScratchComponentPath(scratchDir, entries.BaseName + ".prj")), extractionBudget, cancellationToken);
             }
 
             if (entries.CpgEntry != null)
             {
-                await ExtractEntryAsync(entries.CpgEntry, CombineScratchComponentPath(scratchDir, entries.BaseName + ".cpg"), extractionBudget, cancellationToken);
+                await ExtractEntryAsync(new ArchiveEntryExtraction(entries.CpgEntry, CombineScratchComponentPath(scratchDir, entries.BaseName + ".cpg")), extractionBudget, cancellationToken);
             }
 
             succeeded = true;
@@ -211,7 +212,7 @@ internal sealed partial class StreamingFileImportService
             var extractionBudget = CreateArchiveExtractionBudget();
 
             var kmlPath = Path.Join(scratchDir, "doc.kml");
-            await ExtractEntryAsync(kmlEntry, kmlPath, extractionBudget, cancellationToken);
+            await ExtractEntryAsync(new ArchiveEntryExtraction(kmlEntry, kmlPath), extractionBudget, cancellationToken);
 
             succeeded = true;
             return new KmzScratch(scratchDir, kmlPath);
@@ -352,7 +353,7 @@ internal sealed partial class StreamingFileImportService
                 var entryPath = CombineScratchComponentPath(scratchDir, entry.FullName);
 
                 Directory.CreateDirectory(Path.GetDirectoryName(entryPath)!);
-                await ExtractEntryAsync(entry, entryPath, extractionBudget, cancellationToken);
+                await ExtractEntryAsync(new ArchiveEntryExtraction(entry, entryPath), extractionBudget, cancellationToken);
             }
 
             // Find the .gdb directory
@@ -518,12 +519,14 @@ internal sealed partial class StreamingFileImportService
         return fullPath;
     }
 
+    private sealed record ArchiveEntryExtraction(ZipArchiveEntry Entry, string DestinationPath);
+
     private static async Task ExtractEntryAsync(
-        ZipArchiveEntry entry,
-        string destinationPath,
+        ArchiveEntryExtraction extraction,
         ArchiveExtractionBudget extractionBudget,
         CancellationToken cancellationToken)
     {
+        var entry = extraction.Entry;
         EnsureEntryFitsBudget(entry, extractionBudget, extractionBudget.TotalExtractedBytes);
         await using var entryStream = entry.Open();
         var request = new ScratchEntryCopyRequest
@@ -531,7 +534,7 @@ internal sealed partial class StreamingFileImportService
             EntryStream = entryStream,
             EntryName = entry.FullName,
             CompressedLength = entry.CompressedLength,
-            DestinationPath = destinationPath,
+            DestinationPath = extraction.DestinationPath,
             Budget = extractionBudget
         };
         await CopyEntryBoundedAsync(request, cancellationToken);

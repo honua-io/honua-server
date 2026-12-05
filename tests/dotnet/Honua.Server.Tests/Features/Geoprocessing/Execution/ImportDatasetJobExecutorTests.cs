@@ -121,14 +121,7 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
 
         // Published fields are the key and the typed attributes; the properties document would
         // carry attributes the layer hides, and created_at is bookkeeping.
-        await using (var connection = await _fixture.Postgres.GetConnectionAsync())
-        {
-            await using var command = new NpgsqlCommand(
-                "SELECT array_agg(field_name::text) FROM honua.layer_fields WHERE layer_id = @layerId", connection);
-            command.Parameters.AddWithValue("layerId", layerId);
-            var fields = (string[])(await command.ExecuteScalarAsync())!;
-            fields.Should().Contain("name").And.NotContain(["properties", "created_at"]);
-        }
+        (await PublishedFieldNamesAsync(layerId)).Should().Contain("name").And.NotContain(["properties", "created_at"]);
 
         // The extent-refresh step populated a non-null layer extent.
         var hasExtent = await LayerHasExtentAsync(layerId);
@@ -339,6 +332,15 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
         command.Parameters.AddWithValue("serviceName", _serviceName);
         var scalar = await command.ExecuteScalarAsync();
         return scalar is null or DBNull ? 0 : Convert.ToInt32(scalar, CultureInfo.InvariantCulture);
+    }
+
+    private async Task<string[]> PublishedFieldNamesAsync(int layerId)
+    {
+        await using var connection = await _fixture.Postgres.GetConnectionAsync();
+        await using var command = new NpgsqlCommand(
+            "SELECT array_agg(field_name::text) FROM honua.layer_fields WHERE layer_id = @layerId", connection);
+        command.Parameters.AddWithValue("layerId", layerId);
+        return (string[])(await command.ExecuteScalarAsync())!;
     }
 
     private async Task<bool> LayerHasExtentAsync(int layerId)

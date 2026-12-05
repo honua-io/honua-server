@@ -56,8 +56,5 @@ public sealed class SlowUploadPreviewTests : IAsyncLifetime
             await Task.Delay(delayPerChunk, cancellationToken);
             return await base.ReadAsync(buffer[..Math.Min(buffer.Length, chunkBytes)], cancellationToken);
         }
-
-        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
-            => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
     }
 }

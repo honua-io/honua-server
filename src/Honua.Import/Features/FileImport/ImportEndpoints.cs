@@ -266,50 +266,20 @@ internal static partial class ImportEndpoints
         CancellationToken cancellationToken = previewBudget.Token;
 
         IFormFile? file = GetFormFile(form, "file", "File");
-
-        if (file == null || file.Length == 0)
+        if (file == null)
         {
             await AdminResponseWriter.WriteErrorAsync(context, "File is empty", StatusCodes.Status400BadRequest);
             return;
         }
 
+        if (await FindPreviewFileProblemAsync(context.RequestServices, file, cancellationToken) is { } problem)
+        {
+            await AdminResponseWriter.WriteErrorAsync(context, problem.Message, problem.StatusCode);
+            return;
+        }
+
         IFileImportService importService = context.RequestServices.GetRequiredService<IFileImportService>();
-        var securityOptions = context.RequestServices.GetRequiredService<IOptions<FileUploadSecurityOptions>>();
-        var previewValidation = await FileUploadSecurity.ValidateFileAsync(
-            file,
-            ResolveMaxImportBytes(context.RequestServices),
-            securityOptions.Value.MaxSecurityScanSizeBytes,
-            cancellationToken);
-        if (!previewValidation.IsValid)
-        {
-            await AdminResponseWriter.WriteErrorAsync(context, previewValidation.ErrorMessage ?? "File validation failed", StatusCodes.Status400BadRequest);
-            return;
-        }
-
         var safeFileName = FileUploadSecurity.SanitizeFileName(file.FileName);
-        var extension = Path.GetExtension(safeFileName);
-        if (string.Equals(extension, ".shp", StringComparison.OrdinalIgnoreCase))
-        {
-            await AdminResponseWriter.WriteErrorAsync(context, BareShapefileMessage,
-                StatusCodes.Status400BadRequest);
-            return;
-        }
-
-        SupportedFileFormat? format = importService.DetectFormat(safeFileName);
-        if (format == null)
-        {
-            await AdminResponseWriter.WriteErrorAsync(context, $"Unsupported file format: {Path.GetExtension(safeFileName)}",
-                StatusCodes.Status400BadRequest);
-            return;
-        }
-
-        if (!importService.Limits.FitsInMemoryBoundReader(format.Value, file.Length))
-        {
-            await AdminResponseWriter.WriteErrorAsync(context, importService.Limits.InMemoryLimitMessage(format.Value),
-                StatusCodes.Status413PayloadTooLarge);
-            return;
-        }
-
         try
         {
             using Stream stream = file.OpenReadStream();
