@@ -138,7 +138,7 @@ required_guide_fragments = (
     "preStop:",
     "sleep:",
     "Helm cannot downgrade the database schema",
-    "cc72784a7b5d4215091232c7c90996400bd60577",
+    "ad6bd23d23d2fab7208425e56d40927dc5fa3e13",
 )
 for fragment in required_guide_fragments:
     if fragment not in text:

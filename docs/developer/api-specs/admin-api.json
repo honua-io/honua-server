@@ -19565,7 +19565,7 @@
           "Cloud Rasters"
         ],
         "summary": "Register Cloud Raster",
-        "description": "Registers a cloud-hosted Cloud Optimized GeoTIFF for direct serving. The layer must already be published (otherwise 404), `Local` storage is rejected, and a duplicate layer/provider/bucket/object-key tuple returns 409. Image metadata is populated by a later refresh, not at registration time.",
+        "description": "Registers a cloud-hosted Cloud Optimized GeoTIFF for direct serving. The layer must already be published (otherwise 404), `Local` storage is rejected, and a duplicate layer/provider/bucket/object-key tuple returns 409. Image metadata is populated by a later refresh, not at registration time. When an object store reader is configured, the COG header is read and a source no tile could serve (non-EPSG:3857 CRS, off the WebMercatorQuad grid, untiled, unsupported codec or JPEG layout, unreadable header) returns 422 with a support-matrix code.",
         "operationId": "registerCloudRaster",
         "requestBody": {
           "required": true,
@@ -19602,6 +19602,16 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "description": "The COG cannot be served directly; the problem's code and detail name the reason and the fix.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"

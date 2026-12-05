@@ -37,24 +37,7 @@ jobs:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    outputs:
-      prospective-package: ${{ steps.credentials.outputs.available }}
     steps:
-      - name: Check prospective package credential availability
-        id: credentials
-        env:
-          APP_ID: ${{ secrets.BOT_APP_ID }}
-          APP_KEY: ${{ secrets.BOT_APP_PRIVATE_KEY }}
-          TRUSTED_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
-        run: |
-          available=false
-          if [[ "$TRUSTED_PR" == true && -n "$APP_ID" && -n "$APP_KEY" ]]; then
-            available=true
-          fi
-          echo "available=$available" >> "$GITHUB_OUTPUT"
-          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$available" != true ]]; then
-            echo 'Prospective package/install skipped: trusted PR and Console artifact credentials are required.' >> "$GITHUB_STEP_SUMMARY"
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -68,10 +51,11 @@ jobs:
           python3 -m unittest discover -s scripts/docs-validation -p 'test_install_artifacts.py' -v
 
   package:
-    if: github.event_name != 'pull_request' || needs.controls.outputs.prospective-package == 'true'
     needs: controls
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      available: ${{ steps.candidate.outputs.available }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,32 +64,19 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - name: Create read-only Console artifact token for prospective package
-        if: github.event_name == 'pull_request'
-        id: console-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ secrets.BOT_APP_ID }}
-          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: honua-console
-          permission-actions: read
-      - name: Fetch official Console for prospective package
-        if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ steps.console-token.outputs.token }}
-        run: python3 scripts/docker/fetch_quickstart_console.py --output "$RUNNER_TEMP/console.zip"
-      - name: Prepare official archive or prospective PR package
+      - name: Admit an official archive for the selected revision
+        id: candidate
         env:
           GH_TOKEN: ${{ github.token }}
           PR_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          args=(--output "$RUNNER_TEMP/quickstart-proof")
+          args=(--output "$RUNNER_TEMP/quickstart-proof" --github-output "$GITHUB_OUTPUT")
           if [[ -n "$PR_SOURCE_SHA" ]]; then
-            args+=(--prospective-source-sha "$PR_SOURCE_SHA" --prospective-console-bundle "$RUNNER_TEMP/console.zip")
+            args+=(--source-sha "$PR_SOURCE_SHA")
           fi
           python3 scripts/docker/prepare_quickstart_proof.py "${args[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.candidate.outputs.available == 'true'
         with:
           name: quickstart-proof-input
           path: |
@@ -118,6 +89,7 @@ jobs:
   install:
     name: Archive install, Console/Studio sign-in, publish/query and fresh reinstall
     needs: package
+    if: needs.package.outputs.available == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:

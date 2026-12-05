@@ -1,7 +1,10 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text;
+using System.Text.Json;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Infrastructure.Signing;
 
 namespace Honua.Infrastructure.Licensing;
 
@@ -16,34 +19,53 @@ internal sealed partial class FileBackedLicenseService
             return;
         }
 
+        var trust = await ResolveTrustedKeysAsync(options, cancellationToken).ConfigureAwait(false);
+        if (trust.Keys is null)
+        {
+            if (trust.Status != TrustedKeyStatus.TransientFailure || !TryHandleRevalidationFault(trigger, trust.Reason!))
+            {
+                PublishValidatedResult(CreateInvalidResult(LicenseValidationState.Malformed, trust.Reason!, null, null), trigger);
+            }
+            return;
+        }
+
+        var context = new LicenseLoadContext(options, trigger, trust.Keys);
+        await LoadTrustedLicenseSourcesAsync(context, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task LoadTrustedLicenseSourcesAsync(LicenseLoadContext context, CancellationToken cancellationToken)
+    {
+        var options = context.Options;
+
         // A successful admin upload is an explicit persisted override. Check it before
-        // contacting a secret store, including when subsequent uploads have been disabled.
+        // contacting an envelope secret store, including when subsequent uploads have been disabled.
         if (!string.IsNullOrWhiteSpace(options.LicensePath) &&
-            await TryLoadUploadedOverrideAsync(new LicenseLoadContext(options, trigger), cancellationToken).ConfigureAwait(false))
+            await TryLoadUploadedOverrideAsync(context, cancellationToken).ConfigureAwait(false))
         {
             return;
         }
 
-        if (await TryLoadSecretSourceAsync(new LicenseLoadContext(options, trigger), cancellationToken).ConfigureAwait(false))
+        if (await TryLoadSecretSourceAsync(context, cancellationToken).ConfigureAwait(false))
         {
             return;
         }
 
         if (!string.IsNullOrWhiteSpace(options.LicenseContent))
         {
-            ApplyInlineLicenseContent(options.LicenseContent, new LicenseLoadContext(options, trigger));
+            ApplyInlineLicenseContent(options.LicenseContent, context);
             return;
         }
 
-        await LoadFilePathSourceAsync(new LicenseLoadContext(options, trigger), cancellationToken).ConfigureAwait(false);
+        await LoadFilePathSourceAsync(context, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<bool> TryLoadSecretSourceAsync(LicenseLoadContext context, CancellationToken cancellationToken)
     {
-        var secretOutcome = await TryResolveLicenseContentSecretAsync(context.Options, cancellationToken)
+        var secretOutcome = await TryResolveSecretAsync(context.Options.LicenseContentSecretRef, cancellationToken)
             .ConfigureAwait(false);
         if (!string.IsNullOrWhiteSpace(secretOutcome.Content))
         {
+            LicenseRuntimeLog.LicenseLoadedFromSecret(_logger);
             ApplyInlineLicenseContent(secretOutcome.Content, context);
             return true;
         }
@@ -154,7 +176,7 @@ internal sealed partial class FileBackedLicenseService
             path, FileMode.Open, FileAccess.Read, FileShare.Read,
             bufferSize: 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
         var licenseData = await ReadBoundedLicenseDataAsync(licenseStream, cancellationToken).ConfigureAwait(false);
-        var result = ValidateLicenseData(licenseData, context.Options);
+        var result = ValidateLicenseData(licenseData, context.Options, context.TrustedKeys);
         PublishValidatedResult(result, context.Trigger);
     }
 
@@ -193,11 +215,81 @@ internal sealed partial class FileBackedLicenseService
         LicenseRuntimeLog.LicenseMalformed(_logger, ex.GetType().Name);
     }
 
-    private async Task<SecretResolutionOutcome> TryResolveLicenseContentSecretAsync(
-        LicenseOptions options,
-        CancellationToken cancellationToken)
+    private async Task<TrustedKeyResolution> ResolveTrustedKeysAsync(LicenseOptions options, CancellationToken cancellationToken)
     {
-        var secretRef = options.LicenseContentSecretRef;
+        if (string.IsNullOrWhiteSpace(options.TrustedKeysSecretRef))
+        {
+            return TrustedKeyResolution.Resolved(options.TrustedKeys);
+        }
+
+        var secret = await TryResolveSecretAsync(options.TrustedKeysSecretRef, cancellationToken).ConfigureAwait(false);
+        if (secret.Content is not { } content)
+        {
+            return secret.Status == SecretResolutionStatus.TransientFailure
+                ? new(null, "trust-map-secret-unavailable", TrustedKeyStatus.TransientFailure)
+                : TrustedKeyResolution.Invalid("trust-map-secret-unavailable");
+        }
+
+        return ParseTrustedKeys(content, options.TrustedKeys);
+    }
+
+    private static TrustedKeyResolution ParseTrustedKeys(string content, Dictionary<string, string> inlineKeys)
+    {
+        if (content.Length > MaxLicenseFileBytes || Encoding.UTF8.GetByteCount(content) > MaxLicenseFileBytes)
+        {
+            return TrustedKeyResolution.Invalid("trust-map-size");
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = 2 });
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                ? MergeTrustedKeys(document.RootElement, inlineKeys)
+                : TrustedKeyResolution.Invalid("trust-map-invalid");
+        }
+        catch (JsonException)
+        {
+            return TrustedKeyResolution.Invalid("trust-map-invalid");
+        }
+    }
+
+    private static TrustedKeyResolution MergeTrustedKeys(JsonElement root, Dictionary<string, string> inlineKeys)
+    {
+        const int maximumKeys = 16;
+        const int maximumKeyIdLength = 128;
+        var keys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in inlineKeys)
+        {
+            if (!keys.TryAdd(key, value))
+            {
+                return TrustedKeyResolution.Invalid("trust-map-duplicate-key");
+            }
+        }
+
+        var count = 0;
+        foreach (var property in root.EnumerateObject())
+        {
+            if (++count > maximumKeys || property.Name.Length > maximumKeyIdLength ||
+                string.IsNullOrWhiteSpace(property.Name) || property.Name != property.Name.Trim() ||
+                property.Value.ValueKind != JsonValueKind.String || property.Value.GetString() is not { } value ||
+                !TryDecodeKey(value, out var publicKey) || publicKey.Length != MlDsa65.PublicKeySize)
+            {
+                return TrustedKeyResolution.Invalid("trust-map-invalid");
+            }
+
+            if (!keys.TryAdd(property.Name, value))
+            {
+                return TrustedKeyResolution.Invalid("trust-map-duplicate-key");
+            }
+        }
+
+        return count == 0
+            ? TrustedKeyResolution.Invalid("trust-map-invalid")
+            : TrustedKeyResolution.Resolved(keys);
+    }
+
+    private async Task<SecretResolutionOutcome> TryResolveSecretAsync(string? secretRef, CancellationToken cancellationToken)
+    {
         if (string.IsNullOrWhiteSpace(secretRef))
         {
             return SecretResolutionOutcome.NotConfigured;
@@ -233,7 +325,6 @@ internal sealed partial class FileBackedLicenseService
                 return SecretResolutionOutcome.TransientFailure("secret-resolution-empty");
             }
 
-            LicenseRuntimeLog.LicenseLoadedFromSecret(_logger);
             return SecretResolutionOutcome.Resolved(content);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -248,7 +339,7 @@ internal sealed partial class FileBackedLicenseService
         try
         {
             var inlineData = System.Text.Encoding.UTF8.GetBytes(licenseContent);
-            var inlineResult = ValidateLicenseData(inlineData, context.Options);
+            var inlineResult = ValidateLicenseData(inlineData, context.Options, context.TrustedKeys);
             PublishValidatedResult(inlineResult, context.Trigger);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -257,7 +348,24 @@ internal sealed partial class FileBackedLicenseService
         }
     }
 
-    private readonly record struct LicenseLoadContext(LicenseOptions Options, LicenseLoadTrigger Trigger);
+    private readonly record struct LicenseLoadContext(
+        LicenseOptions Options, LicenseLoadTrigger Trigger, IReadOnlyDictionary<string, string> TrustedKeys);
+
+    private enum TrustedKeyStatus
+    {
+        Resolved,
+        Invalid,
+        TransientFailure,
+    }
+
+    private readonly record struct TrustedKeyResolution(
+        IReadOnlyDictionary<string, string>? Keys, string? Reason, TrustedKeyStatus Status)
+    {
+        public static TrustedKeyResolution Resolved(IReadOnlyDictionary<string, string> keys) =>
+            new(keys, null, TrustedKeyStatus.Resolved);
+
+        public static TrustedKeyResolution Invalid(string reason) => new(null, reason, TrustedKeyStatus.Invalid);
+    }
 
     private enum SecretResolutionStatus
     {

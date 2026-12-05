@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Security.Cryptography;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Attachments.Abstractions;
@@ -35,13 +34,6 @@ internal static class WebAppFixturePostgresWiringMixin
     // what an earlier run on the same host left behind.
     private static readonly Lazy<string> _fileStorageDirectory = new(CreateProcessFileStorageDirectory);
 
-    // Keep material stable for this test process, including host restart proofs, but
-    // do not feed shipped example credentials to fixtures running as Production.
-    private static readonly string _testEncryptionMasterKey =
-        Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-    private static readonly string _testEncryptionSalt =
-        Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
-
     internal static void ApplyCommonHostSettings(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Test");
@@ -73,8 +65,6 @@ internal static class WebAppFixturePostgresWiringMixin
             ["TemporaryFiles:StorageDirectory"] = _temporaryFilesDirectory.Value,
             ["FileStorage:Provider"] = "Local",
             ["FileStorage:LocalStorage:BasePath"] = _fileStorageDirectory.Value,
-            ["Security:ConnectionEncryption:MasterKey"] = _testEncryptionMasterKey,
-            ["Security:ConnectionEncryption:Salt"] = _testEncryptionSalt,
             // Request-supplied secret references are refused unless an operator permits them;
             // integration tests name variables under this prefix.
             ["Security:RequestSecretReferences:AllowedEnvironmentVariablePrefixes:0"] = "HONUA_TEST_",
@@ -179,8 +169,6 @@ internal static class WebAppFixturePostgresWiringMixin
             ["Limits:Connections:ConnectionIdleLifetimeSeconds"] = "15",
             ["Limits:Connections:ConnectionPruningIntervalSeconds"] = "5",
             ["Limits:Query:QueryTimeout"] = "00:02:00",
-            ["Security:ConnectionEncryption:MasterKey"] = _testEncryptionMasterKey,
-            ["Security:ConnectionEncryption:Salt"] = _testEncryptionSalt,
         };
 
         if (extraSettings is not null)

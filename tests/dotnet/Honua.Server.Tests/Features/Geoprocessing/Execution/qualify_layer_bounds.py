@@ -141,8 +141,6 @@ def main():
                     "ASPNETCORE_ENVIRONMENT": "Development", "HONUA_ADMIN_PASSWORD": "gp-bounds-local", "Database__Schema": "honua",
                     "ConnectionStrings__DefaultConnection": "Host=postgres;Database=honua;Username=honua;Password=gp-bounds-local",
                     "Licensing__Mode": "Disabled", "Licensing__DevGrantEdition": "Pro",
-                    "Security__ConnectionEncryption__MasterKey": "gp-bounds-local-master-key-0123456789",
-                    "Security__ConnectionEncryption__Salt": "aG9udWEtZ3AtcmVsaWFiaWxpdHktc2FsdA==",
                     "Kestrel__Endpoints__Http__Url": "http://+:8080", "Kestrel__Endpoints__Http__Protocols": "Http1",
                     "Geoprocessing__Executors__MaxTopologyWork": "99", "Geoprocessing__Executors__MaxLayerVertices": "100",
                     "Geoprocessing__Executors__MaxArtifactBytes": "32768", "Geoprocessing__Executors__MaxLayerExecutionSeconds": "10",

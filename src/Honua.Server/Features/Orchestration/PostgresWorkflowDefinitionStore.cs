@@ -99,7 +99,7 @@ internal sealed partial class PostgresWorkflowDefinitionStore(ControlPlaneStorag
         var definition = JsonSerializer.Deserialize(payload, OrchestrationJsonContext.Default.WorkflowDefinition)
             ?? throw new JsonException("Invalid workflow definition record.");
         var secrets = storage.Database.Secrets;
-        if (ExecutionJobSubmitterSeal.Bypassed(secrets) || definition.AuthorSecurityContext is not { } author)
+        if (definition.AuthorSecurityContext is not { } author)
         {
             return definition;
         }
@@ -113,11 +113,6 @@ internal sealed partial class PostgresWorkflowDefinitionStore(ControlPlaneStorag
     private WorkflowDefinition Seal(WorkflowDefinition definition)
     {
         var secrets = storage.Database.Secrets;
-        if (ExecutionJobSubmitterSeal.Bypassed(secrets))
-        {
-            return definition;
-        }
-
         if (definition.AuthorSecurityContext is { } author)
         {
             return definition with { AuthorSecurityContextSeal = ExecutionJobSubmitterSeal.SealSnapshot(secrets, Binding(definition), author) };

@@ -835,8 +835,11 @@ public sealed partial class McpStyleToolTests
         captured[0].AppliedStyleJsonByLayerId.Should().NotBeNull(
             "the applied catalog style must reach the renderer, not only the caption");
         captured[0].AppliedStyleJsonByLayerId![StorageLayerId].Should().Be(fillStyle);
-        captured[0].ResolvedLayers.Should().ContainSingle()
-            .Which.Should().Be(new ResolvedMapLayer(StorageLayerId, ResourceId));
+        var resolvedLayer = captured[0].ResolvedLayers.Should().ContainSingle().Which;
+        (resolvedLayer.LayerId, resolvedLayer.ResourceId).Should().Be((StorageLayerId, ResourceId));
+        resolvedLayer.Source.Should().NotBeNull("the renderer reads a source-backed layer through its publication");
+        resolvedLayer.Source!.Value.StorageLayerId.Should().Be(StorageLayerId);
+        resolvedLayer.Source.Value.Snapshot.Should().NotBeNull();
 
         var layer = result.GetProperty("structuredContent").GetProperty("layers")[0];
         layer.GetProperty("styleId").GetString().Should().Be(PresetStyleId);

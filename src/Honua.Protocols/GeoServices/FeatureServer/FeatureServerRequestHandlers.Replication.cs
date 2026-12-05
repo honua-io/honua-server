@@ -2188,7 +2188,20 @@ internal static partial class FeatureServerEndpoints
         int PublicLayerId,
         int StorageLayerId,
         MetadataV2Layer Publication,
-        MetadataV2Object Resource);
+        MetadataV2Object Resource)
+    {
+        // Only the server's own features table records the change generations a replica syncs from.
+        public bool IsServerManaged { get; init; } = true;
+    }
+
+    private static IResult? RefuseSourceBackedReplicaLayer(HttpContext context, IEnumerable<ReplicaLayerV2> layers)
+        => layers.FirstOrDefault(static layer => !layer.IsServerManaged) is { } sourceBacked
+            ? StandardErrorHelpers.CreateBadRequest(
+                context,
+                $"Layer {sourceBacked.PublicLayerId} is published from a table in a connected database and cannot be replicated, "
+                + "because changes to that table are not tracked for sync. Remove it from the replica's layers, "
+                + "or read it through FeatureServer query or OGC API Features.")
+            : null;
 
     private static async Task<ReplicationServiceValidationResult> ValidateReplicationServiceV2Async(
         string serviceId,
@@ -2237,7 +2250,10 @@ internal static partial class FeatureServerEndpoints
                     }
 
                     var publicLayerId = publication.LayerIndex ?? storageLayerId.Value;
-                    return new ReplicaLayerV2(publicLayerId, storageLayerId.Value, publication, resource);
+                    return new ReplicaLayerV2(publicLayerId, storageLayerId.Value, publication, resource)
+                    {
+                        IsServerManaged = TracksChangesForSync(snapshot, (publication, resource))
+                    };
                 })
                 .Where(layer => layer is not null)
                 .Select(layer => layer!)
@@ -2289,7 +2305,6 @@ internal static partial class FeatureServerEndpoints
             var serviceLayers = ResolveServiceReplicaLayersV2(service, snapshot, context);
             var accessibleLayers = serviceLayers
                 .Where(layer => access.IsAccessible(layer.Resource))
-                .Select(layer => layer.PublicLayerId)
                 .ToArray();
 
             if (accessibleLayers.Length == 0)
@@ -2299,8 +2314,9 @@ internal static partial class FeatureServerEndpoints
                 return false;
             }
 
-            layerIds = accessibleLayers;
-            return true;
+            error = RefuseSourceBackedReplicaLayer(context, accessibleLayers);
+            layerIds = [.. accessibleLayers.Select(static layer => layer.PublicLayerId)];
+            return error is null;
         }
 
         var layerById = ResolveServiceReplicaLayersV2(service, snapshot, context)
@@ -2338,7 +2354,7 @@ internal static partial class FeatureServerEndpoints
                 return false;
             }
 
-            var accessError = access.RequireAccess(layer.Resource);
+            var accessError = access.RequireAccess(layer.Resource) ?? RefuseSourceBackedReplicaLayer(context, [layer]);
             if (accessError != null)
             {
                 error = accessError;
@@ -2386,7 +2402,7 @@ internal static partial class FeatureServerEndpoints
                 return false;
             }
 
-            var accessError = access.RequireAccess(layer.Resource);
+            var accessError = access.RequireAccess(layer.Resource) ?? RefuseSourceBackedReplicaLayer(context, [layer]);
             if (accessError != null)
             {
                 error = accessError;

@@ -28,6 +28,10 @@ internal interface ITileExportSourceFence
     TileExportSourceKind SourceKind { get; }
 
     ValueTask<bool> IsAvailableAsync(TileExportJobPlan plan, CancellationToken cancellationToken);
+
+    // True when the source can change without a new metadata revision, so its package must not be reused by a later job.
+    ValueTask<bool> ReadsLiveSourceAsync(TileExportJobPlan plan, CancellationToken cancellationToken)
+        => ValueTask.FromResult(false);
 }
 
 internal sealed partial class TileExportJobExecutor(
@@ -65,12 +69,14 @@ internal sealed partial class TileExportJobExecutor(
             return JobExecutionResult.Failed("Pinned tile-export source is unavailable or has changed.");
         }
 
-        var freshMapRender = await RequiresFreshMapRenderAsync(parsedPlan, cancellationToken).ConfigureAwait(false);
+        var freshMapRender = await RequiresFreshMapRenderAsync(parsedPlan, cancellationToken).ConfigureAwait(false)
+            || await matchingFences[0].ReadsLiveSourceAsync(parsedPlan, cancellationToken).ConfigureAwait(false);
         var artifactIdentity = TileExportArtifactIdentity.Compute(parsedPlan, submitter);
         if (freshMapRender)
         {
-            // Policy-controlled map packages are rendered per job so current read policies
-            // are evaluated, and their object keys retain the submission boundary.
+            // Policy-controlled map packages, and packages of layers read from a customer's table, are
+            // rendered per job so current read policies and rows are used; their object keys retain
+            // the submission boundary.
             artifactIdentity = Convert.ToHexStringLower(SHA256.HashData(
                 Encoding.UTF8.GetBytes($"{artifactIdentity}:{job.OperationId}")));
         }

@@ -1,7 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Cryptography;
 using Honua.ControlPlane;
+using Honua.ControlPlane.Security;
 using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Infrastructure.Configuration;
 using Honua.Core.Features.ControlPlane.Domain;
@@ -161,8 +163,9 @@ internal sealed partial class ControlPlaneStateHarness : IAsyncDisposable
     public PostgresOperationInstanceStore CreateInstanceStore()
         => new(_jobs.Database, Leases, Options.Create(Retention));
 
-    public PostgresOperationSecretStore CreateSecretStore(IDataProtectionProvider dataProtectionProvider)
-        => new(DataSource, _jobs.Database, dataProtectionProvider);
+    public PostgresOperationSecretStore CreateSecretStore(
+        IDataProtectionProvider dataProtectionProvider, ManagedKeyRingProtection? managedRing = null)
+        => new(DataSource, _jobs.Database, new ManagedDataProtection(dataProtectionProvider, managedRing));
 
     public PostgresWorkflowOperationStore CreateWorkflowOperationStore(IControlPlaneRealtimeWriter? realtime = null)
         => new(
@@ -173,7 +176,9 @@ internal sealed partial class ControlPlaneStateHarness : IAsyncDisposable
     public PostgresDataProtectionKeyRepository CreateKeyRepository() => new(DataSource, _jobs.Database);
 
     // Every node opens what another node protected, as with the shared key ring.
-    public PostgresSecurityTokenStore CreateSecurityTokenStore() => new(_jobs.Database, _sharedKeyRing);
+    public PostgresSecurityTokenStore CreateSecurityTokenStore(
+        IDataProtectionProvider? keyRing = null, ManagedKeyRingProtection? managedRing = null)
+        => new(_jobs.Database, new ManagedDataProtection(keyRing ?? _sharedKeyRing, managedRing));
 
     public PostgresTokenReplayStore CreateTokenReplayStore() => new(DataSource, _jobs.Database);
 
@@ -183,8 +188,10 @@ internal sealed partial class ControlPlaneStateHarness : IAsyncDisposable
         IOptions<AuthenticationFailureLimiterOptions> options, TimeProvider? timeProvider = null)
         => new(_jobs.Database, options, timeProvider ?? TimeProvider.System);
 
-    public PostgresConfigurationDocuments CreateConfigurationDocuments() => new(_jobs.Database, _sharedKeyRing);
-    public PostgresConfigurationDocuments CreateConfigurationDocuments(IDataProtectionProvider keyRing) => new(_jobs.Database, keyRing);
+    public PostgresConfigurationDocuments CreateConfigurationDocuments() => new(_jobs.Database, new ManagedDataProtection(_sharedKeyRing));
+    public PostgresConfigurationDocuments CreateConfigurationDocuments(ManagedKeyRingProtection managedRing)
+        => new(_jobs.Database, new ManagedDataProtection(_sharedKeyRing, managedRing));
+    public PostgresConfigurationDocuments CreateConfigurationDocuments(IDataProtectionProvider keyRing) => new(_jobs.Database, new ManagedDataProtection(keyRing));
     public JobStoreDatabase Database => _jobs.Database;
     public PostgresOidcProviderStore CreateOidcStore() => new(CreateConfigurationDocuments());
     public PostgresRateLimitPolicyStore CreateRateStore() => new(CreateConfigurationDocuments());
@@ -241,3 +248,16 @@ internal sealed partial class ControlPlaneStateHarness : IAsyncDisposable
 }
 
 internal readonly record struct StoredTextScan(long RowsScanned, long RowsContainingText);
+
+internal sealed class SwitchableWrappingKey : IManagedWrappingKey
+{
+    private readonly EphemeralWrappingKey _key = new();
+    internal bool Online { get; set; } = true;
+    public Task<byte[]> WrapAsync(byte[] plaintext, ManagedKeyContext context, CancellationToken cancellationToken)
+        => Online ? _key.WrapAsync(plaintext, context, cancellationToken)
+            : throw new CryptographicException("test key is offline");
+
+    public Task<byte[]> UnwrapAsync(byte[] ciphertext, ManagedKeyContext context, CancellationToken cancellationToken)
+        => Online ? _key.UnwrapAsync(ciphertext, context, cancellationToken)
+            : throw new CryptographicException("test key is offline");
+}

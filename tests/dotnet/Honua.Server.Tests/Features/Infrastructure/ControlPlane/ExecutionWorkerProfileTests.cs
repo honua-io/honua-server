@@ -14,6 +14,7 @@ using Honua.Server.Startup;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Builder;
 using HttpServer = Microsoft.AspNetCore.Hosting.Server.IServer;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -627,6 +628,7 @@ public sealed class ExecutionWorkerProfileTests
         // hosted service is started.
         services.AddSingleton(_ => NpgsqlDataSource.Create("Host=localhost;Database=unused"));
         services.TryAddPostgresExecutionJobStore(configuration).Should().BeTrue();
+        services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
         services.AddSingleton(Substitute.For<IUniversalProgressStore>());
         // Program.cs also composes these prerequisites before applying the worker profile.
         // Keep Development's ValidateOnBuild enabled so dependencies removed by the profile

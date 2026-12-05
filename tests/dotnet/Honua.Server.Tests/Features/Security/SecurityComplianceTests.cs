@@ -54,6 +54,7 @@ public sealed class SecurityComplianceTests : IAsyncLifetime
         _fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro)
             .UseSeed("tests/seed/server.yaml")
             .UseEnvironment(Environments.Production)
+            .UseInProcessTestKeyCustody()
             .ConfigureWebHost(builder =>
             {
                 builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);

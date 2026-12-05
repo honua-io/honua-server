@@ -1,7 +1,7 @@
 ---
 type: guide
 title: "Linux: install published packages"
-description: "Use Docker Engine with Compose 2.23.1 or later, Python 3.11 or later with venv and pip 22.3+, OpenSSL 3, and a Bash terminal."
+description: "Use Docker Engine with Compose 2.23.1 or later, Python 3.11 or later with venv and pip 22.3+, and a Bash terminal."
 resource: "https://github.com/honua-io/honua-server/releases"
 ---
 # Linux: install published packages
@@ -9,7 +9,7 @@ resource: "https://github.com/honua-io/honua-server/releases"
 See the [Honua vocabulary](../concepts/domain/README.md) for the meanings of Connection, Dataset, Layer, Service, Folder, and Environment.
 
 Use Docker Engine with Compose 2.23.1 or later, Python 3.11 or later with venv and pip 22.3+,
-OpenSSL 3, and a Bash terminal. The configuration runs the same Production image, registry
+and a Bash terminal. The configuration runs the same server image, registry
 clients and two-feature journey as the [Windows install](windows-packages.md).
 No source checkout, build or GitHub login is needed. The published multi-arch
 image runs natively on `linux/arm64` (primary deploy target) and `linux/amd64` hosts.
@@ -26,17 +26,13 @@ digest is `server.image` in the release's `customer-install-manifest.json`.
 
 Choose unused loopback ports if 18080 (HTTP) or 18081 (native gRPC) is occupied.
 Set `HONUA_GRPC_PORT` in `.env` to override the gRPC default. A new directory, Compose
-project, network and two volumes isolate this installation. Keep `.env` and
-`secrets/keyring.pfx` private and retain both with the volumes. Recreating `.env`
-does not rotate database passwords, and a new certificate cannot decrypt operation
-secrets already stored in the database.
+project, network and two volumes isolate this installation. Keep the original
+`.env` and volumes together.
 
-Production stores operation secrets in PostgreSQL and will not start until an RSA PKCS#12
-encrypts that key ring. The block writes `secrets/keyring.pfx` and mounts it read-only.
-The container runs as a different user, so the file is world-readable; the password
-still encrypts it.
-[honua-server#5439](https://github.com/honua-io/honua-server/issues/5439) tracks whether a
-root-owned `0640` mount can replace that mode.
+This local exercise uses process-local encryption. Saved connection credentials
+and queued operation credentials from an earlier process cannot be decrypted
+after a restart. Use the [managed wrapping keys](../guides/deploy/configuration.md#managed-wrapping-keys)
+configuration for a durable deployment.
 
 ```bash
 set -euo pipefail
@@ -53,9 +49,7 @@ Path('.env').write_text(
     'HONUA_IMAGE=ghcr.io/honua-io/honua-server:2026.1-rc\n'
     'HONUA_HTTP_PORT=18080\n'
     'POSTGRES_PASSWORD=' + secrets.token_hex(32) + '\n'
-    'HONUA_ADMIN_PASSWORD=Aa1!' + secrets.token_hex(32) + '\n'
-    'HONUA_MASTER_KEY=' + secrets.token_hex(32) + '\n'
-    'HONUA_KEYRING_PASSWORD=' + secrets.token_hex(16) + '\n')
+    'HONUA_ADMIN_PASSWORD=Aa1!' + secrets.token_hex(32) + '\n')
 PYTHON
 function dc { docker compose --env-file .env -f compose.yaml "$@"; }
 cat > compose.yaml <<'COMPOSE'
@@ -66,15 +60,12 @@ services:
       - "127.0.0.1:${HONUA_HTTP_PORT:?Set an unused port}:8080"
       - "127.0.0.1:${HONUA_GRPC_PORT:-18081}:8081"
     environment:
-      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_ENVIRONMENT: Development
       Licensing__Mode: Disabled
       AllowedHosts: "localhost;127.0.0.1"
       PUBLIC_BASE_URL: "http://localhost:${HONUA_HTTP_PORT}"
       ConnectionStrings__DefaultConnection: "Host=postgres;Database=honua;Username=honua;Password=${POSTGRES_PASSWORD:?Required}"
       HONUA_ADMIN_PASSWORD: ${HONUA_ADMIN_PASSWORD:?Required}
-      Security__ConnectionEncryption__MasterKey: ${HONUA_MASTER_KEY:?Required}
-      Operations__SecretChannel__KeyRingCertificatePath: /var/lib/honua/keyring.pfx
-      Operations__SecretChannel__KeyRingCertificatePassword: ${HONUA_KEYRING_PASSWORD:?Required}
       Cors__AllowedOrigins__0: "http://localhost:${HONUA_HTTP_PORT}"
       Database__MigrationSafety__ContractApplyPolicy: Gate
       FileStorage__Provider: Local
@@ -90,7 +81,6 @@ services:
       - /tmp:noexec,nosuid,size=512m
     volumes:
       - storage:/var/lib/honua/storage
-      - ./secrets/keyring.pfx:/var/lib/honua/keyring.pfx:ro
   postgres:
     image: ghcr.io/honua-io/honua-server@sha256:1b5a7fbe802f8e0342370ace747b074fa7e0e02c2fd14c8e94ff44df06e1b7ee
     environment:
@@ -121,16 +111,6 @@ configs:
       CREATE EXTENSION IF NOT EXISTS fuzzystrmatch;
       CREATE EXTENSION IF NOT EXISTS postgis_tiger_geocoder;
 COMPOSE
-mkdir -p secrets
-HONUA_KEYRING_PASSWORD="$(grep '^HONUA_KEYRING_PASSWORD=' .env | cut -d= -f2)"
-openssl req -x509 -newkey rsa:2048 \
-  -keyout secrets/keyring.pem -out secrets/keyring.crt \
-  -days 3650 -nodes -subj "/CN=honua-linux"
-openssl pkcs12 -export \
-  -inkey secrets/keyring.pem -in secrets/keyring.crt \
-  -out secrets/keyring.pfx -passout "pass:${HONUA_KEYRING_PASSWORD}"
-rm -f secrets/keyring.pem secrets/keyring.crt
-chmod a+r secrets/keyring.pfx
 dc config --quiet
 dc pull
 dc up -d --wait --wait-timeout 180
@@ -236,7 +216,7 @@ async def ingest_fixture():
 
 if '--verify-only' not in sys.argv:
     if state_path.exists():
-        raise RuntimeError('Already published; use --verify-only after restart')
+        raise RuntimeError('Already published; use --verify-only while the original server is running')
     fixture = {'type': 'FeatureCollection', 'features': [
         {'type': 'Feature', 'properties': {'name': name, 'value': value},
          'geometry': {'type': 'Point', 'coordinates': [lon, lat]}}
@@ -282,37 +262,18 @@ PYTHON
 "$Python" journey.py
 ```
 
-## Restart and recover
+## Verify the published layer
 
-Restart just this server, then read back the persisted layer:
+While the original server process is still running, read the published layer
+again without importing it again.
 
 ```bash
-dc restart honua
-wait_honua_ready
 "$Python" journey.py --verify-only
 ```
 
-To return from a new terminal, enter the saved installation directory and run:
-
-```bash
-set -euo pipefail
-Install="$PWD"
-Python="$Install/.venv/bin/python"
-function dc { docker compose --env-file .env -f compose.yaml "$@"; }
-set -a
-source .env
-set +a
-export HONUA_BASE_URL="http://localhost:$HONUA_HTTP_PORT"
-dc up -d --wait --wait-timeout 180
-```
-
-Define `wait_honua_ready` again from the startup block, call it, then run the
-readback above. Preserve the original `.env`, `secrets/keyring.pfx`, and volumes.
-The certificate password is `HONUA_KEYRING_PASSWORD` in that `.env`. A new
-certificate, even with the same password, cannot decrypt operation secrets already
-stored in the database. See the
-[production guide](../guides/deploy/docker-compose.md) for backup and restore;
-container recreation alone is not a backup.
+For a restart or backup rehearsal that preserves saved connections, configure
+[managed wrapping keys](../guides/deploy/configuration.md#managed-wrapping-keys)
+before registering the connection in a fresh [production installation](../guides/deploy/docker-compose.md).
 
 ## Diagnostics and scoped teardown
 
@@ -326,7 +287,7 @@ python3 -m pip --python "$Python" freeze
 For port conflicts, edit `HONUA_HTTP_PORT` or `HONUA_GRPC_PORT` in `.env`,
 rerun `dc up -d` and reload
 startup variables. For startup errors, retain the digest and error and inspect
-logs; do not disable Production preflight. Public registry downloads require no
+logs. Public registry downloads require no
 credentials. Share only redacted logs and package identities, never `.env`.
 
 After a partial import or publication failure, inspect the logs and staging table,
@@ -345,7 +306,6 @@ file-storage volumes, run this from its saved directory:
 
 ```bash
 dc down --volumes
-unset HONUA_ADMIN_PASSWORD POSTGRES_PASSWORD HONUA_MASTER_KEY HONUA_KEYRING_PASSWORD
 ```
 
 The private installation directory remains for deliberate retention or deletion.

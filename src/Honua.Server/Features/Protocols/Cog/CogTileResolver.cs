@@ -28,6 +28,7 @@ internal sealed partial class CogTileResolver : ICogTileResolver
     private readonly IMemoryCache _cache;
     private readonly ILogger<CogTileResolver> _logger;
     private readonly IRasterAdmissionPolicy? _admissionPolicy;
+    private readonly NativeGeoprocessingWorkers? _nativeWorkers;
 
     public CogTileResolver(
         IEnumerable<ICloudRangeReader> rangeReaders,
@@ -53,6 +54,7 @@ internal sealed partial class CogTileResolver : ICogTileResolver
         _cogStore = dependencies.CogStore;
         _licenseEntitlementService = dependencies.LicenseEntitlementService;
         _admissionPolicy = dependencies.AdmissionPolicy;
+        _nativeWorkers = dependencies.NativeWorkers;
         _cache = dependencies.Cache;
         _logger = dependencies.Logger;
     }
@@ -328,7 +330,7 @@ internal sealed partial class CogTileResolver : ICogTileResolver
             return new CogStandaloneTileOutcome { ObjectETag = serve.Pinned.ETag };
         }
 
-        using var admission = AdmitTileWork(spec, range.Length);
+        using var admission = await AdmitTileWorkAsync(spec, range.Length, cancellationToken).ConfigureAwait(false);
         if (admission is not null && !admission.IsAdmitted)
         {
             return new CogStandaloneTileOutcome { AdmissionDenial = admission, ObjectETag = serve.Pinned.ETag };

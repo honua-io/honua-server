@@ -3,7 +3,7 @@
 
 namespace Honua.Infrastructure.Licensing;
 
-internal interface IEd25519Verifier
+internal interface ILicenseSignatureVerifier
 {
     bool Verify(ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> payload, ReadOnlySpan<byte> signature);
 }
