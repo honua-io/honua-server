@@ -9,6 +9,7 @@ using DotNet.Testcontainers.Containers;
 using DotNet.Testcontainers.Configurations;
 using FluentAssertions;
 using Honua.ControlPlane;
+using Honua.ControlPlane.Security;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Geoprocessing.Raster;
@@ -18,6 +19,8 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Extensions;
 using Honua.TestKit.Helpers;
 using Honua.Worker.Gdal.Execution;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -60,12 +63,17 @@ public sealed class ProductionWorkerContainerHandoffTests(ITestOutputHelper outp
             UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute);
 
         var postgres = new PostgresFixture();
-        await postgres.InitializeAsync();
         try
         {
+            await postgres.InitializePrivateDatabaseAsync(nameof(ProductionImage_ExecutesStagesAndReconcilesKilledWorker));
             var (store, queue, logStore) = await JobSubstrate.CreateEmptyAsync(postgres);
+            var networkName = $"honua-worker-cert-{Guid.NewGuid():N}";
+            await using var network = new NetworkBuilder().WithName(networkName).Build();
+            await network.CreateAsync();
+            await using var kms = await TestAwsKmsContainer.StartAsync(networkName, keyRingOnly: true);
+            await SeedServingKeyRingAsync(postgres, kms);
 
-            await using var worker = BuildWorker(image, postgres.ConnectionString, hostOutputRoot);
+            await using var worker = BuildWorker(image, postgres.ConnectionString, hostOutputRoot, networkName, kms);
             await worker.StartAsync();
             await RecordNativeVersionsAsync(worker);
 
@@ -223,13 +231,30 @@ public sealed class ProductionWorkerContainerHandoffTests(ITestOutputHelper outp
         }
     }
 
-    private static IContainer BuildWorker(string image, string hostConnectionString, string hostOutputRoot)
+    private static async Task SeedServingKeyRingAsync(PostgresFixture postgres, TestAwsKmsContainer kms)
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddSingleton(postgres.DataSource);
+        services.AddSingleton(new JobStoreDatabase(postgres.DataSource));
+        ManagedKeyRingProtection.Register(services, _ => kms.CreateRingWriter());
+        ManagedKeyRingProtection.RegisterPostgresRepository(services);
+        await using var serving = services.BuildServiceProvider();
+        var now = DateTimeOffset.UtcNow;
+        serving.GetRequiredService<IKeyManager>().CreateNewKey(now, now.AddDays(90));
+    }
+
+    private static IContainer BuildWorker(
+        string image, string hostConnectionString, string hostOutputRoot, string networkName, TestAwsKmsContainer kms)
         => new ContainerBuilder()
             .WithImage(image)
+            .WithNetwork(networkName)
             .WithExtraHost(DockerHostAlias, "host-gateway")
             .WithEnvironment(
                 "ConnectionStrings__DefaultConnection",
                 ConnectionStringReachableFromContainer(hostConnectionString))
+            .WithEnvironment(kms.Environment)
+            .WithEnvironment("Licensing__Mode", "Disabled")
+            .WithEnvironment("DOTNET_ENVIRONMENT", "Production")
             .WithEnvironment("Geoprocessing__OutputStaging__Enabled", "true")
             .WithEnvironment("Geoprocessing__OutputStaging__Provider", "local")
             .WithEnvironment("Geoprocessing__OutputStaging__StoreReference", "container-certification")
