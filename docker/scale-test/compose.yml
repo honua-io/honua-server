@@ -43,6 +43,7 @@ services:
     image: honua-scale-test-honua:latest
     environment:
       ASPNETCORE_ENVIRONMENT: Test
+      HONUA_REGISTER_TEST_INFRASTRUCTURE: "true"
       ASPNETCORE_URLS: "http://+:8080"
       # Database connection (shared)
       ConnectionStrings__DefaultConnection: "Host=postgres;Database=honua_scale_test;Username=honua_user;Password=honua_password"
@@ -93,6 +94,7 @@ services:
       - canary
     environment:
       ASPNETCORE_ENVIRONMENT: Test
+      HONUA_REGISTER_TEST_INFRASTRUCTURE: "true"
       ASPNETCORE_URLS: "http://+:8080"
       # Database connection (shared unless overridden for negative canary rehearsal)
       ConnectionStrings__DefaultConnection: "Host=postgres;Database=honua_scale_test;Username=honua_user;Password=honua_password"

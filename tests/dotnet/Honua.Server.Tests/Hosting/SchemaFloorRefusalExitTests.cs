@@ -1,9 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Diagnostics;
 using FluentAssertions;
 using Honua.Server.Hosting;
+using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Npgsql;
@@ -24,19 +24,13 @@ public sealed class SchemaFloorRefusalExitTests
         "Operations__SecretChannel__KeyRingProvider",
         "HONUA_REGISTER_TEST_INFRASTRUCTURE",
         "HONUA_TEST_SCHEMA_HEADERS",
-        "HONUA_DB_DEGRADED_START",
-        "AWS_LAMBDA_FUNCTION_NAME"
+        "HONUA_DB_DEGRADED_START"
     ];
 
     [IntegrationTest]
     [Operation(Operations.ContractTesting)]
     public async Task SkipMigrations_UnmatchedRasterBaseline_ExitsWithRefusalInsteadOfAborting()
     {
-        var serverDirectory = AppContext.BaseDirectory;
-        var serverAssembly = Path.Join(serverDirectory, "Honua.Server.dll");
-        File.Exists(serverAssembly).Should().BeTrue(
-            "the cached test payload contains the server runtime ({0})", serverDirectory);
-
         await using var container = new PostgreSqlBuilder()
             .WithImage(PostgisImage)
             .WithDatabase("honua_schema_floor")
@@ -54,25 +48,9 @@ public sealed class SchemaFloorRefusalExitTests
         }.ConnectionString;
         await SeedUnmatchedRasterBaselineAsync(connectionString);
 
-        var start = new ProcessStartInfo
-        {
-            FileName = "dotnet",
-            WorkingDirectory = serverDirectory,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false
-        };
-        start.ArgumentList.Add(serverAssembly);
-        foreach (var key in InheritedKeysToRemove)
-        {
-            start.Environment.Remove(key);
-        }
-
-        start.Environment["ASPNETCORE_ENVIRONMENT"] = "Test";
-        start.Environment["DOTNET_ENVIRONMENT"] = "Test";
-        start.Environment["ASPNETCORE_URLS"] = "http://127.0.0.1:0";
-        start.Environment["ConnectionStrings__DefaultConnection"] = connectionString;
-        start.Environment["DataSource__Provider"] = "postgis";
+        await using var kms = await TestAwsKmsContainer.StartForHostAsync();
+        var start = RefusedBootRun.ProductionServer(connectionString, InheritedKeysToRemove);
+        RefusedBootRun.ConfigureManagedKeys(start, kms);
         start.Environment["HONUA_SKIP_MIGRATIONS"] = "true";
         // Lambda turns degraded start on. SchemaExistsWithoutJournal must still refuse, not degrade
         // and not abort.
@@ -80,6 +58,12 @@ public sealed class SchemaFloorRefusalExitTests
         start.Environment["HONUA_ADMIN_PASSWORD"] = "SchemaFloor-Refusal-1a";
 
         var run = await RefusedBootRun.RunAsync(start, TimeSpan.FromMinutes(4));
+        AssertRefused(run);
+        await AssertJournalUnchangedAsync(connectionString);
+    }
+
+    private static void AssertRefused(RefusedBootRun run)
+    {
         run.Exited.Should().BeTrue("a refused boot must exit instead of serving. Output tail:{0}{1}", Environment.NewLine, run.Tail);
         run.ExitCode.Should().Be(
             GatedBootShutdown.RefusalExitCode,
@@ -92,7 +76,6 @@ public sealed class SchemaFloorRefusalExitTests
         run.Output.Should().Contain("Honua.Postgres.Migrations.001_CreateRasterTables.sql");
         run.Output.Should().NotContain("Unhandled exception", "the floor refusal must be handled by the entry point");
         run.Output.Should().NotContain("Now listening on:", "a refused boot must never start serving");
-        await AssertJournalUnchangedAsync(connectionString);
     }
 
     private static async Task SeedUnmatchedRasterBaselineAsync(string connectionString)

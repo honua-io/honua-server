@@ -3,6 +3,7 @@
 
 using System.Diagnostics;
 using FluentAssertions;
+using Honua.TestKit;
 
 namespace Honua.Server.Tests.Hosting;
 
@@ -60,6 +61,19 @@ internal sealed record RefusedBootRun(bool Exited, int ExitCode, string Output)
         start.Environment["Operations__SecretChannel__KeyRingProvider"] = "AwsKms";
         start.Environment["Operations__SecretChannel__AwsKmsKeyArn"] = "arn:aws:kms:us-east-1:000000000000:key/fixture-ring";
         start.Environment["Operations__SecretChannel__AwsKmsConnectionKeyArn"] = "arn:aws:kms:us-east-1:000000000000:key/fixture-connections";
+    }
+
+    public static void ConfigureManagedKeys(ProcessStartInfo start, TestAwsKmsContainer kms)
+    {
+        foreach (var key in start.Environment.Keys.Where(key => key.StartsWith("AWS_", StringComparison.OrdinalIgnoreCase)).ToArray())
+        {
+            start.Environment.Remove(key);
+        }
+
+        foreach (var (key, value) in kms.Environment)
+        {
+            start.Environment[key] = value;
+        }
     }
 
     public static async Task<RefusedBootRun> RunAsync(ProcessStartInfo start, TimeSpan deadline)
