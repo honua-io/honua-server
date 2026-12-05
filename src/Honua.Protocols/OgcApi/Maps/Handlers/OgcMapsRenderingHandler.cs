@@ -118,7 +118,7 @@ internal sealed class OgcMapsRenderingHandler
             // pick the wrong (e.g. raster) resource for a colliding StorageLayerId.
             var mapRenderRequest = renderRequest.Value with
             {
-                ResolvedLayers = new[] { new ResolvedMapLayer(layerId, resource.Metadata.Id) },
+                ResolvedLayers = new[] { CreateResolvedLayer(snapshot, (layerId, resource), context) },
                 TemporalFiltersByResourceId = temporalFilters
             };
 
@@ -152,7 +152,7 @@ internal sealed class OgcMapsRenderingHandler
         {
             OgcMapsLog.CollectionMapRenderFailed(_logger, ex, layerId);
             scope.RecordException(ex);
-            return CreateErrorResult(context, "An error occurred while rendering the collection map.");
+            return CreateErrorResult(context, ex, "An error occurred while rendering the collection map.");
         }
     }
 
@@ -377,7 +377,7 @@ internal sealed class OgcMapsRenderingHandler
             // re-resolve each layer through the first-wins storage-layer index.
             var datasetRenderRequest = renderRequest.Value with
             {
-                ResolvedLayers = entries.Select(e => new ResolvedMapLayer(e.LayerId, e.Resource.Metadata.Id)).ToArray(),
+                ResolvedLayers = entries.Select(e => CreateResolvedLayer(snapshot, (e.LayerId, e.Resource), context)).ToArray(),
                 TemporalFiltersByResourceId = temporalFilters
             };
 
@@ -411,7 +411,7 @@ internal sealed class OgcMapsRenderingHandler
         {
             OgcMapsLog.DatasetMapRenderFailed(_logger, ex, resolvedLayerCount);
             scope.RecordException(ex);
-            return CreateErrorResult(context, "An error occurred while rendering the dataset map.");
+            return CreateErrorResult(context, ex, "An error occurred while rendering the dataset map.");
         }
     }
 
@@ -446,6 +446,18 @@ internal sealed class OgcMapsRenderingHandler
                 RasterRenderCapacityLimiter.CapacityExceededMessage,
                 RasterRenderCapacityLimiter.RetryAfterSeconds));
     }
+
+    private static ResolvedMapLayer CreateResolvedLayer(
+        MetadataV2GraphSnapshot snapshot,
+        (int LayerId, MetadataV2Object Resource) layer,
+        HttpContext? context)
+        => new(layer.LayerId, layer.Resource.Metadata.Id)
+        {
+            Source = OgcMapsResourceResolver.ResolveRenderSource(
+                snapshot,
+                (layer.Resource, layer.LayerId),
+                context is null ? null : TenantScopeHelpers.ResolveRequestTenantId(context))
+        };
 
     private static bool IsOgcApiMapsEnabled(MetadataV2Service? service)
         => OgcMapsResourceResolver.IsProtocolEnabled(service, OgcApiMapsProtocol);
@@ -530,7 +542,7 @@ internal sealed class OgcMapsRenderingHandler
             if (ResourceHasGeometry(resource))
             {
                 return await RenderStyledVectorMapAsync(
-                    layerId,
+                    CreateResolvedLayer(snapshot, (layerId, resource), context),
                     styleId,
                     resource,
                     service,
@@ -545,7 +557,7 @@ internal sealed class OgcMapsRenderingHandler
             // identity so the renderer does not re-resolve the layer first-wins.
             var styledRenderRequest = styledRequest with
             {
-                ResolvedLayers = new[] { new ResolvedMapLayer(layerId, resource.Metadata.Id) }
+                ResolvedLayers = new[] { CreateResolvedLayer(snapshot, (layerId, resource), context) }
             };
             var result = await _mapRenderer.RenderStyledMapAsync(layerId, styleId, styledRenderRequest, cancellationToken);
             if (result.Data.Length == 0)
@@ -578,12 +590,12 @@ internal sealed class OgcMapsRenderingHandler
         {
             OgcMapsLog.StyledMapRenderFailed(_logger, ex, layerId, styleId);
             scope.RecordException(ex);
-            return CreateErrorResult(context, "An error occurred while rendering the styled map.");
+            return CreateErrorResult(context, ex, "An error occurred while rendering the styled map.");
         }
     }
 
     private async Task<IResult> RenderStyledVectorMapAsync(
-        int layerId,
+        ResolvedMapLayer layer,
         string styleId,
         MetadataV2Object resource,
         MetadataV2Service? service,
@@ -593,6 +605,7 @@ internal sealed class OgcMapsRenderingHandler
         HonuaTelemetryScope scope,
         CancellationToken cancellationToken)
     {
+        var layerId = layer.LayerId;
         var renderRequest = rendering.Request;
         // The Skia pipeline resolves request-scoped services (feature reader, capacity
         // limiter, coordinate transform) from the HTTP context, so styled vector rendering
@@ -631,7 +644,7 @@ internal sealed class OgcMapsRenderingHandler
 
         var renderResult = await RasterMapRenderingPipeline.RenderVectorCollectionAsync(
             context,
-            layerId,
+            new RasterMapRenderingPipeline.VectorCollectionLayer(layerId, layer.Source),
             geometryType,
             serviceSrid,
             mapLibreStyleJson,
@@ -822,9 +835,9 @@ internal sealed class OgcMapsRenderingHandler
             ? StandardErrorHelpers.CreateNotFound(context, message)
             : Results.NotFound();
 
-    private static IResult CreateErrorResult(HttpContext? context, string message)
+    private static IResult CreateErrorResult(HttpContext? context, Exception exception, string message)
         => context is not null
-            ? StandardErrorHelpers.CreateInternalServerError(context, message)
+            ? StandardErrorHelpers.CreateReadFailure(context, exception, message)
             : Results.Problem(message, statusCode: 500);
 
     private static IResult CreateMapFileResult(

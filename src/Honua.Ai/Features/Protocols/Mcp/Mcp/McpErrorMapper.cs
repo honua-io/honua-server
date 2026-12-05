@@ -205,6 +205,17 @@ internal static class McpErrorMapper
             }
         },
 
+        // A source-backed layer whose table is gone or changed: the message names the layer and columns.
+        SourceSchemaDriftException driftEx => new McpJsonRpcError
+        {
+            Code = JsonRpcServerError,
+            Message = driftEx.Message,
+            Data = new McpErrorData
+            {
+                Code = Codes.FailedPrecondition
+            }
+        },
+
         // Must run before InvalidOperationException because transient database failures
         // can arrive wrapped in an InvalidOperationException from data/pool layers.
         _ when ExceptionMapper.IsRetryableServiceUnavailable(ex) => MapRetryableServiceUnavailable(ex),

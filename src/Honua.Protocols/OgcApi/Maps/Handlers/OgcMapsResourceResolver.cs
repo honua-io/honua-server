@@ -8,6 +8,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Microsoft.Extensions.Logging;
@@ -253,21 +254,30 @@ internal static class OgcMapsResourceResolver
     }
 
     public static MetadataV2Service? ResolveOgcApiMapsService(MetadataV2GraphSnapshot snapshot, MetadataV2Object resource, string? tenantId = null)
+        => ResolveOgcApiMapsPublication(snapshot, resource, tenantId)?.Service;
+
+    // The publication a map is drawn through, so a layer published from a customer's table is drawn from that table.
+    public static MetadataV2ServiceLayerTriple? ResolveRenderSource(
+        MetadataV2GraphSnapshot snapshot,
+        (MetadataV2Object Resource, int StorageLayerId) layer,
+        string? tenantId)
+        => ResolveOgcApiMapsPublication(snapshot, layer.Resource, tenantId) is { } source
+            ? source with { StorageLayerId = layer.StorageLayerId, Snapshot = snapshot }
+            : null;
+
+    private static MetadataV2ServiceLayerTriple? ResolveOgcApiMapsPublication(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Object resource,
+        string? tenantId)
     {
         foreach (var publication in TenantScopeHelpers.FilterVisiblePublications(
                      snapshot, snapshot.Index.PublicationsByResource[resource.Metadata.Id], tenantId))
         {
-            if (!snapshot.IsRoutable(publication))
+            if (snapshot.IsRoutable(publication) &&
+                snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var candidate) &&
+                IsProtocolEnabled(candidate, OgcApiMapsProtocol))
             {
-                continue;
-            }
-            if (!snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var candidate))
-            {
-                continue;
-            }
-            if (IsProtocolEnabled(candidate, OgcApiMapsProtocol))
-            {
-                return candidate;
+                return new MetadataV2ServiceLayerTriple(candidate, publication, resource);
             }
         }
         return null;
