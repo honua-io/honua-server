@@ -601,7 +601,7 @@ internal sealed partial class ComposeProjectController : IDisposable
         }
     }
 
-    private string RestoreHoldPath => Path.Combine(_options.BackupDirectory, "restore-pending");
+    private string RestoreHoldPath => Path.Join(_options.BackupDirectory, "restore-pending");
 
     private static ComposeExecutorResponse RestoreHold(ComposeExecutorRequest? request) =>
         Refuse(request, PreMigrationRestoreCodes.RestoreIncomplete,
