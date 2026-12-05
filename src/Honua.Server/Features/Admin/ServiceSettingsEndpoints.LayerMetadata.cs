@@ -6,6 +6,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin.Models;
+using Microsoft.AspNetCore.Http.HttpResults;
 
 namespace Honua.Server.Features.Admin;
 
@@ -73,7 +74,7 @@ internal static partial class ServiceSettingsEndpoints
         .ToArray();
 
     // A layer outside the caller's tenant answers as if it did not exist.
-    private static IResult? RefuseTenantHiddenLayer(HttpContext context, MetadataV2GraphSnapshot snapshot, FeatureLayerTarget target)
+    private static NotFound<ApiResponse<object>>? RefuseTenantHiddenLayer(HttpContext context, MetadataV2GraphSnapshot snapshot, FeatureLayerTarget target)
         => ServiceResourceValidationHelpers.IsAdminResourceTenantVisible(context, snapshot, target.Resource!)
             ? null
             : TypedResults.NotFound(ApiResponse<object>.Failure("Layer not found."));
