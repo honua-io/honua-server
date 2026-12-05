@@ -82,8 +82,9 @@ public sealed partial class ExportEndpointTests
             parquetIds.Should().BeEquivalentTo("parcel-1", "parcel-2", "parcel-3", "parcel-4", "parcel-5");
             (await ReadStreamedObjectIdsAsync()).Should().BeEquivalentTo(parquetIds);
             var tile = MvtTileDecoder.Decode(ReadOnlyTile(archive));
-            tile.Layer("layer").Features.Select(feature => feature.Attributes["objectid"])
-                .Should().BeEquivalentTo("parcel-1", "parcel-2", "parcel-4", "parcel-5");
+            tile.Layer("layer").Features
+                .Select(feature => feature.Attributes["objectid"].Should().BeOfType<string>().Which)
+                .Should().BeEquivalentTo(new[] { "parcel-1", "parcel-2", "parcel-4", "parcel-5" });
         }
         finally
         {
