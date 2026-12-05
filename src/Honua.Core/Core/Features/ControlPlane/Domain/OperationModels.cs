@@ -629,6 +629,10 @@ public sealed record ExecutionJobRecord : Honua.Core.Serialization.ExtensibleJso
     // The admission rate principal charged for this submission; the per-principal rate window counts
     // the jobs that carry it.
     public string? AdmissionRatePrincipal { get; init; }
+
+    // The deployment revision of the worker whose planned drain handed this attempt back. Only a worker
+    // running the same revision may run it again; another revision fails it instead of re-executing.
+    public string? DrainHandoffRevision { get; init; }
 }
 
 public sealed record DeployPlan

@@ -23,7 +23,8 @@ internal sealed partial class JobExecutionService(
     IExecutionLogStore? logStore,
     ILogger<JobExecutionService> logger,
     ILicenseOperationPolicy? licensePolicy = null,
-    PollWakeSignal<IJobQueue>? wake = null) : BackgroundService
+    PollWakeSignal<IJobQueue>? wake = null,
+    EcsTaskScaleInProtection? scaleInProtection = null) : BackgroundService
 {
     private const string SafeExecutionFailureMessage = "Job execution failed.";
     private const string DrainDeadlineFailureMessage = "Worker drain deadline expired.";
@@ -417,6 +418,14 @@ internal sealed partial class JobExecutionService(
             return;
         }
 
+        if (WasDrainedFromAnotherRevision(job))
+        {
+            await TerminateJobAsync(new(operationId, workerId, ExecutionJobStatus.Failed,
+                DrainDeadlineFailureMessage), CancellationToken.None).ConfigureAwait(false);
+            cancellationTokens.Remove(operationId, workerId);
+            return;
+        }
+
         var now = DateTimeOffset.UtcNow;
         // Transition to Running. Use CAS to prevent overwriting a concurrent
         // cancel signal or terminal write that landed after the re-read above.
@@ -425,7 +434,8 @@ internal sealed partial class JobExecutionService(
             Status = ExecutionJobStatus.Running,
             UpdatedAt = now,
             LastHeartbeatAt = now,
-            CurrentPhase = "Running"
+            CurrentPhase = "Running",
+            DrainHandoffRevision = null
         };
         if (!await jobStore.TrySetAsync(running, cancellationToken: stoppingToken).ConfigureAwait(false))
         {
@@ -563,7 +573,11 @@ internal sealed partial class JobExecutionService(
             var executorCancellationToken = ExecutionQualificationBarrier.IgnoresOperatorCancellation
                 ? qualificationCts.Token
                 : jobCts.Token;
-            var result = await executor.ExecuteAsync(running, context, executorCancellationToken).ConfigureAwait(false);
+            JobExecutionResult result;
+            await using (await HoldScaleInProtectionAsync(timeoutPolicy, jobCts.Token).ConfigureAwait(false))
+            {
+                result = await executor.ExecuteAsync(running, context, executorCancellationToken).ConfigureAwait(false);
+            }
 
             if (result.Status == ExecutionJobStatus.Succeeded)
             {
@@ -614,8 +628,7 @@ internal sealed partial class JobExecutionService(
                 if (Volatile.Read(ref _drainDeadlineExpired) != 0)
                 {
                     activity?.SetStatus(ActivityStatusCode.Error, DrainDeadlineFailureMessage);
-                    await TerminateJobAsync(new(operationId, workerId, ExecutionJobStatus.Failed,
-                        DrainDeadlineFailureMessage), CancellationToken.None).ConfigureAwait(false);
+                    await HandBackDrainedJobAsync(running, workerId).ConfigureAwait(false);
                 }
                 else
                 {
@@ -713,11 +726,10 @@ internal sealed partial class JobExecutionService(
             Volatile.Read(ref _drainDeadlineExpired) != 0 && !timeoutCts.IsCancellationRequested && ex is not OutOfMemoryException)
         {
             // A planned drain must not turn either cancellation or a late executor failure
-            // into another dispatch on the replacement revision.
+            // into another dispatch on a different revision.
             await StopHeartbeatPumpAsync().ConfigureAwait(false);
             activity?.SetStatus(ActivityStatusCode.Error, DrainDeadlineFailureMessage);
-            await TerminateJobAsync(new(operationId, workerId, ExecutionJobStatus.Failed,
-                DrainDeadlineFailureMessage), CancellationToken.None).ConfigureAwait(false);
+            await HandBackDrainedJobAsync(running, workerId).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -1212,7 +1224,8 @@ internal sealed partial class JobExecutionService(
                 AttemptCount = restoreClaimAttempt
                     ? Math.Max(0, latestBeforeRequeue.AttemptCount - 1)
                     : latestBeforeRequeue.AttemptCount,
-                NextRetryAt = delay > TimeSpan.Zero ? now.Add(delay) : null
+                NextRetryAt = delay > TimeSpan.Zero ? now.Add(delay) : null,
+                DrainHandoffRevision = DrainHandoffRevisionFor(reason)
             };
             if (!await jobStore.TrySetAsync(abandoned, cancellationToken: cancellationToken).ConfigureAwait(false))
             {
