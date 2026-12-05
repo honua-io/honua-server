@@ -14,6 +14,7 @@ using Honua.Server.Features.Admin.Models;
 using Honua.Server.Features.Operations;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
+using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
@@ -368,9 +369,9 @@ internal static partial class ServiceSettingsEndpoints
         try
         {
             var snapshot = await GetSnapshotForServiceAsync(graphProvider, graphStore, serviceName, context.RequestAborted).ConfigureAwait(false);
-            var target = ResolveFeatureLayerTarget(snapshot, serviceName, serviceLayerIndex);
-            if (target.Error is not null)
-                return target.Error;
+            var target = ResolveFeatureLayerTarget(context, snapshot, new(serviceName, serviceLayerIndex));
+            if (target.Error is { } refusal)
+                return refusal;
             var resource = target.Resource!;
 
             // Raster mosaic settings have no Metadata v2 home. Refuse the whole
@@ -418,9 +419,13 @@ internal static partial class ServiceSettingsEndpoints
                 new LayerMetadataMutation(
                     connections,
                     new LayerMetadataTarget(serviceName, serviceLayerIndex, resource.Metadata.Id),
-                    request.Editing),
+                    request.Editing)
+                {
+                    IsVisible = (current, candidate) => ServiceResourceValidationHelpers.IsAdminResourceTenantVisible(context, current, candidate)
+                },
                 next =>
                 {
+                    next = request.Display is { } display ? AdminLayerAuthoringEndpoints.ApplyDisplay(next, display) : next;
                     if (request.AccessPolicy is { } incomingAccessPolicy)
                     {
                         var existingAccessPolicy = next.AccessPolicy ?? new AccessPolicy();
@@ -436,27 +441,7 @@ internal static partial class ServiceSettingsEndpoints
                         };
                     }
 
-                    if (request.TimeInfo is { } incomingTimeInfo)
-                    {
-                        var existingTemporal = next.Temporal;
-                        var startTimeField = incomingTimeInfo.StartTimeField is ""
-                            ? null
-                            : incomingTimeInfo.StartTimeField ?? existingTemporal?.StartTimeField;
-                        var endTimeField = incomingTimeInfo.EndTimeField is ""
-                            ? null
-                            : incomingTimeInfo.EndTimeField ?? existingTemporal?.EndTimeField;
-                        var trackIdField = incomingTimeInfo.TrackIdField is ""
-                            ? null
-                            : incomingTimeInfo.TrackIdField ?? existingTemporal?.TrackIdField;
-                        next = next with
-                        {
-                            Temporal = ToV2Temporal(
-                                startTimeField,
-                                endTimeField,
-                                trackIdField,
-                                existing: existingTemporal)
-                        };
-                    }
+                    next = request.TimeInfo is { } timeInfo ? AdminLayerAuthoringEndpoints.ApplyTimeInfo(next, timeInfo) : next;
 
                     next = next with
                     {
@@ -491,12 +476,15 @@ internal static partial class ServiceSettingsEndpoints
             }
 
             await InvalidateServiceCatalogCacheAsync(context, graphProvider, serviceName, logger,
-                request.Editing is not null ? persistedResource.Metadata.Id : null).ConfigureAwait(false);
+                request.Editing is not null || request.Display is not null ? persistedResource.Metadata.Id : null).ConfigureAwait(false);
 
-            var response = BuildLayerMetadataResponse(serviceLayerIndex, persistedResource);
+            var persistedTarget = mutation.SavedSnapshot is null
+                ? target
+                : ResolveFeatureLayerTarget(context, mutation.SavedSnapshot, new(serviceName, serviceLayerIndex));
+            var response = BuildLayerMetadataResponse(serviceLayerIndex, persistedTarget with { Resource = persistedResource });
             return TypedResults.Ok(ApiResponse<LayerMetadataResponse>.CreateSuccess(response));
         }
-        catch (ArgumentException ex) when (request.Editing is not null)
+        catch (ArgumentException ex) when (request.Editing is not null || request.Display is not null || request.TimeInfo is not null)
         {
             return TypedResults.BadRequest(ApiResponse<object>.Failure(ex.Message));
         }
@@ -630,8 +618,9 @@ internal static partial class ServiceSettingsEndpoints
         };
     }
 
-    private static LayerMetadataResponse BuildLayerMetadataResponse(int serviceLayerIndex, MetadataV2Object resource)
+    private static LayerMetadataResponse BuildLayerMetadataResponse(int serviceLayerIndex, FeatureLayerTarget target)
     {
+        var resource = target.Resource!;
         var metadata = resource.Metadata;
         var accessPolicy = resource.AccessPolicy;
         var timeInfo = resource.Temporal;
@@ -640,6 +629,8 @@ internal static partial class ServiceSettingsEndpoints
             ServiceLayerIndex = serviceLayerIndex,
             LayerName = metadata.Name,
             Editing = resource.Editing,
+            EditingPolicy = BuildEditingPolicy(target),
+            Display = BuildDisplayResponse(resource.Display ?? new MetadataV2ObjectDisplay()),
             License = metadata.License,
             Attribution = metadata.Attribution,
             Publisher = metadata.Publisher,
@@ -879,7 +870,7 @@ internal static partial class ServiceSettingsEndpoints
         }
     }
 
-    private static async Task<(MetadataV2Object? Resource, bool BindingConflict)> MutateResourceByIdAsync(
+    private static async Task<(MetadataV2Object? Resource, MetadataV2GraphSnapshot? SavedSnapshot, bool BindingConflict)> MutateResourceByIdAsync(
         IMetadataV2GraphStore graphStore,
         LayerMetadataMutation mutation,
         Func<MetadataV2Object, MetadataV2Object> mutate,
@@ -895,19 +886,19 @@ internal static partial class ServiceSettingsEndpoints
                 mutation.Target.ResourceId);
             if (bindingState == FeatureLayerBindingState.Conflict)
             {
-                return (null, true);
+                return (null, null, true);
             }
             if (bindingState == FeatureLayerBindingState.NotFound)
             {
-                return (null, false);
+                return (null, null, false);
             }
 
             var resources = snapshot.Graph.Resources.ToArray();
             var resourceIndex = Array.FindIndex(resources, resource =>
                 string.Equals(resource.Metadata.Id, mutation.Target.ResourceId, StringComparison.Ordinal));
-            if (resourceIndex < 0)
+            if (resourceIndex < 0 || !mutation.IsVisible(snapshot, resources[resourceIndex]))
             {
-                return (null, false);
+                return (null, null, false);
             }
 
             var mutatedResource = mutate(resources[resourceIndex]);
@@ -927,8 +918,8 @@ internal static partial class ServiceSettingsEndpoints
 
             try
             {
-                _ = await graphStore.SaveAsync(updated, snapshot.Etag, cancellationToken).ConfigureAwait(false);
-                return (mutatedResource, false);
+                var saved = await graphStore.SaveAsync(updated, snapshot.Etag, cancellationToken).ConfigureAwait(false);
+                return (mutatedResource, saved, false);
             }
             catch (Exception ex) when (IsEtagMismatch(ex) && attempt < MetadataMutationMaxAttempts)
             {
@@ -980,31 +971,5 @@ internal static partial class ServiceSettingsEndpoints
         Bound,
         NotFound,
         Conflict,
-    }
-
-    // Creates the V2 MetadataV2ObjectTemporal block. Treats an entirely-empty time info as
-    // "clear temporal" — returns null so the resource turns non-temporal — to preserve
-    // clear-on-empty-PUT semantics. Preserves an existing declared extent when
-    // only the field names are changing.
-    private static MetadataV2ObjectTemporal? ToV2Temporal(
-        string? startTimeField,
-        string? endTimeField,
-        string? trackIdField,
-        MetadataV2ObjectTemporal? existing)
-    {
-        if (string.IsNullOrEmpty(startTimeField)
-            && string.IsNullOrEmpty(endTimeField)
-            && string.IsNullOrEmpty(trackIdField))
-        {
-            return null;
-        }
-
-        return new MetadataV2ObjectTemporal
-        {
-            StartTimeField = startTimeField,
-            EndTimeField = endTimeField,
-            TrackIdField = trackIdField,
-            Extent = existing?.Extent,
-        };
     }
 }

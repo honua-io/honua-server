@@ -45,6 +45,19 @@ public sealed class LayerFieldConfigurationItem
     public bool Hidden { get; init; }
 }
 
+public sealed class LayerSyncSchemaResponse
+{
+    public int StorageLayerId { get; init; }
+
+    public IReadOnlyList<string> AddedFields { get; init; } = Array.Empty<string>();
+
+    public IReadOnlyList<string> RemovedFields { get; init; } = Array.Empty<string>();
+
+    public IReadOnlyList<string> UpdatedFields { get; init; } = Array.Empty<string>();
+
+    public IReadOnlyList<LayerFieldConfigurationItem> Fields { get; init; } = Array.Empty<LayerFieldConfigurationItem>();
+}
+
 public sealed class LayerFilterConfigurationUpdateRequest
 {
     public LayerPermanentFilterConfiguration? PermanentFilter { get; init; }
