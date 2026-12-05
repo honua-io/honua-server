@@ -221,6 +221,24 @@ public sealed class DescriptiveMetadataResolverTests
 
     [UnitTest]
     [Operation(Operations.Metadata)]
+    public void ForDataset_TimeFieldHidden_DoesNotDescribeItsSpan()
+    {
+        var graph = CrosswalkFixtures.Graph();
+        var resource = graph.Resources[0] with
+        {
+            SchemaFields = [new MetadataV2Field { Name = "observed_at", Type = MetadataV2FieldType.DateTime, Hidden = true }],
+            Temporal = new MetadataV2ObjectTemporal
+            {
+                StartTimeField = "observed_at",
+                Extent = new MetadataV2TimeRange { Start = CrosswalkFixtures.Updated, End = CrosswalkFixtures.Updated },
+            },
+        };
+
+        DescriptiveMetadataResolver.ForDataset(graph, new(resource, graph.Services[0])).TemporalExtent.Should().BeNull();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
     public void ForService_NoTitle_KeepsPublicNameAndInheritsGovernance()
     {
         var graph = CrosswalkFixtures.Graph(folder: Folder);

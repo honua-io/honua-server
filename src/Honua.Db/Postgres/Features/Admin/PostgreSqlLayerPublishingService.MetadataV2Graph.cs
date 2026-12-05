@@ -953,10 +953,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
         MetadataV2Graph graph,
         Dictionary<string, LayerDataExtent> extentByResourceId)
     {
+        // A changed extent changes the dataset's description, so its metadata date moves for harvesters.
+        var refreshedAt = DateTimeOffset.UtcNow;
         var updatedResources = graph.Resources
             .Select(resource => extentByResourceId.TryGetValue(resource.Metadata.Id, out var extent)
                 ? resource with
                 {
+                    Metadata = resource.Metadata with { UpdatedAt = refreshedAt },
                     Spatial = (resource.Spatial ?? new MetadataV2ObjectSpatial()) with { Bbox = ToBbox(extent.Spatial) },
                     Temporal = WithTimeSpan(resource.Temporal, extent.Temporal),
                 }
@@ -965,7 +968,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return graph with
         {
             Revision = Math.Max(graph.Revision + 1, 1),
-            GeneratedAt = DateTimeOffset.UtcNow,
+            GeneratedAt = refreshedAt,
             Resources = updatedResources,
         };
     }
@@ -1169,15 +1172,19 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return null;
         }
 
-        var field = fields.FirstOrDefault(candidate => candidate.Publishes(requested.Trim()));
-        if (field?.Type is not (MetadataV2FieldType.Date or MetadataV2FieldType.DateTime or MetadataV2FieldType.TimestampOffset))
-        {
-            throw new LayerPublishingException(LayerPublishingErrorKind.Validation,
+        return FindPublishedTemporalField(fields, requested.Trim())?.Name
+            ?? throw new LayerPublishingException(LayerPublishingErrorKind.Validation,
                 "TemporalColumn must reference a published date or date-time column.");
-        }
-
-        return field.Name;
     }
+
+    private static LayerFieldInsert? FindPublishedTemporalField(IReadOnlyList<LayerFieldInsert> fields, string? requested)
+        => requested is not null && fields.FirstOrDefault(candidate => candidate.Publishes(requested)) is { } field &&
+           IsPublishableTimeType(field.Type)
+            ? field
+            : null;
+
+    private static bool IsPublishableTimeType(MetadataV2FieldType type)
+        => type is MetadataV2FieldType.Date or MetadataV2FieldType.DateTime or MetadataV2FieldType.TimestampOffset;
 
     private static MetadataV2ObjectEditing? ResolveEditingForPublish(
         LayerPublishRequest request, IReadOnlyList<LayerFieldInsert> fields)

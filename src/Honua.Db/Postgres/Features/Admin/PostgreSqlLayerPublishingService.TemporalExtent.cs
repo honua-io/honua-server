@@ -4,7 +4,6 @@
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
-using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -53,6 +52,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
         RefreshedResourceBinding target,
         CancellationToken cancellationToken)
     {
+        if (TimeFieldHidden(target.Resource, target.Binding))
+        {
+            return null;
+        }
+
         var current = target.Resource.Temporal?.Extent;
         if (source is null || !source.Layers.TryGetValue(target.StorageLayerId, out var layer) ||
             TimeColumnsOf(target.Resource, target.Binding) is not { } columns)
@@ -73,21 +77,22 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return null;
         }
 
-        return new LayerTimeColumns(start, declaredStart is null ? null : PublishedTimeColumn(fields, Declared(request.Temporal?.EndTimeField)));
+        return new LayerTimeColumns(start, PublishedTimeColumn(fields, Declared(request.Temporal?.EndTimeField)));
     }
 
     private static LayerTimeColumns? TimeColumnsOf(MetadataV2Object resource, MetadataV2StorageBinding binding)
     {
-        var declared = resource.ReadTemporalFields();
-        var declaredStart = Declared(declared.StartTimeField);
-        var start = SchemaTimeColumn(resource, declaredStart ?? Declared(binding.ReadStringOption(TemporalColumnOption)));
-        if (start is null)
-        {
-            return null;
-        }
-
-        return new LayerTimeColumns(start, declaredStart is null ? null : SchemaTimeColumn(resource, Declared(declared.EndTimeField)));
+        var start = SchemaTimeColumn(resource, StartTimeFieldOf(resource, binding));
+        return start is null ? null : new LayerTimeColumns(start, SchemaTimeColumn(resource, Declared(resource.ReadTemporalFields().EndTimeField)));
     }
+
+    private static string? StartTimeFieldOf(MetadataV2Object resource, MetadataV2StorageBinding binding)
+        => Declared(resource.ReadTemporalFields().StartTimeField) ?? Declared(binding.ReadStringOption(TemporalColumnOption));
+
+    // A span read from a field callers can no longer see is withdrawn with the field.
+    private static bool TimeFieldHidden(MetadataV2Object resource, MetadataV2StorageBinding binding)
+        => resource.IsHiddenSchemaField(StartTimeFieldOf(resource, binding)) ||
+           resource.IsHiddenSchemaField(Declared(resource.ReadTemporalFields().EndTimeField));
 
     // A value that cannot be read as a time leaves the period unknown rather than failing the publish or refresh.
     private async Task<MetadataV2TimeRange?> ReadLayerTimeSpanAsync(
@@ -103,13 +108,19 @@ internal sealed partial class PostgreSqlLayerPublishingService
             await transaction.ReleaseAsync(savepoint, cancellationToken).ConfigureAwait(false);
             return span;
         }
-        catch (PostgresException exception) when (exception.SqlState.StartsWith(DataExceptionSqlStateClass, StringComparison.Ordinal))
+        catch (Exception exception) when (IsUnreadableTime(exception))
         {
             await transaction.RollbackAsync(savepoint, cancellationToken).ConfigureAwait(false);
-            Log.TimeSpanUnreadable(_logger, scan.Layer.LayerId, exception.SqlState);
+            await transaction.ReleaseAsync(savepoint, cancellationToken).ConfigureAwait(false);
+            Log.TimeSpanUnreadable(_logger, scan.Layer.LayerId, exception.GetType().Name);
             return null;
         }
     }
+
+    // A server-side data exception, or a value outside the range .NET dates can hold.
+    private static bool IsUnreadableTime(Exception exception)
+        => exception is InvalidCastException or ArgumentOutOfRangeException or OverflowException ||
+           (exception is PostgresException postgres && postgres.SqlState.StartsWith(DataExceptionSqlStateClass, StringComparison.Ordinal));
 
     private static async Task<MetadataV2TimeRange?> QueryLayerTimeSpanAsync(
         NpgsqlTransaction transaction,
@@ -124,7 +135,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
             : string.Empty;
         await using var command = new NpgsqlCommand(
             $"""
-            SELECT MIN({start}), MAX({start}), MAX({end})
+            SELECT MIN({start}) FILTER (WHERE isfinite({start})),
+                   MAX({start}) FILTER (WHERE isfinite({start})),
+                   MAX({end}) FILTER (WHERE isfinite({end}))
             FROM {SqlIdentifier.QuoteIdentifier(layer.Schema)}.{SqlIdentifier.QuoteIdentifier(layer.Table)}{layerPredicate}
             """,
             transaction.Connection,
@@ -143,11 +156,20 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return earliest is null && latest is null ? null : new MetadataV2TimeRange { Start = earliest, End = latest };
     }
 
-    // Managed rows keep attributes as JSON text, ISO-8601 or epoch milliseconds; source tables keep typed columns.
+    // Managed rows keep attributes as JSON text: epoch milliseconds, or ISO-8601 that is UTC when it names no
+    // offset, as a source column without a zone is. Source tables keep typed columns.
     private static string TimeExpression(LayerExtentRefreshMetadata layer, TimeColumn column, string attributeParameter)
-        => layer.IsManagedStore
-            ? FeatureQueryBuilder.BuildEpochAwareOrderByCast($"{DatabaseSchema.AttributesColumn} ->> {attributeParameter}", "timestamptz")
-            : SqlIdentifier.QuoteIdentifier(column.StorageColumn);
+    {
+        if (!layer.IsManagedStore)
+        {
+            return SqlIdentifier.QuoteIdentifier(column.StorageColumn);
+        }
+
+        var text = $"NULLIF({DatabaseSchema.AttributesColumn} ->> {attributeParameter}, '')";
+        return $"(CASE WHEN {text} ~ '^-?[0-9]+$' THEN to_timestamp({text}::double precision / 1000.0) " +
+               $"WHEN {text} ~ '(Z|z|[+-][0-9]{{2}}(:?[0-9]{{2}})?)$' THEN {text}::timestamptz " +
+               $"ELSE {text}::timestamp AT TIME ZONE 'UTC' END)";
+    }
 
     // A row without an end time is an instant at its start, so the period ends at the latest of either.
     private static DateTimeOffset? Later(DateTimeOffset? latestStart, DateTimeOffset? latestEnd)
@@ -167,20 +189,15 @@ internal sealed partial class PostgreSqlLayerPublishingService
             };
 
     private static TimeColumn? PublishedTimeColumn(IReadOnlyList<LayerFieldInsert> fields, string? name)
-        => name is not null && fields.FirstOrDefault(field => field.Publishes(name)) is { } field && IsTimeType(field.Type)
-            ? new TimeColumn(field.Name, field.SourceColumn ?? field.Name)
-            : null;
+        => FindPublishedTemporalField(fields, name) is { } field ? new TimeColumn(field.Name, field.SourceColumn ?? field.Name) : null;
 
     // A field hidden from callers keeps its values out of the public description too.
     private static TimeColumn? SchemaTimeColumn(MetadataV2Object resource, string? name)
         => name is not null && !resource.IsHiddenSchemaField(name) &&
            resource.SchemaFields.FirstOrDefault(field => string.Equals(field.Name, name, StringComparison.OrdinalIgnoreCase)) is { } field &&
-           IsTimeType(field.Type)
+           IsPublishableTimeType(field.Type)
             ? new TimeColumn(field.Name, field.SourceColumn ?? field.Name)
             : null;
-
-    private static bool IsTimeType(MetadataV2FieldType type)
-        => type is MetadataV2FieldType.Date or MetadataV2FieldType.DateTime or MetadataV2FieldType.TimestampOffset;
 
     private static string? Declared(string? name) => string.IsNullOrWhiteSpace(name) ? null : name.Trim();
 

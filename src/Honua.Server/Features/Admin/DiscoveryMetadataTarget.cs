@@ -59,25 +59,25 @@ internal sealed record DiscoveryMetadataTarget(
         Revision = graph.Revision + 1
     };
 
-    // A publication still carrying its dataset's title has no title of its own, so it follows the dataset's
-    // new title; a publication titled differently keeps its own.
+    // A publication still carrying its dataset's title, or the dataset name publish gave it, has no title of its
+    // own, so it follows the dataset's new title; a publication titled differently keeps its own.
     private MetadataV2Layer[] FollowDatasetTitles(MetadataV2Graph graph, DiscoveryMetadataUpdateRequest request,
         DateTimeOffset editedAt)
     {
-        var previousTitles = graph.Resources
+        var datasets = graph.Resources
             .Where(resource => ResourceIds.Contains(resource.Metadata.Id))
             .DistinctBy(resource => resource.Metadata.Id, StringComparer.Ordinal)
-            .ToDictionary(resource => resource.Metadata.Id, resource => NormalizeText(resource.Metadata.Title) ?? resource.Metadata.Name,
-                StringComparer.Ordinal);
+            .ToDictionary(resource => resource.Metadata.Id, resource => resource.Metadata, StringComparer.Ordinal);
         return graph.Publications.Select(publication =>
-            previousTitles.TryGetValue(publication.ResourceId, out var previousTitle) &&
-            SameTitle(publication.Metadata.Title, previousTitle)
+            datasets.TryGetValue(publication.ResourceId, out var dataset) && CarriesDatasetTitle(publication.Metadata, dataset)
                 ? publication with { Metadata = publication.Metadata with { Title = request.Title, UpdatedAt = editedAt } }
                 : publication).ToArray();
     }
 
-    private static bool SameTitle(string? publicationTitle, string? datasetTitle)
-        => NormalizeText(publicationTitle) is { } title && string.Equals(title, NormalizeText(datasetTitle), StringComparison.Ordinal);
+    private static bool CarriesDatasetTitle(MetadataV2ObjectMetadata publication, MetadataV2ObjectMetadata dataset)
+        => NormalizeText(publication.Title) is { } title &&
+           (string.Equals(title, NormalizeText(dataset.Title), StringComparison.Ordinal) ||
+            string.Equals(title, NormalizeText(dataset.Name), StringComparison.Ordinal));
 
     public static MetadataV2ObjectMetadata ToNormalizedGovernanceCandidate(DiscoveryMetadataUpdateRequest request) => new()
     {
