@@ -24,8 +24,10 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 using Npgsql;
@@ -53,16 +55,20 @@ public sealed class VectorProcessParityIntegrationTests(DatabaseFixtureAdapter d
         await parityHost.ReleaseAsync();
         await database.DataSource.ClearJobSubstrateAsync();
         using var identityProvider = AdminAuthEndpointsTests.CreateStubFactory();
+        var keyRing = Directory.CreateTempSubdirectory("honua-vector-parity-");
         // Use the issued managed key as the proposer, including after the host restart.
         var fixture = HumanApprovalHttpClient.Configure(BuildWorkflowFixture(), identityProvider)
-            .ConfigureWebHost(builder => builder.UseSetting("HONUA_DEV_AUTH", "false"));
-        await fixture.InitializeAsync();
-        await McpPublicationFixtureSetup.InstallPromotionStoresAsync(fixture);
+            .ConfigureWebHost(builder => builder.UseSetting("HONUA_DEV_AUTH", "false"))
+            .ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<IDataProtectionProvider>(
+                _ => DataProtectionProvider.Create(keyRing, builder => builder.SetApplicationName(nameof(VectorProcessParityIntegrationTests))))));
         var table = $"gp_result_{Guid.NewGuid():N}";
         var service = $"gp_result_{Guid.NewGuid():N}";
         Guid connectionId = Guid.Empty;
         try
         {
+            await fixture.InitializeAsync();
+            await McpPublicationFixtureSetup.InstallPromotionStoresAsync(fixture);
+
             // The same reviewed, registered connection is resolved by the worker and
             // by service.publish. Its search path also reaches the fixture's canonical
             // features table when the publisher materializes source rows.
@@ -213,9 +219,8 @@ public sealed class VectorProcessParityIntegrationTests(DatabaseFixtureAdapter d
             artifact.Metadata.Should().ContainKey("table").WhoseValue.Should().Be(table);
             artifact.Metadata.Values.Should().NotContain(value => value.Contains("Host=", StringComparison.Ordinal));
 
-            // Recreate the actual host and its DI graph while retaining only the
-            // owned PostgreSQL substrate. Publication must consume the
-            // committed job/package from those stores, not an in-memory handle.
+            // Recreate the host with the same isolated key ring and PostgreSQL database.
+            // Publication reads the committed job and package from PostgreSQL.
             await fixture.RestartHostAsync();
             var restoredRun = await fixture.GetService<IWorkflowRunStore>().GetAsync(run.RunId);
             restoredRun.Should().NotBeNull();
@@ -224,6 +229,8 @@ public sealed class VectorProcessParityIntegrationTests(DatabaseFixtureAdapter d
             restoredJob.Should().NotBeNull();
             restoredJob!.OperationId.Should().Be(jobId);
             restoredJob.Status.Should().Be(ExecutionJobStatus.Succeeded);
+            var restoredTenant = restoredJob.Audit.SubmitterSecurityContext?.TenantId;
+            restoredTenant.Should().Be("public");
             var restoredPackage = await fixture.GetService<IGeoprocessingResultPackageStore>().GetAsync(jobId!);
             restoredPackage.Should().NotBeNull();
             restoredPackage!.Status.Should().Be(GeoprocessingWorkflowStatus.Completed);
@@ -252,25 +259,7 @@ public sealed class VectorProcessParityIntegrationTests(DatabaseFixtureAdapter d
             using var client = fixture.CreateAdminClient();
             client.Timeout = TimeSpan.FromSeconds(90);
             await McpPublicationFixtureSetup.UseManagedPublicationKeyAsync(fixture.Services, client);
-            using (var resourceResponse = await client.PostAsJsonAsync("/mcp", new
-            {
-                jsonrpc = "2.0",
-                id = 1,
-                method = "resources/read",
-                @params = new { uri = $"honua://jobs/{jobId}/results" }
-            }))
-            {
-                resourceResponse.EnsureSuccessStatusCode();
-                using var resource = JsonDocument.Parse(await resourceResponse.Content.ReadAsStringAsync());
-                var hasError = resource.RootElement.TryGetProperty("error", out var error);
-                var errorClass = hasError && error.TryGetProperty("data", out var data)
-                    && data.TryGetProperty("code", out var code)
-                    ? code.GetString()
-                    : "unknown";
-                hasError.Should().BeFalse($"MCP job results returned error class {errorClass}");
-                resource.RootElement.GetProperty("result").GetProperty("contents")[0]
-                    .GetProperty("text").GetString().Should().Contain(artifact.ArtifactId);
-            }
+            await AssertJobResultResourceAsync(client, jobId!, artifact.ArtifactId);
 
             using var publishResponse = await client.PostAsJsonAsync("/mcp", new
             {
@@ -358,8 +347,15 @@ public sealed class VectorProcessParityIntegrationTests(DatabaseFixtureAdapter d
                 }
                 finally
                 {
-                    await fixture.DisposeAsync();
-                    await database.DataSource.ClearJobSubstrateAsync();
+                    try
+                    {
+                        await fixture.DisposeAsync();
+                        await database.DataSource.ClearJobSubstrateAsync();
+                    }
+                    finally
+                    {
+                        keyRing.Delete(recursive: true);
+                    }
                 }
             }
         }
@@ -954,6 +950,27 @@ public sealed class VectorProcessParityIntegrationTests(DatabaseFixtureAdapter d
         root.GetProperty("type").GetString().Should().Be("MeasureResult");
         root.GetProperty("processId").GetString().Should().Be(expectedProcessId);
         return root;
+    }
+
+    private static async Task AssertJobResultResourceAsync(HttpClient client, string jobId, string artifactId)
+    {
+        using var response = await client.PostAsJsonAsync("/mcp", new
+        {
+            jsonrpc = "2.0",
+            id = 1,
+            method = "resources/read",
+            @params = new { uri = $"honua://jobs/{jobId}/results" }
+        });
+        response.EnsureSuccessStatusCode();
+        using var resource = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var hasError = resource.RootElement.TryGetProperty("error", out var error);
+        var errorClass = hasError && error.TryGetProperty("data", out var data)
+            && data.TryGetProperty("code", out var code)
+            ? code.GetString()
+            : "unknown";
+        hasError.Should().BeFalse($"MCP job results returned error class {errorClass}");
+        resource.RootElement.GetProperty("result").GetProperty("contents")[0]
+            .GetProperty("text").GetString().Should().Contain(artifactId);
     }
 
     private static async Task AssertPublishedServiceResourceAsync(HttpClient client, string service)
