@@ -14,6 +14,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Tiles.PMTiles;
 using Honua.Infrastructure.Services;
 using Honua.Server.Features.Admin.Exports;
+using Honua.Server.Features.Admin.TileOperations;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Formats;
@@ -108,12 +109,47 @@ public sealed partial class ExportEndpointTests
         descriptor.SourceLayer.Layer.Should().Be("res-layer-0");
     }
 
+    [IntegrationTest]
+    public async Task OpenExportSource_AuthorizedServiceWasReplaced_RefusesTheQueuedRequest()
+    {
+        const string serviceId = "svc-test-feature";
+        var original = _fixture.GetCurrentV2GraphSnapshot();
+        var request = new TileOperationStartRequest
+        {
+            Operation = TileCacheExecutionSpecBuilder.ExportOperation,
+            ServiceId = serviceId,
+            LayerId = WebAppFixture.TestLayerId,
+            ExportMetadataRevision = original.Revision
+        };
+        _fixture.MutateV2Graph(graph => graph with
+        {
+            Services = graph.Services.Select(service => service.Metadata.Id == serviceId
+                ? service with { Metadata = service.Metadata with { Id = "svc-replacement", Name = serviceId } }
+                : service).ToArray(),
+            Publications = graph.Publications.Select(publication => publication.ServiceId == serviceId
+                ? publication with { ServiceId = "svc-replacement" }
+                : publication).ToArray()
+        });
+        var services = _fixture.Services;
+        var graph = services.GetRequiredService<IMetadataV2GraphProvider>();
+
+        var open = () => ExportLayerSource.OpenAsync(graph, services, request, CancellationToken.None);
+
+        await open.Should().ThrowAsync<ExportException>().WithMessage("*metadata changed after this Export was authorized*");
+    }
+
     private async Task<IReadOnlyList<string>> ReadStreamedObjectIdsAsync()
     {
         var services = _fixture.Services;
         var graph = services.GetRequiredService<IMetadataV2GraphProvider>();
-        var source = await ExportLayerSource.OpenAsync(
-            graph, services, "svc-test-feature", WebAppFixture.TestLayerId, CancellationToken.None);
+        var request = new TileOperationStartRequest
+        {
+            Operation = TileCacheExecutionSpecBuilder.ExportOperation,
+            ServiceId = "svc-test-feature",
+            LayerId = WebAppFixture.TestLayerId,
+            ExportMetadataRevision = _fixture.GetCurrentV2GraphSnapshot().Revision
+        };
+        var source = await ExportLayerSource.OpenAsync(graph, services, request, CancellationToken.None);
         var reader = await source.ResolveReaderAsync(graph, services, CancellationToken.None);
         var streaming = reader.Should().BeAssignableTo<IStreamingFeatureStore>().Which;
         var features = streaming.StreamFeaturesAsync(source.StorageLayerId, new FeatureQuery { PreserveDeclaredObjectId = true });

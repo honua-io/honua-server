@@ -62,13 +62,12 @@ internal sealed partial class TileOperationExecutionCore
     private async Task<TileOperationProgress> ExecuteExportAsync(
         TileOperationProgress progress,
         TileOperationStartRequest request,
-        IReadOnlyDictionary<int, TileSource> tileSources,
         IServiceProvider services,
         CancellationToken cancellationToken)
     {
         try
         {
-            return await PublishExportAsync(progress, request, tileSources, services, cancellationToken).ConfigureAwait(false);
+            return await PublishExportAsync(progress, request, services, cancellationToken).ConfigureAwait(false);
         }
         catch (ExportException ex)
         {
@@ -87,19 +86,11 @@ internal sealed partial class TileOperationExecutionCore
     private async Task<TileOperationProgress> PublishExportAsync(
         TileOperationProgress progress,
         TileOperationStartRequest request,
-        IReadOnlyDictionary<int, TileSource> tileSources,
         IServiceProvider services,
         CancellationToken cancellationToken)
     {
         var graphProvider = services.GetRequiredService<IMetadataV2GraphProvider>();
         var context = await OpenExportAsync(request, graphProvider, services, cancellationToken).ConfigureAwait(false);
-        var tileSource = tileSources[request.LayerId!.Value];
-        if (tileSource.StorageLayerId != context.Source.StorageLayerId || context.ReadScope != (await ImmutableArchiveReadPolicy
-                .CaptureBuildScopeAsync(services, tileSource.Resource, cancellationToken).ConfigureAwait(false)).ReadScope)
-        {
-            throw new ExportException("The layer was rebound or changed while the publish started; retry the publish.");
-        }
-
         var previous = await context.Store.BeginOperationAsync(progress.JobId, context.Run, cancellationToken).ConfigureAwait(false);
         if (previous is not null)
         {
@@ -180,7 +171,7 @@ internal sealed partial class TileOperationExecutionCore
             store, new ExportUnpublishFence(unpublishedETag, JobCreatedAt), cancellationToken).ConfigureAwait(false);
 
         var source = await ExportLayerSource.OpenAsync(
-            graphProvider, services, request.ServiceId!, request.LayerId!.Value, cancellationToken).ConfigureAwait(false);
+            graphProvider, services, request, cancellationToken).ConfigureAwait(false);
         await RequireSameSourceAsync(
             new ExportSourceCheck { Store = store, Source = source, PointerETag = pointerETag, UnpublishedETag = unpublishedETag },
             cancellationToken).ConfigureAwait(false);

@@ -76,7 +76,7 @@ internal sealed partial class TileOperationExecutionCore
         ArgumentNullException.ThrowIfNull(serviceProvider);
 
         var graphProvider = serviceProvider.GetRequiredService<IMetadataV2GraphProvider>();
-        var tileSources = request.Operation is "seed" or "warm" or "archive" or "publish" or TileCacheExecutionSpecBuilder.ExportOperation
+        var tileSources = request.Operation is "seed" or "warm" or "archive" or "publish"
             ? await ResolveTileSourcesAsync(request, graphProvider, serviceProvider, cancellationToken).ConfigureAwait(false)
             : new Dictionary<int, TileSource>();
 
@@ -88,7 +88,7 @@ internal sealed partial class TileOperationExecutionCore
             "purge" => await ExecuteInvalidationAsync(started, request, graphProvider, cancellationToken).ConfigureAwait(false),
             "archive" => await ExecuteArchiveAsync(started, request, tileSources, serviceProvider, cancellationToken).ConfigureAwait(false),
             "publish" => await ExecutePublishAsync(started, request, tileSources, serviceProvider, cancellationToken).ConfigureAwait(false),
-            TileCacheExecutionSpecBuilder.ExportOperation => await ExecuteExportAsync(started, request, tileSources, serviceProvider, cancellationToken).ConfigureAwait(false),
+            TileCacheExecutionSpecBuilder.ExportOperation => await ExecuteExportAsync(started, request, serviceProvider, cancellationToken).ConfigureAwait(false),
             _ => started with
             {
                 Status = OperationStatus.Failed,

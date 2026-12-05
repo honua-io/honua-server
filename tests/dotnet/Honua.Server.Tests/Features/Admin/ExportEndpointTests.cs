@@ -212,6 +212,7 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
             LayerId = WebAppFixture.TestLayerId,
             ExportId = _exportId,
             IdentityField = IdentityField,
+            ExportMetadataRevision = _fixture.GetCurrentV2GraphSnapshot().Revision,
             TileMatrixSetId = "WebMercatorQuad",
             MinZoom = 0,
             MaxZoom = 2,

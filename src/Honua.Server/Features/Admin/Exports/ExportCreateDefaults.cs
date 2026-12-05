@@ -52,7 +52,7 @@ internal static class ExportCreateDefaults
         }
 
         var resource = published.Resource;
-        var start = BuildStartRequest(request, published, bounds);
+        var start = BuildStartRequest(request, published, bounds) with { ExportMetadataRevision = snapshot.Revision };
         var title = string.IsNullOrWhiteSpace(resource.Metadata.Title) ? null : resource.Metadata.Title.Trim();
         return ExportRequestRules.Problem(start) is { } problem
             ? Refuse(problem, StatusCodes.Status400BadRequest)

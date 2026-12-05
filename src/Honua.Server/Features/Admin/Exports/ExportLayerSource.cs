@@ -8,6 +8,7 @@ using Honua.Core.Features.FeatureStore.ReadOnlyProviders;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Server.Features.Admin.TileOperations;
 using Honua.Server.Features.Protocols.Tiles.PMTilesProxy;
 
 namespace Honua.Server.Features.Admin.Exports;
@@ -47,12 +48,17 @@ internal sealed class ExportLayerSource
     public static async Task<ExportLayerSource> OpenAsync(
         IMetadataV2GraphProvider graphProvider,
         IServiceProvider services,
-        string serviceId,
-        int layerId,
+        TileOperationStartRequest request,
         CancellationToken cancellationToken)
     {
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var published = PMTilesProxySourceResolver.ResolveForPublish(snapshot, serviceId, layerId)
+        if (snapshot.Revision != request.ExportMetadataRevision)
+        {
+            throw new ExportException("Source metadata changed after this Export was authorized. Submit a new Export request.");
+        }
+
+        var layerId = request.LayerId!.Value;
+        var published = PMTilesProxySourceResolver.ResolveForPublish(snapshot, request.ServiceId, layerId)
             ?? throw new ExportException("The export target is not a routable layer of the service.");
 
         if (snapshot.ResolveStorageBinding(published.Publication) is not { } binding
@@ -87,6 +93,11 @@ internal sealed class ExportLayerSource
         }
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        if (snapshot.Revision != MetadataRevision)
+        {
+            throw new ExportException("Source metadata changed before the Export could read its layer.");
+        }
+
         var reader = await router.ResolveReaderAsync(
             snapshot,
             Published.Service,

@@ -91,6 +91,11 @@ internal static class TileCacheExecutionSpecBuilder
             parameters[TileCacheJobParameterKeys.IdentityField] = request.IdentityField;
         }
 
+        if (request.ExportMetadataRevision is { } exportRevision)
+        {
+            parameters[TileCacheJobParameterKeys.ExportMetadataRevision] = exportRevision.ToString(CultureInfo.InvariantCulture);
+        }
+
         if (!string.IsNullOrWhiteSpace(schemaName))
         {
             parameters[TileCacheJobParameterKeys.SchemaName] = schemaName;
@@ -233,6 +238,7 @@ internal static class TileCacheExecutionSpecBuilder
             schemaName = schema;
         }
 
+        parameters.TryGetValue(TileCacheJobParameterKeys.ExportMetadataRevision, out var exportRevision);
         var parsedRequest = new TileOperationStartRequest
         {
             Operation = operation,
@@ -246,6 +252,9 @@ internal static class TileCacheExecutionSpecBuilder
             Style = string.IsNullOrWhiteSpace(style) ? null : style,
             ExportId = string.IsNullOrWhiteSpace(exportId) ? null : exportId,
             IdentityField = string.IsNullOrWhiteSpace(identityField) ? null : identityField,
+            ExportMetadataRevision = long.TryParse(exportRevision, NumberStyles.None, CultureInfo.InvariantCulture, out var revision)
+                ? revision
+                : null,
             GenerationId = string.IsNullOrWhiteSpace(generationId) ? null : generationId,
             TileCompression = TileArchiveCompression.Normalize(tileCompression),
         };
