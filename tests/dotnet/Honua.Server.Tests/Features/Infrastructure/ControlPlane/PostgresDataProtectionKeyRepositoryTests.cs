@@ -52,7 +52,7 @@ public sealed class PostgresDataProtectionKeyRepositoryTests(DatabaseFixtureAdap
         restoredRepository.GetAllElements().Should().BeEquivalentTo(sourceRows);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task DecryptConnectionString_WithAnotherConnectionId_Throws()
     {
         var connectionId = Guid.NewGuid();

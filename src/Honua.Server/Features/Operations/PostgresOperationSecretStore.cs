@@ -97,7 +97,8 @@ internal sealed class PostgresOperationSecretStore(
         return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    // Data Protection caches unwrapped keys. An online custody check is required even on an already warm host.
+    // Approval mappers use the synchronous operation secret store. Check live custody here
+    // even when Data Protection has already cached the unwrapped key ring.
     private void VerifyCustody() => protection.VerifyCustodyAsync(CancellationToken.None).GetAwaiter().GetResult();
 
     private static void AddBindingParameters(NpgsqlCommand command, string referenceId, OperationSecretBinding binding)
