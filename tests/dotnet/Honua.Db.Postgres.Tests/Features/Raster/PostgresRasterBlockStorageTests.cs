@@ -1,0 +1,314 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Text.Json;
+using FluentAssertions;
+using Honua.Core.Features.Raster.Domain;
+using Honua.Db.Postgres.Features.Raster;
+using Honua.TestKit;
+using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
+
+namespace Honua.Db.Postgres.Tests.Features.Raster;
+
+// The fixture raster is 1024x1024 cells of 80 m in EPSG:3857 with its upper-left corner at the
+// origin, which is a WebMercatorQuad tile corner at every zoom. Native blocks are 256 cells
+// (20 480 m) wide, so z12 tiles (about 9 784 m) meet one to four of its sixteen native blocks.
+[Collection("Database")]
+public sealed class PostgresRasterBlockStorageTests(PostgresFixture fixture)
+{
+    private const int LayerId = 9071;
+    private const string CheckerValues = "((x * 7 + y * 13) % 256)";
+    private const string RampValues = "LEAST(255, (x + y) / 8)";
+
+    [IntegrationTest]
+    public async Task InsertedRaster_IsStoredAsFixedSizeBlocksWithOverviews()
+    {
+        var schemaName = await CreateSchemaAsync();
+        try
+        {
+            var rasterId = await InsertRasterAsync(schemaName, CheckerValues);
+            await using var connection = await fixture.GetConnectionAsync(schemaName);
+            await using var command = connection.CreateCommand();
+            command.Parameters.AddWithValue("rasterId", rasterId);
+            command.CommandText = """
+                SELECT overview_factor, count(*)::integer, max(ST_Width(rast)), max(ST_Height(rast))
+                FROM raster_blocks
+                WHERE raster_data_id = @rasterId
+                GROUP BY overview_factor
+                ORDER BY overview_factor
+                """;
+            var levels = new List<(int Factor, int Blocks, int Width, int Height)>();
+            await using (var reader = await command.ExecuteReaderAsync())
+            {
+                while (await reader.ReadAsync())
+                {
+                    levels.Add((reader.GetInt32(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3)));
+                }
+            }
+
+            levels.Should().Equal((1, 16, 256, 256), (2, 4, 256, 256), (4, 1, 256, 256));
+
+            command.CommandText = """
+                SELECT ST_AsBinary(restore_block_nodata(ST_Union(b.rast), max(b.band_nodata))) = ST_AsBinary(rd.raster)
+                FROM raster_data rd
+                JOIN raster_blocks b ON b.raster_data_id = rd.id AND b.overview_factor = 1
+                WHERE rd.id = @rasterId
+                GROUP BY rd.raster
+                """;
+            ((bool)(await command.ExecuteScalarAsync())!).Should().BeTrue("the native blocks reassemble the imported raster exactly");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task ZoomTwelveTile_ReadsOnlyTheBlocksItIntersects()
+    {
+        var schemaName = await CreateSchemaAsync();
+        try
+        {
+            var rasterId = await InsertRasterAsync(schemaName, CheckerValues);
+            var tile = new TileAddress(12, 2050, 2050);
+
+            var read = await CountBlocksReadAsync(schemaName, rasterId, tile);
+            var intersecting = await CountIntersectingBlocksAsync(schemaName, rasterId, tile, overviewFactor: 1);
+
+            intersecting.Should().Be(4, "this tile straddles one block corner");
+            read.Should().Be(intersecting, "the tile must read only the native blocks it meets, not all sixteen");
+
+            var rendered = await CreateStore(schemaName).GetImageTileAsync(LayerId, rasterId, tile.Zoom, tile.Row, tile.Column);
+            rendered.Should().NotBeNull();
+            rendered!.Value.Data.Should().NotBeEmpty();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task NativeZoomTiles_MatchTilesSampledFromTheWholeRaster()
+    {
+        var schemaName = await CreateSchemaAsync();
+        try
+        {
+            var rasterId = await InsertRasterAsync(schemaName, CheckerValues);
+            var store = CreateStore(schemaName);
+            TileAddress[] tiles =
+            [
+                new(10, 512, 512),
+                new(10, 513, 513),
+                new(11, 1025, 1024),
+                new(12, 2050, 2050),
+                new(12, 2056, 2056),
+                new(13, 4100, 4103),
+            ];
+
+            foreach (var tile in tiles)
+            {
+                var blockTile = await store.GetImageTileAsync(LayerId, rasterId, tile.Zoom, tile.Row, tile.Column);
+                var wholeRasterTile = await RenderFromWholeRasterAsync(schemaName, rasterId, tile);
+
+                blockTile.Should().NotBeNull($"tile {tile} covers the raster");
+                blockTile!.Value.Data.Should().Equal(wholeRasterTile, $"tile {tile} reads native blocks");
+            }
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task LowZoomTile_ReadsTheOverviewAndStaysWithinOneGreyLevel()
+    {
+        var schemaName = await CreateSchemaAsync();
+        try
+        {
+            var rasterId = await InsertRasterAsync(schemaName, RampValues);
+            var tile = new TileAddress(9, 256, 256);
+
+            var read = await CountBlocksReadAsync(schemaName, rasterId, tile);
+            read.Should().Be(await CountIntersectingBlocksAsync(schemaName, rasterId, tile, overviewFactor: 2),
+                "a z9 tile asks for about 306 m cells, so it reads the 160 m overview");
+
+            var blockTile = await CreateStore(schemaName).GetImageTileAsync(LayerId, rasterId, tile.Zoom, tile.Row, tile.Column);
+            var wholeRasterTile = await RenderFromWholeRasterAsync(schemaName, rasterId, tile);
+
+            blockTile.Should().NotBeNull();
+            (await MaximumBandDifferenceAsync(schemaName, blockTile!.Value.Data, wholeRasterTile)).Should().BeLessThanOrEqualTo(1);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    private sealed record TileAddress(int Zoom, int Column, int Row);
+
+    private async Task<long> CountBlocksReadAsync(string schemaName, long rasterId, TileAddress tile)
+    {
+        var commandText = CreateStore(schemaName).BuildImageTileCommandText(
+            new ImageTileCommand(PostgresRasterStore.WebMercatorTileCtes, RasterFormat.PNG, null) { TileFormat = "PNG" });
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "EXPLAIN (ANALYZE, VERBOSE, FORMAT JSON) " + commandText;
+        AddTileParameters(command, rasterId, tile);
+        using var plan = JsonDocument.Parse((string)(await command.ExecuteScalarAsync())!);
+        return CountBlockPayloadRows(plan.RootElement[0].GetProperty("Plan"));
+    }
+
+    // Only scans that output the block payload read raster bytes; the level lookup reads factors only.
+    private static long CountBlockPayloadRows(JsonElement node)
+    {
+        var rows = 0L;
+        if (node.TryGetProperty("Relation Name", out var relation) && relation.GetString() == "raster_blocks"
+            && node.TryGetProperty("Output", out var output)
+            && output.EnumerateArray().Any(static column => column.GetString() == "b.rast"))
+        {
+            // PostgreSQL 18 reports Actual Rows as a per-loop average with two decimals.
+            rows += (long)Math.Round(node.GetProperty("Actual Rows").GetDouble() * node.GetProperty("Actual Loops").GetDouble());
+        }
+
+        if (node.TryGetProperty("Plans", out var children))
+        {
+            rows += children.EnumerateArray().Sum(CountBlockPayloadRows);
+        }
+
+        return rows;
+    }
+
+    private async Task<long> CountIntersectingBlocksAsync(string schemaName, long rasterId, TileAddress tile, int overviewFactor)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT count(*)
+            FROM raster_blocks
+            WHERE raster_data_id = @rasterId AND overview_factor = @factor
+              AND ST_Intersects(extent, ST_SetSRID(ST_TileEnvelope(@level, @col, @row), 0))
+            """;
+        AddTileParameters(command, rasterId, tile);
+        command.Parameters.AddWithValue("factor", overviewFactor);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    private async Task<byte[]> RenderFromWholeRasterAsync(string schemaName, long rasterId, TileAddress tile)
+    {
+        var sampled = RasterCorrectedNearestSql.Sample("rd.raster", "tile_ref.rast");
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            {PostgresRasterStore.WebMercatorTileCtes}
+            SELECT ST_AsGDALRaster(
+                {PostgresRasterStore.BuildTileDisplayRasterExpression(sampled, "tile_ref.rast", RasterFormat.PNG, null)},
+                'PNG')
+            FROM raster_data rd, tile_bounds tb, tile_ref
+            WHERE rd.layer_id = @layerId AND rd.id = @rasterId
+            """;
+        AddTileParameters(command, rasterId, tile);
+        return (byte[])(await command.ExecuteScalarAsync())!;
+    }
+
+    private async Task<double> MaximumBandDifferenceAsync(string schemaName, byte[] first, byte[] second)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            WITH decoded AS (
+                SELECT ST_FromGDALRaster(@first) AS a, ST_FromGDALRaster(@second) AS b
+            )
+            SELECT max((ST_SummaryStats(ST_MapAlgebra(a, band, b, band, 'abs([rast1] - [rast2])', '16BSI'))).max)
+            FROM decoded, generate_series(1, ST_NumBands(a)) AS band
+            """;
+        command.Parameters.AddWithValue("first", first);
+        command.Parameters.AddWithValue("second", second);
+        return (double)(await command.ExecuteScalarAsync())!;
+    }
+
+    private static void AddTileParameters(NpgsqlCommand command, long rasterId, TileAddress tile)
+    {
+        command.Parameters.AddWithValue("layerId", LayerId);
+        command.Parameters.AddWithValue("rasterId", rasterId);
+        command.Parameters.AddWithValue("level", tile.Zoom);
+        command.Parameters.AddWithValue("col", tile.Column);
+        command.Parameters.AddWithValue("row", tile.Row);
+    }
+
+    private PostgresRasterStore CreateStore(string schemaName)
+        => new(
+            new PostgresRasterMapRendererTests.FixtureConnectionProvider(fixture.DataSource),
+            NullLogger<PostgresRasterStore>.Instance,
+            FixtureBypassDatabaseSchemaGuard.Instance,
+            schemaName);
+
+    private async Task<string> CreateSchemaAsync()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterBlockStorageTests));
+        await fixture.ExecuteAsync("""
+            CREATE TABLE raster_data (
+                id BIGSERIAL PRIMARY KEY,
+                layer_id INTEGER NOT NULL,
+                name VARCHAR(255) NOT NULL,
+                raster raster NOT NULL,
+                acquisition_date TIMESTAMPTZ,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                second_band_is_alpha BOOLEAN NOT NULL DEFAULT FALSE
+            );
+            CREATE TABLE raster_statistics (
+                id BIGSERIAL PRIMARY KEY,
+                raster_data_id BIGINT NOT NULL,
+                band_number INTEGER NOT NULL,
+                min_value DOUBLE PRECISION,
+                max_value DOUBLE PRECISION,
+                mean_value DOUBLE PRECISION,
+                std_dev DOUBLE PRECISION,
+                valid_pixel_count BIGINT,
+                nodata_pixel_count BIGINT,
+                computed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CONSTRAINT raster_statistics_unique_band UNIQUE (raster_data_id, band_number)
+            );
+            CREATE TABLE raster_tiles (
+                id BIGSERIAL PRIMARY KEY,
+                raster_data_id BIGINT NOT NULL,
+                zoom_level INTEGER NOT NULL,
+                tile_x INTEGER NOT NULL,
+                tile_y INTEGER NOT NULL,
+                tile_data BYTEA NOT NULL,
+                content_type VARCHAR(50) NOT NULL DEFAULT 'image/png',
+                renderer_version INTEGER NOT NULL DEFAULT 0,
+                renderer_payload_sha256 BYTEA
+            );
+            """, schemaName);
+        await fixture.InstallRasterBlocksAsync(schemaName);
+        return schemaName;
+    }
+
+    private async Task<long> InsertRasterAsync(string schemaName, string values)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            INSERT INTO raster_data (layer_id, name, raster)
+            SELECT @layerId, 'blocks',
+                   ST_SetValues(
+                       ST_AddBand(ST_MakeEmptyRaster(1024, 1024, 0, 0, 80, -80, 0, 0, 3857), '8BUI'::text, 0, NULL),
+                       1, 1, 1, grid.cells)
+            FROM (
+                SELECT array_agg(grid_row.cells ORDER BY grid_row.y) AS cells
+                FROM (
+                    SELECT y, array_agg(({values})::double precision ORDER BY x) AS cells
+                    FROM generate_series(1, 1024) AS y, generate_series(1, 1024) AS x
+                    GROUP BY y
+                ) AS grid_row
+            ) AS grid
+            RETURNING id
+            """;
+        command.Parameters.AddWithValue("layerId", LayerId);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+}

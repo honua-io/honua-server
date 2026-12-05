@@ -203,6 +203,7 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
             );
             """;
         await command.ExecuteNonQueryAsync();
+        await fixture.InstallRasterBlocksAsync(schemaName);
         return schemaName;
     }
 

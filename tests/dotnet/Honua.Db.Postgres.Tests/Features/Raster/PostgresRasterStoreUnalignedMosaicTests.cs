@@ -753,6 +753,7 @@ public sealed partial class PostgresRasterStoreUnalignedMosaicTests(PostgresFixt
                 """;
             await command.ExecuteNonQueryAsync();
         }
+        await fixture.InstallRasterBlocksAsync(schemaName);
 
         await CoreMigrationTestFixture.ApplyRasterLayerStatisticsAsync(fixture, schemaName);
         return schemaName;

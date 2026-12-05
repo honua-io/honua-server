@@ -206,6 +206,7 @@ public sealed class PostgresRasterStoreClassStatisticsTests(PostgresFixture fixt
             );
             """;
         await command.ExecuteNonQueryAsync();
+        await fixture.InstallRasterBlocksAsync(schemaName);
     }
 
     private sealed class FixtureConnectionProvider(NpgsqlDataSource dataSource) : IAdoNetDatabaseConnectionProvider
