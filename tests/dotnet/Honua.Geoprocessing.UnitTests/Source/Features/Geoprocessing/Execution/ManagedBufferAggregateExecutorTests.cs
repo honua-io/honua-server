@@ -264,6 +264,8 @@ public sealed class ManagedBufferAggregateExecutorTests : ManagedExecutorTestBas
         status.Should().Be(ExecutionJobStatus.Succeeded);
         ReadFeatures(uri!).Should().ContainSingle().Subject.Geometry.EnvelopeInternal.Width
             .Should().BeApproximately(2 * 100 * 3937d / 1200d, 1e-6);
+        FeatureCollectionArtifact.TryParseDataUri(uri, out var labelled, out _).Should().BeTrue();
+        labelled.Single().Geometry.SRID.Should().Be(CaliforniaZone3Feet, "the declared sourceCrs labels the output");
     }
 
     [UnitTest]

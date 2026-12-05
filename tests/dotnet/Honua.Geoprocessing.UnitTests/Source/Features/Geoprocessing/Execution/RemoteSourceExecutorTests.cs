@@ -85,6 +85,8 @@ public sealed class RemoteSourceExecutorTests
         status.Should().Be(ExecutionJobStatus.Succeeded);
         using var output = JsonDocument.Parse(Convert.FromBase64String(uri![DataUriPrefix.Length..]));
         output.RootElement.TryGetProperty("srid", out _).Should().BeFalse();
+        output.RootElement.GetProperty("honua:spatialReference").GetProperty("state").GetString()
+            .Should().Be("unknown", "a table geometry without an SRID is not WGS 84");
         var geometry = ReadFeatures(uri).Single().Geometry;
         geometry.Coordinate.X.Should().Be(12);
         geometry.Coordinate.Y.Should().Be(34);

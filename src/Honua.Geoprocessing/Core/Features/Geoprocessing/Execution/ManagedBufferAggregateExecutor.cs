@@ -29,7 +29,8 @@ internal sealed class ManagedBufferAggregateExecutor(
         var distance = inputs.ReadDistance();
         var unitFactor = inputs.ReadUnitFactor();
         var distanceMeters = distance * unitFactor;
-        var sourceSrid = ReadSourceSrid(inputs) ?? ResolveInputSrid(source, distance, unitFactor);
+        var declaredSrid = ReadSourceSrid(inputs);
+        var sourceSrid = declaredSrid ?? ResolveInputSrid(source, distance, unitFactor);
         var useGeodesicBuffer = ShouldUseGeodesicBuffer(inputs, distance, sourceSrid);
         var effectiveDistance = useGeodesicBuffer || sourceSrid is not { } projectedSrid
             ? distanceMeters
@@ -53,6 +54,11 @@ internal sealed class ManagedBufferAggregateExecutor(
             if (bufferedGeometry is null || bufferedGeometry.IsEmpty)
             {
                 continue;
+            }
+
+            if (declaredSrid is { } declared)
+            {
+                bufferedGeometry.SRID = declared;
             }
 
             buffered.Add(new BufferedInput(feature, bufferedGeometry, BuildGroupKey(feature, groupByFields)));
