@@ -33,11 +33,11 @@ namespace Honua.Server.Tests.Features.OperationsToolset;
 [Collection("Database")]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Security)]
-public sealed class ProductionOperationPolicyHostTests
+public sealed class ProductionOperationPolicyHostTests : IClassFixture<PrivateDatabaseFixtureAdapter>
 {
-    private readonly DatabaseFixtureAdapter _database;
+    private readonly PrivateDatabaseFixtureAdapter _database;
 
-    public ProductionOperationPolicyHostTests(DatabaseFixtureAdapter database) => _database = database;
+    public ProductionOperationPolicyHostTests(PrivateDatabaseFixtureAdapter database) => _database = database;
 
     private const string AdminPassword = "ProductionPolicyAdmin123!";
 

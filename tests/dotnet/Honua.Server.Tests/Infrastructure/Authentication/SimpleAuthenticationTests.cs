@@ -11,15 +11,15 @@ using Honua.TestKit.Infrastructure;
 namespace Honua.Server.Tests.Infrastructure.Authentication;
 
 [Collection("Database")]
-public class SimpleAuthenticationTests : IAsyncLifetime, IDisposable
+public class SimpleAuthenticationTests : IAsyncLifetime, IDisposable, IClassFixture<PrivateDatabaseFixtureAdapter>
 {
     private readonly ITestOutputHelper _output;
-    private readonly DatabaseFixtureAdapter _database;
+    private readonly PrivateDatabaseFixtureAdapter _database;
     private readonly TestWebApplicationFactory _baseFactory;
     private readonly WebApplicationFactory<Program> _factory;
     private readonly HttpClient _client;
 
-    public SimpleAuthenticationTests(DatabaseFixtureAdapter database, ITestOutputHelper output)
+    public SimpleAuthenticationTests(PrivateDatabaseFixtureAdapter database, ITestOutputHelper output)
     {
         _output = output;
         _database = database;

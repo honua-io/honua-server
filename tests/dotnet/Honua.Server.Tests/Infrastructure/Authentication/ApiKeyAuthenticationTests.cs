@@ -30,7 +30,8 @@ namespace Honua.Server.Tests.Infrastructure.Authentication;
 [Collection("Database")]
 [Protocol(TestProtocols.Admin, TestProtocols.Health, TestProtocols.FeatureServer)]
 [Operation(Operations.Security)]
-public class ApiKeyAuthenticationTests : IClassFixture<ApiKeyAuthenticationTests.SharedHosts>
+public class ApiKeyAuthenticationTests
+    : IClassFixture<ApiKeyAuthenticationTests.SharedHosts>, IClassFixture<PrivateDatabaseFixtureAdapter>
 {
     private const string TestAdminPassword = "TestAdminPassword123!";
     private const string CorrectAdminPassword = "CorrectAdminPassword123!";
@@ -40,11 +41,11 @@ public class ApiKeyAuthenticationTests : IClassFixture<ApiKeyAuthenticationTests
     private static readonly string[] FeatureServerCapabilities = ["Query", "Extract"];
     private static readonly string[] FeatureServerSupportedFormats = ["JSON", "GeoJSON"];
     private readonly ITestOutputHelper _output;
-    private readonly DatabaseFixtureAdapter _database;
+    private readonly PrivateDatabaseFixtureAdapter _database;
     private readonly SharedHosts _sharedHosts;
 
     public ApiKeyAuthenticationTests(
-        DatabaseFixtureAdapter database,
+        PrivateDatabaseFixtureAdapter database,
         SharedHosts sharedHosts,
         ITestOutputHelper output)
     {

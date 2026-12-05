@@ -38,17 +38,18 @@ namespace Honua.Server.Tests.Infrastructure.Authentication;
 [Collection("Database.OidcAuthentication")]
 [Protocol(TestProtocols.Admin, TestProtocols.Health, TestProtocols.FeatureServer)]
 [Operation(Operations.Security)]
-public partial class OidcAuthenticationTests : IClassFixture<OidcAuthenticationTests.BearerHost>
+public partial class OidcAuthenticationTests
+    : IClassFixture<OidcAuthenticationTests.BearerHost>, IClassFixture<PrivateDatabaseFixtureAdapter>
 {
     private const string TestAdminPassword = "TestAdminPassword123!";
     private readonly ITestOutputHelper _output;
-    private readonly DatabaseFixtureAdapter _database;
+    private readonly PrivateDatabaseFixtureAdapter _database;
     private readonly BearerHost _bearerHost;
     private const string TestSigningKey = "ThisIsATestSigningKeyThatIsLongEnoughForHS256Algorithm!";
     private const string TestIssuer = "https://test-issuer.example.com";
     private const string TestAudience = "test-client-id";
 
-    public OidcAuthenticationTests(DatabaseFixtureAdapter database, BearerHost bearerHost, ITestOutputHelper output)
+    public OidcAuthenticationTests(PrivateDatabaseFixtureAdapter database, BearerHost bearerHost, ITestOutputHelper output)
     {
         _database = database;
         _bearerHost = bearerHost;
